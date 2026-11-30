@@ -43,6 +43,12 @@ AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot
 
 Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
 
+**3. Sleep is not supported yet: the Mac stays awake.** The card cannot yet be brought back from sleep reliably, so the driver
+keeps the Mac from sleeping (`pmset -g assertions` lists `Navi48Framebuffer` and `AMDRDNA4FB` as sleep preventers). This is on
+purpose: a Mac that went to sleep could wake up with black screens. **Apple menu > Sleep, the lid / idle timer and Power Nap do
+nothing; the displays still turn off** after the time set in System Settings > Lock Screen. Shut down instead of sleeping if you
+want the PC off. Real sleep (S3) already works in testing and comes in a later release.
+
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
 
 **1. Kurulumdan sonraki ilk açılışta uygulamaları açmadan önce yaklaşık 3 dakika bekleyin.** Sürücü GPU'yu yalnızca izin listesindeki
@@ -64,6 +70,12 @@ kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
 - **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
 
 Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
+
+**3. Uyku henüz desteklenmiyor: Mac uykuya geçmez.** Kart uykudan henüz güvenle geri getirilemediği için sürücü Mac'in uyumasını
+engeller (`pmset -g assertions` çıktısında `Navi48Framebuffer` ve `AMDRDNA4FB` uyku engelleyici olarak görünür). Bu bilinçli: uyuyan
+bir Mac kara ekranla uyanabilirdi. **Apple menüsü > Uyut ve boşta kalma zamanlayıcısı bir şey yapmaz; ekranlar yine de** Sistem
+Ayarları > Kilit Ekranı'nda ayarlanan sürenin sonunda **kapanır.** Bilgisayarı kapatmak istiyorsanız uyutmak yerine kapatın. Gerçek
+uyku (S3) denemelerde çalışıyor, sonraki bir sürümle gelecek.
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
 
@@ -146,6 +158,7 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   180 Hz monitor: the rate list for monitors the driver was not tuned on is written but not yet tested), and single frames where
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
   while its shader is translated (the public package ships no ready-made shader cache).
+- No sleep yet: the driver keeps the Mac awake (displays still turn off). Real sleep (S3) works in testing only.
 - Safari does not use the card. Firefox needs the boot-arg `ipc_control_port_options=0` (not set by the installer).
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
 - A recurring APFS panic at root mount ("The global payload bytes pointer is NULL") is sometimes seen on the first boot
