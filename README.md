@@ -15,8 +15,9 @@
 > sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
 > RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
 
-### Special thanks / Özel teşekkürler
-**Roigo** and **moka6483**: thank you for testing and for your help. / test ettiğiniz ve yardımlarınız için teşekkürler.
+### Special thanks / 特别感谢
+**Roigo** and **moka6483**: thank you for testing and for your help.
+特别感谢 **Roigo** 和 **moka6483** 的测试与帮助。
 
 ## Good to know before you start
 
