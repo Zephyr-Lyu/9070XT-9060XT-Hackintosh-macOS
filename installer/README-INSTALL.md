@@ -46,62 +46,201 @@ It refuses to run (and changes nothing) on a Mac where the driver was installed 
 
 ## Manual install (for experts)
 
-Everything the installer does, by hand. Paths are relative to the unpacked release
-(`RDNA4 Install.app/Contents/Resources/Installer/`).
+Everything the installer does, by hand, with nothing hidden. A Mac set up this way is yours to maintain: **RDNA4 Uninstall** cannot
+undo it (there is no receipt), and **RDNA4 Install** refuses to run over it. Use either the installer or these steps, not both.
 
-### 1. Kexts in `EFI/OC/Kexts` and `Kernel -> Add`
+### 0. Before you start
 
-Copy `payload/EFI-Kexts/*.kext` (skip Lilu / AMFIAnchor if you already have them) and add, in this order:
+- A working OpenCore EFI (e.g. built with the [Dortania guide](https://dortania.github.io/OpenCore-Install-Guide/)) and macOS 26
+  from Apple. **Back up your EFI folder to a USB stick.**
+- `Misc -> Security -> Vault` = `Optional` (Vault refuses any new file in the EFI).
+- `/Library/GPUBundles` is guarded by SIP. In `config.plist` set `NVRAM -> Add -> 7C436110-AB2A-4BBB-A880-FE41995C9F82 ->
+  csr-active-config` to `03000000` (data), list `csr-active-config` under `NVRAM -> Delete -> 7C436110-...`, restart.
+  AMFI stays **on**; no `amfi=` boot-arg is needed.
+- No other RDNA4 driver at the same time (e.g. RX4Darwin's `AMDRadeonRDNA4.kext`, WhateverGreen GPU patches for this card).
+- Get the files: open the release DMG, right-click **RDNA4 Install** -> Show Package Contents, and copy
+  `Contents/Resources/Installer` to a folder of your own. Every command below runs in that folder:
+
+```
+cp -R "/Volumes/RDNA4 <version>/RDNA4 Install.app/Contents/Resources/Installer" ~/rdna4-manual
+xattr -dr com.apple.quarantine ~/rdna4-manual
+cd ~/rdna4-manual
+P=payload
+CARD=navi48        # RX 9070 / 9070 XT; RX 9060 XT: navi44
+```
+
+- Mount the EFI partition (`diskutil list`, then `sudo diskutil mount diskXsY`); below it is `/Volumes/EFI`.
+
+### 1. This Mac's own signing key (AMFI stays on)
+
+The GPU bundles must be signed under a root that AMFIAnchor trusts. You make that root yourself, on this Mac; it never leaves it.
+
+```
+sudo ./n48-sign.sh init
+sudo ./n48-sign.sh anchor /Volumes/EFI/EFI/OC/Kexts/Navi48LocalAnchor.kext
+mkdir -p /tmp/rdna4-signed
+sudo ./n48-sign.sh sign $P/GPUBundles/Navi48Metal.bundle    /tmp/rdna4-signed/Navi48Metal.bundle
+sudo ./n48-sign.sh sign $P/GPUBundles/Navi48VADriver.bundle /tmp/rdna4-signed/Navi48VADriver.bundle
+```
+
+The key folder (`/Library/Application Support/RDNA4/Signing`, root only) holds this Mac's private key: keep it private. Anything
+signed under it gets platform trust **on this Mac** only. Deleting the folder and the anchor kext withdraws it. This follows
+AMFIAnchor's own "sign your own modules" guide (AMFIAnchor by b00t0x, BSD-3-Clause).
+
+### 2. EFI: kexts and `Kernel -> Add`
+
+```
+cp -R $P/EFI-Kexts/Navi48Bringup.kext /Volumes/EFI/EFI/OC/Kexts/
+cp -R $P/EFI-Kexts/Lilu.kext $P/EFI-Kexts/AMFIAnchor.kext /Volumes/EFI/EFI/OC/Kexts/   # only if yours are missing or older
+```
+
+Lilu must be 1.7.2 or newer (older versions turn themselves off on macOS 26; AMFIAnchor needs 1.7.2). Then add to
+`Kernel -> Add`, in this order:
 
 | Order | BundlePath | ExecutablePath | MinKernel | MaxKernel |
 |---|---|---|---|---|
-| 1 | `Lilu.kext` (1.7.2 or newer) | `Contents/MacOS/Lilu` | | |
+| 1 (first) | `Lilu.kext` | `Contents/MacOS/Lilu` | | |
 | 2 | `AMFIAnchor.kext` | `Contents/MacOS/AMFIAnchor` | `20.0.0` | `25.99.99` |
-| 3 | your own anchor kext (step 2) | *(empty)* | `20.0.0` | `25.99.99` |
+| 3 | `Navi48LocalAnchor.kext` (step 1) | *(empty: it has no code)* | `20.0.0` | `25.99.99` |
 | ... | your other kexts | | | |
 | last | `Navi48Bringup.kext` | `Contents/MacOS/Navi48Bringup` | | |
 
 `PlistPath` = `Contents/Info.plist`, `Arch` = `Any`, `Enabled` = `true` for each.
 
-### 2. This Mac's own signing (AMFI stays on)
+### 3. EFI: boot-args
+
+Print the driver's boot-args:
 
 ```
-sudo ./n48-sign.sh init
-sudo ./n48-sign.sh anchor /Volumes/EFI/EFI/OC/Kexts/Navi48LocalAnchor.kext
-sudo ./n48-sign.sh sign payload/GPUBundles/Navi48Metal.bundle    /Library/GPUBundles/Navi48Metal.bundle
-sudo ./n48-sign.sh sign payload/GPUBundles/Navi48VADriver.bundle /Library/GPUBundles/Navi48VADriver.bundle
+grep -v '^#' $P/defaults/$CARD.bootargs | tr '\n' ' '; echo
 ```
 
-If an older copy is already in `/Library/GPUBundles`, move it away first (the tool never overwrites).
-The key folder (`/Library/Application Support/RDNA4/Signing`, root only) holds this Mac's private key: keep it private. Anything
-signed under it gets platform trust **on this Mac**; nobody else has the key. Deleting the folder and the anchor kext withdraws it.
-This follows AMFIAnchor's own "sign your own modules" guide (AMFIAnchor by b00t0x, BSD-3-Clause).
+Add them to `NVRAM -> Add -> 7C436110-AB2A-4BBB-A880-FE41995C9F82 -> boot-args`, after your own (remove older `navi48*` /
+`rdna4-*` entries first), and make sure `boot-args` is listed in `NVRAM -> Delete -> 7C436110-AB2A-4BBB-A880-FE41995C9F82`
+(OpenCore only overwrites a variable listed there). Check the file with `plutil -lint /Volumes/EFI/EFI/OC/config.plist`.
 
-### 3. boot-args
-
-In `NVRAM -> Add -> 7C436110-AB2A-4BBB-A880-FE41995C9F82 -> boot-args` add the lines of `payload/defaults/navi48.bootargs` *(draft)*
-(remove older `navi48*` / `rdna4-*` entries first), and make sure `boot-args` is listed in
-`NVRAM -> Delete -> 7C436110-AB2A-4BBB-A880-FE41995C9F82`.
-
-### 4. Framebuffer and services
+### 4. macOS: kexts and GPU bundles
 
 ```
-sudo cp -R payload/Extensions/*.kext /Library/Extensions/
-sudo cp -R payload/navi48 /usr/local/navi48
-sudo cp payload/LaunchDaemons/*.plist /Library/LaunchDaemons/
+sudo cp -R $P/Extensions/RDNA4FB.kext $P/Extensions/Navi48Accel.kext /Library/Extensions/
+sudo cp -R /tmp/rdna4-signed/Navi48Metal.bundle /tmp/rdna4-signed/Navi48VADriver.bundle /Library/GPUBundles/
+# Metal 4: the bundle offers Metal 4 only when these two marker files exist
+sudo touch /Library/GPUBundles/Navi48Metal.metal4-on /Library/GPUBundles/Navi48Metal.metal4-family
+# HEVC hardware encode: VideoToolbox looks for AMDRadeonVADriver2. Only if NO AMDRadeonVADriver2.bundle exists yet:
+sudo mkdir -p /Library/GPUBundles/AMDRadeonVADriver2.bundle/Contents/MacOS
+sudo ln -s /Library/GPUBundles/Navi48VADriver.bundle/Contents/MacOS/Navi48VADriver \
+  /Library/GPUBundles/AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2
 ```
 
-Then **Allow** the extensions in System Settings -> Privacy & Security.
+### 5. macOS: services
 
-### 5. Driver switches (NVRAM)
+```
+sudo mkdir -p /usr/local
+sudo cp -R $P/navi48 /usr/local/navi48
+sudo cp -R $P/python /usr/local/navi48/python      # the services' own Python 3.12 (python-build-standalone)
+sudo cp $P/LaunchDaemons/*.plist /Library/LaunchDaemons/
+sudo chmod 644 /Library/LaunchDaemons/com.navi48.*.plist
+sudo mkdir -p /Library/Logs/RDNA4 "/Library/Application Support/Navi48/apps-state"
+echo '{"boot_id": "manual-install", "time": "'"$(date '+%Y-%m-%d %H:%M:%S')"'"}' | \
+  sudo tee "/Library/Application Support/Navi48/apps-state/installed.json" >/dev/null
+```
 
-Each line of `payload/defaults/navi48.nvram` *(draft)*: `sudo nvram <key>=<value>`.
+The package has no symbolic links (some unpackers break them); create the Python ones:
 
-### 6. Restart
+```
+cd /usr/local/navi48/python
+while read -r l t; do sudo rm -f "$l"; sudo ln -s "$t" "$l"; done <<'LINKS'
+bin/2to3 2to3-3.12
+bin/idle3 idle3.12
+bin/pydoc3 pydoc3.12
+bin/python python3.12
+bin/python3 python3.12
+bin/python3-config python3.12-config
+lib/pkgconfig/python3-embed.pc python-3.12-embed.pc
+lib/pkgconfig/python3.pc python-3.12.pc
+share/man/man1/python.1 python3.12.1
+share/man/man1/python3.1 python3.12.1
+LINKS
+cd ~/rdna4-manual
+/usr/local/navi48/python/bin/python3 -I -c 'import sqlite3, ctypes, plistlib, hashlib, json' && echo python ok
+```
+
+Boot-guard flags (which one-boot switches the guard re-arms after a verified boot):
+
+```
+sudo mkdir -p /usr/local/navi48/nb
+grep -v '^#' $P/defaults/$CARD.always | while IFS='=' read -r f v; do
+  [ -n "$f" ] && printf '%s' "$v" | sudo tee "/usr/local/navi48/nb/$f" >/dev/null
+done
+```
+
+Owner, permissions, quarantine (launchd refuses programs that are not root-owned or that carry the download flag):
+
+```
+for d in /Library/Extensions/RDNA4FB.kext /Library/Extensions/Navi48Accel.kext /Library/GPUBundles/Navi48Metal.bundle \
+         /Library/GPUBundles/Navi48VADriver.bundle /Library/GPUBundles/AMDRadeonVADriver2.bundle /usr/local/navi48; do
+  [ -e "$d" ] || continue
+  sudo chown -R root:wheel "$d"; sudo chmod -R go-w "$d"; sudo chmod -R a+rX "$d"; sudo xattr -dr com.apple.quarantine "$d"
+done
+sudo chown root:wheel /Library/GPUBundles/Navi48Metal.metal4-*; sudo chmod 644 /Library/GPUBundles/Navi48Metal.metal4-*
+```
+
+The desktop service only starts programs whose checksums are in its manifest
+(`/usr/local/navi48/desktop/manifest.json`: driver versions, macOS build, file hashes). Write it with the `manifest` command of
+this repository's [`n48-install-root.sh`](n48-install-root.sh) (it reads files, writes only the manifest; release DMGs up to rc5c
+do not have this command yet). Run it again after you replace a driver file or update macOS:
+
+```
+sudo sh /path/to/repo/installer/n48-install-root.sh manifest /Volumes/EFI
+```
+
+### 6. NVRAM switches
+
+```
+grep -v '^#' $P/defaults/$CARD.nvram | while IFS='=' read -r k v; do
+  case "$k" in navi48-*) sudo nvram "$k=$v" ;; esac
+done
+```
+
+### 7. Optional: the apps
+
+```
+sudo mkdir -p /Applications/RDNA4
+sudo cp -R "apps/RDNA4 Settings.app" "apps/RDNA4 Report.app" /Applications/RDNA4/
+sudo xattr -dr com.apple.quarantine /Applications/RDNA4
+```
+
+(Leave out RDNA4 Uninstall: it only undoes what the installer did.)
+
+### 8. Allow and restart
+
+```
+sudo kmutil load -p /Library/Extensions/RDNA4FB.kext
+sudo kmutil load -p /Library/Extensions/Navi48Accel.kext
+```
+
+Click **Allow** in System Settings -> Privacy & Security (macOS may ask for one more restart for it), then restart. The first boot
+takes 1-2 minutes before the desktop comes; wait.
 
 ### Manual uninstall
 
-Put back your `config.plist` backup, delete the files above, `sudo nvram -d <key>` for each switch, restart.
+1. Put back your `config.plist` backup (or remove the four `Kernel -> Add` entries you added and the driver's boot-args), and
+   delete `Navi48Bringup.kext` and `Navi48LocalAnchor.kext` from `EFI/OC/Kexts` (Lilu / AMFIAnchor only if nothing else uses them).
+2. Delete the files of steps 4, 5 and 7:
+
+```
+sudo launchctl bootout system /Library/LaunchDaemons/com.navi48.*.plist 2>/dev/null
+sudo rm -rf /Library/Extensions/RDNA4FB.kext /Library/Extensions/Navi48Accel.kext \
+  /Library/GPUBundles/Navi48Metal.bundle /Library/GPUBundles/Navi48VADriver.bundle /Library/GPUBundles/Navi48Metal.metal4-* \
+  /usr/local/navi48 /Library/LaunchDaemons/com.navi48.*.plist /Library/Logs/RDNA4 "/Library/Application Support/Navi48" \
+  /Applications/RDNA4
+```
+
+   Delete `/Library/GPUBundles/AMDRadeonVADriver2.bundle` only if you made it in step 4 (it holds just the link).
+3. NVRAM: `sudo nvram -d <key>` for every key in `defaults/<card>.nvram`, plus the ones RDNA4 Settings may have written:
+   `navi48-s3one navi48-fan-curve navi48-fan-zero navi48-n44 navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt`.
+4. To withdraw the signing trust: `sudo rm -rf "/Library/Application Support/RDNA4/Signing"` (after the anchor kext is gone).
+5. Restart.
 
 ## Firefox
 

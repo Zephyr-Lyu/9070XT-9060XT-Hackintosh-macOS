@@ -26,3 +26,7 @@ navi48-vcnhint=0x406407d0,0xa0000000
 navi48-fan-zero=1
 # rc4n: busy boost (0.0.988, verified on the reference card: Geekbench Metal 140k -> 154k, idle unchanged). 2 = every boot; delete to stop.
 navi48-boost=2
+# rc5c: real sleep (S3), every boot and as many sleeps per boot as wanted (kernel 0.1.87, Metal 237). The driver writes 3 while asleep and 2 after
+# a finished wake; a boot that reads 3 (forced restart during a sleep) keeps the Mac awake once and arms the sleep again for the next boot.
+# NVRAM navi48-s3one=1 = only one real sleep per boot (the rc5b behaviour). RX 9070 / 9070 XT only: never tested on an RX 9060 XT.
+navi48-s3=2

@@ -113,6 +113,16 @@ click **Allow** once in Privacy & Security, restart. Settings, report and uninst
 The installer edits your OpenCore `config.plist` (backed up first), adds the kexts and boot-args, creates a signing key that
 never leaves your Mac, and adds an OpenCore boot-menu entry that puts your old settings back.
 
+**Manual install (no installer).** Prefer to do it yourself? Every step the installer takes is written out in
+[installer/README-INSTALL.md -> Manual install](installer/README-INSTALL.md#manual-install-for-experts): which kexts go into
+`EFI/OC/Kexts` and in which `Kernel -> Add` order, which boot-args, the SIP setting, which files go into `/Library` and
+`/usr/local/navi48`, the NVRAM switches, and how to undo it all. The installer is only a convenience; it does not build or replace
+your EFI.
+
+> **Türkçe:** Kurulum programını kullanmak istemiyorsanız her adım elle nasıl yapılır,
+> [installer/README-INSTALL.md -> Manual install](installer/README-INSTALL.md#manual-install-for-experts) bölümünde yazıyor
+> (EFI'ye hangi kext'ler, `config.plist`'e hangi girdiler, `/Library`'ye hangi dosyalar, nasıl geri alınır).
+
 ## Repository layout
 
 | Folder | What | Licence |

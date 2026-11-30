@@ -5,6 +5,8 @@
 #   n48-install-root.sh plan <efi-mount> <release-dir>      what install would change, in plain words; changes nothing
 #   n48-install-root.sh install <efi-mount> <release-dir>
 #   n48-install-root.sh uninstall
+#   n48-install-root.sh manifest <efi-mount> write only the desktop service's manifest (for a manual install, see README-INSTALL.md;
+#                                            run again after replacing a driver file or updating macOS)
 #
 # Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
 # entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
@@ -379,7 +381,7 @@ do_uninstall() {
   awk -F'\t' '$1=="moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do [ -e "$f.rdna4-old" ] && mv "$f.rdna4-old" "$f" && log "restored $f"; done
   awk -F'\t' '$1=="efi-moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do mv "$f" "${f%.rdna4-old-*}" && log "restored ${f%.rdna4-old-*}"; done
   awk -F'\t' '$1=="nvram" {print $2}' "$RECEIPT" | while IFS= read -r k; do sys nvram -d "$k" 2>/dev/null || true; done   # a key already gone (one-boot switch) must not stop the uninstall
-  for k in navi48-n44 navi48-fan-curve navi48-fan-zero navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt; do sys nvram -d "$k" 2>/dev/null || true; done   # the settings the RDNA4 Settings app may have written (rc4p: and its RX 9060 XT step switches)
+  for k in navi48-s3 navi48-s3one navi48-s3multi navi48-s3regdiff navi48-n44 navi48-fan-curve navi48-fan-zero navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt; do sys nvram -d "$k" 2>/dev/null || true; done   # the settings the RDNA4 Settings app may have written (rc4p: and its RX 9060 XT step switches)
   rmdir "$R/Applications/RDNA4" 2>/dev/null || true
   mv "$RECEIPT" "$RECEIPT.uninstalled-$(date +%Y%m%d-%H%M%S)"
   log "uninstalled; restart to finish (the signing chain stays in $STATE/Signing; delete it to withdraw its trust)"
@@ -390,5 +392,9 @@ case "${1:-}" in
   plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
   install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
   uninstall) do_uninstall ;;
-  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | uninstall" ;;
+  manifest) [ $# -eq 2 ] || die "usage: manifest <efi-mount>"
+            [ -f "$2/EFI/OC/Kexts/Navi48Bringup.kext/Contents/Info.plist" ] || die "no Navi48Bringup.kext in $2/EFI/OC/Kexts"
+            [ -d "$R/usr/local/navi48/desktop" ] || die "/usr/local/navi48/desktop is missing: copy the services first"
+            gen_desktop_manifest "$2/EFI/OC/Kexts" ;;
+  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | uninstall | manifest <efi-mount>" ;;
 esac
