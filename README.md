@@ -69,6 +69,7 @@ never leaves your Mac, and adds an OpenCore boot-menu entry that puts your old s
 | `installer` | the one-click installer, settings, report and uninstall apps, release builder | MIT |
 | `tools/navi4xprobe` | a read-only identification kext for testers with new cards | MIT |
 | `tools/rdna4-control` | `RDNA4 Control.app`: fan curve editor, live hot spot / fan graph and menu-bar readout, busy boost, GPU clock floor (DMG in Releases) | MIT |
+| `tools/adobe-amd` | Adobe AMD Fix: automatic MKL patch so Photoshop / Premiere / Media Encoder run on AMD Ryzen, re-applied after every Adobe update; optional AdobeWatch (DMG in Releases) | MIT |
 | `tools/smcnavi48gpu` | `SMCNavi48GPU.kext` (VirtualSMC plugin: GPU temperatures as SMC keys) and the `n48smu` service that feeds it | MIT |
 | `docs` | design notes (RX 9060 XT plan, fan code review) | MIT |
 
