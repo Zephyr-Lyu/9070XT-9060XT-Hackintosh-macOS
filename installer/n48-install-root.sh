@@ -11,6 +11,8 @@
 # Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
 # entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
 # the driver's own NVRAM keys. Never: SIP, other kexts, other config.plist sections, the user's own anchors, a restart.
+# Uninstall records the EFI device in the receipt for new installs; for older receipts it finds the EFI by the unique backup name.
+# It validates the backup and restores config.plist before removing any driver file. If the receipt cannot be resolved, nothing is removed.
 # Testing: N48_ROOT=<dir> puts every system path under <dir>; N48_FAKE=1 replaces diskutil / nvram / kmutil / launchctl by log lines.
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -29,13 +31,84 @@ note() { echo "$1	$2" >> "$RECEIPT"; }     # receipt line: <kind>\t<value>
 
 # ---------- EFI ----------
 find_efi() {
-  if [ "${N48_FAKE:-0}" = 1 ]; then [ -n "${N48_EFI:-}" ] && printf 'fake\t%s\n' "$N48_EFI"; return 0; fi
+  if [ "${N48_FAKE:-0}" = 1 ]; then
+    [ -n "${N48_EFI:-}" ] && printf '%s\t%s\n' "${N48_EFI_DEVICE:-fake}" "$N48_EFI"
+    [ -n "${N48_EFI2:-}" ] && printf '%s\t%s\n' "${N48_EFI2_DEVICE:-fake}" "$N48_EFI2"
+    return 0
+  fi
   for dev in $(diskutil list | awk '/EFI/ {print $NF}' | grep '^disk'); do
     mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}')
     if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}'); fi
     [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ] && printf '%s\t%s\n' "$dev" "$mp"
   done
   return 0
+}
+
+receipt_value() { awk -F'\t' -v key="$1" '$1==key {print $2; exit}' "$RECEIPT"; }
+
+disk_info() {   # $1 = device or mount point, $2 = diskutil -plist key
+  if [ "${N48_FAKE:-0}" = 1 ]; then return 1; fi
+  diskutil info -plist "$1" 2>/dev/null | plutil -extract "$2" raw -o - - 2>/dev/null
+}
+
+map_efi_path() {   # map a path under the recorded mount to the mount found now
+  p=$1
+  case "$p" in
+    "$RECORDED_EFI"/*) printf '%s/%s\n' "$EFI" "${p#"$RECORDED_EFI"/}" ;;
+    *) printf '%s\n' "$p" ;;
+  esac
+}
+
+resolve_receipt_efi() {
+  RECORDED_EFI=$(receipt_value efi)
+  old_backup=$(receipt_value config-backup)
+  backup_name=${old_backup##*/}
+  want_dev=$(receipt_value efi-device)
+  want_uuid=$(receipt_value efi-uuid)
+  [ -n "$RECORDED_EFI" ] || die "receipt has no EFI mount point"
+  [ -n "$backup_name" ] || die "receipt has no config backup"
+
+  EFI=
+  if [ -f "$old_backup" ]; then
+    if [ "${N48_FAKE:-0}" = 1 ] || [ -z "$want_dev" ] || [ "$(disk_info "$RECORDED_EFI" DeviceIdentifier || true)" = "$want_dev" ]; then
+      EFI=$RECORDED_EFI
+    fi
+  fi
+  if [ -z "$EFI" ]; then
+    scan="$work/efi-candidates"
+    found="$work/efi-found"
+    : > "$found"
+    find_efi > "$scan"
+
+    if [ -n "$want_dev" ]; then
+      while IFS='	' read -r dev mount; do
+        [ "$dev" = "$want_dev" ] && printf '%s\t%s\n' "$dev" "$mount" >> "$found"
+      done < "$scan"
+    fi
+
+    if [ ! -s "$found" ] && [ -n "$want_uuid" ]; then
+      while IFS='	' read -r dev mount; do
+        have_uuid=$(disk_info "$mount" VolumeUUID || true)
+        [ "$have_uuid" = "$want_uuid" ] && printf '%s\t%s\n' "$dev" "$mount" >> "$found"
+      done < "$scan"
+    fi
+
+    if [ ! -s "$found" ]; then
+      while IFS='	' read -r dev mount; do
+        [ -f "$mount/EFI/OC/$backup_name" ] && printf '%s\t%s\n' "$dev" "$mount" >> "$found"
+      done < "$scan"
+    fi
+
+    n=$(wc -l < "$found" | tr -d ' ')
+    [ "$n" -eq 1 ] || die "cannot identify the EFI partition holding $backup_name (found $n candidates)"
+    IFS='	' read -r efi_dev EFI < "$found"
+  fi
+
+  CFG="$EFI/EFI/OC/config.plist"
+  BAK="$EFI/EFI/OC/$backup_name"
+  [ -f "$CFG" ] || die "OpenCore config.plist is missing on $EFI"
+  [ -f "$BAK" ] || die "the pre-install config backup is missing on $EFI: nothing was removed"
+  log "EFI resolved at $EFI (${efi_dev:-mounted path})"
 }
 
 # ---------- config.plist (PlistBuddy, one command per call: many -c in one call abort on macOS 26) ----------
@@ -243,8 +316,13 @@ do_install() {
   else die "System Integrity Protection guards /Library/GPUBundles, so the driver cannot be installed yet. In EFI/OC/config.plist set NVRAM -> Add -> $GUID -> csr-active-config to 03000000, add csr-active-config under NVRAM -> Delete -> $GUID, restart and run RDNA4 Install again: nothing changed"; fi
   mkdir -p "$STATE"; chmod 755 "$STATE"; : > "$RECEIPT"; chmod 644 "$RECEIPT"
   note date "$(date '+%Y-%m-%d %H:%M:%S')"; note card "$card"; note efi "$EFI"
+  efi_device=$(disk_info "$EFI" DeviceIdentifier || true)
+  efi_uuid=$(disk_info "$EFI" VolumeUUID || true)
+  [ -n "$efi_device" ] && note efi-device "$efi_device"
+  [ -n "$efi_uuid" ] && note efi-uuid "$efi_uuid"
   stamp=$(date +%Y%m%d-%H%M%S)
   cp -p "$CFG" "$CFG.rdna4-backup-$stamp"; note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
+  note config-backup-sha256 "$(sha_of "$CFG.rdna4-backup-$stamp")"
   K="$EFI/EFI/OC/Kexts"
   # 1. EFI kexts: ours always; Lilu / AMFIAnchor only if the EFI has none
   for k in Navi48Bringup.kext; do
@@ -372,14 +450,43 @@ N48LINKS
 # ---------- uninstall ----------
 do_uninstall() {
   [ -f "$RECEIPT" ] || die "nothing to uninstall (no receipt)"
-  EFI=$(awk -F'\t' '$1=="efi" {print $2}' "$RECEIPT"); CFG="$EFI/EFI/OC/config.plist"
-  bak=$(awk -F'\t' '$1=="config-backup" {print $2}' "$RECEIPT")
-  if [ -n "$bak" ] && [ -f "$bak" ]; then cp -p "$bak" "$CFG"; log "config.plist restored from $bak"; else log "WARNING: config backup missing, config.plist left as is"; fi
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  resolve_receipt_efi
+
+  want_sha=$(receipt_value config-backup-sha256)
+  if [ -n "$want_sha" ] && [ "$(sha_of "$BAK")" != "$want_sha" ]; then
+    die "the pre-install config backup checksum does not match: nothing was removed"
+  fi
+  plutil -lint -s "$BAK" >/dev/null 2>&1 || die "the pre-install config backup is not a valid property list: nothing was removed"
+
+  awk -F'\t' '$1=="moved-aside" {print $2}' "$RECEIPT" > "$work/moved-aside"
+  while IFS= read -r f; do
+    [ -z "$f" ] || [ -e "$f.rdna4-old" ] || die "cannot restore $f: $f.rdna4-old is missing; nothing was removed"
+  done < "$work/moved-aside"
+
+  awk -F'\t' '$1=="efi-moved-aside" {print $2}' "$RECEIPT" > "$work/efi-moved-aside"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    mapped=$(map_efi_path "$f")
+    [ -e "$mapped" ] || die "cannot restore $(map_efi_path "${f%.rdna4-old-*}"): $mapped is missing; nothing was removed"
+  done < "$work/efi-moved-aside"
+
+  restore="$CFG.rdna4-restoring.$$"
+  cp -p "$BAK" "$restore" || die "cannot stage the pre-install config: nothing was removed"
+  plutil -lint -s "$restore" >/dev/null 2>&1 || { rm -f "$restore"; die "the staged config is invalid: nothing was removed"; }
+  mv -f "$restore" "$CFG" || { rm -f "$restore"; die "cannot replace config.plist: nothing was removed"; }
+  plutil -lint -s "$CFG" >/dev/null 2>&1 || die "config.plist is invalid after restore; files were kept"
+  sync
+  log "config.plist restored from $BAK"
+
   awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
+    f=$(map_efi_path "$f")
     case "$f" in */EFI/OC/Kexts/*|*/EFI/OC/Tools/RDNA4|*/EFI/OC/config.plist.rdna4-pre|*/EFI/OC/rdna4-restore.txt|"$R"/Library/*|"$R"/usr/local/navi48*|"$R"/Applications/RDNA4/*) rm -rf "$f"; log "removed $f" ;; *) log "kept unexpected path $f" ;; esac
   done
   awk -F'\t' '$1=="moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do [ -e "$f.rdna4-old" ] && mv "$f.rdna4-old" "$f" && log "restored $f"; done
-  awk -F'\t' '$1=="efi-moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do mv "$f" "${f%.rdna4-old-*}" && log "restored ${f%.rdna4-old-*}"; done
+  awk -F'\t' '$1=="efi-moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do
+    f=$(map_efi_path "$f"); mv "$f" "${f%.rdna4-old-*}" && log "restored ${f%.rdna4-old-*}"
+  done
   awk -F'\t' '$1=="nvram" {print $2}' "$RECEIPT" | while IFS= read -r k; do sys nvram -d "$k" 2>/dev/null || true; done   # a key already gone (one-boot switch) must not stop the uninstall
   for k in navi48-s3 navi48-s3one navi48-s3multi navi48-s3regdiff navi48-n44 navi48-fan-curve navi48-fan-zero navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt; do sys nvram -d "$k" 2>/dev/null || true; done   # the settings the RDNA4 Settings app may have written (rc4p: and its RX 9060 XT step switches)
   rmdir "$R/Applications/RDNA4" 2>/dev/null || true
