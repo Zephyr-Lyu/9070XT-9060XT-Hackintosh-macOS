@@ -161,10 +161,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
   while its shader is translated (the public package ships no ready-made shader cache).
 - Sleep: one real sleep per boot, power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet.
-- Safari does not use the card. Firefox needs the boot-arg `ipc_control_port_options=0` (not set by the installer).
+- Safari does not use the card.
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
-- A recurring APFS panic at root mount ("The global payload bytes pointer is NULL") is sometimes seen on the first boot
-  after an install; the next boot is fine. Its cause is not known yet (no third-party kext in the backtrace).
 - Releases so far are development builds (no project signature yet).
 
 ## Contributing
