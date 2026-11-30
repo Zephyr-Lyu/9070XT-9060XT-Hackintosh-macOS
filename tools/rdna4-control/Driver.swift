@@ -1,0 +1,147 @@
+// Driver.swift - what RDNA4 Control reads from and writes to the RDNA4 driver.
+//
+// Reads (no administrator rights needed):
+//   - IOAccelerator "PerformanceStatistics": the GPU hot spot temperature and the fan speed (Accel 0.0.16 fills them every 2 s
+//     from the thermal controller registers; reading them costs the GPU nothing).
+//   - Navi48Bringup's registry properties: the fan setting in force, busy boost, idle fix, GFX clock minimum.
+//   - NVRAM (IODeviceTree:/options): the settings saved for the next boot.
+// Writes (through macOS's own administrator dialog; this app never sees the password): only the driver's own NVRAM keys
+//   navi48-fan-curve, navi48-fan-zero, navi48-boost, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
+// Everything written takes effect at the next restart: the kernel driver applies fan and clock settings only at boot.
+import Foundation
+import IOKit
+
+struct LiveSample: Identifiable, Equatable {
+    let id = UUID()
+    let time: Date
+    let hotspotC: Int
+    let fanRPM: Int
+}
+
+enum Driver {
+    // ---- live readings ----
+    static func readLive() -> (hotspot: Int, fan: Int)? {
+        var it: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(it) }
+        var svc = IOIteratorNext(it)
+        while svc != 0 {
+            defer { IOObjectRelease(svc); svc = IOIteratorNext(it) }
+            guard let ps = IORegistryEntryCreateCFProperty(svc, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] else { continue }
+            if let t = ps["Temperature(C)"] as? Int, let f = ps["Fan Speed(RPM)"] as? Int { return (t, f) }
+        }
+        return nil
+    }
+
+    // ---- kernel driver properties ----
+    static func bringupProperty(_ key: String) -> String? {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Bringup"))
+        guard svc != 0 else { return nil }
+        defer { IOObjectRelease(svc) }
+        guard let v = IORegistryEntryCreateCFProperty(svc, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else { return nil }
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return String(describing: v)
+    }
+
+    // ---- NVRAM ----
+    static func nvram(_ key: String) -> String? {
+        let opts = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/options")
+        guard opts != 0 else { return nil }
+        defer { IOObjectRelease(opts) }
+        guard let v = IORegistryEntryCreateCFProperty(opts, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() else { return nil }
+        if let d = v as? Data { return String(decoding: d, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)) }
+        if let s = v as? String { return s.trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)) }
+        return nil
+    }
+
+    static func versions() -> (kernel: String, metal: String) {
+        var kernel = "?"
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/kextstat"); p.arguments = ["-l", "-b", "com.navi48.bringup"]
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+        if (try? p.run()) != nil {
+            p.waitUntilExit()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            if let r = out.range(of: #"\((\d+\.\d+\.\d+)\)"#, options: .regularExpression) { kernel = String(out[r]).trimmingCharacters(in: CharacterSet(charactersIn: "()")) }
+        }
+        let plist = NSDictionary(contentsOfFile: "/Library/GPUBundles/Navi48Metal.bundle/Contents/Info.plist")
+        let metal = (plist?["CFBundleVersion"] as? String) ?? "?"
+        return (kernel, metal)
+    }
+
+    // ---- writing (administrator dialog) ----
+    /// Runs the shell commands as root through macOS's administrator dialog. Returns nil on success, else the error text.
+    static func runAsAdmin(_ commands: [String], prompt: String) -> String? {
+        let script = (commands + ["/usr/sbin/nvram -s 2>/dev/null", "/bin/sync"]).joined(separator: " && ")
+        let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let p = prompt.replacingOccurrences(of: "\"", with: "'")
+        let source = "do shell script \"\(escaped)\" with administrator privileges with prompt \"\(p)\""
+        var err: NSDictionary?
+        guard let s = NSAppleScript(source: source) else { return "AppleScript oluşturulamadı" }
+        _ = s.executeAndReturnError(&err)
+        if let err { return (err[NSAppleScript.errorMessage] as? String) ?? "\(err)" }
+        return nil
+    }
+
+    static func restart() {
+        var err: NSDictionary?
+        NSAppleScript(source: "tell application \"System Events\" to restart")?.executeAndReturnError(&err)
+    }
+}
+
+// ---- the fan curve and the kernel's rules for it (n48_fan_pure.h) ----
+struct FanPoint: Equatable { var temp: Int; var pwm: Int }
+
+struct FanCurve: Equatable {
+    var points: [FanPoint]          // exactly five, hot spot C : fan %
+
+    static let pointCount = 5
+    var nvramValue: String { points.map { "\($0.temp):\($0.pwm)" }.joined(separator: ",") }
+
+    init(points: [FanPoint]) { self.points = points }
+    init?(_ s: String) {
+        let parts = s.replacingOccurrences(of: " ", with: ",").split(separator: ",").filter { !$0.isEmpty }
+        guard parts.count == Self.pointCount else { return nil }
+        var pts: [FanPoint] = []
+        for p in parts {
+            let tp = p.split(separator: ":"); guard tp.count == 2, let t = Int(tp[0]), let f = Int(tp[1]) else { return nil }
+            pts.append(FanPoint(temp: t, pwm: f))
+        }
+        points = pts
+    }
+
+    struct Limits { var tempMin = 25, tempMax = 100, pwmMin = 30, pwmMax = 100 }
+
+    /// The same checks the kernel makes before it uploads a curve (it checks again at boot against the board's own limits).
+    func problem(_ l: Limits) -> String? {
+        guard points.count == Self.pointCount else { return "Eğride tam 5 nokta olmalı." }
+        for (i, p) in points.enumerated() {
+            if p.temp < l.tempMin || p.temp > l.tempMax { return "Nokta \(i + 1): sıcaklık \(l.tempMin)–\(l.tempMax) °C arasında olmalı." }
+            if p.pwm < l.pwmMin || p.pwm > l.pwmMax { return "Nokta \(i + 1): fan %\(l.pwmMin)–%\(l.pwmMax) arasında olmalı." }
+            if i > 0 && p.temp <= points[i - 1].temp { return "Nokta \(i + 1): sıcaklık bir öncekinden yüksek olmalı." }
+            if i > 0 && p.pwm < points[i - 1].pwm { return "Nokta \(i + 1): fan bir öncekinden düşük olamaz." }
+        }
+        if points[4].pwm < 50 { return "Son nokta en az %50 olmalı (sürücünün güvenlik kuralı)." }
+        if points[4].temp > 95 { return "Son nokta en fazla 95 °C olabilir (sürücünün güvenlik kuralı)." }
+        return nil
+    }
+
+    /// Fan % the curve asks for at a temperature (linear between points, flat outside), for the live marker.
+    func pwm(at t: Double) -> Double {
+        guard let f = points.first, let l = points.last else { return 0 }
+        if t <= Double(f.temp) { return Double(f.pwm) }
+        if t >= Double(l.temp) { return Double(l.pwm) }
+        for i in 1..<points.count where t <= Double(points[i].temp) {
+            let a = points[i - 1], b = points[i]
+            return Double(a.pwm) + (t - Double(a.temp)) / Double(b.temp - a.temp) * Double(b.pwm - a.pwm)
+        }
+        return Double(l.pwm)
+    }
+
+    static let presets: [(name: String, curve: FanCurve?, note: String)] = [
+        ("Sessiz", FanCurve("56:30,66:37,76:46,82:54,86:60"), "Eski sessiz eğri: fan en fazla %60 (~2400 rpm). Oyunda 90 °C üstüne çıkabilir."),
+        ("Dengeli", FanCurve("56:30,66:37,76:46,84:62,90:85"), "Masaüstünde sessiz, 84 °C üstünde fan hızlanır. Önerilen."),
+        ("Serin", FanCurve("40:35,55:50,65:65,75:80,85:100"), "Kart serin kalır, fan sesi daha çok."),
+        ("Otomatik", nil, "Kartın kendi eğrisi (sürücü hiçbir eğri yüklemez)."),
+    ]
+}

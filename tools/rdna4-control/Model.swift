@@ -1,0 +1,119 @@
+// Model.swift - the app state: live samples every second, driver state every 5 s, the edited settings.
+import Foundation
+import SwiftUI
+
+@MainActor
+final class Model: ObservableObject {
+    @Published var samples: [LiveSample] = []
+    @Published var hotspot: Int? = nil
+    @Published var fan: Int? = nil
+
+    // in force (what the kernel driver reports for this boot)
+    @Published var fanSettings = ""          // Navi48,FanSettings
+    @Published var curveInForce: FanCurve? = nil
+    @Published var zeroInForce: Bool? = nil  // true = fans may stop (Zero RPM on)
+    @Published var limits = FanCurve.Limits()
+    @Published var boostInForce = false
+    @Published var idleFix = ""
+    @Published var gfxMinInForce = ""
+    @Published var kernelVersion = "?"
+    @Published var metalVersion = "?"
+
+    // saved for the next boot (NVRAM / guard file)
+    @Published var curveSaved: FanCurve? = nil
+    @Published var zeroSaved: Bool? = nil
+    @Published var boostSaved = false
+    @Published var gfxMinSaved: Int? = nil
+
+    // edited in the window
+    @Published var editCurve = FanCurve("56:30,66:37,76:46,84:62,90:85")!
+    @Published var message: String? = nil
+    @Published var busy = false
+
+    private var timer: Timer?
+    private var tick = 0
+    let historySeconds = 600
+
+    init() {
+        let v = Driver.versions(); kernelVersion = v.kernel; metalVersion = v.metal
+        refreshState()
+        if let c = curveSaved ?? curveInForce { editCurve = c }
+        sample()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sample() }
+        }
+    }
+
+    func sample() {
+        if let r = Driver.readLive() {
+            hotspot = r.hotspot; fan = r.fan
+            samples.append(LiveSample(time: Date(), hotspotC: r.hotspot, fanRPM: r.fan))
+            let cut = Date().addingTimeInterval(-Double(historySeconds))
+            if let i = samples.firstIndex(where: { $0.time >= cut }), i > 0 { samples.removeFirst(i) }
+        }
+        tick += 1
+        if tick % 5 == 0 { refreshState() }
+    }
+
+    func refreshState() {
+        fanSettings = Driver.bringupProperty("Navi48,FanSettings") ?? ""
+        // "zero 0, curve 56:30 66:37 76:46 84:62 90:85; IN FORCE; board limits found (temp 25..100 C, fan 30..100 %)"
+        if let r = fanSettings.range(of: #"curve ([0-9: ]+);"#, options: .regularExpression) {
+            let s = fanSettings[r].dropFirst(6).dropLast(1)
+            curveInForce = FanCurve(String(s))
+        } else { curveInForce = nil }
+        if let r = fanSettings.range(of: #"zero (\d)"#, options: .regularExpression) { zeroInForce = fanSettings[r].hasSuffix("1") } else { zeroInForce = nil }
+        if let r = fanSettings.range(of: #"temp (\d+)\.\.(\d+) C, fan (\d+)\.\.(\d+)"#, options: .regularExpression) {
+            let nums = fanSettings[r].split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            // "board limits not found (temp 0..0 C, fan 0..0 %)" (seen on an RX 9060 XT): keep the defaults instead of an empty range
+            if nums.count == 4, nums[1] > nums[0], nums[3] > nums[2] { limits = FanCurve.Limits(tempMin: nums[0], tempMax: nums[1], pwmMin: nums[2], pwmMax: nums[3]) }
+        }
+        boostInForce = (Driver.bringupProperty("Navi48,BusyBoost") ?? "").hasPrefix("on")
+        let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
+        idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "kapalı (kart masaüstünde de tam saatte)" : "açık (kart boşta dinleniyor)"
+        gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
+
+        curveSaved = Driver.nvram("navi48-fan-curve").flatMap { FanCurve($0) }
+        zeroSaved = Driver.nvram("navi48-fan-zero").map { $0 != "0" }
+        boostSaved = Driver.nvram("navi48-boost") == "2"
+        gfxMinSaved = (try? String(contentsOfFile: "/usr/local/navi48/nb/always-gfxmin", encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Settings saved but not in force yet (they need a restart).
+    var pendingChanges: [String] {
+        var out: [String] = []
+        if curveSaved != curveInForce { out.append("Fan eğrisi") }
+        if let z = zeroSaved, z != zeroInForce { out.append("Fanların durması") }
+        if boostSaved != boostInForce { out.append("Busy boost") }
+        if let g = gfxMinSaved {
+            if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU saat alt sınırı") }
+        } else if gfxMinInForce.contains("MHz") { out.append("GPU saat alt sınırı") }
+        return out
+    }
+
+    // ---- saving ----
+    private func save(_ commands: [String], what: String) {
+        busy = true; message = nil
+        let err = Driver.runAsAdmin(commands, prompt: "RDNA4 Control: \(what) kaydedilecek (yeniden başlatınca geçerli olur).")
+        busy = false
+        refreshState()
+        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Vazgeçildi, hiçbir şey değişmedi." : "Kaydedilemedi: \(err)" }
+        else { message = "\(what) kaydedildi. Yeniden başlatınca geçerli olur." }
+    }
+
+    func saveCurve() {
+        guard editCurve.problem(limits) == nil else { return }
+        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan eğrisi")
+    }
+    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Otomatik fan") }
+    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan durma ayarı") }
+    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram -d navi48-boost"], what: on ? "Busy boost (açık)" : "Busy boost (kapalı)") }
+    func saveGfxMin(_ mhz: Int?) {
+        if let mhz {
+            guard (300...2000).contains(mhz) else { return }
+            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: "GPU saat alt sınırı (\(mhz) MHz)")
+        } else {
+            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: "GPU saat alt sınırı (kapalı)")
+        }
+    }
+}
