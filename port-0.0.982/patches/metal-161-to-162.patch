@@ -1,0 +1,77 @@
+--- Navi48Device.m.161	2026-11-20 23:25:46
++++ Navi48Device.m.162	2026-11-20 23:41:31
+@@ -6978,6 +6978,7 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
++    NSMutableArray *_canon;   // Metal 162: textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
+     BOOL _bkIn;   // Metal 161: this buffer is counted in the process's GPU backlog (from its submission to its end)
+     dispatch_semaphore_t _swSem;   // Metal 160: -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
+     IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Metal 158: surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
+@@ -7004,6 +7005,7 @@
+ - (BOOL)n48M77CPUIndirect;
+ - (void)n48PdFire;   // Metal 152
+ - (void)n48BkIn;   // Metal 161
++- (void)n48CanonNote:(id)t;   // Metal 162
+ - (BOOL)n48LateSchedule;   // Metal 157
+ - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;   // Metal 158
+ - (void)n48PoolDone;
+@@ -7528,6 +7530,7 @@
+ - (uint32_t)n48RwLeft { return _rwUsedUs >= 10000u ? 0u : 10000u - _rwUsedUs; }
+ - (void)n48RwCharge:(uint32_t)us { _rwUsedUs += us; }
+ - (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
++- (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
+ - (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+ - (void)n48PdFire {
+     { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Metal 161: off the GPU
+@@ -7908,6 +7911,32 @@
+     if (_ended) return _encErr == nil;
+     _ended = YES;
+     if (_encErr) { if (err) *err = _encErr; return NO; }   // never submit a command buffer whose encoding failed
++    // Metal 162 (20 Nov 2026): a texture that can be SAMPLED is left in its sampled layout at the end of every command buffer that used it as
++    // an attachment. The layout of an image is tracked once per texture, at ENCODING time, while the GPU runs the buffers in COMMIT order.
++    // A renderer that encodes its passes on several threads (Rise of the Tomb Raider: two task-queue threads plus the submitting one) can
++    // encode "sample the shadow / depth texture" before "render into it" although the render comes first on the GPU: the sampling pass then
++    // recorded no transition (the tracker still said "sampled", from the frame before), the render left the image in the attachment layout
++    // with its depth compression live, and the sample read it undecompressed. Card: in the Geothermal Valley scene one frame in four had a
++    // shadow mask of zero (frame dumps: mask mean 0.0007 instead of 0.124, lighting 0.0003 instead of 0.127), i.e. a picture with fog and
++    // no light, flickering with the good frames. With every buffer returning its attachments to the sampled layout, a buffer encoded at
++    // any time may assume that layout for a texture it only samples; the transition (a decompress) is recorded where the writer ends.
++    // Applications only; IOSurface textures keep their own rules. Off: /private/tmp/n48m-nocanon.
++    if (_canon.count) {
++        static _Atomic int st; int v = atomic_load(&st);
++        if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nocanon", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 162: sampled textures leave every command buffer in the sampled layout (/private/tmp/n48m-nocanon turns it off)"); }
++        if (v == 1) {
++            static _Atomic uint64_t nCanon;
++            for (N48Texture *t in _canon) {
++                if (!([t usage] & MTLTextureUsageShaderRead) || [t n48IsIOS]) continue;
++                const VkImageLayout l = [t layout];
++                if (l != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && l != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) continue;
++                n48_tex_to(_vk, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++                const uint64_t k = atomic_fetch_add(&nCanon, 1) + 1;
++                if (k <= 3 || k % 50000 == 0) N48LOG("Metal 162: transition #%llu: texture %p (%lux%lu pf %lu) back to the sampled layout at the end of its command buffer", (unsigned long long)k, (__bridge void *)t, (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.pixelFormat);
++            }
++        }
++        _canon = nil;
++    }
+     {   // Metal 132: a shadow is written back once per buffer (several textures may share it); a GPU write that bypassed a shadow bumps the surface's seed at completion
+         struct n48sh_e *done[16]; int nd_ = 0;
+         for (N48Texture *t in _iow) {
+@@ -8597,7 +8626,7 @@
+         _cvs[na] = (VkClearValue){ .color = { .float32 = { (float)c.red, (float)c.green, (float)c.blue, (float)c.alpha } } };
+         if (freshAtt) { _cvs[na] = (VkClearValue){ .color = { .uint32 = { 0u, 0u, 0u, 0u } } }; n48_fresh_counted(t, ca.loadAction == MTLLoadActionLoad ? "first pass loads" : "first pass does not care"); }
+         [t setLayout:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL];
+-        [_cb n48Retain:t];
++        [_cb n48Retain:t]; [_cb n48CanonNote:t];
+         // bundle 10: store action / multisample resolve.  The attachment itself is always stored; a resolve texture receives vkCmdResolveImage at endEncoding (a pass may be split, so never inside it).
+         _slvl[na] = (uint32_t)lvl; _sslice[na] = (uint32_t)ca.slice; _sact[na] = (NSUInteger)ca.storeAction; _rtex[na] = ca.resolveTexture; _rlvl[na] = (uint32_t)ca.resolveLevel; _rslice[na] = (uint32_t)ca.resolveSlice;
+         { n48sa_t sat; if (!n48sa_map((unsigned long)ca.storeAction, ca.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: attachment %lu: %s; refused", (unsigned long)i, sat.why); return nil; }
+@@ -8640,7 +8669,7 @@
+         if (ops2.depthZero || ops2.stencilZero) n48_fresh_counted(dt, ops2.depthZero && ops2.stencilZero ? "first pass loads depth + stencil" : ops2.stencilZero ? "first pass loads stencil" : "first pass loads depth");
+         views[na] = [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc]; _views[na] = views[na]; _tex[na] = dt; _dsVkFmt = [dt vkFormat]; _nd = 1;
+         [dt setLayout:VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL];
+-        [_cb n48Retain:dt];
++        [_cb n48Retain:dt]; [_cb n48CanonNote:dt];
+         N48LOGR("render pass: depth/stencil attachment %p pixel format %lu (vk %d) aspects 0x%x level %lu slice %lu, %lu sample(s), depth load %u store %u, stencil load %u store %u", (__bridge void *)dt, (unsigned long)dt.pixelFormat, [dt vkFormat], asp,
+                 (unsigned long)lvl, (unsigned long)slc, (unsigned long)tsm, ops.depthLoad, ops.depthStore, ops.stencilLoad, ops.stencilStore);
+     }

@@ -1,0 +1,27 @@
+--- Navi48Device.m.158	2026-11-20 22:52:09
++++ Navi48Device.m.159	2026-11-20 22:57:49
+@@ -1648,7 +1648,8 @@
+ static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
+ static BOOL n48pw_writer_on(void) {
+     int v = atomic_load(&N48PW.state);
+-    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-noreadwait", F_OK) == 0) ? 2 : 1; atomic_store(&N48PW.state, v); if (v == 1) N48LOG("Metal 158: pending GPU writes are marked on their IOSurface for WindowServer (/private/tmp/n48m-noreadwait turns it off)"); }
++    // Metal 159: OFF unless /private/var/tmp/n48m-readwait exists (see n48rw_wait).
++    if (!v) { v = (!n48_is_ws() && access("/private/var/tmp/n48m-readwait", F_OK) == 0) ? 1 : 2; atomic_store(&N48PW.state, v); if (v == 1) N48LOG("Metal 158: pending GPU writes are marked on their IOSurface for WindowServer (switch file present)"); }
+     return v == 1;
+ }
+ static void n48pw_add(IOSurfaceRef s, int d) {   // +1: a committed command buffer writes s; -1: it is finished
+@@ -1665,8 +1666,12 @@
+ static uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
+     if (!s || !leftUs) return 0;
+     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&N48RW.next);
+-    if (now >= nx && atomic_compare_exchange_strong(&N48RW.next, &nx, now + 1000000000ull)) atomic_store(&N48RW.off, access("/private/tmp/n48m-noreadwait", F_OK) == 0 ? 1 : 0);
+-    if (atomic_load(&N48RW.off)) return 0;
++    // Metal 159 (20 Nov 2026): OFF unless /private/var/tmp/n48m-readwait exists (looked at once a second). Card, Unigine Heaven: WindowServer
++    // waited 4000 times in two minutes, 1866 of them the full 10 ms (32 s of waiting in all) and the picture still jumped back: the OpenGL
++    // layer keeps writing its window surfaces without a pause, so there is no moment without a pending write. The mechanism stays for
++    // experiments; it must not cost the desktop 10 ms a frame by default.
++    if (now >= nx && atomic_compare_exchange_strong(&N48RW.next, &nx, now + 1000000000ull)) atomic_store(&N48RW.off, access("/private/var/tmp/n48m-readwait", F_OK) == 0 ? 0 : 1);
++    if (atomic_load(&N48RW.off) || !nx) return 0;
+     atomic_fetch_add(&N48RW.checks, 1);
+     uint64_t t0 = 0; int out = 0;
+     for (;;) {

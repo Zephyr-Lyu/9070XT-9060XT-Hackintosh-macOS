@@ -1,0 +1,13 @@
+--- src/Navi48Device.m.190	2026-11-22 05:20:38
++++ src/Navi48Device.m	2026-11-22 05:20:38
+@@ -1131,7 +1131,9 @@
+ // Metal 46: the per-BO host import limit this bundle asks the kernel for. 64 MiB until Metal 45 (kext <= 0.0.838); kext 0.0.839 accepts 128 MiB,
+ // which lets the display surfaces of the scaled modes (6016 x 3384 = 81.6 MB, 6720 x 3780 = 101.6 MB) be imported as one shared buffer each.
+ // An older kext still refuses above 64 MiB: the import then fails and the F1 fallback (GPU-only texture) is taken exactly as before.
+-#define N48_IMPORT_MAX_BO (128ULL << 20)
++// Metal 191: 256 MiB with kext 0.0.985 (2x-scaled half-float app windows: Premiere 6016 x 3082 x 8 = 141.5 MiB). With an older kext the kernel
++// refuses above its own limit and the F1 fallback is taken exactly as before.
++#define N48_IMPORT_MAX_BO (256ULL << 20)
+ #define N48_OPT_NOZERO (1ULL << 40)   // internal marker in N48Buffer's options: the contents need not be zeroed (the upload ring)
+ typedef struct { int kind; VkDeviceMemory mem; uint8_t *map; uint64_t slab, off, size; uint32_t key; } N48Mem;   // kind 0 = own allocation, 1 = slab range, 2 = whole (recycled / recyclable)
+ static struct { BOOL on; pthread_mutex_t mu; n48p_pool p; BOOL reqOK; uint64_t lastTrim, lastSig; unsigned unchanged;

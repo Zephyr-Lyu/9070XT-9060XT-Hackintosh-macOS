@@ -1,0 +1,50 @@
+--- metal-build/src/Navi48Device.m.171	2026-11-21 01:55:34
++++ metal-build/src/Navi48Device.m.172	2026-11-21 02:17:08
+@@ -6052,9 +6052,47 @@
+     return n48_spv_lookup(ff, "fragment", err, fname, meta);
+ }
+ 
++// Metal 172 (21 Nov 2026): the position a vertex shader writes is INVARIANT. A depth pre-pass and the colour pass that follows it (depth
++// test Equal / LessEqual) draw the same mesh with two different vertex functions and need bit-identical depths. A Direct3D-style engine
++// takes that for granted; here RADV optimised the two functions' position arithmetic differently (fused multiply-adds), the depths differed
++// in the last bits and the depth test threw fragments away in patches: Lara's trousers in Rise of the Tomb Raider came out with black,
++// hatched-edged blotches (the "leopard" pattern; found with the pixel probe: not even the first instruction of the fragment shader ran
++// there). The module gets `Invariant` on its Position built-in (variable or block member), which makes RADV evaluate everything that
++// feeds it exactly as written. Applications only; /private/tmp/n48m-noinvariant turns it off. Returns a malloc'd copy, or NULL when the
++// module has no Position built-in, already carries the decoration, or does not parse.
++static uint32_t *n48_spv_invariant(const uint32_t *w, size_t nw, size_t *outw) {
++    if (nw < 6 || w[0] != 0x07230203u) return NULL;
++    size_t i = 5, at = 0; uint32_t target = 0, mem = 0; int member = 0;
++    while (i < nw) {
++        const uint32_t op = w[i] & 0xffffu, n = w[i] >> 16;
++        if (!n || i + n > nw) return NULL;
++        if (op == 54u) break;   // OpFunction: the annotations are over
++        if (op == 71u && n >= 3 && w[i + 2] == 18u) return NULL;                 // OpDecorate ... Invariant: nothing to add
++        if (op == 72u && n >= 4 && w[i + 3] == 18u) return NULL;                 // OpMemberDecorate ... Invariant
++        if (!at && op == 71u && n >= 4 && w[i + 2] == 11u && w[i + 3] == 0u) { target = w[i + 1]; member = 0; at = i + n; }                    // OpDecorate id BuiltIn Position
++        if (!at && op == 72u && n >= 5 && w[i + 3] == 11u && w[i + 4] == 0u) { target = w[i + 1]; mem = w[i + 2]; member = 1; at = i + n; }   // OpMemberDecorate struct member BuiltIn Position
++        i += n;
++    }
++    if (!at) return NULL;
++    const size_t add = member ? 4u : 3u; uint32_t *o = (uint32_t *)malloc((nw + add) * 4u);
++    if (!o) return NULL;
++    memcpy(o, w, at * 4u);
++    if (member) { o[at] = (4u << 16) | 72u; o[at + 1] = target; o[at + 2] = mem; o[at + 3] = 18u; }
++    else { o[at] = (3u << 16) | 71u; o[at + 1] = target; o[at + 2] = 18u; }
++    memcpy(o + at + add, w + at, (nw - at) * 4u);
++    *outw = nw + add; return o;
++}
+ static VkShaderModule n48_spv_module(const void *code, size_t bytes, const char *role, NSError **err) {
++    uint32_t *inv = NULL;
++    if (role && !strcmp(role, "vertex") && !n48_is_ws() && !(bytes & 3u)) {
++        static _Atomic int off = -1; int o = atomic_load(&off);
++        if (o < 0) { o = access("/private/tmp/n48m-noinvariant", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 172: vertex positions are %s", o ? "NOT marked invariant (/private/tmp/n48m-noinvariant)" : "invariant (/private/tmp/n48m-noinvariant turns it off)"); }
++        size_t nw2 = 0;
++        if (!o && (inv = n48_spv_invariant((const uint32_t *)code, bytes / 4u, &nw2)) != NULL) { code = inv; bytes = nw2 * 4u; }
++    }
+     VkShaderModuleCreateInfo smc = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = bytes, .pCode = code };
+     VkShaderModule m = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateShaderModule(N48R.dev, &smc, NULL, &m); n48t_add(&T1.shm, n48_now() - t_);
++    free(inv);
+     if (r != VK_SUCCESS) { if (err) *err = n48_err(42, [NSString stringWithFormat:@"vkCreateShaderModule(%s) = %d", role, r]); return VK_NULL_HANDLE; }
+     return m;
+ }

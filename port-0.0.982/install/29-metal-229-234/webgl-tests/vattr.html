@@ -1,0 +1,29 @@
+<!doctype html><html><body><script>
+const out=[];
+function run(name, intAttr, type, norm, Arr, scale, comps, stride, offset){
+ const c=document.createElement('canvas');c.width=c.height=8;const gl=c.getContext('webgl2');
+ const at = intAttr ? (type.startsWith('UNSIGNED')?(comps===2?'uvec2':'uvec4'):(comps===2?'ivec2':'ivec4')) : (comps===2?'vec2':'vec4');
+ const VS=`#version 300 es
+in ${at} a; void main(){ vec2 p = vec2(a.xy) / ${(norm||type==='HALF_FLOAT')?'1.0':scale.toFixed(1)}; gl_Position=vec4(p*2.0-1.0,0,1);}`, FS=`#version 300 es
+precision highp float; out vec4 o; void main(){o=vec4(0,1,0,1);}`;
+ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o;}
+ const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(p,0,'a');gl.linkProgram(p);gl.useProgram(p);
+ const P=[[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]]; const el=Arr.BYTES_PER_ELEMENT; const st=stride||comps*el; const buf=new ArrayBuffer(offset+st*6+16); 
+ for(let i=0;i<6;i++){const v=new Arr(buf, offset+i*st, comps); const enc=x=>type==='HALF_FLOAT'?(x?0x3C00:0):x*scale; v[0]=enc(P[i][0]); v[1]=enc(P[i][1]); if(comps>2){v[2]=0;v[3]=enc(1);}}
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,buf,gl.STATIC_DRAW);gl.enableVertexAttribArray(0);
+ if(intAttr) gl.vertexAttribIPointer(0,comps,gl[type],stride,offset); else gl.vertexAttribPointer(0,comps,gl[type],norm,stride,offset);
+ gl.clearColor(1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,6);
+ const px=new Uint8Array(4);gl.readPixels(4,4,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+ out.push(name+' => '+px.join(',')+' e'+gl.getError());
+}
+const T=[
+ ['I SHORT2','1','SHORT',0,Int16Array,1000,2,0,0],['I SHORT4','1','SHORT',0,Int16Array,1000,4,0,0],['I USHORT2','1','UNSIGNED_SHORT',0,Uint16Array,1000,2,0,0],
+ ['I INT2','1','INT',0,Int32Array,1000,2,0,0],['I UINT2','1','UNSIGNED_INT',0,Uint32Array,1000,2,0,0],['I BYTE4','1','BYTE',0,Int8Array,100,4,0,0],['I UBYTE4','1','UNSIGNED_BYTE',0,Uint8Array,100,4,0,0],
+ ['I SHORT2 stride12 off4','1','SHORT',0,Int16Array,1000,2,12,4],['I SHORT2 stride6 off2','1','SHORT',0,Int16Array,1000,2,6,2],['I UBYTE4 stride3?','1','UNSIGNED_BYTE',0,Uint8Array,100,4,8,1],
+ ['F SHORT2','','SHORT',false,Int16Array,1000,2,0,0],['F SHORT2 norm','','SHORT',true,Int16Array,32767,2,0,0],['F USHORT2 norm','','UNSIGNED_SHORT',true,Uint16Array,65535,2,0,0],
+ ['F BYTE4 norm','','BYTE',true,Int8Array,127,4,0,0],['F UBYTE4','','UNSIGNED_BYTE',false,Uint8Array,100,4,0,0],['F HALF2','','HALF_FLOAT',false,Uint16Array,1,2,0,0],
+ ['F SHORT2 stride6 off2','','SHORT',false,Int16Array,1000,2,6,2],['F FLOAT2 off4 stride12','','FLOAT',false,Float32Array,1,2,12,4],
+];
+for (const a of T) { try { run(a[0], !!a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]); } catch(e) { out.push(a[0]+' EXC '+e); } }
+for (const s of out) console.log('VATTR '+s);
+</script></body></html>

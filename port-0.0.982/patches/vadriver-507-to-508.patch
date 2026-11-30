@@ -1,0 +1,153 @@
+diff -ruN -x *.o va-bridge-507/Makefile va-bridge/Makefile
+--- va-bridge-507/Makefile	2026-11-24 07:04:19
++++ va-bridge/Makefile	2026-11-24 07:04:30
+@@ -95,7 +95,7 @@
+ n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
+ $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
+ 	mkdir -p $(N48R)/Contents/MacOS
+-	sed -e 's|<string>0.0.1</string>|<string>0.5.7</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>507</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
++	sed -e 's|<string>0.0.1</string>|<string>0.5.8</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>508</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+ 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
+ 	rm -rf $@.dSYM
+ 	codesign --force --sign - $(N48R)
+diff -ruN -x *.o va-bridge-507/src/bridge.c va-bridge/src/bridge.c
+--- va-bridge-507/src/bridge.c	2026-11-24 07:04:19
++++ va-bridge/src/bridge.c	2026-11-24 07:14:59
+@@ -3,6 +3,7 @@
+ #include <stdatomic.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
+ #include <time.h>
+ static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+ 
+@@ -24,6 +25,8 @@
+     const uint8_t *view; /* REVIEW 936: the session's system-memory picture, mapped read-only by the kernel (NULL = BO output) */
+     uint8_t *in;         /* REVIEW 940 (kernel 0.0.940+): the view's writable bitstream tail (NULL = bitstream BO) */
+     int small_bos;       /* kernel 0.0.943+: the two BOs are names only (64 KiB); every picture must come through the view */
++    int surface_ok;      /* 0.5.8 (kernel 0.0.999+): the decoder may write the picture straight into the caller's surface */
++    uint64_t surfaced, unsurfaced; /* pictures written into the surface / that still went through the view */
+ };
+ 
+ const char *n48_reason_name(uint32_t reason) {
+@@ -176,6 +179,7 @@
+      * bitstream BO is likewise only a name once the frame travels in the view. */
+     const int names_only = b->view && b->in && (r.flags & N48V_FLAG_SMALL_OUTPUT_BO);
+     b->small_bos = names_only;
++    b->surface_ok = b->view && (r.flags & N48V_FLAG_SURFACE) && access("/private/tmp/n48va-nosurface", F_OK) != 0; /* 0.5.8 */
+     return make_bo(b, names_only ? 65536u : N48V_MAX_BITSTREAM, &b->input) &&
+            make_bo(b, names_only ? 65536u : r.output_bytes, &b->output) &&
+            b->input.handle != b->output.handle;
+@@ -192,6 +196,31 @@
+     return b;
+ }
+ 
++/* 0.5.8 (kernel 0.0.999, N48V_OUT_SURFACE): ask the decoder to write the picture straight into the caller's locked surface, so the
++ * copy of every picture through the view (n48_nv12_copy: about a third of a core at 4K60) disappears. Only for a surface the kernel can
++ * take as it is: page-aligned base, luma at offset 0, both planes with the same pitch (a multiple of 256, at least the row), the second
++ * plane at a multiple of 256 after at least align(height, 16) luma rows and with room for its rows. Otherwise, or when the kernel cannot
++ * wire it this time (no N48V_FLAG_SURFACE in the reply), the picture comes through the view and is copied as before. */
++static int surface_target(struct n48_bridge *b, const struct n48_nv12_view *dst, uint32_t height, struct n48v_decode *d) {
++    if (!b->surface_ok || !b->view || !dst || !dst->base || ((uintptr_t)dst->base & 4095u) || dst->y_offset ||
++        dst->y_pitch != dst->uv_pitch || (dst->y_pitch & 255u) || dst->y_pitch > 16384u || dst->width > dst->y_pitch ||
++        (dst->uv_offset & 255u)) return 0;
++    const uint64_t h16 = ((uint64_t)height + 15u) & ~15ull;
++    if ((uint64_t)dst->uv_offset < (uint64_t)dst->y_pitch * h16) return 0;
++    const uint64_t end = ((uint64_t)dst->uv_offset + (uint64_t)dst->y_pitch * (h16 / 2u) + 4095u) & ~4095ull;
++    /* the kernel (review 999 #2) keeps 96 rows of its 32 MiB window free after the range, for streams that code more rows */
++    if (end > dst->bytes || end + (uint64_t)dst->y_pitch * 96u > (32ull << 20)) return 0;
++    d->reserved |= N48V_OUT_SURFACE;
++    d->output_offset = (uint64_t)(uintptr_t)dst->base;
++    d->output_pitch = (uint32_t)dst->y_pitch;
++    d->output_chroma_offset = (uint32_t)dst->uv_offset;
++    return 1;
++}
++static void surface_count(struct n48_bridge *b, int asked, int served) {
++    if (!asked) return;
++    if (served) b->surfaced++; else b->unsurfaced++;
++}
++
+ int n48_bridge_decode(struct n48_bridge *b, const uint8_t *au, size_t bytes,
+                       const struct n48_nv12_view *dst, uint64_t cookie,
+                       struct n48_completion *completion) {
+@@ -215,6 +244,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u; /* N48V_OUT_SYSTEM */
++    const int surf = surface_target(b, dst, p->config.height, &d);
+     if (p->bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0,
+         b->layout.chroma_offset, b->layout.pitch, b->layout.pitch,
+@@ -241,6 +271,10 @@
+         event(b, "DECODE-fence", N48_ERROR, reply.reason);
+         goto poison;
+     }
++    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
++    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
++        /* 0.5.8: the picture is already in the caller's surface */
++    } else {
+     if (b->view && (reply.flags & 32u)) { /* N48V_FLAG_SYSTEM_OUTPUT: the picture is in the mapped system buffer */
+         src.base = (uint8_t *)(uintptr_t)b->view;
+         src.bytes = b->layout.output_bytes;
+@@ -248,6 +282,7 @@
+     } else if (b->small_bos) goto poison; /* names-only BOs: the picture can only be in the view */
+     else if (b->view) b->view = NULL; /* asked but not served: stay on the BO from now on */
+     if (!n48_nv12_copy(dst, &src)) goto poison;
++    }
+     b->t_call = t1 - t0;
+     b->t_copy = now_ns() - t1;
+     b->kernel_us = reply.elapsed_us;
+@@ -304,6 +339,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u;
++    const int surf = surface_target(b, dst, info.height, &d);
+     if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+         b->layout.pitch, info.width * sample, info.height};
+@@ -319,6 +355,10 @@
+         event(b, "DECODE-fence", N48_ERROR, reply.reason);
+         goto poison;
+     }
++    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
++    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
++        /* 0.5.8: the picture is already in the caller's surface */
++    } else {
+     if (b->view && (reply.flags & 32u)) {
+         src.base = (uint8_t *)(uintptr_t)b->view;
+         src.bytes = b->layout.output_bytes;
+@@ -326,6 +366,7 @@
+     } else if (b->small_bos) goto poison;
+     else if (b->view) b->view = NULL;
+     if (!n48_nv12_copy(dst, &src)) goto poison;
++    }
+     b->t_call = t1 - t0;
+     b->t_copy = now_ns() - t1;
+     b->kernel_us = reply.elapsed_us;
+@@ -383,6 +424,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u;
++    const int surf = surface_target(b, dst, in->height, &d);
+     if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+         b->layout.pitch, in->width * sample, in->height};
+@@ -401,6 +443,10 @@
+         event(b, "DECODE-fence", N48_ERROR, reply.reason);
+         goto poison;
+     }
++    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
++    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
++        /* 0.5.8: the picture is already in the caller's surface */
++    } else {
+     if (b->view && (reply.flags & 32u)) {
+         src.base = (uint8_t *)(uintptr_t)b->view;
+         src.bytes = b->layout.output_bytes;
+@@ -408,6 +454,7 @@
+     } else if (b->small_bos) goto poison;
+     else if (b->view) b->view = NULL;
+     if (!n48_nv12_copy(dst, &src)) goto poison;
++    }
+     b->t_call = t1 - t0;
+     b->t_copy = now_ns() - t1;
+     b->kernel_us = reply.elapsed_us;

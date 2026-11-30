@@ -1,0 +1,51 @@
+--- metal-build/src/Navi48Device.m.220final	2026-11-23 08:29:07
++++ metal-build/src/Navi48Device.m	2026-11-23 08:29:20
+@@ -7753,6 +7753,23 @@
+ // GPU order stays the commit order of the process), when someone waits on a command buffer (-waitUntilScheduled / -waitUntilCompleted),
+ // and at the latest N48B_DELAY_NS after its first command buffer. Off: /private/tmp/n48m-nobatch or /Library/GPUBundles/Navi48Metal.nobatch.
+ // ---------------------------------------------------------------------------------------------------------------
++// Metal 221 (23 Nov 2026): an OpenCL process waits for nearly every kernel (Geekbench calls clWaitForEvents after each one; its
++// machine-learning workloads run hundreds of small kernels per image), so the submit -> completion round trip is its speed. Measured
++// (lol-test/ocl/bench, launch + clFinish): 0.115 ms batched, 0.099 ms submitted at once; raw Vulkan (lol-test/fencelat) sees an
++// empty submit signalled after ~39 us when the fence is polled and ~49 us through vkWaitForFences. So in an OpenCL process command
++// buffers are not batched (Metal 178) and the completion thread polls the fence for up to 150 us before it blocks.
++// Off: /private/tmp/n48m-nocl221 (read once).
++static BOOL n48cl220_process(void);
++static BOOL n48cl221_latency(void) {
++    static int v = -1;
++    if (v < 0) { v = n48cl220_process() && access("/private/tmp/n48m-nocl221", F_OK) != 0; if (v) N48LOG("Metal 221: OpenCL process: no command buffer batching, fences polled for up to 150 us"); }
++    return v == 1;
++}
++static void n48cl221_spin(VkFence f) {
++    if (!n48cl221_latency() || !vkGetFenceStatus) return;
++    const uint64_t end = n48_now() + 150000ull;
++    while (vkGetFenceStatus(N48R.dev, f) == VK_NOT_READY && n48_now() < end) {}
++}
+ #define N48B_MAX 32
+ #define N48B_DELAY_NS 150000ull   // Metal 179: 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
+ @interface N48FenceBox : NSObject { @public VkFence f; }
+@@ -7766,7 +7783,7 @@
+ static BOOL n48b_on(void) {
+     int v = atomic_load(&N48B.state);
+     if (!v) {
+-        v = (n48_is_ws() || access("/private/tmp/n48m-nobatch", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.nobatch", F_OK) == 0) ? 2 : 1; atomic_store(&N48B.state, v);
++        v = (n48_is_ws() || access("/private/tmp/n48m-nobatch", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.nobatch", F_OK) == 0 || n48cl221_latency()) ? 2 : 1; atomic_store(&N48B.state, v);
+         if (v == 1) N48LOG("Metal 178: plain command buffers are submitted in batches of up to %d (at most %llu us late; /private/tmp/n48m-nobatch turns it off)", N48B_MAX, N48B_DELAY_NS / 1000ull);
+     }
+     return v == 1;
+@@ -7817,6 +7834,7 @@
+         __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
+         n48t_add(&T1.wake, n48_now() - tenq);
+         VkResult wr = VK_TIMEOUT; int slices = 0;
++        n48cl221_spin(fence);   // Metal 221
+         while (wr == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap (as for a single command buffer)
+             wr = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
+             if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
+@@ -7998,6 +8016,7 @@
+                     delivered = YES;
+                 }
+             }
++            if (!testWait) n48cl221_spin(fence);   // Metal 221
+             while (r == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap
+                 r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
+                 if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);

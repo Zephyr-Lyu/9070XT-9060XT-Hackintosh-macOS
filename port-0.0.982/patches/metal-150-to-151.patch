@@ -1,0 +1,105 @@
+--- Navi48Device.m.150	2026-11-20 21:21:38
++++ Navi48Device.m.151	2026-11-20 21:34:27
+@@ -1192,7 +1192,12 @@
+ // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
+ static BOOL n48_dp_give(VkDescriptorPool dp) {
+     if (!N48P.on || !N48P.rdp) return NO;
+-    pthread_mutex_lock(&N48P.mu); int ok = n48p_h_push(&N48P.p, (uint64_t)(uintptr_t)dp, 32); pthread_mutex_unlock(&N48P.mu); return ok ? YES : NO;
++    // Metal 151: applications keep up to 4096 pools (was 32, still 32 in WindowServer). A game with thousands of draws a frame uses hundreds of
++    // pools (256 sets each) across the command buffers in flight; beyond 32 each one was destroyed at -dealloc and created again at the next draw
++    // that needed one, a kernel buffer create + map and a destroy + unmap every time: measured (sample, Rise of the Tomb Raider's benchmark) at
++    // 50 - 67 % of both render threads in vkCreateDescriptorPool and 87 - 90 % of the completion queue in vkDestroyDescriptorPool.
++    static size_t cap; if (!cap) cap = n48_is_ws() ? 32 : 4096;
++    pthread_mutex_lock(&N48P.mu); int ok = n48p_h_push(&N48P.p, (uint64_t)(uintptr_t)dp, cap); pthread_mutex_unlock(&N48P.mu); return ok ? YES : NO;
+ }
+ static void n48_dp_created(void) { if (!N48P.on) return; pthread_mutex_lock(&N48P.mu); N48P.p.dpCreate++; pthread_mutex_unlock(&N48P.mu); }
+ static VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fence; the caller creates one
+@@ -1632,18 +1637,34 @@
+ 
+ // One-shot command buffer on the device queue, waited to completion (11e: replaceRegion:, getBytes:). The pool and the queue are
+ // externally synchronised by N48R.qlock. Returns NO with *err set on failure (a wait that times out leaks the command buffer).
+-static BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) {
++// Metal 151 (20 Nov 2026): a one-shot that is NOT waited for (applications, texture uploads). Measured in Rise of the Tomb Raider's benchmark
++// (sample, 20 Nov): the game's submitting thread spent 45 - 66 % of its time in -replaceRegion: -> n48_oneshot -> vkWaitForFences, one kernel
++// wait per uploaded mip level, while the GPU was busy a third of the time. The upload does not have to be finished when the call returns:
++// it is on the queue BEFORE every command buffer submitted afterwards (one VkQueue, one order), a later CPU read goes through the same
++// queue, and `keep` (the staging buffer and the texture) lives until the fence has signalled; a serial queue then frees the fence and the
++// command buffer. More than 256 uploads in flight, WindowServer, and every other caller wait as before. Off: /private/tmp/n48m-syncupload.
++static pthread_mutex_t n48os_mu = PTHREAD_MUTEX_INITIALIZER;   // the one-shot command pool: allocating, recording and freeing its command buffers (a VkCommandPool is not thread-safe)
++static _Atomic int n48os_pending; static _Atomic uint64_t n48os_async_total;
++static BOOL n48os_async(void) {
++    static _Atomic int st;   // 0 unknown, 1 on, 2 off
++    int v = atomic_load(&st);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-syncupload", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 151: texture uploads are not waited for (asynchronous one-shot; /private/tmp/n48m-syncupload turns it off)"); }
++    return v == 1;
++}
++static BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuffer cmd)) {
+     if (!n48_radv_open(err)) return NO;
+     VkCommandBuffer c = VK_NULL_HANDLE; VkFence f = VK_NULL_HANDLE; VkResult r;
+     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = N48R.opool,
+         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
++    pthread_mutex_lock(&n48os_mu);
+     n48_qlock();
+     r = vkAllocateCommandBuffers(N48R.dev, &ai, &c);
+     pthread_mutex_unlock(&N48R.qlock);
+-    if (r != VK_SUCCESS) { if (err) *err = n48_err(60, [NSString stringWithFormat:@"one-shot vkAllocateCommandBuffers = %d", r]); return NO; }
++    if (r != VK_SUCCESS) { pthread_mutex_unlock(&n48os_mu); if (err) *err = n48_err(60, [NSString stringWithFormat:@"one-shot vkAllocateCommandBuffers = %d", r]); return NO; }
+     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+     r = vkBeginCommandBuffer(c, &bi);
+     if (r == VK_SUCCESS) { rec(c); r = vkEndCommandBuffer(c); }
++    pthread_mutex_unlock(&n48os_mu);
+     VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+     if (r == VK_SUCCESS) r = vkCreateFence(N48R.dev, &fc, NULL, &f);
+     if (r == VK_SUCCESS) {
+@@ -1651,6 +1672,21 @@
+         n48_qlock();
+         r = vkQueueSubmit(N48R.q, 1, &si, f);
+         pthread_mutex_unlock(&N48R.qlock);
++    }
++    if (r == VK_SUCCESS && async && atomic_load(&n48os_pending) < 256) {
++        static dispatch_queue_t q; static dispatch_once_t once;
++        dispatch_once(&once, ^{ q = dispatch_queue_create("navi48.upload", DISPATCH_QUEUE_SERIAL); });
++        atomic_fetch_add(&n48os_pending, 1); atomic_fetch_add(&n48os_async_total, 1);
++        dispatch_async(q, ^{
++            int slices = 0; VkResult w = VK_TIMEOUT; VkFence ff = f; VkCommandBuffer cc = c;
++            while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
++            if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
++            vkDestroyFence(N48R.dev, ff, NULL);
++            pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
++            (void)keep;   // the staging buffer and the texture were alive until here
++            atomic_fetch_sub(&n48os_pending, 1);
++        });
++        return YES;
+     }
+     if (r == VK_SUCCESS) {
+         int slices = 0; r = VK_TIMEOUT;
+@@ -1658,9 +1694,10 @@
+     }
+     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
+     vkDestroyFence(N48R.dev, f, NULL);
+-    n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&N48R.qlock);
++    pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+     return YES;
+ }
++static BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { return n48_oneshot_x(err, nil, NO, rec); }
+ 
+ // ---------------------------------------------------------------------------------------------------------------
+ // S5.2a D-copy present (an internal design note section 3, native #12). CoreDisplay's GPUPass renders into 3 IOSurfaces; at the end of each command buffer
+@@ -4403,7 +4440,7 @@
+     if (upload) for (uint64_t z=0;z<r.size.depth;z++) for (uint64_t y=0;y<p.rows;y++)
+         memcpy((uint8_t *)[stg contents]+(z*p.rows+y)*p.tight_row,(const uint8_t *)bytes+z*p.image+y*p.row,p.tight_row);
+     VkImageLayout was=[self layout];
+-    BOOL ok=n48_oneshot(&e,^(VkCommandBuffer cmd) {
++    BOOL ok=n48_oneshot_x(&e,upload?@[stg,self]:nil,upload&&n48os_async(),^(VkCommandBuffer cmd) {   // Metal 151: an upload is not waited for (applications)
+         VkImageLayout use=upload?VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+         n48_tex_to(cmd,self,use);
+         VkBufferImageCopy bic={ .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,(uint32_t)lvl+self->_vlevel,(uint32_t)slice+self->_vslice,1},
+@@ -4445,7 +4482,7 @@
+     for (NSUInteger z = 0; z < nz; z++) for (NSUInteger y = 0; y < r.size.height; y++)
+         memcpy((uint8_t *)[stg contents] + (z * r.size.height + y) * rowBytes, (const uint8_t *)bytes + z * bpi + y * bpr, rowBytes);
+     VkBuffer sb = [stg vkBuffer];
+-    BOOL ok = n48_oneshot(&err, ^(VkCommandBuffer cmd) {
++    BOOL ok = n48_oneshot_x(&err, @[ stg, self ], n48os_async(), ^(VkCommandBuffer cmd) {   // Metal 151: not waited for (applications)
+         n48_tex_to(cmd, self, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+         VkBufferImageCopy bic = { .bufferOffset = 0, .bufferRowLength = 0, .bufferImageHeight = 0,
+             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + self->_vlevel, n48td_base_layer(self->_is3D, slice) + self->_vslice, 1 }, .imageOffset = { (int32_t)r.origin.x, (int32_t)r.origin.y, (int32_t)r.origin.z },

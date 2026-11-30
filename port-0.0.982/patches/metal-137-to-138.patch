@@ -1,0 +1,52 @@
+--- src/metal/navi48metal/Navi48Device.m	2026-11-20 01:41:18
++++ metal-build/src/Navi48Device.m	2026-11-20 02:10:34
+@@ -334,11 +334,30 @@
+     N48LOG("clean marker written to %s (first completed command buffer)", n48_ok_path);
+ }
+ 
++// Metal 138 (20 Nov 2026): the Metal nub among the accelerator's IOService-plane parents. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
++// accelerator's FIRST parent (DaVinci Resolve's GPU detection matches the first parent with the PCI device) and the nub the second one, so
++// "the first parent" is no longer the nub. Returns the nub (+1 reference, release it) or, when no parent is a Navi48MetalNub (an older
++// accel kext: the nub IS the only parent), the first parent exactly as before. KERN_SUCCESS / failure as IORegistryEntryGetParentEntry.
++static kern_return_t n48_nub_entry(io_registry_entry_t port, io_registry_entry_t *nub) {
++    *nub = 0;
++    io_iterator_t it = 0;
++    if (IORegistryEntryGetParentIterator(port, kIOServicePlane, &it) == KERN_SUCCESS && it) {
++        io_registry_entry_t p;
++        while ((p = IOIteratorNext(it))) {
++            if (!*nub && IOObjectConformsTo(p, "Navi48MetalNub")) { *nub = p; continue; }
++            IOObjectRelease(p);
++        }
++        IOObjectRelease(it);
++        if (*nub) return KERN_SUCCESS;
++    }
++    return IORegistryEntryGetParentEntry(port, kIOServicePlane, nub);
++}
++
+ // N48G_FLAG_ABSENT (-1) = property absent (or filtered by a sandbox: the registry cannot tell), N48G_FLAG_NONUB (-2) = the nub could not be reached, 0 = false/zero, 1 = true.
+ // Reads a numeric/boolean property from the accelerator's parent (the nub). WindowServer treats -1 and -2 alike (proceed); everything else declines on them (n48_gate.h).
+ static int n48_nub_flag(uint32_t port, CFStringRef name) {
+     io_registry_entry_t parent = 0;
+-    if (IORegistryEntryGetParentEntry((io_registry_entry_t)port, kIOServicePlane, &parent) != KERN_SUCCESS || !parent) return N48G_FLAG_NONUB;
++    if (n48_nub_entry((io_registry_entry_t)port, &parent) != KERN_SUCCESS || !parent) return N48G_FLAG_NONUB;
+     CFTypeRef v = IORegistryEntryCreateCFProperty(parent, name, kCFAllocatorDefault, 0);
+     IOObjectRelease(parent);
+     if (!v) return N48G_FLAG_ABSENT;
+@@ -1744,7 +1763,7 @@
+     const uint32_t port = n48_acc_port;
+     if (!port) return -1;
+     io_registry_entry_t parent = 0;
+-    if (IORegistryEntryGetParentEntry((io_registry_entry_t)port, kIOServicePlane, &parent) != KERN_SUCCESS || !parent) return -1;
++    if (n48_nub_entry((io_registry_entry_t)port, &parent) != KERN_SUCCESS || !parent) return -1;
+     CFTypeRef v = IORegistryEntryCreateCFProperty(parent, CFSTR(N48X_PROP_GEOM), kCFAllocatorDefault, 0);
+     IOObjectRelease(parent);
+     if (!v) return -2;
+@@ -1820,7 +1839,7 @@
+     const uint32_t port = n48_acc_port;
+     if (!port) return -1;
+     io_registry_entry_t parent = 0;
+-    if (IORegistryEntryGetParentEntry((io_registry_entry_t)port, kIOServicePlane, &parent) != KERN_SUCCESS || !parent) return -1;
++    if (n48_nub_entry((io_registry_entry_t)port, &parent) != KERN_SUCCESS || !parent) return -1;
+     CFTypeRef v = IORegistryEntryCreateCFProperty(parent, CFSTR(N48M6_PROP_SURF), kCFAllocatorDefault, 0);
+     IOObjectRelease(parent);
+     if (!v) return -2;

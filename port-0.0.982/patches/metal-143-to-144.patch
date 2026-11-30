@@ -1,0 +1,146 @@
+--- a/metal/navi48metal/n48_xlate.h
++++ b/metal/navi48metal/n48_xlate.h
+@@ -12,6 +12,7 @@
+ #ifndef N48_XLATE_H
+ #define N48_XLATE_H
+ 
++#include <os/log.h>
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <stdio.h>
+@@ -517,7 +518,28 @@
+     int (*translate_linked)(void *ctx, const char *ll, size_t llLen, const uint32_t *local, const n48x_ldep_ll *deps, size_t nd, uint8_t **spv, size_t *spvLen, uint8_t **meta, size_t *metaLen, char *err, size_t errn);
+     // Metal 40: the raster sample count for the next translation on the calling (worker) thread, 0 = none. NULL = the library has no such entry.
+     void (*set_rsc)(void *ctx, uint32_t rsc);
++    // Metal 144: bitcode -> LLVM text of the module AFTER LLVM's loop-simplify pass (see n48x_spv_flattened). NULL = the reader cannot run passes.
++    int (*air_to_text_simplified)(void *ctx, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn);
+ } n48x_deps;
++
++// Metal 144 (20 Nov 2026): is this module the translator's FLATTENED control flow? When its structured tier refuses a function (one refused
++// shape is enough: a loop left by a break from nested ifs, "selection:nested-exit-bypass"), the translator emits one dispatcher loop with a
++// switch over the basic blocks. Every value then lives across that loop; measured on the card with the tiled light-culling kernel of Rise of
++// the Tomb Raider: 181 ms for 200x113 threadgroups with NO lights (0.1 ms once structured), which runs into the kernel driver's job
++// time limit and loses the context. The signature: at most one OpLoopMerge and an OpSwitch with at least 8 targets.
++static inline int n48x_spv_flattened(const uint8_t *spv, size_t bytes) {
++    if (!spv || bytes < 20 || (bytes & 3)) return 0;
++    const size_t nw = bytes / 4; size_t i = 5; unsigned loops = 0, big = 0;
++    while (i < nw) {
++        uint32_t w; memcpy(&w, spv + 4 * i, 4);
++        const uint32_t op = w & 0xffffu, wc = w >> 16;
++        if (!wc || wc > nw - i) return 0;
++        if (op == 246u) loops++;
++        else if (op == 251u && wc >= 3u + 2u * 8u) big = 1;
++        i += wc;
++    }
++    return big && loops <= 1;
++}
+ 
+ // ---- the crash-test hook: compiled in only with -DN48X_TESTHOOKS (test-xlate.c); the shipped bundle has none ----
+ #ifdef N48X_TESTHOOKS
+@@ -583,7 +605,29 @@
+         dp->free_text(dp->ctx, text); text = NULL;
+         for (size_t i = 0; i < ndt; i++) dp->free_text(dp->ctx, dtext[i]);
+         ndt = 0; free(dl); free(dtext); dl = NULL; dtext = NULL;
+-        if (tr != 0) { rc = N48X_E_REFUSED; goto refused; }
++        int tr2 = tr;
++        // Metal 144: a refused shader, or one that came out as the flattened dispatcher loop, is translated once more from the module after
++        // LLVM's loop-simplify pass; that result is used only when it is a structured module. Everything else keeps the first result, so a
++        // shader that translated well before is translated exactly as before. Not for linked translations (the dependencies are separate modules).
++        if (!nld && dp->air_to_text_simplified && (tr != 0 || n48x_spv_flattened(spv, sl))) {
++            char *t2 = NULL; size_t l2 = 0; char why2[512]; why2[0] = 0;
++            if (dp->air_to_text_simplified(dp->ctx, air, airLen, &t2, &l2, why2, sizeof why2) == 0 && t2 && n48x_ll_size_ok(l2)) {
++                uint8_t *spv2 = NULL, *meta2 = NULL; size_t sl2 = 0, ml2 = 0;
++                const int r2 = dp->translate(dp->ctx, t2, l2, loc, &spv2, &sl2, &meta2, &ml2, why2, sizeof why2);
++                if (r2 == 0 && spv2 && meta2 && !n48x_spv_flattened(spv2, sl2)) {
++                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 144 loop-simplify retry USED for %{public}s (first attempt %{public}s; %zu -> %zu bytes of SPIR-V)", sha, tr != 0 ? "refused" : "flattened", sl, sl2);
++                    if (spv) dp->release(dp->ctx, spv, sl);
++                    if (meta) dp->release(dp->ctx, meta, ml);
++                    spv = spv2; sl = sl2; meta = meta2; ml = ml2; tr2 = 0; why[0] = 0;
++                } else {
++                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 144 loop-simplify retry not used for %{public}s (%{public}s)", sha, r2 != 0 ? why2 : "still flattened");
++                    if (spv2) dp->release(dp->ctx, spv2, sl2);
++                    if (meta2) dp->release(dp->ctx, meta2, ml2);
++                }
++            }
++            if (t2) dp->free_text(dp->ctx, t2);
++        }
++        if (tr2 != 0) { rc = N48X_E_REFUSED; goto refused; }
+     }
+     if (!n48x_spv_size_ok(sl) || !n48x_meta_size_ok(ml)) { snprintf(why, sizeof why, "SPIR-V %zu bytes / meta %zu bytes outside the caps", sl, ml); rc = N48X_E_CAP; goto refused; }
+     {   // Metal 35 (B2): a module that would not pass the reader's check is never installed (a .fail records why instead)
+@@ -634,6 +678,11 @@
+     void (*DisposeMessage)(char *);
+     char *(*GetDiagInfoDescription)(void *);
+     void (*SetOpaquePointers)(void *, int);   // OPTIONAL 11th symbol, llvm::LLVMContext::setOpaquePointers(bool) const (LLVM 15/16's public C++ method, exported by GPUCompiler's libLLVM): see n48x_reader_bind
++    // Metal 144, all OPTIONAL: the new pass manager's C entry (LLVMRunPasses) and its options, for the loop-simplify retry.
++    void *(*RunPasses)(void *module, const char *passes, void *targetMachine, void *options);
++    void *(*CreatePassBuilderOptions)(void);
++    void (*DisposePassBuilderOptions)(void *);
++    void (*ConsumeError)(void *);
+ } n48x_reader;
+ 
+ static inline int n48x_reader_bind(n48x_reader *r, void *h) {
+@@ -645,6 +694,8 @@
+     // the module is read; the translator reads LLVM 23's text (`ptr addrspace(2)`). The switch is the public C++ method, found by its mangled name; a library without it (an LLVM 17+, which is
+     // opaque-only, or a future OS) simply prints what it prints.
+     *(void **)&r->SetOpaquePointers = dlsym(h, "_ZNK4llvm11LLVMContext17setOpaquePointersEb");
++    *(void **)&r->RunPasses = dlsym(h, "LLVMRunPasses"); *(void **)&r->CreatePassBuilderOptions = dlsym(h, "LLVMCreatePassBuilderOptions");
++    *(void **)&r->DisposePassBuilderOptions = dlsym(h, "LLVMDisposePassBuilderOptions"); *(void **)&r->ConsumeError = dlsym(h, "LLVMConsumeError");
+     r->h = h;
+     return 1;
+ }
+@@ -694,8 +745,11 @@
+     if (s) { snprintf(d->msg, sizeof d->msg, "%s", s); d->r->DisposeMessage(s); }
+ }
+ #include "n48_glir_impl.inc"   // M84: loaded only for GLIR, never for ordinary AIR
+-static inline int n48x_reader_print(const n48x_reader *r, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn) {
+-    if (n48glir_is(air, n)) return n48glir_to_text(air, n, text, len, err, errn);
++#define N48X_SIMPLIFY_PASSES "function(loop-simplify)"   /* dedicated preheaders, exits and a single latch per loop: what the translator's structured tier accepts */
++static inline int n48x_reader_can_simplify(const n48x_reader *r) { return r && r->RunPasses && r->CreatePassBuilderOptions && r->DisposePassBuilderOptions; }
++static inline int n48x_reader_print_x(const n48x_reader *r, const uint8_t *air, size_t n, int simplify, char **text, size_t *len, char *err, size_t errn) {
++    if (n48glir_is(air, n)) { if (simplify) { *text = NULL; *len = 0; n48x_set_err(err, errn, "no pass runs on GLIR%s", ""); return -1; } return n48glir_to_text(air, n, text, len, err, errn); }
++    if (simplify && !n48x_reader_can_simplify(r)) { *text = NULL; *len = 0; n48x_set_err(err, errn, "this LLVM has no LLVMRunPasses%s", ""); return -1; }
+     *text = NULL; *len = 0;
+     n48x_diag dg; dg.r = r; dg.msg[0] = 0;
+     void *ctx = r->ContextCreate();
+@@ -704,7 +758,15 @@
+     r->ContextSetDiagnosticHandler(ctx, n48x_diag_cb, &dg);
+     void *buf = r->CreateMemoryBufferWithMemoryRangeCopy((const char *)air, n, "air");
+     void *mod = NULL; int rc = -1;
+-    if (buf && r->ParseBitcodeInContext2(ctx, buf, &mod) == 0 && mod) {
++    int passFailed = 0;
++    if (buf && r->ParseBitcodeInContext2(ctx, buf, &mod) == 0 && mod && simplify) {   // Metal 144
++        void *opts = r->CreatePassBuilderOptions();
++        void *e = opts ? r->RunPasses(mod, N48X_SIMPLIFY_PASSES, NULL, opts) : (void *)1;
++        if (e) { passFailed = 1; if (opts && r->ConsumeError) r->ConsumeError(e); n48x_set_err(err, errn, "LLVM refused the passes %s", N48X_SIMPLIFY_PASSES); }
++        if (opts) r->DisposePassBuilderOptions(opts);
++    }
++    if (passFailed) { /* nothing is printed */ }
++    else if (buf && mod) {
+         char *s = r->PrintModuleToString(mod);
+         if (s) {
+             const size_t l = strlen(s);
+@@ -718,6 +780,7 @@
+     r->ContextDispose(ctx);
+     return rc;
+ }
++static inline int n48x_reader_print(const n48x_reader *r, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn) { return n48x_reader_print_x(r, air, n, 0, text, len, err, errn); }
+ 
+ // ======================================================================================================================================================================
+ // 12. The translator library (Resources/libn48xlate.dylib)
+@@ -747,6 +810,7 @@
+ 
+ typedef struct { n48x_reader rd; n48x_xlib xl; } n48x_real;
+ static inline int n48x_real_air_to_text(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print(&((n48x_real *)c)->rd, air, n, t, l, e, en); }
++static inline int n48x_real_air_to_text_simplified(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print_x(&((n48x_real *)c)->rd, air, n, 1, t, l, e, en); }
+ static inline void n48x_real_free_text(void *c, char *t) { (void)c; free(t); }
+ static inline int n48x_real_translate(void *c, const char *ll, size_t ll_len, const uint32_t *local, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
+     return ((n48x_real *)c)->xl.translate((const uint8_t *)ll, ll_len, local, spv, sl, meta, ml, e, en);
+@@ -770,6 +834,7 @@
+     if (n48x_xlib_load(&r->xl, xlPath, err, errn) != 0) return -1;
+     dp->ctx = r; dp->air_to_text = n48x_real_air_to_text; dp->free_text = n48x_real_free_text; dp->translate = n48x_real_translate; dp->release = n48x_real_release; dp->translate_linked = n48x_real_translate_linked;
+     dp->set_rsc = r->xl.set_rsc ? n48x_real_set_rsc : NULL;
++    dp->air_to_text_simplified = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_simplified : NULL;   // Metal 144
+     return 0;
+ }
+ 

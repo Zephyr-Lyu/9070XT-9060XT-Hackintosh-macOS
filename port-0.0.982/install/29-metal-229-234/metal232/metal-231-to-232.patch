@@ -1,0 +1,17 @@
+--- $HOME/rdna4-build/metal-build/src/Navi48Device.m.231	2026-11-28 20:33:00
++++ $HOME/rdna4-build/metal-build/src/Navi48Device.m	2026-11-28 20:32:35
+@@ -9616,6 +9616,14 @@
+             w[i].pImageInfo = &ii[nii];
+             for (uint32_t k = 0; k < p->count; k++) {
+                 uint32_t ix = p->binding - 480 + k; N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
++                if (!t) {   // Metal 232: Metal lets a kernel declare writable textures it never touches (ANGLE's 3D mipmap kernel binds only the levels that exist):
++                            // the slot gets another storage texture bound to the same dispatch as a stand-in (never written: the shader guards it). No stand-in: refused as before.
++                    for (uint32_t j = 0; j < n && !t; j++) {
++                        if (pb[j].type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || pb[j].embedded.kind) continue;
++                        for (uint32_t kk = 0; kk < pb[j].count && !t; kk++) { uint32_t jx = pb[j].binding - 480 + kk; if (jx < 128 && jx != ix) t = st->tex[jx]; }
++                    }
++                    if (t) { static _Atomic int told232; if (atomic_fetch_add(&told232, 1) < 8) N48LOG("Metal 232: %s writable texture(%u) was never bound: another bound storage texture stands in (not written)", nm, ix); }
++                }
+                 if (!t) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is used by the shader but was never bound", nm, ix]]; return NO; }
+                 if ([t n48IsBC]) { [self n48Fail:@"BC textures cannot be storage images"]; return NO; }
+                 if ([t n48Samples] > 1) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is a %lu-sample texture: a multisample texture cannot be written by a shader here (it has no storage usage)", nm, ix, (unsigned long)[t n48Samples]]]; return NO; }   // Metal 39

@@ -1,0 +1,21 @@
+--- Navi48Device.m.153	2026-11-20 22:06:40
++++ Navi48Device.m.154	2026-11-20 22:18:47
+@@ -1639,11 +1639,14 @@
+     int st = atomic_load(&N48WW.state);
+     if (!st) { st = (n48_is_ws() || access("/private/tmp/n48m-nowritewait", F_OK) == 0) ? 2 : 1; atomic_store(&N48WW.state, st); if (st == 1) N48LOG("Metal 153: a surface is not written while another process's GPU work uses it (/private/tmp/n48m-nowritewait turns it off)"); }
+     if (st != 1 || !s) return;
+-    if ((int)IOSurfaceGetUseCount(s) - n48_uco_get((void *)s) <= 0) { atomic_fetch_add(&N48WW.clean, 1); return; }
+-    const uint64_t t0 = n48_now(); int others = 1;
+-    while (n48_now() - t0 < 40000000ull) { usleep(200); others = (int)IOSurfaceGetUseCount(s) - n48_uco_get((void *)s); if (others <= 0) break; }
++    // Metal 154: IOSurfaceGetUseCount is the count of THIS process only (153 compared it with itself and never waited). IOSurfaceIsInUse is the
++    // system-wide answer; it includes this process's own counts, so the surface is "used by someone else" when it is in use while this process
++    // holds none. While this process holds one itself (an earlier command buffer of its own still in flight) nothing can be told: no wait.
++    if (n48_uco_get((void *)s) > 0 || !IOSurfaceIsInUse(s)) { atomic_fetch_add(&N48WW.clean, 1); return; }
++    const uint64_t t0 = n48_now(); int others = 1;
++    while (n48_now() - t0 < 40000000ull) { usleep(200); others = (n48_uco_get((void *)s) == 0 && IOSurfaceIsInUse(s)) ? 1 : 0; if (others <= 0) break; }
+     const uint64_t us = (n48_now() - t0) / 1000ull; const uint64_t n = atomic_fetch_add(&N48WW.waits, 1) + 1; atomic_fetch_add(&N48WW.waitedUs, us);
+-    if (others > 0) { atomic_fetch_add(&N48WW.timeouts, 1); if (atomic_fetch_add(&N48WW.streak, 1) + 1 >= 12) { atomic_store(&N48WW.state, 2); N48LOG("Metal 153: 12 waits in a row ran out (surface %u still has %d foreign use(s)): the write wait is OFF for this process", (unsigned)IOSurfaceGetID(s), others); } }
++    if (others > 0) { atomic_fetch_add(&N48WW.timeouts, 1); if (atomic_fetch_add(&N48WW.streak, 1) + 1 >= 12) { atomic_store(&N48WW.state, 2); N48LOG("Metal 153: 12 waits in a row ran out (surface %u is still in use elsewhere, %d): the write wait is OFF for this process", (unsigned)IOSurfaceGetID(s), others); } }
+     else atomic_store(&N48WW.streak, 0);
+     if (n <= 12 || n % 500 == 0) N48LOG("Metal 153: write wait #%llu on surface %u: %llu us%s (total %llu waits, %llu ran out, %llu ms waited, %llu writes found it free)", (unsigned long long)n, (unsigned)IOSurfaceGetID(s), (unsigned long long)us,
+         others > 0 ? " RAN OUT" : "", (unsigned long long)n, (unsigned long long)atomic_load(&N48WW.timeouts), (unsigned long long)(atomic_load(&N48WW.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48WW.clean));

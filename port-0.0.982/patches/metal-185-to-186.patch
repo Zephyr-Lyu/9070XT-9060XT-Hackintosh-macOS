@@ -1,0 +1,129 @@
+--- src/Navi48Device.m.185	2026-11-22 02:27:55
++++ src/Navi48Device.m	2026-11-22 02:27:55
+@@ -584,6 +584,11 @@
+ 
+ static uint64_t n48_now(void);
+ static BOOL n48if_on(void);   // Metal 184
++static BOOL n48_dyncache_on(void) {   // Metal 186
++    static _Atomic int st; int v = atomic_load(&st);
++    if (!v) { v = access("/private/tmp/n48m-nodyncache", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); }
++    return v == 1;
++}
+ 
+ // ---------------------------------------------------------------------------------------------------------------
+ // native #12 bundle work (lag investigation).
+@@ -9722,19 +9727,28 @@
+     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkp);
+     VkViewport vp = { (float)_vp.originX, (float)(_vp.originY + _vp.height), (float)_vp.width, -(float)_vp.height, (float)_vp.znear, (float)_vp.zfar };
+     VkRect2D sc = { { (int32_t)_sr.x, (int32_t)_sr.y }, { (uint32_t)_sr.width, (uint32_t)_sr.height } };
+-    vkCmdSetViewport(cmd, 0, 1, &vp); vkCmdSetScissor(cmd, 0, 1, &sc); vkCmdSetBlendConstants(cmd, _blend);
++    // Metal 186 (22 Nov 2026): dynamic state and vertex buffers are set only when they differ from what this render pass last set (the cache
++    // is forgotten with the bound pipeline: new pass, barrier, meta operation; stencil/bias also when another pipeline is bound). Euro Truck
++    // Simulator 2 sends ~3800 draws a frame with mostly the same viewport, scissor, blend constants and vertex buffers; every vkCmdSet* made
++    // RADV re-emit the graphics state. Off: /private/tmp/n48m-nodyncache (latched per process).
++    const BOOL dyc = _dcOn && n48_dyncache_on();
++    { const float vpf[6] = { vp.x, vp.y, vp.width, vp.height, vp.minDepth, vp.maxDepth }; const int32_t scv[4] = { sc.offset.x, sc.offset.y, (int32_t)sc.extent.width, (int32_t)sc.extent.height };
++      if (!dyc || n48dc_dyn_changed(&_dc, vpf, scv, _blend)) { vkCmdSetViewport(cmd, 0, 1, &vp); vkCmdSetScissor(cmd, 0, 1, &sc); vkCmdSetBlendConstants(cmd, _blend); } }
+     if ([_pso n48HasDS]) {   // bundle 10: the dynamic depth/stencil state (masks and reference per face; the bias when the pipeline has depth)
++        const uint32_t dsv[6] = { _dsi.fRead, _dsi.bRead, _dsi.fWrite, _dsi.bWrite, _sref[0], _sref[1] };
++        if (!dyc || n48dc_ds_changed(&_dc, dsv)) {
+         vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_FRONT_BIT, _dsi.fRead); vkCmdSetStencilCompareMask(cmd, VK_STENCIL_FACE_BACK_BIT, _dsi.bRead);
+         vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_FRONT_BIT, _dsi.fWrite); vkCmdSetStencilWriteMask(cmd, VK_STENCIL_FACE_BACK_BIT, _dsi.bWrite);
+         vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_BIT, _sref[0]); vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_BACK_BIT, _sref[1]);
+-        if ([_pso n48HasDepth]) vkCmdSetDepthBias(cmd, _bias[0], _bias[1], _bias[2]);
++        }
++        if ([_pso n48HasDepth] && (!dyc || n48dc_bias_changed(&_dc, _bias))) vkCmdSetDepthBias(cmd, _bias[0], _bias[1], _bias[2]);
+     }
+     for (uint32_t i = 0; i < nn; i++) {
+         N48Buffer *b; NSUInteger off;
+         if (need[i] == 31) { b = n48_dummy_buffer(dev); off = 0; if (!b) { [_cb n48Fail:@"no dummy buffer"]; return NO; } [_cb n48Retain:b]; }
+         else { b = _sv.buf[need[i]].b; off = _sv.buf[need[i]].off; }
+         VkBuffer vb = [b vkBuffer]; VkDeviceSize vo = off;
+-        vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
++        if (!dyc || n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
+     }
+     // Metal 52 BEGIN draw_heap: step E. A pipeline that reads the heap gets the device's heap set as set 2.
+     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
+@@ -9817,8 +9831,10 @@
+     if (off % isz) { [_cb n48Fail:@"index buffer offset is not a multiple of the index size"]; return; }
+     _dvc = c * (ic ? ic : 1);
+     if (![self n48PrepareDraw:n48_topo(t)]) return;
+-    [_cb n48Retain:ib];
+-    vkCmdBindIndexBuffer([_cb vk], [(N48Buffer *)ib vkBuffer], off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
++    { VkBuffer ivb = [(N48Buffer *)ib vkBuffer];   // Metal 186: the same index buffer at the same offset is neither retained nor bound again in this pass
++      if (!(_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&_dc, (uint64_t)(uintptr_t)ivb, (uint64_t)off, (uint32_t)it)) {
++          [_cb n48Retain:ib];
++          vkCmdBindIndexBuffer([_cb vk], ivb, off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); } }
+     vkCmdDrawIndexed([_cb vk], (uint32_t)c, (uint32_t)ic, 0, (int32_t)bv, (uint32_t)bi);
+     [self n48Probe];
+ }
+--- src/n48_drawcache.h.185	2026-11-22 02:27:55
++++ src/n48_drawcache.h	2026-11-22 02:27:55
+@@ -33,14 +33,44 @@
+     uint64_t lastPipe;               // last VkPipeline bound in the current render pass (0 = none)
+     int pcValid; uint32_t pcTopo, pcCull, pcFront; const void *pcPso; uint64_t pcPipe;   // last pipelineForTopology answer
+     uint64_t draws, setsReused, setsAllocated, pipesSkipped, pipesBound, pcHits;
++    // Metal 186: last dynamic state / vertex and index buffers set in the current render pass (forgotten with the bound pipeline, see reset_bound)
++    int dynValid; float vp[6]; int32_t sc[4]; float blend[4];
++    int dsValid; uint32_t ds[6];              // stencil compare / write masks and references (front, back); forgotten when another pipeline is bound
++    int biasValid; float bias[3];
++    uint32_t vbValid; uint64_t vb[32], vo[32];  // bit i: slot i holds vb[i] at vo[i]
++    int ibValid; uint64_t ib, io; uint32_t it;
++    uint64_t dynSkipped, vbSkipped, ibSkipped;
+ } n48dc_enc;
+ static inline void n48dc_enc_init(n48dc_enc *e) { memset(e, 0, sizeof *e); }
+ // Encoder start, new render pass, any barrier / meta operation: forget what is bound.
+-static inline void n48dc_enc_reset_bound(n48dc_enc *e) { e->lastPipe = 0; e->layout = 0; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]); }
++static inline void n48dc_enc_reset_bound(n48dc_enc *e) { e->lastPipe = 0; e->layout = 0; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]);
++    e->dynValid = 0; e->dsValid = 0; e->biasValid = 0; e->vbValid = 0; e->ibValid = 0; }
+ // A draw binds a pipeline with this layout: a different layout forgets the cached sets.
+ static inline void n48dc_enc_layout(n48dc_enc *e, uint64_t layout) { if (e->layout != layout) { e->layout = layout; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]); } }
+ // YES when vkCmdBindPipeline may be skipped (same pipeline as the last one bound in this pass).
+-static inline int n48dc_enc_pipe_same(n48dc_enc *e, uint64_t pipe) { if (e->lastPipe == pipe && pipe) { e->pipesSkipped++; return 1; } e->lastPipe = pipe; e->pipesBound++; return 0; }
++static inline int n48dc_enc_pipe_same(n48dc_enc *e, uint64_t pipe) { if (e->lastPipe == pipe && pipe) { e->pipesSkipped++; return 1; } e->lastPipe = pipe; e->pipesBound++; e->dsValid = 0; e->biasValid = 0; return 0; }   // Metal 186: a pipeline without depth/stencil leaves those dynamic values undefined
++// Metal 186: YES = the values differ from the cached ones (and are now cached); the caller sets them in the command buffer.
++static inline int n48dc_dyn_changed(n48dc_enc *e, const float vp[6], const int32_t sc[4], const float blend[4]) {
++    if (e->dynValid && !memcmp(e->vp, vp, sizeof e->vp) && !memcmp(e->sc, sc, sizeof e->sc) && !memcmp(e->blend, blend, sizeof e->blend)) { e->dynSkipped++; return 0; }
++    memcpy(e->vp, vp, sizeof e->vp); memcpy(e->sc, sc, sizeof e->sc); memcpy(e->blend, blend, sizeof e->blend); e->dynValid = 1; return 1;
++}
++static inline int n48dc_ds_changed(n48dc_enc *e, const uint32_t ds[6]) {
++    if (e->dsValid && !memcmp(e->ds, ds, sizeof e->ds)) return 0;
++    memcpy(e->ds, ds, sizeof e->ds); e->dsValid = 1; return 1;
++}
++static inline int n48dc_bias_changed(n48dc_enc *e, const float b[3]) {
++    if (e->biasValid && !memcmp(e->bias, b, sizeof e->bias)) return 0;
++    memcpy(e->bias, b, sizeof e->bias); e->biasValid = 1; return 1;
++}
++static inline int n48dc_vb_changed(n48dc_enc *e, uint32_t slot, uint64_t b, uint64_t o) {
++    if (slot >= 32) return 1;
++    if ((e->vbValid >> slot & 1u) && e->vb[slot] == b && e->vo[slot] == o) { e->vbSkipped++; return 0; }
++    e->vb[slot] = b; e->vo[slot] = o; e->vbValid |= 1u << slot; return 1;
++}
++static inline int n48dc_ib_changed(n48dc_enc *e, uint64_t b, uint64_t o, uint32_t t) {
++    if (e->ibValid && e->ib == b && e->io == o && e->it == t) { e->ibSkipped++; return 0; }
++    e->ib = b; e->io = o; e->it = t; e->ibValid = 1; return 1;
++}
+ static inline int n48dc_enc_pc_get(n48dc_enc *e, uint32_t topo, uint32_t cull, uint32_t front, const void *pso, uint64_t *pipe) {
+     if (e->pcValid && e->pcTopo == topo && e->pcCull == cull && e->pcFront == front && e->pcPso == pso) { *pipe = e->pcPipe; e->pcHits++; return 1; }
+     return 0;
+--- src/n48_m4render103.inc.185	2026-11-22 02:27:55
++++ src/n48_m4render103.inc	2026-11-22 02:27:55
+@@ -115,7 +115,7 @@
+             views[i]=(VkViewport){v.originX,v.originY+v.height,v.width,-v.height,v.znear,v.zfar};
+             scissors[i]=(VkRect2D){{(int32_t)r.x,(int32_t)r.y},{(uint32_t)r.width,(uint32_t)r.height}};
+         }
+-        vkCmdSetViewport([_cb vk],0,count,views);vkCmdSetScissor([_cb vk],0,count,scissors);
++        vkCmdSetViewport([_cb vk],0,count,views);vkCmdSetScissor([_cb vk],0,count,scissors);_dc.dynValid=0;   // Metal 186: the cached viewport/scissor no longer hold
+     }
+     return YES;
+ }
+--- src/n48_m4index99.inc.185	2026-11-22 02:27:55
++++ src/n48_m4index99.inc	2026-11-22 02:27:55
+@@ -18,6 +18,7 @@
+ @end
+ @implementation N48RenderEncoder (M99Indices)
+ - (void)n48M99Indexed:(MTLPrimitiveType)t type:(MTLIndexType)it buffer:(N48Buffer *)ib offset:(NSUInteger)off length:(NSUInteger)length arguments:(N48Buffer *)args offset:(NSUInteger)argOffset {
++    _dc.ibValid=0;   // Metal 186: this path binds its own index buffer
+     if(_ended || [_cb n48Error])return;
+     PFN_vkCmdBindIndexBuffer2KHR bind=(PFN_vkCmdBindIndexBuffer2KHR)vkGetDeviceProcAddr(N48R.dev,"vkCmdBindIndexBuffer2KHR");
+     if(!n48_m99_robust_indices || !bind || !n48_indirect_buffer(_cb,args,argOffset,1) || ![_pso n48IndirectReady] || !n48_DrawIndexedIndirect || !N48R.indirectFirstInstance){[_cb n48Fail:@"M99 bounded indexed indirect prerequisites unavailable"];return;}

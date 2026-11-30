@@ -1,0 +1,116 @@
+diff -ru va-bridge-510/src/bridge.c va-bridge/src/bridge.c
+--- va-bridge-510/src/bridge.c	2026-11-24 08:04:12
++++ va-bridge/src/bridge.c	2026-11-24 08:25:29
+@@ -36,6 +36,7 @@
+     int small_bos;       /* kernel 0.0.943+: the two BOs are names only (64 KiB); every picture must come through the view */
+     int surface_ok;      /* 0.5.8 (kernel 0.0.999+): the decoder may write the picture straight into the caller's surface */
+     unsigned surface_mode; /* 0.5.10 (kernel 0.1.0+, N48V_FLAG_SURFACE_ANY): N48_SURF_* bits, read once per session */
++    int surface_any;     /* the kernel has N48V_FLAG_SURFACE_ANY (0.1.0+); without it pitch and plane distance must be multiples of 256 (0.0.999) */
+     uint64_t surfaced, unsurfaced; /* pictures written into the surface / that still went through the view */
+     int hash_left, hash_n; /* 0.5.10 test aid: /private/tmp/n48va-hash at session creation = log a hash of the first 24 pictures */
+ };
+@@ -157,7 +158,7 @@
+     return 1;
+ }
+ 
+-static unsigned surface_mode_now(void); /* 0.5.10, below */
++static unsigned surface_mode_now(int kernel_caches); /* 0.5.10, below */
+ static int create_session(struct n48_bridge *b, const struct n48v_create *config) {
+     if (!n48_create_valid(config) || (!b->connection && !connect_service(b))) return 0;
+     struct n48v_reply r;
+@@ -193,7 +194,10 @@
+     b->small_bos = names_only;
+     b->surface_ok = b->view && (r.flags & N48V_FLAG_SURFACE) && access("/private/tmp/n48va-nosurface", F_OK) != 0; /* 0.5.8 */
+     b->hash_left = access("/private/tmp/n48va-hash", F_OK) == 0 ? 24 : 0; b->hash_n = 0;
+-    b->surface_mode = (r.flags & N48V_FLAG_SURFACE_ANY) ? surface_mode_now() : 0u; /* 0.5.10: an older kernel takes page-aligned, 256-pitch surfaces only */
++    /* 0.5.10: an older kernel takes page-aligned, 256-pitch surfaces only. 0.5.11: the proven set is on by itself only on a kernel that
++     * keeps the surfaces wired (0.1.1, N48V_FLAG_SURFACE_CACHE): on 0.1.0 surface output was 5-12 % SLOWER than the copy. */
++    b->surface_any = (r.flags & N48V_FLAG_SURFACE_ANY) != 0;
++    b->surface_mode = (r.flags & N48V_FLAG_SURFACE_ANY) ? surface_mode_now((r.flags & N48V_FLAG_SURFACE_CACHE) != 0) : 0u;
+     return make_bo(b, names_only ? 65536u : N48V_MAX_BITSTREAM, &b->input) &&
+            make_bo(b, names_only ? 65536u : r.output_bytes, &b->output) &&
+            b->input.handle != b->output.handle;
+@@ -215,13 +219,17 @@
+  * align(height, 16) rows later. Kernel 0.1.0 takes such a surface; whether the DECODER does is proven per layout on the card, so each
+  * relaxation is a bit, and the bits come from switch files (looked for when a session is created):
+  *   /private/tmp/n48va-surf-a = luma inside its page, given in the target address     -o = the same, as plane offsets in the message
+- *   /private/tmp/n48va-surf-p = pitch any multiple of 16 (default: of 256)            -0 = forget the built-in set
++ *   /private/tmp/n48va-surf-p = pitch any multiple of 16 (default: of 128 samples)            -0 = forget the built-in set
+  * The files ADD to the proven set below (review 0.1.0 L5); -o wins over -a. */
+ enum { N48_SURF_ADDRESS = 1u, N48_SURF_PLANES = 2u, N48_SURF_PITCH16 = 4u };
+-#define N48_SURF_PROVEN 0u
+-static unsigned surface_mode_now(void) {
++/* Card, 24 Nov 2026 (kernel 0.1.0, video10/tools/surftest.sh: every picture compared with the software decoder's): the luma plane 32
++ * bytes into its page, given in the target address, is right for H.264, HEVC 8/10-bit and pitches 1280, 1920, 2560, 3840; pitches 960
++ * and 1088 (multiples of 64 but not of 128) gave WRONG pictures. So: address mode on, and the pitch must be a multiple of 128 SAMPLES
++ * (the kernel's own HEVC Main10 layout uses 128 too). */
++#define N48_SURF_PROVEN N48_SURF_ADDRESS
++static unsigned surface_mode_now(int kernel_caches) {
+     /* names only (access()): the decoder service's sandbox lets it see these files but perhaps not read them */
+-    unsigned m = access("/private/tmp/n48va-surf-0", F_OK) == 0 ? 0u : N48_SURF_PROVEN;   /* -0 = start from nothing, whatever is built in */
++    unsigned m = access("/private/tmp/n48va-surf-0", F_OK) == 0 ? 0u : (kernel_caches ? N48_SURF_PROVEN : 0u);   /* -0 = start from nothing, whatever is built in */
+     if (access("/private/tmp/n48va-surf-a", F_OK) == 0) m |= N48_SURF_ADDRESS;
+     if (access("/private/tmp/n48va-surf-o", F_OK) == 0) m |= N48_SURF_PLANES;
+     if (access("/private/tmp/n48va-surf-p", F_OK) == 0) m |= N48_SURF_PITCH16;
+@@ -232,18 +240,20 @@
+  * copy out of the view (n48_nv12_copy: the one remaining CPU copy of every picture) goes away. The request names the LUMA plane's
+  * address, the pitch both planes share and the second plane's distance from the first. When the surface does not qualify, or the
+  * kernel cannot wire it this time (no N48V_FLAG_SURFACE in the reply), the picture comes through the view and is copied as before. */
+-static int surface_target(struct n48_bridge *b, const struct n48_nv12_view *dst, uint32_t height, struct n48v_decode *d) {
++static int surface_target(struct n48_bridge *b, const struct n48_nv12_view *dst, uint32_t height, uint32_t sample, struct n48v_decode *d) {
+     if (!b->surface_ok || !b->view || !dst || !dst->base) return 0;
+     const char *why = NULL;
+     const unsigned mode = b->surface_mode;
+     const uintptr_t luma = (uintptr_t)dst->base + dst->y_offset;
+     const uint64_t h16 = ((uint64_t)height + 15u) & ~15ull, h64 = ((uint64_t)height + 63u) & ~63ull;
+     uint64_t chroma = 0, need = 0;
++    /* review 0.1.1 L2/L3: 128 samples (256 bytes for 10-bit) on a kernel with SURFACE_ANY, else kernel 0.0.999's 256 bytes */
++    const uint32_t unit = b->surface_any ? 128u * (sample == 2 ? 2u : 1u) : 256u;
+     if (dst->y_offset > dst->bytes || dst->uv_offset < dst->y_offset) why = "plane offsets";
+     else if ((luma & 15u) || ((luma & 4095u) && !(mode & (N48_SURF_ADDRESS | N48_SURF_PLANES)))) why = "luma not page-aligned";
+     else if (dst->y_pitch != dst->uv_pitch) why = "plane pitches differ";
+-    else if ((dst->y_pitch & 15u) || ((dst->y_pitch & 255u) && !(mode & N48_SURF_PITCH16)) || dst->y_pitch > 16384u || dst->width > dst->y_pitch) why = "pitch";
+-    else if (((chroma = (uint64_t)(dst->uv_offset - dst->y_offset)) & 15u) || ((chroma & 255u) && !(mode & N48_SURF_PITCH16))) why = "chroma offset alignment";
++    else if ((dst->y_pitch & 15u) || ((dst->y_pitch % unit) && !(mode & N48_SURF_PITCH16)) || dst->y_pitch > 16384u || dst->width > dst->y_pitch) why = "pitch";
++    else if (((chroma = (uint64_t)(dst->uv_offset - dst->y_offset)) & 15u) || ((chroma % unit) && !(mode & N48_SURF_PITCH16))) why = "chroma offset alignment";
+     else if (chroma < (uint64_t)dst->y_pitch * h16) why = "chroma before row align(h,16)";
+     else {
+         /* the surface must hold what the kernel wires (its pages are whole: no rounding here), and the kernel refuses a request whose
+@@ -313,7 +323,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u; /* N48V_OUT_SYSTEM */
+-    const int surf = surface_target(b, dst, p->config.height, &d);
++    const int surf = surface_target(b, dst, p->config.height, 1u, &d);
+     if (p->bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0,
+         b->layout.chroma_offset, b->layout.pitch, b->layout.pitch,
+@@ -409,7 +419,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u;
+-    const int surf = surface_target(b, dst, info.height, &d);
++    const int surf = surface_target(b, dst, info.height, b->config.profile == 2 ? 2u : 1u, &d);
+     if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+         b->layout.pitch, info.width * sample, info.height};
+@@ -495,7 +505,7 @@
+     d.output_pitch = b->layout.pitch;
+     d.output_chroma_offset = b->layout.chroma_offset;
+     d.reserved = b->view ? 1u : 0u;
+-    const int surf = surface_target(b, dst, in->height, &d);
++    const int surf = surface_target(b, dst, in->height, b->config.profile == 2 ? 2u : 1u, &d);
+     if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+         b->layout.pitch, in->width * sample, in->height};
+--- va-bridge-510/Makefile	2026-11-24 08:04:12
++++ va-bridge/Makefile	2026-11-24 08:04:12
+@@ -95,7 +95,7 @@
+ n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
+ $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
+ 	mkdir -p $(N48R)/Contents/MacOS
+-	sed -e 's|<string>0.0.1</string>|<string>0.5.10</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>510</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
++	sed -e 's|<string>0.0.1</string>|<string>0.5.11</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>511</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+ 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
+ 	rm -rf $@.dSYM
+ 	codesign --force --sign - $(N48R)

@@ -1,0 +1,241 @@
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/Info.plist fb028/rdna4fb/Info.plist
+--- fb027/rdna4fb/Info.plist	2026-11-24 03:04:09
++++ fb028/rdna4fb/Info.plist	2026-11-24 03:25:25
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.27</string>
++	<string>0.0.28</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.27</string>
++	<string>0.0.28</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/Navi48DpHdr.h fb028/rdna4fb/src/Navi48DpHdr.h
+--- fb027/rdna4fb/src/Navi48DpHdr.h	1970-01-01 02:00:00
++++ fb028/rdna4fb/src/Navi48DpHdr.h	2026-11-24 03:25:14
+@@ -0,0 +1,87 @@
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++// HDR stage 2 (kernel 0.0.994 / RDNA4FB 0.0.28): whether macOS wants HDR on the main DisplayPort monitor, and the HDR Static
++// Metadata SDP to send for it. RDNA4FB owns the answer (macOS selected an HDR10 twin mode; the packet is built from the monitor's
++// own EDID); the bring-up kext owns the link and sends / stops the packet (dcn41_dp_hdr.c) from its DP-want tick, never during a
++// rate transition. Private kernel call, read only, like N48_DP_WANT_FUNCTION. The same file is copied into RDNA4FB's source.
++// Pure; host-tested (hdr/tests/dphdr_abi_test.cpp).
++#define N48_DP_HDR_FUNCTION "Navi48MainHdrV1"
++namespace n48dphdr {
++constexpr size_t SdpBytes = 36;
++struct State {
++ uint32_t version = 1, size = sizeof(State);
++ uint32_t wanted = 0;      // 1 = macOS selected an HDR10 mode and the HDR signal switch is on
++ uint32_t changes = 0;     // a new number = a new request (or new metadata)
++ uint8_t  sdp[SdpBytes] = {};   // header 00 87 1D 4C + payload (01 1A + the 26 CTA-861.3 bytes), valid when wanted
++ uint32_t reserved = 0;
++ uint64_t changedAtNs = 0;
++};
++static_assert(sizeof(State) == 64, "private HDR ABI");
++inline bool sdp_ok(const uint8_t *s) {
++ // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
++ // static metadata descriptor 0, and nothing after the 28 bytes.
++ if (s[0] != 0x00 || s[1] != 0x87 || s[2] != 0x1D || s[3] != 0x4C || s[4] != 0x01 || s[5] != 0x1A || s[6] != 0x02 || s[7] != 0x00) return false;
++ for (size_t i = 32; i < SdpBytes; ++i) if (s[i]) return false;
++ return true;
++}
++inline bool valid(const State &s) {
++ return s.version == 1 && s.size == sizeof(State) && !s.reserved && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++}
++// ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
++struct Meta {
++ uint16_t primary[3][2];   // CTA-861.3 order (SMPTE ST 2086 as in HEVC SEI): green, blue, red; units 0.00002
++ uint16_t white[2];
++ uint16_t maxLum;          // cd/m2
++ uint16_t minLum;          // 0.0001 cd/m2
++ uint16_t maxCll, maxFall; // cd/m2
++};
++// EDID 1.3/1.4 chromaticity (bytes 25..34, 10-bit binary fractions) -> 0.00002 units.
++inline uint16_t chroma(uint32_t v10) { return static_cast<uint16_t>((v10 * 50000u + 512u) / 1024u); }
++// `maxNits` / `avgNits` from the CTA HDR static metadata block (rdna4hdr::max_nits), `minCv` its coded minimum (0 = not given).
++inline bool meta_from_edid(const uint8_t *e, uint32_t maxNits, uint32_t avgNits, uint8_t minCv, Meta *m) {
++ if (!e || !m || e[0] != 0x00 || e[1] != 0xff || e[7] != 0x00) return false;
++ const uint8_t lo1 = e[25], lo2 = e[26];
++ const uint32_t rx = (uint32_t(e[27]) << 2) | ((lo1 >> 6) & 3u), ry = (uint32_t(e[28]) << 2) | ((lo1 >> 4) & 3u);
++ const uint32_t gx = (uint32_t(e[29]) << 2) | ((lo1 >> 2) & 3u), gy = (uint32_t(e[30]) << 2) | (lo1 & 3u);
++ const uint32_t bx = (uint32_t(e[31]) << 2) | ((lo2 >> 6) & 3u), by = (uint32_t(e[32]) << 2) | ((lo2 >> 4) & 3u);
++ const uint32_t wx = (uint32_t(e[33]) << 2) | ((lo2 >> 2) & 3u), wy = (uint32_t(e[34]) << 2) | (lo2 & 3u);
++ if (!rx || !ry || !gx || !gy || !bx || !by || !wx || !wy) return false;
++ *m = Meta{};
++ m->primary[0][0] = chroma(gx); m->primary[0][1] = chroma(gy);
++ m->primary[1][0] = chroma(bx); m->primary[1][1] = chroma(by);
++ m->primary[2][0] = chroma(rx); m->primary[2][1] = chroma(ry);
++ m->white[0] = chroma(wx); m->white[1] = chroma(wy);
++ const uint32_t mx = maxNits ? (maxNits > 10000u ? 10000u : maxNits) : 400u;   // a block without a value: DisplayHDR 400
++ m->maxLum = static_cast<uint16_t>(mx);
++ // CTA-861.3: min = max * (cv / 255)^2 / 100 cd/m2  ->  0.0001 units = max * cv^2 * 100 / 65025
++ m->minLum = static_cast<uint16_t>((uint64_t(mx) * minCv * minCv * 100u) / 65025u);
++ // macOS tone-maps to the display itself: content light levels at the display's own levels keep the monitor from mapping again.
++ m->maxCll = static_cast<uint16_t>(mx);
++ m->maxFall = static_cast<uint16_t>(avgNits && avgNits <= mx ? avgNits : mx);
++ return true;
++}
++inline void put16(uint8_t *p, uint16_t v) { p[0] = uint8_t(v & 0xffu); p[1] = uint8_t(v >> 8); }
++inline void build(const Meta &m, uint8_t out[SdpBytes]) {
++ for (size_t i = 0; i < SdpBytes; ++i) out[i] = 0;
++ out[0] = 0x00; out[1] = 0x87; out[2] = 0x1D; out[3] = 0x4C;   // SDP id 0, type 0x87, payload length - 1, SDP version 0x13 << 2
++ out[4] = 0x01; out[5] = 0x1A;                                  // InfoFrame version 1, length 26
++ uint8_t *d = out + 6;                                          // the 26 data bytes
++ d[0] = 0x02;                                                   // EOTF: SMPTE ST 2084
++ d[1] = 0x00;                                                   // static metadata descriptor 0
++ for (int i = 0; i < 3; ++i) { put16(d + 2 + i * 4, m.primary[i][0]); put16(d + 4 + i * 4, m.primary[i][1]); }
++ put16(d + 14, m.white[0]); put16(d + 16, m.white[1]);
++ put16(d + 18, m.maxLum); put16(d + 20, m.minLum); put16(d + 22, m.maxCll); put16(d + 24, m.maxFall);
++}
++// ---- the kext's decision, per tick -----------------------------------------------------------------------------------------
++// stable = no rate transition running or about to run this tick, and the link is in a state the engines leave alone.
++// holdUntilNs: packets stay off until then after anything turned them off for a transition (a tool's operation may follow).
++enum class Act : uint32_t { None = 0, On = 1, Off = 2, Reload = 3 };
++inline Act decide(bool wanted, bool hwOn, bool sameSdp, bool stable, uint64_t now, uint64_t holdUntilNs) {
++ if (!stable) return hwOn ? Act::Off : Act::None;
++ if (!wanted) return hwOn ? Act::Off : Act::None;
++ if (now < holdUntilNs) return Act::None;
++ if (!hwOn) return Act::On;
++ return sameSdp ? Act::None : Act::Reload;
++}
++}
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/dp_provider.inc fb028/rdna4fb/src/dp_provider.inc
+--- fb027/rdna4fb/src/dp_provider.inc	2026-11-23 23:48:18
++++ fb028/rdna4fb/src/dp_provider.inc	2026-11-24 03:25:14
+@@ -71,7 +71,8 @@
+  const bool mode2=fn&&fn->isEqualTo(N48_DP_MODE2_FUNCTION);
+  const bool mode1=fn&&fn->isEqualTo(N48_DP_MODE_FUNCTION);
+  const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // 0.0.11 (A1b)
+- if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
++ const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // 0.0.28 (HDR stage 2)
++ if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
+  if(!dpProtocolLock||wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
+  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
+  if(!caller||!caller->metaCast("Navi48Bringup")||caller->getProvider()!=pciDevice||caller->isInactive())return kIOReturnNotPermitted;
+@@ -88,6 +89,20 @@
+    if(!o.milliHz)o.milliHz=60000u;
+    o.changes=__atomic_load_n(&dpModeChanges,__ATOMIC_ACQUIRE);o.changedAtNs=dpWantedAtNs;
+   }
++  return kIOReturnSuccess;
++ }
++ if(hdr){
++  // 0.0.28 (HDR stage 2): READ ONLY. Whether macOS selected an HDR10 twin mode, and the packet for it (built from this monitor's
++  // EDID when HDR was decided). The bring-up kext sends it only while the link is stable (Navi48DpHdr.h).
++  const auto&q=*static_cast<const n48dphdr::State*>(p2);auto&o=*static_cast<n48dphdr::State*>(p3);
++  if(q.version!=1||q.size!=sizeof(q)||q.wanted||q.changes||q.reserved||q.changedAtNs)return kIOReturnBadArgument;
++  o={};
++  const bool decided=__atomic_load_n(&hdrState,__ATOMIC_ACQUIRE)>=2u;
++  if(decided&&hdrSdpOk&&(hdrSwitch&rdna4hdr::kSwSignal)&&(hdrSwitch&rdna4hdr::kSwTwins)&&(hdrSwitch&rdna4hdr::kSwTiming)&&
++     __atomic_load_n(&hdrWanted,__ATOMIC_ACQUIRE)){
++   o.wanted=1;memcpy(o.sdp,hdrSdp,sizeof(o.sdp));
++  }
++  o.changes=__atomic_load_n(&hdrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=hdrChangedAtNs;
+   return kIOReturnSuccess;
+  }
+  if(abortProbe){
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/framebuffer.cpp fb028/rdna4fb/src/framebuffer.cpp
+--- fb027/rdna4fb/src/framebuffer.cpp	2026-11-24 03:04:23
++++ fb028/rdna4fb/src/framebuffer.cpp	2026-11-24 03:25:25
+@@ -2381,9 +2381,10 @@
+ 			}
+ 		}
+ 		hdrSwitch = hdr & rdna4hdr::kSwAll;
+-		FBLOG("start: HDR switch rdna4-hdr=%u (edid %u, range %u, timing %u, twins %u, connect %u); decided with the mode list",
++		FBLOG("start: HDR switch rdna4-hdr=%u (edid %u, range %u, timing %u, twins %u, connect %u, signal %u); decided with the mode list",
+ 		      (unsigned)hdrSwitch, (unsigned)!!(hdrSwitch & rdna4hdr::kSwEdid), (unsigned)!!(hdrSwitch & rdna4hdr::kSwRange),
+-		      (unsigned)!!(hdrSwitch & rdna4hdr::kSwTiming), (unsigned)!!(hdrSwitch & rdna4hdr::kSwTwins), (unsigned)!!(hdrSwitch & rdna4hdr::kSwConnect));
++		      (unsigned)!!(hdrSwitch & rdna4hdr::kSwTiming), (unsigned)!!(hdrSwitch & rdna4hdr::kSwTwins), (unsigned)!!(hdrSwitch & rdna4hdr::kSwConnect),
++		      (unsigned)!!(hdrSwitch & rdna4hdr::kSwSignal));
+ 		char text[8]; snprintf(text, sizeof(text), "%u", (unsigned)hdrSwitch);
+ 		setProperty("RDNA4,HDRSwitch", text);
+ 	}
+@@ -2695,6 +2696,12 @@
+ 			memcpy(hdrEdid, view, sizeof(hdrEdid));   // identical bytes from any racer; written before the state is published
+ 			decided = 3u;
+ 		}
++		// 0.0.28: the HDR static metadata packet, from this monitor's own EDID (chromaticity + the HDR block's luminance)
++		n48dphdr::Meta meta{};
++		if (n48dphdr::meta_from_edid(edidData, rdna4hdr::max_nits(sink.maxLum), rdna4hdr::max_nits(sink.maxAvg), sink.minLum, &meta)) {
++			n48dphdr::build(meta, hdrSdp);
++			hdrSdpOk = n48dphdr::sdp_ok(hdrSdp);
++		}
+ 	}
+ 	hdrSink = sink;
+ 	uint32_t expected = 0;
+@@ -2707,6 +2714,7 @@
+ 	         (unsigned)sink.colorimetry, (unsigned)sink.bt2020rgb, (unsigned)hdrSwitch);
+ 	FBLOG("hdr: %s", text);
+ 	setProperty("RDNA4,HDR", text);
++	if (hdrSdpOk) setProperty("RDNA4,HDRPacket", hdrSdp, static_cast<unsigned>(sizeof(hdrSdp)));   // 0.0.28
+ 	if (edidLen >= 128 && edidLen <= 1024) setProperty("RDNA4,EDIDRaw", edidData, static_cast<unsigned>(edidLen));
+ 	if (decided >= 2u && (hdrSwitch & rdna4hdr::kSwRange)) hdrPublishRange();
+ 	return decided;
+@@ -2953,7 +2961,13 @@
+ 	if (result == kIOReturnSuccess) {
+ 		const uint32_t was = __atomic_exchange_n(&hdrWanted, twin ? 1u : 0u, __ATOMIC_ACQ_REL);
+ 		if (was != (twin ? 1u : 0u)) {
+-			FBLOG("hdr: macOS %s HDR (mode 0x%x); recorded only, the signal is unchanged in stage 1", twin ? "turned ON" : "turned off", (unsigned)id);
++			if (dpProtocolLock) IOLockLock(dpProtocolLock);
++			hdrChangedAtNs = dpProviderNow();
++			__atomic_add_fetch(&hdrChanges, 1u, __ATOMIC_ACQ_REL);
++			if (dpProtocolLock) IOLockUnlock(dpProtocolLock);
++			const bool signal = (hdrSwitch & rdna4hdr::kSwSignal) && hdrSdpOk;
++			FBLOG("hdr: macOS %s HDR (mode 0x%x); %s", twin ? "turned ON" : "turned off", (unsigned)id,
++			      signal ? "the bring-up kext sends / stops the HDR packet at its next look" : "recorded only (no HDR signal: switch bit 32 off or no packet)");
+ 			setProperty("RDNA4,HDRWanted", twin ? "on" : "off");
+ 		}
+ 	}
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/framebuffer.hpp fb028/rdna4fb/src/framebuffer.hpp
+--- fb027/rdna4fb/src/framebuffer.hpp	2026-11-24 03:04:23
++++ fb028/rdna4fb/src/framebuffer.hpp	2026-11-24 03:25:14
+@@ -27,6 +27,7 @@
+ #include <IOKit/IOBufferMemoryDescriptor.h>   // 0.0.14
+ #include "cursorscale.hpp"                     // 0.0.15
+ #include "hdrcaps.hpp"                         // 0.0.27 (HDR stage 1)
++#include "Navi48DpHdr.h"                       // 0.0.28 (HDR stage 2): the private HDR answer to the bring-up kext
+ #include "Navi48FbWriters.h"
+ #include "Navi48DpCursor.h"
+ #include "Navi48DpMode.h"
+@@ -86,6 +87,10 @@
+ 	uint32_t hdrState {0};
+ 	uint32_t hdrSwitch {0};
+ 	uint32_t hdrWanted {0};
++	uint32_t hdrChanges {0};       // 0.0.28: every HDR on / off selection
++	uint64_t hdrChangedAtNs {0};
++	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
++	bool     hdrSdpOk {false};
+ 	uint8_t  hdrEdid[256] {};
+ 	rdna4hdr::Sink hdrSink {};
+ 	uint32_t hdrSeen[32] {};
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/hdrcaps.hpp fb028/rdna4fb/src/hdrcaps.hpp
+--- fb027/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:00:08
++++ fb028/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:25:14
+@@ -23,7 +23,8 @@
+ constexpr uint32_t kSwTiming  = 4u;    // getTimingInfoForDisplayMode answers with a detailed timing per driver mode
+ constexpr uint32_t kSwTwins   = 8u;    // an HDR10 twin of every driver mode (needs kSwTiming)
+ constexpr uint32_t kSwConnect = 16u;   // connection attributes ' bpc', '\0grd', 'colr' answered
+-constexpr uint32_t kSwAll     = 31u;
++constexpr uint32_t kSwSignal  = 32u;   // 0.0.28: the bring-up kext sends the HDR static metadata packet while macOS selects an HDR10 mode
++constexpr uint32_t kSwAll     = 63u;
+ 
+ // ---- EDID ------------------------------------------------------------------------------------------------------------------
+ struct Sink {
+diff -ruN -x build -x source-tree -x MacKernelSDK fb027/rdna4fb/src/kmod_info.c fb028/rdna4fb/src/kmod_info.c
+--- fb027/rdna4fb/src/kmod_info.c	2026-11-24 03:04:09
++++ fb028/rdna4fb/src/kmod_info.c	2026-11-24 03:25:25
+@@ -33,7 +33,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.27", _start, _stop)
++KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.28", _start, _stop)
+ 
+ __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;

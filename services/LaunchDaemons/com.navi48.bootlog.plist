@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.navi48.bootlog</string>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>/usr/local/navi48/n48-bootlog.sh</string></array>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><false/>
+<key>WatchPaths</key><array><string>/private/tmp/n48-log-request</string></array>
+</dict></plist>

@@ -1,0 +1,339 @@
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/Info.plist k102/kernel/navi48-bringup/Info.plist
+--- k101/kernel/navi48-bringup/Info.plist	2026-11-24 08:11:45
++++ k102/kernel/navi48-bringup/Info.plist	2026-11-24 08:51:55
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.1.1</string>
++	<string>0.1.2</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.1.1</string>
++	<string>0.1.2</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/gmc_v12_0.cpp k102/kernel/navi48-bringup/src/amd/gmc_v12_0.cpp
+--- k101/kernel/navi48-bringup/src/amd/gmc_v12_0.cpp	2026-11-22 05:18:47
++++ k102/kernel/navi48-bringup/src/amd/gmc_v12_0.cpp	2026-11-24 09:00:33
+@@ -137,7 +137,8 @@
+ // window from dev.bar2VisibleVRAMSize. We read both from DeviceContext
+ // (see Deviation 4); these are only the fallbacks.
+ constexpr uint64_t kFallbackVisibleVRAM  = 256ULL * 1024 * 1024;  // BAR0 default
+-constexpr uint64_t kGARTInitialSize      = 256ULL * 1024 * 1024;  // 256 MB
++// 0.1.2: 512 MiB, upstream amdgpu's default GART size (was 256 MiB: the video decoder's per-surface ranges need the room).
++constexpr uint64_t kGARTInitialSize      = 512ULL * 1024 * 1024;  // 512 MB
+ //: window reserved at the TOP of the aperture for this driver's own buffers,
+ // clear of Apple's bottom-up allocations (~2218 pages, 8.7 MiB). Our measured
+ // footprint is 0x38000 (224 KiB); 4 MiB leaves ample headroom.
+@@ -156,11 +157,12 @@
+ //   +0x00000000  fw_pri            1 MiB   PSP staging
+ //   +0x00100000  PSP ring/cmd/fence       48 KiB
+ //   +0x00200000  TMR               4 MiB
+-//   +0x00700000  GART page table   512 KiB = 65536 PTEs = 256 MiB aperture
++//   +0x00700000  GART page table   1 MiB = 131072 PTEs = 512 MiB aperture (0.1.2; ends at +0x800000)
++//   +0x00800000  PDB0 (optional)   4 KiB
+ //   +0x01000000  fw_buf            8 MiB
+ //   +0x01800000  VRAM allocator …  up to dev.vramLimit
+ constexpr uint64_t kGMCGartPTVRAMOffset = 0x00700000;
+-constexpr uint32_t kGMCGartPTBytes      = 512 * 1024;
++constexpr uint32_t kGMCGartPTBytes      = 1024 * 1024;   // 0.1.2: was 512 KiB
+ // Replaces the reference's kPspReservedTopBytes heuristic with the fixed
+ // layout above (Deviation 3).
+ constexpr uint64_t kGMCVRAMAllocOffset  = 0x01800000;
+@@ -173,7 +175,9 @@
+ // and the SMU driver table (+0xE00000, amdgpu_smu.h:158). Nothing else claims
+ // it, so the address is deterministic in every log — better for a page the
+ // GMC walker fetches on every VMID-0 access than an allocator slot that moves.
+-constexpr uint64_t kGMCPDB0VRAMOffset = 0x00780000;   // from dev.vramBase
++constexpr uint64_t kGMCPDB0VRAMOffset = 0x00800000;   // from dev.vramBase (0.1.2: was 0x780000, now behind the 1 MiB page table)
++static_assert(kGARTInitialSize / 4096 * 8 == kGMCGartPTBytes, "the reserved page table must hold exactly the GART (review 0.1.2: a mismatch is a boot without GPU)");
++static_assert(kGMCGartPTVRAMOffset + kGMCGartPTBytes <= kGMCPDB0VRAMOffset && kGMCPDB0VRAMOffset + 4096 <= 0x00E00000, "GART page table, PDB0 and the SMU driver table (+0xE00000) must not overlap");
+ constexpr uint32_t kGMCPDB0Bytes      = 4096;         // 512 entries x 8 B
+ constexpr uint32_t kGMCPDB0Entries    = kGMCPDB0Bytes / 8;
+ 
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/vcn_runtime.cpp k102/kernel/navi48-bringup/src/amd/vcn_runtime.cpp
+--- k101/kernel/navi48-bringup/src/amd/vcn_runtime.cpp	2026-11-24 08:24:57
++++ k102/kernel/navi48-bringup/src/amd/vcn_runtime.cpp	2026-11-24 08:51:32
+@@ -334,6 +334,7 @@
+ // VCN48-END
+ // VCN48-BEGIN
+ void n48vcn48::retirementWake(){n48vcnrt::armTimer();}
++void n48vcn48::surfaceWake(){n48vcnrt::armTimerIn(20);}   // 0.1.2
+ // VCN48-END
+ // VCNYIELD-BEGIN
+ namespace n48dcn { void vcnDisplayYield(bool on){ n48vcnrt::yieldSet(on); } }
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/vcn_service.h k102/kernel/navi48-bringup/src/amd/vcn_service.h
+--- k101/kernel/navi48-bringup/src/amd/vcn_service.h	2026-11-24 08:24:57
++++ k102/kernel/navi48-bringup/src/amd/vcn_service.h	2026-11-24 08:52:52
+@@ -21,11 +21,15 @@
+ // 0.0.999: the caller's surface for N48V_OUT_SURFACE, wired by native() on the caller's thread before the service call: its physical
+ // pages (4 KiB each), the range length and the layout the pages were wired for (the backend uses it only when they match the request).
+ struct SurfaceOut {const uint64_t*pages;uint32_t n,pitch,chroma;uint64_t bytes;uint64_t address=0; /* 0.1.0: the luma address the pages were wired for */
++ uint64_t*mapMc=nullptr;uint32_t*mapFirst=nullptr,*mapGran=nullptr; /* 0.1.2: a cached surface's own GART range (0 = none yet); written in the service context only */
+  mutable bool unsafe=false; /* review 999 #1: the decoder may still reach the pages (no fence, or the window was not restored): never unwire them */};
+ struct Transfer {void*ctx;uint64_t inputBytes,outputBytes;
+  bool(*read)(void*,uint64_t,void*,uint32_t);bool(*write)(void*,uint64_t,const void*,uint32_t);
+  uint64_t outputMc; /* REVIEW 927: VMID-0 address of the caller's output BO (native resolution), 0 = copy path */
+  const SurfaceOut*surf=nullptr; /* 0.0.999 */};
++void surfaceRetire(amdgpu::BringupContext&,bool powered);   // 0.1.2: service context: unmap and release the cached surfaces waiting for it
++bool surfaceUnmap(amdgpu::BringupContext&,uint32_t first,uint32_t granules,bool powered);   // 0.1.2: service context (backend)
++void surfaceWake();   // 0.1.2: run the service timer soon (a surface waits to be unmapped)
+ void surfaceStop();   // 0.1.1 review M1: the surface cache timer is cancelled (service teardown)
+ void surfaceDrop(uint64_t owner,uint32_t handle);   // 0.1.1: the wired-surface cache entries of a client (handle 0) or one of its sessions; its native session lock is held
+ bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height);   // 0.0.999: the live decoder session's picture height (0 = none)
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/vcn_service_backend.inc k102/kernel/navi48-bringup/src/amd/vcn_service_backend.inc
+--- k101/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-24 08:12:36
++++ k102/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-24 09:04:39
+@@ -150,6 +150,82 @@
+  return mmhubFlush0(ctx);
+ }
+ static uint64_t gSurfaceDecodes=0,gSurfaceFallbacks=0;
++// 0.1.2: the surface arena. Card, 24 Nov 2026 (0.1.1): pointing the slot's window at the surface and back cost 0.27 us per page and
++// decode (PTE writes through BAR0: 0.8 ms for a 4K picture, as much as the copy at 1080p). A cached surface now gets its OWN GART range,
++// written once, and a decode only names its address. The arena is one reservation of the (bump) GART, cut into 1 MiB granules; all of
++// its state is touched in the service context only (one service call or timer tick at a time). A range holds the surface's pages and,
++// up to its last granule, the GMC's dummy page: whatever the decoder writes past the surface (surfaceReach) lands there.
++static const uint64_t ArenaGranule=1ull<<20;
++static uint64_t arenaOff=0,arenaBytes=0,arenaBits[8]={},gArenaMaps=0,gArenaUnmaps=0,gArenaFull=0;
++static void arenaReserve(amdgpu::BringupContext&ctx){   // CREATE path, no PSP held (as sysBind)
++ if(arenaBytes)return;
++ // the system-memory slots not bound yet keep their share of the bump GART (a view + a bitstream buffer each) and 16 MiB stay free
++ uint64_t keep=16ull<<20;for(unsigned i=0;i<kSysSlots;++i){if(!sysMc[i])keep+=SysBytes;if(!bsMc[i])keep+=InBytes;}
++ const uint64_t used=ctx.gmc.gart_bump_offset,size=ctx.gmc.gart_size;
++ for(uint64_t want=256ull<<20;want>=(64ull<<20);want>>=1){
++  if(used>size||size-used<want+keep)continue;
++  uint64_t off=0;
++  if(n48vcnrt::gartReserve(ctx,want,&off)!=n48vcnrt::Code::Ok)return;   // busy allocator: the next CREATE tries again
++  arenaOff=off;arenaBytes=want;
++  AMDGPU_LOG("vcnrt","surface arena: %llu MiB of GART at +%#llx for cached picture surfaces (GART %llu MiB, %llu MiB kept for the slots)",(unsigned long long)(want>>20),(unsigned long long)off,(unsigned long long)(size>>20),(unsigned long long)(keep>>20));
++  return;
++ }
++}
++static bool arenaTake(uint32_t gran,uint32_t&first){
++ const uint32_t total=uint32_t(arenaBytes/ArenaGranule);
++ if(!gran||gran>total||total>512u)return false;
++ for(uint32_t at=0;at+gran<=total;++at){
++  uint32_t k=0;while(k<gran&&!(arenaBits[(at+k)>>6]&(1ull<<((at+k)&63u))))++k;
++  if(k==gran){for(k=0;k<gran;++k)arenaBits[(at+k)>>6]|=1ull<<((at+k)&63u);first=at;return true;}
++  at+=k;
++ }
++ return false;
++}
++static void arenaGive(uint32_t first,uint32_t gran){for(uint32_t k=0;k<gran;++k)arenaBits[(first+k)>>6]&=~(1ull<<((first+k)&63u));}
++// PTEs of granules [first, first+gran): `pages` (n of them) first, the dummy page for the rest; then the TLB.
++static bool arenaWrite(amdgpu::BringupContext&ctx,uint32_t first,uint32_t gran,const uint64_t*pages,uint32_t n,bool flush=true){
++ using namespace amdgpu;
++ const uint32_t total=gran*uint32_t(ArenaGranule/4096ull);
++ if(!arenaBytes||!ctx.gmc.dummy_page_bus||uint64_t(first+gran)*ArenaGranule>arenaBytes||n>total)return false;
++ const uint64_t pte0=(arenaOff+uint64_t(first)*ArenaGranule)/4096ull,sink=(ctx.gmc.dummy_page_bus&~0xFFFull)|PTEFlags::SYSMEM_RW;
++ uint64_t chunk[512];
++ for(uint32_t i=0;i<total;i+=512){
++  const uint32_t k=total-i<512u?total-i:512u;
++  for(uint32_t j=0;j<k;++j){const uint64_t pa=(pages&&i+j<n)?pages[i+j]:0;if(pages&&i+j<n&&!pa)return false;chunk[j]=pa?((pa&~0xFFFull)|PTEFlags::SYSMEM_RW):sink;}
++  bar0_memcpy_to_vram(*ctx.dev,ctx.gmc.gart_pt_vram_offset+(pte0+i)*8ull,chunk,size_t(k)*8u);
++ }
++ amdgpu_hdp_flush(*ctx.dev);
++ return flush?mmhubFlush0(ctx):true;
++}
++// The first decode into a cached surface: its own range. false = none (arena full / no flush): the caller uses the slot's window.
++static bool surfaceMap(amdgpu::BringupContext&ctx,const SurfaceOut&so,uint64_t reach){
++ static bool arenaBroken=false;   // review 0.1.2: the hub acked neither the mapping nor its withdrawal once: no more ranges this boot
++ if(arenaBroken||!ctx.gmc.dummy_page_bus)return false;
++ if(!so.mapMc||!so.mapFirst||!so.mapGran||*so.mapMc||!arenaBytes||!reach||reach>kSurfaceMaxBytes+ArenaGranule)return false;
++ const uint32_t gran=uint32_t((reach+ArenaGranule-1)/ArenaGranule);uint32_t first=0;
++ if(uint64_t(so.n)*4096ull>uint64_t(gran)*ArenaGranule)return false;
++ if(!arenaTake(gran,first)){if(!gArenaFull++)AMDGPU_LOG("vcnrt","surface arena: full (%llu MiB): further surfaces go through the slot's window",(unsigned long long)(arenaBytes>>20));return false;}
++ if(!arenaWrite(ctx,first,gran,so.pages,so.n)){
++  // not acked: nothing may rely on these translations. Dummy pages again; the range is given back only if THAT is acked.
++  if(arenaWrite(ctx,first,gran,nullptr,0))arenaGive(first,gran);
++  else{arenaBroken=true;AMDGPU_LOG("vcnrt","surface arena: a range could be neither mapped nor withdrawn (no TLB acknowledgement): %u MiB stay taken and no further surface gets a range this boot",gran);}
++  return false;
++ }
++ *so.mapFirst=first;*so.mapGran=gran;*so.mapMc=ctx.gmc.gart_start+arenaOff+uint64_t(first)*ArenaGranule;
++ if(!gArenaMaps++)AMDGPU_LOG("vcnrt","surface arena: a cached surface has its own GART range (%u pages in %u MiB at %#llx): decodes into it write no page table",so.n,gran,(unsigned long long)*so.mapMc);
++ return true;
++}
++// Service context, before the pages are unwired: the range points at the dummy page again and the TLB has forgotten the surface.
++// false = not acked: the caller never unwires those pages and the range is never used again.
++// powered = the VCN is up: the invalidation is asked for and must be acked. With the VCN powered down (a display change parks the
++// sessions within the 2 s a surface stays cached) the decoder cannot write at all and its hub may not answer; the range then only gets
++// its dummy PTEs, and whoever takes the range next cannot use it before ITS invalidation is acked (surfaceMap), so no translation of
++// this surface is ever used again.
++bool surfaceUnmap(amdgpu::BringupContext&ctx,uint32_t first,uint32_t gran,bool powered){
++ if(!gran||!arenaBytes||uint64_t(first+gran)*ArenaGranule>arenaBytes)return false;
++ if(!arenaWrite(ctx,first,gran,nullptr,0,powered))return false;
++ arenaGive(first,gran);++gArenaUnmaps;return true;
++}
+ static uint32_t lastOutputFlags=0;   // REVIEW 927
+ uint32_t outputFlags(){return lastOutputFlags;}
+ // 0.0.999: native() sizes the wiring of a N48V_OUT_SURFACE range before the service call (no lock: the backend checks again).
+@@ -173,10 +249,12 @@
+  const bool surfWanted=kind==1&&d&&(d->reserved&5u)==5u&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]&&l.output<=SysBytes;
+  if(kind==1&&d&&(d->reserved&4u)&&!surfWanted){o.reason=uint32_t(Code::Argument);return false;}   // review 999 #4 (request() refuses it first)
+  bool surf=false;uint32_t surfAddr=0;   // 0.1.0: the in-page part of the caller's luma address, when the target address carries it
++ uint64_t surfMc=0;   // 0.1.2: the cached surface's own GART range (0 = the slot's window)
+  // Review 999 #1: when the job ends, the window goes back to the view. The caller's pages may be unwired only if the decoder can no
+  // longer reach them: the window restored (and its TLB invalidation acked) AND either nothing was submitted or its fence was reached.
+- struct Window{amdgpu::BringupContext&ctx;unsigned idx;uint32_t n;bool armed;bool submitted;bool fenced;const SurfaceOut*so;
+-  ~Window(){if(!armed)return;
++ struct Window{amdgpu::BringupContext&ctx;unsigned idx;uint32_t n;bool armed;bool submitted;bool fenced;const SurfaceOut*so;bool mapped=false;
++  ~Window(){if(mapped&&so&&submitted&&!fenced)so->unsafe=true;   // 0.1.2: its own range: no window to put back, the same rule for the pages
++   if(!armed)return;
+    const bool back=gartWindow(ctx,idx,nullptr,n);
+    if(!back){sysBroken[idx]=true;static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: restoring the view's GART window FAILED: slot %u gives no system output for the rest of the boot",idx);}
+    if(so&&(!back||(submitted&&!fenced)))so->unsafe=true;}}window{ctx,idx,0,false,false,false,t.surf};
+@@ -222,6 +300,18 @@
+   // 0.0.999: N48V_OUT_SURFACE: the pages native() wired, for exactly this request's layout, take the window; the message names them.
+   if(surfWanted&&t.surf&&t.surf->pages&&t.surf->pitch==d->output_pitch&&t.surf->chroma==d->output_chroma_offset&&t.surf->address==d->output_offset&&
+      t.surf->bytes==surfaceBytes(s.config,*d)&&uint64_t(t.surf->n)*4096ull==t.surf->bytes&&surfaceValid(s.config,*d)){
++   // 0.1.2: a cached surface is mapped once into its own GART range (at its first decode) and later decodes only name it.
++   if(t.surf->mapMc){
++    const uint64_t reach=surfaceReach(s.config,*d);
++    if(!*t.surf->mapMc)(void)surfaceMap(ctx,*t.surf,reach);
++    if(*t.surf->mapMc&&t.surf->mapGran&&reach<=uint64_t(*t.surf->mapGran)*ArenaGranule){
++     const uint32_t lo=surfaceLumaOff(*d);const bool planes=(d->reserved&8u)!=0;
++     surf=true;surfMc=*t.surf->mapMc;surfAddr=planes?0u:lo;window.mapped=true;
++     messageSurface(s,scratch,d->output_pitch,d->output_chroma_offset,uint32_t(t.surf->bytes)-(planes?0u:lo),planes?lo:0u);
++     ++gSurfaceDecodes;
++    }
++   }
++   if(!surf){
+    window.n=t.surf->n;window.armed=true;
+    if(gartWindow(ctx,idx,t.surf->pages,t.surf->n)){
+     // 0.1.0: the luma plane starts surfaceLumaOff bytes into the first wired page: told in the target address, or as plane offsets.
+@@ -237,6 +327,7 @@
+      return false;}
+     static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: the GART window could not be pointed at the caller's surface: this picture goes to the view");
+    }
++   }   // 0.1.2: !surf (the slot's window)
+   }
+   if(surfWanted&&!surf)++gSurfaceFallbacks;
+   if(lists)memcpy(reinterpret_cast<uint8_t*>(scratch)+HevcIts,&hevcIts,sizeof hevcIts);   // REVIEW 941
+@@ -255,7 +346,7 @@
+  if(bsSys){rr.bitstream=bsMc[idx];amdgpu::sysmem_wmb();}   // REVIEW 940: the decoder reads the snapshot through GART
+  // REVIEW 943: the CPU copy out of the private target needs that target inside BAR0 (see allocate()).
+  if(kind==1&&!sys&&!direct&&(rr.output<dev.vramMcBase||!span(rr.output-dev.vramMcBase,l.output,dev.bar0Size))){o.reason=uint32_t(Code::Argument);return false;}
+- if(sys)rr.output=sysMc[idx]+(surf?surfAddr:0u);   // 0.1.0
++ if(sys)rr.output=(surf&&surfMc)?surfMc+surfAddr/* 0.1.2: its own range */:sysMc[idx]+(surf?surfAddr:0u);   // 0.1.0
+  else if(direct)rr.output=t.outputMc+d->output_offset;
+  lastOutputFlags=(sys?48u:direct?16u:0u)|(surf&&sys?N48V_FLAG_SURFACE:0u);   // 0.0.999
+  const unsigned len=n48vcn46::ib(rr,kind==1,scratch,kind==1&&vp9(s.config)?Vp9Probs:0u,kind==1&&hevc(s.config)?HevcIts:0u);uint32_t value=0;   // REVIEW 939, 941
+@@ -484,6 +575,7 @@
+    visibleOf[idx]=vis;allocatedVisible+=vis;}
+   allocatedBytes+=bytes(l);
+   sysOpen(ctx,idx,l);   // REVIEW 936: optional; without it the caller keeps the BO output
++  if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // 0.1.2: once; needs the slot's own windows bound first (they come out of the same bump GART)
+   // REVIEW 955: an encoder has no other path: the picture comes from the view and the frame goes to the GART bitstream buffer.
+   if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){freeSession(ctx,idx);return Code::Resources;}
+   rc=resources(ctx,r);
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/vcn_service_native.inc k102/kernel/navi48-bringup/src/amd/vcn_service_native.inc
+--- k101/kernel/navi48-bringup/src/amd/vcn_service_native.inc	2026-11-24 08:32:06
++++ k102/kernel/navi48-bringup/src/amd/vcn_service_native.inc	2026-11-24 09:04:39
+@@ -27,6 +27,9 @@
+  uint32_t inUse;      // review 0.1.1 M1: decodes using the entry (a COUNTER, only fetch_add / fetch_sub: re-review M1, a stray +1/-1 of a
+                       // lookup that lost the race to a re-claim must not clear another client's mark); Dekker with the claim below
+  uint32_t condemned;  // the decoder may still reach the pages: never released, never matched
++ // 0.1.2: the surface's own GART range (0 = none). Written in the service context only: set during a decode that holds inUse,
++ // cleared by surfaceRetire. retire = released by its claimant but still mapped: the service context unmaps, then frees.
++ uint64_t gartMc;uint32_t gartFirst,gartGran;uint32_t retire;
+ };
+ constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfCacheBytes=1024ull<<20,kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
+ static SurfEntry gSurf[kSurfCache]={};
+@@ -41,6 +44,7 @@
+  if(e.pages)IOFree(e.pages,size_t(e.n)*sizeof(uint64_t));
+  __atomic_fetch_sub(&gSurfBytes,e.bytes,__ATOMIC_ACQ_REL);
+  e.md=nullptr;e.pages=nullptr;e.n=0;e.va=0;e.bytes=0;e.handle=0;e.task=nullptr;__atomic_store_n(&e.used,0ull,__ATOMIC_RELAXED);
++ e.gartMc=0;e.gartFirst=0;e.gartGran=0;__atomic_store_n(&e.retire,0u,__ATOMIC_RELAXED);
+  __atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);   // inUse is not touched: a counter (re-review M1)
+  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
+ }
+@@ -51,8 +55,25 @@
+  // re-review L1: inUse first, then condemned (a decode condemns before it lets go of inUse, so inUse 0 here means its mark is visible)
+  if(__atomic_load_n(&e.inUse,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,key,__ATOMIC_RELEASE);return false;}                   // a decode has it
+  if(__atomic_load_n(&e.condemned,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,kSurfCondemned,__ATOMIC_RELEASE);return false;}   // wired for ever
++ // 0.1.2: a mapped surface is unwired only after its GART range points elsewhere, which is the service context's work: the entry
++ // stays claimed (nobody matches or reuses it), marked for surfaceRetire, and the service timer is asked to run.
++ if(e.gartMc){__atomic_store_n(&e.retire,1u,__ATOMIC_SEQ_CST);surfaceWake();return true;}
+  surfFree(e);return true;
+ }
++static uint64_t gSurfRetired=0;
++// Service context (one at a time). An entry with retire set is claimed by its releaser and used by nobody.
++void surfaceRetire(amdgpu::BringupContext&ctx,bool powered){
++ for(auto&e:gSurf){
++  if(!__atomic_load_n(&e.retire,__ATOMIC_SEQ_CST)||__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)!=kSurfClaimed)continue;
++  const uint32_t tries=__atomic_load_n(&e.retire,__ATOMIC_SEQ_CST);
++  if(surfaceUnmap(ctx,e.gartFirst,e.gartGran,powered)){cnt(gSurfRetired);surfFree(e);}
++  else if(tries<6u)__atomic_store_n(&e.retire,tries+1u,__ATOMIC_SEQ_CST);   // review 0.1.2: asked again at the next ticks (the cache timer wakes the service)
++  else{   // the decoder's translations could not be withdrawn in six attempts: the pages stay wired and the range taken, for ever
++   __atomic_store_n(&e.retire,0u,__ATOMIC_SEQ_CST);__atomic_store_n(&e.condemned,1u,__ATOMIC_SEQ_CST);__atomic_store_n(&e.owner,kSurfCondemned,__ATOMIC_RELEASE);cnt(gSurfCondemnedN);
++   N1C_LOG("vcn: surface cache: a surface's GART range could not be unmapped (no TLB acknowledgement): its %u pages stay wired (%llu such entries)",e.n,(unsigned long long)gSurfCondemnedN);
++  }
++ }
++}
+ static void surfCondemn(SurfEntry*e){   // inUse is held by this decode
+  if(!e)return;
+  if(__atomic_exchange_n(&e->condemned,1u,__ATOMIC_SEQ_CST))return;
+@@ -72,6 +93,7 @@
+  bool left=false;
+  for(auto&e:gSurf){
+   const uint64_t o=__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE);
++  if(o==kSurfClaimed&&__atomic_load_n(&e.retire,__ATOMIC_ACQUIRE)){left=true;surfaceWake();continue;}   // 0.1.2: still waiting to be unmapped
+   if(!o||o>=kSurfClaimed)continue;
+   const uint64_t u=__atomic_load_n(&e.used,__ATOMIC_ACQUIRE);
+   if(!__atomic_load_n(&e.inUse,__ATOMIC_ACQUIRE)&&now>u&&now-u>kSurfIdleNs&&surfTryRelease(e,o)){cnt(gSurfDropped);continue;}
+@@ -116,7 +138,7 @@
+  for(auto&e:gSurf){
+   uint64_t free=0;
+   if(!__atomic_compare_exchange_n(&e.owner,&free,kSurfClaimed,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))continue;
+-  e.handle=handle;e.task=current_task();e.va=base;e.bytes=bytes;e.md=md;e.pages=pages;e.n=n;
++  e.handle=handle;e.task=current_task();e.va=base;e.bytes=bytes;e.md=md;e.pages=pages;e.n=n;e.gartMc=0;e.gartFirst=0;e.gartGran=0;
+   __atomic_store_n(&e.used,now,__ATOMIC_RELAXED);__atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);__atomic_fetch_add(&e.inUse,1u,__ATOMIC_SEQ_CST);
+   __atomic_store_n(&e.owner,owner,__ATOMIC_RELEASE);
+   if(!__atomic_fetch_add(&gSurfKept,1ull,__ATOMIC_RELAXED))N1C_LOG("vcn: surface cache: a picture surface stays wired between decodes (%u pages); up to %u surfaces, %llu MiB, released after %llu ms unused",
+@@ -132,7 +154,9 @@
+  unsigned n=0;
+  for(auto&e:gSurf)if(__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)==owner&&(!handle||e.handle==handle)&&surfTryRelease(e,owner))++n;
+  if(n){static uint32_t said=0;if(said++<6)N1C_LOG("vcn: surface cache: %u surfaces released with their session (kept %llu, hits %llu, stale %llu, idle drops %llu, %llu MiB wired now)",n,
+-   (unsigned long long)gSurfKept,(unsigned long long)gSurfHits,(unsigned long long)gSurfStale,(unsigned long long)gSurfDropped,(unsigned long long)(__atomic_load_n(&gSurfBytes,__ATOMIC_ACQUIRE)>>20));}
++   (unsigned long long)gSurfKept,(unsigned long long)gSurfHits,(unsigned long long)gSurfStale,(unsigned long long)gSurfDropped,(unsigned long long)(__atomic_load_n(&gSurfBytes,__ATOMIC_ACQUIRE)>>20));
++  static uint32_t said2=0;if(said2++<6)N1C_LOG("vcn: surface cache: unmapped and unwired by the service so far %llu, condemned %llu",(unsigned long long)gSurfRetired,(unsigned long long)gSurfCondemnedN);}
++ // (0.1.2: the count includes surfaces handed to the service context for unmapping; their memory is unwired there, a moment later)
+ }
+ // Service teardown: no timer after this returns (entries still wired stay so: the service is retained in that case anyway).
+ void surfaceStop(){
+@@ -179,7 +203,7 @@
+     // 0.1.1: a surface this session decoded into before is still wired: no wiring, no page walk. Card 24 Nov (0.1.0): wiring 3038
+     // pages and walking them twice for every 4K picture cost more than the copy it replaced.
+     cached=surfFind(surfOwner,d.handle,base,bytes);
+-    if(cached)so={cached->pages,cached->n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
++    if(cached){so={cached->pages,cached->n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+     else{
+      IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(base),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
+      if(md&&md->prepare()==kIOReturnSuccess){
+@@ -192,7 +216,7 @@
+         so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
+         // keep it for the session's next pictures in this surface (the entry takes the descriptor and the page list)
+         cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns());
+-        if(cached){wired.md=nullptr;wired.pages=nullptr;wired.n=0;}
++        if(cached){wired.md=nullptr;wired.pages=nullptr;wired.n=0;so.pages=cached->pages;so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+        }
+       }
+      }else if(md)md->release();
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k101/kernel/navi48-bringup/src/amd/vcn_service_runtime.inc k102/kernel/navi48-bringup/src/amd/vcn_service_runtime.inc
+--- k101/kernel/navi48-bringup/src/amd/vcn_service_runtime.inc	2026-11-22 06:45:07
++++ k102/kernel/navi48-bringup/src/amd/vcn_service_runtime.inc	2026-11-24 09:04:39
+@@ -4,6 +4,7 @@
+ // VCN50-BEGIN
+  if(n48vcn50::requested())return;
+ // VCN50-END
++ if(context)n48vcn48::surfaceRetire(*context,state.powered);   // review 0.1.2: a quarantined VCN is still powered: the invalidation must be acked   // 0.1.2: cached surfaces waiting to be unmapped (this context holds busy)
+  if(!context||!n48vcn48::pending())return;
+  const unsigned before=n48vcn48::active();
+ // VCN50-BEGIN

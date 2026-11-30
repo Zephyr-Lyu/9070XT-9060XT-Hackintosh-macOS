@@ -1,0 +1,10 @@
+build/
+build-*/
+target/
+*.o
+*.dSYM/
+*.log
+.DS_Store
+__pycache__/
+*.pre-*
+src/fw/fw_*.c

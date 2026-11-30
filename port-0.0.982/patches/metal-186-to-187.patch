@@ -1,0 +1,131 @@
+--- src/Navi48Device.m.186	2026-11-22 02:36:24
++++ src/Navi48Device.m	2026-11-22 02:36:58
+@@ -7145,6 +7145,7 @@
+ @interface N48CommandBuffer : _MTLCommandBuffer {
+     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
+     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
++    uintptr_t *_rset; uint32_t _rcap, _rn;   // Metal 187: pointers already in _refs
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+@@ -8207,6 +8208,7 @@
+     return self;
+ }
+ - (void)dealloc {
++    free(_rset); _rset = NULL;   // Metal 187
+     // Metal 51 BEGIN dealloc_lock: private M4 pool free cannot race deferred replay/finalization.
+     NSRecursiveLock *m4PoolLock = n48_m4_pool_lock(_nq); [m4PoolLock lock];
+     // Metal 51 END dealloc_lock
+@@ -8339,7 +8341,21 @@
+ - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb {
+     [_rps addObject:[NSValue valueWithPointer:(void *)rp]]; [_fbs addObject:[NSValue valueWithPointer:(void *)fb]];
+ }
+-- (void)n48Retain:(id)o { if (o) { [_refs addObject:o]; n48_heap_note_reference(self, o); } }
++// Metal 187: an object already in _refs (which only grows until -dealloc) is not added again: the pointer set below skips the NSMutableArray
++// insert and n48_heap_note_reference (class checks; it only sets a flag) for the same texture / buffer bound by draw after draw.
++// Off: /private/tmp/n48m-noretaindedupe (latched per process).
++static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&st); if (!v) { v = access("/private/tmp/n48m-noretaindedupe", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); } return v == 1; }
++- (BOOL)n48RSetAdd:(uintptr_t)k {   // YES = newly added
++    if (_rn * 2 >= _rcap) {
++        uint32_t nc = _rcap ? _rcap * 2 : 256; uintptr_t *nt = calloc(nc, sizeof *nt); if (!nt) return YES;
++        for (uint32_t i = 0; i < _rcap; i++) if (_rset[i]) { uint32_t h = (uint32_t)((_rset[i] >> 4) * 2654435761u) & (nc - 1); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = _rset[i]; }
++        free(_rset); _rset = nt; _rcap = nc;
++    }
++    uint32_t h = (uint32_t)((k >> 4) * 2654435761u) & (_rcap - 1);
++    while (_rset[h]) { if (_rset[h] == k) return NO; h = (h + 1) & (_rcap - 1); }
++    _rset[h] = k; _rn++; return YES;
++}
++- (void)n48Retain:(id)o { if (o) { if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return; [_refs addObject:o]; n48_heap_note_reference(self, o); } }
+ - (void)n48Fail:(NSString *)why {
+     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
+     if (!_encErr) _encErr = n48_err(66, why);
+@@ -9572,7 +9588,7 @@
+ // Decision (RADV, radv_cmd_buffer.c): radv_mark_descriptors_dirty() only does `descriptors_state->dirty |= descriptors_state->valid`: bound sets stay valid across vkCmdBindPipeline and are
+ // re-flushed by the next draw, so a skipped vkCmdBindDescriptorSets after a pipeline bind leaves RADV with valid state (and radv_bind_descriptor_sets itself skips an already-bound valid set).
+ - (BOOL)n48DcStage:(int)idx pb:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dsl:(VkDescriptorSetLayout)dsl name:(const char *)nm cmd:(VkCommandBuffer)cmd {
+-    n48dc_sig sig; n48dc_sig_begin(&sig, _dc.layout, (uint64_t)(uintptr_t)dsl);
++    n48dc_psig sig; n48dc_psig_begin(&sig, &_dc.st[idx], _dc.layout, (uint64_t)(uintptr_t)dsl);   // Metal 187: built in the stage's spare buffer
+     for (uint32_t i = 0; i < n; i++) {
+         const N48PB *p = &pb[i];
+         switch (p->type) {
+@@ -9581,35 +9597,35 @@
+             if (p->binding >= N48M3H_TABLE_FIRST) { sig.over = 1; break; }
+             // Metal 52 END sig_table
+             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding + k; N48BufSlot sl = ix < 31 ? st->buf[ix] : (N48BufSlot){ nil, 0 };
+-                n48dc_sig_push(&sig, sl.b ? (uint64_t)(uintptr_t)[sl.b vkBuffer] : 0); n48dc_sig_push(&sig, sl.b ? (uint64_t)sl.off : 0); }
++                n48dc_psig_push(&sig, sl.b ? (uint64_t)(uintptr_t)[sl.b vkBuffer] : 0); n48dc_psig_push(&sig, sl.b ? (uint64_t)sl.off : 0); }
+             break;
+         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+             for (uint32_t k=0;k<p->count;k++) { uint32_t ix=p->binding-32+k; N48Texture *t=ix<128 ? st->tex[ix] : nil;
+-                n48dc_sig_push(&sig,(uint64_t)(uintptr_t)[t n48GLBufferView]); }
++                n48dc_psig_push(&sig,(uint64_t)(uintptr_t)[t n48GLBufferView]); }
+             break;
+         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 32 + k; N48Texture *t = p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= 32 && ix < 128) ? st->tex[ix] : nil);
+-                n48dc_sig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_sig_push(&sig, t ? (uint64_t)(uintptr_t)[t vkView] : 0); }
++                n48dc_psig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_psig_push(&sig, t ? (uint64_t)(uintptr_t)[t vkView] : 0); }
+             break;
+         case VK_DESCRIPTOR_TYPE_SAMPLER:
+-            n48dc_sig_push(&sig, (uint64_t)(uintptr_t)p->stat);
++            n48dc_psig_push(&sig, (uint64_t)(uintptr_t)p->stat);
+             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 160 + k; N48SamplerState *sm = p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= 160 && ix < 16) ? st->smp[ix] : nil);
+-                n48dc_sig_push(&sig, sm ? (uint64_t)(uintptr_t)[sm vkSampler] : 0); }
++                n48dc_psig_push(&sig, sm ? (uint64_t)(uintptr_t)[sm vkSampler] : 0); }
+             break;
+         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
+             BOOL inp = p->type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - (inp ? 192 : 480) + k; N48Texture *t = !inp && p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= (inp ? 192u : 480u) && ix < (inp ? 8u : 128u)) ? (inp ? st->att[ix] : st->tex[ix]) : nil);
+-                n48dc_sig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_sig_push(&sig, t ? (uint64_t)(uintptr_t)[t n48AttViewLevel:0] : 0); }
++                n48dc_psig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_psig_push(&sig, t ? (uint64_t)(uintptr_t)[t n48AttViewLevel:0] : 0); }
+             break; }
+         default: sig.over = 1; break;   // unsupported type: let n48FillSet refuse it as before
+         }
+         if (sig.over) break;
+     }
+     uint64_t set;
+-    if (n48dc_stage_match(&_dc.st[idx], &sig, &set)) { _dc.setsReused++; return YES; }   // same slots, same layout: the set bound at this index is already right
++    if (n48dc_stage_match_p(&_dc.st[idx], &sig, &set)) { _dc.setsReused++; return YES; }   // same slots, same layout: the set bound at this index is already right
+     VkDescriptorSet s = [_cb n48AllocSet:dsl]; if (!s || ![_cb n48FillSet:s bindings:pb count:n state:st stage:nm]) { n48dc_stage_reset(&_dc.st[idx]); return NO; }
+     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, 0, NULL);
+-    n48dc_stage_store(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s); _dc.setsAllocated++;
++    n48dc_stage_store_p(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s); _dc.setsAllocated++;
+     return YES;
+ }
+ // ---- draws ----
+--- src/n48_drawcache.h.186	2026-11-22 02:36:24
++++ src/n48_drawcache.h	2026-11-22 02:36:49
+@@ -15,17 +15,31 @@
+ static inline void n48dc_sig_begin(n48dc_sig *s, uint64_t layout, uint64_t dsl) { s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
+ static inline void n48dc_sig_push(n48dc_sig *s, uint64_t v) { if (s->n >= N48DC_MAXW) { s->over = 1; return; } s->w[s->n++] = v; }
+ 
+-typedef struct { int valid; uint32_t n; uint64_t w[N48DC_MAXW]; uint64_t set; } n48dc_stage;
++// Metal 187: two signature buffers per stage; the next signature is built in the spare one and becomes the current one by an index flip
++// (n48dc_stage_store copied up to 2 KiB per new set: Euro Truck Simulator 2's fragment sets carry many texture slots, ~5 % of its render thread).
++typedef struct { int valid; uint32_t n; uint64_t wb[2][N48DC_MAXW]; int cur; uint64_t set; } n48dc_stage;
+ static inline void n48dc_stage_reset(n48dc_stage *t) { t->valid = 0; t->n = 0; t->set = 0; }
+ // YES when the stage holds a set built from exactly this signature (then *set is that set).
+ static inline int n48dc_stage_match(const n48dc_stage *t, const n48dc_sig *s, uint64_t *set) {
+-    if (s->over || !t->valid || t->n != s->n || memcmp(t->w, s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
++    if (s->over || !t->valid || t->n != s->n || memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
+     *set = t->set; return 1;
+ }
+ static inline void n48dc_stage_store(n48dc_stage *t, const n48dc_sig *s, uint64_t set) {
+     if (s->over) { n48dc_stage_reset(t); return; }
+-    t->valid = 1; t->n = s->n; memcpy(t->w, s->w, (size_t)s->n * sizeof s->w[0]); t->set = set;
++    t->valid = 1; t->n = s->n; memcpy(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]); t->set = set;
+ }
++// In-place variant: the signature lives in the stage's spare buffer.
++typedef struct { uint32_t n; int over; uint64_t *w; } n48dc_psig;
++static inline void n48dc_psig_begin(n48dc_psig *s, n48dc_stage *t, uint64_t layout, uint64_t dsl) { s->w = t->wb[t->cur ^ 1]; s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
++static inline void n48dc_psig_push(n48dc_psig *s, uint64_t v) { if (s->n >= N48DC_MAXW) { s->over = 1; return; } s->w[s->n++] = v; }
++static inline int n48dc_stage_match_p(const n48dc_stage *t, const n48dc_psig *s, uint64_t *set) {
++    if (s->over || !t->valid || t->n != s->n || memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
++    *set = t->set; return 1;
++}
++static inline void n48dc_stage_store_p(n48dc_stage *t, const n48dc_psig *s, uint64_t set) {
++    if (s->over || s->w != t->wb[t->cur ^ 1]) { n48dc_stage_reset(t); return; }
++    t->cur ^= 1; t->valid = 1; t->n = s->n; t->set = set;
++}
+ 
+ typedef struct {
+     uint64_t layout;                 // pipeline layout the cached sets were bound with

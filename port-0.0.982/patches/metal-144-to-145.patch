@@ -1,0 +1,260 @@
+--- a/metal/navi48metal/Navi48Device.m
++++ b/metal/navi48metal/Navi48Device.m
+@@ -555,6 +555,7 @@
+ #include "n48_gl94_spv.h"
+ #include "n48_gl94_descriptor.inc"
+ static VkPhysicalDeviceFeatures n48gl92_features;
++static BOOL n48m145_aniso;   // Metal 145: the device was created with samplerAnisotropy (applications only)
+ static BOOL n48gl92_provoking;
+ static BOOL n48gl108_border;
+ static PFN_vkCmdSetLineWidth n48gl92_line;
+@@ -923,6 +924,7 @@
+             }
+         }
+         // Metal 88 END gl_clip
++        if (!n48_is_ws()) { ef.samplerAnisotropy = pf.samplerAnisotropy; n48m145_aniso = ef.samplerAnisotropy ? YES : NO; }   // Metal 145: before the blocks below, which copy ef
+         #include "n48_gl92_device.inc"
+         #include "n48_gl108_device.inc"
+         #include "n48_gl109_device.inc"
+@@ -3422,6 +3424,7 @@
+     { MTLPixelFormatRGB10A2Unorm,    VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4, 0 },
+     { MTLPixelFormatBGR10A2Unorm,    VK_FORMAT_A2R10G10B10_UNORM_PACK32, 4, 0 },
+     { MTLPixelFormatRG11B10Float,    VK_FORMAT_B10G11R11_UFLOAT_PACK32,  4, 0 },
++    { MTLPixelFormatRGB9E5Float,     VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4, 0 },   // Metal 145 (tests/suite formats_create): HDR textures; sampled only (the format-feature checks refuse it as a target)
+     // m11h9: A8Unorm (178 NIL lines in the first Metal-compositor run: glyph / mask textures, also buffer-backed)
+     { MTLPixelFormatA8Unorm,         VK_FORMAT_R8_UNORM,                 1, N48F_A8 },
+     // bundle 19 (NATIVE-S8-MENUS.md): pixel format 63. Core Animation's large-shadow distance-field pass (brim_init / brim_jump / brim_outline) ping-pongs two of these; the refusal made
+@@ -3526,6 +3529,7 @@
+     return available;
+ }
+ static const N48Fmt *n48_fmt(MTLPixelFormat f) {
++    if (f == MTLPixelFormatRGB9E5Float && n48_is_ws()) return NULL;   // Metal 145: new for applications only; WindowServer keeps the answer it had
+     for (size_t i = 0; i < sizeof n48_fmts / sizeof *n48_fmts; i++) if (n48_fmts[i].mtl == f) return ((n48_fmts[i].flags & N48F_INT) && n48_nouint()) ? NULL : &n48_fmts[i];
+     if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) {
+         static const N48Fmt glFormats[] = {
+@@ -3864,7 +3868,9 @@
+     const VkFormatFeatureFlags need = isDS ? 0 : (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT);   // bundle 10: a depth format needs what its USAGE needs (n48dp_check)
+     if (isDS) {
+         const char *why = NULL;
+-        if (!n48dp_check((unsigned long)tt, (unsigned long)d.usage, (unsigned long)d.storageMode, (unsigned)ff, &why)) {
++        const BOOL wsLayered = n48_is_ws() && tt != MTLTextureType2D && tt != MTLTextureType2DMultisample;   // Metal 145: WindowServer keeps the answer it had (layered depth textures are for applications)
++        if (wsLayered) why = "depth/stencil textures are 2D or 2D multisample only in WindowServer";
++        if (wsLayered || !n48dp_check((unsigned long)tt, (unsigned long)d.usage, (unsigned long)d.storageMode, (unsigned)ff, &why)) {
+             if (err) *err = n48_err(48, [NSString stringWithFormat:@"%s (pixel format %lu vk %d features 0x%x type %lu storage %lu usage 0x%lx)", why, (unsigned long)_pf, _fmt->vk, ff, (unsigned long)tt, (unsigned long)d.storageMode, (unsigned long)d.usage]); return nil; }
+     }
+     if ((ff & need) != need) { if (err) *err = n48_err(38, [NSString stringWithFormat:@"pixel format %lu (vk %d): RADV features 0x%x lack sampled/transfer", (unsigned long)_pf, _fmt->vk, ff]); return nil; }
+@@ -4806,12 +4812,13 @@
+ // ---------------------------------------------------------------------------------------------------------------
+ 
+ // ---- samplers ----
+-typedef struct { int minF, magF, mipF, as, at, ar, border, cmp; BOOL unnorm; float lodMin, lodMax; const VkSamplerCustomBorderColorCreateInfoEXT *custom; BOOL customInteger; } N48SampCfg;   // Metal enum values
++typedef struct { int minF, magF, mipF, as, at, ar, border, cmp; BOOL unnorm; float lodMin, lodMax; const VkSamplerCustomBorderColorCreateInfoEXT *custom; BOOL customInteger; float aniso; } N48SampCfg;   // Metal enum values
+ static VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err) {
+     if (!n48_radv_open(err)) return VK_NULL_HANDLE;
+     VkSamplerAddressMode am[3]; int in[3] = { c->as, c->at, c->ar }; BOOL zero = NO;
+     for (int i = 0; i < 3; i++) switch (in[i]) {
+         case 0: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;   // MTLSamplerAddressModeClampToEdge
++        case 1: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;   // Metal 145 (tests/suite address_modes): MirrorClampToEdge gave a NIL sampler. RADV maps the mode itself (radv_tex_wrap) whatever the device was created with
+         case 2: am[i] = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
+         case 3: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
+         case 4: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; zero = YES; break;   // ClampToZero
+@@ -4827,6 +4834,9 @@
+         .compareEnable = c->cmp > 0, .compareOp = (VkCompareOp)c->cmp,   // MTLCompareFunction 0..7 == VkCompareOp 0..7 (Never..Always); Never = no compare
+         .minLod = c->mipF == 0 || c->unnorm ? 0.0f : c->lodMin, .maxLod = c->mipF == 0 || c->unnorm ? 0.0f : (c->lodMax > 1000.0f ? 1000.0f : c->lodMax),
+         .borderColor = bc, .unnormalizedCoordinates = c->unnorm };
++    if (n48m145_aniso && c->aniso > 1.0f && !c->unnorm) {   // Metal 145: maxAnisotropy was ignored
++        sc.anisotropyEnable = VK_TRUE; sc.maxAnisotropy = c->aniso < N48R.lim.maxSamplerAnisotropy ? c->aniso : N48R.lim.maxSamplerAnisotropy;
++    }
+     if (c->unnorm && c->magF != c->minF) { if (err) *err = n48_err(71, @"unnormalized-coordinate sampler needs min filter == mag filter"); return VK_NULL_HANDLE; }
+     if (c->custom && !zero) { sc.pNext=c->custom; sc.borderColor=c->customInteger?VK_BORDER_COLOR_INT_CUSTOM_EXT:VK_BORDER_COLOR_FLOAT_CUSTOM_EXT; }
+     VkSampler s = VK_NULL_HANDLE; VkResult r = vkCreateSampler(N48R.dev, &sc, NULL, &s);
+@@ -4851,7 +4861,8 @@
+         .ar = (int)d.rAddressMode, .border = (int)d.borderColor, .cmp = (int)d.compareFunction, .unnorm = !d.normalizedCoordinates, .lodMin = d.lodMinClamp, .lodMax = d.lodMaxClamp };
+     #include "n48_gl109_sampler.inc"
+     #include "n48_gl108_sampler.inc"
+-    if (d.maxAnisotropy > 1) N48LOG("sampler: maxAnisotropy %lu ignored (samplerAnisotropy not enabled)", (unsigned long)d.maxAnisotropy);
++    c.aniso = (float)d.maxAnisotropy;
++    if (d.maxAnisotropy > 1 && !n48m145_aniso) N48_ONCE("sampler: maxAnisotropy %lu ignored (samplerAnisotropy not enabled in this process)", (unsigned long)d.maxAnisotropy);
+     _s = n48_make_sampler(&c, err);
+     if (!_s) return nil;
+     N48LOGR("N48SamplerState %p: vk %p (min %d mag %d mip %d addr %d/%d/%d cmp %d %s)", (__bridge void *)self, (void *)_s, c.minF, c.magF, c.mipF, c.as, c.at, c.ar, c.cmp, c.unnorm ? "unnormalized" : "normalized");
+@@ -4891,6 +4902,7 @@
+            _info.cmp, _info.write, _info.f.cmp, _info.f.fail, _info.f.dfail, _info.f.pass, _info.fRead, _info.fWrite, _info.b.cmp, _info.b.fail, _info.b.dfail, _info.b.pass, _info.bRead, _info.bWrite);
+     return self;
+ }
++- (uint64_t)gpuResourceID { return 0; }   // Metal 145 (census); MTLResourceID is one 64-bit word
+ N48_DNR(N48DepthStencilState)
+ - (MTLDepthStencilDescriptor *)n48Descriptor { return _d; }
+ - (N48DSInfo)n48Info { return _info; }
+@@ -5544,7 +5556,7 @@
+         if (![bd[@"kind"] isEqual:@"StaticSampler"] || ![bd[@"static_sampler"] isKindOfClass:[NSDictionary class]]) continue;
+         uint32_t bn = (uint32_t)[bd[@"descriptor"][@"binding"] unsignedIntValue];
+         for (uint32_t i = 0; i < nb; i++) if (pb[i].binding == bn && pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLER) {
+-            N48SampCfg c; NSError *e = nil;
++            N48SampCfg c; NSError *e = nil; memset(&c, 0, sizeof c);
+             if (!n48_static_cfg(bd[@"static_sampler"], &c, &e)) { free(bnd); free(pb); if (err) *err = e; return NO; }
+             VkSampler s = n48_make_sampler(&c, &e);
+             if (!s) { free(bnd); free(pb); if (err) *err = e; return NO; }
+@@ -6179,6 +6191,9 @@
+     VkDynamicState dyn[9]; for (unsigned i = 0; i < _pc.ndyn && i < 8; i++) dyn[i] = (VkDynamicState)_pc.dyn[i];   // bundle 10: viewport, scissor, blend constants (+ stencil masks / reference and depth bias for a depth/stencil pipeline)
+     VkPipelineDynamicStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = _pc.ndyn, .pDynamicStates = dyn };
+     #include "n48_gl92_pipeline.inc"
++    if (!_gl92 && (cull & ~3u)) {   // Metal 145: a plain Metal pipeline drawn with fill mode Lines and / or depth clip mode Clamp (the encoder's _m145Raster)
++        rs.cullMode = cull & 3; rs.polygonMode = (VkPolygonMode)n48gl92_polygon(cull); rs.depthClampEnable = (cull & N48GL_CLAMP) != 0;
++    }
+     VkGraphicsPipelineCreateInfo gpc = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st, .pVertexInputState = &vi,
+         .pInputAssemblyState = &ia, .pViewportState = &vps, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = _pc.hasDS ? &dss : NULL, .pColorBlendState = &cb,
+         .pDynamicState = &ds, .layout = _pl, .renderPass = _rp };
+@@ -6580,6 +6595,17 @@
+     free(_pb);
+     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);
+ }
++// Metal 145 (census): answers instead of "unrecognized selector".
++- (uint64_t)gpuResourceID { return 0; }   // MTLResourceID is one 64-bit word, returned in the same register (the type itself is macOS 13+)
++- (MTLSize)requiredThreadsPerThreadgroup { return MTLSizeMake(0, 0, 0); }
++- (id)reflection { return nil; }
++- (NSInteger)shaderValidation { return 0; }
++- (NSUInteger)allocatedSize { return 0; }
++- (id)functionHandleWithFunction:(id)f { (void)f; return nil; }
++- (id)functionHandleWithName:(NSString *)n { (void)n; return nil; }
++- (id)functionHandleWithBinaryFunction:(id)f { (void)f; return nil; }
++- (id)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"additional binary functions are not supported"); return nil; }
++- (id)newComputePipelineStateWithBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"binary functions are not supported"); return nil; }
+ N48_DNR(N48ComputePipelineState)
+ - (VkPipelineLayout)layout { return _pl; } - (VkDescriptorSetLayout)dsl { return _dsl; } - (const N48PB *)pb { return _pb; } - (uint32_t)npb { return _npb; }
+ // Metal 52 BEGIN cpso_impl: step E
+@@ -7937,6 +7963,7 @@
+     id _rtex[8]; uint32_t _slvl[8], _sslice[8], _rlvl[8], _rslice[8]; NSUInteger _sact[8];   // bundle 10: per colour attachment the resolve texture (+ level, slice), its source level / slice and the store action
+     N48DSInfo _dsi; uint32_t _sref[2]; float _bias[3];   // bundle 10: the bound MTLDepthStencilState, the stencil reference values (front, back) and depth bias (constant, clamp, slope)
+     BOOL _gl92Live, _gl92Draw; unsigned _gl92Raster; VkCullModeFlags _vkCull; float _gl92Width;
++    unsigned _m145Raster;   // Metal 145: N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
+     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
+     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
+     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
+@@ -8204,6 +8231,7 @@
+     _cull = m;
+     _vkCull = m == MTLCullModeFront ? VK_CULL_MODE_FRONT_BIT : m == MTLCullModeBack ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+     if (_gl92Live && _gl92Draw) _vkCull |= _gl92Raster;
++    else if (!_gl92Live) _vkCull |= _m145Raster;   // Metal 145
+ }
+ - (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; }
+ - (void)setViewport:(MTLViewport)v { _vp = v; }
+@@ -8213,10 +8241,15 @@
+ - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { _blend[0] = r; _blend[1] = g; _blend[2] = b; _blend[3] = a; }
+ - (void)setTriangleFillMode:(MTLTriangleFillMode)m {
+     if (_gl92Live && n48gl92_features.fillModeNonSolid && m <= 2) { _gl92Raster = (_gl92Raster & ~(N48GL_LINE | N48GL_POINT)) | (m == 1 ? N48GL_LINE : m == 2 ? N48GL_POINT : 0); [self setCullMode:_cull]; return; }
++    // Metal 145 (tests/suite cull_winding_fill): the same pipeline variant the OpenGL path uses, for every application. The device feature
++    // fillModeNonSolid is enabled for applications at device creation (n48_gl92_device.inc); the variant key travels in the cull value's high bits.
++    if (!_gl92Live && n48gl92_features.fillModeNonSolid && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_LINE) | (m == 1 ? N48GL_LINE : 0); [self setCullMode:_cull]; return; }
+     if (m != MTLTriangleFillModeFill) N48_ONCE("setTriangleFillMode: non-solid mode unavailable");
+ }
+ - (void)setDepthClipMode:(NSUInteger)m {
+     if (_gl92Live && n48gl92_features.depthClamp) { _gl92Raster = (_gl92Raster & ~N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
++    // Metal 145 (tests/suite depth_clip_clamp): depth clamp for every application (shadow passes use it), see setTriangleFillMode:.
++    if (!_gl92Live && n48gl92_features.depthClamp && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
+     if (m) N48_ONCE("setDepthClipMode: Clamp unavailable");
+ }
+ - (void)setDepthBias:(float)a slopeScale:(float)b clamp:(float)c { _bias[0] = a; _bias[1] = N48R.dbClamp ? c : 0.0f; _bias[2] = b; if (c != 0.0f && !N48R.dbClamp) N48_ONCE("setDepthBias: a non-zero clamp is ignored (the device lacks depthBiasClamp)"); }   // bundle 10
+@@ -8289,6 +8322,14 @@
+ - (void)setVertexSamplerState:(id)s atIndex:(NSUInteger)i { [self n48SetSampler:s index:i frag:NO]; }
+ - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i { [self n48SetSampler:s index:i frag:YES]; }
+ - (void)setVertexSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { if (_gl92Live && [s isKindOfClass:[N48SamplerState class]]) s = [s n48GLMin:a max:b]; [self n48SetSampler:s index:i frag:NO]; }
++// Metal 145: protocol methods the census listed as missing (an application that sends one got "unrecognized selector" = a crash).
++- (void)setVertexSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {
++    for (NSUInteger k = 0; s && k < r.length; k++) [self setVertexSamplerState:s[k] lodMinClamp:a ? a[k] : 0.0f lodMaxClamp:b ? b[k] : FLT_MAX atIndex:r.location + k]; }
++- (void)setFragmentSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {
++    for (NSUInteger k = 0; s && k < r.length; k++) [self setFragmentSamplerState:s[k] lodMinClamp:a ? a[k] : 0.0f lodMaxClamp:b ? b[k] : FLT_MAX atIndex:r.location + k]; }
++- (void)setDepthTestMinBound:(float)lo maxBound:(float)hi { if (lo > 0.0f || hi < 1.0f) N48_ONCE("setDepthTestMinBound:maxBound: %g..%g: the depth bounds test is not implemented in this encoder; ignored", (double)lo, (double)hi); }
++- (void)setVertexAmplificationCount:(NSUInteger)n viewMappings:(const void *)m { (void)m; if (n > 1) N48_ONCE("setVertexAmplificationCount: %lu: vertex amplification is not implemented in this encoder; one view is drawn", (unsigned long)n); }
++- (void)setThreadgroupMemoryLength:(NSUInteger)len offset:(NSUInteger)off atIndex:(NSUInteger)i { (void)len; (void)off; (void)i; N48_ONCE("render setThreadgroupMemoryLength: tile shading is not available; ignored"); }
+ - (void)setFragmentSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { if (_gl92Live && [s isKindOfClass:[N48SamplerState class]]) s = [s n48GLMin:a max:b]; [self n48SetSampler:s index:i frag:YES]; }
+ - (void)setVertexSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self n48SetSampler:s[k] index:r.location + k frag:NO]; }
+ - (void)setFragmentSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self n48SetSampler:s[k] index:r.location + k frag:YES]; }
+@@ -8618,6 +8659,9 @@
+     if (i >= 16 || (s && ![s isKindOfClass:[N48SamplerState class]])) { [_cb n48Fail:@"compute setSamplerState: bad index or class"]; return; }
+     _st.smp[i] = s; [_cb n48Retain:s];
+ }
++- (void)setSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {   // Metal 145 (census)
++    (void)a; (void)b; for (NSUInteger k = 0; s && k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
++- (void)setStageInRegion:(MTLRegion)r { (void)r; N48_ONCE("compute setStageInRegion: stage-in for kernels is not implemented; ignored"); }   // Metal 145 (census)
+ - (void)setSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { (void)a; (void)b; [self setSamplerState:s atIndex:i]; }
+ - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
+ - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { N48LOG("compute setThreadgroupMemoryLength %lu at %lu: threadgroup buffers have no descriptor (ignored)", (unsigned long)n, (unsigned long)i); }
+@@ -8881,8 +8925,29 @@
+         }
+     }
+     if ([a n48Aspects] != [b n48Aspects] || [a n48Samples] != [b n48Samples]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: the textures differ in aspects (colour / depth / stencil) or sample count"]; return; }   // bundle 10
++    // Metal 145 (20 Nov 2026, tests/suite bc_copy_rounded_small_levels): a Direct3D-style engine copies the small levels of a BC texture with
++    // a BLOCK-ROUNDED size (4x4 from a 2x2 or 1x1 level; Rise of the Tomb Raider: 84 such copies per start). The size is clamped to the
++    // edge of both levels, which is what the copy means and what vkCmdCopyImage accepts. A region that is still not possible is SKIPPED with
++    // its numbers; it no longer fails the command buffer (a failed command buffer is never submitted: everything encoded with it was lost).
++    if ([a n48IsBC] && [b n48IsBC] && sl < [a mipmapLevelCount] && dl < [b mipmapLevelCount]) {
++        const NSUInteger aw = MAX((NSUInteger)1, a.width >> sl), ah = MAX((NSUInteger)1, a.height >> sl), bw = MAX((NSUInteger)1, b.width >> dl), bh = MAX((NSUInteger)1, b.height >> dl);
++        MTLSize c = sz;
++        if (so.x < aw && c.width > aw - so.x) c.width = aw - so.x;
++        if (so.y < ah && c.height > ah - so.y) c.height = ah - so.y;
++        if (dorg.x < bw && c.width > bw - dorg.x) c.width = bw - dorg.x;
++        if (dorg.y < bh && c.height > bh - dorg.y) c.height = bh - dorg.y;
++        if (c.width != sz.width || c.height != sz.height) {
++            N48LOGR("blit copyFromTexture:toTexture: BC size %lux%lu clamped to %lux%lu (source level %lu is %lux%lu, destination level %lu is %lux%lu)", (unsigned long)sz.width, (unsigned long)sz.height,
++                    (unsigned long)c.width, (unsigned long)c.height, (unsigned long)sl, (unsigned long)aw, (unsigned long)ah, (unsigned long)dl, (unsigned long)bw, (unsigned long)bh);
++            sz = c;
++        }
++    }
+     if (!n48_blit_region_ok(a, so, sz, sl, ss, "blit copyFromTexture:toTexture: (source)") || !n48_blit_region_ok(b, dorg, sz, dl, ds, "blit copyFromTexture:toTexture: (destination)")) {
+-        [_cb n48Fail:@"blit copyFromTexture:toTexture: region outside a texture level"]; return; }
++        N48LOGR("blit copyFromTexture:toTexture: copy SKIPPED (region outside a level): source %lux%lu level %lu slice %lu origin %lu,%lu,%lu, destination %lux%lu level %lu slice %lu origin %lu,%lu,%lu, size %lux%lux%lu",
++                (unsigned long)a.width, (unsigned long)a.height, (unsigned long)sl, (unsigned long)ss, (unsigned long)so.x, (unsigned long)so.y, (unsigned long)so.z,
++                (unsigned long)b.width, (unsigned long)b.height, (unsigned long)dl, (unsigned long)ds, (unsigned long)dorg.x, (unsigned long)dorg.y, (unsigned long)dorg.z,
++                (unsigned long)sz.width, (unsigned long)sz.height, (unsigned long)sz.depth);
++        return; }
+     n48_ios_use(_cb, a, YES, NO); [_cb n48SHInRP:YES]; n48_ios_usek(_cb, b, YES, YES, N48DF_W_BLIT); [_cb n48SHInRP:NO];   // Metal 134: rows of the region (see copyFromBuffer)
+     { struct n48sh_e *se_ = [b n48Shadow]; if (se_) { if (dl == 0) [_cb n48SHRows:se_ y0:(int32_t)dorg.y y1:(int32_t)(dorg.y + sz.height)]; else [_cb n48SHWrite:se_ need:NO]; } }
+     VkCommandBuffer cmd = [_cb vk];
+@@ -8939,6 +9004,17 @@
+     }
+     n48_full_barrier(cmd);
+     N48LOG("blit generateMipmapsForTexture: %u levels of %lux%lux%lu (vk format %d, %s filter)", nl, (unsigned long)[t width], (unsigned long)[t height], (unsigned long)[t depth], [t vkFormat], fl == VK_FILTER_LINEAR ? "linear" : "nearest");
++}
++- (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl sliceCount:(NSUInteger)nsl levelCount:(NSUInteger)nlv {   // Metal 145 (census)
++    if (!src || !dst) { N48_ONCE("blit copyFromTexture (slices / levels): nil source or destination: skipped"); return; }
++    if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { N48_ONCE("blit copyFromTexture (slices / levels): bad classes: skipped"); return; }
++    N48Texture *a = src, *b = dst;
++    for (NSUInteger lv = 0; lv < nlv; lv++) {
++        if (sl + lv >= [a mipmapLevelCount] || dl + lv >= [b mipmapLevelCount]) break;
++        const NSUInteger w = MAX((NSUInteger)1, a.width >> (sl + lv)), h = MAX((NSUInteger)1, a.height >> (sl + lv)), d = MAX((NSUInteger)1, a.depth >> (sl + lv));
++        for (NSUInteger k = 0; k < nsl; k++)
++            [self copyFromTexture:a sourceSlice:ss + k sourceLevel:sl + lv sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, d) toTexture:b destinationSlice:ds + k destinationLevel:dl + lv destinationOrigin:MTLOriginMake(0, 0, 0)];
++    }
+ }
+ - (void)copyFromTexture:(id)src toTexture:(id)dst {
+     // Metal 143: the whole-texture copy is every slice and every mip level the two textures have in common (Metal's rule), BC textures
+@@ -10325,6 +10401,13 @@
+ - (NSString *)vendorName  { n48gl109_early(__builtin_return_address(0)); return @"AMD"; }
+ - (NSString *)familyName  { return @"Radeon"; }
+ - (NSString *)productName { return @"RX 9070 XT"; }
++// Metal 145 (tests/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none): storage images are read and
++// written without a format qualifier (shaderStorageImageRead/WriteWithoutFormat), which is what tier 2 asks for. WindowServer keeps its answer.
++- (NSUInteger)readWriteTextureSupport {
++    if (n48_is_ws()) { Class sc = class_getSuperclass([Navi48Device class]);
++        if ([sc instancesRespondToSelector:@selector(readWriteTextureSupport)]) { struct objc_super sup = { self, sc }; return ((NSUInteger (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, @selector(readWriteTextureSupport)); }
++        return 0; }
++    return 2; }
+ 
+ // featureProfile: -[AppleParavirtDevice featureProfile] (pvm.x86 0xacc3) is `mov eax,0x2710; ret` = 10000 (CONFIRMED).
+ - (NSUInteger)featureProfile { return 10000; }
+--- a/metal/navi48metal/n48_depth.h
++++ b/metal/navi48metal/n48_depth.h
+@@ -49,7 +49,11 @@
+ 
+ // Texture descriptor rules for the depth/stencil formats.  feats = the device's optimalTilingFeatures for the format.  1 = accepted; 0 with *why.
+ static inline int n48dp_check(unsigned long texType, unsigned long usage, unsigned long storage, unsigned feats, const char **why) {
+-    if (texType != N48DP_T_2D && texType != N48DP_T_2DMS) { *why = "depth/stencil textures are 2D or 2D multisample only (no cube, array, 1D or 3D)"; return 0; }
++    /* Metal 145 (tests/suite formats_create, depth_array_cube): 2D arrays, cubes and cube arrays are accepted too. They are what engines use
++     * for cascaded and point-light shadow maps; the image, the per-layer attachment view (n48AttViewLevel:layer:) and the layered sampling
++     * view were already written for every layered type, and the translator knows depth2d_array / depthcube. 1D and 3D stay refused. */
++    if (texType != N48DP_T_2D && texType != N48DP_T_2DMS && texType != 3 /* 2DArray */ && texType != 5 /* Cube */ && texType != 6 /* CubeArray */) {
++        *why = "depth/stencil textures are 2D, 2D multisample, 2D array, cube or cube array only (no 1D or 3D)"; return 0; }
+     if (storage != N48DP_ST_PRIVATE) { *why = "depth/stencil textures are Private storage only (Shared / Managed / Memoryless are refused)"; return 0; }
+     if (usage & N48DP_USE_WRITE) { *why = "ShaderWrite on a depth/stencil texture is not supported (a depth image cannot be a storage image)"; return 0; }
+     if ((usage & N48DP_USE_RT) && !(feats & N48DP_FEAT_DS_ATT)) { *why = "the device lacks depth/stencil attachment support for this format"; return 0; }

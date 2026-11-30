@@ -1,0 +1,230 @@
+--- Navi48Device.m.162	2026-11-20 23:41:31
++++ Navi48Device.m.163	2026-11-20 23:51:43
+@@ -6778,6 +6778,7 @@
+     BOOL _m3Heap;
+     // Metal 52 END cpso_ivar
+     uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
++    uint32_t _sinMask; char _sinKind[31];   // Metal 163: kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
+     N48LinkCtx *_hsLk;   // build 18 (P3): the kernel's link context at creation (nil = none); the rebuild on the watcher thread installs it
+ }
+@@ -6786,6 +6787,7 @@
+ - (N48ComputePipelineState *)n48Real;
+ - (BOOL)n48HotRebuild;
+ - (BOOL)noop;
++- (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;   // Metal 163
+ - (VkPipeline)pipelineForLocal:(const uint32_t *)l;
+ - (VkPipelineLayout)layout; - (VkDescriptorSetLayout)dsl; - (const N48PB *)pb; - (uint32_t)npb;
+ // Metal 52 BEGIN cpso_api: step E
+@@ -6819,6 +6821,8 @@
+     return YES;
+ }
+ - (BOOL)noop { return _noop; }
++- (uint32_t)n48SinMask { return _sinMask; }
++- (char)n48SinKind:(uint32_t)a { return a < 31 && _sinKind[a] ? _sinKind[a] : 'f'; }
+ - (instancetype)initWithDevice:(id)dev function:(id)fn error:(NSError **)err {
+     self = [super init]; if (!self) return nil;
+     _dev = dev; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
+@@ -6836,6 +6840,12 @@
+     else if ([kd isKindOfClass:[NSDictionary class]] && kd[@"ThreadsDynamic"]) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
+     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
+     for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
++    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {   // Metal 163
++        if (![b_ isKindOfClass:[NSDictionary class]] || ![b_[@"kind"] isEqual:@"KernelStageInput"] || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]]) continue;
++        const uint32_t a_ = [b_[@"metal_index"] unsignedIntValue]; if (a_ >= 31) continue;
++        NSString *tn = [b_[@"type_name"] isKindOfClass:[NSString class]] ? b_[@"type_name"] : @"float4";
++        _sinMask |= 1u << a_; _sinKind[a_] = ([tn hasPrefix:@"uint"] || [tn hasPrefix:@"ushort"] || [tn hasPrefix:@"uchar"]) ? 'u' : ([tn hasPrefix:@"int"] || [tn hasPrefix:@"short"] || [tn hasPrefix:@"char"]) ? 'i' : 'f';
++    }
+     N48sRefl *r = calloc(1, sizeof *r); N48sMod m = {0}; char why[256] = "";
+     if (n48s_parse(spv.bytes, spv.length / 4, &m, why, sizeof why) || !m.has_ep || m.ep_model != 5 || n48s_reflect(&m, 2, r)) {
+         if (err) *err = n48_err(64, [NSString stringWithFormat:@"kernel SPIR-V reflection: %s", why[0] ? why : r->why[0] ? r->why : "no/wrong entry point"]); n48s_free(&m); free(r); return nil; }
+@@ -9219,7 +9229,82 @@
+ // ---------------------------------------------------------------------------------------------------------------
+ // N48ComputeEncoder (11e R2)
+ // ---------------------------------------------------------------------------------------------------------------
+-@interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq; }
++// ---- Metal 163 (21 Nov 2026): [[stage_in]] of a compute kernel ----
++// A kernel may take per-thread inputs through a MTLStageInputOutputDescriptor on its pipeline descriptor (attribute -> buffer index, offset,
++// format; layout -> stride, step function) and -setStageInRegion: (which elements the dispatch reads). The translator lowers every such
++// attribute to a storage buffer of 16-byte elements at the binding of the attribute's index, read at the thread's x position; the bundle
++// ignored the descriptor and the region and bound whatever sat in the encoder's buffer slot of that number. Rise of the Tomb Raider runs
++// its vertex + geometry stages as kernels this way (vertex_main_... reads two stage-in attributes, geometry_main_... emit the triangles a
++// "postgs" draw then rasterises): the kernels read the wrong vertices and the draws now and then covered the picture with one huge
++// triangle (frame dumps of the Geothermal Valley: G-buffer, shadow mask and lighting of such a frame are different pictures).
++// Now each attribute is bound as the kernel expects it: straight from the application's buffer when the layout already is 16-byte float4 /
++// int4 / uint4 elements stepped by the thread's x position (offset = layout + attribute offset + region origin * 16), else through a
++// converted copy made on the CPU from the buffer's contents (any stride, the vertex formats below, the indexed step function through the
++// index buffer). Not handled (left as before, said once): the y / constant step functions, a source buffer without CPU contents.
++static const void *kN48SinKey = &kN48SinKey;
++static id n48sin_keep(id pso, MTLComputePipelineDescriptor *d) {
++    MTLStageInputOutputDescriptor *sd = d.stageInputDescriptor;
++    if (pso && sd) objc_setAssociatedObject(pso, kN48SinKey, [sd copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    return pso;
++}
++// One element of `fmt` at p -> four 32-bit words for a shader attribute of kind 'f' / 'u' / 'i'. Missing components are 0, 0, 0, 1. NO = a format this does not know.
++static BOOL n48sin_decode(MTLAttributeFormat fmt, const uint8_t *p, char kind, uint32_t out[4]) {
++    double v[4] = { 0, 0, 0, 1 }; int n = 0, norm = 0, sz = 0, sgn = 0, flt = 0;
++    switch (fmt) {
++    case MTLAttributeFormatFloat: n = 1; sz = 4; flt = 1; break; case MTLAttributeFormatFloat2: n = 2; sz = 4; flt = 1; break;
++    case MTLAttributeFormatFloat3: n = 3; sz = 4; flt = 1; break; case MTLAttributeFormatFloat4: n = 4; sz = 4; flt = 1; break;
++    case MTLAttributeFormatHalf: n = 1; sz = 2; flt = 1; break; case MTLAttributeFormatHalf2: n = 2; sz = 2; flt = 1; break;
++    case MTLAttributeFormatHalf3: n = 3; sz = 2; flt = 1; break; case MTLAttributeFormatHalf4: n = 4; sz = 2; flt = 1; break;
++    case MTLAttributeFormatUChar: n = 1; sz = 1; break; case MTLAttributeFormatUChar2: n = 2; sz = 1; break; case MTLAttributeFormatUChar3: n = 3; sz = 1; break; case MTLAttributeFormatUChar4: n = 4; sz = 1; break;
++    case MTLAttributeFormatChar: n = 1; sz = 1; sgn = 1; break; case MTLAttributeFormatChar2: n = 2; sz = 1; sgn = 1; break; case MTLAttributeFormatChar3: n = 3; sz = 1; sgn = 1; break; case MTLAttributeFormatChar4: n = 4; sz = 1; sgn = 1; break;
++    case MTLAttributeFormatUCharNormalized: n = 1; sz = 1; norm = 1; break; case MTLAttributeFormatUChar2Normalized: n = 2; sz = 1; norm = 1; break;
++    case MTLAttributeFormatUChar3Normalized: n = 3; sz = 1; norm = 1; break; case MTLAttributeFormatUChar4Normalized: n = 4; sz = 1; norm = 1; break;
++    case MTLAttributeFormatCharNormalized: n = 1; sz = 1; norm = 1; sgn = 1; break; case MTLAttributeFormatChar2Normalized: n = 2; sz = 1; norm = 1; sgn = 1; break;
++    case MTLAttributeFormatChar3Normalized: n = 3; sz = 1; norm = 1; sgn = 1; break; case MTLAttributeFormatChar4Normalized: n = 4; sz = 1; norm = 1; sgn = 1; break;
++    case MTLAttributeFormatUShort: n = 1; sz = 2; break; case MTLAttributeFormatUShort2: n = 2; sz = 2; break; case MTLAttributeFormatUShort3: n = 3; sz = 2; break; case MTLAttributeFormatUShort4: n = 4; sz = 2; break;
++    case MTLAttributeFormatShort: n = 1; sz = 2; sgn = 1; break; case MTLAttributeFormatShort2: n = 2; sz = 2; sgn = 1; break; case MTLAttributeFormatShort3: n = 3; sz = 2; sgn = 1; break; case MTLAttributeFormatShort4: n = 4; sz = 2; sgn = 1; break;
++    case MTLAttributeFormatUShortNormalized: n = 1; sz = 2; norm = 1; break; case MTLAttributeFormatUShort2Normalized: n = 2; sz = 2; norm = 1; break;
++    case MTLAttributeFormatUShort3Normalized: n = 3; sz = 2; norm = 1; break; case MTLAttributeFormatUShort4Normalized: n = 4; sz = 2; norm = 1; break;
++    case MTLAttributeFormatShortNormalized: n = 1; sz = 2; norm = 1; sgn = 1; break; case MTLAttributeFormatShort2Normalized: n = 2; sz = 2; norm = 1; sgn = 1; break;
++    case MTLAttributeFormatShort3Normalized: n = 3; sz = 2; norm = 1; sgn = 1; break; case MTLAttributeFormatShort4Normalized: n = 4; sz = 2; norm = 1; sgn = 1; break;
++    case MTLAttributeFormatUInt: n = 1; sz = 4; break; case MTLAttributeFormatUInt2: n = 2; sz = 4; break; case MTLAttributeFormatUInt3: n = 3; sz = 4; break; case MTLAttributeFormatUInt4: n = 4; sz = 4; break;
++    case MTLAttributeFormatInt: n = 1; sz = 4; sgn = 1; break; case MTLAttributeFormatInt2: n = 2; sz = 4; sgn = 1; break; case MTLAttributeFormatInt3: n = 3; sz = 4; sgn = 1; break; case MTLAttributeFormatInt4: n = 4; sz = 4; sgn = 1; break;
++    case MTLAttributeFormatUChar4Normalized_BGRA: { v[0] = p[2] / 255.0; v[1] = p[1] / 255.0; v[2] = p[0] / 255.0; v[3] = p[3] / 255.0; n = -1; break; }
++    default: return NO;
++    }
++    for (int i = 0; i < n; i++) {
++        const uint8_t *q = p + i * sz;
++        if (flt) { if (sz == 4) { float f; memcpy(&f, q, 4); v[i] = f; } else { uint16_t h; memcpy(&h, q, 2); v[i] = n48fd_half(h); } }
++        else if (sz == 1) v[i] = sgn ? (norm ? fmax((double)(int8_t)q[0] / 127.0, -1.0) : (double)(int8_t)q[0]) : (norm ? q[0] / 255.0 : (double)q[0]);
++        else if (sz == 2) { uint16_t h; memcpy(&h, q, 2); v[i] = sgn ? (norm ? fmax((double)(int16_t)h / 32767.0, -1.0) : (double)(int16_t)h) : (norm ? h / 65535.0 : (double)h); }
++        else { uint32_t u; memcpy(&u, q, 4); v[i] = sgn ? (double)(int32_t)u : (double)u; }
++    }
++    for (int i = 0; i < 4; i++) {
++        if (kind == 'f') { const float f = (float)v[i]; memcpy(&out[i], &f, 4); }
++        else if (kind == 'i') { const int32_t x = (int32_t)v[i]; memcpy(&out[i], &x, 4); }
++        else out[i] = (uint32_t)(v[i] < 0 ? 0 : v[i]);
++    }
++    return YES;
++}
++static uint32_t n48sin_fmt_bytes(MTLAttributeFormat fmt) {   // the bytes one element of fmt occupies (0 = unknown)
++    switch (fmt) {
++    case MTLAttributeFormatUChar: case MTLAttributeFormatChar: case MTLAttributeFormatUCharNormalized: case MTLAttributeFormatCharNormalized: return 1;
++    case MTLAttributeFormatUChar2: case MTLAttributeFormatChar2: case MTLAttributeFormatUChar2Normalized: case MTLAttributeFormatChar2Normalized: case MTLAttributeFormatUShort: case MTLAttributeFormatShort:
++    case MTLAttributeFormatUShortNormalized: case MTLAttributeFormatShortNormalized: case MTLAttributeFormatHalf: return 2;
++    case MTLAttributeFormatUChar3: case MTLAttributeFormatChar3: case MTLAttributeFormatUChar3Normalized: case MTLAttributeFormatChar3Normalized: return 3;
++    case MTLAttributeFormatUChar4: case MTLAttributeFormatChar4: case MTLAttributeFormatUChar4Normalized: case MTLAttributeFormatChar4Normalized: case MTLAttributeFormatUChar4Normalized_BGRA:
++    case MTLAttributeFormatUShort2: case MTLAttributeFormatShort2: case MTLAttributeFormatUShort2Normalized: case MTLAttributeFormatShort2Normalized: case MTLAttributeFormatHalf2:
++    case MTLAttributeFormatFloat: case MTLAttributeFormatUInt: case MTLAttributeFormatInt: return 4;
++    case MTLAttributeFormatUShort3: case MTLAttributeFormatShort3: case MTLAttributeFormatUShort3Normalized: case MTLAttributeFormatShort3Normalized: case MTLAttributeFormatHalf3: return 6;
++    case MTLAttributeFormatUShort4: case MTLAttributeFormatShort4: case MTLAttributeFormatUShort4Normalized: case MTLAttributeFormatShort4Normalized: case MTLAttributeFormatHalf4:
++    case MTLAttributeFormatFloat2: case MTLAttributeFormatUInt2: case MTLAttributeFormatInt2: return 8;
++    case MTLAttributeFormatFloat3: case MTLAttributeFormatUInt3: case MTLAttributeFormatInt3: return 12;
++    case MTLAttributeFormatFloat4: case MTLAttributeFormatUInt4: case MTLAttributeFormatInt4: return 16;
++    default: return 0;
++    }
++}
++@interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
++    MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive; }   // Metal 163
+ - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+ @end
+ 
+@@ -9239,6 +9324,7 @@
+ - (void)setComputePipelineState:(id)p {
+     if (![p isKindOfClass:[N48ComputePipelineState class]]) { [_cb n48Fail:@"setComputePipelineState: not an N48ComputePipelineState"]; return; }
+     _pso = p; [_cb n48Retain:p];
++    _sin = objc_getAssociatedObject(p, kN48SinKey);   // Metal 163: the stage input descriptor this pipeline was made with (nil = none)
+ }
+ - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
+     if(i<31)n48v_unbind(self,i,2);
+@@ -9263,7 +9349,7 @@
+ }
+ - (void)setSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {   // Metal 145 (census)
+     (void)a; (void)b; for (NSUInteger k = 0; s && k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
+-- (void)setStageInRegion:(MTLRegion)r { (void)r; N48_ONCE("compute setStageInRegion: stage-in for kernels is not implemented; ignored"); }   // Metal 145 (census)
++- (void)setStageInRegion:(MTLRegion)r { _sinRegion = r; _sinRegionSet = YES; }   // Metal 163
+ - (void)setSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { (void)a; (void)b; [self setSamplerState:s atIndex:i]; }
+ - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
+ - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { N48LOG("compute setThreadgroupMemoryLength %lu at %lu: threadgroup buffers have no descriptor (ignored)", (unsigned long)n, (unsigned long)i); }
+@@ -9278,7 +9364,66 @@
+ 
+ // grid: threads (dispatchThreads) or groups*tpt (dispatchThreadgroups). The Metal call's threadsPerThreadgroup must equal the local size the
+ // module was translated with (meta local_size); otherwise the command buffer completes with an NSError instead of dispatching.
++// Metal 163: binds the kernel's stage-in attributes for one dispatch (see the comment above n48sin_keep). The encoder's buffer slots of
++// the attribute numbers are replaced for the length of the dispatch and put back afterwards.
+ - (void)n48Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
++    const uint32_t mask = (_sin && !_sinActive && _pso && !n48_is_ws()) ? [([_pso n48Real] ?: _pso) n48SinMask] : 0;
++    if (!mask) { [self n48DispatchInner:grid tpt:tpt exactThreads:exact]; return; }
++    N48BufSlot saved[31]; memcpy(saved, _st.buf, sizeof saved);
++    N48ComputePipelineState *ps = [_pso n48Real] ?: _pso;
++    const NSUInteger threadsX = exact ? grid.width : grid.width * tpt.width;
++    const NSUInteger count = _sinRegionSet && _sinRegion.size.width ? MAX(threadsX, (NSUInteger)_sinRegion.size.width) : threadsX;
++    const NSUInteger origin = _sinRegionSet ? _sinRegion.origin.x : 0;
++    static _Atomic int told, toldBad;
++    for (uint32_t a = 0; a < 31; a++) {
++        if (!(mask & (1u << a))) continue;
++        MTLAttributeDescriptor *ad = _sin.attributes[a];
++        const MTLAttributeFormat fmt = ad.format; const NSUInteger bi = ad.bufferIndex;
++        if (fmt == MTLAttributeFormatInvalid || bi >= 31) continue;
++        MTLBufferLayoutDescriptor *ld = _sin.layouts[bi];
++        const NSUInteger stride = ld.stride, step = ld.stepFunction; const uint32_t fb = n48sin_fmt_bytes(fmt);
++        N48Buffer *src = saved[bi].b; const NSUInteger base = saved[bi].off + ad.offset;
++        const BOOL indexed = step == MTLStepFunctionThreadPositionInGridXIndexed;
++        if (!src || !stride || !fb || !count || count > (4u << 20) || (step != MTLStepFunctionThreadPositionInGridX && !indexed)) {
++            if (atomic_fetch_add(&toldBad, 1) < 6) N48LOG("Metal 163: stage-in attribute %u NOT handled (format %lu, buffer %lu %s, stride %lu, step function %lu, %lu elements): bound as before", a, (unsigned long)fmt, (unsigned long)bi, src ? "bound" : "UNBOUND", (unsigned long)stride, (unsigned long)step, (unsigned long)count);
++            continue;
++        }
++        const char kind = [ps n48SinKind:a];
++        const BOOL direct = !indexed && stride == 16 && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4);
++        if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 163: stage-in attribute %u: format %lu, buffer %lu offset %lu + %lu, stride %lu, step %lu, origin %lu, %lu elements, shader type '%c' -> %s", a, (unsigned long)fmt, (unsigned long)bi,
++            (unsigned long)saved[bi].off, (unsigned long)ad.offset, (unsigned long)stride, (unsigned long)step, (unsigned long)origin, (unsigned long)count, kind, direct ? "bound in place" : "converted copy");
++        if (direct) { _st.buf[a].b = src; _st.buf[a].off = base + origin * 16; continue; }
++        const uint8_t *sp = [src contents]; const NSUInteger sl = [src length];
++        const uint8_t *ip = NULL; NSUInteger il = 0, isz = 0;
++        if (indexed) {
++            const NSUInteger ib = _sin.indexBufferIndex; isz = _sin.indexType == MTLIndexTypeUInt16 ? 2 : 4;
++            if (ib < 31 && saved[ib].b) { const uint8_t *c_ = [saved[ib].b contents]; if (c_ && saved[ib].off < [saved[ib].b length]) { ip = c_ + saved[ib].off; il = [saved[ib].b length] - saved[ib].off; } }
++        }
++        if (!sp || (indexed && !ip)) {
++            if (atomic_fetch_add(&toldBad, 1) < 6) N48LOG("Metal 163: stage-in attribute %u needs a converted copy but its %s buffer has no CPU contents: bound as before", a, sp ? "index" : "source");
++            continue;
++        }
++        uint32_t *tmp = (uint32_t *)calloc(count, 16);
++        if (!tmp) continue;
++        for (NSUInteger i = 0; i < count; i++) {
++            NSUInteger e = origin + i;
++            if (indexed) { if ((e + 1) * isz > il) continue; if (isz == 2) { uint16_t h; memcpy(&h, ip + e * 2, 2); e = h; } else { uint32_t u; memcpy(&u, ip + e * 4, 4); e = u; } }
++            const NSUInteger at = base + e * stride;
++            if (at + fb > sl) continue;   // outside the buffer: the element stays zero
++            (void)n48sin_decode(fmt, sp + at, kind, tmp + i * 4);
++        }
++        N48Buffer *nb = nil; NSUInteger no = 0;
++        const BOOL okc = [_cb n48Bytes:tmp length:count * 16 buffer:&nb offset:&no];
++        free(tmp);
++        if (!okc) { memcpy(_st.buf, saved, sizeof saved); return; }
++        _st.buf[a].b = nb; _st.buf[a].off = no;
++    }
++    _sinActive = YES;
++    [self n48DispatchInner:grid tpt:tpt exactThreads:exact];
++    _sinActive = NO;
++    memcpy(_st.buf, saved, sizeof saved);
++}
++- (void)n48DispatchInner:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
+     if (_ended) { [_cb n48Fail:@"dispatch after endEncoding"]; return; }
+     if ([_cb n48Error]) return;
+     if (!_pso) { [_cb n48Fail:@"dispatch without a compute pipeline state"]; return; }
+@@ -10804,17 +10949,17 @@
+ // -newComputePipelineStateWithDescriptor:error: (CONFIRMED: selector reference at QuartzCore 0x7ff80d2e6c74 resolves through the cache). That selector was not
+ // implemented here, the inherited one returned nil although the spvcache has the kernel, and QuartzCore aborts on nil (abort_with_payload, function=compute_average_luma).
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
+-    n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); return [self n48NewComputePipeline:d.computeFunction error:error]; }
++    n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); return n48sin_keep([self n48NewComputePipeline:d.computeFunction error:error], d); }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d completionHandler:(void (^)(id, NSError *))h {
+-    n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:d.computeFunction error:&e]; if (h) h(p, e); }
++    n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:&e], d); if (h) h(p, e); }
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
+     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,d,o,error)) return nil;
+-    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = [self n48NewComputePipeline:d.computeFunction error:error];
++    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:error], d);
+     if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
+     return p140; }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
+     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,o,&miss)) { if(h)h(nil,nil,miss); return; } }
+-    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:d.computeFunction error:&e]; if (h) h(p, p ? n48refl_compute(self, d.computeFunction) : nil, e); }
++    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:&e], d); if (h) h(p, p ? n48refl_compute(self, d.computeFunction) : nil, e); }
+ 
+ // ---- 10c: textures ----
+ - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d {

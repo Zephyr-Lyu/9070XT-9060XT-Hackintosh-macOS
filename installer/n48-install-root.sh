@@ -1,0 +1,394 @@
+#!/bin/sh
+# n48-install-root.sh - the privileged part of "RDNA4 Install" / "RDNA4 Uninstall". Run by the GUI through macOS's administrator dialog.
+#
+#   n48-install-root.sh find-efi            list EFI partitions that hold OpenCore (one per line: <device>\t<mount point>)
+#   n48-install-root.sh plan <efi-mount> <release-dir>      what install would change, in plain words; changes nothing
+#   n48-install-root.sh install <efi-mount> <release-dir>
+#   n48-install-root.sh uninstall
+#
+# Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
+# entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
+# the driver's own NVRAM keys. Never: SIP, other kexts, other config.plist sections, the user's own anchors, a restart.
+# Testing: N48_ROOT=<dir> puts every system path under <dir>; N48_FAKE=1 replaces diskutil / nvram / kmutil / launchctl by log lines.
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+HERE=$(cd "$(dirname "$0")" && pwd)
+R=${N48_ROOT:-}
+PB=/usr/libexec/PlistBuddy
+GUID=7C436110-AB2A-4BBB-A880-FE41995C9F82
+STATE="$R/Library/Application Support/RDNA4"
+RECEIPT="$STATE/receipt.txt"
+log() { echo "rdna4: $*"; }
+die() { echo "rdna4: ERROR: $*" >&2; exit 1; }
+sys() { if [ "${N48_FAKE:-0}" = 1 ]; then log "(fake) $*"; else "$@"; fi; }
+note() { echo "$1	$2" >> "$RECEIPT"; }     # receipt line: <kind>\t<value>
+
+[ "$(id -u)" = 0 ] || [ "${N48_FAKE:-0}" = 1 ] || die "must run as administrator (through the installer)"
+
+# ---------- EFI ----------
+find_efi() {
+  if [ "${N48_FAKE:-0}" = 1 ]; then [ -n "${N48_EFI:-}" ] && printf 'fake\t%s\n' "$N48_EFI"; return 0; fi
+  for dev in $(diskutil list | awk '/EFI/ {print $NF}' | grep '^disk'); do
+    mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}')
+    if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}'); fi
+    [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ] && printf '%s\t%s\n' "$dev" "$mp"
+  done
+  return 0
+}
+
+# ---------- config.plist (PlistBuddy, one command per call: many -c in one call abort on macOS 26) ----------
+pb() { $PB -c "$1" "$CFG" >/dev/null 2>&1; }
+pbq() { $PB -c "$1" "$CFG" 2>/dev/null; }
+kext_index() {   # index of the Kernel -> Add entry whose BundlePath is $1, or -1
+  n=$(pbq "Print :Kernel:Add" | grep -c "BundlePath = " || true); i=0
+  while [ $i -lt "$n" ]; do [ "$(pbq "Print :Kernel:Add:$i:BundlePath")" = "$1" ] && { echo $i; return; }; i=$((i + 1)); done
+  echo -1
+}
+kext_count() { pbq "Print :Kernel:Add" | grep -c "BundlePath = " || true; }
+add_kext_entry() {   # $1 index (insert position), $2 BundlePath, $3 ExecutablePath ('' = codeless), $4 MinKernel, $5 MaxKernel
+  pb "Add :Kernel:Add:$1 dict" || die "config.plist: cannot add a Kernel -> Add entry"
+  e=":Kernel:Add:$1"
+  pb "Add $e:Arch string Any"; pb "Add $e:BundlePath string $2"; pb "Add $e:Comment string RDNA4 driver"
+  pb "Add $e:Enabled bool true"; pb "Add $e:ExecutablePath string $3"; pb "Add $e:MaxKernel string $5"
+  pb "Add $e:MinKernel string $4"; pb "Add $e:PlistPath string Contents/Info.plist"
+  [ "$(pbq "Print $e:BundlePath")" = "$2" ] || die "config.plist: entry for $2 did not stick"
+}
+ensure_kext() {   # $1 BundlePath $2 ExecutablePath $3 Min $4 Max $5 position: "after:<BundlePath>" or "end"
+  i=$(kext_index "$1")
+  if [ "$i" -ge 0 ]; then pb "Set :Kernel:Add:$i:Enabled true"; log "config: $1 already listed, enabled"; return; fi
+  case "$5" in
+    after:*) a=$(kext_index "${5#after:}"); [ "$a" -ge 0 ] || die "config: ${5#after:} missing before $1"; pos=$((a + 1)) ;;
+    first) pos=0 ;;   # Lilu: every Lilu plugin already in the list must load after it
+    *) pos=$(kext_count) ;;
+  esac
+  add_kext_entry "$pos" "$1" "$2" "$3" "$4"; note config-kext "$1"; log "config: added $1 at $pos"
+}
+bootargs_merge() {   # replace / append tokens key=value; keep everything else the user has
+  path=":NVRAM:Add:$GUID:boot-args"
+  cur=$(pbq "Print $path" || true)
+  [ -n "$(pbq "Print :NVRAM:Add:$GUID" || true)" ] || pb "Add :NVRAM:Add:$GUID dict" || die "config: no NVRAM -> Add"
+  # this driver's own earlier switches (navi48*, rdna4-*) are replaced by the card's default set; every other boot-arg stays
+  new=" $(printf '%s' "$cur" | tr ' ' '\n' | grep -v -E '^(navi48|rdna4-)' | tr '\n' ' ') "
+  for t in "$@"; do
+    k=${t%%=*}
+    new=$(printf '%s' "$new" | sed -E "s/ $k(=[^ ]*)? / /g")
+    new="$new$t "
+  done
+  new=$(printf '%s' "$new" | sed -E 's/^ +//; s/ +$//; s/  +/ /g')
+  if [ -z "$cur" ] && ! pbq "Print $path" >/dev/null; then pb "Add $path string $new"; else pb "Set $path $new"; fi
+  [ "$(pbq "Print $path")" = "$new" ] || die "config: boot-args did not stick"
+  note config-bootargs-before "$cur"
+  # OpenCore only overwrites an NVRAM variable that is listed in NVRAM -> Delete
+  if ! pbq "Print :NVRAM:Delete:$GUID" | grep -qx " *boot-args"; then
+    pbq "Print :NVRAM:Delete:$GUID" >/dev/null || pb "Add :NVRAM:Delete:$GUID array"
+    pb "Add :NVRAM:Delete:$GUID:0 string boot-args"; note config-delete boot-args
+  fi
+  log "config: boot-args = $new"
+}
+
+# ---------- card ----------
+card_kind() {
+  if [ -n "${N48_CARD:-}" ]; then echo "$N48_CARD"; return; fi
+  ids=$(ioreg -r -c IOPCIDevice -d 1 -l 2>/dev/null | awk '/"vendor-id" = <02100000>/ {v=1} v && /"device-id"/ {print; v=0}' | sed -E 's/.*<(..)(..)....>.*/\2\1/')
+  for id in $ids; do case $id in 7550|7551) echo navi48; return ;; 7590) echo navi44; return ;; esac; done
+  echo none
+}
+
+# ---------- the desktop service's manifest (identities of what THIS install put on the disk; startup.py / watcher.py check it) ----------
+le32() { xxd -s "$2" -l 4 -p "$1" | sed -E 's/(..)(..)(..)(..)/\4\3\2\1/'; }
+macho_uuid() {   # LC_UUID of a thin 64-bit Mach-O, as 8-4-4-4-12 upper case (no developer tools needed)
+  [ "$(xxd -l 4 -p "$1")" = cffaedfe ] || { echo ""; return; }
+  n=$((0x$(le32 "$1" 16))); off=32; i=0
+  while [ $i -lt "$n" ]; do
+    cmd=$((0x$(le32 "$1" $off))); size=$((0x$(le32 "$1" $((off + 4)))))
+    if [ $cmd -eq 27 ]; then
+      xxd -s $((off + 8)) -l 16 -p "$1" | tr 'a-f' 'A-F' | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/'; return
+    fi
+    off=$((off + size)); i=$((i + 1))
+  done
+  echo ""
+}
+sha_of() { openssl dgst -sha256 "$1" | awk '{print $NF}'; }
+gen_desktop_manifest() {   # $1 = the EFI kext dir
+  D="$R/usr/local/navi48/desktop"; out="$D/manifest.json"
+  build=$(sw_vers -buildVersion)
+  drv() {   # bundle id, kext path (on disk here), executable
+    v=$($PB -c "Print :CFBundleVersion" "$2/Contents/Info.plist" 2>/dev/null); u=$(macho_uuid "$2/Contents/MacOS/$3")
+    [ -n "$v" ] && [ -n "$u" ] || die "cannot read the identity of $2"
+    printf '  "%s": ["%s", "%s"]' "$1" "$v" "$u"
+  }
+  {
+    printf '{\n "version": 2,\n "native_only": true,\n "os_build": "%s",\n' "$build"
+    printf ' "aux_kext": "/Library/Extensions/Navi48Accel.kext",\n "aux_sha256": "%s",\n' "$(sha_of "$R/Library/Extensions/Navi48Accel.kext/Contents/MacOS/Navi48Accel")"
+    printf ' "drivers": {\n'
+    drv com.navi48.bringup "$1/Navi48Bringup.kext" Navi48Bringup; printf ',\n'
+    drv com.hackintosh.RDNA4FB "$R/Library/Extensions/RDNA4FB.kext" RDNA4FB; printf ',\n'
+    drv com.navi48.accelprobe "$R/Library/Extensions/Navi48Accel.kext" Navi48Accel; printf '\n },\n'
+    printf ' "helpers": {'; sep=''
+    for h in n48nub n48display n48prepare n48activate navi48test; do printf '%s\n  "%s": "%s"' "$sep" "$h" "$(sha_of "$D/$h")"; sep=','; done
+    printf '\n },\n "package_files": {'; sep=''
+    for f in startup.py watcher.py hdmi_stage.py native_health.py; do printf '%s\n  "%s": "%s"' "$sep" "$f" "$(sha_of "$D/$f")"; sep=','; done
+    for f in com.navi48.desktop-startup.plist com.navi48.desktop-watch.plist; do printf ',\n  "%s": "%s"' "$f" "$(sha_of "$R/Library/LaunchDaemons/$f")"; done
+    printf '\n },\n "installed_files": {'; sep=''
+    for f in /Library/Extensions/Navi48Accel.kext/Contents/Info.plist /Library/Extensions/Navi48Accel.kext/Contents/MacOS/Navi48Accel \
+             /Library/Extensions/RDNA4FB.kext/Contents/Info.plist /Library/Extensions/RDNA4FB.kext/Contents/MacOS/RDNA4FB \
+             /Library/GPUBundles/Navi48Metal.bundle/Contents/Info.plist /Library/GPUBundles/Navi48Metal.bundle/Contents/_CodeSignature/CodeResources \
+             /Library/GPUBundles/Navi48Metal.bundle/Contents/MacOS/Navi48Metal /Library/GPUBundles/Navi48Metal.bundle/Contents/Resources/libvulkan_radeon.dylib \
+             /Library/GPUBundles/Navi48Metal.bundle/Contents/Resources/libn48xlate.dylib /usr/local/navi48/pc-translate.py /usr/local/navi48/pc-translate.sh \
+             /usr/local/navi48/n48-translate-one /usr/local/navi48/libn48xlate.dylib /usr/local/navi48/spirv-val /usr/local/navi48/n48-translate.sb \
+             /Library/LaunchDaemons/com.navi48.translate.plist /usr/local/navi48/desktop/native_counter_reader.py; do
+      [ -f "$R$f" ] || continue
+      printf '%s\n  "%s": "%s"' "$sep" "$f" "$(sha_of "$R$f")"; sep=','
+    done
+    printf '\n }\n}\n'
+  } > "$out.tmp"
+  plutil -lint -s "$out.tmp" >/dev/null 2>&1 || plutil -convert xml1 -o /dev/null "$out.tmp" >/dev/null 2>&1 || die "desktop manifest is not valid JSON"
+  mv "$out.tmp" "$out"; chmod 644 "$out"; chown 0:0 "$out" 2>/dev/null || true
+  log "desktop service manifest written (macOS $build)"
+}
+# apps service: its state says "installed" (the old per-machine installer wrote this; the release installer does)
+mark_apps_installed() {
+  st="$R/Library/Application Support/Navi48/apps-state"; mkdir -p "$st"
+  printf '{"boot_id": "release-install", "time": "%s"}\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$st/installed.json"; note file "$R/Library/Application Support/Navi48"
+}
+
+# ---------- install ----------
+copy_tree() {   # $1 source, $2 destination (replaced), receipt "file"
+  mkdir -p "$(dirname "$2")"
+  [ -e "$2" ] && [ ! -e "$2.rdna4-old" ] && mv "$2" "$2.rdna4-old" && note moved-aside "$2"
+  rm -rf "$2"; cp -R "$1" "$2"
+  chown -R 0:0 "$2" 2>/dev/null || true; chmod -R go-w "$2"
+  # rc4f: an unpacker may have given every file owner-only permissions (700 / 600). Root-owned copies of those cannot be
+  # read by the user: apps "may be damaged or incomplete", Metal bundles do not load. X = execute only where it already is.
+  chmod -R a+rX "$2"
+  note file "$2"
+}
+RECOVERY_NAME="RDNA4: Remove the driver (restore the pre-install config)"   # ASCII only: the OpenCore picker font
+verify_payload() {   # $1 release dir: every file listed in SHA256SUMS must match; with the project's public key the list must be signed
+  rel=$1
+  if [ -f "$HERE/release-key.pub" ]; then
+    [ -f "$rel/SHA256SUMS" ] && [ -f "$rel/SHA256SUMS.sig" ] || die "this release is not signed: refusing (official builds always are)"
+    openssl dgst -sha256 -verify "$HERE/release-key.pub" -signature "$rel/SHA256SUMS.sig" "$rel/SHA256SUMS" >/dev/null 2>&1 || die "the release signature does not match the project key: refusing"
+  elif [ -f "$rel/SHA256SUMS" ]; then log "development build: file list checked, no release signature"
+  else log "development build: no file list"; return 0; fi
+  ( cd "$rel" && while IFS= read -r line; do
+      h=${line%%  *}; f=${line#*  }
+      [ "$(openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}')" = "$h" ] || { echo "rdna4: ERROR: $f does not match the release file list" >&2; exit 1; }
+    done < SHA256SUMS ) || die "the release files were changed after it was built: refusing"
+  log "release files verified"
+}
+preconditions() {   # shared by plan and install; touches nothing
+  EFI=$1; REL=$2; P="$REL/payload"; CFG="$EFI/EFI/OC/config.plist"
+  [ -f "$CFG" ] || die "no OpenCore config.plist in $EFI"
+  [ -d "$P" ] || die "release payload missing"
+  plutil -lint "$CFG" >/dev/null 2>&1 || die "config.plist is not a valid property list: nothing changed"
+  [ -e "$RECEIPT" ] && die "already installed (receipt $RECEIPT): uninstall first"
+  # A driver installed by hand (the developer's machine, a manual test setup) is never touched: no receipt, so nothing could undo it.
+  [ -e "$R/usr/local/navi48" ] && die "a driver installation not made by this installer exists (/usr/local/navi48): nothing changed"
+  [ "$(kext_index Navi48Bringup.kext)" -ge 0 ] && die "config.plist already lists Navi48Bringup.kext (not installed by this installer): nothing changed"
+  # OpenCore Vault signs the EFI's files: adding any file would make OpenCore refuse to boot
+  v=$(pbq "Print :Misc:Security:Vault" || echo Optional)
+  [ "$v" = Optional ] || die "OpenCore Vault is '$v': adding files would stop OpenCore from booting. Set Vault to Optional first: nothing changed"
+  card=$(card_kind); [ "$card" != none ] || die "no supported card (RX 9070 / 9070 XT / 9060 XT) found"
+  verify_payload "$REL"
+}
+edit_config() {   # every config.plist change; CFG may be a copy (plan)
+  ensure_kext Lilu.kext Contents/MacOS/Lilu "" "" first
+  ensure_kext AMFIAnchor.kext Contents/MacOS/AMFIAnchor 20.0.0 25.99.99 after:Lilu.kext
+  ensure_kext Navi48LocalAnchor.kext "" 20.0.0 25.99.99 after:AMFIAnchor.kext
+  ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
+  # shellcheck disable=SC2046
+  bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
+  if [ -f "$P/EFI-Tools/OpenShell.efi" ]; then   # the boot-picker way back (OpenCore's own shell + our startup.nsh, its own folder)
+    pbq "Print :Misc:Tools" >/dev/null || pb "Add :Misc:Tools array"
+    n=$(pbq "Print :Misc:Tools" | grep -c "^ *Path = " || true); t=":Misc:Tools:$n"   # "^ *": RealPath = must not count
+    pb "Add $t dict"; pb "Add $t:Arguments string"; pb "Add $t:Auxiliary bool false"; pb "Add $t:Comment string RDNA4 driver: restore the OpenCore config of before the install"
+    pb "Add $t:Enabled bool true"; pb "Add $t:Flavour string OpenShell:UEFIShell:Shell"; pb "Add $t:FullNvramAccess bool false"
+    pb "Add $t:Name string $RECOVERY_NAME"; pb "Add $t:Path string RDNA4/RDNA4Remove.efi"; pb "Add $t:RealPath bool true"; pb "Add $t:TextMode bool false"
+    [ "$(pbq "Print $t:Path")" = RDNA4/RDNA4Remove.efi ] || die "config: recovery entry did not stick"
+    [ "$(pbq "Print :Misc:Tools" | grep -c "^ *Path = ")" = $((n + 1)) ] || die "config: Tools list has an unexpected entry"
+    log "config: boot-picker entry '$RECOVERY_NAME' added"
+  fi
+}
+do_plan() {
+  preconditions "$1" "$2"
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  cp -p "$CFG" "$work/config.plist"; CFG="$work/config.plist"; RECEIPT="$work/receipt"; : > "$RECEIPT"
+  edit_config > "$work/log" 2>&1 || { cat "$work/log"; die "plan failed"; }
+  echo "Card: $card"
+  echo "OpenCore config.plist (backed up first):"
+  sed -n 's/^rdna4: config: added \(.*\) at .*/  + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/  = kext \1 (already there, gets enabled)/p' "$work/log"
+  grep -q "boot-picker entry" "$work/log" && echo "  + boot-menu entry: $RECOVERY_NAME"
+  echo "  boot-args before: $(awk -F'\t' '$1=="config-bootargs-before" {print $2}' "$RECEIPT")"
+  echo "  boot-args after:  $(pbq "Print :NVRAM:Add:$GUID:boot-args")"
+  grep -q "^config-delete" "$RECEIPT" && echo "  + NVRAM -> Delete: boot-args"
+  echo "Files:"
+  K="$EFI/EFI/OC/Kexts"
+  echo "  EFI/OC/Kexts: Navi48Bringup.kext, Navi48LocalAnchor.kext (this Mac's own signing key)$([ -e "$K/Lilu.kext" ] || echo ", Lilu.kext")$([ -e "$K/AMFIAnchor.kext" ] || echo ", AMFIAnchor.kext")"
+  for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && echo "  /Library/Extensions/$(basename "$k")"; done
+  echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
+  [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
+  echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall"
+  keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
+  [ -n "$keys" ] && echo "NVRAM: $keys"
+  echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist."
+}
+do_install() {
+  preconditions "$1" "$2"
+  # SIP guards /Library/GPUBundles (rootless.conf: KernelExtensionManagement). Stop here, before anything is changed.
+  mkdir -p "$R/Library/GPUBundles" 2>/dev/null || true
+  if ( : > "$R/Library/GPUBundles/.rdna4-probe" ) 2>/dev/null; then rm -f "$R/Library/GPUBundles/.rdna4-probe"
+  else die "System Integrity Protection guards /Library/GPUBundles, so the driver cannot be installed yet. In EFI/OC/config.plist set NVRAM -> Add -> $GUID -> csr-active-config to 03000000, add csr-active-config under NVRAM -> Delete -> $GUID, restart and run RDNA4 Install again: nothing changed"; fi
+  mkdir -p "$STATE"; chmod 755 "$STATE"; : > "$RECEIPT"; chmod 644 "$RECEIPT"
+  note date "$(date '+%Y-%m-%d %H:%M:%S')"; note card "$card"; note efi "$EFI"
+  stamp=$(date +%Y%m%d-%H%M%S)
+  cp -p "$CFG" "$CFG.rdna4-backup-$stamp"; note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
+  K="$EFI/EFI/OC/Kexts"
+  # 1. EFI kexts: ours always; Lilu / AMFIAnchor only if the EFI has none
+  for k in Navi48Bringup.kext; do
+    [ -e "$K/$k" ] && mv "$K/$k" "$K/$k.rdna4-old-$stamp" && note efi-moved-aside "$K/$k.rdna4-old-$stamp"
+    cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"
+  done
+  for k in Lilu.kext AMFIAnchor.kext; do
+    if [ ! -e "$K/$k" ]; then
+      cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "added $k (the EFI had none)"
+    else
+      # an older copy is replaced: Lilu before 1.7.1 turns itself off on macOS 26, and AMFIAnchor needs Lilu 1.7.2
+      have=$($PB -c "Print :CFBundleVersion" "$K/$k/Contents/Info.plist" 2>/dev/null || echo 0)
+      want=$($PB -c "Print :CFBundleVersion" "$P/EFI-Kexts/$k/Contents/Info.plist" 2>/dev/null || echo 0)
+      if [ "$have" != "$want" ] && [ "$(printf '%s\n%s\n' "$have" "$want" | sort -V | head -1)" = "$have" ]; then
+        mv "$K/$k" "$K/$k.rdna4-old-$stamp"; note efi-moved-aside "$K/$k.rdna4-old-$stamp"
+        cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "replaced $k $have with $want (the EFI's copy was too old)"
+      fi
+    fi
+  done
+  # 2. this Mac's own signing chain + anchor kext + signed GPU bundles (AMFI stays on)
+  export N48_KEYS="$STATE/Signing" N48_RCODESIGN="$P/tools/rcodesign"
+  [ -d "$N48_KEYS" ] || { "$HERE/n48-sign.sh" init; note signing "$N48_KEYS"; }
+  # rc4n: an anchor left in the EFI by an earlier install may carry ANOTHER chain's root (the chain was made again): then the bundles
+  # signed now are refused inside WindowServer ("platform binary, but mapped file is not") and the desktop never comes. Rebuild it.
+  if [ -e "$K/Navi48LocalAnchor.kext" ]; then
+    want=$(openssl x509 -in "$N48_KEYS/root.cert.pem" -noout -subject | awk '{print $NF}' | tr -cd '0-9a-fA-F' | cut -c1-16)
+    have=$($PB -c "Print :CFBundleIdentifier" "$K/Navi48LocalAnchor.kext/Contents/Info.plist" 2>/dev/null | sed 's/^com\.navi48\.localanchor\.//')
+    if [ -n "$want" ] && [ "$have" != "$want" ]; then
+      mv "$K/Navi48LocalAnchor.kext" "$K/Navi48LocalAnchor.kext.rdna4-old-$stamp"; note efi-moved-aside "$K/Navi48LocalAnchor.kext.rdna4-old-$stamp"
+      log "the EFI's anchor ($have) did not match this Mac's signing chain ($want): made again"
+    fi
+  fi
+  [ -e "$K/Navi48LocalAnchor.kext" ] || { "$HERE/n48-sign.sh" anchor "$K/Navi48LocalAnchor.kext"; note efi-file "$K/Navi48LocalAnchor.kext"; }
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  for b in Navi48Metal Navi48VADriver; do
+    "$HERE/n48-sign.sh" sign "$P/GPUBundles/$b.bundle" "$work/$b.bundle"
+    copy_tree "$work/$b.bundle" "$R/Library/GPUBundles/$b.bundle"
+  done
+  # rc4n: what the reference machine has beside the bundles (added by hand there on 20 Nov 2026, now part of the install):
+  # Metal 4 (the bundle offers Metal 4 / its GPU family only when these two root-owned marker files exist)
+  for m in metal4-on metal4-family; do
+    f="$R/Library/GPUBundles/Navi48Metal.$m"; : > "$f"; chown 0:0 "$f" 2>/dev/null || true; chmod 644 "$f"; note file "$f"
+  done
+  # HEVC hardware encode: VideoToolbox looks for the HEVC encoder in AMDRadeonVADriver2; a link to our video driver answers it.
+  # Only when nothing of that name is there (a real AMD driver bundle is never touched).
+  V2="$R/Library/GPUBundles/AMDRadeonVADriver2.bundle"
+  if [ ! -e "$V2" ]; then
+    mkdir -p "$V2/Contents/MacOS"; ln -s /Library/GPUBundles/Navi48VADriver.bundle/Contents/MacOS/Navi48VADriver "$V2/Contents/MacOS/AMDRadeonVADriver2"
+    chown -R 0:0 "$V2" 2>/dev/null || true; chmod -R go-w "$V2"; chmod 755 "$V2" "$V2/Contents" "$V2/Contents/MacOS"; note file "$V2"
+  fi
+  # 3. the boot-picker way back: OpenCore's own shell, in its own folder, runs our startup.nsh (RealPath) on THIS volume only
+  if [ -f "$P/EFI-Tools/OpenShell.efi" ]; then
+    T="$EFI/EFI/OC/Tools/RDNA4"; mkdir -p "$T"
+    cp "$P/EFI-Tools/OpenShell.efi" "$T/RDNA4Remove.efi"; cp "$HERE/rdna4-startup.nsh" "$T/startup.nsh"
+    cp -p "$CFG.rdna4-backup-$stamp" "$EFI/EFI/OC/config.plist.rdna4-pre"
+    echo "RDNA4 recovery marker: the boot-picker entry restores config.plist.rdna4-pre on this volume" > "$EFI/EFI/OC/rdna4-restore.txt"
+    note efi-file "$T"; note efi-file "$EFI/EFI/OC/config.plist.rdna4-pre"; note efi-file "$EFI/EFI/OC/rdna4-restore.txt"
+  fi
+  # 4. config.plist: order Lilu -> AMFIAnchor -> our anchor; our driver at the end; the boot-picker entry
+  edit_config
+  plutil -lint "$CFG" >/dev/null || { cp -p "$CFG.rdna4-backup-$stamp" "$CFG"; die "config.plist became invalid: backup restored"; }
+  # 5. /Library/Extensions kexts (macOS asks the user once to Allow them), services, NVRAM defaults
+  for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && copy_tree "$k" "$R/Library/Extensions/$(basename "$k")"; done
+  [ -d "$P/navi48" ] && copy_tree "$P/navi48" "$R/usr/local/navi48"
+  # the services' own Python (python-build-standalone, PSF licence): a clean macOS has only Apple's python3 stub
+  if [ -d "$P/python" ]; then
+    mkdir -p "$R/usr/local/navi48"; rm -rf "$R/usr/local/navi48/python"; cp -R "$P/python" "$R/usr/local/navi48/python"
+    chown -R 0:0 "$R/usr/local/navi48/python" 2>/dev/null || true; chmod -R go-w "$R/usr/local/navi48/python"
+    chmod -R a+rX "$R/usr/local/navi48/python"
+    # rc4d: a release downloaded from the internet carries the quarantine flag, and macOS refuses to run or load a flagged
+    # program: clear it BEFORE the self-test (the general clean-up below came too late for this one).
+    xattr -dr com.apple.quarantine "$R/usr/local/navi48/python" 2>/dev/null || true
+    py="$R/usr/local/navi48/python/bin/python3"
+    # rc4e: the package no longer contains symbolic links (some unpackers turn a link into a small text file that holds
+    # the link's target: "python3: line 1: python3.12: command not found"). The installer creates the links here.
+    while IFS='	' read -r l t; do
+      [ -n "$l" ] || continue
+      rm -f "$R/usr/local/navi48/python/$l"; ln -s "$t" "$R/usr/local/navi48/python/$l"
+    done <<'N48LINKS'
+bin/2to3	2to3-3.12
+bin/idle3	idle3.12
+bin/pydoc3	pydoc3.12
+bin/python	python3.12
+bin/python3	python3.12
+bin/python3-config	python3.12-config
+lib/pkgconfig/python3-embed.pc	python-3.12-embed.pc
+lib/pkgconfig/python3.pc	python-3.12.pc
+share/man/man1/python.1	python3.12.1
+share/man/man1/python3.1	python3.12.1
+N48LINKS
+    chmod +x "$R/usr/local/navi48/python/bin/python3.12" 2>/dev/null || true
+    perr=$("$py" -I -c 'import sqlite3, ctypes, plistlib, hashlib, json' 2>&1) || die "the bundled Python does not run on this Mac: $(printf '%s' "$perr" | tail -3 | tr '\n' ' ' | cut -c1-400)"
+    log "services' Python installed ($("$R/usr/local/navi48/python/bin/python3" -I -c 'import sys; print(sys.version.split()[0])'))"
+  fi
+  # a release downloaded from the internet carries the quarantine flag: launchd would refuse to start those programs
+  for d in "$R/usr/local/navi48" "$R/Library/GPUBundles/Navi48Metal.bundle" "$R/Library/GPUBundles/Navi48VADriver.bundle" "$R/Applications/RDNA4"; do
+    [ -e "$d" ] && xattr -dr com.apple.quarantine "$d" 2>/dev/null || true
+  done
+  for d in "$P"/LaunchDaemons/*.plist; do [ -e "$d" ] || continue; mkdir -p "$R/Library/LaunchDaemons"; cp "$d" "$R/Library/LaunchDaemons/"; chmod 644 "$R/Library/LaunchDaemons/$(basename "$d")"; note file "$R/Library/LaunchDaemons/$(basename "$d")"; done
+  # rc4j: the driver's log is saved at every start by com.navi48.bootlog (n48-bootlog.sh); the folder goes with an uninstall
+  mkdir -p "$R/Library/Logs/RDNA4"; chmod 755 "$R/Library/Logs/RDNA4"; note file "$R/Library/Logs/RDNA4"
+  if [ -s "$P/defaults/$card.always" ]; then   # the boot guard's flags: which one-boot switches it re-arms after a verified boot
+    mkdir -p "$R/usr/local/navi48/nb"
+    grep -v '^#' "$P/defaults/$card.always" | while IFS='=' read -r flag val; do
+      case "$flag" in always|always-[a-z0-9]*) printf '%s' "$val" > "$R/usr/local/navi48/nb/$flag"; chmod 644 "$R/usr/local/navi48/nb/$flag" ;; ?*) log "skipped unknown guard flag $flag" ;; esac
+    done
+  fi
+  if [ -f "$P/defaults/$card.nvram" ]; then
+    grep -v '^#' "$P/defaults/$card.nvram" | while IFS='=' read -r key val; do
+      [ -n "$key" ] || continue
+      case "$key" in navi48-*) sys nvram "$key=$val"; note nvram "$key" ;; *) log "skipped non-driver NVRAM key $key" ;; esac
+    done
+  fi
+  [ -d "$R/usr/local/navi48/desktop" ] && gen_desktop_manifest "$K"
+  [ -d "$R/usr/local/navi48/apps" ] && mark_apps_installed
+  # the small apps (RDNA4 Settings / Report / Uninstall) + a copy of these tools, so uninstall works even if the download is deleted
+  for a in "$REL"/apps/*.app; do [ -e "$a" ] && copy_tree "$a" "$R/Applications/RDNA4/$(basename "$a")"; done
+  [ -d "$R/Applications/RDNA4" ] && xattr -dr com.apple.quarantine "$R/Applications/RDNA4" 2>/dev/null || true
+  for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && sys kmutil load -p "$R/Library/Extensions/$(basename "$k")" >/dev/null 2>&1 || true; done
+  note done ok
+  log "installed for $card; restart to start the driver"
+}
+
+
+# ---------- uninstall ----------
+do_uninstall() {
+  [ -f "$RECEIPT" ] || die "nothing to uninstall (no receipt)"
+  EFI=$(awk -F'\t' '$1=="efi" {print $2}' "$RECEIPT"); CFG="$EFI/EFI/OC/config.plist"
+  bak=$(awk -F'\t' '$1=="config-backup" {print $2}' "$RECEIPT")
+  if [ -n "$bak" ] && [ -f "$bak" ]; then cp -p "$bak" "$CFG"; log "config.plist restored from $bak"; else log "WARNING: config backup missing, config.plist left as is"; fi
+  awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
+    case "$f" in */EFI/OC/Kexts/*|*/EFI/OC/Tools/RDNA4|*/EFI/OC/config.plist.rdna4-pre|*/EFI/OC/rdna4-restore.txt|"$R"/Library/*|"$R"/usr/local/navi48*|"$R"/Applications/RDNA4/*) rm -rf "$f"; log "removed $f" ;; *) log "kept unexpected path $f" ;; esac
+  done
+  awk -F'\t' '$1=="moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do [ -e "$f.rdna4-old" ] && mv "$f.rdna4-old" "$f" && log "restored $f"; done
+  awk -F'\t' '$1=="efi-moved-aside" {print $2}' "$RECEIPT" | while IFS= read -r f; do mv "$f" "${f%.rdna4-old-*}" && log "restored ${f%.rdna4-old-*}"; done
+  awk -F'\t' '$1=="nvram" {print $2}' "$RECEIPT" | while IFS= read -r k; do sys nvram -d "$k" 2>/dev/null || true; done   # a key already gone (one-boot switch) must not stop the uninstall
+  for k in navi48-n44 navi48-fan-curve navi48-fan-zero navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt; do sys nvram -d "$k" 2>/dev/null || true; done   # the settings the RDNA4 Settings app may have written (rc4p: and its RX 9060 XT step switches)
+  rmdir "$R/Applications/RDNA4" 2>/dev/null || true
+  mv "$RECEIPT" "$RECEIPT.uninstalled-$(date +%Y%m%d-%H%M%S)"
+  log "uninstalled; restart to finish (the signing chain stays in $STATE/Signing; delete it to withdraw its trust)"
+}
+
+case "${1:-}" in
+  find-efi) find_efi ;;
+  plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
+  install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
+  uninstall) do_uninstall ;;
+  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | uninstall" ;;
+esac

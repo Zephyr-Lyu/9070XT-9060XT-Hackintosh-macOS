@@ -1,0 +1,73 @@
+--- Navi48Device.m.208	2026-11-22 15:10:57
++++ Navi48Device.m.209	2026-11-22 15:12:18
+@@ -10305,9 +10305,19 @@
+ // converted copy made on the CPU from the buffer's contents (any stride, the vertex formats below, the indexed step function through the
+ // index buffer). Not handled (left as before, said once): the y / constant step functions, a source buffer without CPU contents.
+ static const void *kN48SinKey = &kN48SinKey;
++// Metal 209 (22 Nov 2026): the descriptor's linked functions stay with the pipeline for the threadgroup specialisation (n48_m4tg104.inc).
++// MPS / MPSGraph link their prefix / postfix hooks as privateFunctions into every NDArray kernel; the specialisation only saw the bare
++// entry (n48tg195_keep records a one-function descriptor), the translator refused it ("unsupported Metal visible function reference") and
++// the dispatch ran without its threadgroup memory: softmax, mean, normalization and several convolutions wrote zeros (lol-test/mlops),
++// Geekbench 7 Background Blur / Face Tracking / Super Resolution failed validation. Kill file /private/tmp/n48m-notg209 (read once).
++static const void *kN48TG209LinksKey = &kN48TG209LinksKey;
++static BOOL n48tg209_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-notg209", F_OK) == 0 ? 1 : 0; return v == 1; }
+ static id n48sin_keep(id pso, MTLComputePipelineDescriptor *d) {
+     MTLStageInputOutputDescriptor *sd = d.stageInputDescriptor;
+     if (pso && sd) objc_setAssociatedObject(pso, kN48SinKey, [sd copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    MTLLinkedFunctions *lf = d.linkedFunctions;   // Metal 209
++    if (pso && lf && !n48tg209_off() && (lf.functions.count || lf.privateFunctions.count || lf.groups.count || lf.binaryFunctions.count))
++        objc_setAssociatedObject(pso, kN48TG209LinksKey, [lf copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+     return pso;
+ }
+ // One element of `fmt` at p -> four 32-bit words for a shader attribute of kind 'f' / 'u' / 'i'. Missing components are 0, 0, 0, 1. NO = a format this does not know.
+@@ -10443,8 +10453,12 @@
+         id d = objc_getAssociatedObject(_tg195User, &n48_m101_descriptor_key);
+         if (d) objc_setAssociatedObject(base, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+     }
++    if (!objc_getAssociatedObject(base, kN48TG209LinksKey)) {   // Metal 209: and its linked functions
++        id lf = objc_getAssociatedObject(_tg195User, kN48TG209LinksKey);
++        if (lf) objc_setAssociatedObject(base, kN48TG209LinksKey, lf, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    }
+     NSError *e = nil; N48ComputePipelineState *p = n48_m104_tg_pipeline(base, _tg195, &e);
+-    if (!p) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 16) N48LOG("Metal 195: threadgroup specialisation of '%s' failed: %s (the dispatch uses the unspecialised pipeline)", [base label].UTF8String ?: "?", e.localizedDescription.UTF8String ?: "?"); return; }
++    if (!p) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 16) N48LOG("Metal 195: threadgroup specialisation of '%s' failed: %s (the dispatch uses the unspecialised pipeline)", [base label].UTF8String ?: [base n48fdKernel], e.localizedDescription.UTF8String ?: "?"); return; }
+     if (p != _pso) {
+         static _Atomic int said; if (p != base && atomic_fetch_add(&said, 1) < 16) N48LOG("Metal 195: dispatch uses the threadgroup specialisation %p of %p (lengths[0..2] = %u %u %u)", (__bridge void *)p, (__bridge void *)base, _tg195[0], _tg195[1], _tg195[2]);
+         _pso = p; [_cb n48Retain:p];
+--- n48_m4tg104.inc.208	2026-11-22 15:10:57
++++ n48_m4tg104.inc.209	2026-11-22 15:12:18
+@@ -26,11 +26,32 @@
+             if(!cache){cache=[NSMutableDictionary dictionary];objc_setAssociatedObject(base,&n48_m104_tg_cache_key,cache,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}cache[@"air"]=ll;}
+         if(!any && ![ll containsString:@"!\"air.address_space\", i32 3"])return base;
+         MTLLinkedFunctions *links=descriptor.linkedFunctions;
+-        if(links.functions.count || links.privateFunctions.count || links.binaryFunctions.count || links.groups.count)M104_TG_BAD(@"M104 dynamic threadgroup memory with linked callables remains unsupported");
++        // Metal 209: the linked functions of the application's descriptor (kept by n48sin_keep) are sent along as LLVM text and linked by
++        // the translator like the ordinary in-process translation links them. Binary functions have no AIR: still refused.
++        if(!(links.functions.count || links.privateFunctions.count || links.binaryFunctions.count || links.groups.count) && !n48tg209_off())links=objc_getAssociatedObject(base,kN48TG209LinksKey);
++        if(links.binaryFunctions.count)M104_TG_BAD(@"M104 dynamic threadgroup memory with linked binary functions remains unsupported");
++        if((links.functions.count || links.privateFunctions.count || links.groups.count) && n48tg209_off())M104_TG_BAD(@"M104 dynamic threadgroup memory with linked callables remains unsupported");
++        NSArray *deps=cache[@"deps"];
++        if(!deps && (links.functions.count || links.privateFunctions.count || links.groups.count)){
++            NSMutableArray *fns=[NSMutableArray array];if(links.functions)[fns addObjectsFromArray:links.functions];if(links.privateFunctions)[fns addObjectsFromArray:links.privateFunctions];
++            for(id k in links.groups)[fns addObjectsFromArray:links.groups[k]];
++            NSMutableDictionary<NSString *,NSString *> *byName=[NSMutableDictionary dictionary];NSMutableArray *out=[NSMutableArray array];NSUInteger total=0;
++            for(id f in fns){
++                NSString *nm=[f respondsToSelector:@selector(name)]?[f name]:nil;if(!nm.length)M104_TG_BAD(@"M209 a linked function has no name");
++                NSString *dll=n48_mesh_air(f,error);if(!dll)return nil;
++                NSString *prev=byName[nm];if(prev){if([prev isEqualToString:dll])continue;M104_TG_BAD(([NSString stringWithFormat:@"M209 the name '%@' is linked to two different functions",nm]));}
++                byName[nm]=dll;total+=dll.length;
++                if(out.count>=256 || total>(64u<<20))M104_TG_BAD(@"M209 too many linked functions or too much linked IR");
++                [out addObject:@{@"symbol":nm,@"ll":dll}];
++            }
++            deps=out;cache[@"deps"]=deps;
++            static _Atomic int said209;if(atomic_fetch_add(&said209,1)<16)N48LOG("Metal 209: threadgroup specialisation of '%s' links %lu function(s) of its descriptor",descriptor.computeFunction.name.UTF8String,(unsigned long)deps.count);
++        }
+         static dispatch_once_t once;static char why[512];dispatch_once(&once,^{if(!n48x_xlib_load(&n48_m104_tg_lib,n48x_xlib_path().fileSystemRepresentation,why,sizeof why))*(void **)&n48_m104_tg_translate=dlsym(n48_m104_tg_lib.h,"n48x_threadgroup_m104_v1");});
+         if(!n48_m104_tg_translate)M104_TG_BAD(@"M104 dynamic threadgroup memory requires translator v71");
+         NSMutableArray *values=[NSMutableArray arrayWithCapacity:31];for(unsigned i=0;i<31;i++)[values addObject:@(lengths[i])];
+-        NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@1,@"ll":ll,@"entry":descriptor.computeFunction.name,@"lengths":values,@"limit":@(N48R.lim.maxComputeSharedMemorySize)} options:0 error:error];if(!request)return nil;
++        NSMutableDictionary *rq=[@{@"version":@1,@"ll":ll,@"entry":descriptor.computeFunction.name,@"lengths":values,@"limit":@(N48R.lim.maxComputeSharedMemorySize)} mutableCopy];if(deps.count)rq[@"deps"]=deps;   // Metal 209
++        NSData *request=[NSJSONSerialization dataWithJSONObject:rq options:0 error:error];if(!request)return nil;
+         N48M104TGJob job={.request=request.bytes,.length=request.length};pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,N48X_WORKER_STACK);
+         pthread_t worker;int rc=pthread_create(&worker,&attr,n48_m104_tg_worker,&job);pthread_attr_destroy(&attr);
+         if(rc)M104_TG_BAD(@"M104 threadgroup worker creation failed");pthread_join(worker,NULL);

@@ -1,0 +1,355 @@
+// 0.1.24 (S3 step 2, cold light levels 3..5): pipe 0 and the main monitor's DisplayPort link lit by us on a display core that
+// nobody set up in this power cycle (after S3: card power was cut, our ladder ran, our DAL firmware start ran, AUX answers).
+//
+// WHAT RUNS, in this order (the order RX4Darwin's coldStart uses after S3, src/device.cpp):
+//   1. the DCHUB global timer as the firmware had it (captured at boot), if it differs
+//   2. dcn401_init_hw as Linux does it on hardware with nothing running (n48coldplan::kInit, 168 recorded steps)
+//   3. the IP request window open
+//   4. Linux's own steps for lighting pipe 0 at 3840x2160 / 533.25 MHz through the main connector's encoder
+//      (n48coldplan::kPipe0Dig<n>, 481 recorded steps; the part before the "sleep" mark), cut in three:
+//        level 3 = the raster (clocks, timing generator, pattern generator, OTG on)          -> OTG0 counts frames
+//        level 4 = the encoder, the link (transmitter ENABLE by the DAL firmware + training), the stream -> monitor locks
+//        level 5 = the plane on the firmware's console surface                                -> a picture
+// The register lists are data (tools/gen-coldplan.py, from RX4Darwin's recordings of Linux; BSD-3 / MIT). The link itself (sink
+// capabilities, transmitter ENABLE, 8b/10b training, training exit) is this driver's own proven sequence of the second
+// DisplayPort link (navi48_dp2.inc), run here for the MAIN connector with its real numbers.
+// Raw register access on purpose (the display layer's write allowlist belongs to the second-display engine); the firmware
+// command ring goes through that engine's own `send`. Reached only in the late start with NVRAM navi48-s3light >= 3.
+// LIMITS of this first version: the plan's values are Linux's for this one mode (the reference monitor's firmware mode); the
+// firmware's captured words are used for the timer and the surface address and for the REPORT (how far the result is from the
+// firmware-lit state), not yet for the steps. The console memory is not written: after S3 it holds whatever it holds.
+// navi48_coldplan_table.h and navi48_bootcap.h are included at file scope by navi48_dcn.cpp (this file sits inside a namespace)
+namespace dp2e { namespace cold {
+using n48coldplan::Step;
+constexpr uint32_t kPlanPixKhz = 533250u;
+struct Stat { uint32_t run, writes, waits, timeouts, aux, auxFail, fwWords; int32_t failStep; char failOp; uint32_t failReg, failGot, failWant; };
+struct Exec { Ctx *c; Regs r; uint32_t conn; Stat st; uint64_t surface; bool haveSurface, hpdSeen; };
+Exec *gX;      // single flight: the late start runs once
+inline uint32_t A(uint32_t seg, uint32_t off) { return gDcn.seg[seg] + off; }
+inline uint32_t R32(uint32_t a) { return amdgpu::RREG32(*gDcn.dev, a); }
+inline void W32(uint32_t a, uint32_t v) { amdgpu::WREG32(*gDcn.dev, a, v); }
+inline void U32(uint32_t a, uint32_t mask, uint32_t bits) { W32(a, (R32(a) & ~mask) | (bits & mask)); }
+bool capWord(uint32_t seg, uint32_t off, uint32_t &v) {      // the firmware-lit word of this boot, from the witness's boot capture
+    const auto &st = n48bootcap::gStore;
+    if (!(st.colValid & (1u << n48bootcap::ColArm))) return false;
+    for (uint32_t i = 0; i < n48bootcap::kCensusRows; i++)
+        if (n48bootcap::kCensus[i].seg == seg && n48bootcap::kCensus[i].off == off) { v = st.col[n48bootcap::ColArm][i]; return v != 0xffffffffu; }
+    return false;
+}
+// ---- AUX of the main connector, raw ----
+bool cAuxRead(void *, uint32_t off, uint32_t *v) { *v = R32(A(2, off + gX->r.kAuxDelta)); return *v != 0xffffffffu; }
+bool cAuxWrite(void *, uint32_t off, uint32_t v) { W32(A(2, off + gX->r.kAuxDelta), v); return true; }
+bool cAuxGuard(void *p) { return alive(*static_cast<Ctx *>(p)); }
+void cAuxDelay(void *, uint32_t us) { pause_us(us); }
+// ---- training callbacks (the second link's, with the main connector's registers and real PHY / hot-plug numbers) ----
+bool cPattern(void *p, unsigned tps) {
+    Ctx &c = *static_cast<Ctx *>(p); const uint32_t sel = pattern_sel(tps);
+    if (sel == 0xffffffffu) return stop(c, N48DP2_TRAINING, 300, tps);
+    W32(A(2, gX->r.kPatternSel), sel); U32(A(2, gX->r.kLinkCntl), 0x10u, 0u); U32(A(2, gX->r.kDphyCntl), 0x10000u, 0u); U32(A(2, gX->r.kPrbs), 1u, 0u);
+    return alive(c);
+}
+bool cLanes(void *p, uint8_t v, uint8_t e) {
+    Ctx &c = *static_cast<Ctx *>(p);
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, (uint8_t)gX->conn, 11, (uint8_t)(v | (e << 3)), 4, c.plan.link_khz, (uint8_t)(gX->conn + 1u), 0, 0x13, 0xf6, 0);
+        if (!send(c, cmd, 230u + lane)) return false;
+    }
+    return true;
+}
+bool cWait(void *p, uint32_t us) { pause_us(us); return alive(*static_cast<Ctx *>(p)); }
+bool cHealthy(void *p) { return alive(*static_cast<Ctx *>(p)) && (!gX->hpdSeen || (R32(A(2, gX->r.kHpdStatus)) & 2u) != 0u); }
+
+// The link: sink capabilities, lanes, transmitter ENABLE, sink setup, training, training exit. The plan's 't' step.
+bool link(Exec &x) {
+    Ctx &c = *x.c; const Regs &r = x.r;
+    const uint32_t hpd = R32(A(2, r.kHpdStatus));
+    x.hpdSeen = hpd != 0xffffffffu && (hpd & 2u) != 0u;
+    if (!dpcd_read(c, 0x000, c.r->dpcd, 16)) { N48LOG("cold link: DPCD 0x000 not readable (AUX rc in reason %u)", c.r->reason); return false; }
+    Caps caps = decode(c.r->dpcd);
+    if (caps.extended) { if (!dpcd_read(c, 0x2200, c.r->ext, 16)) return false; c.r->have_ext = 1; caps = decode(c.r->ext); }
+    c.plan = plan(caps);
+    N48LOG("cold link: connector %u (PHY %u, hot-plug select %u, hot-plug status 0x%08x%s): DPCD rev 0x%02x max rate 0x%02x lanes %u TPS3 %u TPS4 %u; plan ok %u, %u kHz, TPS%u",
+           x.conn, x.conn, x.conn + 1u, hpd, x.hpdSeen ? "" : " NOT sensed: not required during training", caps.rev, caps.rate, caps.lanes, caps.tps3, caps.tps4, c.plan.ok, c.plan.link_khz, c.plan.eq_pattern);
+    if (!c.plan.ok) return stop(c, N48DP2_CAPS, 1, 0x80000000u, ((uint32_t)caps.rev << 16) | (caps.rate << 8) | caps.lanes);
+    W32(A(2, r.kConfig), 3u);                                    // four lanes
+    U32(A(2, r.kScram), 0x10u, 0x10u);                           // DPHY_SCRAMBLER_ADVANCE
+    { dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, (uint8_t)x.conn, 1, 0, 4, c.plan.link_khz, (uint8_t)(x.conn + 1u), 0, 0, 0xf4, 0);
+      if (!send(c, cmd, 220)) { N48LOG("cold link: transmitter ENABLE refused (rc %u reason %u reg 0x%x value 0x%x expect 0x%x)", c.r->rc, c.r->reason, c.r->reg, c.r->value, c.r->expect); return false; } }
+    const uint32_t be = R32(A(2, r.kBeEn)); uint32_t sc = R32(A(1, r.kSymclk));
+    N48LOG("cold link: transmitter ENABLE consumed (firmware mode %u); DIG back end enable 0x%x, SYMCLK 0x%08x", c.mode, be, sc);
+    if (!(be & 1u)) return stop(c, N48DP2_FIRMWARE, 250, A(2, r.kBeEn), be, 1);
+    if (!(sc & kSymclkRootEnable)) U32(A(1, r.kSymclk), kSymclkRootEnable, kSymclkRootEnable);
+    if (!dpcd_set(c, 0x600, 1)) return false;
+    IOSleep(2);
+    if (!dpcd_set(c, 0x102, 0)) return false;
+    if (caps.rev >= 0x14u && !dpcd_set(c, 0x120, 0)) return false;
+    if (!dpcd_set(c, 0x108, 1) || !dpcd_set(c, 0x107, (uint8_t)c.plan.downspread_ctrl) || !dpcd_set(c, 0x101, (uint8_t)c.plan.lane_count_set) || !dpcd_set(c, 0x100, (uint8_t)c.plan.bw)) return false;
+    c.link.source_ctx = &c; c.link.pattern = cPattern; c.link.lanes = cLanes; c.link.wait = cWait; c.link.healthy = cHealthy;
+    const dcn41_dp_training_config cfg{ true, caps.cr_us, caps.eq_us, c.plan.eq_pattern };
+    const auto e = dcn41_dp_link_train(&c.link, &cfg);
+    const auto &t = c.link.training;
+    N48LOG("cold link: training result %u stage %u iteration %u first %u; lane status %02x %02x align %02x adjust %02x %02x; voltage %u pre-emphasis %u; AUX transfers %u, firmware commands %u",
+           (unsigned)e, t.stage, t.iteration, (unsigned)t.first_error, t.status[0], t.status[1], t.status[2], t.status[4], t.status[5], t.voltage, t.preemphasis, c.link.aux.transfers, c.r->commands);
+    if (e != DCN41_DP_TRAIN_OK) return stop(c, N48DP2_TRAINING, 1000u + (uint32_t)e, 0, t.stage, t.iteration);
+    // training exit: sink out of training, source to video idle (stage_exit)
+    if (!dpcd_write(c, 0x102, 0)) return false;
+    W32(A(2, r.kDphyInternal), 0u);
+    U32(A(2, r.kFraming), 0x0003ffffu | 0x01000000u | 0x10000000u, 0x2000u | ((c.plan.lane_count_set & 0x80u) ? 0x10000000u : 0u));
+    U32(A(2, r.kScram), 0x0003ff00u, 0x1ffu << 8); U32(A(2, r.kLinkCntl), 0x10u, 0x10u); U32(A(2, r.kDphyCntl), 0x10000u, 0u); U32(A(2, r.kPrbs), 1u, 0u);
+    IOSleep(5);
+    uint8_t s[3] = {};
+    if (!dpcd_read(c, 0x202, s, 3)) return false;
+    N48LOG("cold link: after the training exit: lane status %02x %02x align %02x", s[0], s[1], s[2]);
+    return ((s[0] & 0x77) == 0x77 && (s[1] & 0x77) == 0x77 && (s[2] & 1) && s[0] != 255) || stop(c, N48DP2_TRAINING, 2, 0x80000202u, ((uint32_t)s[0] << 16) | ((uint32_t)s[1] << 8) | s[2]);
+}
+
+// One list, steps [from, to). init: 'C' copies a register of the same segment (the init recording); in the plan 'C' copies from
+// another lit pipe and is left out (there is none). A failed require, an unknown step or a failed link stops the run.
+bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const char *what) {
+    static const uint8_t kOui[3] = { 0x00, 0x00, 0x1a }, k303[9] = { 0, 0, 0, 0, 0, 0, 0x1f, 0, 0 };
+    Stat &st = x.st;
+    for (uint32_t i = from; i < to; i++) {
+        const Step &e = s[i];
+        const bool reg = e.seg >= 1u && e.seg <= 3u;
+        const uint32_t a = reg ? A(e.seg, e.off) : 0u;
+        if (reg && a >= gDcn.dev->rmmioSize / 4) { st.failStep = (int32_t)i; st.failOp = e.op; st.failReg = a; return false; }
+        if (!alive(*x.c)) { st.failStep = (int32_t)i; st.failOp = '!'; return false; }
+        st.run++;
+        switch (e.op) {
+        case '1': case '2': case '3': case 'O': break;
+        case 'R': { const uint32_t v = R32(a); if (v == 0xffffffffu || (v & e.mask) != e.value) { st.failStep = (int32_t)i; st.failOp = 'R'; st.failReg = a; st.failGot = v; st.failWant = e.value;
+                        N48LOG("cold %s: step %u REQUIRE failed: %s: reads 0x%08x, mask 0x%08x, wanted 0x%08x", what, i, e.name, v, e.mask, e.value); return false; } break; }
+        case 'W': case 'K': case 'M': W32(a, e.value); st.writes++; break;
+        case 'X': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); W32(a, cap ? fw : e.value); st.writes++; if (cap) st.fwWords++; break; }      // 0.1.27: written once = the firmware's word
+        case 'Y': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); const uint32_t v = R32(a);
+                    if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'Y'; st.failReg = a; st.failGot = v; return false; }
+                    W32(a, (v & ~e.mask) | ((cap ? fw : e.value) & e.mask)); st.writes++; if (cap) st.fwWords++; break; }
+        case 'U': { const uint32_t v = R32(a); if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'U'; st.failReg = a; st.failGot = v; return false; } W32(a, (v & ~e.mask) | e.value); st.writes++; break; }
+        case 'm': { const uint32_t m = vid_m(kPlanPixKhz, x.c->plan.link_khz); U32(a, e.mask, m); st.writes++; break; }
+        case 'T': { uint32_t v = 0, t = 0; st.waits++;
+                    for (;; t += 10u) { v = R32(a); if ((v & e.mask) == e.value) break; if (t >= e.arg) { if (st.timeouts++ < 6u) N48LOG("cold %s: step %u wait timed out after %u us: %s: reads 0x%08x, mask 0x%08x, wanted 0x%08x (continuing, as Linux does)", what, i, e.arg, e.name, v, e.mask, e.value); break; } dcn_udelay(nullptr, 10); }
+                    break; }
+        case 'D': pause_us(e.arg); break;
+        case 'C': if (init) { W32(a, R32(A(e.seg, e.arg))); st.writes++; }
+                  else { uint32_t fw = 0; if (capWord(e.seg, e.off, fw)) { W32(a, fw); st.writes++; } }      // "as the lit pipe has it": there is no lit pipe; the firmware-lit word of this boot instead
+                  break;
+        case 'H': if (!x.haveSurface) { st.failStep = (int32_t)i; st.failOp = 'H'; return false; } W32(a, (uint32_t)(x.surface >> 32)); st.writes++; break;
+        case 'L': if (!x.haveSurface) { st.failStep = (int32_t)i; st.failOp = 'L'; return false; } W32(a, (uint32_t)x.surface); st.writes++; break;
+        case 'a': { uint8_t b[9]; const bool oui = (e.arg & 1u) == 0u; const unsigned n = oui ? 3u : 9u; memcpy(b, oui ? kOui : k303, n); st.aux++;
+                    if ((int)dcn41_aux1_transfer(&x.c->link.aux_io, &x.c->link.aux, true, true, oui ? 0x300u : 0x303u, b, n) != DCN41_AUX_OK) st.auxFail++;
+                    break; }
+        case 't': if (!link(x)) { st.failStep = (int32_t)i; st.failOp = 't'; return false; } break;
+        default: st.failStep = (int32_t)i; st.failOp = e.op; N48LOG("cold %s: step %u has an op this build does not know ('%c')", what, i, e.op); return false;
+        }
+    }
+    return true;
+}
+// How far the registers the plan wrote are from the firmware-lit capture (report only).
+void report(const Step *s, uint32_t to, const char *what) {
+    uint32_t rows = 0, differ = 0, noCap = 0, shown = 0;
+    for (uint32_t i = 0; i < to; i++) {
+        const Step &e = s[i];
+        if (!(e.op == 'W' || e.op == 'U' || e.op == 'X' || e.op == 'Y' || e.op == 'K' || e.op == 'M' || e.op == 'm' || e.op == 'H' || e.op == 'L') || e.seg < 1u || e.seg > 3u) continue;
+        bool first = true; uint32_t mask = 0;
+        for (uint32_t j = 0; j < to; j++) if (s[j].seg == e.seg && s[j].off == e.off && (s[j].op == 'W' || s[j].op == 'U' || s[j].op == 'X' || s[j].op == 'Y' || s[j].op == 'K' || s[j].op == 'M' || s[j].op == 'm' || s[j].op == 'H' || s[j].op == 'L')) {
+            if (j < i) { first = false; break; }
+            mask |= (s[j].op == 'U' || s[j].op == 'Y' || s[j].op == 'm') ? s[j].mask : 0xffffffffu;
+        }
+        if (!first) continue;
+        rows++;
+        uint32_t fw = 0; if (!capWord(e.seg, e.off, fw)) { noCap++; continue; }
+        const uint32_t now = R32(A(e.seg, e.off));
+        if ((now & mask) != (fw & mask)) { differ++; if (shown++ < 14u) N48LOG("cold %s: differs from the firmware: seg %u off 0x%04x now 0x%08x firmware 0x%08x under mask 0x%08x (%s)", what, e.seg, e.off, now, fw, mask, e.name); }
+    }
+    N48LOG("cold %s: of %u registers written, %u differ from the firmware-lit capture under the written masks, %u are not in the capture", what, rows, differ, noCap);
+}
+// 0.1.26 (levels 6 / 7): Linux's init list power-gates pipes 1..3, which resets their registers, while the firmware leaves them
+// powered with its own idle words (each hub's timing-generator select = its number, DET 3 segments each, the idle pipe-1 words the
+// second display's plane step checks). Power them on as the firmware had them and write those words back from the boot capture.
+// 0.1.27: rows written back from the boot capture under their masks (the hub's global arbiter after the init list)
+void restoreRows(const Step *rows, uint32_t n, const char *what) {
+    uint32_t wrote = 0, same = 0, miss = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const Step &e = rows[i]; uint32_t fw = 0;
+        if (!capWord(e.seg, e.off, fw)) { miss++; continue; }
+        const uint32_t a = A(e.seg, e.off), cur = R32(a), want = (cur & ~e.mask) | (fw & e.mask);
+        if (cur == 0xffffffffu) { miss++; continue; }
+        if (cur != want) { W32(a, want); wrote++; } else same++;
+    }
+    N48LOG("cold %s: %u words written back from the capture, %u already equal, %u not in the capture", what, wrote, same, miss);
+}
+void idleRestore() {
+    static const uint16_t kPg[6] = { 0x82u, 0x84u, 0x86u, 0x8bu, 0x8du, 0x8fu };      // DOMAIN1..3 (HUBP), DOMAIN17..19 (DPP) PG_CONFIG
+    uint32_t pgOn = 0, pgMiss = 0, pgSlow = 0, wrote = 0, same = 0, miss = 0;
+    for (uint32_t i = 0; i < 6u; i++) {
+        uint32_t fw = 0, fwSt = 0;
+        if (!capWord(2u, kPg[i], fw)) { pgMiss++; continue; }
+        (void)capWord(2u, kPg[i] + 1u, fwSt);
+        if (R32(A(2, kPg[i])) != fw) W32(A(2, kPg[i]), fw);
+        uint32_t t = 0, st = 0;
+        for (; t < 1000u; t++) { st = R32(A(2, kPg[i] + 1u)); if ((st & 0xc0000000u) == (fwSt & 0xc0000000u)) break; dcn_udelay(nullptr, 10); }
+        if (t >= 1000u) { pgSlow++; N48LOG("cold idle: DOMAIN PG_CONFIG 0x%x: status 0x%08x did not reach the firmware's 0x%08x in 10 ms", kPg[i], st, fwSt); } else pgOn++;
+    }
+    for (uint32_t i = 0; i < n48coldplan::kIdleSteps; i++) {
+        const Step &e = n48coldplan::kIdle[i]; uint32_t fw = 0;
+        if (!capWord(e.seg, e.off, fw)) { miss++; continue; }
+        const uint32_t a = A(e.seg, e.off), cur = R32(a), want = (cur & ~e.mask) | (fw & e.mask);
+        if (cur == 0xffffffffu) { miss++; continue; }
+        if (cur != want) { W32(a, want); wrote++; } else same++;
+    }
+    uint32_t detSlow = 0;
+    for (uint32_t d = 0; d < 4u; d++) {
+        const uint32_t a = A(2, 0x4bbu + d); uint32_t v = R32(a), t = 0;
+        for (; t < 10000u && ((v >> 8) & 0x1fu) != (v & 0x1fu); t++) { dcn_udelay(nullptr, 10); v = R32(a); }
+        if (t >= 10000u) detSlow++;
+    }
+    N48LOG("cold idle: power domains on %u (not in the capture %u, slow %u); %u idle words written back from the capture, %u already equal, %u not in the capture; DET0..3 0x%x 0x%x 0x%x 0x%x (%u not settled); HUBP1_DCHUBP_CNTL 0x%08x",
+           pgOn, pgMiss, pgSlow, wrote, same, miss, R32(A(2, 0x4bbu)), R32(A(2, 0x4bcu)), R32(A(2, 0x4bdu)), R32(A(2, 0x4beu)), detSlow, R32(A(2, 0x6d0u)));
+}
+} }   // namespace dp2e::cold
+
+// The entry: level 3, 4 or 5. Returns 0 when the level's proof holds; the text is for the registry.
+uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
+    using namespace dp2e; using namespace dp2e::cold;
+    if (note && cap) note[0] = 0;
+    auto say = [&](uint32_t rc, const char *fmt, ...) -> uint32_t { if (note && cap) { va_list ap; va_start(ap, fmt); vsnprintf(note, cap, fmt, ap); va_end(ap); N48LOG("coldlight: %s", note); } return rc; };
+    if (level < 3u || level > 7u) return say(1, "level %u is not one of 3..7", level);
+    const uint32_t asked = level;
+    if (level > 5u) level = 5u;      // 6 and 7 = all of 5, then the idle pipes and the native activation (Navi48Bringup.cpp)
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return say(2, "the display layer is not armed");
+    const uint32_t conn = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    const Step *plan = conn == 0u ? n48coldplan::kPipe0Dig0 : conn == 1u ? n48coldplan::kPipe0Dig1 : nullptr;
+    if (!plan) return say(3, "no recorded plan for the main connector %u (plans exist for DIG0 and DIG1)", conn);
+    uint32_t iEnc = 0, iPlane = 0, iSleep = 0;
+    const Regs rr = regs(conn);
+    for (uint32_t i = 0; i < n48coldplan::kSteps; i++) {
+        if (!iEnc && plan[i].op == 'U' && plan[i].seg == 2u && plan[i].off == rr.kFeCntl) iEnc = i;
+        if (!iPlane && plan[i].op == '3') iPlane = i;
+        if (!iSleep && plan[i].op == '4') iSleep = i;
+    }
+    if (!iEnc || iPlane <= iEnc || iSleep <= iPlane) return say(4, "the plan's marks are not where expected (%u / %u / %u)", iEnc, iPlane, iSleep);
+    Ctx *c = IONew(Ctx, 1); Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1); Exec *x = IONew(Exec, 1);
+    if (!c || !rep || !x) { if (c) IODelete(c, Ctx, 1); if (rep) IODelete(rep, Navi48Dp2Report, 1); if (x) IODelete(x, Exec, 1); return say(5, "no memory"); }
+    memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep); bzero(x, sizeof *x);
+    c->r = rep; c->start = us_now(); c->deadline = c->start + 8000000ull; c->faulted = false;
+    x->c = c; x->r = rr; x->conn = conn; x->st.failStep = -1; gX = x;
+    c->link.aux_io = dcn41_aux1_io{ c, cAuxRead, cAuxWrite, cAuxGuard, cAuxDelay };
+    uint32_t lo = 0, hi = 0;
+    if (capWord(2u, 0x060au, lo) && capWord(2u, 0x060bu, hi)) {
+        x->surface = ((uint64_t)(hi & 0xffffu) << 32) | lo;
+        const uint64_t fbBase = (uint64_t)(R32(A(2, 0x475u)) & 0xffffffu) << 24, fbTop = ((uint64_t)(R32(A(2, 0x476u)) & 0xffffffu) + 1ull) << 24;
+        x->haveSurface = x->surface >= fbBase && x->surface < fbTop;
+        N48LOG("coldlight: the firmware's console surface 0x%llx (frame-buffer window 0x%llx..0x%llx): %s", (unsigned long long)x->surface, (unsigned long long)fbBase, (unsigned long long)fbTop, x->haveSurface ? "usable" : "OUTSIDE the window, the plane will not be programmed");
+    } else N48LOG("coldlight: the boot capture has no console surface address: the plane will not be programmed");
+    uint32_t rc = 0; const char *where = "";
+    do {
+        // 1. the global timer as the firmware had it
+        { uint32_t fw = 0; const uint32_t a = A(2, 0x527u), now = R32(a);
+          if (capWord(2u, 0x527u, fw)) { if ((now & 0x100fu) != (fw & 0x100fu)) { W32(a, (now & ~0x100fu) | (fw & 0xfu)); W32(a, (R32(a) & ~0x100fu) | (fw & 0x100fu)); }
+              N48LOG("coldlight: DCHUB global timer 0x%08x -> 0x%08x (firmware 0x%08x)", now, R32(a), fw); }
+          else N48LOG("coldlight: DCHUB global timer reads 0x%08x; not in the boot capture, left as it is", now); }
+        // 2. + 3. dcn401_init_hw, the IP request window
+        where = "init";
+        if (!run(*x, n48coldplan::kInit, 0u, n48coldplan::kInitSteps, true, where)) { rc = 10; break; }
+        W32(A(2, 0x00a0u), R32(A(2, 0x00a0u)) | 1u);
+        restoreRows(n48coldplan::kHub, n48coldplan::kHubSteps, "hub arbiter");      // 0.1.27
+        // 3b. the main connector's AUX again (the init list sets up the link encoders; the pads and the engine as level 2 left them)
+        { const uint32_t mA = A(2, rr.kDdcMask), cA = A(2, kAuxCtrl5), eA = A(2, rr.kAuxControl); const uint32_t m0 = R32(mA), c0 = R32(cA), e0 = R32(eA); uint32_t fw = 0;
+          if (!(m0 & kPadAuxMode)) W32(mA, m0 | kPadAuxMode);
+          if (c0 & rr.kPadI2cBit) W32(cA, c0 & ~rr.kPadI2cBit);
+          const uint32_t want = capWord(2u, rr.kAuxControl, fw) ? fw : ((e0 & ~kAuxHpdSelMask) | (conn << 20) | kAuxEngineBits);
+          if (e0 != want) W32(eA, want);
+          N48LOG("coldlight: main AUX after the init list: DDC mask 0x%08x -> 0x%08x, AUX_CTRL_5 0x%08x -> 0x%08x, AUX_CONTROL 0x%08x -> 0x%08x", m0, R32(mA), c0, R32(cA), e0, R32(eA)); }
+        N48LOG("coldlight: init: %u steps, %u writes, %u waits (%u timed out); IP request 0x%08x; OTG0 control 0x%08x", x->st.run, x->st.writes, x->st.waits, x->st.timeouts, R32(A(2, 0x00a0u)), R32(A(2, 0x1b43u)));
+        // 4a. level 3: the raster
+        where = "raster";
+        if (!run(*x, plan, 0u, iEnc, false, where)) { rc = 20; break; }
+        { const uint32_t f0 = R32(A(2, 0x1b4du)); IOSleep(500); const uint32_t f1 = R32(A(2, 0x1b4du));
+          N48LOG("coldlight: raster: plan steps 0..%u done (%u writes so far, %u waits, %u timed out); OTG0 control 0x%08x; OTG0 frames in 500 ms: %u (0x%x -> 0x%x; 60 Hz = 30)",
+                 iEnc - 1u, x->st.writes, x->st.waits, x->st.timeouts, R32(A(2, 0x1b43u)), (f1 - f0) & 0xffffffu, f0, f1);
+          if (f1 == f0) { rc = 21; break; } }
+        if (level == 3u) { report(plan, iEnc, where); break; }
+        // 4b. level 4: encoder, link, stream
+        where = "link";
+        if (!run(*x, plan, iEnc, iPlane, false, where)) { rc = 30; break; }
+        { IOSleep(50); uint8_t s[4] = {}; const bool ok = dpcd_read(*c, 0x202, s, 4);
+          const uint32_t vs = R32(A(2, rr.kVidStream));
+          N48LOG("coldlight: link: plan steps %u..%u done; sink lane status %02x %02x align %02x sink status %02x (read %u); VID_STREAM 0x%08x VID_M 0x%x; AUX writes of the plan %u (%u failed)",
+                 iEnc, iPlane - 1u, s[0], s[1], s[2], s[3], (unsigned)ok, vs, R32(A(2, rr.kVidM)), x->st.aux, x->st.auxFail);
+          if (!ok || (s[0] & 0x77) != 0x77 || (s[1] & 0x77) != 0x77 || !(s[2] & 1)) { rc = 31; break; }
+          if (!(vs & 0x10000u)) { rc = 32; break; } }
+        if (level == 4u) { report(plan, iPlane, where); break; }
+        // 4c. level 5: the plane
+        where = "plane";
+        if (!x->haveSurface) { rc = 40; break; }
+        if (!run(*x, plan, iPlane, iSleep, false, where)) { rc = 41; break; }
+        { IOSleep(100); const uint32_t f0 = R32(A(2, 0x1b4du)); IOSleep(500); const uint32_t f1 = R32(A(2, 0x1b4du));
+          uint8_t s[4] = {}; const bool ok = dpcd_read(*c, 0x202, s, 4);
+          N48LOG("coldlight: plane: plan steps %u..%u done; surface 0x%08x%08x; OTG0 frames in 500 ms: %u; sink lane status %02x %02x align %02x sink status %02x (read %u)",
+                 iPlane, iSleep - 1u, R32(A(2, 0x060bu)), R32(A(2, 0x060au)), (f1 - f0) & 0xffffffu, s[0], s[1], s[2], s[3], (unsigned)ok);
+          if (f1 == f0) { rc = 42; break; } }
+        report(plan, iSleep, where);
+        if (asked >= 6u) { where = "idle pipes"; idleRestore(); }
+    } while (false);
+    const Stat st = x->st;
+    const uint32_t r0 = rep->rc, r1 = rep->reason, r2 = rep->reg, r3 = rep->value, r4 = rep->expect;
+    gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1);
+    if (rc) return say(rc, "level %u FAILED in '%s' (code %u): step %d op '%c' register 0x%x read 0x%08x wanted 0x%08x; link engine rc %u reason %u reg 0x%x value 0x%x expect 0x%x; %u steps run, %u writes, %u waits (%u timed out)",
+                       level, where, rc, st.failStep, st.failOp ? st.failOp : '-', st.failReg, st.failGot, st.failWant, r0, r1, r2, r3, r4, st.run, st.writes, st.waits, st.timeouts);
+    return say(0, "level %u reached ('%s'): %u steps run, %u writes (%u firmware words), %u waits (%u timed out), main connector %u", level, where, st.run, st.writes, st.fwWords, st.waits, st.timeouts, conn);
+}
+
+// 0.1.41 (S3 resume): the main monitor back to D0 before the return to 60 Hz that runs at the sleep notice. By then macOS has put the
+// displays to sleep and RDNA4FB has sent DPCD SET_POWER = D3: the sink still answers AUX reads but takes no link training (0.1.31: the
+// return's DPCD 0x102 write got no reply, rc 3). One raw AUX write of 0x600 = 1 on the main connector, repeated until acknowledged
+// (a sink leaving D3 may need tens of ms), then a short settle. 0 = acknowledged.
+uint32_t coldSinkWake(char *note, size_t cap) {
+    using namespace dp2e; using namespace dp2e::cold;
+    if (note && cap) note[0] = 0;
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) { if (note) snprintf(note, cap, "display layer not armed"); return 2u; }
+    const uint32_t conn = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    Ctx *c = IONew(Ctx, 1); Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1); Exec *x = IONew(Exec, 1);
+    if (!c || !rep || !x) { if (c) IODelete(c, Ctx, 1); if (rep) IODelete(rep, Navi48Dp2Report, 1); if (x) IODelete(x, Exec, 1); if (note) snprintf(note, cap, "no memory"); return 5u; }
+    memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep); bzero(x, sizeof *x);
+    c->r = rep; c->start = us_now(); c->deadline = c->start + 2000000ull; c->faulted = false;
+    x->c = c; x->r = regs(conn); x->conn = conn; x->st.failStep = -1;
+    Exec *const before = gX; gX = x;
+    c->link.aux_io = dcn41_aux1_io{ c, cAuxRead, cAuxWrite, cAuxGuard, cAuxDelay };
+    uint32_t tries = 0; int last = -1; uint8_t back = 0xff, st[3] = { 0, 0, 0 };
+    for (; tries < 25u; tries++) {
+        uint8_t one = 1;
+        last = (int)dcn41_aux1_transfer(&c->link.aux_io, &c->link.aux, true, true, 0x600u, &one, 1);
+        if (last == DCN41_AUX_OK) break;
+        IOSleep(20);
+    }
+    if (last == DCN41_AUX_OK) {
+        IOSleep(60);
+        (void)dcn41_aux1_transfer(&c->link.aux_io, &c->link.aux, true, false, 0x600u, &back, 1);
+        (void)dcn41_aux1_transfer(&c->link.aux_io, &c->link.aux, true, false, 0x202u, st, 3);
+    }
+    // 0.1.42: the registers the return's guard wants unchanged (n48dpboot::stable), and the hot-plug sense for 600 ms after the wake: a
+    // monitor leaving its sleep may pulse hot-plug, and the return stops at the first guard call that sees it low (0.1.31 and 0.1.41 both
+    // stopped at the DPCD 0x102 access right after the return's own D0 write).
+    {
+        static const uint16_t kStable[] = { 0x21b7, 0x21e0, 0x16ce, 0x16d7, 0x16d8, 0x16d9, 0x28d4, 0x291d, 0x28f7, 0x1762, 0x1764 };
+        uint32_t v0[11]; for (unsigned i = 0; i < 11u; i++) v0[i] = dcn_rreg(&gDcn, gDcn.seg[2] + kStable[i]);
+        uint32_t low = 0, firstLowMs = 0, lastLowMs = 0, changes = 0, prev = v0[9];
+        for (uint32_t ms = 0; ms < 600u; ms += 5u) {
+            const uint32_t h = dcn_rreg(&gDcn, gDcn.seg[2] + 0x1762);
+            if ((h & 0x12u) != 0x12u) { if (!low) firstLowMs = ms; lastLowMs = ms; low++; }
+            if (h != prev) { changes++; prev = h; }
+            IOSleep(5);
+        }
+        uint32_t v1[11]; for (unsigned i = 0; i < 11u; i++) v1[i] = dcn_rreg(&gDcn, gDcn.seg[2] + kStable[i]);
+        N48LOG("s3resume: before the sleep: hot-plug sense over 600 ms after the wake: low in %u of 120 samples (first at %u ms, last at %u ms), %u value changes, now 0x%08x",
+               low, firstLowMs, lastLowMs, changes, prev);
+        N48LOG("s3resume: before the sleep: guard registers at the wake / 600 ms later: 21b7 %x/%x 21e0 %x/%x 16ce %x/%x 16d7 %x/%x 16d8 %x/%x 16d9 %x/%x 28d4 %x/%x 291d %x/%x 28f7 %x/%x 1762 %x/%x 1764 %x/%x",
+               v0[0], v1[0], v0[1], v1[1], v0[2], v1[2], v0[3], v1[3], v0[4], v1[4], v0[5], v1[5], v0[6], v1[6], v0[7], v1[7], v0[8], v1[8], v0[9], v1[9], v0[10], v1[10]);
+    }
+    const uint32_t aux = c->link.aux.transfers;
+    gX = before; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1);
+    if (note) snprintf(note, cap, "sink wake on connector %u: DPCD 0x600 = 1 %s after %u repeat(s) (AUX rc %d), reads back 0x%02x, lane status %02x %02x align %02x, %u AUX transfer(s)",
+                       conn, last == DCN41_AUX_OK ? "acknowledged" : "NOT acknowledged", tries, last, back, st[0], st[1], st[2], aux);
+    N48LOG("s3resume: before the sleep: %s", note ? note : "sink wake");
+    return last == DCN41_AUX_OK ? 0u : 1u;
+}

@@ -1,0 +1,6 @@
+# RX 9060 XT (Navi 44) boot-guard flags (/usr/local/navi48/nb/<name>). rc4p: the desktop step stays on after a boot that was VERIFIED
+# (the kernel says "active" and the desktop service wrote its receipt); a boot that fails or hangs is followed by one without it.
+# The clock flags (always-gfxmax, always-gfxcg, always-idlex) are written by RDNA4 Settings when the tester picks Step 5 / Step 6.
+always
+# the early application list (programs started in the first minutes of a boot get the card at once)
+always-applist

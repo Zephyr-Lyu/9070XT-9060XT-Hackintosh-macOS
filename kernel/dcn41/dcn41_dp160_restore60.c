@@ -1,0 +1,5 @@
+#define DCN41_DP_MODESET_PROFILE_HEADER "dcn41_dp160_modeset_profile.h"
+#define DCN41_DP_MODESET_ID 160u
+#define dcn41_dp_restore60_run dcn41_dp160_restore60_run
+#define dcn41_dp_restore60_saved dcn41_dp160_restore60_saved
+#include "dcn41_dp_restore60.c"

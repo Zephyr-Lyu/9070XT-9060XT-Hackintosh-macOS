@@ -1,0 +1,103 @@
+--- metal-build/src/Navi48Device.m.228	2026-11-28 09:19:13
++++ metal-build/src/Navi48Device.m	2026-11-28 09:20:18
+@@ -8269,15 +8269,24 @@
+ // n48s_scale_image: the intermediate for this format, created on first use; VK_NULL_HANDLE = this format cannot be scaled here (logged once; the frame is then not copied, nothing else changes).
+ // The intermediate is shared by every command buffer: each use is self-contained (UNDEFINED -> TRANSFER_DST, blit, -> TRANSFER_SRC, copy) and command buffers execute in submission order on the one queue.
+ static _Atomic uint64_t n48s_scaledcopies;
+-static VkImage n48s_scale_image(VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) {      // Metal 50: the intermediate has the PLANNED instance's plane size (pw x ph)
++// Metal 229 (28 Nov 2026): the intermediate may have ANOTHER format than the source (srcFmt != fmt): the blit then converts (an 'l10r' display surface
++// into an ARGB8888 slot). The source's blit features are checked for srcFmt; a refused conversion is remembered apart (n48s_convbad) so that it never stops the
++// same-format copies.
++static _Atomic int n48s_convbad;
++static int n48s_conv_src_ok(VkFormat srcFmt, BOOL srcLinear) {
++    VkFormatProperties fp = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, srcFmt, &fp);
++    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
++    return ((srcLinear ? fp.linearTilingFeatures : fp.optimalTilingFeatures) & need) == need;
++}
++static VkImage n48s_scale_image2(VkFormat srcFmt, VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) {      // Metal 50: the intermediate has the PLANNED instance's plane size (pw x ph)
+     VkImage out = VK_NULL_HANDLE;
+     pthread_mutex_lock(&N48S.smu);
+     int k = -1, fr = -1;
+     for (int i = 0; i < 6; i++) { if (N48S.simg[i].img != VK_NULL_HANDLE && N48S.simg[i].fmt == fmt && N48S.simg[i].w == pw && N48S.simg[i].h == ph) k = i; else if (N48S.simg[i].img == VK_NULL_HANDLE && fr < 0) fr = i; }
+-    if (k >= 0) out = N48S.simg[k].img;
+-    else if (fr >= 0 && N48S.sbad != (int)fmt) {   // Metal 226: the refusal is remembered per format (a 10-bit format that cannot be scaled must not stop the 8-bit copies)
+-        VkFormatProperties fp = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, fmt, &fp);
+-        const VkFormatFeatureFlags sf = srcLinear ? fp.linearTilingFeatures : fp.optimalTilingFeatures, sneed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
++    if (k >= 0) { if (srcFmt == fmt || n48s_conv_src_ok(srcFmt, srcLinear)) out = N48S.simg[k].img; }
++    else if (fr >= 0 && (srcFmt == fmt ? N48S.sbad != (int)fmt : !atomic_load(&n48s_convbad))) {   // Metal 226: the refusal is remembered per format (a 10-bit format that cannot be scaled must not stop the 8-bit copies)
++        VkFormatProperties fp = {0}, fps = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, fmt, &fp); vkGetPhysicalDeviceFormatProperties(N48R.pd, srcFmt, &fps);
++        const VkFormatFeatureFlags sf = srcLinear ? fps.linearTilingFeatures : fps.optimalTilingFeatures, sneed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                                    dneed = VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+         VkImage im = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkResult r = VK_ERROR_FORMAT_NOT_SUPPORTED;
+         if ((sf & sneed) == sneed && (fp.optimalTilingFeatures & dneed) == dneed) {
+@@ -8297,13 +8306,17 @@
+         else {
+             if (mem != VK_NULL_HANDLE) vkFreeMemory(N48R.dev, mem, NULL);
+             if (im != VK_NULL_HANDLE) vkDestroyImage(N48R.dev, im, NULL);
+-            N48S.sbad = (int)fmt;
++            if (srcFmt == fmt) N48S.sbad = (int)fmt; else atomic_store(&n48s_convbad, 1);
++            if (srcFmt != fmt) N48LOG("scanout: conversion copy UNAVAILABLE from vk format %d to %d (result %d): 10-bit display surfaces are copied as they are", srcFmt, fmt, r);
+             N48LOG("scanout: scaled copy UNAVAILABLE for vk format %d (result %d; source %s features 0x%x need 0x%x, destination features 0x%x need 0x%x): larger display surfaces are not copied", fmt, r, srcLinear ? "linear" : "optimal", sf, sneed, fp.optimalTilingFeatures, dneed);
+         }
+     }
+     pthread_mutex_unlock(&N48S.smu);
+     return out;
+ }
++static VkImage n48s_scale_image(VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) { return n48s_scale_image2(fmt, fmt, srcLinear, pw, ph); }
++// Metal 229: is the 10-bit -> ARGB8888 conversion of display surfaces allowed at all (kill file, read once per process)
++static int n48s_conv10_on(void) { static _Atomic int v = -1; int x = atomic_load(&v); if (x < 0) { x = access("/private/tmp/n48m-noconv10", F_OK) != 0; atomic_store(&v, x); } return x; }
+ static void n48s_record_scaled(VkCommandBuffer cmd, N48Texture *t, VkImage si, const n48df_plan_t *pl) {
+     const VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+     const n48x_desc_t *const xd = n48x_desc((uint32_t)pl->inst);      // Metal 50: the planned instance's plane and slot buffer (the DP's for instance 0)
+@@ -9195,14 +9208,32 @@
+             // Metal 50: the same for an HDMI-class instance, against ITS plane (gw_ x gh_ is the planned instance's geometry)
+             const BOOL scaled = N48S.scaleOn && n48x_dp_scaled_ok(gw_, gh_, (uint32_t)[dt width], (uint32_t)[dt height], (uint32_t)[dt width] * 4u) && (imgsrc || [dt n48IOSBytesPerRow] == [dt width] * 4u);
+             VkImage simg = VK_NULL_HANDLE;
++            // Metal 229: an 'l10r' display surface goes into its slot as ARGB8888 (one converting blit into an ARGB8888 intermediate, then the usual copy) unless it is the DP's
++            // frame in HDR mode. Reasons: the kernel scans the DP plane as format 8 during every rate operation (the boot's 160 Hz round: a 10-bit login screen showed false
++            // colours for its ~2.7 s), and the planes of the other instances have no 10-bit format at all. No intermediate / no blit features: exactly Metal 228's copy.
++            const BOOL l10_ = [dt n48DispPF] == N48S_FOURCC_L10R;
++            const VkFormat vf_ = [dt vkFormat];   // the blit converts only from a real 10-bit view (a BGRA8 view of the surface would copy the bits unchanged)
++            BOOL conv = l10_ && n48s_conv10_on() && (pinst != N48X_PLAN_DP || !n48s_hdr_wanted());
++            if (conv && vf_ != VK_FORMAT_A2R10G10B10_UNORM_PACK32 && vf_ != VK_FORMAT_A2B10G10R10_UNORM_PACK32) { conv = NO; static _Atomic int vl; if (atomic_fetch_add(&vl, 1) < 4) N48LOG("scanout: 10-bit display surface %u has view format %d: not converted", [dt n48DispSid], (int)vf_); }
++            BOOL conv1 = NO;   // a conversion at the plane's own size (no scaling)
++            const BOOL blitok_ = [dt bytesPerPixel] == 4 && [dt n48Levels] == 1 && (gp_ & 3u) == 0u && gp_ / 4u >= gw_;
++            if (take && conv && !scaled) {
++                if (blitok_ && (imgsrc ? n48df_img_ok(gw_, gh_, gp_, 4) : (BOOL)YES) && [dt width] == gw_ && [dt height] == gh_ && (imgsrc || [dt n48IOSBytesPerRow] == gp_))
++                    simg = n48s_scale_image2([dt vkFormat], VK_FORMAT_B8G8R8A8_UNORM, [dt n48IOSLinear], gw_, gh_);
++                if (simg != VK_NULL_HANDLE) conv1 = YES; else conv = NO;
++            }
+             if (take && scaled) {
+-                if ([dt bytesPerPixel] == 4 && [dt n48Levels] == 1 && (gp_ & 3u) == 0u && gp_ / 4u >= gw_) simg = n48s_scale_image([dt vkFormat], [dt n48IOSLinear], gw_, gh_);
++                if (blitok_ && conv) simg = n48s_scale_image2([dt vkFormat], VK_FORMAT_B8G8R8A8_UNORM, [dt n48IOSLinear], gw_, gh_);
++                if (simg == VK_NULL_HANDLE) { conv = NO; if (blitok_) simg = n48s_scale_image([dt vkFormat], [dt n48IOSLinear], gw_, gh_); }
+                 if (simg == VK_NULL_HANDLE) take = NO;
+             }
+-            if (take && !scaled && !((imgsrc ? n48df_img_ok(gw_, gh_, gp_, 4) : (BOOL)YES) && [dt bytesPerPixel] == 4 && [dt width] == gw_ && [dt height] == gh_ && [dt n48Levels] == 1 && (imgsrc || [dt n48IOSBytesPerRow] == gp_))) {   // refuse before a slot is taken
++            if (!take) conv = NO;
++            const BOOL blit_ = scaled || conv1;   // the frame reaches the slot through the intermediate
++            if (conv) { static _Atomic int cl; if (atomic_fetch_add(&cl, 1) < 12) N48LOG("scanout: 10-bit display surface %u (%lux%lu) goes to instance %d as ARGB8888 (%s; HDR %s)", [dt n48DispSid], (unsigned long)[dt width], (unsigned long)[dt height], pinst, conv1 ? "converting blit" : "converting + scaling blit", n48s_hdr_wanted() ? "on" : "off"); }
++            if (take && !blit_ && !((imgsrc ? n48df_img_ok(gw_, gh_, gp_, 4) : (BOOL)YES) && [dt bytesPerPixel] == 4 && [dt width] == gw_ && [dt height] == gh_ && [dt n48Levels] == 1 && (imgsrc || [dt n48IOSBytesPerRow] == gp_))) {   // refuse before a slot is taken
+                 static _Atomic int rl; if (atomic_fetch_add(&rl, 1) < 8) N48LOG("scanout: display surface %u cannot be copied to the slot (%lux%lu bpp %lu bpr %lu, %s; plan %ux%u pitch %u): frame not copied", [dt n48DispSid], (unsigned long)[dt width], (unsigned long)[dt height], (unsigned long)[dt bytesPerPixel], (unsigned long)(imgsrc ? 0 : [dt n48IOSBytesPerRow]), imgsrc ? "no CPU mapping" : "buffer source", gw_, gh_, gp_);
+                 take = NO; }
+-            int sl = take ? n48s_plan(scaled ? NULL : dwr, pinst, ptent, scaled, pgen, &pl, &_dpTicket) : -1;
++            int sl = take ? n48s_plan(blit_ ? NULL : dwr, pinst, ptent, blit_, pgen, &pl, &_dpTicket) : -1;
+             // Metal 54 BEGIN catchup_finish: a frame that wanted a slot and got none is remembered; one that got a slot makes the remembered one unnecessary.
+             if (take) {
+                 if (sl >= 0) { if (_cuIs) _cuPlanned = YES; else n48cu_b_taken(pinst); }
+@@ -9211,12 +9242,12 @@
+             }
+             // Metal 54 END catchup_finish
+             if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);   // Metal 125
+-            if (sl >= 0) { n48_full_barrier(_vk); if (scaled) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
++            if (sl >= 0) { n48_full_barrier(_vk); if (blit_) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
+                 if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // Metal 225: what this DP slot now holds
+-                    const uint8_t f = [dt n48DispPF] == N48S_FOURCC_L10R ? 10 : 8;   // the surface's own code (the one classified), not the view format
++                    const uint8_t f = (l10_ && !conv) ? 10 : 8;   // the surface's own code (the one classified), not the view format; Metal 229: 8 when the copy converted it
+                     if (atomic_exchange(&n48s_slotfmt[sl], f) != f) { static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 16) N48LOG("scanout: DP slot %d now holds %s (display surface %u)", sl, f == 10 ? "ARGB2101010 (10 bpc)" : "ARGB8888", [dt n48DispSid]); }
+                 } }
+-            if (n48s_crc_on() && pinst == N48X_PLAN_DP && !scaled) { _dcrc = YES; _dtex = dt; }   // bundle 13: the CRC diagnostic reads the DP's slot: never a monitor B frame
++            if (n48s_crc_on() && pinst == N48X_PLAN_DP && !blit_) { _dcrc = YES; _dtex = dt; }   // bundle 13: the CRC diagnostic reads the DP's slot: never a monitor B frame
+         }
+     }
+     // Metal 54 BEGIN catchup_unplanned: a catch-up that never reached the slot plan (its surface is no longer presentable): the display is free for the next attempt

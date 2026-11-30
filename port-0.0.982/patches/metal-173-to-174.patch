@@ -1,0 +1,33 @@
+--- metal-build/src/Navi48Device.m.173	2026-11-21 02:27:29
++++ metal-build/src/Navi48Device.m.174	2026-11-21 02:38:25
+@@ -72,6 +72,7 @@
+ #undef class_respondsToSelector
+ #include "n48_occ.h"       // build 18 (P2): occlusion queries - setVisibilityResultMode:offset: over Vulkan occlusion queries, the measured Metal semantics, the fail-safe (host test: test-occ.c)
+ #include "n48_intfmt.h"    // bundle 19 (missing menus): integer colour-format rules - the integer clear conversion measured on Apple's Metal, the fallback write mask (host test: test-intfmt.c, test-intclear-semantics.m)
++#include "n48_spvcanon.h"   // Metal 174: the Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
+ #include "n48_pool.h"      // P1 memory pooling decisions (fence-gated deferred frees, 4 MiB slabs, recycle cache; host test: test-pool.c)
+ #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)
+ #include "n48_limits.h"   // Metal 43 (C4b): the working set and buffer limit an application is told (host test: test-limits.c)
+@@ -6087,8 +6088,22 @@
+     if (role && !strcmp(role, "vertex") && !n48_is_ws() && !(bytes & 3u)) {
+         static _Atomic int off = -1; int o = atomic_load(&off);
+         if (o < 0) { o = access("/private/tmp/n48m-noinvariant", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 172: vertex positions are %s", o ? "NOT marked invariant (/private/tmp/n48m-noinvariant)" : "invariant (/private/tmp/n48m-noinvariant turns it off)"); }
++        // Metal 174: first the Position canonicaliser (n48_spvcanon.h): the invariant decoration alone was not enough, the two vertex functions
++        // of a pre-pass / colour-pass pair come out of the Metal compiler with their additions in a different order. /private/tmp/n48m-noposorder
++        // turns it off.
++        static _Atomic int coff = -1; int co = atomic_load(&coff); uint32_t *can = NULL; size_t nwc = 0;
++        if (co < 0) { co = access("/private/tmp/n48m-noposorder", F_OK) == 0; atomic_store(&coff, co); N48LOG("Metal 174: vertex position arithmetic is %s", co ? "left as written (/private/tmp/n48m-noposorder)" : "put into one canonical order (/private/tmp/n48m-noposorder turns it off)"); }
++        if (!o && !co) {
++            unsigned cnt[2] = { 0, 0 }; static _Atomic uint64_t nmod, nch;
++            can = n48_spv_canon_position((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL);
++            const uint64_t k = atomic_fetch_add(&nmod, 1) + 1; if (can) atomic_fetch_add(&nch, 1);
++            if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 174: vertex module #%llu: %s (%u sums, %u dot products); %llu rewritten so far", (unsigned long long)k, can ? "position arithmetic reordered" : "left as it is", cnt[0], cnt[1], (unsigned long long)atomic_load(&nch));
++            if (can) { code = can; bytes = nwc * 4u; }
++        }
+         size_t nw2 = 0;
+         if (!o && (inv = n48_spv_invariant((const uint32_t *)code, bytes / 4u, &nw2)) != NULL) { code = inv; bytes = nw2 * 4u; }
++        if (can && inv) { free(can); can = NULL; }   // the decorated copy is the one in use
++        if (can) inv = can;                          // freed after the module is created
+     }
+     VkShaderModuleCreateInfo smc = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = bytes, .pCode = code };
+     VkShaderModule m = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateShaderModule(N48R.dev, &smc, NULL, &m); n48t_add(&T1.shm, n48_now() - t_);

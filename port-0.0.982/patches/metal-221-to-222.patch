@@ -1,0 +1,86 @@
+--- metal-build/src/Navi48Device.m.221final	2026-11-23 08:41:44
++++ metal-build/src/Navi48Device.m	2026-11-23 08:42:11
+@@ -1167,8 +1167,7 @@
+ // above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
+ // 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
+ // 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
+-static BOOL n48cl220_process(void);
+-static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = ((n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) || n48cl220_process()) ? 1 : 0; return v == 1; }   // Metal 220: + OpenCL processes
++static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) ? 1 : 0; return v == 1; }
+ static void n48_pool_latch(void) {
+     static int done; if (done) return; done = 1;
+     N48P.on = access(N48_POOL_FILE, F_OK) == 0 || access(N48_POOL_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-pool-off disables
+@@ -3613,11 +3612,12 @@
+ }
+ // Metal 220: an OpenCL process (OpenCL.framework loaded when the device opens): whole allocations up to 256 MiB are recycled as for
+ // Adobe (Metal 204): GLD makes a new staging buffer for every clEnqueueRead/WriteBuffer, 128 MiB took 67 ms (fresh allocation) each time.
+-static BOOL n48cl220_process(void) {
+-    static int v = -1;
+-    if (v < 0) { void *h = dlopen("/System/Library/Frameworks/OpenCL.framework/OpenCL", RTLD_NOLOAD | RTLD_LAZY); v = h && !n48_is_ws() && access("/private/tmp/n48m-nobigpool", F_OK) != 0; if (h) dlclose(h); }
+-    return v == 1;
+-}
++// Metal 222: "OpenCL process" = a process that has made an OpenCL-mode compute pipeline (n48cl219_mark). Metal 220/221 asked whether
++// OpenCL.framework was loaded, but every Metal process has it, so big recycling, unbatched submission and fence polling reached
++// every application (games included).
++static _Atomic int n48cl222_seen;
++static void n48cl222_mark_seen(void);
++static BOOL n48cl220_process(void) { return atomic_load_explicit(&n48cl222_seen, memory_order_relaxed) != 0 && !n48_is_ws(); }
+ static BOOL n48tw220_want(NSUInteger opts, NSUInteger len) {
+     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
+     if (off || ((opts >> 4) & 0xF) != 1 || (uint64_t)len < N48TW_MIN_BYTES || n48tw214_rule() == 0) return NO;
+@@ -7760,10 +7760,9 @@
+ // buffers are not batched (Metal 178) and the completion thread polls the fence for up to 150 us before it blocks.
+ // Off: /private/tmp/n48m-nocl221 (read once).
+ static BOOL n48cl220_process(void);
+-static BOOL n48cl221_latency(void) {
+-    static int v = -1;
+-    if (v < 0) { v = n48cl220_process() && access("/private/tmp/n48m-nocl221", F_OK) != 0; if (v) N48LOG("Metal 221: OpenCL process: no command buffer batching, fences polled for up to 150 us"); }
+-    return v == 1;
++static BOOL n48cl221_latency(void) {   // Metal 222: asked at every use (the process becomes an OpenCL one at its first OpenCL pipeline)
++    static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nocl221", F_OK) == 0;
++    return !off && n48cl220_process();
+ }
+ static void n48cl221_spin(VkFence f) {
+     if (!n48cl221_latency() || !vkGetFenceStatus) return;
+@@ -7783,7 +7782,7 @@
+ static BOOL n48b_on(void) {
+     int v = atomic_load(&N48B.state);
+     if (!v) {
+-        v = (n48_is_ws() || access("/private/tmp/n48m-nobatch", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.nobatch", F_OK) == 0 || n48cl221_latency()) ? 2 : 1; atomic_store(&N48B.state, v);
++        v = (n48_is_ws() || access("/private/tmp/n48m-nobatch", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.nobatch", F_OK) == 0) ? 2 : 1; atomic_store(&N48B.state, v);
+         if (v == 1) N48LOG("Metal 178: plain command buffers are submitted in batches of up to %d (at most %llu us late; /private/tmp/n48m-nobatch turns it off)", N48B_MAX, N48B_DELAY_NS / 1000ull);
+     }
+     return v == 1;
+@@ -7956,7 +7955,7 @@
+         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER finish ok=%d",(__bridge void *)cb,ok);
+         BOOL isFrame = [cb n48IsFrame];
+         if (isFrame) { atomic_fetch_add(&n48_t1_frames, 1); uint64_t lf = atomic_exchange(&n48_t1_lastframe, t0); if (lf) n48t_add(&T1.fgap, t0 - lf); }
+-        if (ok && n48b_on() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 178
++        if (ok && n48b_on() && !n48cl221_latency() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 178 (Metal 222: not in an OpenCL process; the pool lock choice stays n48b_on())
+         n48b_flush(N48B_OTHER);   // Metal 178: whatever was batched goes first (commit order = GPU order)
+         if (ok) ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks the submission, in commit order
+         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
+@@ -10666,6 +10665,15 @@
+ // reads them). GLDKernelRec::initWithConfig reads reflection.arguments[1] and [2] (printf, image types): placeholders, inactive.
+ // Kill file /private/tmp/n48m-nocl219 (latched per process).
+ static const char n48cl219_key = 0;
++static void n48cl222_mark_seen(void) {
++    if (n48_is_ws() || atomic_exchange(&n48cl222_seen, 1)) return;
++    N48LOG("Metal 222: this process uses OpenCL: unbatched submission + fence polling (/private/tmp/n48m-nocl221 off), big recycling (/private/tmp/n48m-nobigpool off)");
++    if (N48P.on && access("/private/tmp/n48m-nobigpool", F_OK) != 0) {
++        pthread_mutex_lock(&N48P.mu);
++        if (N48P.p.recMax < (256ULL << 20)) { N48P.p.recMax = 256ULL << 20; N48P.p.recCap = 3ULL << 30; N48P.p.deferMax = 3ULL << 30; }
++        pthread_mutex_unlock(&N48P.mu);
++    }
++}
+ static BOOL n48cl219_on(void) {
+     static int v = -1;
+     if (v < 0) { struct stat sb; v = stat("/private/tmp/n48m-nocl219", &sb) != 0; N48_ONCE("Metal 219 OpenCL binding model: %s", v ? "ON" : "off (kill file)"); }
+@@ -10692,6 +10700,7 @@
+ static void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r) {
+     if (!p || !n48cl219_mode(d)) return;
+     objc_setAssociatedObject(p, &n48cl219_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    n48cl222_mark_seen();   // Metal 222
+     N48_ONCE("Metal 219: OpenCL-mode compute pipeline (%s): buffer indices 3.. map to 0..", [[d.computeFunction name] UTF8String] ?: "?");
+     if (!r) return;
+     MTLAutoreleasedComputePipelineReflection *rp = (MTLAutoreleasedComputePipelineReflection *)r;

@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>Navi48Bringup</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.navi48.bringup</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Navi48Bringup</string>
+	<key>CFBundlePackageType</key>
+	<string>KEXT</string>
+<!-- VCN46-BEGIN -->
+<!-- VCN48-BEGIN -->
+<!-- VCN49-BEGIN -->
+<!-- VCN50-BEGIN -->
+<!-- DP51-BEGIN -->
+<!-- VCN55-BEGIN -->
+<!-- VCN56-BEGIN -->
+<!-- VCN57-BEGIN -->
+<!-- VCN60-BEGIN -->
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.68</string>
+<!-- retained identity
+VCN60-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.932</string>
+VCN60-BEGIN
+-->
+<!-- VCN60-END -->
+<!-- retained identity
+VCN57-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.931</string>
+VCN57-BEGIN
+-->
+<!-- VCN57-END -->
+<!-- retained identity
+VCN56-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.930</string>
+VCN56-BEGIN
+-->
+<!-- VCN56-END -->
+<!-- retained identity
+VCN55-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.929</string>
+VCN55-BEGIN
+-->
+<!-- VCN55-END -->
+<!-- retained original identity
+DP51-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.928</string>
+DP51-BEGIN
+-->
+<!-- DP51-END -->
+<!-- retained 928 version
+VCN50-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.928</string>
+VCN50-BEGIN
+-->
+<!-- VCN50-END -->
+<!-- retained 927 version
+VCN49-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.927</string>
+VCN49-BEGIN
+-->
+<!-- VCN49-END -->
+<!-- retained 925 version
+VCN48-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.925</string>
+VCN48-BEGIN
+-->
+<!-- VCN48-END -->
+<!-- retained 924 version
+VCN46-END
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.924</string>
+VCN46-BEGIN
+-->
+<!-- VCN46-END -->
+<!-- VCN46-BEGIN -->
+<!-- VCN48-BEGIN -->
+<!-- VCN49-BEGIN -->
+<!-- VCN50-BEGIN -->
+<!-- DP51-BEGIN -->
+<!-- VCN55-BEGIN -->
+<!-- VCN56-BEGIN -->
+<!-- VCN57-BEGIN -->
+<!-- VCN60-BEGIN -->
+	<key>CFBundleVersion</key>
+	<string>0.1.68</string>
+<!-- retained identity
+VCN60-END
+	<key>CFBundleVersion</key>
+	<string>0.0.932</string>
+VCN60-BEGIN
+-->
+<!-- VCN60-END -->
+<!-- retained identity
+VCN57-END
+	<key>CFBundleVersion</key>
+	<string>0.0.931</string>
+VCN57-BEGIN
+-->
+<!-- VCN57-END -->
+<!-- retained identity
+VCN56-END
+	<key>CFBundleVersion</key>
+	<string>0.0.930</string>
+VCN56-BEGIN
+-->
+<!-- VCN56-END -->
+<!-- retained identity
+VCN55-END
+	<key>CFBundleVersion</key>
+	<string>0.0.929</string>
+VCN55-BEGIN
+-->
+<!-- VCN55-END -->
+<!-- retained original identity
+DP51-END
+	<key>CFBundleVersion</key>
+	<string>0.0.928</string>
+DP51-BEGIN
+-->
+<!-- DP51-END -->
+<!-- retained 928 version
+VCN50-END
+	<key>CFBundleVersion</key>
+	<string>0.0.928</string>
+VCN50-BEGIN
+-->
+<!-- VCN50-END -->
+<!-- retained 927 version
+VCN49-END
+	<key>CFBundleVersion</key>
+	<string>0.0.927</string>
+VCN49-BEGIN
+-->
+<!-- VCN49-END -->
+<!-- retained 925 version
+VCN48-END
+	<key>CFBundleVersion</key>
+	<string>0.0.925</string>
+VCN48-BEGIN
+-->
+<!-- VCN48-END -->
+<!-- retained 924 version
+VCN46-END
+	<key>CFBundleVersion</key>
+	<string>0.0.924</string>
+VCN46-BEGIN
+-->
+<!-- VCN46-END -->
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>Navi48AccelPeer</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.navi48.bringup</string>
+			<key>IOClass</key>
+			<string>Navi48AccelPeer</string>
+			<key>IOMatchCategory</key>
+			<string>ATIFramebuffer</string>
+			<key>IOPCIPrimaryMatch</key>
+			<string>0x75501002 0x75511002</string>
+			<key>IOProbeScore</key>
+			<integer>5000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
+		<key>Navi48AppleAccelExperiment</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.apple.kext.AMDRadeonX6000</string>
+			<key>IOClass</key>
+			<string>AMDRadeonX6000_AMDNavi21GraphicsAccelerator</string>
+			<key>IOMatchCategory</key>
+			<string>IOAccelerator</string>
+			<key>IOPCIPrimaryMatch</key>
+			<string>0x75501002 0x75511002</string>
+			<key>IOPersonalityPublisher</key>
+			<string>com.navi48.bringup</string>
+			<key>IOProbeScore</key>
+			<integer>100</integer>
+			<key>IOPropertyMatch</key>
+			<dict>
+				<key>LoadAccelerator</key>
+				<true/>
+			</dict>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
+		<key>Navi48AppleHWServices</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.apple.kext.AMDRadeonX6000HWServices</string>
+			<key>IOClass</key>
+			<string>AMDRadeonX6000_AMDRadeonHWServicesNavi</string>
+			<key>IOMatchCategory</key>
+			<string>AMDRadeonX6000HWServices</string>
+			<key>IOPCIPrimaryMatch</key>
+			<string>0x75501002 0x75511002</string>
+			<key>IOPersonalityPublisher</key>
+			<string>com.navi48.bringup</string>
+			<key>IOProbeScore</key>
+			<integer>65051</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
+		<key>Navi48Bringup</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.navi48.bringup</string>
+			<key>IOClass</key>
+			<string>Navi48Bringup</string>
+			<key>IOMatchCategory</key>
+			<string>Navi48Bringup</string>
+			<key>IOPCIPrimaryMatch</key>
+			<string>0x75501002 0x75511002 0x75901002</string>
+			<key>IOProbeScore</key>
+			<integer>10000</integer>
+			<key>IOProviderClass</key>
+			<string>IOPCIDevice</string>
+		</dict>
+	</dict>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.iokit.IOPCIFamily</key>
+		<string>1.0</string>
+		<key>com.apple.kpi.bsd</key>
+		<string>20.0.0</string>
+		<key>com.apple.kpi.iokit</key>
+		<string>20.0.0</string>
+		<key>com.apple.kpi.libkern</key>
+		<string>20.0.0</string>
+		<key>com.apple.kpi.mach</key>
+		<string>20.0.0</string>
+		<key>com.apple.kpi.unsupported</key>
+		<string>20.0.0</string>
+	</dict>
+	<key>OSBundleRequired</key>
+	<string>Local-Root</string>
+</dict>
+</plist>

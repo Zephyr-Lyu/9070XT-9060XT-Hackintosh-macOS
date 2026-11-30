@@ -1,0 +1,377 @@
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/Info.plist drv/kernel/navi48-bringup/Info.plist
+--- src/kernel/navi48-bringup/Info.plist	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/Info.plist	2026-11-20 03:03:46
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.976</string>
++	<string>0.0.982</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.976</string>
++	<string>0.0.982</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/Navi48Bringup.cpp drv/kernel/navi48-bringup/src/Navi48Bringup.cpp
+--- src/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-20 02:51:03
+@@ -721,6 +721,8 @@
+ // a safe boot. Reads only.
+ extern "C" void dcn41_dmub_set_port(uint32_t connector);
+ namespace amdgpu { PortSwapState gPortSwap { 0u, n48port::kHome, 0u, 0u, 0u, 0u, n48port::kHome }; }   // the single definition (see amd/amdgpu_regs.h)
++namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
++
+ void Navi48Bringup::resolvePortSwap() {
+ 	IpDiscovery::IpEntry e {};
+ 	if (!ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) || e.numBases < 3) { N48LOG("port: no DMU entry in discovery; the connector exchange stays OFF"); return; }
+@@ -817,6 +819,105 @@
+ }
+ 
+ static amdgpu::BringupContext gBringup;   // one ladder per boot; constructed at kext load
++
++// ---- 0.0.977 (re-created in 0.0.982 from the 0.0.981 binary): the final reset ----------------------------------------------------
++// macOS never resets a PCI card at restart. A second start without a power cycle then finds the card as this driver left it
++// (security OS alive, engines running) and the screen stays black. Linux amdgpu resets the card when it shuts down; this does the
++// same reset (SMU debug mailbox: parameter 0, message 2 = Mode1Reset, response 0) from the system's power-off / restart notice.
++// Order, as in 0.0.981: once per boot; only when the ladder went past the PSP (stage > 4: otherwise this driver changed nothing);
++// the five registers must be inside the mapping; the security OS must be alive (C2PMSG_81); interrupts off; the PCI header is saved,
++// bus mastering is switched off, the reset is sent and every later register access of the driver is fenced (gN48NoHwAccess); one
++// second later the BARs and the interrupt line are written back (the reset clears them) with bus mastering still off.
++namespace {
++constexpr uint32_t kMp1DebugParam = 0x0075u;   // regMP1_SMN_C2PMSG_53, BASE_IDX 1
++constexpr uint32_t kMp1DebugMsg   = 0x008bu;   // regMP1_SMN_C2PMSG_75, BASE_IDX 1
++constexpr uint32_t kMp1DebugResp  = 0x0076u;   // regMP1_SMN_C2PMSG_54, BASE_IDX 1
++constexpr uint32_t kDebugMsgMode1Reset = 2u;   // DEBUGSMC_MSG_Mode1Reset
++constexpr uint32_t kFinalResetWaitMs = 1000u;
++}
++void Navi48Bringup::finalReset(const char *why) {
++	uint32_t expected = 0u;
++	if (!__atomic_compare_exchange_n(&finalResetDone, &expected, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
++	if (!finalResetOn) return;
++	const uint32_t reached = static_cast<uint32_t>(gBringup.reached);
++	if (reached <= static_cast<uint32_t>(amdgpu::BringupStage::PSPInit)) {
++		N48LOG("final-reset: skipped (%s): the ladder stopped at stage %u, this driver did not change the card", why, reached);
++		return;
++	}
++	volatile uint32_t *mm = dev.rmmio;
++	const uint32_t mp1 = dev.ip.getBase(amdgpu::IPBlock::MP1, 1), mp0 = dev.ip.get(amdgpu::IPBlock::MP0);
++	if (!pciDevice || !mm || mp1 == 0u || mp1 == 0xFFFFFFFFu || mp0 == 0u || mp0 == 0xFFFFFFFFu) {
++		N48LOG("final-reset: skipped (%s): registers not mapped or MP0 / MP1 not resolved", why);
++		return;
++	}
++	const uint32_t regs[5] = { mp1 + kMp1DebugParam, mp1 + kMp1DebugMsg, mp1 + kMp1DebugResp,
++	                           mp0 + amdgpu::MP0Regs::C2PMSG_35, mp0 + amdgpu::MP0Regs::C2PMSG_81 };
++	for (uint32_t i = 0; i < 5u; i++) {
++		if (static_cast<size_t>(regs[i]) * 4 + 4 > dev.rmmioSize) {
++			N48LOG("final-reset: skipped (%s): register %#x is outside the mapping", why, regs[i]);
++			return;
++		}
++	}
++	const uint32_t c35 = mm[regs[3]], c81 = mm[regs[4]];
++	if (c81 == 0u || c81 == 0xFFFFFFFFu) {
++		N48LOG("final-reset: skipped (%s): the security OS is not running (C2PMSG_81 %#x, C2PMSG_35 %#x): nothing to reset", why, c81, c35);
++		return;
++	}
++	if (intSource) intSource->disable();
++	uint32_t cfg[16];
++	for (uint32_t i = 0; i < 16u; i++) cfg[i] = pciDevice->extendedConfigRead32(i * 4u);
++	const uint16_t cmd = static_cast<uint16_t>(cfg[1] & 0xFFFBu);        // command register with bus mastering off
++	pciDevice->extendedConfigWrite16(kIOPCIConfigCommand, cmd);
++	mm[regs[0]] = 0u;
++	mm[regs[1]] = kDebugMsgMode1Reset;
++	mm[regs[2]] = 0u;
++	(void)__atomic_exchange_n(&amdgpu::gN48NoHwAccess, 1u, __ATOMIC_SEQ_CST);
++	for (uint32_t i = 0; i < kFinalResetWaitMs; i++) IODelay(1000);
++	for (uint32_t off = kIOPCIConfigBaseAddress0; off < 0x28u; off += 4u) pciDevice->extendedConfigWrite32(off, cfg[off / 4u]);
++	pciDevice->extendedConfigWrite32(kIOPCIConfigInterruptLine, cfg[15]);
++	pciDevice->extendedConfigWrite16(kIOPCIConfigCommand, cmd);
++	const uint32_t a35 = mm[regs[3]], a81 = mm[regs[4]];
++	const char *verdict =
++	    (a35 == 0xFFFFFFFFu && a81 == 0xFFFFFFFFu) ? "registers unreadable after the reset (expected in a VM: the host owns the real BARs)" :
++	    a81 != 0u ? "NOT RESET: the security OS still reports in" :
++	    (a35 & 0x80000000u) ? "POWER-ON STATE: bootloader ready, security OS down" : "security OS down, bootloader not ready yet";
++	N48LOG("final-reset: (%s) mode-1 reset sent. before: C2PMSG_35 %#x C2PMSG_81 %#x; after %u ms: C2PMSG_35 %#x C2PMSG_81 %#x -> %s",
++	       why, c35, c81, kFinalResetWaitMs, a35, a81, verdict);
++}
++IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 message, IOService *, void *, vm_size_t) {
++	auto *self = static_cast<Navi48Bringup *>(target);
++	if (message == kIOMessageSystemWillPowerOff) self->finalReset("power off");
++	else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
++	return kIOReturnSuccess;
++}
++void Navi48Bringup::finalResetTestFire(void *owner, void *) {
++	static_cast<Navi48Bringup *>(owner)->finalReset("self-test (navi48-final-reset-test)");
++}
++void Navi48Bringup::armFinalReset() {
++	uint32_t on = amdgpu::card().proven ? 1u : 0u, test = 0u;
++	PE_parse_boot_argn("navi48-final-reset", &on, sizeof on);
++	PE_parse_boot_argn("navi48-final-reset-test", &test, sizeof test);
++	finalResetOn = on;
++	if (!on) {
++		N48LOG("final-reset: off (%s): the card stays as it is at shutdown / restart",
++		       amdgpu::card().proven ? "navi48-final-reset=0" : "unproven card; navi48-final-reset=1 turns it on");
++		setProperty("Navi48,FinalReset", "off");
++		return;
++	}
++	finalResetNotifier = registerPrioritySleepWakeInterest(finalResetPowerNotice, this, nullptr);
++	N48LOG("final-reset: %s for shutdown and restart (SMU debug mailbox, mode-1 reset; ladder reached stage %u)",
++	       finalResetNotifier ? "armed" : "NOT armed (no power notifier)", static_cast<uint32_t>(gBringup.reached));
++	setProperty("Navi48,FinalReset", finalResetNotifier ? "armed" : "not-armed");
++	if (test >= 1u && test <= 3600u) {      // seconds: the reset fires while the system keeps running (a test of the reset itself)
++		finalResetTestCall = thread_call_allocate(finalResetTestFire, this);
++		if (finalResetTestCall) {
++			uint64_t deadline = 0;
++			clock_interval_to_deadline(test, kSecondScale, &deadline);
++			thread_call_enter_delayed(finalResetTestCall, deadline);
++			N48LOG("final-reset: SELF-TEST in %u s (navi48-final-reset-test): the card is reset while the system keeps running", test);
++		}
++	}
++}
+ // roadmap-4k160 856 (C3 M-B1): selector 34 with the allocator context of the plane's two buffers (Navi48UserClient.cpp).
+ struct Navi48Dp2Report;
+ uint32_t navi48_dp2_call(uint32_t op, uint64_t magic, struct Navi48Dp2Report *out) { return n48dcn::dp2(op, magic, out, &gBringup); }
+@@ -8277,6 +8378,7 @@
+ 		    gBringup.dev==&dev && gBringup.reached==amdgpu::BringupStage::ComputeDispatch;
+ 		n48vcn::runStages(*this,vcnStage,onDieDisc,n48::kDiscTmrSize,&dev,&gBringup.psp,established,&gBringup);
+ 	}
++	armFinalReset();      // 0.0.977 / 0.0.982: after the ladder, so the stage it reached is known
+ 	registerService();
+ 	return true;
+ }
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/Navi48Bringup.hpp drv/kernel/navi48-bringup/src/Navi48Bringup.hpp
+--- src/kernel/navi48-bringup/src/Navi48Bringup.hpp	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/Navi48Bringup.hpp	2026-11-20 02:50:54
+@@ -109,6 +109,17 @@
+ private:
+ 	n48captureboot::Gate clockCaptureGate;
+ 	IONotifier *clockCapturePowerNotifier = nullptr;
++	// 0.0.977 (re-created in 0.0.982 from the 0.0.981 binary): the card is put back into its power-on state when macOS shuts
++	// down or restarts (SMU debug mailbox, mode-1 reset: what Linux amdgpu does), so the next start without a power cycle
++	// finds a fresh card. Off: boot-arg navi48-final-reset=0 (an unproven card: off unless navi48-final-reset=1).
++	IONotifier *finalResetNotifier = nullptr;
++	thread_call_t finalResetTestCall = nullptr;
++	volatile uint32_t finalResetDone = 0;      // 0 -> 1 once: the reset runs at most once per boot
++	uint32_t finalResetOn = 0;
++	void armFinalReset();
++	void finalReset(const char *why);
++	static IOReturn finalResetPowerNotice(void *,void *,UInt32,IOService *,void *,vm_size_t);
++	static void finalResetTestFire(void *, void *);
+ 	void captureBootClocks();
+ 	void capturePostEngineTelemetry();
+ 	bool pinBootSmuResources(bool requireBar0);
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/amd/amdgpu_regs.h drv/kernel/navi48-bringup/src/amd/amdgpu_regs.h
+--- src/kernel/navi48-bringup/src/amd/amdgpu_regs.h	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/amd/amdgpu_regs.h	2026-11-20 02:52:26
+@@ -94,12 +94,19 @@
+     const uint32_t p = gPortSwap.edidPort;      // 877: the BOOT connector (the property's name never changes after RDNA4FB started)
+     return p == 0u ? "EDID,AUX0" : p == 2u ? "EDID,AUX2" : "EDID,AUX1";
+ }
++// 0.0.977 (re-created in 0.0.982 from the 0.0.981 binary): set to 1 by Navi48Bringup::finalReset right after the mode-1 reset is sent
++// (shutdown / restart). From then on the card is in its power-on state and its registers must not be touched by whatever driver
++// thread is still running: every read answers 0xFFFFFFFF, every write is dropped. ONE object, defined in Navi48Bringup.cpp, for the
++// same reason as gPortSwap above.
++extern volatile uint32_t gN48NoHwAccess;
+ static inline uint32_t RREG32_raw(const DeviceContext &ctx, uint32_t reg) {
+     if (!ctx.rmmio || (size_t)reg * 4 + 4 > ctx.rmmioSize) return 0xFFFFFFFFu;
++    if (gN48NoHwAccess) return 0xFFFFFFFFu;
+     return ctx.rmmio[reg];
+ }
+ static inline void WREG32_raw(const DeviceContext &ctx, uint32_t reg, uint32_t value) {
+     if (!ctx.rmmio || (size_t)reg * 4 + 4 > ctx.rmmioSize) return;
++    if (gN48NoHwAccess) return;
+     ctx.rmmio[reg] = value;
+ }
+ static inline uint32_t RREG32(const DeviceContext &ctx, uint32_t reg) {
+@@ -123,6 +130,7 @@
+ 
+ static inline uint32_t RBAR0_32(const DeviceContext &ctx, uint64_t byte_offset) {
+     if (!ctx.bar0 || byte_offset + 4 > ctx.bar0Size) return 0xFFFFFFFFu;
++    if (gN48NoHwAccess) return 0xFFFFFFFFu;      // 0.0.977 / 0.0.982: after the final reset (see RREG32_raw)
+     return *reinterpret_cast<const volatile uint32_t *>(ctx.bar0 + byte_offset);
+ }
+ // The reference names its VRAM-aperture read RBAR2_32 (on Apple Silicon the
+@@ -130,15 +138,18 @@
+ static inline uint32_t RBAR2_32(const DeviceContext &ctx, uint64_t byte_offset) { return RBAR0_32(ctx, byte_offset); }
+ static inline uint64_t RBAR0_64(const DeviceContext &ctx, uint64_t byte_offset) {
+     if (!ctx.bar0 || byte_offset + 8 > ctx.bar0Size) return ~0ULL;
++    if (gN48NoHwAccess) return ~0ULL;
+     return *reinterpret_cast<const volatile uint64_t *>(ctx.bar0 + byte_offset);
+ }
+ static inline void WBAR0_32(const DeviceContext &ctx, uint64_t byte_offset, uint32_t value) {
+     if (!ctx.bar0 || byte_offset + 4 > ctx.bar0Size) return;
++    if (gN48NoHwAccess) return;
+     *reinterpret_cast<volatile uint32_t *>(ctx.bar0 + byte_offset) = value;
+     storeFence();
+ }
+ static inline void WBAR0_64(const DeviceContext &ctx, uint64_t byte_offset, uint64_t value) {
+     if (!ctx.bar0 || byte_offset + 8 > ctx.bar0Size) return;
++    if (gN48NoHwAccess) return;
+     *reinterpret_cast<volatile uint64_t *>(ctx.bar0 + byte_offset) = value;
+     storeFence();
+ }
+@@ -146,6 +157,7 @@
+ static inline void bar0_memcpy_to_vram(const DeviceContext &ctx, uint64_t vram_byte_offset,
+                                        const void *src, uint64_t size_bytes) {
+     if (!ctx.bar0 || vram_byte_offset + size_bytes > ctx.bar0Size) return;
++    if (gN48NoHwAccess) return;
+     const uint8_t *bytes = static_cast<const uint8_t *>(src);
+     volatile uint8_t *dst = ctx.bar0 + vram_byte_offset;
+     uint64_t off = 0;
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/amd/native_disp.cpp drv/kernel/navi48-bringup/src/amd/native_disp.cpp
+--- src/kernel/navi48-bringup/src/amd/native_disp.cpp	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/amd/native_disp.cpp	2026-11-20 03:02:23
+@@ -370,16 +370,21 @@
+         __atomic_store_n(&gD.adoptBusy, 0u, __ATOMIC_RELEASE);
+     }
+     // The accelerator: the Navi48Accelerator the aux kext published under OUR nub. Retained once (until withdraw); a later call only re-checks its provider.
++    // 0.0.982: "under our nub" = our nub is ONE OF its parents in the IOService plane. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
++    // accelerator's first parent and the nub the second (applications that map a Metal device to its PCI device take the first parent:
++    // DaVinci Resolve's GPU detection found no GPU otherwise), so getProvider() is the IOPCIDevice there. With an older accel kext the
++    // nub is the only parent and this is the same test as before. (0.0.981 tested getProvider() == nub: with 0.0.15 the adopt failed.)
++    static bool accel_under(IOService *acc, IOService *nub) { return acc && nub && acc->isParent(nub, gIOServicePlane, false); }
+     bool find_accel() {
+         IOService *nub = Navi48MetalNub::published();
+         if (!nub) return false;
+-        if (gD.accel) return gD.accel->getProvider() == nub;
++        if (gD.accel) return accel_under(gD.accel, nub);
+         OSDictionary *m = IOService::serviceMatching("Navi48Accelerator");
+         if (!m) return false;
+         IOService *s = IOService::waitForMatchingService(m, 0);          // non-blocking lookup (the same call fbname uses)
+         m->release();
+         if (!s) return false;
+-        if (s->getProvider() != nub) { s->release(); return false; }
++        if (!accel_under(s, nub)) { s->release(); return false; }
+         gD.accel = s;                                                    // keeps the reference from the lookup
+         return true;
+     }
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/amd/native_g2_pure.h drv/kernel/navi48-bringup/src/amd/native_g2_pure.h
+--- src/kernel/navi48-bringup/src/amd/native_g2_pure.h	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/amd/native_g2_pure.h	2026-11-20 03:03:04
+@@ -160,18 +160,33 @@
+ // roadmap-4k160 818 (C4b): 1/2 (was 1/4, 0.0.627..817). C4a measured (17:34) that one application reached the old 3870 MiB group cap
+ // while the hi pool (14.5 GB, device-only) stayed mostly empty: WindowServer, which is not budgeted here, uses ~0.5 GB and has its own
+ // 8 GiB ceiling (804). With 1/2 (~7.7 GB for all applications) WindowServer still finds >= 7 GB of the pools.
+-constexpr uint64_t kOthersVramDiv = 2ull;   // non-WindowServer sessions together: <= 50 % of the VRAM pools
+-constexpr uint64_t others_vram_cap(uint64_t vramTotal) { return vramTotal / kOthersVramDiv; }
+ // 818 (C4b): ONE non-WindowServer session <= 3/8 of the pools (3/4 of the group cap), so one greedy application always leaves >= 1/8
+ // (~1.9 GB) of the group cap to the others (C4a: one probe took the whole group cap, every other application would have been refused).
+-constexpr uint64_t session_vram_cap(uint64_t vramTotal) { return vramTotal / 8ull * 3ull; }
+-constexpr bool session_budget_ok(bool multi, bool isWs, uint64_t sessHeld, uint64_t add, uint64_t vramTotal) {
+-    return !multi || isWs || !s1c::would_exceed(sessHeld, add, session_vram_cap(vramTotal));
++//
++// 0.0.982: the share is a SETTING, and its default is the whole of the VRAM pools. An application that plans its memory from the
++// card's size (DaVinci Resolve: "your graphics card might not be quite powerful enough", 5.7 GB of 16) was held to 3/8; Linux amdgpu
++// has no per-process VRAM cap at all. `pct` = what ONE application may hold, in percent of the pools; all applications together get
++// 4/3 of it (the 818 ratio: 3/8 and 1/2), at most everything. boot-arg navi48-appvram=<25..100>: 38 is the 818 rule back
++// (37.5 % rounded: 38 % one, 50 % all); absent or out of range = 100. WindowServer is never budgeted here (its own ceiling: 804).
++// What an unbudgeted application can do: fill the pools, after which WindowServer's own allocations are refused like anybody's.
++constexpr uint32_t kAppVramDefaultPct = 100u, kAppVramMinPct = 25u, kAppVramMaxPct = 100u;
++constexpr uint32_t appvram_pct(bool present, uint32_t v) { return (present && v >= kAppVramMinPct && v <= kAppVramMaxPct) ? v : kAppVramDefaultPct; }
++constexpr uint64_t vram_share(uint64_t vramTotal, uint32_t pct) { return pct >= 100u ? vramTotal : vramTotal / 100ull * pct; }
++constexpr uint64_t session_vram_cap(uint64_t vramTotal, uint32_t pct) { return vram_share(vramTotal, pct); }
++constexpr uint64_t others_vram_cap(uint64_t vramTotal, uint32_t pct) { return vram_share(vramTotal, pct * 4u / 3u); }   // non-WindowServer sessions together
++constexpr bool session_budget_ok(bool multi, bool isWs, uint64_t sessHeld, uint64_t add, uint64_t vramTotal, uint32_t pct) {
++    return !multi || isWs || !s1c::would_exceed(sessHeld, add, session_vram_cap(vramTotal, pct));
+ }
+ // OFF, or a WindowServer session: no budget (0.0.626 had none). Otherwise othersHeld + add must stay within the cap.
+-constexpr bool vram_budget_ok(bool multi, bool isWs, uint64_t othersHeld, uint64_t add, uint64_t vramTotal) {
+-    return !multi || isWs || !s1c::would_exceed(othersHeld, add, others_vram_cap(vramTotal));
++constexpr bool vram_budget_ok(bool multi, bool isWs, uint64_t othersHeld, uint64_t add, uint64_t vramTotal, uint32_t pct) {
++    return !multi || isWs || !s1c::would_exceed(othersHeld, add, others_vram_cap(vramTotal, pct));
+ }
++static_assert(appvram_pct(false, 0u) == 100u && appvram_pct(true, 38u) == 38u && appvram_pct(true, 24u) == 100u && appvram_pct(true, 101u) == 100u && appvram_pct(true, 25u) == 25u, "navi48-appvram: 25..100, anything else is the default (100)");
++static_assert(session_vram_cap(16ull << 30, 100u) == (16ull << 30) && others_vram_cap(16ull << 30, 100u) == (16ull << 30), "default: one application, and all of them, may use the whole pools");
++static_assert(others_vram_cap(16ull << 30, 75u) == (16ull << 30) && session_vram_cap(1600ull, 75u) == 1200ull && session_vram_cap(1600ull, 25u) == 400ull && others_vram_cap(1600ull, 25u) == 528ull, "the group share is 4/3 of one application's, never above the pools");
++static_assert(session_vram_cap(1600ull, 38u) == 608ull && others_vram_cap(1600ull, 38u) == 800ull, "navi48-appvram=38: the 818 rule (3/8 one application, 1/2 all of them)");
++static_assert(session_budget_ok(true, false, 15ull << 30, 1ull << 30, 16ull << 30, 100u) && !session_budget_ok(true, false, 15ull << 30, (1ull << 30) + 1ull, 16ull << 30, 100u), "the pools themselves stay the limit");
++static_assert(session_budget_ok(false, false, ~0ull >> 1, 1ull, 0ull, 25u) && vram_budget_ok(true, true, ~0ull >> 1, 1ull, 0ull, 25u), "single-session boots and WindowServer are never budgeted");
+ 
+ // ---- 0.0.629 (G2 review fix R4): the global system-memory cap -------------------------------------------------------------------------------------------------
+ // GTT + host-import bytes of ALL sessions together (switch ON) stay within kSysGlobalCap. WindowServer's session keeps only its per-session caps (kGttCap,
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/amd/native_g4_pure.h drv/kernel/navi48-bringup/src/amd/native_g4_pure.h
+--- src/kernel/navi48-bringup/src/amd/native_g4_pure.h	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/amd/native_g4_pure.h	2026-11-20 03:03:04
+@@ -177,10 +177,11 @@
+ // OFF (not multi-session) or WindowServer's session: no budget applies, everything 0. Otherwise (818, C4b): the SESSION's cap (3/8 of the pools; it was the group's
+ // cap, 25 %, until 817), and what is available to this session now = min(session cap - held by this session, group cap - held by all non-WindowServer sessions,
+ // free bytes of the VRAM pools). The Metal bundle (43) reports `cap` as -[MTLDevice recommendedMaxWorkingSetSize].
+-inline BudgetReport budget_report(bool multi, bool isWs, bool isApp, uint64_t othersHeld, uint64_t sessHeld, uint64_t vramTotal, uint64_t poolFree) {
++// 0.0.982: `pct` = navi48-appvram (g2::appvram_pct): the session's cap is that share of the pools (default: all of them).
++inline BudgetReport budget_report(bool multi, bool isWs, bool isApp, uint64_t othersHeld, uint64_t sessHeld, uint64_t vramTotal, uint64_t poolFree, uint32_t pct) {
+     BudgetReport r { 0u, 0ull, 0ull };
+     if (!multi || isWs) return r;
+-    const uint64_t gcap = g2::others_vram_cap(vramTotal), scap = g2::session_vram_cap(vramTotal);
++    const uint64_t gcap = g2::others_vram_cap(vramTotal, pct), scap = g2::session_vram_cap(vramTotal, pct);
+     const uint64_t groom = othersHeld >= gcap ? 0ull : gcap - othersHeld, sroom = sessHeld >= scap ? 0ull : scap - sessHeld;
+     const uint64_t room = groom < sroom ? groom : sroom;
+     r.flags = (uint32_t)N48N_BUDGET_VALID | (isApp ? (uint32_t)N48N_BUDGET_APP : 0u);
+diff -ruN -x build* -x .tmp -x fw_*.c src/kernel/navi48-bringup/src/amd/native_s1c.cpp drv/kernel/navi48-bringup/src/amd/native_s1c.cpp
+--- src/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-20 01:41:19
++++ drv/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-20 03:03:36
+@@ -1710,6 +1710,21 @@
+     return rc;
+ }
+ 
++// 0.0.982: what ONE application may hold of the VRAM pools, in percent (n48native::g2::appvram_pct), latched from boot-arg navi48-appvram on
++// first use (same pattern as wsvram_cap). Default 100: no cap below the pools themselves, as on Linux.
++static volatile UInt32 gAppVramLatch; static uint32_t gAppVramPct = n48native::g2::kAppVramDefaultPct;
++static uint32_t appvram_pct() {
++    if (__atomic_load_n(&gAppVramLatch, __ATOMIC_ACQUIRE) == 0u) {
++        uint32_t v = 0;
++        const bool present = PE_parse_boot_argn("navi48-appvram", &v, sizeof(v));
++        gAppVramPct = n48native::g2::appvram_pct(present, v);
++        __atomic_store_n(&gAppVramLatch, 1u, __ATOMIC_RELEASE);
++        N1C_LOG("boot-arg navi48-appvram %s: one application may hold %u %% of the VRAM pools, all applications together %u %%", !present ? "absent" :
++            (v >= n48native::g2::kAppVramMinPct && v <= n48native::g2::kAppVramMaxPct) ? "read" : "out of range 25..100 (default used)", (unsigned)gAppVramPct,
++            (unsigned)(gAppVramPct * 4u / 3u >= 100u ? 100u : gAppVramPct * 4u / 3u));
++    }
++    return gAppVramPct;
++}
+ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
+     if (!sess_hello(ref)) return kIOReturnNotReady;
+     Session *s = sess_peek(ref);
+@@ -1736,7 +1751,7 @@
+     if (uq_queue_space(s)) { o->seq_emitted = uq_emitted(s); o->seq_retired = uq_retired(s); }   // 0.0.820 (C5 / K2): a queue session's own seqnos (949: also while its queue is parked)
+     {   // 0.0.640 (G4), ABI 1.10: the session's VRAM budget (reserved[3..7]); all zero for a WindowServer session and with the switch OFF. The two loads are a diagnostic, not under gCliLock.
+         const uint64_t poolFree = o->vram_vis_free + o->vram_hi_free;
+-        n48native::g4::budget_pack(n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree), o->reserved);
++        n48native::g4::budget_pack(n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree, appvram_pct()), o->reserved);
+     }
+     o->va_low_first = kVaFirst; o->va_low_last = 0x00007FFFFFFFFFFFull;
+     o->va_high_first = 0xFFFF800000000000ull; o->va_high_last = 0xFFFFFFFFFFFFFFFFull;
+@@ -1814,15 +1829,15 @@
+                 why = n48native::c4c::kWhyWsCeiling; break;
+             }
+             // 0.0.627 (G2): non-WindowServer sessions together stay within the global VRAM budget (switch ON; always true with it OFF).
+-            if (!n48native::g2::vram_budget_ok(multi, s->ws, gVramOthers, p.size, vram_total())) {
++            if (!n48native::g2::vram_budget_ok(multi, s->ws, gVramOthers, p.size, vram_total(), appvram_pct())) {
+                 if (!canSpill) N1C_LOG("BoCreate refused (NoMemory): slot %u is over the shared VRAM budget for non-WindowServer sessions (%llu MiB held of %llu MiB, %llu KiB asked)", s->slot,
+-                        (unsigned long long)(gVramOthers >> 20), (unsigned long long)(n48native::g2::others_vram_cap(vram_total()) >> 20), (unsigned long long)(p.size >> 10));
++                        (unsigned long long)(gVramOthers >> 20), (unsigned long long)(n48native::g2::others_vram_cap(vram_total(), appvram_pct()) >> 20), (unsigned long long)(p.size >> 10));
+                 why = n48native::c4c::kWhyGroup; break;
+             }
+             // 818 (C4b): and one non-WindowServer session alone stays within 3/8 of the pools, so it cannot take the whole group budget.
+-            if (!n48native::g2::session_budget_ok(multi, s->ws, s->vramBytes, p.size, vram_total())) {
++            if (!n48native::g2::session_budget_ok(multi, s->ws, s->vramBytes, p.size, vram_total(), appvram_pct())) {
+                 if (!canSpill) N1C_LOG("BoCreate refused (NoMemory): slot %u is over its own VRAM share (%llu MiB held of %llu MiB, %llu KiB asked)", s->slot,
+-                        (unsigned long long)(s->vramBytes >> 20), (unsigned long long)(n48native::g2::session_vram_cap(vram_total()) >> 20), (unsigned long long)(p.size >> 10));
++                        (unsigned long long)(s->vramBytes >> 20), (unsigned long long)(n48native::g2::session_vram_cap(vram_total(), appvram_pct()) >> 20), (unsigned long long)(p.size >> 10));
+                 why = n48native::c4c::kWhyOwnShare; break;
+             }
+             VRAMAllocation a {};
+@@ -3822,7 +3837,7 @@
+         IOLockLock(gCliLock);
+         g.open = __atomic_load_n(&gOpenFlag, __ATOMIC_SEQ_CST);
+         for (uint32_t i = 0; i < kMaxSessions; i++) if (gSlotState[i] == kSlotDead) g.dead++;
+-        g.othersVram = gVramOthers; g.othersCap = others_vram_cap(vram_total());
++        g.othersVram = gVramOthers; g.othersCap = others_vram_cap(vram_total(), appvram_pct());
+         if (apps_on()) { g.appVisBytes = gVisOthers; g.appVisCapMiB = (uint32_t)(appvis_cap() >> 20); }   // 0.0.641: the visible-pool use of non-WindowServer sessions and its cap
+         IOLockUnlock(gCliLock);
+         g.hung = hung_now(); g.emitted = emitted_now(); g.retired = retired_now(g.emitted);

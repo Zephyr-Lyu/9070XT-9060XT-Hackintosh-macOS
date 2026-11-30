@@ -1,0 +1,63 @@
+diff -ruN -x build -x MacKernelSDK fb030/rdna4fb/Info.plist fb031/rdna4fb/Info.plist
+--- fb030/rdna4fb/Info.plist	2026-11-24 03:51:09
++++ fb031/rdna4fb/Info.plist	2026-11-24 05:44:58
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.30</string>
++	<string>0.0.31</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.30</string>
++	<string>0.0.31</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN -x build -x MacKernelSDK fb030/rdna4fb/src/framebuffer.cpp fb031/rdna4fb/src/framebuffer.cpp
+--- fb030/rdna4fb/src/framebuffer.cpp	2026-11-24 03:34:33
++++ fb031/rdna4fb/src/framebuffer.cpp	2026-11-24 05:44:58
+@@ -2365,14 +2365,16 @@
+ 		FBLOG("start: EDID for macOS: %s", edidFull ? "raw (rdna4-edid-full=1)" : "base block only, built when the display asks for it");
+ 	}
+ 
+-	// 0.0.27 (HDR stage 1): NVRAM / boot-arg rdna4-hdr = a decimal bit mask (hdrcaps.hpp kSw*). Absent or 0: nothing of the HDR
+-	// code runs (the 0.0.26 behaviour). HDR is then still offered only for a monitor whose EDID has the ST 2084 HDR block.
++	// 0.0.27 (HDR stage 1): NVRAM / boot-arg rdna4-hdr = a decimal bit mask (hdrcaps.hpp kSw*). 0: nothing of the HDR code runs (the
++	// 0.0.26 behaviour). HDR is offered only for a monitor whose EDID has the ST 2084 HDR block.
++	// 0.0.31: absent everywhere = 127 (HDR offered, HDR + VSC packets sent; no 10-bit desktop), so HDR needs no boot-arg and no NVRAM
++	// variable and survives a Reset NVRAM; an explicit rdna4-hdr=0 still turns it off, 255 adds the 10-bit desktop.
+ 	{
+-		uint32_t hdr = 0;
+-		(void)PE_parse_boot_argn("rdna4-hdr", &hdr, sizeof(hdr));
++		uint32_t hdr = 0; bool hdrSet = PE_parse_boot_argn("rdna4-hdr", &hdr, sizeof(hdr));
+ 		if (!hdr) {
+ 			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+ 				if (OSObject *value = options->copyProperty("rdna4-hdr")) {
++					hdrSet = true;
+ 					const char *text = nullptr; unsigned length = 0;
+ 					if (OSData *data = OSDynamicCast(OSData, value)) {
+ 						text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength();
+@@ -2385,7 +2387,10 @@
+ 				options->release();
+ 			}
+ 		}
++		const bool hdrDefault = !hdrSet && rdna4_navi48_defaults(provider);   // the default only where the other defaults apply
++		if (hdrDefault) hdr = rdna4hdr::kSwDefault;
+ 		hdrSwitch = hdr & rdna4hdr::kSwAll;
++		setProperty("RDNA4,HDRSwitchSource", hdrDefault ? "built-in default" : hdrSet ? "boot-arg / NVRAM" : "absent (off)");
+ 		FBLOG("start: HDR switch rdna4-hdr=%u (edid %u, range %u, timing %u, twins %u, connect %u, signal %u); decided with the mode list",
+ 		      (unsigned)hdrSwitch, (unsigned)!!(hdrSwitch & rdna4hdr::kSwEdid), (unsigned)!!(hdrSwitch & rdna4hdr::kSwRange),
+ 		      (unsigned)!!(hdrSwitch & rdna4hdr::kSwTiming), (unsigned)!!(hdrSwitch & rdna4hdr::kSwTwins), (unsigned)!!(hdrSwitch & rdna4hdr::kSwConnect),
+diff -ruN -x build -x MacKernelSDK fb030/rdna4fb/src/hdrcaps.hpp fb031/rdna4fb/src/hdrcaps.hpp
+--- fb030/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:51:09
++++ fb031/rdna4fb/src/hdrcaps.hpp	2026-11-24 05:45:03
+@@ -27,6 +27,7 @@
+ constexpr uint32_t kSwVsc     = 64u;   // 0.0.29: with the signal, the VSC SDP (RGB, BT.2020) when the sink lists it (DPCD 0x2210 bit 3)
+ constexpr uint32_t kSw10Bit   = 128u;  // 0.0.30: the bring-up kext lists ARGB2101010 for the DP desktop (the 10-bit scanout path, kernel 0.0.996 + Metal 225)
+ constexpr uint32_t kSwAll     = 255u;
++constexpr uint32_t kSwDefault = 127u;  // 0.0.31: what an absent switch means on the card the other defaults apply to (everything but the 10-bit desktop)
+ 
+ // ---- EDID ------------------------------------------------------------------------------------------------------------------
+ struct Sink {

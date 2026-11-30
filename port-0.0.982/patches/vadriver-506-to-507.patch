@@ -1,0 +1,152 @@
+diff -ruN repo/video/va-bridge/Makefile video10/va-bridge/Makefile
+--- repo/video/va-bridge/Makefile	2026-11-22 10:08:15
++++ video10/va-bridge/Makefile	2026-11-24 06:26:23
+@@ -95,7 +95,7 @@
+ n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
+ $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
+ 	mkdir -p $(N48R)/Contents/MacOS
+-	sed -e 's|<string>0.0.1</string>|<string>0.5.6</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>506</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
++	sed -e 's|<string>0.0.1</string>|<string>0.5.7</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>507</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+ 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
+ 	rm -rf $@.dSYM
+ 	codesign --force --sign - $(N48R)
+diff -ruN repo/video/va-bridge/include/bridge.h video10/va-bridge/include/bridge.h
+--- repo/video/va-bridge/include/bridge.h	2026-11-22 10:08:15
++++ video10/va-bridge/include/bridge.h	2026-11-24 06:26:23
+@@ -81,7 +81,7 @@
+ uint32_t n48_bridge_service_flags(const struct n48_bridge *);
+ /* Creates the VP9 kernel session NOW (decoder creation time): a kernel without VP9, a size outside the service or no
+  * session left then fail the creation instead of the first picture. */
+-int n48_bridge_start_vp9(struct n48_bridge *, uint32_t width, uint32_t height);
++int n48_bridge_start_vp9(struct n48_bridge *, uint32_t width, uint32_t height, int ten /* 0.5.7: profile 2 (a 10-bit output format) */);
+ /* 0.4.5: is there room in the kernel decoder service for a session like `config` RIGHT NOW? Creates such a session and gives it
+  * back at once (the connection stays). H.264 and HEVC sessions are made at the first picture (their buffering comes from the
+  * parameter sets), and a refusal there cannot be turned into software decode any more: AppleGVA ignores it and hands out unwritten
+diff -ruN repo/video/va-bridge/src/bridge.c video10/va-bridge/src/bridge.c
+--- repo/video/va-bridge/src/bridge.c	2026-11-20 01:41:18
++++ video10/va-bridge/src/bridge.c	2026-11-24 06:26:23
+@@ -155,7 +155,7 @@
+     b->session = r.handle;
+     if (!r.handle || r.width != config->width || r.height != config->height ||
+         !(r.flags & 1) || (r.flags & 4) || !r.pitch || r.pitch > 16384 ||
+-        (r.pitch & 255) || r.pitch < config->width * (config->codec == N48V_CODEC_HEVC && config->profile == 2 ? 2u : 1u) || (r.chroma_offset & 4095) ||
++        (r.pitch & 255) || r.pitch < config->width * ((config->codec == N48V_CODEC_HEVC || config->codec == N48V_CODEC_VP9) && config->profile == 2 ? 2u : 1u) || (r.chroma_offset & 4095) ||
+         r.chroma_offset < (uint64_t)r.pitch * config->height ||
+         !r.output_bytes || r.output_bytes > MAX_BO_BYTES ||
+         (uint64_t)r.chroma_offset + (uint64_t)r.pitch * (config->height / 2) > r.output_bytes) {
+@@ -282,8 +282,10 @@
+     if (kind == N48_VP9_BAD) { rc = N48_UNSUPPORTED; goto done; }
+     result->fence = info.fence; result->slot = info.slot; result->width = info.width; result->height = info.height;
+     if (kind == N48_VP9_SHOW) { result->show_existing = result->show = 1; rc = N48_OK; goto done; }
+-    if (!n48_nv12_valid(dst) || info.width != dst->width || info.height != dst->height) { rc = N48_ARGUMENT; goto cancel; }
+-    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, info.width, info.height, 0, 0, N48V_VP9_SLOTS, 0};
++    /* 0.5.7: profile 2 = 10-bit samples in 16-bit words (P010): the views count BYTES per row, as for HEVC Main10. */
++    const uint32_t sample = info.profile == 2 ? 2u : 1u;
++    if (!n48_nv12_valid(dst) || info.width * sample != dst->width || info.height != dst->height) { rc = N48_ARGUMENT; goto cancel; }
++    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, info.width, info.height, info.profile, 0, N48V_VP9_SLOTS, 0};
+     if (b->session && memcmp(&b->config, &config, sizeof config)) {
+         /* Another size. Only a key frame starts over (it replaces every reference); the old session goes first. */
+         if (!info.key) { rc = N48_UNSUPPORTED; goto cancel; }
+@@ -304,7 +306,7 @@
+     d.reserved = b->view ? 1u : 0u;
+     if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+     struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+-        b->layout.pitch, info.width, info.height};
++        b->layout.pitch, info.width * sample, info.height};
+     if (b->small_bos) { src.base = (uint8_t *)(uintptr_t)b->view; src.bytes = b->layout.output_bytes; }
+     if (!n48_nv12_valid(&src)) { rc = N48_ARGUMENT; goto cancel; }
+     if (b->in) { memcpy(b->in, frame, bytes); d.reserved |= N48V_IN_SYSTEM; d.bitstream_offset = 0; }
+@@ -423,10 +425,10 @@
+     return rc;
+ }
+ 
+-int n48_bridge_start_vp9(struct n48_bridge *b, uint32_t width, uint32_t height) {
++int n48_bridge_start_vp9(struct n48_bridge *b, uint32_t width, uint32_t height, int ten) {
+     if (!b) return N48_ARGUMENT;
+     if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+-    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, width, height, 0, 0, N48V_VP9_SLOTS, 0};
++    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, width, height, ten ? 2u : 0u, 0, N48V_VP9_SLOTS, 0};
+     int rc = N48_OK;
+     if (b->dead) rc = N48_DEAD;
+     else if (!n48_create_valid(&config)) rc = N48_UNSUPPORTED;
+diff -ruN repo/video/va-bridge/src/n48avd.c video10/va-bridge/src/n48avd.c
+--- repo/video/va-bridge/src/n48avd.c	2026-11-22 10:08:15
++++ video10/va-bridge/src/n48avd.c	2026-11-24 06:26:23
+@@ -216,6 +216,13 @@
+     functions[6] = &fn_chain_hevc;
+     fn_vp9 = fn_h264;
+     fn_vp9.subtype = 0x1000;
++    /* 0.5.7: VP9 profile 2 (10-bit, YouTube HDR). AppleGVA asks the VP9 function for 'x420' ("matchFunctionOutputFormat no match
++     * ... (x420)" with NV12 alone); the same four outputs as the HEVC record. A kernel before 0.0.998 refuses the 10-bit session
++     * at the creation below, so VideoToolbox decodes that stream in software as before. */
++    fn_vp9.output_count = 4;
++    fn_vp9.outputs[1] = (struct n48_avd_format){0x78343230 /* x420 */, 1};
++    fn_vp9.outputs[2] = (struct n48_avd_format){0x34323066 /* 420f */, 1};
++    fn_vp9.outputs[3] = (struct n48_avd_format){0x78663230 /* xf20 */, 1};
+     functions[4] = &fn_vp9;
+     functions[5] = &fn_hevc;
+     /* ENCODE (17 Nov): AMD's records 25 / 40 = kind 0x20 / subtype 0x800 (H.264 encode: NV12 in, rawb out, no buddy);
+@@ -409,7 +416,8 @@
+             c->bridge = n48_bridge_new(&io);
+             int rc = c->bridge ? n48_bridge_connect(c->bridge) : N48_ERROR;
+             /* VP9: the kernel session is created here, so a kernel without VP9 (before 0.0.939) refuses the creation. */
+-            if (rc == N48_OK && f->subtype == 0x1000) rc = n48_bridge_start_vp9(c->bridge, f->width, f->height);
++            if (rc == N48_OK && f->subtype == 0x1000) rc = n48_bridge_start_vp9(c->bridge, f->width, f->height,
++                f->output.fourcc == 0x78343230u /* 'x420' */ || f->output.fourcc == 0x78663230u /* 'xf20' */);
+             /* HEVC: the session is created at the first picture (its buffering comes from the SPS); a kernel before
+              * 0.0.941 says so in its status flags and the creation is refused here. */
+             else if (rc == N48_OK && f->subtype == 0x800) rc = (n48_bridge_service_flags(c->bridge) & N48V_FLAG_HEVC) ? N48_OK : N48_UNSUPPORTED;
+diff -ruN repo/video/va-bridge/src/validate.c video10/va-bridge/src/validate.c
+--- repo/video/va-bridge/src/validate.c	2026-11-20 01:41:18
++++ video10/va-bridge/src/validate.c	2026-11-24 06:26:23
+@@ -6,7 +6,7 @@
+     /* Kernel 0.0.939: VP9 profile 0. */
+     if (c && c->codec == N48V_CODEC_VP9)
+         return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
+-            c->height <= 2304 && !((c->width | c->height) & 1) && !c->profile && !c->level && c->max_dpb == N48V_VP9_SLOTS;
++            c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 0 || c->profile == 2 /* 10-bit: kernel 0.0.998 */) && !c->level && c->max_dpb == N48V_VP9_SLOTS;
+     /* Kernel 0.0.941: HEVC Main. */
+     if (c && c->codec == N48V_CODEC_HEVC)
+         return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
+diff -ruN repo/video/va-bridge/src/vp9_stream.c video10/va-bridge/src/vp9_stream.c
+--- repo/video/va-bridge/src/vp9_stream.c	2026-11-20 01:41:18
++++ video10/va-bridge/src/vp9_stream.c	2026-11-24 06:26:23
+@@ -1,5 +1,5 @@
+ /* SPDX-License-Identifier: MIT
+- * VP9 profile 0 uncompressed header (VP9 bitstream specification 6.2 / 7.2; cross-checked against libvpx
++ * VP9 profile 0 / profile 2 (10-bit, since 0.5.7) uncompressed header (VP9 bitstream specification 6.2 / 7.2; cross-checked against libvpx
+  * vp9_decodeframe.c read_uncompressed_header) and the per-stream state behind the kernel's picture request.
+  */
+ #include "vp9_stream.h"
+@@ -90,14 +90,16 @@
+         info->height = v->cur.map_h[idx];
+         return N48_VP9_SHOW;
+     }
+-    if (profile != 0) return N48_VP9_BAD; /* 8-bit 4:2:0 only */
++    /* 0.5.7: profile 2 (10-bit 4:2:0, kernel 0.0.998) beside profile 0. Profiles 1 and 3 (4:4:4 / 4:2:2) stay with software. */
++    if (profile != 0 && profile != 2) return N48_VP9_BAD;
+     const unsigned type = f(&r, 1), show = f(&r, 1), err = f(&r, 1); /* type 0 = key frame */
+     unsigned intra_only = 0, reset = 0, refresh = 0xff, hp = 0, interp = 0, w = 0, h = 0;
+     unsigned ref_idx[3] = {0, 0, 0}, sign[3] = {0, 0, 0};
+     if (!type) {
+         if (f(&r, 24) != 0x498342) return N48_VP9_BAD;
+-        if (f(&r, 3) == 7) return N48_VP9_BAD; /* RGB is not a profile 0 colour space */
+-        f(&r, 1);                              /* colour range */
++        if (profile == 2 && f(&r, 1)) return N48_VP9_BAD; /* color_config: ten_or_twelve_bit, 1 = 12-bit */
++        if (f(&r, 3) == 7) return N48_VP9_BAD; /* RGB is not a profile 0 / 2 colour space */
++        f(&r, 1);                              /* colour range (profile 2 has no subsampling bits: 4:2:0) */
+         w = f(&r, 16) + 1; h = f(&r, 16) + 1;
+         if (f(&r, 1)) f(&r, 32);               /* render size */
+     } else {
+@@ -105,6 +107,11 @@
+         if (!err) reset = f(&r, 2);
+         if (intra_only) {
+             if (f(&r, 24) != 0x498342) return N48_VP9_BAD;
++            if (profile == 2) { /* intra_only with profile > 0 carries color_config before refresh_frame_flags */
++                if (f(&r, 1)) return N48_VP9_BAD; /* 12-bit */
++                if (f(&r, 3) == 7) return N48_VP9_BAD;
++                f(&r, 1);
++            }
+             refresh = f(&r, 8);
+             w = f(&r, 16) + 1; h = f(&r, 16) + 1;
+             if (f(&r, 1)) f(&r, 32);

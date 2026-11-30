@@ -1,0 +1,15 @@
+/* One executor implementation, two immutable profiles and distinct symbols. */
+#define DCN41_DP_MODESET_PROFILE_HEADER "dcn41_dp160_modeset_profile.h"
+#define DCN41_DP_MODESET_ID 160u
+#define dcn41_dp_modeset_run dcn41_dp160_modeset_run
+#define dcn41_dp_modeset_preflight dcn41_dp160_modeset_preflight
+#define dcn41_dp_modeset_pair_ready dcn41_dp160_modeset_pair_ready
+#define dcn41_dp_modeset_capture dcn41_dp160_modeset_capture
+#define dcn41_dp_modeset_precheck dcn41_dp160_modeset_precheck
+#define dcn41_dp_modeset_precheck_all dcn41_dp160_modeset_precheck_all
+#define dcn41_dp_modeset_snapshot_count dcn41_dp160_modeset_snapshot_count
+#define dcn41_dp_modeset_snapshot_word dcn41_dp160_modeset_snapshot_word
+#define dcn41_dp_modeset_snapshot_mask dcn41_dp160_modeset_snapshot_mask
+#define dcn41_dp_modeset_register_mask dcn41_dp160_modeset_register_mask
+#define dcn41_dp_modeset_step_count dcn41_dp160_modeset_step_count
+#include "dcn41_dp_modeset.c"

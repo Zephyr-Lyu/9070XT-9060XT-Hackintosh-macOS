@@ -1,0 +1,60 @@
+--- metal-build/src/n48_limits.h.138	2026-11-20 02:09:53
++++ metal-build/src/n48_limits.h	2026-11-20 03:40:19
+@@ -28,4 +28,13 @@
+ }
+ // What -recommendedMaxWorkingSetSize returns.
+ static inline uint64_t n48l_working_set(uint64_t budgetCap) { return budgetCap ? budgetCap : N48L_WS_WORKING_SET; }
++// Metal 139 (20 Nov 2026): what an APPLICATION is told. With kext 0.0.982 an application's budget is the whole of the VRAM pools (15480 MiB
++// on a 16304 MiB card); the rest is not a limit set for applications but the card's own reserve (PSP trust memory, the IP discovery table,
++// page tables). Linux and System Information show the CARD's size there, and an application that shows "GPU memory" (DaVinci Resolve) shows
++// this number. So: when the budget is at least 9/10 of the card, the card's size is reported; a smaller budget (navi48-appvram below 100,
++// an older kext) is a real per-application limit and is reported as it is. cardBytes 0 = unknown (the registry property could not be read).
++static inline uint64_t n48l_reported_set(uint64_t budgetCap, uint64_t cardBytes) {
++    if (budgetCap && cardBytes > budgetCap && budgetCap >= cardBytes / 10u * 9u) return cardBytes;
++    return n48l_working_set(budgetCap);
++}
+ #endif
+--- metal-build/src/Navi48Device.m.138	2026-11-20 02:10:34
++++ metal-build/src/Navi48Device.m	2026-11-20 03:40:19
+@@ -291,6 +291,19 @@
+ // GPU-apps G4: 1 once the kernel admitted this (non-WindowServer, non-N48M_ALLOW) process as an allow-listed application (n48_admit's probe succeeded).
+ static _Atomic int n48_app_admitted;
+ static _Atomic uint64_t n48_budget_cap;   // Metal 43 (C4b): the kernel's VRAM budget for this process (QueryInfo reserved[4..5]); 0 = none known
++static _Atomic uint64_t n48_card_bytes;   // Metal 139: the card's memory size (the IOPCIDevice's "VRAM,totalMB"), read by the application probe; 0 = unknown
++// Metal 139: "VRAM,totalMB" of the GPU's IOPCIDevice, looked up from the accelerator through its parents. 0 when absent or filtered by a sandbox.
++static uint64_t n48_card_vram_bytes(io_service_t svc) {
++    if (!svc) return 0;
++    uint64_t mb = 0;
++    CFTypeRef v = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, CFSTR("VRAM,totalMB"), kCFAllocatorDefault, kIORegistryIterateRecursively | kIORegistryIterateParents);
++    if (v) {
++        if (CFGetTypeID(v) == CFNumberGetTypeID()) { long long n = 0; if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &n) && n > 0) mb = (uint64_t)n; }
++        else if (CFGetTypeID(v) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)v) >= 4) { uint32_t n = 0; memcpy(&n, CFDataGetBytePtr((CFDataRef)v), sizeof n); mb = n; }
++        CFRelease(v);
++    }
++    return mb >= 256u && mb <= (1u << 20) ? mb << 20 : 0;   // 256 MiB .. 1 TiB, anything else is not believed
++}
+ static BOOL n48_fallback_ok(void) { return n48g_fallback_ok(n48_is_ws(), n48_force_fallback(), n48_test_fb_as_ws(), atomic_load(&n48_app_admitted)) ? YES : NO; }
+ 
+ // Crash counter (#12 R3): counts only ABNORMAL ends. One line per instance start: "<epoch> <pid>". An instance that committed a
+@@ -428,8 +441,10 @@
+     if (v != N48G_PROBE_OK) N48LOG("APP probe: declined (%s): open 0x%x hello 0x%x info 0x%x flags 0x%x budget 0x%x", n48g_probe_text(v), (unsigned)kr, (unsigned)hk, (unsigned)ik, infoFlags, budgetFlags);
+     else {
+         atomic_store(&n48_budget_cap, n48l_budget_cap(budgetFlags, capLo, capHi));
+-        N48LOG("APP probe: the kernel admitted this process (allow-listed application): GPU path enabled for %s; VRAM budget %llu MiB (recommendedMaxWorkingSetSize %llu MiB, maxBufferLength %llu MiB)", getprogname(),
+-               (unsigned long long)(atomic_load(&n48_budget_cap) >> 20), (unsigned long long)(n48l_working_set(atomic_load(&n48_budget_cap)) >> 20), (unsigned long long)(N48L_MAX_BUFFER_LENGTH >> 20));
++        atomic_store(&n48_card_bytes, n48_card_vram_bytes(svc));
++        N48LOG("APP probe: the kernel admitted this process (allow-listed application): GPU path enabled for %s; VRAM budget %llu MiB, card %llu MiB (recommendedMaxWorkingSetSize %llu MiB, maxBufferLength %llu MiB)", getprogname(),
++               (unsigned long long)(atomic_load(&n48_budget_cap) >> 20), (unsigned long long)(atomic_load(&n48_card_bytes) >> 20),
++               (unsigned long long)(n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)) >> 20), (unsigned long long)(N48L_MAX_BUFFER_LENGTH >> 20));
+     }
+     return v == N48G_PROBE_OK ? NULL : n48g_probe_text(v);
+ }
+@@ -10209,7 +10224,7 @@
+     if (n48_m3_family_ready()) { N48_ONCE("argumentBuffersSupport -> Tier2 (1) for this application (Metal 79)"); return (NSUInteger)n48m3d_argbuf_tier(1); }
+     N48_ONCE("argumentBuffersSupport -> Tier1 (0) for this application: argument buffers beyond the basics are not implemented"); return (NSUInteger)N48G_ARGBUF_TIER1; }
+ - (NSUInteger)maxBufferLength                { return (NSUInteger)N48_MAX_BUFFER_LENGTH; }
+-- (uint64_t)recommendedMaxWorkingSetSize     { return n48l_working_set(atomic_load(&n48_budget_cap)); }
++- (uint64_t)recommendedMaxWorkingSetSize     { return n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)); }   // Metal 139: the card's size when the budget is the whole pools
+ - (BOOL)hasUnifiedMemory { return NO; }
+ - (BOOL)isHeadless       { return n48_headless(); }   // 11b: YES unless /private/tmp/n48m-headless-no exists (read once per process)
+ - (BOOL)isLowPower       { return NO; }

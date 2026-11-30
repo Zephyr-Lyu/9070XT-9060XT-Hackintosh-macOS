@@ -1,0 +1,122 @@
+--- metal-build/src/Navi48Device.m.164	2026-11-20 23:59:22
++++ metal-build/src/Navi48Device.m.165	2026-11-21 00:38:53
+@@ -6777,7 +6777,7 @@
+     // Metal 52 BEGIN cpso_ivar: step E. The kernel reads the resource heap.
+     BOOL _m3Heap;
+     // Metal 52 END cpso_ivar
+-    uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
++    uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; char _fdn[96]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
+     uint32_t _sinMask; char _sinKind[31];   // Metal 163: kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
+     N48LinkCtx *_hsLk;   // build 18 (P3): the kernel's link context at creation (nil = none); the rebuild on the watcher thread installs it
+@@ -6873,6 +6873,7 @@
+     if (vr != VK_SUCCESS) { if (err) *err = n48_err(46, [NSString stringWithFormat:@"vkCreatePipelineLayout(compute) = %d", vr]); return nil; }
+     VkPipeline p = [self pipelineForLocal:_local];
+     if (!p) { if (err) *err = n48_err(65, @"vkCreateComputePipelines failed"); return nil; }
++    strlcpy(_fdn, fname.UTF8String ?: "", sizeof _fdn);   // Metal 165: the frame dump names a kernel by its Metal function, not by the SPIR-V entry point ("main")
+     N48LOG("N48ComputePipelineState %p '%s': local %u,%u,%u, %s, %u bindings, push constants %u B", (__bridge void *)self, fname.UTF8String, _local[0], _local[1], _local[2],
+            _mode ? "ThreadsDynamic" : "Workgroups", _npb, _pcSize);
+     return self;
+@@ -6916,7 +6917,7 @@
+ - (id)functionHandleWithBinaryFunction:(id)f { (void)f; return nil; }
+ - (id)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"additional binary functions are not supported"); return nil; }
+ - (id)newComputePipelineStateWithBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"binary functions are not supported"); return nil; }
+-- (const char *)n48fdKernel { return _ep; }   // Metal 148 (frame dump): the kernel entry point's name
++- (const char *)n48fdKernel { return _fdn[0] ? _fdn : _ep; }   // Metal 148 (frame dump): the kernel entry point's name
+ N48_DNR(N48ComputePipelineState)
+ - (VkPipelineLayout)layout { return _pl; } - (VkDescriptorSetLayout)dsl { return _dsl; } - (const N48PB *)pb { return _pb; } - (uint32_t)npb { return _npb; }
+ // Metal 52 BEGIN cpso_impl: step E
+@@ -8442,7 +8443,7 @@
+             const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
+             if (atomic_exchange(&n48fd_stamp, stamp) != stamp) {
+                 char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
+-                atomic_store(&n48fd_left, 1200); N48LOG("frame dump: armed for 1200 textures -> %s", dir);
++                atomic_store(&n48fd_left, 2400); N48LOG("frame dump: armed for 2400 textures -> %s", dir);
+             }
+         } else { atomic_store(&n48fd_stamp, 0); atomic_store(&n48fd_left, 0); }
+     }
+@@ -8455,7 +8456,10 @@
+     float f; memcpy(&f, &u, 4); return f;
+ }
+ static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label) {   // kind: a = colour attachment, f = fragment texture (input), c = texture bound to a compute encoder
+-    if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || [src textureType] == MTLTextureType3D || ([src n48FmtFlags] & (N48F_INT | N48F_BC)) || level >= [src n48Levels]) return;
++    // Metal 165: a 3D texture is dumped one depth slice at a time (`slice` is then the z of the slice; the fog volume of Rise of the Tomb Raider held NaNs nobody could see)
++    const BOOL is3 = src && [src textureType] == MTLTextureType3D;
++    if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || ([src n48FmtFlags] & (N48F_INT | N48F_BC)) || level >= [src n48Levels]) return;
++    if (is3 && slice >= MAX((NSUInteger)1, src.depth >> level)) return;
+     if (atomic_fetch_sub(&n48fd_left, 1) <= 0) { atomic_store(&n48fd_left, 0); return; }
+     const uint32_t sw = (uint32_t)MAX((NSUInteger)1, src.width >> level), sh = (uint32_t)MAX((NSUInteger)1, src.height >> level);
+     const uint32_t dw = sw < 320u ? sw : 320u, dh = (uint32_t)MAX(1ull, (unsigned long long)sh * dw / sw);
+@@ -8465,14 +8469,15 @@
+     N48Texture *tmp = (N48Texture *)[dev newTextureWithDescriptor:d]; N48Buffer *buf = (N48Buffer *)[dev newBufferWithLength:(NSUInteger)dw * dh * 8u options:MTLResourceStorageModeShared];
+     if (![tmp isKindOfClass:[N48Texture class]] || ![buf isKindOfClass:[N48Buffer class]]) return;
+     [cb n48Retain:src]; [cb n48Retain:tmp]; [cb n48Retain:buf];
+-    VkCommandBuffer cmd = [cb vk];
++    VkCommandBuffer cmd = [cb vk]; const VkImageLayout was = [src layout];
+     n48_tex_to(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+-    VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level + [src n48ViewLevel], slice + [src n48ViewSlice], 1 }, .srcOffsets = { { 0, 0, 0 }, { (int32_t)sw, (int32_t)sh, 1 } },
++    VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level + [src n48ViewLevel], is3 ? 0u : slice + [src n48ViewSlice], 1 }, .srcOffsets = { { 0, 0, is3 ? (int32_t)slice : 0 }, { (int32_t)sw, (int32_t)sh, is3 ? (int32_t)slice + 1 : 1 } },
+                        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)dw, (int32_t)dh, 1 } } };
+     vkCmdBlitImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+     n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+     VkBufferImageCopy bic = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { dw, dh, 1 } };
+     vkCmdCopyImageToBuffer(cmd, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [buf vkBuffer], 1, &bic);
++    if (is3 && was != VK_IMAGE_LAYOUT_UNDEFINED) n48_tex_to(cmd, src, was);   // a 3D texture is dumped between two dispatches: it goes back to the layout its bindings expect
+     n48_full_barrier(cmd);
+     const uint32_t seq = atomic_fetch_add(&n48fd_seq, 1); const unsigned long pf = (unsigned long)[src pixelFormat]; const int pid = (int)getpid();
+     [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+@@ -9575,15 +9580,24 @@
+     n48_DispatchIndirect(cmd,[(N48Buffer *)buffer vkBuffer],offset);
+     n48_full_barrier(cmd);
+ }
+-- (void)dispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { [self n48Dispatch:g tpt:t exactThreads:NO]; }
+-- (void)dispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { [self n48Dispatch:g tpt:t exactThreads:YES]; }
++// Metal 165 (frame dump): after every dispatch, three depth slices (1/8, 1/2, 7/8) of every 3D texture bound to the encoder, labelled with the kernel that just ran
++- (void)n48Fd3D {
++    if (!n48fd_on() || [_cb n48Error] || _ended) return;
++    NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
++    n48_full_barrier([_cb vk]);
++    for (int i = 0; i < 128; i++) { N48Texture *t = _st.tex[i]; if (!t || [t textureType] != MTLTextureType3D) continue;
++        const uint32_t dz = (uint32_t)MAX((NSUInteger)1, t.depth);
++        n48fd_dump(_cb, t, 0, dz / 8u, 'c', i, lb); if (dz > 2u) { n48fd_dump(_cb, t, 0, dz / 2u, 'c', i, lb); n48fd_dump(_cb, t, 0, dz - 1u - dz / 8u, 'c', i, lb); } }
++}
++- (void)dispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { [self n48Dispatch:g tpt:t exactThreads:NO]; [self n48Fd3D]; }
++- (void)dispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { [self n48Dispatch:g tpt:t exactThreads:YES]; [self n48Fd3D]; }
+ - (void)endEncoding {
+     if (_ended) return;
+     _ended = YES;
+     n48_full_barrier([_cb vk]);
+     if (n48fd_on() && ![_cb n48Error]) {   // Metal 148 (no-op unless the flag file exists)
+         NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
+-        for (int i = 0; i < 128; i++) if (_st.tex[i]) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);
++        for (int i = 0; i < 128; i++) if (_st.tex[i] && [_st.tex[i] textureType] != MTLTextureType3D) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);   // 3D textures: after every dispatch (n48Fd3D)
+     }
+     if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"]);   // Metal 150
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+--- metal-build/src/n48_xlate.h.149	2026-11-20 20:49:39
++++ metal-build/src/n48_xlate.h.165	2026-11-21 00:38:53
+@@ -206,6 +206,7 @@
+ #define N48X_EXT_FAIL     ".fail"
+ #define N48X_EXT_INFLIGHT ".inflight"
+ #define N48X_EXT_CRASH    ".crash"
++#define N48X_EXT_RETRY    ".retry"   // Metal 165: one leftover .inflight marker (the process was quit, killed, or crashed); one more attempt is allowed
+ #define N48X_EXT_VARY     ".vary"   // Metal 149: the stage's varyings (location + name), under the PLAIN sha of its bitcode
+ static inline size_t n48x_file_path(char *out, size_t n, const char *dir, const char *sha, const char *ext) {
+     if (!out || n == 0) return 0;
+@@ -334,7 +335,15 @@
+     const int hasInfl = n48x_exists(infl);
+     const int alive = hasInfl ? n48x_pid_alive(n48x_marker_pid(infl)) : 0;
+     const int plan = n48x_plan(n48x_exists(crash), n48x_exists(fail), hasInfl, alive);
+-    if (plan == N48X_PL_PROMOTE_THEN_SKIP) { if (rename(infl, crash) != 0) (void)unlink(infl); }
++    if (plan == N48X_PL_PROMOTE_THEN_SKIP) {
++        // Metal 165 (21 Nov 2026): the FIRST leftover marker of a sha is not proof of a crash: a game that is quit or killed while it translates
++        // leaves one too (found in Rise of the Tomb Raider: two shaders stayed on the magenta fallback for good after the game had been killed
++        // during loading: coloured rectangles in the picture). It becomes <sha>.retry and the sha is translated once more; a second leftover
++        // marker of the same sha becomes <sha>.crash as before.
++        char retry[N48X_PATH_MAX];
++        if (n48x_file_path(retry, sizeof retry, dir, sha, N48X_EXT_RETRY) && !n48x_exists(retry) && rename(infl, retry) == 0) return N48X_PL_TRANSLATE;
++        if (rename(infl, crash) != 0) (void)unlink(infl);
++    }
+     return plan;
+ }
+ // Creates <sha>.inflight with O_EXCL (mode 0600) holding the pid. 0 = created, 1 = already exists, -1 = error.

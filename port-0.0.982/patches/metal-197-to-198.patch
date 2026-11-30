@@ -1,0 +1,50 @@
+--- src/Navi48Device.m.197	2026-11-22 06:54:51
++++ src/Navi48Device.m	2026-11-22 07:01:16
+@@ -1317,6 +1317,17 @@
+     n48ic_init(&N48IC.c, N48IC.on);
+     // Metal 126: two classes of unused imports (n48_impcache.h) in every process except WindowServer; kill file /private/tmp/n48m-imp-oneclass.
+     N48IC.c.twoClass = N48IC.on && !n48_is_ws() && access("/private/tmp/n48m-imp-oneclass", F_OK) != 0;
++    {   // Metal 198: Adobe video / image applications keep a pool of big window and monitor surfaces (Premiere Pro 2026: 9 - 36 RGBA16F
++        // surfaces of 75 MB) that come round after seconds (a hover on the Export page menus). Under the two-class rule none was ever
++        // "proven" (0 of 100), every one was given up after 1 s and imported again (20 - 140 ms each: the Export page stuttered).
++        // Here: ONE class, unused imports kept 30 s (still inside N48IC_CAP). Kill file /private/tmp/n48m-imp-adobe-off.
++        const char *pn = getprogname();
++        if (N48IC.on && pn && !n48_is_ws() && (!strncmp(pn, "Adobe Premiere Pro", 18) || !strncmp(pn, "Adobe Media Encoder", 19) || !strncmp(pn, "Adobe Photoshop", 15) ||
++            !strncmp(pn, "Adobe After Effects", 19)) && access("/private/tmp/n48m-imp-adobe-off", F_OK) != 0) {
++            N48IC.c.twoClass = 0; N48IC.c.idleNs = 30000000000ULL;
++            N48LOG("Metal 198 impcache: %s keeps unused imports %llu ms (one class)", pn, (unsigned long long)(N48IC.c.idleNs / 1000000ULL));
++        }
++    }
+     if (N48IC.c.twoClass) N48LOG("P4 impcache: two classes: an import never taken again is kept %llu ms and <= %llu MiB of such; one taken again after being unused keeps the values below",
+         (unsigned long long)(N48IC_LOW_IDLE_NS / 1000000ULL), (unsigned long long)(N48IC_LOW_CAP >> 20));
+     if (N48IC.on) N48LOG("P4 impcache: ON (default since build 16; kill file %s absent at device creation; latched for the life of this process): one shared import per IOSurface, kept %llu ms after its last texture, <= %llu MiB unused, frees fence-gated (%s)",
+--- src/n48_impcache.h.197	2026-11-20 02:09:53
++++ src/n48_impcache.h	2026-11-22 07:01:16
+@@ -66,6 +66,7 @@
+     n48ic_rel *rl; size_t nrl, crl;
+     uint64_t created, reused, evIdle, evCap, evStale, evFlush, mismatches;
+     int twoClass; uint64_t cachedUnproven, evUnprovenCap, evUnprovenIdle, proved;   // Metal 126 (below); cachedUnproven is part of cachedBytes
++    uint64_t idleNs;   // Metal 198: idle time of a (proven / one-class) unused entry; N48IC_IDLE_NS unless the process sets another
+ } n48ic_cache;
+ 
+ // Metal 126 (17 Nov 2026): TWO CLASSES OF UNUSED IMPORTS (switch c->twoClass; Navi48Device.m sets it for every process except
+@@ -90,8 +91,8 @@
+ // An UNUSED entry leaves the unused set (it is taken again, or it is given up).
+ static inline void n48ic_cached_sub(n48ic_cache *c, const n48ic_ent *e) { c->cachedBytes -= e->size; if (n48ic_is_unproven(c, e)) c->cachedUnproven -= e->size; }
+ 
+-static inline void n48ic_init(n48ic_cache *c, int on) { memset(c, 0, sizeof *c); c->on = on; }
+-static inline void n48ic_destroy(n48ic_cache *c) { free(c->e); free(c->rl); { int on = c->on; memset(c, 0, sizeof *c); c->on = on; } }
++static inline void n48ic_init(n48ic_cache *c, int on) { memset(c, 0, sizeof *c); c->on = on; c->idleNs = N48IC_IDLE_NS; }
++static inline void n48ic_destroy(n48ic_cache *c) { free(c->e); free(c->rl); { int on = c->on; uint64_t idle = c->idleNs; memset(c, 0, sizeof *c); c->on = on; c->idleNs = idle; } }
+ static inline void n48ic_release_ent(n48ic_cache *c, size_t i, uint64_t stamp) {   // moves entry i to the release queue
+     if (c->nrl == c->crl) { c->crl = c->crl ? c->crl * 2 : 16; c->rl = (n48ic_rel *)realloc(c->rl, c->crl * sizeof *c->rl); }
+     c->rl[c->nrl++] = (n48ic_rel){ c->e[i].mem, c->e[i].owner, c->e[i].size, stamp };
+@@ -103,7 +104,7 @@
+     if (!c->on) return;
+     for (size_t i = 0; i < c->n;) {
+         const int unp = n48ic_is_unproven(c, &c->e[i]);
+-        if (c->e[i].refs == 0 && !c->e[i].stale && now > c->e[i].lastUnref && now - c->e[i].lastUnref > (unp ? N48IC_LOW_IDLE_NS : N48IC_IDLE_NS)) { n48ic_cached_sub(c, &c->e[i]); c->evIdle++; if (unp) c->evUnprovenIdle++; n48ic_release_ent(c, i, stamp); }
++        if (c->e[i].refs == 0 && !c->e[i].stale && now > c->e[i].lastUnref && now - c->e[i].lastUnref > (unp ? N48IC_LOW_IDLE_NS : (c->idleNs ? c->idleNs : N48IC_IDLE_NS))) { n48ic_cached_sub(c, &c->e[i]); c->evIdle++; if (unp) c->evUnprovenIdle++; n48ic_release_ent(c, i, stamp); }
+         else i++;
+     }
+ }

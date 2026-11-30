@@ -1,0 +1,52 @@
+--- src/Navi48Device.m.142	2026-11-20 04:29:16
++++ src/Navi48Device.m	2026-11-20 04:50:19
+@@ -8865,9 +8865,19 @@
+     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad classes"]; return; }
+     N48Texture *a = src, *b = dst; [_cb n48Retain:a]; [_cb n48Retain:b];
+     if ([a n48IsBC] || [b n48IsBC]) {
+-        if (![a n48IsBC] || ![b n48IsBC] || [a vkFormat]!=[b vkFormat] || [a vkImage]==[b vkImage] ||
+-            [a textureType]!=[b textureType] || [a device]!=[_cb device] || [b device]!=[_cb device]) {
+-            [_cb n48Fail:@"BC image copy requires identical formats/types, distinct images and same-device resources"]; return;
++        // Metal 143 (20 Nov 2026): Rise of the Tomb Raider streams its BC textures with texture-to-texture copies; 336 of them were refused in
++        // one start and each refusal failed the whole command buffer (never submitted), so everything encoded with it was lost.
++        // Accepted now, as Metal and vkCmdCopyImage do: the two formats of one compatibility class (the sRGB twin, BC4 / BC5 unorm <-> snorm,
++        // BC6H float <-> ufloat: Metal's enum pairs them as 2k / 2k + 1), and different texture types as long as both are 2D-layered or both
++        // are 3D (a 2D texture copied into a slice of an array or a face of a cube). What is still not possible is SKIPPED with a line that
++        // says why, instead of failing the command buffer.
++        const BOOL sameClass = [a vkFormat] == [b vkFormat] || ((unsigned long)[a pixelFormat] >> 1) == ((unsigned long)[b pixelFormat] >> 1);
++        const BOOL a3d = [a textureType] == MTLTextureType3D, b3d = [b textureType] == MTLTextureType3D;
++        if (![a n48IsBC] || ![b n48IsBC] || !sameClass || [a vkImage]==[b vkImage] || a3d != b3d || [a device]!=[_cb device] || [b device]!=[_cb device]) {
++            N48LOGR("blit copyFromTexture:toTexture: BC copy SKIPPED: source pf %lu type %lu (BC %d), destination pf %lu type %lu (BC %d), same image %d, same device %d",
++                    (unsigned long)[a pixelFormat], (unsigned long)[a textureType], (int)[a n48IsBC], (unsigned long)[b pixelFormat], (unsigned long)[b textureType], (int)[b n48IsBC],
++                    (int)([a vkImage]==[b vkImage]), (int)([a device]==[_cb device] && [b device]==[_cb device]));
++            return;
+         }
+     }
+     if ([a n48Aspects] != [b n48Aspects] || [a n48Samples] != [b n48Samples]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: the textures differ in aspects (colour / depth / stencil) or sample count"]; return; }   // bundle 10
+@@ -8931,13 +8941,20 @@
+     N48LOG("blit generateMipmapsForTexture: %u levels of %lux%lux%lu (vk format %d, %s filter)", nl, (unsigned long)[t width], (unsigned long)[t height], (unsigned long)[t depth], [t vkFormat], fl == VK_FILTER_LINEAR ? "linear" : "nearest");
+ }
+ - (void)copyFromTexture:(id)src toTexture:(id)dst {
+-    if (([src isKindOfClass:[N48Texture class]] && [(N48Texture *)src n48IsBC]) ||
+-        ([dst isKindOfClass:[N48Texture class]] && [(N48Texture *)dst n48IsBC])) {
+-        [_cb n48Fail:@"BC whole-texture convenience copy is unsupported; specify each mip/slice region explicitly"]; return;
++    // Metal 143: the whole-texture copy is every slice and every mip level the two textures have in common (Metal's rule), BC textures
++    // included. It was level 0 of slice 0 only, and for a BC texture it failed the whole command buffer.
++    if (!src || !dst) { N48_ONCE("blit copyFromTexture:toTexture: (whole texture) nil source or destination: skipped"); return; }
++    if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad source class"]; return; }
++    N48Texture *a = src, *b = dst;
++    const NSUInteger la = MAX((NSUInteger)1, [a mipmapLevelCount]), lb = MAX((NSUInteger)1, [b mipmapLevelCount]), levels = MIN(la, lb);
++    const BOOL cubeA = [a textureType] == MTLTextureTypeCube || [a textureType] == MTLTextureTypeCubeArray, cubeB = [b textureType] == MTLTextureTypeCube || [b textureType] == MTLTextureTypeCubeArray;
++    const BOOL is3D = [a textureType] == MTLTextureType3D;
++    const NSUInteger sa = is3D ? 1 : MAX((NSUInteger)1, [a arrayLength]) * (cubeA ? 6 : 1), sb = [b textureType] == MTLTextureType3D ? 1 : MAX((NSUInteger)1, [b arrayLength]) * (cubeB ? 6 : 1), slices = MIN(sa, sb);
++    for (NSUInteger l = 0; l < levels; l++) {
++        const MTLSize sz = MTLSizeMake(MAX((NSUInteger)1, [a width] >> l), MAX((NSUInteger)1, [a height] >> l), is3D ? MAX((NSUInteger)1, [a depth] >> l) : 1);
++        for (NSUInteger sl = 0; sl < slices; sl++)
++            [self copyFromTexture:a sourceSlice:sl sourceLevel:l sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:sz toTexture:b destinationSlice:sl destinationLevel:l destinationOrigin:MTLOriginMake(0, 0, 0)];
+     }
+-    if (![src isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad source class"]; return; }
+-    [self copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake([(N48Texture *)src width], [(N48Texture *)src height], [(N48Texture *)src depth])
+-                toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+ }
+ // the MTLBlitOption variants: option 0 (none) = the plain call; PVRTC row-linear options are not supported
+ - (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz

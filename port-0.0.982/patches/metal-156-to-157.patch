@@ -1,0 +1,101 @@
+--- Navi48Device.m.156	2026-11-20 22:36:52
++++ Navi48Device.m.157	2026-11-20 22:44:08
+@@ -6878,7 +6878,6 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
+-    dispatch_semaphore_t _cwSem;   // Metal 156: -commit waits on this until the GPU has finished (a command buffer that wrote an IOSurface and presents nothing itself)
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
+     int _dslot;   // S5.2a: the scanout slot this command buffer's appended copy targets (-1 = none)
+@@ -6901,6 +6900,7 @@
+ - (void)n48M77DidDispatch;
+ - (BOOL)n48M77CPUIndirect;
+ - (void)n48PdFire;   // Metal 152
++- (BOOL)n48LateSchedule;   // Metal 157
+ - (void)n48PoolDone;
+ - (BOOL)n48DpUncertain:(VkResult)r;
+ - (void)n48DpRetainUnknown:(VkResult)r;
+@@ -7031,8 +7031,9 @@
+         }
+         uint64_t t1 = n48_now();
+         if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
+-        [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
+-        N48LOGR("didSchedule sent (ok=%d)", ok);
++        const BOOL lateSched = ok && [cb n48LateSchedule];   // Metal 157: reported after the fence instead (below)
++        if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
++        N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
+         if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
+         id keep = cb;
+         // 10e test hook: N48M_TEST_TIMEOUT_MS=<ms> shrinks the FIRST fence wait of the process to one slice of <ms>. On timeout the
+@@ -7052,6 +7053,7 @@
+                 if (r == VK_TIMEOUT) {
+                     werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d (TIMEOUT after %ld ms; test hook, GPU still busy)", r, tms]);
+                     [keep n48DpRetainUnknown:r]; // early timeout is not a completed GPU fence
++                    if (lateSched) [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];   // Metal 157: never completed without having been scheduled
+                     [keep n48PdFire]; [keep n48SignalEvents];
+                     [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+                     N48LOG("TEST_TIMEOUT: commandBufferDidComplete(error) sent; still waiting the fence before release");
+@@ -7073,6 +7075,11 @@
+             N48LOGR("fence wait done = %d after %d slice(s)", r, slices);
+             [keep n48CBFence:(int)r];   // Stage 0b
+             [keep n48DispDone:r];   // S5.2a: present the appended copy's slot (VK_SUCCESS only)
++            if (lateSched) {   // Metal 157: the GPU has finished: now it is "scheduled"
++                static _Atomic uint64_t nLate; const uint64_t k = atomic_fetch_add(&nLate, 1) + 1;
++                if (k <= 3 || k % 5000 == 0) N48LOG("Metal 157: late schedule #%llu, %.2f ms after the submission", (unsigned long long)k, (double)(n48_now() - t1) / 1e6);
++                [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];
++            }
+             [keep n48PdFire];   // Metal 152: the frame is rendered: now the drawable goes to its layer
+             [keep n48SignalEvents];
+             [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+@@ -7410,7 +7417,6 @@
+ // Presents what was recorded. Called once per command buffer on every path that ends it (completed, failed to submit, timed out): a drawable
+ // that is never presented would never come back to its layer.
+ - (void)n48PdFire {
+-    { dispatch_semaphore_t cw; @synchronized (self) { cw = _cwSem; _cwSem = nil; } if (cw) dispatch_semaphore_signal(cw); }   // Metal 156
+     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+     for (NSArray *e in a) {
+         id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
+@@ -7531,28 +7537,21 @@
+         n48cbl_line_locked("C t=%llu cb=%llu q=%#llx tid=%llu w=%s r=%s", (unsigned long long)_tcommit, (unsigned long long)_cbid, (unsigned long long)(uintptr_t)(__bridge void *)_nq, (unsigned long long)tid, w, r);
+         pthread_mutex_unlock(&N48CB.mu);
+     }
+-    // Metal 156 (20 Nov 2026): an application's command buffer that WROTE an IOSurface and does not present a drawable itself returns from
+-    // -commit when the GPU has finished it (at most 60 ms later). Whoever shows that surface next (Apple's OpenGL layer swapping its window
+-    // surface, a CALayer whose contents is the surface, another process) is told right after -commit, and on Apple's drivers the kernel makes
+-    // the reader wait for the pending write. Here nothing does: with the GPU busy WindowServer composited the surface BEFORE the frame was
+-    // drawn into it and showed what it held three frames ago (Unigine Heaven: the picture jumped back and went on). -presentDrawable: is
+-    // already deferred to the completion (Metal 152), so those command buffers do not wait. Off: /private/tmp/n48m-nocommitwait.
+-    dispatch_semaphore_t cw = nil;
+-    {
+-        static _Atomic int st; int v = atomic_load(&st);
+-        if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nocommitwait", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 156: -commit of a command buffer that wrote an IOSurface waits for the GPU (/private/tmp/n48m-nocommitwait turns it off)"); }
+-        if (v == 1 && _iow.count && ![self n48Error]) {
+-            @synchronized (self) { if (!_pdr.count) { cw = dispatch_semaphore_create(0); _cwSem = cw; } }
+-        }
+-    }
+     [super commit];
+-    if (cw) {
+-        static _Atomic uint64_t n, lateN, us;
+-        const uint64_t t0 = n48_now();
+-        const long to = dispatch_semaphore_wait(cw, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC));
+-        const uint64_t d = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&n, 1) + 1; atomic_fetch_add(&us, d); if (to) atomic_fetch_add(&lateN, 1);
+-        if (k <= 6 || k % 2000 == 0) N48LOG("Metal 156: commit wait #%llu: %llu us%s (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)d, to ? " RAN OUT" : "", (unsigned long long)(atomic_load(&us) / 1000ull), (unsigned long long)atomic_load(&lateN));
+-    }
++}
++// Metal 157 (20 Nov 2026): for an application's command buffer that WROTE an IOSurface and presents no drawable through -presentDrawable:,
++// "scheduled" is reported when the GPU has FINISHED it, not right after the submission. Whoever shows that surface next (Apple's OpenGL
++// layer swapping its window surface after waiting for "scheduled", a scheduled handler that presents, another process) acts on that
++// notification, and on Apple's drivers the kernel then makes the reader wait for the pending write. Here nothing does: with the GPU busy
++// WindowServer composited the surface BEFORE the frame was drawn into it and showed what it held three frames ago (Unigine Heaven: the
++// picture jumped back and went on). Metal 156 waited inside -commit instead; the OpenGL layer does not submit that buffer until -commit
++// has returned, so every wait ran into its 60 ms limit (smooth, but a few frames a second). Off: /private/tmp/n48m-earlyschedule.
++- (BOOL)n48LateSchedule {
++    static _Atomic int st; int v = atomic_load(&st);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-earlyschedule", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 157: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (/private/tmp/n48m-earlyschedule turns it off)"); }
++    if (v != 1 || !_iow.count) return NO;
++    BOOL r; @synchronized (self) { r = _pdr.count == 0; }
++    return r;
+ }
+ - (void)n48CBSubmit:(uint64_t)tq {
+     if (!n48cbl_on()) return;

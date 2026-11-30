@@ -1,0 +1,77 @@
+--- src/mesh.rs.orig	2026-11-22 09:01:12
++++ src/mesh.rs	2026-11-22 09:01:16
+@@ -3,10 +3,17 @@
+ use metal2vulkan::mesh_lower::*;
+ use serde_json::json;
+ 
++// 22 Nov 2026: an entry name outside LLVM's bare identifier set ([-a-zA-Z$._0-9], e.g. DaVinci Resolve's "zf5b..::z066..")
++// is written QUOTED in the IR (@"a::b"). Names read from the IR lose their quotes; references to an entry are written the same way.
++fn ir_unquote(s: &str) -> &str { let t = s.trim(); if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') { &t[1..t.len() - 1] } else { t } }
++fn bare_ident(n: &str) -> bool { !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.$".contains(&b)) && !n.as_bytes()[0].is_ascii_digit() }
++pub(super) fn ir_ref(entry: &str) -> String { if bare_ident(entry) { format!("@{entry}") } else { format!("@\"{entry}\"") } }
++
+ // Select one AIR entry from multi-entry compiler modules. Keep helper definitions and
+ // all numbered metadata; remove other entry definitions and stage roots before lowering.
+ pub(super) fn select(ll: &str, entry: &str, stage: &str) -> Result<String, String> {
+-    if entry.is_empty() || !entry.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.$".contains(&b)) {
++    // ':' added 22 Nov 2026 (quoted IR names); quotes, backslashes, spaces, commas and parentheses stay refused (they would break the parsing below).
++    if entry.is_empty() || !entry.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.$:".contains(&b)) {
+         return Err("mesh: unsupported entry spelling".into());
+     }
+     let roots = ["mesh", "object", "vertex", "fragment", "kernel"];
+@@ -18,7 +25,7 @@
+             for id in line[prefix.len()..].trim_end_matches('}').split(',') {
+                 let needle = format!("{} = ", id.trim());
+                 if let Some(node) = ll.lines().find(|l| l.starts_with(&needle)) {
+-                    if let Some(name) = node.split('@').nth(1).and_then(|s| s.split(',').next()) {
++                    if let Some(name) = node.split('@').nth(1).and_then(|s| s.split(',').next()).map(ir_unquote) {
+                         entries.insert(name.to_string());
+                         if kind == stage && name == entry { selected = Some(id.trim().to_string()); }
+                     }
+@@ -32,7 +39,7 @@
+     for line in ll.lines() {
+         if roots.iter().any(|s| line.starts_with(&format!("!air.{s} ="))) { continue; }
+         if line.starts_with("define ") {
+-            let name = line.split('@').nth(1).and_then(|s| s.split('(').next()).unwrap_or("");
++            let name = ir_unquote(line.split('@').nth(1).and_then(|s| s.split('(').next()).unwrap_or(""));
+             skip = entries.contains(name) && name != entry;
+         }
+         if !skip && !(stage == "object" && line.starts_with("declare ") && line.contains("addrspace(7)")) { result.push_str(line); result.push('\n'); }
+@@ -50,7 +57,7 @@
+     let mut label = String::new();
+     let mut inserted = false;
+     for line in ll.lines() {
+-        if line.starts_with("define ") && line.contains(&format!("@{entry}(")) { inside = true; }
++        if line.starts_with("define ") && line.contains(&format!("{}(", ir_ref(entry))) { inside = true; }
+         if inside && label.is_empty() && line.split(';').next().unwrap().trim_end().ends_with(':') {
+             label = line.split(':').next().unwrap().trim().to_string();
+         }
+@@ -73,7 +80,7 @@
+ // Only entry-attached attributes affect the contract; unrelated entries cannot
+ // accidentally change these limits.
+ fn attribute(ll: &str, entry: &str, key: &str) -> Option<u64> {
+-    let node=ll.lines().find(|l| l.starts_with('!') && l.contains(&format!("@{entry},")))?;
++    let node=ll.lines().find(|l| l.starts_with('!') && l.contains(&format!("{},", ir_ref(entry))))?;
+     for part in node.split('!').skip(1) {
+         let id: String=part.chars().take_while(|c| c.is_ascii_digit()).collect();
+         if id.is_empty() { continue; }
+--- src/tg104.rs.orig	2026-11-22 09:01:26
++++ src/tg104.rs	2026-11-22 09:01:56
+@@ -65,6 +65,17 @@
+     const LL:&str=include_str!("tg104.ll");
+     fn run(length:u32,limit:u32)->Result<(Vec<u8>,Vec<u8>),String>{let mut v=[0;31];v[0]=length;package(&serde_json::to_vec(&serde_json::json!({"version":1,"ll":LL,"entry":"k","lengths":v.to_vec(),"limit":limit})).unwrap())}
+     #[test] fn dynamic_lengths_change_storage_and_validate(){let(a,ma)=run(16,32768).unwrap();let(b,mb)=run(64,32768).unwrap();assert_ne!(a,b);assert_eq!(serde_json::from_slice::<Value>(&ma).unwrap()["m104_workgroup_bytes"],16);assert_eq!(serde_json::from_slice::<Value>(&mb).unwrap()["m104_workgroup_bytes"],64);for s in [&a,&b]{metal2vulkan::tools::spirv_val_bytes(s,&std::env::temp_dir()).unwrap();}}
++    // 22 Nov 2026: DaVinci Resolve's kernels are named "<hash>::<hash>": quoted in the IR (@"a::b"). Their threadgroup specialisation was refused
++    // ("mesh: unsupported entry spelling") and the dispatch ran without the memory it asked for (black row bands in Resolve's viewer).
++    #[test] fn quoted_namespace_entry(){
++        let ll=LL.replace("@k","@\"zf5b::z066\"");
++        let mut v=[0;31];v[0]=64;
++        let (spv,meta)=package(&serde_json::to_vec(&serde_json::json!({"version":1,"ll":ll,"entry":"zf5b::z066","lengths":v.to_vec(),"limit":32768})).unwrap()).unwrap();
++        assert!(!spv.is_empty());assert_eq!(serde_json::from_slice::<Value>(&meta).unwrap()["m104_workgroup_bytes"],64);
++        let (spv2,_)=run(64,32768).unwrap();assert!(spv.len()>=spv2.len()&&spv.len()<=spv2.len()+16,"same kernel, only the name differs: {} vs {}",spv.len(),spv2.len());
++        let text=String::from_utf8_lossy(&spv);eprintln!("entry names in the module: main {} / quoted name {}",text.contains("main"),text.contains("zf5b::z066"));
++        for bad in ["a\"b","a b","a(b","a,b",""]{let r=package(&serde_json::to_vec(&serde_json::json!({"version":1,"ll":ll,"entry":bad,"lengths":v.to_vec(),"limit":32768})).unwrap());assert!(r.is_err(),"{bad}");}
++    }
+     #[test] fn invalid_and_missing_lengths(){for n in [0,1,15,17,u32::MAX]{assert!(run(n,32768).is_err(),"{n}");}assert!(run(64,32).is_err());}
+     #[test] fn static_memory_counts_toward_limit(){let ll=LL.replace("define void", "@static = internal addrspace(3) global [16 x i32] undef, align 4\ndefine void").replace("entry:\n", "entry:\n store i32 1, ptr addrspace(3) @static, align 4\n");let mut v=[0;31];v[0]=16;let req=serde_json::json!({"version":1,"ll":ll,"entry":"k","lengths":v.to_vec(),"limit":32});assert!(package(&serde_json::to_vec(&req).unwrap()).unwrap_err().contains("static plus dynamic"));}
+ }

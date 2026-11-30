@@ -1,0 +1,211 @@
+--- metal-build/src/Navi48Device.m.139	2026-11-20 03:40:19
++++ metal-build/src/Navi48Device.m	2026-11-20 03:57:00
+@@ -3819,7 +3819,7 @@
+         NSUInteger usage = n48gl92_usage(d.usage, d.textureType, (_fmt->flags & N48F_BC) != 0, d.pixelFormat);
+         if (usage != d.usage) { d = [d copy]; d.usage = usage; _usage = usage; }
+     }
+-    if ((_fmt->flags & N48F_BC) && !n48bc_desc(d.textureType == MTLTextureTypeCubeArray && atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? MTLTextureType2DArray : d.textureType,d.usage,d.sampleCount,d.storageMode,0)) {
++    if ((_fmt->flags & N48F_BC) && !n48bc_desc(d.textureType == MTLTextureTypeCubeArray ? MTLTextureType2DArray : d.textureType,d.usage,d.sampleCount,d.storageMode,0)) {
+         if (err) *err=n48_err(159,@"BC requires single-sample 2D/array/cube/3D, read/view usage, Shared/Managed/Private; no storage or attachment usage"); return nil;
+     }
+     // m11h3: 2D, 1D and 1DArray. Mapping chosen: VkImageType 1D + VK_IMAGE_VIEW_TYPE_1D / 1D_ARRAY (not 2D with height 1), because the translated
+@@ -3827,8 +3827,10 @@
+     // m11h9: mip levels (2D, 3D) and MTLTextureType3D (VkImageType 3D, view type 3D, depth slices in the extent).
+     MTLTextureType tt = d.textureType;
+     n48td_t ti;   // bundle 9: the descriptor check and the Vulkan mapping live in n48_texdesc.h (cube and 2DArray added; everything accepted before maps as before)
+-    const BOOL glCube = tt == MTLTextureTypeCubeArray && atomic_load_explicit(&n48gl_live, memory_order_relaxed);
+-    if (glCube && (!n48_radv_open(err) || !n48gl92_features.imageCubeArray)) { if (err) *err=n48_err(31,@"GL cube arrays require imageCubeArray"); return nil; }
++    // Metal 140: cube arrays for every application, not only the OpenGL renderer (League of Legends creates RGBA32Float and BC1 cube arrays; the
++    // refused ones left its uploads without a destination). imageCubeArray is enabled at device creation for every process but WindowServer.
++    const BOOL glCube = tt == MTLTextureTypeCubeArray;
++    if (glCube && (!n48_radv_open(err) || !n48gl92_features.imageCubeArray)) { if (err) *err=n48_err(31,@"cube arrays require the device feature imageCubeArray (not enabled in this process)"); return nil; }
+     if (!(glCube ? n48gl92_cube(_w, _h, d.depth, d.arrayLength, d.sampleCount, d.mipmapLevelCount, d.usage, &ti) :
+           n48td_map((unsigned long)tt, _w, _h, d.depth, d.arrayLength, d.sampleCount, d.mipmapLevelCount, (unsigned long)d.usage, &ti))) {
+         if (err) { *err = n48_err(31, [NSString stringWithFormat:@"%s (type %lu %lux%lu depth %lu mips %lu array %lu samples %lu usage 0x%lx)", ti.why, (unsigned long)tt, (unsigned long)_w, (unsigned long)_h,
+@@ -5323,6 +5325,102 @@
+ // One descriptor binding of a stage, from SPIR-V reflection (+ the meta sidecar for static samplers).
+ #include "n48_embedded.h"
+ #include "n48_glrefl_impl.inc"   // Metal 85 (reviewer): reflection for the OpenGL renderer's pipelines
++// Metal 140 (20 Nov 2026): a reflection for NATIVE Metal pipelines too. Card evidence (League of Legends 16.23, 20 Nov 03:47): the game
++// creates its pipelines with -newRenderPipelineStateWithDescriptor:options:reflection:error: (1033 of 1108) and binds its buffers, textures
++// and samplers by what the reflection lists. This bundle returned a reflection only to the OpenGL renderer, so the game bound NOTHING
++// (every draw: "buffer / texture / sampler is used by the shader but was never bound") and its picture stayed black.
++// The reflection is Apple's own: an MTLFunction carries the reflection data of its library (-reflectionData, private), and
++// Metal.framework's MTLFunctionReflectionInternal turns it into the MTLBinding / MTLArgument objects (names, indices, struct members and
++// offsets) - checked on the card with a harness: identical to -[MTLLibrary reflectionForFunctionWithName:]. Every class and selector is
++// checked first; without them, for a GLIR function, in WindowServer, or with the file below present, nothing changes (no reflection).
++#define N48_NOREFL_FILE "/Library/GPUBundles/Navi48Metal.norefl"
++@interface MTLFunctionReflectionInternal : NSObject
++- (instancetype)initWithDevice:(id)dev libReflectionData:(id)data functionType:(NSUInteger)t;
++- (NSArray *)bindings;
++- (NSArray *)arguments;
++@end
++@interface N48FnReflection : MTLRenderPipelineReflection { @public NSArray *_va, *_fa, *_vb, *_fb; }
++@end
++@implementation N48FnReflection
++- (NSArray *)vertexArguments { return _va; }
++- (NSArray *)fragmentArguments { return _fa; }
++- (NSArray *)vertexBindings { return _vb; }
++- (NSArray *)fragmentBindings { return _fb; }
++- (NSArray *)tileArguments { return nil; }
++- (NSArray *)tileBindings { return @[]; }
++- (NSArray *)objectBindings { return @[]; }
++- (NSArray *)meshBindings { return @[]; }
++- (NSArray *)vertexBuiltInArguments { return @[]; }
++- (NSData *)fragmentPluginReturnData { return nil; }
++- (NSData *)pluginReturnData { return nil; }
++- (NSDictionary *)performanceStatistics { return nil; }
++- (uint64_t)usageFlags { return 0; }
++- (NSString *)description { return [NSString stringWithFormat:@"<N48FnReflection %p: vertex %@ fragment %@>", self, _vb, _fb]; }
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)s { return [super methodSignatureForSelector:s] ?: [NSMethodSignature signatureWithObjCTypes:"@@:"]; }
++- (void)forwardInvocation:(NSInvocation *)inv { N48_ONCE("native reflection: unanswered selector %s (nil returned)", sel_getName(inv.selector)); id none = nil; [inv setReturnValue:&none]; }
++@end
++@interface N48FnComputeReflection : MTLComputePipelineReflection { @public NSArray *_a, *_b; }
++@end
++@implementation N48FnComputeReflection
++- (NSArray *)arguments { return _a; }
++- (NSArray *)bindings { return _b; }
++- (NSArray *)builtInArguments { return @[]; }
++- (NSData *)pluginReturnData { return nil; }
++- (NSDictionary *)performanceStatistics { return nil; }
++- (uint64_t)usageFlags { return 0; }
++- (NSString *)description { return [NSString stringWithFormat:@"<N48FnComputeReflection %p: %@>", self, _b]; }
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)s { return [super methodSignatureForSelector:s] ?: [NSMethodSignature signatureWithObjCTypes:"@@:"]; }
++- (void)forwardInvocation:(NSInvocation *)inv { N48_ONCE("native compute reflection: unanswered selector %s (nil returned)", sel_getName(inv.selector)); id none = nil; [inv setReturnValue:&none]; }
++@end
++// 1 = this process hands out native reflections (not WindowServer, kill file absent at the first question; latched).
++static BOOL n48refl_on(void) {
++    static _Atomic int st;   // 0 unknown, 1 on, 2 off
++    int v = atomic_load(&st);
++    if (!v) { struct stat sb; v = (n48_is_ws() || stat(N48_NOREFL_FILE, &sb) == 0) ? 2 : 1; atomic_store(&st, v);
++              N48LOG("Metal 140 native reflection: %s (%s)", v == 1 ? "ON" : "off", n48_is_ws() ? "WindowServer" : v == 1 ? "kill file " N48_NOREFL_FILE " absent" : "kill file present"); }
++    return v == 1;
++}
++// Apple's reflection of ONE function, from the reflection data its library carries. nil = not available (no data, GLIR, classes changed).
++static MTLFunctionReflectionInternal *n48refl_function(id dev, id fn) {
++    if (!fn || n48glrefl_is_gl(fn)) return nil;
++    @try {
++        SEL rd = NSSelectorFromString(@"reflectionData");
++        Class C = NSClassFromString(@"MTLFunctionReflectionInternal");
++        if (!C || ![fn respondsToSelector:rd] || ![fn respondsToSelector:@selector(functionType)] ||
++            ![C instancesRespondToSelector:@selector(initWithDevice:libReflectionData:functionType:)] ||
++            ![C instancesRespondToSelector:@selector(bindings)] || ![C instancesRespondToSelector:@selector(arguments)]) {
++            N48_ONCE("native reflection: Metal.framework's function reflection is not as probed; no reflection is returned");
++            return nil;
++        }
++        id data = ((id (*)(id, SEL))objc_msgSend)(fn, rd);
++        if (!data) { N48_ONCE("native reflection: a function without reflection data (a stripped library); no reflection for its pipelines"); return nil; }
++        return [(MTLFunctionReflectionInternal *)[C alloc] initWithDevice:dev libReflectionData:data functionType:(NSUInteger)[(id<MTLFunction>)fn functionType]];
++    } @catch (NSException *e) {
++        N48_ONCE("native reflection: exception %s; no reflection is returned", e.reason.UTF8String ?: "?");
++        return nil;
++    }
++}
++static MTLRenderPipelineReflection *n48refl_render(id dev, id vf, id ff) {
++    if (!n48refl_on()) return nil;
++    MTLFunctionReflectionInternal *v = n48refl_function(dev, vf), *f = ff ? n48refl_function(dev, ff) : nil;
++    if (!v || (ff && !f)) return nil;
++    N48FnReflection *r = [[N48FnReflection alloc] init];
++    if (!r) return nil;
++    @try { r->_vb = [v bindings] ?: @[]; r->_va = [v arguments] ?: @[]; r->_fb = (f ? [f bindings] : nil) ?: @[]; r->_fa = (f ? [f arguments] : nil) ?: @[]; }
++    @catch (NSException *e) { N48_ONCE("native reflection: exception %s reading the bindings", e.reason.UTF8String ?: "?"); return nil; }
++    N48_ONCE("Metal 140 native reflection: first pipeline reflection handed out (vertex %lu / fragment %lu bindings)", (unsigned long)r->_vb.count, (unsigned long)r->_fb.count);
++    return r;
++}
++static MTLComputePipelineReflection *n48refl_compute(id dev, id fn) {
++    if (!n48refl_on()) return nil;
++    MTLFunctionReflectionInternal *c = n48refl_function(dev, fn);
++    if (!c) return nil;
++    N48FnComputeReflection *r = [[N48FnComputeReflection alloc] init];
++    if (!r) return nil;
++    @try { r->_b = [c bindings] ?: @[]; r->_a = [c arguments] ?: @[]; }
++    @catch (NSException *e) { N48_ONCE("native compute reflection: exception %s", e.reason.UTF8String ?: "?"); return nil; }
++    return r;
++}
+ typedef struct { uint32_t binding; VkDescriptorType type; uint32_t count; VkSampler stat; int ms;
+     n48eb_source embedded; uint32_t embedded_head, embedded_next;
+ } N48PB;   // ms: the shader declares texture2d_ms here (Metal 38)
+@@ -8704,6 +8802,7 @@
+                toBuffer:(id)dst destinationOffset:(NSUInteger)doff destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi {
+     N48LOGR("blit copyFromTexture toBuffer: slice %lu level %lu origin %lu,%lu,%lu size %lux%lux%lu offset %lu bpr %lu bpi %lu", (unsigned long)ss, (unsigned long)sl,
+            (unsigned long)so.x, (unsigned long)so.y, (unsigned long)so.z, (unsigned long)sz.width, (unsigned long)sz.height, (unsigned long)sz.depth, (unsigned long)doff, (unsigned long)bpr, (unsigned long)bpi);
++    if (!src || !dst) { N48_ONCE("blit copyFromTexture:toBuffer: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
+     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit copyFromTexture:toBuffer: bad classes"]; return; }
+     N48Texture *t = src; N48Buffer *b = dst;
+     [_cb n48Retain:t]; [_cb n48Retain:b];
+@@ -8729,6 +8828,7 @@
+ }
+ - (void)copyFromBuffer:(id)src sourceOffset:(NSUInteger)so sourceBytesPerRow:(NSUInteger)bpr sourceBytesPerImage:(NSUInteger)bpi sourceSize:(MTLSize)sz
+              toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)dorg {
++    if (!src || !dst) { N48_ONCE("blit copyFromBuffer:toTexture: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
+     if (![src isKindOfClass:[N48Buffer class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromBuffer:toTexture: bad classes"]; return; }
+     N48Texture *t = dst; [_cb n48Retain:src]; [_cb n48Retain:t];
+     if ((t.pixelFormat==260 || t.pixelFormat==261) && atomic_load_explicit(&n48gl_live,memory_order_relaxed)) { [self n48GL108Copy:t buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:0 upload:YES]; return; }
+@@ -8752,6 +8852,7 @@
+ }
+ - (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz
+               toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)dorg {
++    if (!src || !dst) { N48_ONCE("blit copyFromTexture:toTexture: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
+     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad classes"]; return; }
+     N48Texture *a = src, *b = dst; [_cb n48Retain:a]; [_cb n48Retain:b];
+     if ([a n48IsBC] || [b n48IsBC]) {
+@@ -8776,6 +8877,7 @@
+     n48_full_barrier(cmd);
+ }
+ - (void)copyFromBuffer:(id)src sourceOffset:(NSUInteger)so toBuffer:(id)dst destinationOffset:(NSUInteger)doff size:(NSUInteger)size {
++    if (!src || !dst) { N48_ONCE("blit copyFromBuffer:toBuffer: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
+     if (![src isKindOfClass:[N48Buffer class]] || ![dst isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit copyFromBuffer:toBuffer: bad classes"]; return; }
+     [_cb n48Retain:src]; [_cb n48Retain:dst];
+     VkBufferCopy bc = { so, doff, size };
+@@ -9979,12 +10081,14 @@
+ - (id)newComputePipelineStateWithFunction:(id)fn error:(NSError **)error { N48LOG("newComputePipelineStateWithFunction:error:"); return [self n48NewComputePipeline:fn error:error]; }
+ - (id)newComputePipelineStateWithFunction:(id)fn options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
+     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,nil,o,error)) return nil;
+-    (void)o; (void)r; N48LOG("newComputePipelineStateWithFunction:options:reflection:error:"); return [self n48NewComputePipeline:fn error:error]; }
++    (void)o; N48LOG("newComputePipelineStateWithFunction:options:reflection:error:"); id p140 = [self n48NewComputePipeline:fn error:error];
++    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, fn); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
++    return p140; }
+ - (void)newComputePipelineStateWithFunction:(id)fn completionHandler:(void (^)(id, NSError *))h {
+     N48LOG("newComputePipelineStateWithFunction:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:fn error:&e]; if (h) h(p, e); }
+ - (void)newComputePipelineStateWithFunction:(id)fn options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
+     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,nil,o,&miss)) { if(h)h(nil,nil,miss); return; } }
+-    (void)o; N48LOG("newComputePipelineStateWithFunction:options:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:fn error:&e]; if (h) h(p, nil, e); }
++    (void)o; N48LOG("newComputePipelineStateWithFunction:options:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:fn error:&e]; if (h) h(p, p ? n48refl_compute(self, fn) : nil, e); }
+ // native #12 luma: QuartzCore's CA::OGL::MetalContext::get_compute_pipeline (compute_average_luma, glass backdrop tint, Reduce Transparency off) sends
+ // -newComputePipelineStateWithDescriptor:error: (CONFIRMED: selector reference at QuartzCore 0x7ff80d2e6c74 resolves through the cache). That selector was not
+ // implemented here, the inherited one returned nil although the spvcache has the kernel, and QuartzCore aborts on nil (abort_with_payload, function=compute_average_luma).
+@@ -9994,10 +10098,12 @@
+     n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:d.computeFunction error:&e]; if (h) h(p, e); }
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
+     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,d,o,error)) return nil;
+-    (void)o; (void)r; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); return [self n48NewComputePipeline:d.computeFunction error:error]; }
++    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = [self n48NewComputePipeline:d.computeFunction error:error];
++    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
++    return p140; }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
+     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,o,&miss)) { if(h)h(nil,nil,miss); return; } }
+-    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:d.computeFunction error:&e]; if (h) h(p, nil, e); }
++    (void)o; n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:d.computeFunction error:&e]; if (h) h(p, p ? n48refl_compute(self, d.computeFunction) : nil, e); }
+ 
+ // ---- 10c: textures ----
+ - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d {
+@@ -10138,6 +10244,9 @@
+         NSData *vb = [vf85 respondsToSelector:bc85] ? ((NSData *(*)(id, SEL))objc_msgSend)(vf85, bc85) : nil;
+         MTLRenderPipelineReflection *r85 = (vb && n48glir_is(vb.bytes, vb.length)) ? n48glrefl_make(objc_getAssociatedObject(p85, &n48glrefl_key)) : nil;
+         if (r85) *(MTLAutoreleasedRenderPipelineReflection *)refl = r85;
++    } else if (p85 && refl) {   // Metal 140: a native Metal pipeline
++        MTLRenderPipelineReflection *r140 = n48refl_render(self, d.vertexFunction, d.fragmentFunction);
++        if (r140) *(MTLAutoreleasedRenderPipelineReflection *)refl = r140;
+     }
+     return p85;
+ }
+@@ -10149,7 +10258,8 @@
+     if (opts & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,opts,&miss)) { if(h)h(nil,nil,miss); return; } }
+     (void)opts;
+     N48LOG("newRenderPipelineStateWithDescriptor:options:completionHandler:");
+-    NSError *e = nil; id p = [self n48NewPipeline:d error:&e]; if (h) h(p, nil, e);
++    NSError *e = nil; id p = [self n48NewPipeline:d error:&e];
++    if (h) h(p, (p && !atomic_load_explicit(&n48gl_live, memory_order_relaxed)) ? n48refl_render(self, d.vertexFunction, d.fragmentFunction) : nil, e);   // Metal 140
+ }
+ 
+ // Diagnostic: name any selector Metal sends that we (and our superclasses) do not implement, before the

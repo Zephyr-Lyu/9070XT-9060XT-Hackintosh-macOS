@@ -1,0 +1,251 @@
+diff -ruN -x build* k994/kernel/dcn41/dcn41_dp_hdr.c k995/kernel/dcn41/dcn41_dp_hdr.c
+--- k994/kernel/dcn41/dcn41_dp_hdr.c	2026-11-24 03:24:35
++++ k995/kernel/dcn41/dcn41_dp_hdr.c	2026-11-24 03:34:06
+@@ -4,6 +4,8 @@
+ #define M(r,f) r##__##f##_MASK
+ #define SEC_GSP3 M(DP1_DP_SEC_CNTL,DP_SEC_GSP3_ENABLE)
+ #define SEC_MASTER M(DP1_DP_SEC_CNTL,DP_SEC_STREAM_ENABLE)
++#define SEC_GSP0 M(DP1_DP_SEC_CNTL,DP_SEC_GSP0_ENABLE)
++#define MSA_VSC_COLORIMETRY 0x40u   /* DP_MSA_MISC1 bit 6: VSC SDP extension for colorimetry */
+ /* every DP_SEC_CNTL enable that needs the master bit: audio (ASP ATP AIP ACM), GSP0-7, MPG */
+ #define SEC_USERS (M(DP1_DP_SEC_CNTL,DP_SEC_ASP_ENABLE)|M(DP1_DP_SEC_CNTL,DP_SEC_ATP_ENABLE)|M(DP1_DP_SEC_CNTL,DP_SEC_AIP_ENABLE)| \
+                    M(DP1_DP_SEC_CNTL,DP_SEC_ACM_ENABLE)|0x0ff00000u|M(DP1_DP_SEC_CNTL,DP_SEC_MPG_ENABLE))
+@@ -15,17 +17,39 @@
+  uint32_t video = 0;
+  if (!ok_io(io) || !out) return 7;
+  if (!rd(io, regDP1_DP_SEC_CNTL, &out->sec_cntl) || !rd(io, regDP1_DP_GSP11_CNTL, &out->gsp11_cntl) ||
+-     !rd(io, regVPG1_VPG_MEM_PWR, &out->mem_pwr) || !rd(io, regDP1_DP_VID_STREAM_CNTL, &video)) return 1;
++     !rd(io, regVPG1_VPG_MEM_PWR, &out->mem_pwr) || !rd(io, regDP1_DP_VID_STREAM_CNTL, &video) ||
++     !rd(io, regDP1_DP_MSA_MISC, &out->msa_misc)) return 1;
++ out->vsc_on = (out->sec_cntl & SEC_GSP0) && (out->msa_misc & MSA_VSC_COLORIMETRY);
+  out->gsp3_on = (out->sec_cntl & SEC_GSP3) != 0;
+  out->packet_on = out->gsp3_on && (out->sec_cntl & SEC_MASTER);
+  out->video_on = (video & M(DP1_DP_VID_STREAM_CNTL,DP_VID_STREAM_ENABLE)) != 0;
+  return 0;
+ }
+ 
+-int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES]) {
++/* vpg3_update_generic_info_packet: wait for no conflict, clear, select the slot, header dword, 8 payload dwords, immediate update. */
++static int write_slot(const struct dcn41_dp_hdr_io *io, unsigned slot, const uint8_t *b) {
++ uint32_t v = 0; unsigned n, i;
++ for (n = 0; n <= 50; n++) {
++  if (!rd(io, regVPG1_VPG_GENERIC_STATUS, &v)) return 1;
++  if (!(v & M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_OCCURED))) break;
++  if (n == 50) return 5;
++  if (!io->wait_us(io->ctx, 10)) return 3;
++ }
++ if (!wr(io, regVPG1_VPG_GENERIC_STATUS, v | M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_CLR))) return 2;
++ if (!rd(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, &v)) return 1;
++ if (!wr(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, (v & ~M(VPG1_VPG_GENERIC_PACKET_ACCESS_CTRL,VPG_GENERIC_DATA_INDEX)) | (slot * 9u))) return 2;
++ for (i = 0; i < DCN41_DP_HDR_SDP_BYTES; i += 4) {
++  const uint32_t word = (uint32_t)b[i] | ((uint32_t)b[i + 1] << 8) | ((uint32_t)b[i + 2] << 16) | ((uint32_t)b[i + 3] << 24);
++  if (!wr(io, regVPG1_VPG_GENERIC_PACKET_DATA, word)) return 2;
++ }
++ if (!rd(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, &v)) return 1;
++ if (!wr(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, v | (1u << slot))) return 2;
++ return 0;
++}
++int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES], const uint8_t *vsc) {
+  uint32_t v = 0, sec = 0;
+- unsigned n, i;
+- if (!ok_io(io) || !sdp || sdp[1] != 0x87u) return 7;
++ unsigned n;
++ if (!ok_io(io) || !sdp || sdp[1] != 0x87u || (vsc && vsc[1] != 0x07u)) return 7;
+  if (!rd(io, regDP1_DP_VID_STREAM_CNTL, &v)) return 1;
+  if (!(v & M(DP1_DP_VID_STREAM_CNTL,DP_VID_STREAM_ENABLE))) return 8;
+  /* Linux vpg31_poweron: the generic-packet memory may be forced into light sleep by the pre-OS state; wake it (as the PPS loader). */
+@@ -40,35 +64,30 @@
+   if (!io->wait_us(io->ctx, 10)) return 3;
+  }
+  if (n == 500) return 4;
+- /* vpg3_update_generic_info_packet: wait for no conflict, clear, select the slot, header dword, 8 payload dwords, immediate update. */
+- for (n = 0; n <= 50; n++) {
+-  if (!rd(io, regVPG1_VPG_GENERIC_STATUS, &v)) return 1;
+-  if (!(v & M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_OCCURED))) break;
+-  if (n == 50) return 5;
+-  if (!io->wait_us(io->ctx, 10)) return 3;
+- }
+- if (!wr(io, regVPG1_VPG_GENERIC_STATUS, v | M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_CLR))) return 2;
+- if (!rd(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, &v)) return 1;
+- if (!wr(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, (v & ~M(VPG1_VPG_GENERIC_PACKET_ACCESS_CTRL,VPG_GENERIC_DATA_INDEX)) | (DCN41_DP_HDR_SLOT * 9u))) return 2;
+- for (i = 0; i < DCN41_DP_HDR_SDP_BYTES; i += 4) {
+-  const uint32_t word = (uint32_t)sdp[i] | ((uint32_t)sdp[i + 1] << 8) | ((uint32_t)sdp[i + 2] << 16) | ((uint32_t)sdp[i + 3] << 24);
+-  if (!wr(io, regVPG1_VPG_GENERIC_PACKET_DATA, word)) return 2;
+- }
+- if (!rd(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, &v)) return 1;
+- if (!wr(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, v | (1u << DCN41_DP_HDR_SLOT))) return 2;
++ {int rc = write_slot(io, DCN41_DP_HDR_SLOT, sdp); if (rc) return rc;
++  if (vsc && (rc = write_slot(io, DCN41_DP_HDR_VSC_SLOT, vsc)) != 0) return rc;}
++ /* 0.0.995: MSA MISC1 bit 6 says where the colorimetry is (enc1_stream_encoder_dp_set_stream_attribute with use_vsc_sdp_for_colorimetry) */
++ {uint32_t misc = 0;
++  if (!rd(io, regDP1_DP_MSA_MISC, &misc)) return 1;
++  const uint32_t want = vsc ? (misc | MSA_VSC_COLORIMETRY) : (misc & ~MSA_VSC_COLORIMETRY);
++  if (want != misc && !wr(io, regDP1_DP_MSA_MISC, want)) return 2;}
+  /* enc3_update_dp_info_packets: the slot's enable, then the master bit; packet transmission begins on the next frame. */
+  if (!rd(io, regDP1_DP_SEC_CNTL, &sec)) return 1;
+- if (!wr(io, regDP1_DP_SEC_CNTL, sec | SEC_GSP3 | SEC_MASTER)) return 2;
++ const uint32_t next = (vsc ? (sec | SEC_GSP0) : (sec & ~SEC_GSP0)) | SEC_GSP3 | SEC_MASTER;
++ if (!wr(io, regDP1_DP_SEC_CNTL, next)) return 2;
+  if (!rd(io, regDP1_DP_SEC_CNTL, &v)) return 1;
+- return ((v & (SEC_GSP3 | SEC_MASTER)) == (SEC_GSP3 | SEC_MASTER)) ? 0 : 6;
++ return v == next ? 0 : 6;
+ }
+ 
+ int dcn41_dp_hdr_off(const struct dcn41_dp_hdr_io *io) {
+  uint32_t sec = 0, gsp11 = 0, v = 0;
+  if (!ok_io(io)) return 7;
+  if (!rd(io, regDP1_DP_SEC_CNTL, &sec) || !rd(io, regDP1_DP_GSP11_CNTL, &gsp11)) return 1;
++ {uint32_t misc = 0;   /* 0.0.995: the colorimetry back to MISC0 first */
++  if (!rd(io, regDP1_DP_MSA_MISC, &misc)) return 1;
++  if ((misc & MSA_VSC_COLORIMETRY) && (sec & SEC_GSP3) && !wr(io, regDP1_DP_MSA_MISC, misc & ~MSA_VSC_COLORIMETRY)) return 2;}
+  if (!(sec & SEC_GSP3)) return 0;   /* already off: nothing is written */
+- uint32_t next = sec & ~SEC_GSP3;
++ uint32_t next = sec & ~(SEC_GSP3 | SEC_GSP0);   /* GSP0 = our VSC SDP: nothing else on this stream uses it (no PSR on a DP monitor) */
+  if (!(next & SEC_USERS) && !(gsp11 & M(DP1_DP_GSP11_CNTL,DP_SEC_GSP11_ENABLE))) next &= ~SEC_MASTER;
+  if (!wr(io, regDP1_DP_SEC_CNTL, next)) return 2;
+  if (!rd(io, regDP1_DP_SEC_CNTL, &v)) return 1;
+diff -ruN -x build* k994/kernel/dcn41/dcn41_dp_hdr.h k995/kernel/dcn41/dcn41_dp_hdr.h
+--- k994/kernel/dcn41/dcn41_dp_hdr.h	2026-11-24 03:24:35
++++ k995/kernel/dcn41/dcn41_dp_hdr.h	2026-11-24 03:33:22
+@@ -17,6 +17,7 @@
+ extern "C" {
+ #endif
+ #define DCN41_DP_HDR_SLOT 3u
++#define DCN41_DP_HDR_VSC_SLOT 0u   /* 0.0.995: Linux puts the VSC SDP (colorimetry) in generic slot 0 */
+ #define DCN41_DP_HDR_SDP_BYTES 36u   /* 4 header bytes + 32 payload bytes */
+ struct dcn41_dp_hdr_io {
+  void *ctx;
+@@ -30,13 +31,17 @@
+  bool gsp3_on;     /* DP_SEC_GSP3_ENABLE (this packet's enable) */
+  bool packet_on;   /* DP_SEC_GSP3_ENABLE and DP_SEC_STREAM_ENABLE */
+  bool video_on;    /* DP_VID_STREAM_ENABLE */
++ bool vsc_on;      /* 0.0.995: DP_SEC_GSP0_ENABLE and MSA MISC1 bit 6 (colorimetry in the VSC SDP) */
++ uint32_t msa_misc;
+ };
+ /* Results: 0 done; otherwise the failing step (1 read, 2 write, 3 wait, 4 VPG memory did not wake, 5 VPG conflict did not clear,
+  * 6 read-back mismatch, 7 bad argument, 8 the DP stream is not sending video). */
+ int dcn41_dp_hdr_read(const struct dcn41_dp_hdr_io *io, struct dcn41_dp_hdr_state *out);
+-/* Loads `sdp` (header + payload) into VPG1 generic slot 3, latches it, enables GSP3 and the secondary stream. */
+-int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES]);
+-/* Stops the packet: GSP3 off; the secondary-stream master bit is cleared only when nothing else uses it (no GSP/audio enable left in
++/* Loads `sdp` (header + payload) into VPG1 generic slot 3, latches it, enables GSP3 and the secondary stream.
++ * 0.0.995: `vsc` (or NULL): the DP 1.4 VSC SDP revision 5 with the colorimetry (Linux mod_build_vsc_infopacket) into slot 0, GSP0 on and
++ * MSA MISC1 bit 6 set (the sink takes the colorimetry from the VSC SDP, not from MISC0). NULL turns both off (a reload without it). */
++int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES], const uint8_t *vsc);
++/* Stops the packet: GSP3 off (0.0.995: and the VSC SDP: GSP0 off, MSA MISC1 bit 6 clear); the secondary-stream master bit is cleared only when nothing else uses it (no GSP/audio enable left in
+  * DP_SEC_CNTL and the DSC PPS packet GSP11 off), exactly the state the 60 Hz profile and the stream stop require. */
+ int dcn41_dp_hdr_off(const struct dcn41_dp_hdr_io *io);
+ #ifdef __cplusplus
+diff -ruN -x build* k994/kernel/navi48-bringup/Info.plist k995/kernel/navi48-bringup/Info.plist
+--- k994/kernel/navi48-bringup/Info.plist	2026-11-24 03:24:14
++++ k995/kernel/navi48-bringup/Info.plist	2026-11-24 03:33:55
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.994</string>
++	<string>0.0.995</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.994</string>
++	<string>0.0.995</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build* k994/kernel/navi48-bringup/src/Navi48DpHdr.h k995/kernel/navi48-bringup/src/Navi48DpHdr.h
+--- k994/kernel/navi48-bringup/src/Navi48DpHdr.h	2026-11-24 03:22:25
++++ k995/kernel/navi48-bringup/src/Navi48DpHdr.h	2026-11-24 03:33:41
+@@ -14,9 +14,10 @@
+  uint32_t wanted = 0;      // 1 = macOS selected an HDR10 mode and the HDR signal switch is on
+  uint32_t changes = 0;     // a new number = a new request (or new metadata)
+  uint8_t  sdp[SdpBytes] = {};   // header 00 87 1D 4C + payload (01 1A + the 26 CTA-861.3 bytes), valid when wanted
+- uint32_t reserved = 0;
++ uint32_t flags = 0;      // 0.0.29 / 0.0.995: bit 0 = also send the VSC SDP with BT.2020 RGB colorimetry (the sink sets DPCD 0x2210 bit 3)
+  uint64_t changedAtNs = 0;
+ };
++constexpr uint32_t FlagVsc = 1u;
+ static_assert(sizeof(State) == 64, "private HDR ABI");
+ inline bool sdp_ok(const uint8_t *s) {
+  // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
+@@ -26,7 +27,7 @@
+  return true;
+ }
+ inline bool valid(const State &s) {
+- return s.version == 1 && s.size == sizeof(State) && !s.reserved && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++ return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~FlagVsc) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
+ }
+ // ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
+ struct Meta {
+@@ -72,6 +73,16 @@
+  for (int i = 0; i < 3; ++i) { put16(d + 2 + i * 4, m.primary[i][0]); put16(d + 4 + i * 4, m.primary[i][1]); }
+  put16(d + 14, m.white[0]); put16(d + 16, m.white[1]);
+  put16(d + 18, m.maxLum); put16(d + 20, m.minLum); put16(d + 22, m.maxCll); put16(d + 24, m.maxFall);
++}
++// 0.0.995: the DP 1.4 VSC SDP, revision 5 (pixel encoding / colorimetry format), as Linux mod_build_vsc_infopacket builds it for
++// COLOR_SPACE_2020_RGB_FULLRANGE: header 00 07 05 13, DB16 = RGB (0) << 4 | ITU-R BT.2020 RGB (6), DB17 = VESA full range (bit 7 = 0) |
++// component depth code (1 = 8 bpc, 2 = 10 bpc), DB18 = content type 0 (not defined).
++inline void build_vsc(uint8_t out[SdpBytes], uint32_t bpc) {
++ for (size_t i = 0; i < SdpBytes; ++i) out[i] = 0;
++ out[0] = 0x00; out[1] = 0x07; out[2] = 0x05; out[3] = 0x13;
++ out[4 + 16] = 0x06;
++ out[4 + 17] = bpc == 8u ? 0x01 : bpc == 12u ? 0x03 : bpc == 16u ? 0x04 : 0x02;
++ out[4 + 18] = 0x00;
+ }
+ // ---- the kext's decision, per tick -----------------------------------------------------------------------------------------
+ // stable = no rate transition running or about to run this tick, and the link is in a state the engines leave alone.
+diff -ruN -x build* k994/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc k995/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc
+--- k994/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	2026-11-24 03:24:35
++++ k995/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	2026-11-24 03:33:41
+@@ -1,4 +1,4 @@
+-// HDR stage 2 (0.0.994): the HDR Static Metadata SDP on the main DisplayPort stream (../../dcn41/dcn41_dp_hdr.c, rules ../Navi48DpHdr.h).
++// HDR stage 2 (0.0.994; 0.0.995 adds the VSC SDP with the BT.2020 colorimetry when RDNA4FB says the sink supports it): the HDR Static Metadata SDP on the main DisplayPort stream (../../dcn41/dcn41_dp_hdr.c, rules ../Navi48DpHdr.h).
+ // Included inside n48dcn after navi48_dp_linktest.inc (dpOperationAcquire) and before navi48_dp160_trial.inc (whose mutating
+ // operations call dpHdrSuspend first). The decision runs from the DP-want tick (navi48_dp_want_runtime.inc, dpHdrTick).
+ //
+@@ -12,6 +12,7 @@
+ static uint64_t gHdrHoldUntil = 0;
+ static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
+ static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
++static uint32_t gHdrVsc = 0;   // 0.0.995: the VSC SDP was sent with the packet now on
+ static bool hdrAbs(uint32_t off, uint32_t &a) {
+  if (!gDcn.dev || !gDcn.armed) return false;
+  a = gDcn.seg[2] + off;
+diff -ruN -x build* k994/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc k995/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc
+--- k994/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-24 03:24:35
++++ k995/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-24 03:33:55
+@@ -166,7 +166,8 @@
+                    link==n48dpwant::Link::Live120||link==n48dpwant::Link::Live144;
+  const bool stable=!transition&&linkOk&&__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u&&!__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE)&&
+                    !dpMainForeign()&&hw.video_on;
+- const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0;
++ const uint32_t vscWanted=(s.flags&n48dphdr::FlagVsc)?1u:0u;   // 0.0.995
++ const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0&&gHdrVsc==vscWanted&&hw.vsc_on==(vscWanted!=0u);
+  const auto act=n48dphdr::decide(wanted,hwOn,same,stable,::now_ns(),__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE));
+  if(have&&!__atomic_exchange_n(&gHdrLogged,1u,__ATOMIC_ACQ_REL))
+   dpHdrPublish(wanted?"RDNA4FB answers: macOS wants HDR":"RDNA4FB answers: SDR (no HDR wanted)");
+@@ -175,14 +176,15 @@
+  struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
+  if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)==1u)return;          // one started while we waited
+  if(act==n48dphdr::Act::Off){dpHdrOffLocked(wanted?"the link is about to change":"macOS turned HDR off");return;}
+- const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp);
++ uint8_t vsc[n48dphdr::SdpBytes];n48dphdr::build_vsc(vsc,10u);   // the DP stream is 10 bpc RGB at every rate (MISC0 0x40, DP_PIXEL_FORMAT depth 2)
++ const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp,vscWanted?vsc:nullptr);
+  if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);(void)dcn41_dp_hdr_off(&kHdrIo);return;}
+- memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrSeenChanges=s.changes;++gHdrOns;
+- char text[200];
++ memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrVsc=vscWanted;gHdrSeenChanges=s.changes;++gHdrOns;
++ char text[280];
+  const uint8_t*d=s.sdp+6;
+- snprintf(text,sizeof(text),"ON: HDR static metadata SDP (PQ, max %u / min %u.%04u cd/m2, MaxCLL %u, MaxFALL %u) on the DisplayPort stream at link %s; on %u / off %u times",
++ snprintf(text,sizeof(text),"ON: HDR static metadata SDP (PQ, max %u / min %u.%04u cd/m2, MaxCLL %u, MaxFALL %u)%s on the DisplayPort stream at link %s; on %u / off %u times",
+   unsigned(d[18]|d[19]<<8),unsigned((d[20]|d[21]<<8)/10000),unsigned((d[20]|d[21]<<8)%10000),unsigned(d[22]|d[23]<<8),unsigned(d[24]|d[25]<<8),
+-  dpWantLinkName(link),gHdrOns,gHdrOffs);
++  vscWanted?" + VSC SDP (RGB, BT.2020, 10 bpc)":" (no VSC SDP: the sink does not list it)",dpWantLinkName(link),gHdrOns,gHdrOffs);
+  dpHdrPublish(text);
+ }
+ static void dpWantTick(thread_call_param_t,thread_call_param_t){

@@ -1,0 +1,90 @@
+--- Navi48Device.m.151	2026-11-20 21:34:27
++++ Navi48Device.m.152	2026-11-20 21:56:24
+@@ -130,6 +130,9 @@
+ - (void)didScheduleWithStartTime:(uint64_t)st endTime:(uint64_t)et error:(NSError *)err;
+ - (void)setCurrentCommandEncoder:(id)e;
+ - (void)commit;
++- (void)presentDrawable:(id)d;   // Metal 152: the base class presents from a scheduled handler
++- (void)presentDrawable:(id)d atTime:(CFTimeInterval)t;
++- (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t;
+ @end
+ @interface _MTLCommandEncoder : NSObject
+ - (instancetype)initWithCommandBuffer:(id)cb;
+@@ -6839,6 +6842,7 @@
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
++    NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
+     int _dslot;   // S5.2a: the scanout slot this command buffer's appended copy targets (-1 = none)
+@@ -6860,6 +6864,7 @@
+ - (void)n48M77BeginEncoder;
+ - (void)n48M77DidDispatch;
+ - (BOOL)n48M77CPUIndirect;
++- (void)n48PdFire;   // Metal 152
+ - (void)n48PoolDone;
+ - (BOOL)n48DpUncertain:(VkResult)r;
+ - (void)n48DpRetainUnknown:(VkResult)r;
+@@ -6992,7 +6997,7 @@
+         if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
+         [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
+         N48LOGR("didSchedule sent (ok=%d)", ok);
+-        if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
++        if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
+         id keep = cb;
+         // 10e test hook: N48M_TEST_TIMEOUT_MS=<ms> shrinks the FIRST fence wait of the process to one slice of <ms>. On timeout the
+         // error is delivered as usual, but this block still waits the fence to completion before releasing `keep` (the command
+@@ -7011,7 +7016,7 @@
+                 if (r == VK_TIMEOUT) {
+                     werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d (TIMEOUT after %ld ms; test hook, GPU still busy)", r, tms]);
+                     [keep n48DpRetainUnknown:r]; // early timeout is not a completed GPU fence
+-                    [keep n48SignalEvents];
++                    [keep n48PdFire]; [keep n48SignalEvents];
+                     [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+                     N48LOG("TEST_TIMEOUT: commandBufferDidComplete(error) sent; still waiting the fence before release");
+                     delivered = YES;
+@@ -7032,6 +7037,7 @@
+             N48LOGR("fence wait done = %d after %d slice(s)", r, slices);
+             [keep n48CBFence:(int)r];   // Stage 0b
+             [keep n48DispDone:r];   // S5.2a: present the appended copy's slot (VK_SUCCESS only)
++            [keep n48PdFire];   // Metal 152: the frame is rendered: now the drawable goes to its layer
+             [keep n48SignalEvents];
+             [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+             N48LOGR("commandBufferDidComplete sent");
+@@ -7348,6 +7354,35 @@
+ }
+ // Metal 54 END catchup
+ @implementation N48CommandBuffer
++// ---- Metal 152 (20 Nov 2026): an application's drawable is presented when its frame has been RENDERED, not when it was submitted ----
++// -presentDrawable: of the framework's base class presents from a scheduled handler, and this bundle reports "scheduled" right after
++// vkQueueSubmit. On Apple's drivers the kernel then holds the surface until the GPU has written it; here nothing does: WindowServer got the
++// surface at once and composited whatever was in it. A frame that takes 10 - 15 ms of GPU time (Rise of the Tomb Raider at 3840x2160) was
++// regularly shown half drawn: white or stale blocks, a torn picture, and the game's frame limiter saw presents that did not match frames.
++// The three -presentDrawable: forms are recorded and fired on the completion queue, after the fence, before the completion handlers.
++// WindowServer keeps the base class's behaviour. Off: /private/tmp/n48m-earlypresent (read once per process).
++static BOOL n48pd_late(void) {
++    static _Atomic int st; int v = atomic_load(&st);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-earlypresent", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 152: drawables are presented when their command buffer has completed (/private/tmp/n48m-earlypresent turns it off)"); }
++    return v == 1;
++}
++- (void)n48PdAdd:(id)d kind:(int)k time:(CFTimeInterval)t { @synchronized (self) { if (!_pdr) _pdr = [NSMutableArray array]; [_pdr addObject:@[ d, @(k), @(t) ]]; } }
++- (void)presentDrawable:(id)d { if (!d || !n48pd_late()) { [super presentDrawable:d]; return; } [self n48PdAdd:d kind:0 time:0]; }
++- (void)presentDrawable:(id)d atTime:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d atTime:t]; return; } [self n48PdAdd:d kind:1 time:t]; }
++- (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d afterMinimumDuration:t]; return; } [self n48PdAdd:d kind:2 time:t]; }
++// Presents what was recorded. Called once per command buffer on every path that ends it (completed, failed to submit, timed out): a drawable
++// that is never presented would never come back to its layer.
++- (void)n48PdFire {
++    NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
++    for (NSArray *e in a) {
++        id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
++        @try {
++            if (k == 1 && [d respondsToSelector:@selector(presentAtTime:)]) [d presentAtTime:t];
++            else if (k == 2 && [d respondsToSelector:@selector(presentAfterMinimumDuration:)]) [d presentAfterMinimumDuration:t];
++            else [d present];
++        } @catch (NSException *ex) { N48LOG("Metal 152: presenting a drawable raised %s", ex.name.UTF8String); }
++    }
++}
+ - (void)n48M77BeginEncoder { if (_m77Encoders<UINT64_MAX) _m77Encoders++; }
+ - (void)n48M77DidDispatch { _m77Dispatched=YES; }
+ - (BOOL)n48M77CPUIndirect { return n48m77_cpu_indirect(_m77Encoders,_m77Dispatched,0); }

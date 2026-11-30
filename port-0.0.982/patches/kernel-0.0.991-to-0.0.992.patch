@@ -1,0 +1,42 @@
+diff -ru ../../../r991/kernel/navi48-bringup/src/amd/n48_bootarg_cache.cpp src/amd/n48_bootarg_cache.cpp
+--- ../../../r991/kernel/navi48-bringup/src/amd/n48_bootarg_cache.cpp	2026-11-24 00:35:23
++++ src/amd/n48_bootarg_cache.cpp	2026-11-24 00:44:23
+@@ -11,23 +11,22 @@
+ static n48bootarg::Entry gBootArgCache[n48bootarg::kSlots];   // zero = every slot empty (constant-initialised)
+ static volatile int32_t gDefaults = -1;                       // -1 undecided, 0 off, 1 on
+ 
++// 0.0.992: the service plane is walked (IORegistryIterator), NOT getMatchingServices: that returns only services in the matched state, and
++// the card's own IOPCIDevice is still being matched (to this driver) when the first switch is read, so 0.0.991 never found it.
+ static bool navi48_in_machine() {
+-    bool found = false;
+-    OSDictionary *match = IOService::serviceMatching("IOPCIDevice");
+-    if (!match) return false;
+-    if (OSIterator *it = IOService::getMatchingServices(match)) {
+-        while (OSObject *o = it->getNextObject()) {
+-            IORegistryEntry *e = OSDynamicCast(IORegistryEntry, o);
+-            OSData *v = e ? OSDynamicCast(OSData, e->getProperty("vendor-id")) : nullptr, *d = e ? OSDynamicCast(OSData, e->getProperty("device-id")) : nullptr;
+-            if (!v || !d || v->getLength() < 2 || d->getLength() < 2) continue;
+-            const uint8_t *vb = static_cast<const uint8_t *>(v->getBytesNoCopy()), *db = static_cast<const uint8_t *>(d->getBytesNoCopy());
+-            const uint16_t ven = (uint16_t)(vb[0] | (vb[1] << 8)), dev = (uint16_t)(db[0] | (db[1] << 8));
+-            if (ven == 0x1002 && (dev == 0x7550 || dev == 0x7551)) { found = true; break; }
+-        }
+-        it->release();
+-    }
+-    match->release();
+-    return found;
++	bool found = false;
++	IORegistryIterator *it = IORegistryIterator::iterateOver(gIOServicePlane, kIORegistryIterateRecursively);
++	if (!it) return false;
++	while (OSObject *o = it->getNextObject()) {
++		IORegistryEntry *e = OSDynamicCast(IORegistryEntry, o);
++		OSData *v = e ? OSDynamicCast(OSData, e->getProperty("vendor-id")) : nullptr, *d = e ? OSDynamicCast(OSData, e->getProperty("device-id")) : nullptr;
++		if (!v || !d || v->getLength() < 2 || d->getLength() < 2) continue;
++		const uint8_t *vb = static_cast<const uint8_t *>(v->getBytesNoCopy()), *db = static_cast<const uint8_t *>(d->getBytesNoCopy());
++		const uint16_t ven = (uint16_t)(vb[0] | (vb[1] << 8)), dev = (uint16_t)(db[0] | (db[1] << 8));
++		if (ven == 0x1002 && (dev == 0x7550 || dev == 0x7551)) { found = true; break; }
++	}
++	it->release();
++	return found;
+ }
+ bool n48_bootarg_defaults_on() {
+     int32_t d = __atomic_load_n(&gDefaults, __ATOMIC_ACQUIRE);

@@ -1,0 +1,369 @@
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/Info.plist k999/kernel/navi48-bringup/Info.plist
+--- k998/kernel/navi48-bringup/Info.plist	2026-11-24 06:24:12
++++ k999/kernel/navi48-bringup/Info.plist	2026-11-24 07:01:29
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.998</string>
++	<string>0.0.999</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.998</string>
++	<string>0.0.999</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service.h k999/kernel/navi48-bringup/src/amd/vcn_service.h
+--- k998/kernel/navi48-bringup/src/amd/vcn_service.h	2026-11-22 05:18:47
++++ k999/kernel/navi48-bringup/src/amd/vcn_service.h	2026-11-24 07:14:20
+@@ -18,9 +18,15 @@
+   for(unsigned i=0;i<8;++i)dst[i]=uint8_t(v>>(8*i));src+=8;dst+=8;n-=8;}
+  while(n--)*dst++=*src++;
+ }
++// 0.0.999: the caller's surface for N48V_OUT_SURFACE, wired by native() on the caller's thread before the service call: its physical
++// pages (4 KiB each), the range length and the layout the pages were wired for (the backend uses it only when they match the request).
++struct SurfaceOut {const uint64_t*pages;uint32_t n,pitch,chroma;uint64_t bytes;
++ mutable bool unsafe=false; /* review 999 #1: the decoder may still reach the pages (no fence, or the window was not restored): never unwire them */};
+ struct Transfer {void*ctx;uint64_t inputBytes,outputBytes;
+  bool(*read)(void*,uint64_t,void*,uint32_t);bool(*write)(void*,uint64_t,const void*,uint32_t);
+- uint64_t outputMc; /* REVIEW 927: VMID-0 address of the caller's output BO (native resolution), 0 = copy path */};
++ uint64_t outputMc; /* REVIEW 927: VMID-0 address of the caller's output BO (native resolution), 0 = copy path */
++ const SurfaceOut*surf=nullptr; /* 0.0.999 */};
++bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height);   // 0.0.999: the live decoder session's picture height (0 = none)
+ uint32_t outputFlags(); /* REVIEW 927: 16 = the last decode wrote the caller BO directly */
+ IOReturn native(Navi48Bringup&,const amdgpu::N1cRef&,uint32_t,const void*,uint64_t,n48v_reply*);
+ IOReturn request(IOService&,amdgpu::BringupContext&,const uint8_t*,size_t,uint64_t,uint32_t,const void*,uint64_t,const Transfer&,n48v_reply&);
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service_abi.h k999/kernel/navi48-bringup/src/amd/vcn_service_abi.h
+--- k998/kernel/navi48-bringup/src/amd/vcn_service_abi.h	2026-11-24 06:24:12
++++ k999/kernel/navi48-bringup/src/amd/vcn_service_abi.h	2026-11-24 07:02:00
+@@ -41,6 +41,15 @@
+  * offset as the reply's layout, offset 0) and sets reply flag 32; the output BO is still validated but not written.
+  * The view is unmapped when the session is destroyed. reserved = 0 keeps the BO output of version 0.0.935. */
+ #define N48V_OUT_SYSTEM 1u
++/* 0.0.999: the picture straight into the CALLER'S surface (no copy by the caller). DECODE reserved bit N48V_OUT_SURFACE, always with
++ * N48V_OUT_SYSTEM, in a session whose CREATE reply has N48V_FLAG_SURFACE: output_offset = the page-aligned address in the caller of its
++ * locked two-plane picture (luma at 0), output_pitch = the bytes per row of both planes (a multiple of 256, at least the picture's row
++ * bytes), output_chroma_offset = the second plane's offset (a multiple of 256, at least pitch * align(height, 16)); the range wired is
++ * [output_offset, output_offset + chroma_offset + pitch * align(height, 16) / 2) rounded up to pages, at most 32 MiB, writable. The
++ * kernel points the session's GART window at those pages for this one decode; the reply has flag N48V_FLAG_SURFACE when the picture is
++ * in the caller's memory. Without the flag the picture is in the view as with N48V_OUT_SYSTEM alone (canonical layout). */
++#define N48V_OUT_SURFACE 4u
++#define N48V_FLAG_SURFACE 2048u
+ #define N48V_FLAG_SYSTEM_OUTPUT 32u
+ /* REVIEW 940: system-memory bitstream. When the CREATE reply has flag N48V_FLAG_SYSTEM_INPUT the view above is WRITABLE and
+  * N48V_MAX_BITSTREAM bytes longer: the caller may put the frame at view + N48V_IN_OFFSET + bitstream_offset and set reserved
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service_backend.inc k999/kernel/navi48-bringup/src/amd/vcn_service_backend.inc
+--- k998/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-24 06:24:12
++++ k999/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-24 07:17:21
+@@ -51,6 +51,7 @@
+ static amdgpu::SysMem sysMem[kDecodeSlots]{};
+ static IOMemoryMap*sysMap[kDecodeSlots]={};
+ static uint64_t sysMc[kDecodeSlots]={},sysPages[10240]={};
++static bool sysBroken[kDecodeSlots]={};   // review 999 #1: the window could not be put back on the view: no system output on this slot for the boot
+ // REVIEW 940-BEGIN: system-memory bitstream. Card (16 Nov, YouTube VP9): a DECODE cost 0.13 us per bitstream byte (a 500 KB
+ // frame = 65 ms) of which the decoder took a fifth: the rest was this kernel reading the caller's VRAM BO back through BAR0.
+ // Now the caller's view is InBytes longer than the picture (that tail is NOT bound into GART: the decoder never sees it) and
+@@ -101,14 +102,57 @@
+ }
+ static void sysOpen(amdgpu::BringupContext&ctx,unsigned idx,const Layout&l){
+  sysUnmap(idx);
+- if(idx>=kSysSlots||l.output>SysBytes||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
++ if(idx>=kSysSlots||l.output>SysBytes||sysBroken[idx]/* review 999: a broken window gives no view */||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
+  bzero(sysMem[idx].cpu,size_t(SysBytes+InBytes));   // the previous session's last picture / bitstream never reaches the next caller
+  sysMap[idx]=sysMem[idx].md->createMappingInTask(current_task(),0,kIOMapAnywhere);   // REVIEW 940: writable (the bitstream tail)
+  (void)bsBind(ctx,idx);   // REVIEW 940: optional
+ }
+ // REVIEW 936-END
++// 0.0.999 (N48V_OUT_SURFACE): the session's GART window (sysMc[idx], SysBytes) points at the caller's surface pages for ONE decode
++// and at the view's own pages again before the call returns (also on every failure). PTEs are written through BAR0 as sysBind does;
++// the window was in use before, so after each rewrite the HDP is flushed and MMHUB's VMID-0 TLB (the decoder's hub) invalidated. A
++// failed invalidation leaves the window on the view (restore) and the decode takes the view as before.
++// Review 999 #5: upstream gmc_v12_0_flush_vm_hub takes the engine's invalidate semaphore on MMHUB (acks can be lost across MMHUB power
++// gating) around the request; engine 17 = the GART engine, as gmc_flush_gpu_tlb uses. The private MMHUB L2 invalidation upstream adds
++// (vm_l2_bank_select_reserved_cid2) has no register in this kext's hub table: not done.
++static bool mmhubFlush0(amdgpu::BringupContext&ctx){
++ using namespace amdgpu;
++ auto&dev=*ctx.dev;const auto&h=ctx.gmc.mmhub;
++ if(!h.inited||!dev.ip.isResolved(h.ip)||!h.vm_invalidate_eng0_sem)return false;
++ const uint32_t sem=SOC15_REG_OFFSET_BIDX(dev,h.ip,h.base_idx,h.vm_invalidate_eng0_sem)+17u*h.eng_distance;
++ bool got=false;for(unsigned i=0;i<100000u&&!got;++i){if(RREG32(dev,sem)&1u)got=true;else IODelay(1);}
++ if(!got)return false;
++ const bool ok=gmc_flush_gpu_tlb(dev,ctx.gmc,h,0,0)==kIOReturnSuccess;
++ WREG32(dev,sem,0u);
++ return ok;
++}
++static bool gartWindow(amdgpu::BringupContext&ctx,unsigned idx,const uint64_t*pages,uint32_t n){
++ using namespace amdgpu;
++ if(idx>=kDecodeSlots||!sysMc[idx]||!n||uint64_t(n)*4096ull>SysBytes||sysMc[idx]<ctx.gmc.gart_start)return false;
++ const uint64_t first=(sysMc[idx]-ctx.gmc.gart_start)/4096ull;
++ uint64_t chunk[512];
++ for(uint32_t i=0;i<n;i+=512){
++  const uint32_t k=n-i<512u?n-i:512u;
++  for(uint32_t j=0;j<k;++j){
++   uint64_t pa=0;
++   if(pages)pa=pages[i+j];
++   else{IOByteCount seg=0;pa=uint64_t(sysMem[idx].md?sysMem[idx].md->getPhysicalSegment(IOByteCount(uint64_t(i+j)*4096ull),&seg,kIOMemoryMapperNone):0);}
++   if(!pa)return false;
++   chunk[j]=(pa&~0xFFFull)|PTEFlags::SYSMEM_RW;
++  }
++  bar0_memcpy_to_vram(*ctx.dev,ctx.gmc.gart_pt_vram_offset+(first+i)*8ull,chunk,size_t(k)*8u);
++ }
++ amdgpu_hdp_flush(*ctx.dev);
++ return mmhubFlush0(ctx);
++}
++static uint64_t gSurfaceDecodes=0,gSurfaceFallbacks=0;
+ static uint32_t lastOutputFlags=0;   // REVIEW 927
+ uint32_t outputFlags(){return lastOutputFlags;}
++// 0.0.999: native() sizes the wiring of a N48V_OUT_SURFACE range before the service call (no lock: the backend checks again).
++bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height){
++ height=0;const Session*s=sessions.find(owner,handle);if(!s||enc(s->config))return false;height=s->config.height;return height!=0;
++}
++
+ static bool put(amdgpu::DeviceContext&d,unsigned idx,unsigned a,uint32_t off,const void*src,uint32_t n){
+  using namespace n48vcnrt;const auto&m=arena[idx][a];
+  if(!current(nullptr)||!src||!span(off,n,m.size)||m.gpu_va<d.vramMcBase||!span(m.gpu_va-d.vramMcBase,m.size,d.bar0Size))return false;
+@@ -121,6 +165,17 @@
+  if(!running||sequence==UINT32_MAX)return false;
+  // REVIEW 940: where the frame comes from (the caller's view) and where the snapshot goes (private system buffer).
+  const bool inSys=kind==1&&d&&(d->reserved&2u)&&sysMap[idx]&&sysMem[idx].cpu;
++ // 0.0.999: N48V_OUT_SURFACE asked (with a view); the window goes back to the view when this function returns, whatever happens.
++ const bool surfWanted=kind==1&&d&&(d->reserved&5u)==5u&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]&&l.output<=SysBytes;
++ if(kind==1&&d&&(d->reserved&4u)&&!surfWanted){o.reason=uint32_t(Code::Argument);return false;}   // review 999 #4 (request() refuses it first)
++ bool surf=false;
++ // Review 999 #1: when the job ends, the window goes back to the view. The caller's pages may be unwired only if the decoder can no
++ // longer reach them: the window restored (and its TLB invalidation acked) AND either nothing was submitted or its fence was reached.
++ struct Window{amdgpu::BringupContext&ctx;unsigned idx;uint32_t n;bool armed;bool submitted;bool fenced;const SurfaceOut*so;
++  ~Window(){if(!armed)return;
++   const bool back=gartWindow(ctx,idx,nullptr,n);
++   if(!back){sysBroken[idx]=true;static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: restoring the view's GART window FAILED: slot %u gives no system output for the rest of the boot",idx);}
++   if(so&&(!back||(submitted&&!fenced)))so->unsafe=true;}}window{ctx,idx,0,false,false,false,t.surf};
+  const bool bsSys=kind==1&&bsMc[idx]&&bsMem[idx].cpu;
+  if(kind==1&&d&&(d->reserved&2u)&&!inSys){o.reason=uint32_t(Code::Argument);return false;}
+  // REVIEW 941-BEGIN: HEVC scaling lists: the kernel's own copy of the caller's side page, taken before anything is submitted.
+@@ -160,6 +215,21 @@
+   if(hevc(s.config)&&!annexHevc.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 941
+   if(!vp9(s.config)&&!hevc(s.config)&&!annex.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: H.264 only
+   message(s,*d,scratch,arena[idx][3].gpu_va);   // REVIEW 939: VP9 names its reference areas in the message
++  // 0.0.999: N48V_OUT_SURFACE: the pages native() wired, for exactly this request's layout, take the window; the message names them.
++  if(surfWanted&&t.surf&&t.surf->pages&&t.surf->pitch==d->output_pitch&&t.surf->chroma==d->output_chroma_offset&&
++     t.surf->bytes==surfaceBytes(s.config,*d)&&uint64_t(t.surf->n)*4096ull==t.surf->bytes&&surfaceValid(s.config,*d)){
++   window.n=t.surf->n;window.armed=true;
++   if(gartWindow(ctx,idx,t.surf->pages,t.surf->n)){surf=true;messageSurface(s,scratch,d->output_pitch,d->output_chroma_offset,uint32_t(t.surf->bytes));
++    if(!gSurfaceDecodes++)AMDGPU_LOG("vcnrt","surface output: the decoder writes the picture straight into the caller's surface (pitch %u, second plane at %u, %u pages)",d->output_pitch,d->output_chroma_offset,t.surf->n);}
++   else{   // review 999 #3: put the window back BEFORE anything is submitted; only an acked restore lets this picture use the view
++    window.armed=false;
++    if(!gartWindow(ctx,idx,nullptr,t.surf->n)){sysBroken[idx]=true;t.surf->unsafe=true;
++     AMDGPU_LOG("vcnrt","surface output: the GART window could neither be pointed nor restored: slot %u gives no system output for the rest of the boot",idx);
++     return false;}
++    static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: the GART window could not be pointed at the caller's surface: this picture goes to the view");
++   }
++  }
++  if(surfWanted&&!surf)++gSurfaceFallbacks;
+   if(lists)memcpy(reinterpret_cast<uint8_t*>(scratch)+HevcIts,&hevcIts,sizeof hevcIts);   // REVIEW 941
+  }else sessionMessage(s,kind==2,scratch);
+  if(!put(dev,idx,0,0,scratch,kind==1?4096:56))return false;
+@@ -172,13 +242,13 @@
+    span(d->output_offset,l.output,t.outputBytes)&&!((t.outputMc+d->output_offset)&4095)&&t.outputMc>=dev.vramMcBase&&
+    span(t.outputMc-dev.vramMcBase+d->output_offset,l.output,dev.bar0Size);
+  // REVIEW 936: the caller asked for the session's system-memory picture and it is mapped: the decoder writes it there.
+- const bool sys=kind==1&&d&&(d->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&l.output<=SysBytes;
++ const bool sys=kind==1&&d&&(d->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&l.output<=SysBytes;
+  if(bsSys){rr.bitstream=bsMc[idx];amdgpu::sysmem_wmb();}   // REVIEW 940: the decoder reads the snapshot through GART
+  // REVIEW 943: the CPU copy out of the private target needs that target inside BAR0 (see allocate()).
+  if(kind==1&&!sys&&!direct&&(rr.output<dev.vramMcBase||!span(rr.output-dev.vramMcBase,l.output,dev.bar0Size))){o.reason=uint32_t(Code::Argument);return false;}
+  if(sys)rr.output=sysMc[idx];
+  else if(direct)rr.output=t.outputMc+d->output_offset;
+- lastOutputFlags=sys?48u:direct?16u:0u;
++ lastOutputFlags=(sys?48u:direct?16u:0u)|(surf&&sys?N48V_FLAG_SURFACE:0u);   // 0.0.999
+  const unsigned len=n48vcn46::ib(rr,kind==1,scratch,kind==1&&vp9(s.config)?Vp9Probs:0u,kind==1&&hevc(s.config)?HevcIts:0u);uint32_t value=0;   // REVIEW 939, 941
+  if(!put(dev,idx,5,0,scratch,256)||!put(dev,idx,5,0x800,&value,4)||!flush(&b))return false;
+  value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);if(value)return false;
+@@ -192,6 +262,7 @@
+  if(!n48vcn50::flightBegin())return false;
+  struct Flight50 {~Flight50(){n48vcn50::flightEnd();}}flight50;
+ // VCN50-END
++ window.submitted=true;   // review 999 #1: from here the decoder may run
+  if(!n48vcn::registerAddress(resource.bases[regUVD_RB_WPTR_BASE_IDX],regUVD_RB_WPTR,resource.mmioBytes,reg)||!write(&b,reg,wptr))return false;
+ // VCN50-BEGIN
+  // VCN50 flight is armed below before WPTR; its destructor retires the CPU poll.
+@@ -210,7 +281,7 @@
+  n48vcn50::flightEnd();
+  if(n48vcn50::requested())return false;
+ // VCN50-END
+- o.firmware_fence=seq;o.wait_us=waited;
++ o.firmware_fence=seq;o.wait_us=waited;window.fenced=true;   // review 999 #1: the decoder is done with the target
+  if(!status46(&b,o.status))return false;
+  if(kind==1&&(direct||sys)){if(!flush(&b))return false;completed(s,*d);o.fence=d->fence;}   // REVIEW 927: already in the caller's BO; REVIEW 936: or in the system-memory picture
+  else if(kind==1){
+@@ -451,7 +522,7 @@
+    }
+    s->uncertain=true;uncertain=true;
+   }
+-  lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
++  lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
+   if(rc==Code::Ok&&l.enc)lastOutputFlags=N48V_FLAG_SYSTEM_INPUT|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u);   // REVIEW 955   // REVIEW 940: CREATE reply: the view takes the bitstream; REVIEW 942: and where
+   n48psp::release();fill(s,o);if(l.enc)encReport();   // REVIEW 956
+   return rc;
+@@ -507,7 +578,8 @@
+  }
+  if(enc(s->config)&&op==N48V_DECODE)return Code::Argument;
+  // REVIEW 955-END
+- const bool sysOut=op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&layout(s->config).output<=SysBytes;
++ const bool sysOut=op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&layout(s->config).output<=SysBytes;
++ if(op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&4u)&&(!sysOut||sysBroken[idx]))return Code::Argument;   // review 999 #4
+  if(op==N48V_DECODE&&!pictureValid(*s,*static_cast<const n48v_decode*>(in),(static_cast<const n48v_decode*>(in)->reserved&2u)?InBytes:t.inputBytes,sysOut?~0ull:t.outputBytes))return Code::Argument;
+  if(!n48psp::acquire(true))return Code::PspBusy;
+  bool ok=op==N48V_DECODE?job(ctx,*s,idx,1,static_cast<const n48v_decode*>(in),t,o,r):destroy(ctx,*s,idx,o,r);
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service_message.cpp k999/kernel/navi48-bringup/src/amd/vcn_service_message.cpp
+--- k998/kernel/navi48-bringup/src/amd/vcn_service_message.cpp	2026-11-24 06:24:12
++++ k999/kernel/navi48-bringup/src/amd/vcn_service_message.cpp	2026-11-24 07:02:00
+@@ -87,6 +87,16 @@
+  return h->total_size;
+ }
+ // REVIEW 939-END
++// 0.0.999: N48V_OUT_SURFACE: the decode target is the caller's surface (pitch / chroma offset / size of THAT memory), after the
++// codec's builder wrote the canonical layout. The decode message struct sits after the header and its index entries: 56 bytes in the
++// H.264 message (two buffers), 72 in the VP9 and HEVC ones (three).
++void messageSurface(const Session&s,uint32_t out[1024],uint32_t pitch,uint32_t chroma,uint32_t bytes){
++ using namespace n48vcn46;
++ auto*d=reinterpret_cast<rvcn_dec_message_decode_t*>(reinterpret_cast<uint8_t*>(out)+((vp9(s.config)||hevc(s.config))?72u:56u));
++ const bool ten=hevc10(s.config)||vp9_10(s.config);
++ d->dt_pitch=ten?pitch/2u:pitch;d->dt_uv_pitch=ten?pitch/4u:pitch/2u;d->dt_chroma_top_offset=chroma;d->dt_size=bytes;
++}
++
+ // REVIEW 941-BEGIN: Mesa vcn_build_decode_cmd (tier 2) + build_hevc_msg. Reference ids are the session's slot numbers; the
+ // reference table gives the storage address of every picture in the caller's reference list. The scaling lists (page offset
+ // HevcIts) are added by the caller of this function from its snapshot of the side page.
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service_native.inc k999/kernel/navi48-bringup/src/amd/vcn_service_native.inc
+--- k998/kernel/navi48-bringup/src/amd/vcn_service_native.inc	2026-11-22 05:18:47
++++ k999/kernel/navi48-bringup/src/amd/vcn_service_native.inc	2026-11-24 07:17:21
+@@ -31,15 +31,49 @@
+   if(retired_now(emitted_now())<s->emitted)return kIOReturnBusy;
+  }
+  Transfer t{&tr,tr.input?tr.input->size:0,tr.output?tr.output->size:0,nativeRead,nativeWrite,tr.output?tr.output->mc:0};   // REVIEW 927
++ // 0.0.999: N48V_OUT_SURFACE. The caller's surface pages are wired HERE, on its own thread and before any service lock or PSP (prepare()
++ // may fault pages in and sleep), for the layout the request names; the backend uses them only when they still match, points the
++ // session's GART window at them for this decode and back at the view before the call returns. Any failure here = no surface: the
++ // picture goes to the view and the caller copies it as before. Device pages (a BAR, above DRAM) are never taken.
++ SurfaceOut so{};
++ struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint32_t n=0;bool leak=false;
++  ~Wired(){if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));if(md&&!leak){md->complete();md->release();}}}wired;
++ if(op==N48V_DECODE){
++  const auto&d=*static_cast<const n48v_decode*>(in);uint32_t h=0;
++  if((d.reserved&5u)==5u&&decodeHeight((uint64_t(ref.slot)<<32)|ref.id,d.handle,h)){
++   n48v_create c{};c.height=h;
++   const uint64_t bytes=surfaceBytes(c,d);
++   if(d.output_offset&&!(d.output_offset&4095ull)&&bytes&&bytes+surfaceMargin(d)<=kSurfaceMaxBytes&&d.output_pitch&&!(d.output_pitch&255u)){
++    IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(d.output_offset),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
++    if(md&&md->prepare()==kIOReturnSuccess){
++     wired.md=md;wired.n=uint32_t(bytes/4096ull);
++     wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
++     DescSeg seg{md};
++     if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
++      const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
++      if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n)
++       so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes};
++     }
++    }else if(md)md->release();
++   }
++   if(!so.pages){static uint32_t said=0;if(said++<4)N1C_LOG("vcn: surface output: the caller's range %#llx (+%llu KiB) could not be wired for writing: this decoder uses the view",
++     (unsigned long long)d.output_offset,(unsigned long long)(bytes>>10));}
++   else t.surf=&so;
++  }
++ }
+  (void)n48dcn::bind(&owner);
+ // VCN50-BEGIN
+  if(n48vcn50::mode2()&&n48vcn50::window()){
+   const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
+-  if(n48vcn50::requested()){if(tr.input)tr.input->pinLeak=true;if(tr.output)tr.output->pinLeak=true;}
++  if(n48vcn50::requested()){if(tr.input)tr.input->pinLeak=true;if(tr.output)tr.output->pinLeak=true;wired.leak=true;}   // 0.0.999: nor the surface pages
++  if(so.unsafe)wired.leak=true;   // review 999 #1: the decoder may still reach them: they stay wired for ever
+   return rc;
+  }
+ // VCN50-END
+- return request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
++ const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
++ if(so.unsafe)wired.leak=true;   // review 999 #1 (re-review: a refusal before job() never pointed the window: the pages are released)
++ if(wired.leak&&so.pages){static uint32_t said=0;if(said++<8)N1C_LOG("vcn: surface output: a decode did not end cleanly: the caller's %u surface pages stay wired (never reused)",so.n);}
++ return rc;
+ }
+ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){
+  using namespace amdgpu;using n48vcnrt::Code;
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k998/kernel/navi48-bringup/src/amd/vcn_service_pure.h k999/kernel/navi48-bringup/src/amd/vcn_service_pure.h
+--- k998/kernel/navi48-bringup/src/amd/vcn_service_pure.h	2026-11-24 06:24:12
++++ k999/kernel/navi48-bringup/src/amd/vcn_service_pure.h	2026-11-24 07:14:20
+@@ -154,17 +154,34 @@
+  n48v_create config;Slot slots[17];
+  uint32_t encPictures,encRecon,encRc,encBytes;   // REVIEW 955: pictures since the last sequence start, last written reconstructed picture, rate mode, last frame size
+ };
++// 0.0.999: N48V_OUT_SURFACE. The rows the decoder may write: the picture height rounded to 16 (Mesa's VCN target surfaces).
++constexpr uint64_t kSurfaceMaxBytes=32ull<<20;   // the session's GART window (SysBytes)
++inline uint64_t surfaceBytes(const n48v_create&c,const n48v_decode&d){
++ const uint64_t b=uint64_t(d.output_chroma_offset)+uint64_t(d.output_pitch)*(align(c.height,16)/2u);return (b+4095ull)&~4095ull;
++}
++// Review 999 #2: a stream may code more rows / columns than the session's picture (HEVC coded size up to +56, VP9 superblocks). Rows past
++// the wired range then land in the window's following pages, which are the view's own: the request must leave 96 rows of the window
++// (64 luma + 32 chroma) after its range, so that no write leaves the window.
++inline uint64_t surfaceMargin(const n48v_decode&d){return uint64_t(d.output_pitch)*96ull;}
++inline bool surfaceValid(const n48v_create&c,const n48v_decode&d){
++ return (d.reserved&1u)&&d.output_offset&&!(d.output_offset&4095ull)&&d.output_offset<0x00007fffffe00000ull&&
++  d.output_pitch>=rowBytes(c)&&d.output_pitch<=16384u&&!(d.output_pitch&255u)&&!(d.output_chroma_offset&255u)&&
++  uint64_t(d.output_chroma_offset)>=uint64_t(d.output_pitch)*align(c.height,16)&&surfaceBytes(c,d)+surfaceMargin(d)<=kSurfaceMaxBytes;
++}
++inline bool outputOrSurfaceValid(const n48v_create&c,const n48v_decode&d,uint64_t cap);
+ inline bool outputValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){
+  if(d.output_pitch<(hevc10(c)?2u*align(c.width,128):vp9_10(c)?2u*align(c.width,256):align(c.width,256))/* REVIEW 942, 0.0.998 */||d.output_pitch>16384||(d.output_pitch&255)||
+     (d.output_offset&4095)||(d.output_chroma_offset&4095)||d.output_chroma_offset<uint64_t(d.output_pitch)*c.height)return false;
+  return span(d.output_offset,uint64_t(d.output_chroma_offset)+uint64_t(d.output_pitch)*(c.height/2),cap);
+ }
+ // REVIEW 939-BEGIN
++inline bool outputOrSurfaceValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){return (d.reserved&4u)?surfaceValid(c,d):outputValid(c,d,cap);}
++inline bool reservedValid(uint32_t r){return r<=7u&&(!(r&4u)||(r&1u));}   // 1 view output, 2 view bitstream, 4 surface output (with 1)
+ inline bool vp9Valid(const Session&s,const n48v_decode&d,uint64_t inputBytes,uint64_t outputBytes){
+  const auto&c=s.config;
+  if(!s.live||s.uncertain||!createValid(c)||d.version!=1||d.handle!=s.handle||!d.fence||d.fence<=s.lastFence||
+-    d.reserved>3u||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
+-    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputValid(c,d,outputBytes))return false;
++    !reservedValid(d.reserved)||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
++    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputOrSurfaceValid(c,d,outputBytes))return false;
+  const auto*raw=reinterpret_cast<const uint8_t*>(&d.pic);
+  for(unsigned i=sizeof(n48v_vp9);i<sizeof d.pic;++i)if(raw[i])return false;
+  const auto&p=*reinterpret_cast<const n48v_vp9*>(raw);
+@@ -188,8 +205,8 @@
+ inline bool hevcValid(const Session&s,const n48v_decode&d,uint64_t inputBytes,uint64_t outputBytes){
+  const auto&c=s.config;
+  if(!s.live||s.uncertain||!createValid(c)||d.version!=1||d.handle!=s.handle||!d.fence||d.fence<=s.lastFence||
+-    d.reserved>3u||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
+-    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputValid(c,d,outputBytes))return false;
++    !reservedValid(d.reserved)||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
++    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputOrSurfaceValid(c,d,outputBytes))return false;
+  const auto*raw=reinterpret_cast<const uint8_t*>(&d.pic);
+  for(unsigned i=sizeof(n48v_hevc);i<sizeof d.pic;++i)if(raw[i])return false;
+  const auto&p=*reinterpret_cast<const n48v_hevc*>(raw);
+@@ -229,8 +246,8 @@
+  if(hevc(s.config))return hevcValid(s,d,inputBytes,outputBytes);   // REVIEW 941
+  const auto&c=s.config;const auto&p=d.pic;
+  if(!s.live||s.uncertain||!createValid(c)||d.version!=1||d.handle!=s.handle||!d.fence||d.fence<=s.lastFence||
+-    d.reserved>3u/* REVIEW 936: 1 = system-memory output */||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
+-    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputValid(c,d,outputBytes))return false;
++    !reservedValid(d.reserved)/* REVIEW 936: 1 = system-memory output */||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
++    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputOrSurfaceValid(c,d,outputBytes))return false;
+  if((p.sps_flags&~0x1du)||!(p.sps_flags&4)||p.pps_flags>0x1ff||((p.pps_flags>>4)&3)==3||
+     p.log2_frame_minus4>12||p.poc_type>2||p.log2_poc_minus4>12||(!p.poc_type?false:p.log2_poc_minus4!=0)||
+     p.max_refs>16||p.max_refs>=c.max_dpb||p.init_qp_minus26< -26||p.init_qp_minus26>25||
+@@ -284,7 +301,8 @@
+   for(unsigned i=0;i<lim;++i){auto&v=s[i];if(!v.live&&!v.uncertain){v={};v.config=c;v.owner=owner;v.handle=++generation;v.live=true;return &v;}}return nullptr;
+  }
+ };
+-unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0);   // REVIEW 939: dpb = reference storage address (VP9 only)
++unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0);
++void messageSurface(const Session&,uint32_t out[1024],uint32_t pitch,uint32_t chroma,uint32_t bytes);   // 0.0.999   // REVIEW 939: dpb = reference storage address (VP9 only)
+ void sessionMessage(const Session&,bool destroy,uint32_t out[14]);
+ void vp9Defaults(uint32_t out[1024]);   // REVIEW 939: first page of a new VP9 hardware context (default probabilities)
+ #include "vcn_service_enc_pure.h"

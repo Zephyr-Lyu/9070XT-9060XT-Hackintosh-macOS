@@ -1,0 +1,36 @@
+--- metal-build/src/Navi48Device.m.165	2026-11-21 00:38:53
++++ metal-build/src/Navi48Device.m.166	2026-11-21 00:52:29
+@@ -8613,7 +8613,12 @@
+         BOOL load = (ca.loadAction == MTLLoadActionLoad || ([[t n48Base] n48IsIOS] && ca.loadAction != MTLLoadActionClear)) && [t layout] != VK_IMAGE_LAYOUT_UNDEFINED;
+         // The layout of a texture is tracked for the WHOLE image. A render pass only transitions its attachment's level, so a multi-level texture is moved to the attachment layout
+         // explicitly (outside any pass: the previous encoder has ended) and the pass then starts from that layout.
+-        BOOL wholeImg = [t n48Levels] > 1 || [t n48Layers] > 1;   // bundle 9: a layered texture is moved as a whole too (the pass only transitions its one layer)
++        // Metal 166 (21 Nov 2026): a 3D texture too. Its pass covers one depth plane, so a first pass that CLEARS left every other plane with
++        // whatever the recycled memory held and marked the texture as written: no fresh clear ever came. Rise of the Tomb Raider opens its
++        // three 160x90x64 fog volumes that way (a pass with no draws); the fog kernels then read stale memory as their history, the NaNs in
++        // it never left, and the whole picture went black (menu on the snowy ridge). As a whole image it passes through n48_tex_to, which
++        // clears a never-written texture.
++        BOOL wholeImg = [t n48Levels] > 1 || [t n48Layers] > 1 || [t depth] > 1;   // bundle 9: a layered texture is moved as a whole too (the pass only transitions its one layer)
+         // Metal 45 (n48_fresh_clear_ok): a never-written plain attachment whose pass LOADS starts from zeros, not from whatever the memory held
+         // Metal 124: the same when the pass says DontCare. On the macOS drivers DontCare leaves the (zero-filled) memory of a new texture as it
+         // is, and RenderBox opens the brand-new coverage attachment of a shadow's shape pass that way: here it accumulated on top of whatever the
+@@ -8640,6 +8645,19 @@
+         } else
+         _cvs[na] = (VkClearValue){ .color = { .float32 = { (float)c.red, (float)c.green, (float)c.blue, (float)c.alpha } } };
+         if (freshAtt) { _cvs[na] = (VkClearValue){ .color = { .uint32 = { 0u, 0u, 0u, 0u } } }; n48_fresh_counted(t, ca.loadAction == MTLLoadActionLoad ? "first pass loads" : "first pass does not care"); }
++        // Metal 166: a LAYERED pass (renderTargetArrayLength) that clears, clears every layer / depth plane of the level, not only the one the
++        // attachment view covers (layered drawing itself is still missing: draws go to the first layer). A 3D texture is cleared this way in
++        // every clearing pass: its image cannot be a Vulkan attachment here (no 3D render targets yet; the game passes one created without
++        // render-target usage), so the pass's own clear never reached it, and Vulkan cannot clear one depth plane alone: all planes of the
++        // level take the clear colour.
++        const BOOL layeredPass = [d respondsToSelector:@selector(renderTargetArrayLength)] && d.renderTargetArrayLength > 1;
++        if (ca.loadAction == MTLLoadActionClear && wholeImg && tsm <= 1 && vkCmdClearColorImage && ([t depth] > 1 || (layeredPass && [t n48Layers] > 1))) {
++            n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++            const VkImageSubresourceRange lr = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + [t n48ViewLevel], 1, [t n48ViewSlice], [t n48Layers] };
++            vkCmdClearColorImage([_cb vk], [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &_cvs[na].color, 1, &lr);
++            n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
++            N48_ONCE("Metal 166: a clearing pass on a 3D or layered attachment: every depth plane / layer of the level is cleared (first: %lux%lux%lu pf %lu, %s)", (unsigned long)t.width, (unsigned long)t.height, (unsigned long)[t depth], (unsigned long)[t pixelFormat], layeredPass ? "layered pass" : "plain pass");
++        }
+         [t setLayout:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL];
+         [_cb n48Retain:t]; [_cb n48CanonNote:t];
+         // bundle 10: store action / multisample resolve.  The attachment itself is always stored; a resolve texture receives vkCmdResolveImage at endEncoding (a pass may be split, so never inside it).

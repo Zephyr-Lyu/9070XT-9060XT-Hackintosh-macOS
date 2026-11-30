@@ -1,0 +1,101 @@
+diff -ruN -x build* src/accel/navi48accel/src/Navi48Accel.cpp accel013/native/navi48accel/src/Navi48Accel.cpp
+--- src/accel/navi48accel/src/Navi48Accel.cpp	2026-11-20 01:41:19
++++ accel013/native/navi48accel/src/Navi48Accel.cpp	2026-11-20 02:12:34
+@@ -92,6 +92,54 @@
+ 
+ static inline void n48_trace(uint32_t ev, uint64_t a = 0, uint64_t b = 0) { if (gOps && gOps->trace) gOps->trace(ev, a, b); }
+ 
++static bool n48_provider_is_nub(IOService *p);
++// 0.0.15: the Metal nub among the accelerator's IOService-plane parents. With the IOPCIDevice made the first parent (below) the nub is the second
++// one, so getProvider() (= the first parent) is no longer the nub. NULL when no parent is a nub.
++static IOService *n48_nub_parent(IOService *self) {
++	IOService *found = nullptr;
++	OSIterator *it = self->getParentIterator(gIOServicePlane);
++	if (it) {
++		OSObject *o;
++		while ((o = it->getNextObject())) { IOService *s = OSDynamicCast(IOService, o); if (s && n48_provider_is_nub(s)) { found = s; break; } }
++		it->release();
++	}
++	return found;
++}
++
++// 0.0.14: DaVinci Resolve's GPU detection (libgpudetect GetIOKitGPUs) lists a GPU only when an IOAccelerator is a DIRECT child of its IOPCIDevice
++// in the IOService plane; with none it skips the PCI device ("IOKit: 0 detected" -> "No matched GPUs found" -> no GPU processing at all). Ours sits
++// under the bring-up kext's nub (IOPCIDevice -> Navi48Bringup -> Navi48MetalNub -> Navi48Accelerator). A SECOND parent link in the registry makes it
++// a child of the IOPCIDevice too, with the same registry entry ID the Metal device reports.
++// 0.0.15: that alone still matched nothing: Resolve's Metal and CoreGraphics detectors take the accelerator's FIRST IOService parent and match it
++// with the IOPCIDevice (proved on the card 20 Nov 2026 with Resolve's own libgpudetect: first parent = nub -> "0 matched"; first parent = the
++// IOPCIDevice -> "1 matched: CoreGraphics, IOKit, Metal, OpenCL"). So the nub link is broken and made again right after the PCI link: the parents
++// are then [IOPCIDevice, nub]. Registry only: nothing is matched or started again, no power or PCI state is touched; the accelerator stays the
++// nub's child (the bring-up kext and the Metal bundle 138+ find the nub among the parents, n48_nub_parent here). Off switch: boot-arg
++// navi48-pcilink=1 (second parent only, 0.0.14) or navi48-pcilink=0 (no link, 0.0.13).
++static void n48_link_pci_parent(IOService *self) {
++	uint32_t v = 2;
++	const bool present = PE_parse_boot_argn("navi48-pcilink", &v, sizeof(v));
++	const unsigned mode = pcilink_mode(present, v);
++	const char *what = "off (navi48-pcilink=0)";
++	if (mode) {
++		IOService *nub = n48_nub_parent(self), *pci = nullptr;
++		for (IOService *p = nub ? nub : self->getProvider(); p; p = p->getProvider())
++			if (p->metaCast("IOPCIDevice")) { pci = p; break; }
++		if (!pci) what = "no IOPCIDevice above the accelerator";
++		else if (!self->isParent(pci, gIOServicePlane, false) && !self->attachToParent(pci, gIOServicePlane)) what = "refused by the registry";
++		else if (mode == 1u || !nub) what = "linked under the IOPCIDevice (second parent, navi48-pcilink=1)";
++		else if (self->getParentEntry(gIOServicePlane) == pci) what = "the IOPCIDevice is already the first parent";
++		else {
++			nub->retain();
++			self->detachFromParent(nub, gIOServicePlane);
++			const bool back = self->attachToParent(nub, gIOServicePlane);
++			nub->release();
++			what = back ? "linked: the IOPCIDevice is the first parent, the nub the second" : "the nub link could NOT be made again";
++		}
++	}
++	N48_LOG("pcilink: %s", what);   // one line per boot
++}
++
+ // the generic virtual hook (Navi48MetalOps.h vhook): returns true when the bring-up kext handled the slot (*r = its return value)
+ static bool n48_vhook(uint32_t cls, uint32_t slot, void *self, const uint64_t *a, uint32_t n, uint64_t *r) {
+ 	if (!gOps || !gCtx || !gOps->vhook || !cap_has(gOps, N48_CAP_VHOOK)) return false;
+@@ -400,6 +448,7 @@
+ 	if (!gOps || !n48_provider_is_nub(provider) || gGateState != 1) return false;   // probe did the work; never start unproven
+ 	const bool ok = IOGraphicsAccelerator2::start(provider);
+ 	if (ok) registerService();                                                     // AppleParavirtAccelerator::start does the same
++	if (ok) n48_link_pci_parent(this);                                             // 0.0.14: visible under the IOPCIDevice (DaVinci Resolve)
+ 	n48_trace(N48_TR_STARTED, ok, (uint64_t)(uintptr_t)this);
+ 	return ok;
+ }
+@@ -411,7 +460,7 @@
+ 
+ bool Navi48Accelerator::configureDevice(IOPCIDevice *) {
+ 	N48_AUX_ENTER(false);
+-	IOService *p = getProvider();
++	IOService *p = n48_nub_parent(this);                       // 0.0.15: the nub among the parents (the IOPCIDevice may be the first one)
+ 	if (!gOps || !p || !n48_provider_is_nub(p) || ctx) return false;
+ 	void *c = gOps->device_open(this, p);
+ 	if (!c) return false;
+diff -ruN -x build* src/accel/navi48accel/src/kmod_info.c accel013/native/navi48accel/src/kmod_info.c
+--- src/accel/navi48accel/src/kmod_info.c	2026-11-20 01:41:19
++++ accel013/native/navi48accel/src/kmod_info.c	2026-11-20 02:12:42
+@@ -6,6 +6,6 @@
+ extern kern_return_t _stop(kmod_info_t *ki, void *data);
+ static kern_return_t accel_start(kmod_info_t *ki, void *data) { (void)ki; (void)data; return KERN_SUCCESS; }
+ static kern_return_t accel_stop (kmod_info_t *ki, void *data) { (void)ki; (void)data; return KERN_SUCCESS; }
+-KMOD_EXPLICIT_DECL(com.navi48.accelprobe, "0.0.13", _start, _stop)
++KMOD_EXPLICIT_DECL(com.navi48.accelprobe, "0.0.15", _start, _stop)
+ __private_extern__ kmod_start_func_t *_realmain = accel_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = accel_stop;
+diff -ruN -x build* src/accel/navi48accel/src/n48accel_pure.h accel013/native/navi48accel/src/n48accel_pure.h
+--- src/accel/navi48accel/src/n48accel_pure.h	2026-11-20 01:41:19
++++ accel013/native/navi48accel/src/n48accel_pure.h	2026-11-20 02:12:34
+@@ -19,6 +19,11 @@
+ // boot-arg navi48-aux=0 disables EVERYTHING this kext does. Absent or any other value: enabled. Every probe/start/factory begins with this test
+ // (the N48_AUX_ENTER guard in Navi48Accel.cpp, pinned by tests/host_test.cpp's source scan: it must be the first statement of each entry point).
+ inline bool aux_enabled(bool argPresent, uint32_t argValue) { return !(argPresent && argValue == 0u); }
++// 0.0.14 / 0.0.15: the accelerator's link under the GPU's IOPCIDevice (DaVinci Resolve's GPU detection). boot-arg navi48-pcilink:
++//   absent or >= 2 -> 2: linked AND the IOPCIDevice made the FIRST parent (the nub second): what Resolve's matching needs (0.0.15 default)
++//   1              -> 1: linked as the second parent only (the 0.0.14 behaviour)
++//   0              -> 0: no link at all (0.0.13)
++inline unsigned pcilink_mode(bool argPresent, uint32_t argValue) { return !argPresent ? 2u : argValue == 0u ? 0u : argValue == 1u ? 1u : 2u; }
+ 
+ // ---- the ops table -----------------------------------------------------------------------------------------------------------------------
+ enum OpsVerdict : uint32_t { kOpsOk = 0, kOpsNull = 1, kOpsMagic = 2, kOpsAbi = 3, kOpsSize = 4, kOpsMissing = 5 };

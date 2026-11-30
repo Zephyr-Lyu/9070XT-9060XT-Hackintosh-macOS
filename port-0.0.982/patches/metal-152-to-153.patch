@@ -1,0 +1,53 @@
+--- Navi48Device.m.152	2026-11-20 21:56:24
++++ Navi48Device.m.153	2026-11-20 22:06:40
+@@ -1614,8 +1614,40 @@
+     if (delta > 0) n48l_touch(&N48LED.L, (uintptr_t)(__bridge void *)t); else n48l_untouch(&N48LED.L, (uintptr_t)(__bridge void *)t);
+     pthread_mutex_unlock(&N48LED.mu);
+ }
+-static void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); atomic_fetch_add(&N48LED.ucTake, 1); }
+-static void n48_uc_dec(void *s, void *c) { (void)c; IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
++// Metal 153: this process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
++static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
++static void n48_uco_add(void *s, int d) {
++    pthread_mutex_lock(&N48UCO.mu); int freeI = -1;
++    for (int i = 0; i < 64; i++) { if (N48UCO.e[i].s == s) { N48UCO.e[i].n += d; if (N48UCO.e[i].n <= 0) { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; } pthread_mutex_unlock(&N48UCO.mu); return; } if (freeI < 0 && !N48UCO.e[i].s) freeI = i; }
++    if (d > 0 && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = d; }
++    pthread_mutex_unlock(&N48UCO.mu);
++}
++static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < 64; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
++static void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); n48_uco_add(s, 1); atomic_fetch_add(&N48LED.ucTake, 1); }
++static void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
++// Metal 153 (20 Nov 2026): an application does not start WRITING a surface while another process still has GPU work in flight that uses it.
++// A big window surface is ONE piece of VRAM shared by the application and WindowServer (Metal 132). CoreAnimation gives a drawable back to the
++// application as soon as WindowServer has committed a newer one, but the composite that samples the old one may still be waiting on the GPU:
++// with the GPU saturated by a game WindowServer's frame takes up to 35 - 39 ms from submit to done (T1 frame_gpu during Rise of the Tomb
++// Raider's benchmark, 9 % of its frames above 25 ms), the game's next frame is written into that surface meanwhile, and the composite shows
++// part of the old frame and part of the new one: tearing. On Apple's drivers the kernel orders the two; here every command buffer use-counts
++// the surfaces it touches until its fence (rule F3), so "someone else's work is in flight" is IOSurfaceGetUseCount minus this process's own
++// counts. The writer waits for that to reach zero, at most 40 ms, polling every 0.2 ms; after 12 waits that all ran out the wait is switched
++// off for the process (something holds the surface for good: waiting cannot help). Applications only; off: /private/tmp/n48m-nowritewait.
++static struct { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; } N48WW;
++static void n48ww_wait(IOSurfaceRef s) {
++    int st = atomic_load(&N48WW.state);
++    if (!st) { st = (n48_is_ws() || access("/private/tmp/n48m-nowritewait", F_OK) == 0) ? 2 : 1; atomic_store(&N48WW.state, st); if (st == 1) N48LOG("Metal 153: a surface is not written while another process's GPU work uses it (/private/tmp/n48m-nowritewait turns it off)"); }
++    if (st != 1 || !s) return;
++    if ((int)IOSurfaceGetUseCount(s) - n48_uco_get((void *)s) <= 0) { atomic_fetch_add(&N48WW.clean, 1); return; }
++    const uint64_t t0 = n48_now(); int others = 1;
++    while (n48_now() - t0 < 40000000ull) { usleep(200); others = (int)IOSurfaceGetUseCount(s) - n48_uco_get((void *)s); if (others <= 0) break; }
++    const uint64_t us = (n48_now() - t0) / 1000ull; const uint64_t n = atomic_fetch_add(&N48WW.waits, 1) + 1; atomic_fetch_add(&N48WW.waitedUs, us);
++    if (others > 0) { atomic_fetch_add(&N48WW.timeouts, 1); if (atomic_fetch_add(&N48WW.streak, 1) + 1 >= 12) { atomic_store(&N48WW.state, 2); N48LOG("Metal 153: 12 waits in a row ran out (surface %u still has %d foreign use(s)): the write wait is OFF for this process", (unsigned)IOSurfaceGetID(s), others); } }
++    else atomic_store(&N48WW.streak, 0);
++    if (n <= 12 || n % 500 == 0) N48LOG("Metal 153: write wait #%llu on surface %u: %llu us%s (total %llu waits, %llu ran out, %llu ms waited, %llu writes found it free)", (unsigned long long)n, (unsigned)IOSurfaceGetID(s), (unsigned long long)us,
++        others > 0 ? " RAN OUT" : "", (unsigned long long)n, (unsigned long long)atomic_load(&N48WW.timeouts), (unsigned long long)(atomic_load(&N48WW.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48WW.clean));
++}
+ static BOOL n48_ioalias_acts(void) { n48_led_latch(); return N48LED.iaActs ? YES : NO; }
+ static void n48_led_report(unsigned tick) {
+     n48_led_latch();
+@@ -7225,6 +7257,7 @@
+ // Returns YES when commands were recorded. The caller guarantees [t n48IsIOS].
+ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
+ static BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
++    if (write && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // Metal 153: the first write of this command buffer to the surface
+     struct n48sh_e *se_ = [t n48Shadow];
+     if (se_) return n48sh_touch(cb, t, se_, need, write, endPass);   // Metal 132
+     const BOOL first = [cb n48IOFirstTouch:t];

@@ -1,0 +1,29 @@
+--- src/Navi48Device.m.193	2026-11-22 05:55:00
++++ src/Navi48Device.m	2026-11-22 06:00:39
+@@ -11644,6 +11644,7 @@
+ 
+ // ---- 11e R2: compute pipelines from the SPIR-V cache (a miss dumps the AIR; in WindowServer it returns a no-op placeholder (#12 R1), elsewhere an NSError) ----
+ - (id)n48NewComputePipeline:(id)fn error:(NSError **)error {
++    if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+     NSError *e = nil;
+     N48_LK_SCOPE;   // build 18 (P3): the descriptor variants install the kernel's link context just before calling this; a plain function-based call must never see an old one
+     if (n48_lk_for(fn) == nil) n48_lk_install(2, nil);
+@@ -11837,6 +11838,7 @@
+ // ---- 10d: pipeline creation from the SPIR-V cache; a miss dumps the AIR and returns an NSError (all four forms;
+ // MTLCompiler is nil on _MTLDevice, F1) ----
+ - (id)n48NewPipeline:(MTLRenderPipelineDescriptor *)d error:(NSError **)error {
++    if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+     NSError *e = nil;
+     N48_LK_SCOPE;   // build 18 (P3): the link contexts live for this creation only
+     n48x_linkage_render(d);   // bundle 14 (section 3): one LINKAGE IGNORED line per pipeline whose descriptor links functions
+--- src/n48_mesh_impl.inc.193	2026-11-20 02:09:53
++++ src/n48_mesh_impl.inc	2026-11-22 06:00:39
+@@ -95,6 +95,8 @@
+ }
+ @implementation Navi48Device (Metal60Mesh)
+ - (id)newRenderPipelineStateWithMeshDescriptor:(MTLMeshRenderPipelineDescriptor *)d options:(MTLPipelineOption)options reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error API_AVAILABLE(macos(13.0)) {
++    if (error) *error = nil;   // Metal 194: cleared on success, as Metal does
++
+     if(n48_m3_status()!=N48M3_ENABLED) {
+         struct objc_super sup={self,class_getSuperclass([Navi48Device class])};
+         return ((N48MeshLegacyFactory)objc_msgSendSuper)(&sup,_cmd,d,options,reflection,error);

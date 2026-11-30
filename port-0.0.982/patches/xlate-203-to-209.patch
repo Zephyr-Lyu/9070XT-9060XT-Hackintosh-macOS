@@ -1,0 +1,27 @@
+--- n48xlate/src/tg104.rs.203	2026-11-22 15:07:45
++++ n48xlate/src/tg104.rs	2026-11-22 15:09:47
+@@ -42,6 +42,24 @@
+     for (i,v) in lengths.iter().enumerate(){let n=v.as_u64().filter(|n|*n<=u32::MAX as u64&&n%16==0).ok_or("tg104: lengths must be multiples of 16")?;sum=sum.checked_add(n).ok_or("tg104: length overflow")?;if n>0{options=options.with_threadgroup_memory_length(i as u32,n as u32)?;}}
+     if sum>limit{return Err("tg104: requested memory exceeds device limit".into());}
+     let selected=crate::mesh::select(ll,entry,"kernel")?;let(san,layout)=sanitize_ll_text_with_datalayout(&selected);
++    // Metal 209 (22 Nov 2026): MPS / MPSGraph kernels (reduce_multiple_passes_axes_add, ndArrayConvolution2DAMD_NHWC, ...) carry optional
++    // prefix/postfix hooks as visible-function references that their function constants switch off. The ordinary (linked) translation
++    // renames such references to unresolved stubs (specialize_linked_module) and fails only if one is called on a live path; this
++    // threadgroup path refused the whole module instead, and the dispatch ran WITHOUT its threadgroup memory (softmax / mean / normalization
++    // and several convolutions wrote zeros: lol-test/mlops; Geekbench 7 Background Blur / Face Tracking / Super Resolution failed validation).
++    // The pipeline's linked functions come with the request ("deps": [{"symbol", "ll"}], the bundle's MTLLinkedFunctions functions +
++    // privateFunctions + groups) and are linked exactly as the ordinary in-process translation links them (linkage_for +
++    // specialize_linked_module); a reference nobody supplies becomes an unresolved stub that is refused only on a live path.
++    let mut deps_owned:Vec<(String,String)>=Vec::new();
++    if let Some(list)=r.get("deps").and_then(|v|v.as_array()){
++        if list.len()>256{return Err("tg104: too many linked functions".into());}
++        for d in list{let sym=d["symbol"].as_str().ok_or("tg104: dep symbol")?;let dll=d["ll"].as_str().ok_or("tg104: dep ll")?;deps_owned.push((sym.to_string(),dll.to_string()));}
++    }
++    let san=if san.contains(".MTL_VISIBLE_FN_REF")||san.contains("!air.visible_function_references")||!deps_owned.is_empty(){
++        let deps:Vec<(&str,&str)>=deps_owned.iter().map(|(a,b)|(a.as_str(),b.as_str())).collect();
++        let linkage=linkage_for(&san,&deps)?;
++        metal2vulkan::specialize_linked_module(&san,Stage::Kernel,&linkage)?
++    }else{san};
+     for line in san.lines().filter(|l|l.starts_with('!')&&l.contains("!\"air.address_space\", i32 3")){
+         let index=line.split("!\"air.location_index\", i32 ").nth(1).and_then(|s|s.split(',').next()).and_then(|s|s.trim().parse::<usize>().ok()).ok_or("tg104: threadgroup argument index")?;
+         if index>=31||lengths[index].as_u64()==Some(0){return Err("tg104: active threadgroup argument has no allocation".into());}

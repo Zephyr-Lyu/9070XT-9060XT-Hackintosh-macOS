@@ -1,0 +1,678 @@
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/Info.plist ./Info.plist
+--- $HOME/rdna4-build/fb025/rdna4fb/Info.plist	2026-11-23 23:49:19
++++ ./Info.plist	2026-11-24 03:04:09
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.25</string>
++	<string>0.0.27</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.25</string>
++	<string>0.0.27</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+@@ -31,7 +31,7 @@
+ 			<key>IOMatchCategory</key>
+ 			<string>IOFramebuffer</string>
+ 			<key>IOPCIPrimaryMatch</key>
+-			<string>0x75501002 0x75511002</string>
++			<string>0x75501002 0x75511002 0x75901002</string>
+ 			<key>IOProbeScore</key>
+ 			<integer>200000</integer>
+ 			<key>IOProviderClass</key>
+@@ -40,25 +40,6 @@
+ 			<string>display</string>
+ 			<key>model</key>
+ 			<string>AMD Radeon RX 9070 Series</string>
+-		</dict>
+-		<key>RDNA4FB-Navi44</key>
+-		<dict>
+-			<key>CFBundleIdentifier</key>
+-			<string>com.hackintosh.RDNA4FB</string>
+-			<key>IOClass</key>
+-			<string>RDNA4FB</string>
+-			<key>IOMatchCategory</key>
+-			<string>IOFramebuffer</string>
+-			<key>IOPCIPrimaryMatch</key>
+-			<string>0x75901002</string>
+-			<key>IOProbeScore</key>
+-			<integer>200000</integer>
+-			<key>IOProviderClass</key>
+-			<string>IOPCIDevice</string>
+-			<key>device_type</key>
+-			<string>display</string>
+-			<key>model</key>
+-			<string>AMD Radeon RX 9060 XT</string>
+ 		</dict>
+ 	</dict>
+ 	<key>OSBundleLibraries</key>
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/src/framebuffer.cpp ./src/framebuffer.cpp
+--- $HOME/rdna4-build/fb025/rdna4fb/src/framebuffer.cpp	2026-11-24 00:35:59
++++ ./src/framebuffer.cpp	2026-11-24 03:04:23
+@@ -2360,6 +2360,34 @@
+ 		FBLOG("start: EDID for macOS: %s", edidFull ? "raw (rdna4-edid-full=1)" : "base block only, built when the display asks for it");
+ 	}
+ 
++	// 0.0.27 (HDR stage 1): NVRAM / boot-arg rdna4-hdr = a decimal bit mask (hdrcaps.hpp kSw*). Absent or 0: nothing of the HDR
++	// code runs (the 0.0.26 behaviour). HDR is then still offered only for a monitor whose EDID has the ST 2084 HDR block.
++	{
++		uint32_t hdr = 0;
++		(void)PE_parse_boot_argn("rdna4-hdr", &hdr, sizeof(hdr));
++		if (!hdr) {
++			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++				if (OSObject *value = options->copyProperty("rdna4-hdr")) {
++					const char *text = nullptr; unsigned length = 0;
++					if (OSData *data = OSDynamicCast(OSData, value)) {
++						text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength();
++					} else if (OSString *string = OSDynamicCast(OSString, value)) {
++						text = string->getCStringNoCopy(); length = string->getLength();
++					}
++					hdr = rdna4_label_hz(text, length);
++					value->release();
++				}
++				options->release();
++			}
++		}
++		hdrSwitch = hdr & rdna4hdr::kSwAll;
++		FBLOG("start: HDR switch rdna4-hdr=%u (edid %u, range %u, timing %u, twins %u, connect %u); decided with the mode list",
++		      (unsigned)hdrSwitch, (unsigned)!!(hdrSwitch & rdna4hdr::kSwEdid), (unsigned)!!(hdrSwitch & rdna4hdr::kSwRange),
++		      (unsigned)!!(hdrSwitch & rdna4hdr::kSwTiming), (unsigned)!!(hdrSwitch & rdna4hdr::kSwTwins), (unsigned)!!(hdrSwitch & rdna4hdr::kSwConnect));
++		char text[8]; snprintf(text, sizeof(text), "%u", (unsigned)hdrSwitch);
++		setProperty("RDNA4,HDRSwitch", text);
++	}
++
+ 	// 0.0.10 (roadmap-4k160 A1a): the two-mode list, opt-in (NVRAM or boot-arg rdna4-modes=1). Absent: one mode, as in 0.0.9.
+ 	{
+ 		// 0.0.25: absent everywhere = 3 (four modes), so a Reset NVRAM no longer takes the 120 / 144 / 160 Hz modes away; an explicit
+@@ -2647,8 +2675,159 @@
+ 
+ unsigned RDNA4FB::modeSizes() { return rdna4modes::sizes(dpHiDpiRequested, modeLevel(), drawAperture != nullptr); }
+ 
++// ---------------------------------------------------------------------------
++// 0.0.27 — HDR stage 1 (src/hdrcaps.hpp): capability only, nothing on the link changes
++// ---------------------------------------------------------------------------
++
++// force = a mode-list path (decide now, whatever the cache holds); otherwise the decision waits for a COMPLETE EDID cache.
++uint32_t RDNA4FB::hdrDecide(bool force) {
++	uint32_t state = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE);
++	if (state || !hdrSwitch) return state;
++	const bool complete = edidLen >= 128 && edidLen >= 128u * (1u + edidData[126]);
++	if (!force && !complete) return 0;
++	uint32_t decided = 1u;
++	rdna4hdr::Sink sink{};
++	if (complete) sink = rdna4hdr::parse(edidData, edidLen);
++	if (rdna4hdr::offered(sink)) {
++		decided = 2u;
++		uint8_t base[128], view[256];
++		if (rdna4_edid_base_only(edidData, edidLen, base) && rdna4hdr::edid_view(base, sink, view)) {
++			memcpy(hdrEdid, view, sizeof(hdrEdid));   // identical bytes from any racer; written before the state is published
++			decided = 3u;
++		}
++	}
++	hdrSink = sink;
++	uint32_t expected = 0;
++	if (!__atomic_compare_exchange_n(&hdrState, &expected, decided, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
++		return expected;
++	char text[200];
++	snprintf(text, sizeof(text), "%s; EDID %u bytes; HDR block %u (EOTF 0x%02x: PQ %u, HLG %u; max %u / avg %u cd/m2); colorimetry %u (BT.2020 RGB %u); switch %u",
++	         decided >= 2u ? "offered" : "not offered", (unsigned)edidLen, (unsigned)sink.hdr, (unsigned)sink.eotf, (unsigned)sink.pq,
++	         (unsigned)sink.hlg, (unsigned)rdna4hdr::max_nits(sink.maxLum), (unsigned)rdna4hdr::max_nits(sink.maxAvg),
++	         (unsigned)sink.colorimetry, (unsigned)sink.bt2020rgb, (unsigned)hdrSwitch);
++	FBLOG("hdr: %s", text);
++	setProperty("RDNA4,HDR", text);
++	if (edidLen >= 128 && edidLen <= 1024) setProperty("RDNA4,EDIDRaw", edidData, static_cast<unsigned>(edidLen));
++	if (decided >= 2u && (hdrSwitch & rdna4hdr::kSwRange)) hdrPublishRange();
++	return decided;
++}
++
++bool RDNA4FB::hdrOffered() { return hdrSwitch && hdrDecide(true) >= 2u; }
++
++bool RDNA4FB::hdrOn(uint32_t bit) {
++	if (!hdrOffered() || !(hdrSwitch & bit)) return false;
++	if (bit == rdna4hdr::kSwTwins) return (hdrSwitch & rdna4hdr::kSwTiming) != 0;   // a twin is found through its timing
++	return true;
++}
++
++// Every selector macOS asks about that the driver does not answer, once each (RDNA4,HDRQueries); the HDR metadata attribute
++// ('hdrm') is logged every time with its value.
++void RDNA4FB::hdrNote(char kind, IOSelect selector, uintptr_t value) {
++	if (!hdrSwitch) return;
++	if (selector == kIOFBHDRMetaDataAttribute) {
++		FBLOG("hdr: macOS sent the HDR metadata attribute 'hdrm' (%c) value 0x%llx", kind, (unsigned long long)value);
++		char text[40]; snprintf(text, sizeof(text), "%c 0x%llx", kind, (unsigned long long)value);
++		setProperty("RDNA4,HDRMetaDataCall", text);
++	}
++	const uint32_t n = __atomic_load_n(&hdrSeenCount, __ATOMIC_ACQUIRE);
++	for (uint32_t i = 0; i < n && i < 32u; ++i) if (hdrSeen[i] == selector && hdrSeenKind[i] == kind) return;
++	if (n >= 32u) return;
++	hdrSeen[n] = selector; hdrSeenKind[n] = kind;
++	__atomic_store_n(&hdrSeenCount, n + 1u, __ATOMIC_RELEASE);
++	auto ch = [](uint32_t v) -> char { const char c = static_cast<char>(v & 0xffu); return (c >= 0x20 && c < 0x7f) ? c : '.'; };
++	FBLOG("hdr: unanswered %c selector '%c%c%c%c' (0x%08x)", kind, ch(selector >> 24), ch(selector >> 16), ch(selector >> 8), ch(selector), (unsigned)selector);
++	char list[32 * 8 + 1]; size_t at = 0; list[0] = 0;
++	for (uint32_t i = 0; i <= n && at + 8 < sizeof(list); ++i) {
++		const uint32_t v = hdrSeen[i];
++		list[at++] = i ? ' ' : hdrSeenKind[i]; if (i) list[at++] = hdrSeenKind[i];
++		list[at++] = ':'; list[at++] = ch(v >> 24); list[at++] = ch(v >> 16); list[at++] = ch(v >> 8); list[at++] = ch(v);
++		list[at] = 0;
++	}
++	setProperty("RDNA4,HDRQueries", list);
++}
++
++// IOFBTimingRange (IODisplayTimingRangeV2): CoreDisplay's SupportsHDRMode reads supportedDynamicRangeModes (offset 0xea) from it.
++// It also lets the OS describe EDID timings to the driver; validateDetailedTiming refuses every one of them, so the mode list
++// stays the driver's own.
++void RDNA4FB::hdrPublishRange() {
++	static_assert(offsetof(IODisplayTimingRangeV2, supportedDynamicRangeModes) == 0xea, "CoreDisplay reads the dynamic range at 0xea");
++	IODisplayTimingRangeV2 r;
++	bzero(&r, sizeof(r));
++	r.version = kIOTimingRangeV2;
++	r.minPixelClock = 25000000ull;   r.maxPixelClock = 1600000000ull;   // the base block's range limit is 1600 MHz
++	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs;
++	r.minFrameRate = 24;   r.maxFrameRate = 165;
++	r.minLineRate = 15000; r.maxLineRate = 400000;
++	r.maxHorizontalTotal = 8192; r.maxVerticalTotal = 8192;
++	r.charSizeHorizontalActive = r.charSizeHorizontalBlanking = r.charSizeHorizontalSyncOffset = r.charSizeHorizontalSyncPulse = 1;
++	r.charSizeVerticalActive = r.charSizeVerticalBlanking = r.charSizeVerticalSyncOffset = r.charSizeVerticalSyncPulse = 1;
++	r.charSizeHorizontalBorderLeft = r.charSizeHorizontalBorderRight = r.charSizeVerticalBorderTop = r.charSizeVerticalBorderBottom = 1;
++	r.charSizeHorizontalTotal = r.charSizeVerticalTotal = 1;
++	r.minHorizontalActiveClocks = 640;  r.maxHorizontalActiveClocks = 7680;
++	r.minHorizontalBlankingClocks = 32; r.maxHorizontalBlankingClocks = 4096;
++	r.minHorizontalSyncOffsetClocks = 1; r.maxHorizontalSyncOffsetClocks = 4096;
++	r.minHorizontalPulseWidthClocks = 1; r.maxHorizontalPulseWidthClocks = 4096;
++	r.minVerticalActiveClocks = 480;    r.maxVerticalActiveClocks = 4320;
++	r.minVerticalBlankingClocks = 2;    r.maxVerticalBlankingClocks = 4096;
++	r.minVerticalSyncOffsetClocks = 1;  r.maxVerticalSyncOffsetClocks = 4096;
++	r.minVerticalPulseWidthClocks = 1;  r.maxVerticalPulseWidthClocks = 4096;
++	r.maxNumLinks = 1; r.minLink0PixelClock = 25000; r.maxLink0PixelClock = 1600000;
++	r.supportedPixelEncoding = kIORangePixelEncodingRGB444;
++	r.supportedBitsPerColorComponent = kIORangeBitsPerColorComponent8 | kIORangeBitsPerColorComponent10;
++	r.supportedColorimetryModes = kIORangeColorimetryNativeRGB | kIORangeColorimetrysRGB | kIORangeColorimetryBT709 | kIORangeColorimetryBT2020;
++	r.supportedDynamicRangeModes = kIORangeDynamicRangeSDR | kIORangeDynamicRangeHDR10;
++	r.maxBandwidth = 25920000000ull;   // DP HBR3 x4 payload
++	setProperty(kIOFBTimingRangeKey, &r, sizeof(r));
++	FBLOG("hdr: IOFBTimingRange published (SDR + HDR10, RGB 8/10 bpc, BT.2020); OS-programmed timings are refused");
++}
++
++IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
++	if (!info || !hdrOn(rdna4hdr::kSwTiming))
++		return super::getTimingInfoForDisplayMode(displayMode, info);
++	const uint32_t id = static_cast<uint32_t>(displayMode);
++	const bool twin = rdna4hdr::is_twin(id);
++	const uint32_t base = rdna4hdr::base_id(id);
++	if ((twin && !hdrOn(rdna4hdr::kSwTwins)) || !rdna4modes::known_x(modeLevel(), modeSizes(), base))
++		return kIOReturnBadArgument;
++	rdna4hdr::Timing w{};
++	if (!rdna4hdr::timing(rdna4modes::rate_id(base), &w)) return kIOReturnBadArgument;
++	const rdna4modes::Size draw = rdna4modes::draw_size(rdna4modes::size_index(base));
++	bzero(&info->detailedInfo, sizeof(info->detailedInfo));
++	info->appleTimingID = kIOTimingIDInvalid;
++	info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
++	IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
++	d.horizontalScaled = draw.width; d.verticalScaled = draw.height;   // the drawing size (3840 x 2160 for size index 0)
++	d.signalConfig = kIODigitalSignal;
++	d.pixelClock = d.minPixelClock = d.maxPixelClock = static_cast<UInt64>(w.khz) * 1000ull;
++	d.horizontalActive = fbWidth ? fbWidth : 3840u;  d.horizontalBlanking = w.hTotal - d.horizontalActive;
++	d.horizontalSyncOffset = w.hFront;               d.horizontalSyncPulseWidth = w.hSync;
++	d.verticalActive = fbHeight ? fbHeight : 2160u;  d.verticalBlanking = w.vTotal - d.verticalActive;
++	d.verticalSyncOffset = w.vFront;                 d.verticalSyncPulseWidth = w.vSync;
++	d.horizontalSyncConfig = kIOSyncPositivePolarity; d.verticalSyncConfig = 0;
++	d.pixelEncoding = kIOPixelEncodingRGB444;
++	d.bitsPerColorComponent = twin ? kIOBitsPerColorComponent10 : kIOBitsPerColorComponent8;
++	d.colorimetry = twin ? kIOColorimetryBT2020 : kIOColorimetrysRGB;
++	d.dynamicRange = twin ? kIODynamicRangeHDR10 : kIODynamicRangeSDR;
++	return kIOReturnSuccess;
++}
++
++IOReturn RDNA4FB::validateDetailedTiming(void *description, IOByteCount descripSize) {
++	if (!hdrOn(rdna4hdr::kSwRange)) return super::validateDetailedTiming(description, descripSize);
++	static uint32_t logged = 0;
++	if (__atomic_add_fetch(&logged, 1u, __ATOMIC_ACQ_REL) <= 4u)
++		FBLOG("hdr: macOS offered an OS-programmed timing (%u bytes); refused, the mode list stays the driver's", (unsigned)descripSize);
++	return kIOReturnUnsupported;
++}
++
++IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
++	if (!hdrOn(rdna4hdr::kSwRange)) return super::setDetailedTimings(array);
++	FBLOG("hdr: macOS sent %u detailed timing(s); refused", array ? (unsigned)array->getCount() : 0u);
++	return kIOReturnUnsupported;
++}
++
+ IOItemCount RDNA4FB::getDisplayModeCount() {
+-	return rdna4modes::list_x(modeLevel(), modeSizes()).count;
++	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count;
++	return hdrOn(rdna4hdr::kSwTwins) ? count * 2u : count;   // 0.0.27: an HDR10 twin of every mode
+ }
+ 
+ IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
+@@ -2656,11 +2835,16 @@
+ 		return kIOReturnBadArgument;
+ 	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
+ 	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(l.ids[i]);
++	if (hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: the twins follow, in the same order
++		for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[l.count + i] = static_cast<IODisplayModeID>(l.ids[i] | rdna4hdr::kHdrTwinBit);
+ 	return kIOReturnSuccess;
+ }
+ 
+ IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
+                                                   IODisplayModeInformation *info) {
++	// 0.0.27: an HDR10 twin describes itself exactly like its SDR mode (never the default)
++	const bool twin = rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins);
++	if (twin) displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
+ 	const unsigned two = modeLevel();   // 0.0.12: the level (0 one mode, 1, 2)
+ 	if (!info || !rdna4modes::known_x(two, modeSizes(), static_cast<uint32_t>(displayMode)))
+ 		return kIOReturnBadArgument;
+@@ -2677,7 +2861,7 @@
+ 	info->refreshRate   = static_cast<IOFixed1616>((uint64_t(reportedMilliHz) << 16) / 1000u);
+ 	info->maxDepthIndex = 0;
+ 	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag |
+-	              (rdna4modes::is_default(two, static_cast<uint32_t>(displayMode)) ? kDisplayModeDefaultFlag : 0u);
++	              (!twin && rdna4modes::is_default(two, static_cast<uint32_t>(displayMode)) ? kDisplayModeDefaultFlag : 0u);
+ 	// 0.0.9 (roadmap-4k160 B1): the physical image size in millimetres, from the EDID as cached NOW (this call comes long after
+ 	// the EDID read). Unknown -> zero, as before. Not reported with the raw-EDID switch (0.0.6 behaviour in full).
+ 	uint16_t mmW = 0, mmH = 0;
+@@ -2696,6 +2880,8 @@
+ IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth,
+                                          IOPixelAperture aperture,
+                                          IOPixelInformation *pixelInfo) {
++	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: same pixels as its SDR mode
++		displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
+ 	if (!rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode)) || depth != 0 ||
+ 	    aperture != kIOFBSystemAperture || !pixelInfo)
+ 		return kIOReturnBadArgument;
+@@ -2751,12 +2937,30 @@
+ 
+ IOReturn RDNA4FB::getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) {
+ 	// 0.0.10: the mode macOS selected last (always id 1 with one mode).
+-	if (displayMode) *displayMode = static_cast<IODisplayModeID>(twoModes() ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60);
++	if (displayMode) *displayMode = static_cast<IODisplayModeID>((twoModes() ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |
++	                                                             (__atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) ? rdna4hdr::kHdrTwinBit : 0u));   // 0.0.27
+ 	if (depth)       *depth       = 0;
+ 	return kIOReturnSuccess;
+ }
+ 
++// 0.0.27: an HDR10 twin selects its SDR mode (the record the bring-up kext reads stays an SDR id) and records that macOS wants
++// HDR. Nothing on the link changes in stage 1.
+ IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
++	const uint32_t id = static_cast<uint32_t>(displayMode);
++	const bool twin = rdna4hdr::is_twin(id);
++	if (twin && !hdrOn(rdna4hdr::kSwTwins)) return kIOReturnUnsupported;
++	const IOReturn result = setDisplayModeBase(static_cast<IODisplayModeID>(rdna4hdr::base_id(id)), depth);
++	if (result == kIOReturnSuccess) {
++		const uint32_t was = __atomic_exchange_n(&hdrWanted, twin ? 1u : 0u, __ATOMIC_ACQ_REL);
++		if (was != (twin ? 1u : 0u)) {
++			FBLOG("hdr: macOS %s HDR (mode 0x%x); recorded only, the signal is unchanged in stage 1", twin ? "turned ON" : "turned off", (unsigned)id);
++			setProperty("RDNA4,HDRWanted", twin ? "on" : "off");
++		}
++	}
++	return result;
++}
++
++IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth) {
+ 	// 0.0.11 (roadmap-4k160 A1b): with two modes the selection is RECORDED; the link is not touched here. The bring-up kext
+ 	// reads the record (N48_DP_WANT_FUNCTION, dp_provider.inc) and runs the return / round engine when the link differs.
+ 	if (twoModes()) {
+@@ -2814,8 +3018,11 @@
+ 			// software cursor.
+ 			if (value) *value = (hwCursorReady && hwCursorOffered) ? 1 : 0;   // 0.0.19: armed but not offered with one display
+ 			return kIOReturnSuccess;
+-		default:
+-			return super::getAttribute(attribute, value);
++		default: {
++			const IOReturn r = super::getAttribute(attribute, value);
++			if (r != kIOReturnSuccess) hdrNote('g', attribute, 0);   // 0.0.27
++			return r;
++		}
+ 	}
+ }
+ 
+@@ -2836,8 +3043,11 @@
+ 				setDisplayPower(false);
+ 			}
+ 			return kIOReturnSuccess;
+-		default:
+-			return super::setAttribute(attribute, value);
++		default: {
++			const IOReturn r = super::setAttribute(attribute, value);
++			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('s', attribute, value);   // 0.0.27
++			return r;
++		}
+ 	}
+ }
+ 
+@@ -2861,9 +3071,29 @@
+ 			// Success (no value) tells IODisplay it may call hasDDCConnect()
+ 			// and getDDCBlock() for the real EDID.
+ 			return edidLen ? kIOReturnSuccess : kIOReturnUnsupported;
++		// 0.0.27 (HDR stage 1, switch bit kSwConnect): the colour depths and modes of the connection. The framebuffer is still 8 bpc.
++		case kConnectionColorDepthsSupported:
++		case kConnectionControllerDepthsSupported:
++			if (!hdrOn(rdna4hdr::kSwConnect)) break;
++			if (value) *value = kIODisplayRGBColorComponentBits8 | kIODisplayRGBColorComponentBits10;
++			return kIOReturnSuccess;
++		case kConnectionControllerColorDepth:
++			if (!hdrOn(rdna4hdr::kSwConnect)) break;
++			if (value) *value = kIODisplayRGBColorComponentBits8;
++			return kIOReturnSuccess;
++		case kConnectionColorModesSupported:
++		case kConnectionColorMode:
++			if (!hdrOn(rdna4hdr::kSwConnect)) break;
++			if (value) *value = 0x00000001;   // kIODisplayColorModeRGB
++			return kIOReturnSuccess;
+ 		default:
+-			return super::getAttributeForConnection(connectIndex, attribute, value);
++			break;
+ 	}
++	{
++		const IOReturn r = super::getAttributeForConnection(connectIndex, attribute, value);
++		if (r != kIOReturnSuccess) hdrNote('c', attribute, 0);   // 0.0.27
++		return r;
++	}
+ }
+ 
+ IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
+@@ -2876,8 +3106,11 @@
+ 			// sleep): 0 = off, nonzero = on.
+ 			setDisplayPower(value != 0);
+ 			return kIOReturnSuccess;
+-		default:
+-			return super::setAttributeForConnection(connectIndex, attribute, value);
++		default: {
++			const IOReturn r = super::setAttributeForConnection(connectIndex, attribute, value);
++			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('t', attribute, value);   // 0.0.27
++			return r;
++		}
+ 	}
+ }
+ 
+@@ -2898,6 +3131,18 @@
+ 	// One-based block number: divide the validated cache before multiplying.
+ 	size_t offset=0, n=0;
+ 	// 0.0.7 / 0.0.8: macOS sees the base block alone (no extension blocks exist for it). Built here, from the cache as it is NOW.
++	// 0.0.27 (HDR stage 1, switch bit kSwEdid): a monitor with the ST 2084 HDR block gets base + one CTA block that holds only the
++	// colorimetry and HDR static metadata blocks (hdrcaps.hpp edid_view). Not before the EDID cache is complete.
++	if (!edidFull && edidLen >= 128 && (hdrSwitch & rdna4hdr::kSwEdid) && hdrDecide(false) == 3u) {
++		static uint32_t logged = 0;
++		if (!__atomic_exchange_n(&logged, 1u, __ATOMIC_ACQ_REL))
++			FBLOG("edid: macOS gets the base block + the HDR block view (256 bytes; cached %u bytes)", (unsigned)edidLen);
++		if (!EdidAux::cachedBlockRange(blockNumber, sizeof(hdrEdid), *length, offset, n))
++			return kIOReturnNotFound;
++		memcpy(data, hdrEdid + offset, n);
++		*length = n;
++		return kIOReturnSuccess;
++	}
+ 	uint8_t monitor[128];
+ 	if (!edidFull && edidLen >= 128 && rdna4_edid_base_only(edidData, edidLen, monitor)) {
+ 		if (!edidMonitorLogged) {
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/src/framebuffer.hpp ./src/framebuffer.hpp
+--- $HOME/rdna4-build/fb025/rdna4fb/src/framebuffer.hpp	2026-11-23 23:48:18
++++ ./src/framebuffer.hpp	2026-11-24 03:04:23
+@@ -26,6 +26,7 @@
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOBufferMemoryDescriptor.h>   // 0.0.14
+ #include "cursorscale.hpp"                     // 0.0.15
++#include "hdrcaps.hpp"                         // 0.0.27 (HDR stage 1)
+ #include "Navi48FbWriters.h"
+ #include "Navi48DpCursor.h"
+ #include "Navi48DpMode.h"
+@@ -78,6 +79,24 @@
+ 	uint32_t dpModesRequested {0};   // the VALUE of rdna4-modes (0, 1 = 60 + 160, 2 = 60 + 120 + 160, 3 = 60 + 120 + 144 + 160: 0.0.13)
+ 	uint32_t dpModesState {0};       // 0 undecided, else 1 + level (1 one mode ... 4 four modes)
+ 	uint32_t dpWantedMode {1};
++	// 0.0.27 (HDR stage 1, src/hdrcaps.hpp): NVRAM / boot-arg rdna4-hdr (bit mask, 0 / absent = the 0.0.26 behaviour). hdrState
++	// is decided ONCE (0 undecided, 1 not offered, 2 offered, 3 offered + the HDR EDID view is built); the mode-list paths force the
++	// decision on their first call, like dpModesState, so the mode count and the list never disagree.
++	// hdrWanted = macOS selected an HDR10 twin mode (recorded only; nothing on the link changes in stage 1).
++	uint32_t hdrState {0};
++	uint32_t hdrSwitch {0};
++	uint32_t hdrWanted {0};
++	uint8_t  hdrEdid[256] {};
++	rdna4hdr::Sink hdrSink {};
++	uint32_t hdrSeen[32] {};
++	char     hdrSeenKind[32] {};
++	uint32_t hdrSeenCount {0};
++	uint32_t hdrDecide(bool force);
++	bool     hdrOffered();
++	bool     hdrOn(uint32_t bit);
++	void     hdrNote(char kind, IOSelect selector, uintptr_t value);
++	void     hdrPublishRange();
++	IOReturn setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth);
+ 	uint32_t dpModeSets {0}, dpModeChanges {0};
+ 	uint64_t dpWantedAtNs {0};   // 0.0.11 (A1b): uptime of the last change of dpWantedMode (dpProtocolLock)
+ 	bool     twoModes();      // more than one mode published
+@@ -400,6 +419,10 @@
+ 	// IOFramebuffer — current mode
+ 	IOReturn getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) override;
+ 	IOReturn setDisplayMode(IODisplayModeID displayMode, IOIndex depth) override;
++	// 0.0.27 (HDR stage 1)
++	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;
++	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;
++	IOReturn setDetailedTimings(OSArray *array) override;
+ 
+ 	// IOFramebuffer — attributes / connection
+ 	IOReturn    getAttribute(IOSelect attribute, uintptr_t *value) override;
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/src/hdrcaps.hpp ./src/hdrcaps.hpp
+--- $HOME/rdna4-build/fb025/rdna4fb/src/hdrcaps.hpp	1970-01-01 02:00:00
++++ ./src/hdrcaps.hpp	2026-11-24 03:00:08
+@@ -0,0 +1,142 @@
++// RDNA4FB 0.0.27 (HDR stage 1): what the monitor's EDID says about HDR, the EDID macOS gets when HDR is offered, the HDR10
++// "twin" mode ids and the descriptive timings of the driver's modes. Pure; host-tested (tests/hdrcaps_test.cpp).
++//
++// Rule (user, 24 Nov 2026): HDR is keyed on the MONITOR, never on the card. It is offered only when an EDID CTA-861 extension
++// carries an HDR Static Metadata Data Block (extended tag 6) whose EOTF byte has the SMPTE ST 2084 (PQ) bit.
++//
++// What macOS needs (CoreDisplay 26.7.3, read from its code): Display::SupportsHDRMode is true when
++//   (a) the EDID parse (LookExtensions) found the HDR static metadata block with the ST 2084 bit,
++//   (b) the framebuffer's IOFBTimingRange (IODisplayTimingRangeV2) has kIORangeDynamicRangeHDR10 in supportedDynamicRangeModes,
++//   (c) FindIOModeIDForIODynamicRange finds, for the current mode, ANOTHER mode whose detailed timing (getTimingInfoForDisplayMode)
++//       is equal and whose dynamicRange is HDR10.
++// So every published driver mode gets an HDR10 twin: the same mode id with kHdrTwinBit set. Selecting a twin changes nothing on
++// the link in stage 1; it is only recorded (the HDR signal itself is stage 3).
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++
++namespace rdna4hdr {
++
++// ---- the switch (NVRAM / boot-arg rdna4-hdr, a decimal bit mask; absent or 0 = everything off = 0.0.26 behaviour) ----------
++constexpr uint32_t kSwEdid    = 1u;    // macOS gets base block + a CTA block holding ONLY the colorimetry + HDR static metadata blocks
++constexpr uint32_t kSwRange   = 2u;    // IOFBTimingRange published (SDR + HDR10); OS-programmed detailed timings are refused
++constexpr uint32_t kSwTiming  = 4u;    // getTimingInfoForDisplayMode answers with a detailed timing per driver mode
++constexpr uint32_t kSwTwins   = 8u;    // an HDR10 twin of every driver mode (needs kSwTiming)
++constexpr uint32_t kSwConnect = 16u;   // connection attributes ' bpc', '\0grd', 'colr' answered
++constexpr uint32_t kSwAll     = 31u;
++
++// ---- EDID ------------------------------------------------------------------------------------------------------------------
++struct Sink {
++	bool     hdr;            // HDR static metadata block present
++	bool     pq;             // EOTF byte bit 2: SMPTE ST 2084
++	bool     hlg;            // EOTF byte bit 3
++	uint8_t  eotf;           // the EOTF byte
++	uint8_t  metadata;       // the static metadata descriptor byte (bit 0 = type 1)
++	uint8_t  maxLum, maxAvg, minLum;   // coded values (0 = not given)
++	bool     colorimetry;    // colorimetry data block present
++	uint8_t  colorimetry1, colorimetry2;
++	bool     bt2020rgb;      // colorimetry byte 1 bit 7
++	uint8_t  hdrBlock[32];   // the raw HDR static metadata data block (header byte included)
++	uint8_t  hdrLen;
++	uint8_t  colBlock[32];   // the raw colorimetry data block (header byte included)
++	uint8_t  colLen;
++};
++
++inline bool block_ok(const uint8_t *b) {
++	unsigned sum = 0;
++	for (unsigned i = 0; i < 128; ++i) sum += b[i];
++	return (sum & 0xffu) == 0;
++}
++
++// Walks every CTA-861 extension block (tag 0x02, revision >= 3) of a cached EDID. Bad checksums are skipped.
++inline Sink parse(const uint8_t *e, size_t length) {
++	Sink s{};
++	if (!e || length < 256 || (length % 128)) return s;
++	const size_t blocks = length / 128;
++	for (size_t b = 1; b < blocks; ++b) {
++		const uint8_t *x = e + b * 128;
++		if (x[0] != 0x02 || x[1] < 3 || !block_ok(x)) continue;
++		const unsigned end = x[2];
++		if (end < 4 || end > 127) continue;
++		unsigned i = 4;
++		while (i < end) {
++			const unsigned tag = x[i] >> 5, len = x[i] & 31u;
++			if (i + 1 + len > end) break;
++			if (tag == 7 && len >= 1) {
++				const uint8_t ext = x[i + 1];
++				if (ext == 6 && len >= 2 && !s.hdr) {
++					s.hdr = true; s.eotf = x[i + 2]; s.pq = (s.eotf & 4u) != 0; s.hlg = (s.eotf & 8u) != 0;
++					s.metadata = len >= 3 ? x[i + 3] : 0;
++					s.maxLum = len >= 4 ? x[i + 4] : 0; s.maxAvg = len >= 5 ? x[i + 5] : 0; s.minLum = len >= 6 ? x[i + 6] : 0;
++					s.hdrLen = static_cast<uint8_t>(len + 1);
++					for (unsigned k = 0; k <= len; ++k) s.hdrBlock[k] = x[i + k];
++				} else if (ext == 5 && len >= 3 && !s.colorimetry) {
++					s.colorimetry = true; s.colorimetry1 = x[i + 2]; s.colorimetry2 = x[i + 3];
++					s.bt2020rgb = (s.colorimetry1 & 0x80u) != 0;
++					s.colLen = static_cast<uint8_t>(len + 1);
++					for (unsigned k = 0; k <= len; ++k) s.colBlock[k] = x[i + k];
++				}
++			}
++			i += 1 + len;
++		}
++	}
++	return s;
++}
++
++// HDR is offered for this monitor.
++inline bool offered(const Sink &s) { return s.hdr && s.pq; }
++
++// The EDID macOS gets when HDR is offered: `base` (a valid 128-byte base block, normally rdna4_edid_base_only's output) with the
++// extension count 1, followed by ONE CTA-861 block that holds only the colorimetry and HDR static metadata data blocks. No short
++// video descriptors (they make macOS flag the monitor as a television, edidmonitor.hpp), no detailed timings, no audio/YCbCr flags.
++// false = not offered (the caller serves the base block alone, as 0.0.26).
++inline bool edid_view(const uint8_t base[128], const Sink &s, uint8_t out[256]) {
++	if (!base || !out || !offered(s) || !block_ok(base)) return false;
++	for (unsigned i = 0; i < 128; ++i) out[i] = base[i];
++	out[126] = 1;
++	unsigned sum = 0;
++	for (unsigned i = 0; i < 127; ++i) sum += out[i];
++	out[127] = static_cast<uint8_t>((0x100u - (sum & 0xffu)) & 0xffu);
++	uint8_t *x = out + 128;
++	for (unsigned i = 0; i < 128; ++i) x[i] = 0;
++	x[0] = 0x02; x[1] = 0x03; x[3] = 0x00;
++	unsigned p = 4;
++	if (s.colorimetry) for (unsigned k = 0; k < s.colLen; ++k) x[p++] = s.colBlock[k];
++	for (unsigned k = 0; k < s.hdrLen; ++k) x[p++] = s.hdrBlock[k];
++	x[2] = static_cast<uint8_t>(p);   // no detailed timings follow
++	sum = 0;
++	for (unsigned i = 0; i < 127; ++i) sum += x[i];
++	x[127] = static_cast<uint8_t>((0x100u - (sum & 0xffu)) & 0xffu);
++	return true;
++}
++
++// Coded luminance -> cd/m2 (CTA-861.3): max = 50 * 2^(cv/32); min = max * (cv/255)^2 / 100. Integers, for the log only.
++inline uint32_t max_nits(uint8_t cv) {
++	if (!cv) return 0;
++	// 2^(cv/32) = 2^(cv>>5) * 2^((cv&31)/32); the fractional table in 1/1000.
++	static const uint16_t frac[32] = { 1000, 1022, 1044, 1067, 1091, 1114, 1139, 1164, 1189, 1215, 1242, 1269, 1297, 1325, 1354, 1384,
++	                                   1414, 1445, 1477, 1509, 1542, 1576, 1610, 1646, 1682, 1719, 1756, 1795, 1834, 1874, 1915, 1957 };
++	return static_cast<uint32_t>((50ull * (1ull << (cv >> 5)) * frac[cv & 31u]) / 1000ull);
++}
++
++// ---- modes -----------------------------------------------------------------------------------------------------------------
++constexpr uint32_t kHdrTwinBit = 0x100u;   // above the rate (low 4 bits) and size (<< 4) fields of modelist.hpp
++inline bool is_twin(uint32_t id) { return (id & kHdrTwinBit) != 0; }
++inline uint32_t base_id(uint32_t id) { return id & ~kHdrTwinBit; }
++
++// The wire timings of the driver's rates (rate id of modelist.hpp: 1 = 60, 2 = 160, 3 = 120, 4 = 144), from the kernel's stream
++// targets (drv/kernel/dcn41/dcn41_dp*_stream_target.h; 60 Hz = the firmware's 4000 x 2222 at 533250 kHz). Descriptive only: the
++// driver never programs a timing macOS hands back.
++struct Timing { uint32_t khz; uint16_t hTotal, vTotal, hFront, hSync, vFront, vSync; };
++inline bool timing(uint32_t rateId, Timing *t) {
++	if (!t) return false;
++	switch (rateId) {
++		case 1u: *t = Timing{  533250u, 4000u, 2222u, 48u, 32u, 3u, 5u }; return true;
++		case 3u: *t = Timing{ 1097750u, 4000u, 2287u, 48u, 32u, 3u, 5u }; return true;
++		case 4u: *t = Timing{ 1277400u, 4000u, 2220u, 48u, 32u, 3u, 5u }; return true;
++		case 2u: *t = Timing{ 1404370u, 3936u, 2230u,  8u, 32u, 3u, 5u }; return true;
++		default: return false;
++	}
++}
++
++} // namespace rdna4hdr
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/src/kmod_info.c ./src/kmod_info.c
+--- $HOME/rdna4-build/fb025/rdna4fb/src/kmod_info.c	2026-11-24 00:35:48
++++ ./src/kmod_info.c	2026-11-24 03:04:09
+@@ -33,7 +33,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.26", _start, _stop)
++KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.27", _start, _stop)
+ 
+ __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;
+diff -ruN -x build -x source-tree -x MacKernelSDK $HOME/rdna4-build/fb025/rdna4fb/tests/hdrcaps_test.cpp ./tests/hdrcaps_test.cpp
+--- $HOME/rdna4-build/fb025/rdna4fb/tests/hdrcaps_test.cpp	1970-01-01 02:00:00
++++ ./tests/hdrcaps_test.cpp	2026-11-24 03:00:44
+@@ -0,0 +1,59 @@
++// host test: c++ -std=c++17 -I src tests/hdrcaps_test.cpp && ./a.out
++#include "hdrcaps.hpp"
++#include "edidmonitor.hpp"
++#include <cstdio>
++#include <cstring>
++#include <cstdlib>
++static int fails = 0;
++#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
++static size_t hex(const char *h, uint8_t *o) { size_t n = std::strlen(h) / 2; for (size_t i = 0; i < n; ++i) { unsigned v; std::sscanf(h + 2*i, "%2x", &v); o[i] = (uint8_t)v; } return n; }
++int main() {
++	// second monitor (GB-2717FF): full 256-byte EDID with colorimetry + HDR static metadata (as macOS gets it today)
++	uint8_t g[256]; size_t gn = hex("00ffffffffffff0034817002010000000b210104b53c2278bb7a01b34a35b8250e5054a5cb008180818f9500a9c0b300010101010101023a801871382d40582c450055502100001a000000ff000a202020202020202020202020000000fd0c30a5f5f53c010a202020202020000000fc0047422d3237313746460a202020018e020330f14a010312130414051f904023090707830100006d1a0000020b30a5000460005900e305e000e6060701606000cf7080a070384d403020350055502100001e4b808078703826401820350055502100001e4c9880a070383840302c350055502100001a0000000000000000000000000000000000000000000000000047", g); CHECK(gn == 256);
++	rdna4hdr::Sink s = rdna4hdr::parse(g, gn);
++	CHECK(s.hdr && s.pq && !s.hlg && s.eotf == 0x07 && s.metadata == 0x01 && s.maxLum == 0x60 && s.maxAvg == 0x60);
++	CHECK(s.colorimetry && s.colorimetry1 == 0xe0 && s.bt2020rgb);
++	CHECK(rdna4hdr::offered(s));
++	CHECK(rdna4hdr::max_nits(0x60) == 400);
++	uint8_t base[128]; CHECK(rdna4_edid_base_only(g, gn, base));
++	uint8_t v[256]; CHECK(rdna4hdr::edid_view(base, s, v));
++	CHECK(rdna4hdr::block_ok(v) && rdna4hdr::block_ok(v + 128) && v[126] == 1);
++	CHECK(v[128] == 2 && v[129] == 3 && v[131] == 0 && v[130] == 4 + 4 + 7);
++	CHECK(std::memcmp(v + 132, "\xe3\x05\xe0\x00", 4) == 0 && std::memcmp(v + 136, "\xe6\x06\x07\x01\x60\x60\x00", 7) == 0);
++	for (unsigned i = 143; i < 255; ++i) CHECK(v[i] == 0);
++	for (unsigned i = 0; i < 126; ++i) CHECK(v[i] == g[i]);      // identity, size, timings of the base block untouched
++	// the view parses back to the same HDR facts, and has no short video descriptors
++	rdna4hdr::Sink s2 = rdna4hdr::parse(v, 256); CHECK(s2.hdr && s2.pq && s2.colorimetry && s2.maxLum == 0x60);
++	{ unsigned blocks = 0; for (unsigned i = 4; i < v[130]; ) { CHECK((v[128 + i] >> 5) == 7); i += 1 + (v[128 + i] & 31); ++blocks; } CHECK(blocks == 2); }
++	// main monitor (XG27UCS) base block alone: no extension in the cache given -> not offered, view refused
++	uint8_t xg[128]; size_t xn = hex("00ffffffffffff0006b354270101010128210104b53c22783baea0ac5240b1240e5054254a0081c081408180a940d1c00101010101014dd000a0f0703e803020350055502100001a000000fd0c30a07d7da0010a202020202020000000fc00584732375543530a2020202020000000ff0053354c4d54463139393831300a029c", xg); CHECK(xn == 128);
++	rdna4hdr::Sink sx = rdna4hdr::parse(xg, xn); CHECK(!sx.hdr && !rdna4hdr::offered(sx));
++	uint8_t vx[256]; CHECK(!rdna4hdr::edid_view(xg, sx, vx));
++	// HDR block without PQ -> not offered
++	uint8_t n[256]; std::memcpy(n, g, 256); n[128 + 4 + 4 + 6 - 4] = 0x03;  // EOTF byte: SDR + HDR gamma only
++	unsigned sum = 0; for (int i = 0; i < 127; ++i) sum += n[128 + i]; n[255] = (uint8_t)(0x100 - (sum & 0xff));
++	rdna4hdr::Sink sn = rdna4hdr::parse(n, 256);
++	// (the HDR block's position in the original EDID differs from the view; find the EOTF byte properly)
++	{
++		uint8_t m[256]; std::memcpy(m, g, 256); uint8_t *x = m + 128; unsigned i = 4;
++		while (i < x[2]) { unsigned t = x[i] >> 5, l = x[i] & 31; if (t == 7 && x[i+1] == 6) { x[i+2] = 0x03; break; } i += 1 + l; }
++		sum = 0; for (int k = 0; k < 127; ++k) sum += x[k]; x[127] = (uint8_t)(0x100 - (sum & 0xff));
++		rdna4hdr::Sink sm = rdna4hdr::parse(m, 256); CHECK(sm.hdr && !sm.pq && !rdna4hdr::offered(sm));
++	}
++	(void)sn;
++	// bad checksum in the extension -> ignored
++	{ uint8_t m[256]; std::memcpy(m, g, 256); m[255] ^= 1; CHECK(!rdna4hdr::parse(m, 256).hdr); }
++	// short / odd lengths
++	CHECK(!rdna4hdr::parse(g, 128).hdr && !rdna4hdr::parse(g, 200).hdr && !rdna4hdr::parse(nullptr, 256).hdr);
++	// twins and timings
++	CHECK(rdna4hdr::is_twin(0x121) && rdna4hdr::base_id(0x121) == 0x21 && !rdna4hdr::is_twin(0x31));
++	rdna4hdr::Timing t{};
++	CHECK(rdna4hdr::timing(1, &t) && t.khz == 533250 && t.hTotal == 4000 && t.vTotal == 2222);
++	CHECK(rdna4hdr::timing(2, &t) && t.khz == 1404370 && t.hTotal == 3936);
++	CHECK(rdna4hdr::timing(3, &t) && rdna4hdr::timing(4, &t) && !rdna4hdr::timing(5, &t) && !rdna4hdr::timing(0, &t));
++	// refresh from the timings: 60.000, 120.0, 143.85, 160.0 Hz
++	const unsigned ids[4] = {1, 3, 4, 2}; const unsigned want[4] = {59996, 120004, 143851, 160000};
++	for (int k = 0; k < 4; ++k) { rdna4hdr::timing(ids[k], &t); unsigned mhz = (unsigned)((uint64_t)t.khz * 1000000ull / ((uint64_t)t.hTotal * t.vTotal)); CHECK(mhz + 60 >= want[k] && mhz <= want[k] + 60); }
++	std::printf(fails ? "hdrcaps: %d FAILED\n" : "hdrcaps: all passed%.0d\n", fails);
++	return fails != 0;
++}

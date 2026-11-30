@@ -1,0 +1,60 @@
+--- src/Navi48Device.m.191	2026-11-22 05:20:38
++++ src/Navi48Device.m	2026-11-22 05:37:40
+@@ -607,6 +607,7 @@
+ #include "n48_gl92.h"
+ #include "n48_gl94.h"
+ #include "n48_gl107.h"
++#include "n48_mac1.h"   // Metal 192
+ #include "n48_gl108_vk.h"
+ #include "n48_gl94_spv.h"
+ #include "n48_gl94_descriptor.inc"
+@@ -11923,9 +11924,16 @@
+     if (n48_m3_status() != N48M3_ENABLED) return NO;
+     const BOOL open = n48_radv_open(NULL);
+     return n48m3d_family(1, open, open && N48R.m3.addresses, open && N48R.m3.bindless) ? YES : NO;
++}
++static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per process
++    static int v = -1;
++    if (v < 0) v = (access(N48_NOMAC1_FILE, F_OK) == 0 || access(N48_NOMAC1_TMP_FILE, F_OK) == 0) ? 1 : 0;
++    return v == 1;
+ }
+ - (BOOL)supportsFamily:(NSInteger)family {
+     #include "n48_gl107_family.inc"
++    if ((long)family == 2001 && n48mac1_answer((long)family, n48_is_ws() ? 1 : 0, n48_bc_available() ? 1 : 0, n48_mac1_killed() ? 1 : 0)) {
++        N48_ONCE("Metal 192: supportsFamily(Mac1) -> YES for this application (Mac2 subset, BC available; macOS_GPUFamily1 feature sets follow)"); return YES; }
+     if ((long)family == 5002) return n48m4d_family(n48_m4_status()==N48M4_ENABLED) ? YES : NO;
+     if (family == N48G_FAMILY_METAL3 && n48_m3_family_ready()) { N48_ONCE("supportsFamily(Metal3) -> YES for this application (Metal 79: the Metal 3 implementation runs in this process)"); return YES; }
+     // Bundle build 6 (C1 finding B): Metal3 is NOT claimed (it implies argument buffers / gpuAddress, which this bundle does not implement). Mac2 and Common1..3 are kept. Table: n48_gate.h, test-gate.c.
+--- /dev/null	2026-11-22 05:38:29
++++ src/n48_mac1.h	2026-11-22 05:37:40
+@@ -0,0 +1,16 @@
++#ifndef N48_MAC1_H
++#define N48_MAC1_H
++// Metal 192: MTLGPUFamilyMac1 (2001) for applications.
++// -[_MTLDevice supportsFeatureSet:] asks -deviceSupportsFeatureSet: (NO here) and then -supportsFamily: with
++// MTLGetGPUFamilyFromFeatureSet(fs): macOS_GPUFamily1_v1..v4 (10000, 10001, 10003, 10004) -> Mac1 (2001), macOS_GPUFamily2_v1 (10005) -> Mac2
++// (2002), macOS_ReadWriteTextureTier2 (10002) -> 0. Measured on Metal 191: 10000..10004 NO, 10005 YES (Mac1 was NO, Mac2 YES).
++// Adobe Premiere Pro 2026 (GF::MetalDevice::Create) skips every device that answers NO to supportsFeatureSet:10000, so it found no GPU and
++// rendered on the CPU ("No graphics processor suitable for GPU-accelerated rendering"). Mac1 is a subset of Mac2 (which this device already
++// claims) and asks for BC texture compression, so it is YES exactly when BC is available. WindowServer keeps its answer (Mac1 NO).
++// Kill files (either one, read once per process): /Library/GPUBundles/Navi48Metal.nomac1, /private/tmp/n48m-nomac1.
++#define N48_NOMAC1_FILE     "/Library/GPUBundles/Navi48Metal.nomac1"
++#define N48_NOMAC1_TMP_FILE "/private/tmp/n48m-nomac1"
++static inline int n48mac1_answer(long family, int isWs, int bc, int killed) {
++    return family == 2001 && !isWs && bc && !killed;
++}
++#endif
+--- /dev/null	2026-11-22 05:38:29
++++ src/test-mac1.c	2026-11-22 05:37:50
+@@ -0,0 +1,11 @@
++#include <stdio.h>
++#include "n48_mac1.h"
++int main(void) { int f = 0;
++#define T(e, want) do { int g_ = (e); if (g_ != (want)) { printf("FAIL %s = %d\n", #e, g_); f++; } } while (0)
++  T(n48mac1_answer(2001, 0, 1, 0), 1);
++  T(n48mac1_answer(2001, 1, 1, 0), 0);   // WindowServer unchanged
++  T(n48mac1_answer(2001, 0, 0, 0), 0);   // no BC -> no Mac1
++  T(n48mac1_answer(2001, 0, 1, 1), 0);   // kill file
++  long other[] = {1001, 1007, 2002, 3001, 4001, 5001, 5002, 0, -1};
++  for (unsigned i = 0; i < sizeof other / sizeof *other; i++) T(n48mac1_answer(other[i], 0, 1, 0), 0);
++  printf(f ? "test-mac1: %d FAIL\n" : "test-mac1: PASS\n", f); return f != 0; }

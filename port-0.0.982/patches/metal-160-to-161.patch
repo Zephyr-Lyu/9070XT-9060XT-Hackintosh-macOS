@@ -1,0 +1,106 @@
+--- Navi48Device.m.160	2026-11-20 23:10:42
++++ Navi48Device.m.161	2026-11-20 23:25:46
+@@ -1696,6 +1696,44 @@
+         (unsigned long long)(atomic_load(&N48RW.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48RW.ranOut), (unsigned long long)atomic_load(&N48RW.stale), (unsigned long long)atomic_load(&N48RW.checks));
+     return us ? us : 1;
+ }
++// Metal 161 (20 Nov 2026): an application keeps at most N48BK_CAP_NS of its own work waiting on the GPU.
++// The GPU runs every process's submissions in turn, without a priority for WindowServer. A game that renders ahead (Rise of the Tomb Raider
++// at 3840x2160: 12 command buffers a frame, several frames queued) left WindowServer's composite waiting 25 - 88 ms behind it (T1 frame_gpu
++// of WindowServer during the benchmark, a third of its frames above 25 ms): the game rendered 54 frames a second and the display showed a
++// new picture 15 - 20 times a second (a 30 fps recording of the screen: every second frame a repeat). Rule: before -commit returns to the
++// application, the oldest command buffer of this process still on the GPU must have been submitted less than 8 ms ago; otherwise the
++// committing thread waits for completions (at most 50 ms in all). The GPU stays busy (the queue is never empty while the application is
++// ahead), so a GPU-bound application loses nothing, and WindowServer's work is at most that far behind. Off: /private/tmp/n48m-nobacklogcap.
++#define N48BK_CAP_NS 8000000ull
++static struct { pthread_mutex_t mu; pthread_cond_t cv; uint64_t t[512]; uint32_t head, n; _Atomic int state; _Atomic uint64_t waits, waitedUs, ranOut; } N48BK = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
++static BOOL n48bk_on(void) {
++    int v = atomic_load(&N48BK.state);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nobacklogcap", F_OK) == 0) ? 2 : 1; atomic_store(&N48BK.state, v); if (v == 1) N48LOG("Metal 161: at most %d ms of this process's work waits on the GPU (/private/tmp/n48m-nobacklogcap turns it off)", (int)(N48BK_CAP_NS / 1000000ull)); }
++    return v == 1;
++}
++static void n48bk_push(void) { pthread_mutex_lock(&N48BK.mu); if (N48BK.n < 512) { N48BK.t[(N48BK.head + N48BK.n) & 511] = n48_now(); N48BK.n++; } pthread_mutex_unlock(&N48BK.mu); }
++static void n48bk_pop(void) { pthread_mutex_lock(&N48BK.mu); if (N48BK.n) { N48BK.head = (N48BK.head + 1) & 511; N48BK.n--; } pthread_cond_broadcast(&N48BK.cv); pthread_mutex_unlock(&N48BK.mu); }
++static __thread int n48bk_tl_completion;   // 1 on the completion queue's thread while it finishes a command buffer: a -commit from a completion handler must not wait for completions that only this thread delivers
++static void n48bk_tl_clear(int *x) { (void)x; n48bk_tl_completion = 0; }
++static void n48bk_wait(void) {
++    if (n48bk_tl_completion) return;
++    const uint64_t t0 = n48_now(); int waited = 0, out = 0;
++    pthread_mutex_lock(&N48BK.mu);
++    while (N48BK.n) {
++        const uint64_t now = n48_now(), oldest = N48BK.t[N48BK.head & 511];
++        if (now < oldest || now - oldest <= N48BK_CAP_NS) break;
++        if (now - t0 >= 50000000ull) { out = 1; break; }
++        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
++        pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts); waited = 1;
++    }
++    const uint32_t depth = N48BK.n;
++    pthread_mutex_unlock(&N48BK.mu);
++    if (waited) {
++        const uint64_t us = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&N48BK.waits, 1) + 1; atomic_fetch_add(&N48BK.waitedUs, us); if (out) atomic_fetch_add(&N48BK.ranOut, 1);
++        if (k <= 6 || k % 5000 == 0) N48LOG("Metal 161: backlog wait #%llu: %llu us%s, %u buffers still on the GPU (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)us, out ? " RAN OUT" : "", depth,
++            (unsigned long long)(atomic_load(&N48BK.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48BK.ranOut));
++    }
++}
+ static struct { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; } N48WW;
+ static void n48ww_wait(IOSurfaceRef s) {
+     int st = atomic_load(&N48WW.state);
+@@ -6940,6 +6978,7 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
++    BOOL _bkIn;   // Metal 161: this buffer is counted in the process's GPU backlog (from its submission to its end)
+     dispatch_semaphore_t _swSem;   // Metal 160: -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
+     IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Metal 158: surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+@@ -6964,6 +7003,7 @@
+ - (void)n48M77DidDispatch;
+ - (BOOL)n48M77CPUIndirect;
+ - (void)n48PdFire;   // Metal 152
++- (void)n48BkIn;   // Metal 161
+ - (BOOL)n48LateSchedule;   // Metal 157
+ - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;   // Metal 158
+ - (void)n48PoolDone;
+@@ -7096,6 +7136,7 @@
+         }
+         uint64_t t1 = n48_now();
+         if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
++        if (ok && n48bk_on()) [cb n48BkIn];   // Metal 161: on the GPU from now on
+         const BOOL lateSched = ok && [cb n48LateSchedule];   // Metal 157: reported after the fence instead (below)
+         if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
+         N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
+@@ -7110,6 +7151,8 @@
+         long tms = testMs;
+         uint64_t tenq = n48_now();
+         dispatch_async(_cq, ^{
++            n48bk_tl_completion = 1;   // Metal 161 (cleared by the next line's scope end below: every return path of this block)
++            __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
+             n48t_add(&T1.wake, n48_now() - tenq);
+             NSError *werr = nil; VkResult r = VK_TIMEOUT; int slices = 0; BOOL delivered = NO;
+             if (testWait) {
+@@ -7485,7 +7528,9 @@
+ - (uint32_t)n48RwLeft { return _rwUsedUs >= 10000u ? 0u : 10000u - _rwUsedUs; }
+ - (void)n48RwCharge:(uint32_t)us { _rwUsedUs += us; }
+ - (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
++- (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
+ - (void)n48PdFire {
++    { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Metal 161: off the GPU
+     { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }   // Metal 160
+     [self n48PwClear];   // Metal 158: the GPU is finished with (or never got) this buffer's writes
+     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+@@ -7617,6 +7662,7 @@
+         }
+     }
+     [super commit];
++    if (n48bk_on()) n48bk_wait();   // Metal 161: do not let this process run further ahead of the GPU than the cap
+ }
+ // Metal 160 (20 Nov 2026): -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
+ // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
+@@ -7740,6 +7786,7 @@
+     [self n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // native retention precedes releasing any command-buffer source/reference
+     if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Metal 132: never completed (or never submitted): record nothing, release the retained surfaces
+     if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // Metal 158: a committed buffer that never reached its end
++    if (_bkIn) { _bkIn = NO; n48bk_pop(); }   // Metal 161
+     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
+     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
+     if (N48R.ok) {

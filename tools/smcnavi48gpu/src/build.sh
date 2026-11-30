@@ -1,0 +1,16 @@
+#!/bin/sh
+# build.sh: SMCNavi48GPU.kext (x86_64, macOS 11+) with the RDNA4FB MacKernelSDK and the Lilu / VirtualSMC headers in ../deps.
+set -eu
+cd "$(dirname "$0")"
+SDK=$(xcrun --sdk macosx --show-sdk-path)
+MK=$HOME/rdna4-build/src/kernel/RDNA4FB/MacKernelSDK
+OUT=../build; K=$OUT/SMCNavi48GPU.kext
+mkdir -p $OUT
+COMMON="-arch x86_64 -target x86_64-apple-macos11.0 -isysroot $SDK -I$MK/Headers -I../deps/Lilu/Lilu -I../deps/VirtualSMC -mmacosx-version-min=11.0 -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -D_FORTIFY_SOURCE=0 -nostdinc -fno-builtin -fno-common -fno-stack-protector -mkernel -Wall -Os -g -DPRODUCT_NAME=SMCNavi48GPU -DMODULE_VERSION=1.1.2"
+clang++ $COMMON -fapple-kext -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors -c SMCNavi48GPU.cpp -o $OUT/smc.o
+clang $COMMON -c kmod_info.c -o $OUT/kmod_info.o
+mkdir -p $K/Contents/MacOS
+clang++ -arch x86_64 -target x86_64-apple-macos11.0 -isysroot $SDK -nostdlib -Xlinker -kext -L$MK/Library/x86_64 $OUT/smc.o -lkmodc++ $OUT/kmod_info.o -lkmod -Wl,-no_deduplicate -o $K/Contents/MacOS/SMCNavi48GPU
+cp Info.plist $K/Contents/Info.plist
+xattr -cr $K; codesign --force --sign - $K
+echo "Built $K"

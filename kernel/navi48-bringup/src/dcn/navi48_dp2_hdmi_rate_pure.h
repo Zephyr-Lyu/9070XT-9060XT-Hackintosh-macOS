@@ -1,0 +1,78 @@
+// roadmap-4k160 hp3 (live hot-plug, stage P3 / H2): a refresh-rate change of the second-display slot while it drives the HDMI connector. Pure. No I/O.
+// The plan is RX4Darwin's ModeSet TMDS modeset (amdgpu's dc_commit for a stream whose timing changes, Target.dp = false) for PIPE 1 on UNIPHY_D / DIG3:
+//   DPG blank -> AVMUTE, 3 frames -> stream encoder off -> OTG1 off -> TRANSMITTER disable -> SET_PIXEL_CLOCK (PLL3, crtc 1) -> OTG1 timing -> on ->
+//   DIG BE in HDMI mode -> STREAM_SETUP -> HDMI_CONTROL (scrambler + quarter-rate clock channel from 340 MHz) -> SCDC TMDS_CONFIG over DDC3 (only a sink
+//   with SCDC) -> BE <- FE, FE in HDMI mode, mapper, FIFO -> TRANSMITTER enable -> viewport -> unblank -> AVMUTE off,
+// with the display model's image of pipe 1 for the new timing written while OTG1 is stopped (the same image the DisplayPort rate engine writes; the pipe
+// timings of the table were run on this pipe at 60 / 120 / 144 / 165 Hz over DisplayPort). The four firmware commands are rebuilt by the engine with the
+// builders the H1 bring-up proved on the card (dcn41_dmub_build_*: HPO instance 0, connector object 0x0C), in the order the plan names them (cmd_role).
+#ifndef N48_DP2_HDMI_RATE_PURE_H
+#define N48_DP2_HDMI_RATE_PURE_H
+#include <stdint.h>
+#include "navi48_dp2_rate_pure.h"
+#include "navi48_dp2_hdmi_pure.h"
+namespace n48dp2hr {
+constexpr uint32_t kMaxTmdsKhz = ModeSet::kMaxTmdsKHz, kScrambleFromKhz = ModeSet::kScrambleFromKHz;
+constexpr uint8_t kHdmiMode = 3u;                                     // atom digmode / DIG_FE / BE mode HDMI
+enum class Cmd : uint32_t { XmitDisable = 0, PixelClock = 1, StreamSetup = 2, XmitEnable = 3, Count = 4 };
+constexpr Cmd cmd_role(uint32_t arg) { return arg < (uint32_t)Cmd::Count ? (Cmd)arg : Cmd::Count; }
+
+// The HDMI monitor's limit (EDID HF-VSDB / max TMDS), as the pixel clock the table may carry: <= 600 MHz; > 340 MHz only with SCDC; 0 = no HDMI 2.0 block =
+// HDMI 1.x: 340 MHz is not promised either -> the DVI limit (165 MHz) stays, as in stage H1.
+constexpr uint32_t sink_limit_khz(bool hasHf, uint32_t hfMaxTmdsKhz, bool scdc) {
+    if (!hasHf) return n48dp2h::kMaxDviKhz;
+    const uint32_t cap = hfMaxTmdsKhz ? (hfMaxTmdsKhz < kMaxTmdsKhz ? hfMaxTmdsKhz : kMaxTmdsKhz) : kScrambleFromKhz;
+    return scdc ? cap : (cap < kScrambleFromKhz ? cap : kScrambleFromKhz);
+}
+// The DisplayPort-shaped limit the table builder takes (n48dp2r::link_max_khz(link, 4) = pixel kHz)
+constexpr uint32_t link_khz_for(uint32_t pixKhz) { return (uint32_t)(((uint64_t)pixKhz * 24ull + 31ull) / 32ull); }
+
+// The plan of a change mode `from` -> `mode` of the table, on the HDMI row. Why::Ok or the reason nothing is planned.
+inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from, const n48dp2r::Image *boot60, bool scdc, uint32_t limitKhz, ModeSet::Plan &scratch, n48dp2r::Plan &out) {
+    using namespace n48dp2r;
+    out = {};
+    if (!find(tb, mode) || !find(tb, from)) return Why::Mode;
+    if (mode == from) return Why::Same;
+    ModeSet::Target t{};
+    if (!timing(tb, mode, t.to) || !timing(tb, from, t.from)) return Why::Mode;
+    if (t.to.pixelClockKHz == 0u || t.to.pixelClockKHz > limitKhz || t.to.pixelClockKHz > kMaxTmdsKhz || (t.to.pixelClockKHz > kScrambleFromKhz && !scdc)) return Why::Clock;
+    Image img{};
+    if (mode == 1u) { if (!boot60 || !image_matches(*boot60, t.to)) return Why::Image; img = *boot60; }
+    else { img = find(tb, mode)->image; if (!image_matches(img, t.to)) return Why::Image; }
+    t.otg = t.opp = t.hubp = (uint8_t)kPipe; t.dig = t.link = n48dp2h::kDig; t.hpd = n48dp2h::kHpdSel; t.ddcLine = 3u;
+    t.encoderObjId = 0x2220u; t.connectorObjId = 0x340cu; t.sinkScdc = scdc; t.dp = false;
+    const char *why = nullptr;
+    if (!ModeSet::build(t, scratch, &why) || scratch.ncmds != (size_t)Cmd::Count) return Why::Builder;
+    auto append = [&](const ModeSet::Step &s, uint32_t zero) { if (out.count >= kMaxSteps) return false; out.steps[out.count++] = { s, zero }; return true; };
+    bool inserted = false; uint32_t dmubSeen = 0u;
+    for (size_t i = 0; i < scratch.count; ++i) {
+        ModeSet::Step s = scratch.steps[i];
+        if (s.op == ModeSet::Op::Aux || s.op == ModeSet::Op::Train || s.op == ModeSet::Op::Copy) return Why::Shape;      // no DisplayPort link, no copies
+        if (s.op == ModeSet::Op::Dmub) { if (s.arg != dmubSeen++) return Why::Shape; if (!append(s, 0u)) return Why::Length; continue; }      // in order 0..3
+        if (s.op == ModeSet::Op::Scdc || s.op == ModeSet::Op::WaitFrames || s.op == ModeSet::Op::Delay) { if (!append(s, 0u)) return Why::Length; continue; }
+        const bool write = s.op == ModeSet::Op::Write || s.op == ModeSet::Op::Update;
+        const uint32_t reg = address(s);
+        if (write && reg == kVtg1 && (s.value & 0x80000000u)) {      // the whole model image while OTG1 is stopped, right before VTG1 is switched on again
+            if (inserted) return Why::Shape;
+            for (unsigned j = 0; j < kFields; ++j) {
+                const Field f = field(j);
+                if (!f.reg || !append({ ModeSet::Op::Update, 2, false, f.reg - kSeg2, f.mask, img.bits[j], 0, "model field" }, f.write_zero)) return Why::Length;
+            }
+            inserted = true;
+        }
+        if (write && owned(reg)) {      // the builder's own guesses never overwrite a field the image owns
+            if (s.op == ModeSet::Op::Write) {
+                if (reg != kVtg1) continue;
+                s.op = ModeSet::Op::Update; s.mask = 0x80000000u;
+            } else s.mask &= ~owned(reg);
+            s.value &= s.mask;
+            if (!s.mask) continue;
+        }
+        if (!append(s, 0u)) return Why::Length;
+    }
+    if (!inserted || dmubSeen != (uint32_t)Cmd::Count) return Why::Shape;
+    out.mode = mode; out.from = from; out.pix_khz = t.to.pixelClockKHz; out.htotal = t.to.hTotal(); out.vtotal = t.to.vTotal();
+    return Why::Ok;
+}
+}   // namespace n48dp2hr
+#endif

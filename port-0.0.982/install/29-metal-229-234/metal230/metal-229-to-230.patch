@@ -1,0 +1,57 @@
+3586c3586,3618
+< #define N48_RES_IVARS NSUInteger _prot; int _respPid; BOOL _respSet; uint64_t _uid; N48Heap *_hpHeap; NSUInteger _hpOff, _hpSize; uint64_t _hpId; BOOL _hpAl;
+---
+> #define N48_RES_IVARS uint64_t _busySer230; NSUInteger _prot; int _respPid; BOOL _respSet; uint64_t _uid; N48Heap *_hpHeap; NSUInteger _hpOff, _hpSize; uint64_t _hpId; BOOL _hpAl;
+> // Metal 230 (28 Nov 2026): RESOURCE COMPLETION FOR APPLE'S OPENGL LAYER. AppleMetalOpenGLRenderer asks a resource whether the GPU is done with
+> // it (-isComplete / -waitUntilComplete, Metal SPI) before it writes its staging buffers again: it keeps a ring of staging buffers per texture upload
+> // and rewrites them after the command buffer that reads them was committed. These answered YES / returned at once, so the CPU overwrote a staging
+> // buffer before the GPU copied it: a texture got the pixels of a LATER upload (League of Legends client: every title-bar icon showed its
+> // neighbour's; lol-test/glatlas: 74 of 300 cells wrong). Now -commit stamps every resource the command buffer uses with its fence serial (T1 pool),
+> // and a GL client's resource is complete when that serial has completed; -waitUntilComplete flushes the batch and waits (<= 2 s, then gives up
+> // with a log line). Other processes (WindowServer, QuartzCore) keep the old answers. Off: /private/tmp/n48m-noreswait230.
+> static BOOL n48_is_gl_client(void);
+> static void n48b_flush(int why);
+> static BOOL n48res230_on(void) {
+>     static _Atomic int st; int v = atomic_load(&st);
+>     if (!v) { v = (n48_is_gl_client() && !n48_is_ws() && access("/private/tmp/n48m-noreswait230", F_OK) != 0) ? 1 : 2; atomic_store(&st, v);
+>         if (v == 1) N48LOG("Metal 230: resource completion is real for this OpenGL client (-isComplete / -waitUntilComplete follow the GPU; /private/tmp/n48m-noreswait230 turns it off)"); }
+>     return v == 1;
+> }
+> static BOOL n48res230_done(uint64_t s) {
+>     if (!s || !N48P.on || !n48res230_on()) return YES;
+>     BOOL done = YES;
+>     pthread_mutex_lock(&N48P.mu);
+>     for (size_t i = 0; i < N48P.p.npend; i++) if (N48P.p.pend[i] == s) { done = NO; break; }
+>     pthread_mutex_unlock(&N48P.mu);
+>     return done;
+> }
+> static void n48res230_wait(uint64_t s) {
+>     if (n48res230_done(s)) return;
+>     n48b_flush(5);
+>     const uint64_t t0 = n48_now();
+>     while (!n48res230_done(s)) {
+>         if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); return; }
+>         usleep(50);
+>     }
+> }
+3599,3601c3631,3635
+<     - (BOOL)isComplete { return YES; } \
+<     - (BOOL)isWriteComplete { return YES; } \
+<     - (void)waitUntilComplete {} \
+---
+>     - (BOOL)isComplete { return n48res230_done(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
+>     - (BOOL)isWriteComplete { return n48res230_done(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
+>     - (void)waitUntilComplete { n48res230_wait(__atomic_load_n(&_busySer230, __ATOMIC_ACQUIRE)); } \
+>     - (void)n48MarkBusy230:(uint64_t)s_ { uint64_t o_ = __atomic_load_n(&_busySer230, __ATOMIC_RELAXED); \
+>         while (s_ > o_ && !__atomic_compare_exchange_n(&_busySer230, &o_, s_, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {} } \
+3715a3750
+> - (void)n48MarkBusy230:(uint64_t)s;   // Metal 230
+4318a4354
+> - (void)n48MarkBusy230:(uint64_t)s;   // Metal 230
+8772a8809,8814
+>     if (_pser && n48res230_on()) {   // Metal 230: every resource this buffer uses is busy until its fence serial completes
+>         for (id o in _refs) {
+>             if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
+>             else if ([o isKindOfClass:[N48Texture class]]) { [(N48Texture *)o n48MarkBusy230:_pser]; id pt = [(N48Texture *)o parentTexture]; if ([pt isKindOfClass:[N48Texture class]]) [(N48Texture *)pt n48MarkBusy230:_pser]; }
+>         }
+>     }

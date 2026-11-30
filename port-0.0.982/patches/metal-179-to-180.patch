@@ -1,0 +1,125 @@
+--- Navi48Device.m.179	2026-11-21 12:17:49
++++ Navi48Device.m	2026-11-21 12:36:16
+@@ -135,6 +135,7 @@
+ - (void)commitAndWaitUntilSubmitted;   // Metal 160: Apple's OpenGL layer flushes with this
+ - (void)waitUntilScheduled;   // Metal 178
+ - (void)waitUntilCompleted;   // Metal 178
++- (void)addScheduledHandler:(void (^)(id))h;   // Metal 180
+ - (void)presentDrawable:(id)d;   // Metal 152: the base class presents from a scheduled handler
+ - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t;
+ - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t;
+@@ -3459,7 +3460,7 @@
+     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = len,
+         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT };
+-    if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) bc.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
++    if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;   // Metal 180: any buffer may back a texture buffer (was: OpenGL processes only)
+     if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT; // M59
+     if (n48rt_enabled) bc.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR; // M72
+     // Metal 52 BEGIN buffer_usage: step B. The usage a buffer needs before vkGetBufferDeviceAddress may be asked.
+@@ -3537,7 +3538,7 @@
+     if (!n48hm_import_range((uintptr_t)p, len, N48R.hostAlign, 0, NULL)) NCFAIL(113, @"pointer %p / length %lu invalid or not aligned to %llu (page-aligned page-multiple memory only)", p, (unsigned long)len, (unsigned long long)N48R.hostAlign);
+     if (len > N48_IMPORT_MAX_BO) NCFAIL(114, @"length %lu > %llu MiB (the N48N per-BO import limit)", (unsigned long)len, (unsigned long long)(N48_IMPORT_MAX_BO >> 20));
+     VkResult r = n48_create_host_buffer(len, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+-                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0), &_vkbuf);
++                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (!n48_is_ws() ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0), &_vkbuf);   // Metal 180
+     if (r != VK_SUCCESS) { _vkbuf = VK_NULL_HANDLE; NCFAIL(115, @"vkCreateBuffer = %d", r); }
+     VkMemoryHostPointerPropertiesEXT hp = { .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT };
+     uint64_t timp_ = n48_now();
+@@ -3847,6 +3848,7 @@
+     N48Texture *_root; MTLTextureSwizzleChannels _swz;
+     N48Buffer *_gl94Buffer; VkBufferView _gl94BufferView; PFN_vkDestroyBufferView _gl94DestroyView;
+     unsigned _aspects, _samples;   // bundle 10: _aspects = every VkImageAspect of a depth/stencil format (0 = colour: colour, view, IOSurface- and buffer-backed textures); _samples = the sample count (0 = 1)
++    BOOL _cubeOK;   // Metal 180: the image was created CUBE_COMPATIBLE (a cube, or a square 2D array of 6n slices)
+     unsigned _tdk;   // bundle 9: N48TD_K_* (0 = 2D, so IOSurface-, buffer-backed and view textures stay 2D); _layers is also set for cube (6) and 2DArray (arrayLength)
+     BOOL _is1D, _arr1D; NSUInteger _layers;   // m11h3: MTLTextureType1D / 1DArray (VkImageType 1D, arrayLayers = _layers); 2D textures keep _is1D NO, _layers 0
+     // m11h9: mip levels (2D and 3D), 3D textures (VkImageType 3D, _depth slices) and A8 (the view carries a swizzle, so an identity view per level is made on demand for attachments / storage)
+@@ -4127,6 +4129,7 @@
+     if (n48_m3_status() == N48M3_ENABLED) _m3ImageUsage = ic.usage;
+     VkResult r = vkCreateImage(N48R.dev, &ic, NULL, &_img);
+     if (r != VK_SUCCESS) { if (err) *err = n48_err(32, [NSString stringWithFormat:@"vkCreateImage = %d", r]); return nil; }
++    _cubeOK = (icf & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0;   // Metal 180
+     VkMemoryRequirements mr; vkGetImageMemoryRequirements(N48R.dev, _img, &mr);
+     int mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+     if (n48_heap_context) { // M65: no per-resource memory allocation/accounting
+@@ -4802,7 +4805,7 @@
+     }
+     N48Texture *root = _root ? _root : self;
+     n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
+-    const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
++    const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
+     if (why != N48VT_OK) {
+         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
+                (unsigned long)lv.length, (unsigned long)sl.location, (unsigned long)sl.length, (unsigned long)[self textureType], (unsigned long)(_levels ? _levels : 1), n48vt_slices(_tdk, (unsigned)_layers), _root ? " (itself a view)" : "", n48vt_why(why)); return nil; }
+@@ -7135,7 +7138,7 @@
+ 
+ @interface N48CommandBuffer : _MTLCommandBuffer {
+     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
+-    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
++    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+@@ -7982,7 +7985,7 @@
+     }
+     if (s == 2) return YES;
+     void *fr[12]; const int n = backtrace(fr, 12);
+-    for (int i = 1; i < n; i++) { Dl_info di; if (dladdr(fr[i], &di) && di.dli_saddr == sym) return YES; }
++    for (int i = 1; i < n && i < 6; i++) { const uintptr_t a = (uintptr_t)fr[i], b = (uintptr_t)sym; if (a > b && a - b < 0x6F4u) return YES; }   // Metal 180: inside gldPresentFramebufferData itself (0x6F3 bytes on macOS 26.7; dladdr's nearest export also matched the internal functions after it)
+     return NO;
+ }
+ - (void)commitAndWaitUntilSubmitted {
+@@ -8169,10 +8172,11 @@
+ - (void)n48SetFenceBox:(id)box fence:(VkFence)f { _fbox = box; _fence = f; }   // Metal 178
+ // Metal 178: may this command buffer wait in a batch? Only when nothing outside this process's GPU order depends on WHEN it is submitted.
+ - (BOOL)n48Batchable {
+-    if (_encErr || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;
++    if (_encErr || _schedH || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;   // Metal 180: _schedH (MoltenVK presents its drawable from a scheduled handler)
+     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
+     return r;
+ }
++- (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Metal 180: whoever waits for "scheduled" is told at once (never batched)
+ - (void)waitUntilScheduled { n48b_flush(N48B_WAIT); [super waitUntilScheduled]; }   // Metal 178: a waiter never waits for the batch timer
+ - (void)waitUntilCompleted { n48b_flush(N48B_WAIT); [super waitUntilCompleted]; }
+ - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb {
+@@ -8438,7 +8442,7 @@
+             VkDescriptorPoolSize sz[8] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
+                                            { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
+             VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
+-            if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};
++            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Metal 180: texture buffers for every application
+             VkDescriptorPool reuse_ = n48_dp_take();   // P1: a fence-cleared, reset pool of an earlier command buffer (VK_NULL_HANDLE when OFF)
+             if (reuse_) _pool = reuse_;
+             else {
+@@ -8569,7 +8573,7 @@
+             }
+             break;
+         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: {
+-            if (!atomic_load_explicit(&n48gl_live, memory_order_relaxed) || p->binding < 32 || p->binding >= 160 || p->count > 160-p->binding) { [self n48Fail:@"invalid GL texel-buffer binding"]; return NO; }
++            if (n48_is_ws() || p->binding < 32 || p->binding >= 160 || p->count > 160-p->binding) { [self n48Fail:@"invalid texel-buffer binding"]; return NO; }   // Metal 180: not only OpenGL
+             w[i].pTexelBufferView=&bv[nbi];
+             for (uint32_t k=0;k<p->count;k++) {
+                 N48Texture *t=st->tex[p->binding-32+k]; bv[nbi]=[t n48GLBufferView];
+--- n48_texdesc.h.179	2026-11-20 02:09:53
++++ n48_texdesc.h	2026-11-21 12:35:23
+@@ -74,6 +74,9 @@
+         if (depth != 1) { o->why = "a 2D-array texture has depth 1"; return 0; }
+         if (usage & N48TD_USE_SHADERWRITE) o->noStorage = 1;   // Metal 87: see the cube case
+         o->kind = N48TD_K_2DARRAY; o->imageType = N48TD_VK_IMAGE_2D; o->viewType = N48TD_VK_VIEW_2D_ARRAY; o->layers = (unsigned)arrayLength; o->flags = 0; o->layersIvar = (unsigned)arrayLength;
++        // Metal 180: a square array of a multiple of six slices may be viewed as a cube (MoltenVK makes every VkImage with CUBE_COMPATIBLE a 2D-array
++        // texture and its cube VkImageView a Metal cube view of it; Euro Truck Simulator 2's Vulkan renderer). Vulkan wants that decided at image creation.
++        if (w == h && arrayLength >= 6 && arrayLength % 6 == 0) o->flags = N48TD_VK_CREATE_CUBE_COMPATIBLE;
+         o->ok = 1; return 1;
+     }
+     // ---- the types accepted before build 9: this block is the old check, unchanged ----
+--- n48_gl94_buffer.inc.179	2026-11-20 02:09:53
++++ n48_gl94_buffer.inc	2026-11-21 12:35:23
+@@ -1,5 +1,6 @@
+-// Entered only for GL's buffer-backed type 9; no image, copies or image barriers.
+-if (atomic_load_explicit(&n48gl_live, memory_order_relaxed) && d.textureType == MTLTextureTypeTextureBuffer) {
++// Entered only for a buffer-backed type 9 (texture buffer); no image, copies or image barriers. Metal 180: every application but WindowServer
++// (MoltenVK makes each uniform texel VkBufferView such a texture), not only Apple's OpenGL renderer.
++if (!n48_is_ws() && d.textureType == MTLTextureTypeTextureBuffer) {
+     if (!n48gl94_buffer_format((unsigned)_pf) || d.height != 1 || d.depth != 1 || d.arrayLength != 1 || d.mipmapLevelCount != 1 || d.sampleCount != 1 || (d.usage & MTLTextureUsageRenderTarget)) BFAIL(194,@"unsupported GL texture-buffer descriptor");
+     if (![b isKindOfClass:[N48Buffer class]] || [b device] != dev || !n48_radv_open(err)) BFAIL(194,@"invalid GL texture-buffer backing");
+     if (!n48gl94_buffer_range(_w,_fmt->bpp,off,[b length],N48R.lim.minTexelBufferOffsetAlignment,N48R.lim.maxTexelBufferElements)) BFAIL(194,@"GL texture-buffer offset/range exceeds buffer or Vulkan alignment/element limit");

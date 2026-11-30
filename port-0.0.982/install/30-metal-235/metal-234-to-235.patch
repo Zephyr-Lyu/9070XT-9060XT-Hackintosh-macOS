@@ -1,0 +1,49 @@
+--- $HOME/rdna4-build/metal-build/src/Navi48Device.m.234	2026-11-29 08:56:54
++++ $HOME/rdna4-build/metal-build/src/Navi48Device.m	2026-11-29 08:56:54
+@@ -2020,6 +2020,16 @@
+     static _Atomic int v; int x = atomic_load(&v);
+     if (!x) { char b[16] = ""; x = (access("/private/tmp/n48m-no10bit", F_OK) != 0 && n48s_fb_string(CFSTR("RDNA4,HDRSwitch"), b, sizeof b) && (atoi(b) & 128)) ? 1 : 2; atomic_store(&v, x); }
+     return x == 1;
++}
++// Metal 235: the Metal 227 rule in SDR too (main monitor): a composite presents only into a surface a final pass has targeted (since that id
++// was last identified). In a scaled HiDPI mode a WORKING surface (the large composite CoreDisplay scales down) inherited the id of a former
++// scanout surface that the kernel's table still maps to the pipe: its unfinished composites (window by window) were presented = glass sidebars
++// fading / missing on hover (29 Nov 2026), fixed only by a mode change. Kill file /private/tmp/n48m-nofinalrule235 (looked at once a second).
++static int n48s_finalrule235(void) {
++    static _Atomic uint64_t next; static _Atomic int val = 1;
++    uint64_t now = n48_now(), nx = atomic_load(&next);
++    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nofinalrule235", F_OK) != 0);
++    return atomic_load(&val);
+ }
+ // Metal 227: is macOS in HDR mode on the main monitor (asked at most every 300 ms; no lock held).
+ static int n48s_hdr_wanted(void) {
+@@ -2568,7 +2578,7 @@
+                    sid, w, h, bpr, size, pitch, bt, test ? " (N48M_TEST_DISPFLIP: backtrace signal waived)" : "");
+             ok = size && pitch && (bt || test);
+             if (ok) n48cc_put(&N48S.cc, sid, (uint64_t)(uintptr_t)base, w, h, bpr, alloc, 1);
+-            if (ok && N48S.hdrWas) { n48df_t *m_ = &N48S.sm; for (int i_ = 0; i_ < m_->nscan; i_++) if (m_->scan_id[i_] == sid) { memmove(&m_->scan_id[i_], &m_->scan_id[i_ + 1], sizeof m_->scan_id[0] * (size_t)(m_->nscan - i_ - 1)); m_->nscan--; break; } }   // Metal 227: a new surface under an old id: its role is learnt again
++            if (ok && (N48S.hdrWas || n48s_finalrule235())) { n48df_t *m_ = &N48S.sm; for (int i_ = 0; i_ < m_->nscan; i_++) if (m_->scan_id[i_] == sid) { memmove(&m_->scan_id[i_], &m_->scan_id[i_ + 1], sizeof m_->scan_id[0] * (size_t)(m_->nscan - i_ - 1)); m_->nscan--; break; } }   // Metal 227: a new surface under an old id: its role is learnt again
+             if (ok) { N48S.ndisp++; N48LOG("scanout: display surface #%d identified: IOSurface id %u (expect 3 per WindowServer; counted once per surface id, later textures of the same surface hit the classify cache)", N48S.ndisp, sid); }
+         }
+     }
+@@ -2628,6 +2638,7 @@
+ // first 30 extent samples, and returns whether it may take a slot.
+ static BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cbno, const n48df_wr_t *wr, int *pinst, int *ptent, uint32_t *pgen) {
+     const int hdr_ = n48s_hdr_wanted();   // Metal 227: read before the lock
++    const int fr235 = n48s_finalrule235();   // Metal 235: the same rule in SDR
+     pthread_mutex_lock(&N48S.mu);
+     if (pgen) *pgen = N48XG.gen;   // Metal 49: the table generation this frame's size gate is judged under (n48s_plan refuses the slot if it moved)
+     int pi = N48X_PLAN_DP, tent = 0;
+@@ -2659,8 +2670,10 @@
+     // presented (un-encoded picture between the encoded ones = the brightness pumping). So in HDR mode a composite presents only into a
+     // surface a final pass has targeted SINCE HDR came on (and since that id was last identified, n48s_classify); the table says nothing.
+     int known_ = N48S.m6.latch && !tent;
+-    if (!apx && hdr_) {
+-        if (!N48S.hdrWas) { N48S.hdrWas = 1; am->nscan = 0; N48LOG("scanout: HDR mode ON: composite frames now present only into surfaces a final pass has targeted since (the scanout flags start empty)"); }
++    if (!apx && (hdr_ || fr235)) {
++        if (hdr_ && !N48S.hdrWas) { N48S.hdrWas = 1; am->nscan = 0; N48LOG("scanout: HDR mode ON: composite frames now present only into surfaces a final pass has targeted since (the scanout flags start empty)"); }
++        if (!hdr_ && N48S.hdrWas) { N48S.hdrWas = 0; N48LOG("scanout: HDR mode OFF: the final-pass rule stays on (Metal 235)"); }
++        { static int told235; if (!hdr_ && !told235) { told235 = 1; N48LOG("Metal 235: SDR composite frames present only into surfaces a final pass has targeted (kill file /private/tmp/n48m-nofinalrule235)"); } }
+         if ((mask & N48DF_W_DRAW_FINAL) && sid && !n48df_is_scan(am, sid) && am->nscan >= N48DF_MAX_SURF) { memmove(&am->scan_id[0], &am->scan_id[1], sizeof am->scan_id[0] * (N48DF_MAX_SURF - 1)); am->nscan = N48DF_MAX_SURF - 1; }   // the oldest id leaves: the table never refuses a final target
+         known_ = 0;
+     } else if (!apx && N48S.hdrWas) { N48S.hdrWas = 0; N48LOG("scanout: HDR mode OFF: the kernel's surface table decides again"); }

@@ -1,0 +1,47 @@
+--- Navi48Device.m.230	2026-11-28 20:23:40
++++ Navi48Device.m	2026-11-28 20:23:41
+@@ -5408,7 +5408,7 @@
+         if (v) v->_vparent=self; return v;
+     }
+     N48Texture *root = _root ? _root : self;
+-    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
++    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D;   // Metal 231: 3D views for every client (Edge's Maps)
+     const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
+     if (why != N48VT_OK) {
+         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
+@@ -5425,7 +5425,7 @@
+ - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf {
+     // Metal 71 (reviewer): Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
+     // which is still exactly what a one-level 2D texture gets)
+-    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk)) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
++    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
+                  swizzle:(MTLTextureSwizzleChannels){ MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha }];
+ }
+ - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf textureType:(MTLTextureType)tt levels:(NSRange)lv slices:(NSRange)sl {
+@@ -5445,7 +5445,8 @@
+     // Edge's WebGL canvas (a small surface whose rows are padded: path (b)) asks for exactly such identity views (Metal 40 log: 6980).
+     n48vt_t gl94vt = {0};
+     const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
+-    if (gl94) {
++    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1);   // Metal 231: a 3D root takes the GL view rules (3D -> 3D, slice 0, a level range)
++    if (glv) {
+         int why = n48gl94_view(root->_tdk, n48gl94_slices(root->_tdk,(unsigned)root->_layers), root->_levels ?: 1,
+             root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);
+         if (why) VFAIL(98,@"GL view: %s",n48vt_why(why));
+@@ -5482,13 +5483,13 @@
+     _root = root; _dev = root->_dev; _pf = pf; _fmt = f; _usage = root->_usage; _opts = root->_opts; _swz = swz;
+     _vlevel = (uint32_t)level; _vslice = (uint32_t)slice; _w = MAX((NSUInteger)1, root->_w >> level); _h = MAX((NSUInteger)1, root->_h >> level);   // Metal 48: the level's own size
+     if (swz.red > 5 || swz.green > 5 || swz.blue > 5 || swz.alpha > 5) VFAIL(97, @"bad swizzle");
+-    if (root->_is3D && !gl94) VFAIL(99, @"views of 3D textures are not implemented");
++    if (root->_is3D && !glv) VFAIL(99, @"views of 3D textures are not implemented");
+     VkComponentMapping vcm = n48_view_map(f, swz);   // composes the client swizzle with the format's own (A8: (0,0,0,R))
+     _levels = nlev; _depth = 1; _viewSwz = YES;   // Metal 67: the view's own level count
+     _tdk = kind; _layers = kind == N48TD_K_2D ? 0 : nsl;   // Metal 71: textureType / arrayLength / n48SliceCount answer for the view's own type
+-    if (gl94) { _is3D=root->_is3D; _is1D=root->_is1D; _arr1D=kind==N48TD_K_1DARRAY; _depth=MAX((NSUInteger)1,root->_depth >> level); _samples=root->_samples; _aspects=root->_aspects; _layers=gl94vt.layersIvar; }
++    if (glv) { _is3D=root->_is3D; _is1D=root->_is1D; _arr1D=kind==N48TD_K_1DARRAY; _depth=MAX((NSUInteger)1,root->_depth >> level); _samples=root->_samples; _aspects=root->_aspects; _layers=gl94vt.layersIvar; }
+     VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = [root vkImage],
+-        .viewType = gl94 ? (VkImageViewType)gl94vt.vkViewType : kind == N48TD_K_CUBEARRAY ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : kind == N48TD_K_CUBE ? VK_IMAGE_VIEW_TYPE_CUBE : kind == N48TD_K_2DARRAY ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, .format = f->vk,
++        .viewType = glv ? (VkImageViewType)gl94vt.vkViewType : kind == N48TD_K_CUBEARRAY ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : kind == N48TD_K_CUBE ? VK_IMAGE_VIEW_TYPE_CUBE : kind == N48TD_K_2DARRAY ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, .format = f->vk,
+         .components = vcm, .subresourceRange = { n48gl108_stencil_view(gl94,root->_pf,pf) ? VK_IMAGE_ASPECT_STENCIL_BIT : root->_aspects ? n48dp_view_aspect(root->_aspects) : VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)nlev, (uint32_t)slice, (uint32_t)nsl } };
+     VkResult r = vkCreateImageView(N48R.dev, &vc, NULL, &_view);
+     if (r != VK_SUCCESS) VFAIL(98, @"vkCreateImageView = %d", r);

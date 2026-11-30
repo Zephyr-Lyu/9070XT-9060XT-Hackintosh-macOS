@@ -1,0 +1,25 @@
+#include "h264_stream.h"
+
+/* Values transcribed from ref/kernel/vcn_service_pure.h:createValid.
+ * This is a caller preflight, not an ABI extension or replacement kernel gate. */
+int n48_create_valid(const struct n48v_create *c) {
+    /* Kernel 0.0.939: VP9 profile 0. */
+    if (c && c->codec == N48V_CODEC_VP9)
+        return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
+            c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 0 || c->profile == 2 /* 10-bit: kernel 0.0.998 */) && !c->level && c->max_dpb == N48V_VP9_SLOTS;
+    /* Kernel 0.0.941: HEVC Main. */
+    if (c && c->codec == N48V_CODEC_HEVC)
+        return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
+            c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 1 || c->profile == 2 /* Main10: kernel 0.0.942 */) &&
+            !c->level && c->max_dpb >= 2 && c->max_dpb <= 17;
+    if (!c || c->version != 1 || c->codec != N48V_CODEC_H264 || c->reserved ||
+        c->width < 16 || c->width > 4096 || c->height < 16 || c->height > 2304 ||
+        ((c->width | c->height) & 1) || !c->max_dpb || c->max_dpb > 17 ||
+        (c->profile != 66 && c->profile != 77 && c->profile != 100)) return 0;
+    switch (c->level) {
+    case 10: case 11: case 12: case 13: case 20: case 21: case 22:
+    case 30: case 31: case 32: case 40: case 41: case 42:
+    case 50: case 51: case 52: case 60: case 61: case 62: return 1;
+    default: return 0;
+    }
+}

@@ -1,0 +1,119 @@
+--- src/Navi48Device.m.181	2026-11-22 01:41:34
++++ src/Navi48Device.m	2026-11-22 01:42:23
+@@ -7795,6 +7795,59 @@
+     [cb commit];
+ }
+ // Metal 54 END catchup
++// ---- Metal 182 (22 Nov 2026): a SIGNAL-ONLY command buffer may overtake a blocked event wait of its own queue ----
++// -encodeWaitForEvent: is emulated on the CPU: the queue's submission thread (Metal's com.Metal.CommandQueueDispatch, one per queue)
++// blocks before vkQueueSubmit until the event reaches the value. MoltenVK (Euro Truck Simulator 2 with -rdevice vk) signals a swapchain
++// image's acquire semaphore with an ephemeral command buffer that holds nothing but -encodeSignalEvent:, committed on the SAME queue when
++// the image becomes available, i.e. possibly AFTER the submission that waits for it. The waiting buffer blocked that queue's thread, the
++// signal buffer queued behind it never ran: the game hung on entering the world and died 60 s later (vkWaitForFences -> DEVICE_LOST).
++// Rule: when a buffer with no encoder, no wait, no drawable and no surface work is committed, its signals are registered as promises of
++// its queue. A blocked wait of that queue that a promise covers (same event, value >= the wanted one) sets the event on the CPU and goes
++// on; the signal buffer's own later signal does not move the event back. A wait still blocked after 1 s is logged with the promises seen.
++// Off: /private/tmp/n48m-nosigovertake (latched per process).
++#define N48SO_MAX 64
++static struct { void *q, *cb; __unsafe_unretained id ev; uint64_t v; BOOL used; } N48SO[N48SO_MAX];   // ev retained by hand (CFRetain / CFRelease)
++static int n48so_n; static pthread_mutex_t n48so_mu = PTHREAD_MUTEX_INITIALIZER;
++static BOOL n48so_on(void) {
++    static _Atomic int st; int s = atomic_load(&st);
++    if (!s) { s = access("/private/tmp/n48m-nosigovertake", F_OK) == 0 ? 2 : 1; atomic_store(&st, s); }
++    return s == 1;
++}
++static void n48so_add(void *q, void *cb, id ev, uint64_t v) {
++    pthread_mutex_lock(&n48so_mu);
++    if (n48so_n == N48SO_MAX) { CFRelease((__bridge CFTypeRef)N48SO[0].ev); memmove(&N48SO[0], &N48SO[1], sizeof N48SO[0] * (N48SO_MAX - 1)); memset(&N48SO[N48SO_MAX - 1], 0, sizeof N48SO[0]); n48so_n--; }
++    N48SO[n48so_n].q = q; N48SO[n48so_n].cb = cb; N48SO[n48so_n].ev = ev; CFRetain((__bridge CFTypeRef)ev); N48SO[n48so_n].v = v; N48SO[n48so_n].used = NO; n48so_n++;
++    pthread_mutex_unlock(&n48so_mu);
++}
++// the highest promised value >= v for (q, ev); 0 = none. Marks the promise used.
++static uint64_t n48so_take(void *q, id ev, uint64_t v) {
++    uint64_t best = 0;
++    pthread_mutex_lock(&n48so_mu);
++    for (int i = 0; i < n48so_n; i++) if (N48SO[i].q == q && N48SO[i].ev == ev && N48SO[i].v >= v && N48SO[i].v > best) best = N48SO[i].v;
++    if (best) for (int i = 0; i < n48so_n; i++) if (N48SO[i].q == q && N48SO[i].ev == ev && N48SO[i].v <= best) N48SO[i].used = YES;
++    pthread_mutex_unlock(&n48so_mu);
++    return best;
++}
++// called when the signal buffer signals: YES = this signal was already done early (skip it if it would move the event back); entries dropped
++static BOOL n48so_done(void *cb, id ev, uint64_t v) {
++    BOOL used = NO;
++    pthread_mutex_lock(&n48so_mu);
++    for (int i = 0; i < n48so_n; ) {
++        if (N48SO[i].cb == cb && (ev == nil || (N48SO[i].ev == ev && N48SO[i].v == v))) {
++            if (N48SO[i].used) used = YES;
++            CFRelease((__bridge CFTypeRef)N48SO[i].ev); memmove(&N48SO[i], &N48SO[i + 1], sizeof N48SO[0] * (size_t)(n48so_n - i - 1)); memset(&N48SO[n48so_n - 1], 0, sizeof N48SO[0]); n48so_n--;
++        } else i++;
++    }
++    pthread_mutex_unlock(&n48so_mu);
++    return used;
++}
++static void n48so_dump(id ev) {
++    pthread_mutex_lock(&n48so_mu);
++    int k = 0;
++    for (int i = 0; i < n48so_n; i++) if (N48SO[i].ev == ev) { N48LOG("Metal 182:   promise of this event: queue %p buffer %p value %llu%s", N48SO[i].q, N48SO[i].cb, (unsigned long long)N48SO[i].v, N48SO[i].used ? " (used)" : ""); k++; }
++    N48LOG("Metal 182:   %d promise(s) of this event among %d", k, n48so_n);
++    pthread_mutex_unlock(&n48so_mu);
++}
+ @implementation N48CommandBuffer
+ // ---- Metal 152 (20 Nov 2026): an application's drawable is presented when its frame has been RENDERED, not when it was submitted ----
+ // -presentDrawable: of the framework's base class presents from a scheduled handler, and this bundle reports "scheduled" right after
+@@ -7956,6 +8009,13 @@
+             BOOL have = NO, add = NO;
+             @synchronized (self) { for (int i = 0; i < _nPw; i++) if (_pwS[i] == s) have = YES; if (!have && _nPw < 6) { _pwS[_nPw++] = (IOSurfaceRef)CFRetain(s); add = YES; } }
+             if (add) n48pw_add(s, 1);
++        }
++    }
++    if (_evSig.count && !_evWait.count && !_m77Encoders && !_iot.count && !_iow.count && !_encErr && !_pdr.count && n48so_on()) {   // Metal 182: a signal-only buffer
++        static _Atomic uint64_t nso; const uint64_t k = atomic_fetch_add(&nso, 1) + 1;
++        for (NSArray *w in _evSig) {
++            n48so_add((__bridge void *)_nq, (__bridge void *)self, w[0], [w[1] unsignedLongLongValue]);
++            if (k <= 5 || k % 5000 == 0) N48LOG("Metal 182: signal-only command buffer #%llu %p: event %p value %llu (queue %p)", (unsigned long long)k, (__bridge void *)self, (__bridge void *)w[0], [w[1] unsignedLongLongValue], (__bridge void *)_nq);
+         }
+     }
+     [super commit];
+@@ -8149,7 +8209,30 @@
+         id e = w[0]; uint64_t v = [w[1] unsignedLongLongValue]; uint32_t ms = [w[2] unsignedIntValue];
+         if (![e respondsToSelector:@selector(waitUntilSignaledValue:timeoutMS:)]) { if (err) *err = n48_err(56, @"encodeWaitForEvent: the event cannot be waited on from the CPU"); return NO; }
+         uint64_t t0 = n48_now();
+-        BOOL ok = [(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:ms];
++        BOOL ok;
++        if (!n48so_on()) ok = [(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:ms];
++        else {   // Metal 182: in slices; between them a promise of a later signal-only buffer of this queue may release the wait
++            ok = NO; BOOL said = NO; uint64_t lim = (uint64_t)ms * 1000000ull;
++            for (;;) {
++                const uint64_t el = n48_now() - t0;
++                if (el >= lim) break;
++                uint64_t sl = el < 100000000ull ? 5 : 20; if ((lim - el) / 1000000ull < sl) sl = (lim - el) / 1000000ull + 1;
++                if ([(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:(uint32_t)sl]) { ok = YES; break; }
++                const uint64_t pv = n48so_take((__bridge void *)_nq, e, v);
++                if (pv) {
++                    if ([(id<MTLSharedEvent>)e signaledValue] < pv) [(id<MTLSharedEvent>)e setSignaledValue:pv];
++                    static _Atomic uint64_t nrel; const uint64_t k = atomic_fetch_add(&nrel, 1) + 1;
++                    if (k <= 8 || k % 1000 == 0) N48LOG("Metal 182: wait #%llu for value %llu released by a later signal-only command buffer of this queue (value %llu) after %.3f s", (unsigned long long)k, (unsigned long long)v, (unsigned long long)pv, (double)(n48_now() - t0) / 1e9);
++                    ok = YES; break;
++                }
++                if (!said && n48_now() - t0 > 1000000000ull) {
++                    said = YES;
++                    N48LOG("Metal 182: queue %p buffer %p still waits for event %p (%s, label '%s') value %llu, now %llu", (__bridge void *)_nq, (__bridge void *)self, (__bridge void *)e, object_getClassName(e),
++                           [[(id<MTLSharedEvent>)e label] UTF8String] ?: "", (unsigned long long)v, (unsigned long long)[(id<MTLSharedEvent>)e signaledValue]);
++                    n48so_dump(e);
++                }
++            }
++        }
+         N48LOG("event wait for value %llu: %s after %.3f s", (unsigned long long)v, ok ? "signaled" : "TIMED OUT", (double)(n48_now() - t0) / 1e9);
+         if (!ok) { if (err) *err = n48_err(57, [NSString stringWithFormat:@"encodeWaitForEvent: value %llu not signaled within %u ms", (unsigned long long)v, ms]); return NO; }
+     }
+@@ -8158,7 +8241,9 @@
+ - (void)n48SignalEvents {
+     for (NSArray *w in _evSig) {
+         id e = w[0];
+-        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:[w[1] unsignedLongLongValue]]; N48LOG("event signaled to %llu", [w[1] unsignedLongLongValue]); }
++        const uint64_t sv = [w[1] unsignedLongLongValue];
++        if (n48so_on() && n48so_done((__bridge void *)self, e, sv) && [e respondsToSelector:@selector(signaledValue)] && [(id<MTLSharedEvent>)e signaledValue] >= sv) { N48LOG("Metal 182: event already at %llu (signaled early); left as it is", (unsigned long long)sv); continue; }
++        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:sv]; N48LOG("event signaled to %llu", (unsigned long long)sv); }
+         else N48LOG("encodeSignalEvent: the event cannot be signaled from the CPU; skipped");
+     }
+     _evSig = nil;

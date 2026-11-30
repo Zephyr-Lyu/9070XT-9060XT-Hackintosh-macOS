@@ -1,0 +1,142 @@
+--- Navi48Accel.cpp.015	2026-11-21 06:01:31
++++ Navi48Accel.cpp.016	2026-11-21 06:20:18
+@@ -21,6 +21,7 @@
+ #include <libkern/c++/OSSymbol.h>
+ #include <libkern/OSAtomic.h>
+ #include <pexpert/pexpert.h>
++#include <kern/thread_call.h>   // aux 0.0.16: the statistics refresh
+ #include <mach/kmod.h>
+ #include <IOKit/IODeviceMemory.h>
+ #include <IOKit/pwr_mgt/IOPM.h>
+@@ -191,7 +192,13 @@
+ 	N48_R_IOGraphicsAccelerator2_322 newSharedUserClient() override;
+ 	N48_R_IOGraphicsAccelerator2_348 newCommandQueue() override;
+ 	N48_R_IOGraphicsAccelerator2_329 newDisplayPipe() override;
+-	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) override;   // aux 0.0.5 (G6): slot 239, the 4-argument form (the 5-argument slot 238 is IOService's and reaches this one)
++	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) override;
++	// aux 0.0.16: the family writes its "PerformanceStatistics" dictionary through setProperty; on its way in it gets the GPU temperature and fan
++	// speed from the thermal controller (read-only register reads, no firmware message), the keys AMD's own driver publishes and iStat Menus reads.
++	using IOGraphicsAccelerator2::setProperty;
++	bool setProperty(const OSSymbol *aKey, OSObject *anObject) override;
++	bool setProperty(const OSString *aKey, OSObject *anObject) override;
++	bool setProperty(const char *aKey, OSObject *anObject) override;   // aux 0.0.5 (G6): slot 239, the 4-argument form (the 5-argument slot 238 is IOService's and reaches this one)
+ };
+ 
+ class Navi48EventMachine : public IOAccelEventMachineFast2 {
+@@ -426,6 +433,97 @@
+ 	return *nm == 0;
+ }
+ 
++// ---- aux 0.0.16: thermal controller registers for the statistics ----------------------------------------------------------------------------
++// THM segment 0 on Navi 48 (gfx1201, MP1 14.0.3) is at dword 0x16600 of the register BAR (BAR5), as on Navi 3x (MP1 segment 0 = 0x16000 on both;
++// Linux asic_reg/thm/thm_14_0_2_offset.h): THM_TCON_CUR_TMP (+0x0, CUR_TEMP bits 31:21 in 1/8 C, CUR_TEMP_RANGE_SEL bit 19 = the -49 C range) and
++// CG_TACH_STATUS (+0x15, the fan tachometer period; rpm = 1.5e9 / value, checked against the firmware's reading on the card, 21 Nov 2026).
++// The BAR is mapped once through the generic device-memory list of the GPU's PCI device (no IOPCIFamily dependency: BAR5's range carries tag 0x24).
++static IOMemoryMap *gThmMap;
++static volatile uint32_t *gThmVA;
++static volatile UInt32 gThmState;   // 0 untried, 1 mapping, 2 mapped, 3 unavailable
++static char gThmDiag[160];          // what the lookup saw (published as the accelerator's "N48StatsDiag")
++static bool n48_thm_read(uint32_t *temp, uint32_t *tach) {
++	if (gThmState != 2) {
++		if (!OSCompareAndSwap(0, 1, &gThmState)) return false;
++		const bool on = disp_enabled(gOps);
++		IOService *pci = (on && gCtx && gOps->pci_device) ? (IOService *)gOps->pci_device(gCtx) : nullptr;
++		IOMemoryMap *map = nullptr;
++		const UInt32 count = pci ? pci->getDeviceMemoryCount() : 0u;
++		int used = snprintf(gThmDiag, sizeof gThmDiag, "disp %d ctx %d pci %d ranges %u tags", on ? 1 : 0, gCtx ? 1 : 0, pci ? 1 : 0, (unsigned)count);
++		for (UInt32 i = 0; i < count; i++) {   // IOPCIDevice::getDeviceMemoryWithRegister compares the LOW byte of each range's tag with the BAR register
++			IODeviceMemory *r = pci->getDeviceMemoryWithIndex(i);
++			const unsigned tag = r ? (unsigned)r->getTag() : 0u;
++			if (used > 0 && used < (int)sizeof gThmDiag) used += snprintf(gThmDiag + used, sizeof gThmDiag - (size_t)used, " %x/%llx", tag, r ? (unsigned long long)r->getLength() : 0ull);
++			if (!map && r && (tag & 0xffu) == 0x24u && r->getLength() >= (0x16615u + 1u) * 4u) map = r->map(kIOMapInhibitCache);
++		}
++		if (map && map->getLength() >= (0x16615u + 1u) * 4u) { gThmMap = map; gThmVA = (volatile uint32_t *)map->getVirtualAddress(); OSSynchronizeIO(); gThmState = 2; }
++		else { if (map) map->release(); gThmState = pci ? 3 : 0; return false; }   // no PCI device yet (early in start): try again later; no register BAR: give up
++	}
++	*temp = gThmVA[0x16600u]; *tach = gThmVA[0x16615u];
++	return true;
++}
++static bool n48_stats_fill(OSDictionary *d) {
++	uint32_t t = 0, f = 0;
++	if (!d || !n48_thm_read(&t, &f)) return false;
++	if (t != 0u && t != 0xffffffffu) {
++		const int32_t c8 = (int32_t)(t >> 21) - (((t >> 19) & 1u) ? 49 * 8 : 0);
++		if (c8 > 0 && c8 < 125 * 8) { OSNumber *n = OSNumber::withNumber((unsigned long long)((c8 + 4) / 8), 32); if (n) { d->setObject("Temperature(C)", n); n->release(); } }
++	}
++	if (f != 0xffffffffu) {
++		const uint64_t rpm = f ? 1500000000ull / f : 0u;
++		if (rpm < 10000u) { OSNumber *n = OSNumber::withNumber((unsigned long long)rpm, 32); if (n) { d->setObject("Fan Speed(RPM)", n); n->release(); } }
++	}
++	return true;
++}
++static void n48_stats_augment(const char *key, OSObject *value) {
++	if (!key || strcmp(key, "PerformanceStatistics") != 0) return;
++	(void)n48_stats_fill(OSDynamicCast(OSDictionary, value));
++}
++// The family writes PerformanceStatistics once, early in start (before the device is open), and does not refresh it on this card: every 2 s a
++// thread call copies the dictionary, puts the current readings in and stores it again. The call holds a retain on the accelerator and stops
++// (releasing it) once the accelerator is inactive (terminated) or the kill switch is off.
++static thread_call_t gStatsCall;
++static void n48_stats_tick(thread_call_param_t p0, thread_call_param_t) {
++	IOService *a = (IOService *)p0;
++	if (!a) return;
++	if (a->isInactive() || !n48_aux_on()) { a->release(); return; }
++	OSObject *cur = a->copyProperty("PerformanceStatistics");
++	OSDictionary *cd = OSDynamicCast(OSDictionary, cur);
++	OSDictionary *d = cd ? OSDictionary::withDictionary(cd, cd->getCount() + 2) : OSDictionary::withCapacity(2);
++	if (cur) cur->release();
++	if (d) { if (n48_stats_fill(d)) a->setProperty("PerformanceStatistics", d); d->release(); }
++	static UInt32 shown = 99;
++	if (gThmState != shown && gThmState != 1) {   // the lookup's outcome, once per state change
++		char line[200]; snprintf(line, sizeof line, "state %u (2 = mapped, 3 = no register BAR, 0 = no PCI device yet); %s", (unsigned)gThmState, gThmDiag);
++		a->setProperty("N48StatsDiag", line); shown = gThmState;
++	}
++	uint64_t when = 0; clock_interval_to_deadline(2000, kMillisecondScale, &when);
++	thread_call_enter1_delayed(gStatsCall, nullptr, when);
++}
++static void n48_stats_start(IOService *a) {
++	if (gStatsCall || !a) return;
++	thread_call_t c = thread_call_allocate(n48_stats_tick, (thread_call_param_t)a);
++	if (!c) return;
++	a->retain(); gStatsCall = c;
++	uint64_t when = 0; clock_interval_to_deadline(3000, kMillisecondScale, &when);
++	thread_call_enter1_delayed(c, nullptr, when);
++}
++bool Navi48Accelerator::setProperty(const OSSymbol *aKey, OSObject *anObject) {
++	N48_AUX_ENTER(IOGraphicsAccelerator2::setProperty(aKey, anObject));
++	if (aKey) n48_stats_augment(aKey->getCStringNoCopy(), anObject);
++	return IOGraphicsAccelerator2::setProperty(aKey, anObject);
++}
++bool Navi48Accelerator::setProperty(const OSString *aKey, OSObject *anObject) {
++	N48_AUX_ENTER(IOGraphicsAccelerator2::setProperty(aKey, anObject));
++	if (aKey) n48_stats_augment(aKey->getCStringNoCopy(), anObject);
++	return IOGraphicsAccelerator2::setProperty(aKey, anObject);
++}
++bool Navi48Accelerator::setProperty(const char *aKey, OSObject *anObject) {
++	N48_AUX_ENTER(IOGraphicsAccelerator2::setProperty(aKey, anObject));
++	n48_stats_augment(aKey, anObject);
++	return IOGraphicsAccelerator2::setProperty(aKey, anObject);
++}
++
+ // ---- Navi48Accelerator ------------------------------------------------------------------------------------------------------------------------
+ IOService *Navi48Accelerator::probe(IOService *provider, SInt32 *score) {
+ 	N48_AUX_ENTER(nullptr);
+@@ -449,6 +547,7 @@
+ 	const bool ok = IOGraphicsAccelerator2::start(provider);
+ 	if (ok) registerService();                                                     // AppleParavirtAccelerator::start does the same
+ 	if (ok) n48_link_pci_parent(this);                                             // 0.0.14: visible under the IOPCIDevice (DaVinci Resolve)
++	if (ok) n48_stats_start(this);                                                 // 0.0.16: GPU temperature / fan speed in PerformanceStatistics
+ 	n48_trace(N48_TR_STARTED, ok, (uint64_t)(uintptr_t)this);
+ 	return ok;
+ }
+--- gates/leaves.py.015	2026-11-21 06:01:31
++++ gates/leaves.py	2026-11-21 06:04:07
+@@ -5,7 +5,7 @@
+             185, 346, 347, 348]   # aux 0.0.13 (ABI 5): IOService::stop (the watcher is withdrawn), registerForInterruptType / unregisterInterrupt / setInterruptState (the connect-change interrupt)
+ FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]
+ LEAVES = [
+-    ('Navi48Accelerator',   'IOGraphicsAccelerator2',   [183, 184, 18, 322, 348, 329, 239]),   # IOService::probe, ::start, ::free, newSharedUserClient, newCommandQueue, newDisplayPipe (aux 0.0.3), newUserClient (aux 0.0.5, G6: 'N48N' on the accelerator)
++    ('Navi48Accelerator',   'IOGraphicsAccelerator2',   [183, 184, 18, 322, 348, 329, 239, 75, 76, 77]),   # aux 0.0.16: + IORegistryEntry::setProperty (OSSymbol / OSString / char const* key, OSObject*): GPU temperature and fan speed in PerformanceStatistics.   # IOService::probe, ::start, ::free, newSharedUserClient, newCommandQueue, newDisplayPipe (aux 0.0.3), newUserClient (aux 0.0.5, G6: 'N48N' on the accelerator)
+     ('Navi48EventMachine',  'IOAccelEventMachineFast2', [35]),             # init (the hooked slots are added from TRAMP)
+     ('Navi48Task',          'IOAccelTask',              []),
+     ('Navi48DisplayMachine','IOAccelDisplayMachine',    [267]),            # start(IOPCIDevice*) (aux 0.0.3: the framebuffer walk starts at the GPU's PCI device when display is on)

@@ -1,0 +1,118 @@
+--- src/Navi48Device.m.192	2026-11-22 05:37:40
++++ src/Navi48Device.m	2026-11-22 05:55:00
+@@ -608,6 +608,7 @@
+ #include "n48_gl94.h"
+ #include "n48_gl107.h"
+ #include "n48_mac1.h"   // Metal 192
++#include "n48_psodiag.h"   // Metal 193 (diagnostic)
+ #include "n48_gl108_vk.h"
+ #include "n48_gl94_spv.h"
+ #include "n48_gl94_descriptor.inc"
+@@ -6721,6 +6722,11 @@
+     return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+ }
+ - (void)dealloc {
++    if (!n48_is_ws()) {   // Metal 193 (n48_psodiag.h): who releases render pipelines
++        static _Atomic uint64_t d193; const uint64_t k = atomic_fetch_add(&d193, 1);
++        if (n48pd_take(k, 48, 256)) { char f[820]; n48pd_frames(f, sizeof f, 1, 7);
++            N48LOG("Metal 193 PSO-DIAG dealloc #%llu N48RenderPipelineState %p label '%s'; callers: %s", (unsigned long long)k, (__bridge void *)self, _lbl ? _lbl.UTF8String : "", f); }
++    }
+     if (N48R.ok) {
+         for (NSValue *v in _variants.allValues) vkDestroyPipeline(N48R.dev, (VkPipeline)v.pointerValue, NULL);
+         if (_pl) vkDestroyPipelineLayout(N48R.dev, _pl, NULL);
+@@ -9504,7 +9510,15 @@
+ 
+ // ---- state ----
+ - (void)setRenderPipelineState:(id)pso {
+-    if (![pso isKindOfClass:[N48RenderPipelineState class]]) { N48LOG("setRenderPipelineState: not an N48RenderPipelineState"); return; }
++    if (![pso isKindOfClass:[N48RenderPipelineState class]]) {
++        N48LOG("setRenderPipelineState: not an N48RenderPipelineState");
++        if (!n48_is_ws()) {   // Metal 193 (n48_psodiag.h): what was passed and by whom
++            static _Atomic uint64_t n193; const uint64_t k = atomic_fetch_add(&n193, 1);
++            if (n48pd_take(k, 24, 256)) { char w[160], f[820]; n48pd_what((__bridge const void *)pso, w, sizeof w); n48pd_frames(f, sizeof f, 1, 7);
++                N48LOG("Metal 193 PSO-DIAG set #%llu encoder %p: %s; callers: %s", (unsigned long long)k, (__bridge void *)self, w, f); }
++        }
++        return;
++    }
+     if (_gl92Live) {
+         _gl92Draw = [pso n48GL92]; [self setCullMode:_cull];
+         if (_gl92Draw && n48gl92_line) n48gl92_line([_cb vk], _gl92Width); // restore after a builtin pipeline with static line width
+--- /dev/null	2026-11-22 05:55:16
++++ src/n48_psodiag.h	2026-11-22 05:55:00
+@@ -0,0 +1,56 @@
++#ifndef N48_PSODIAG_H
++#define N48_PSODIAG_H
++// Metal 193 (diagnostic): Premiere Pro 2026 in Metal GPU mode logs ~700 "setRenderPipelineState: not an N48RenderPipelineState" and
++// "draw without a render pipeline state" (Program monitor black, Export UI white) although all of its render pipeline creations succeed and
++// N48RenderPipelineState addresses are reused 3-4 times in a row (objects freed right after creation). This header names, for such a set,
++// what was passed (nil / a freed heap block / a live object of class X) and who passed it, and logs who releases N48RenderPipelineState.
++// Frames are printed as image+offset (static address = image base + offset; look it up with lldb "image lookup -a") plus the dladdr name.
++// Nothing here changes behaviour. Applications only (WindowServer excluded by the callers).
++#include <execinfo.h>
++#include <dlfcn.h>
++#include <malloc/malloc.h>
++#include <string.h>
++#include <stdio.h>
++#include <stdint.h>
++
++// Pure part (host-tested): the image basename of a path.
++static inline const char *n48pd_base(const char *path) {
++    if (!path) return "?";
++    const char *s = strrchr(path, '/');
++    return s ? s + 1 : path;
++}
++// Pure part (host-tested): rate limit - the first `first` events, then every `every`th.
++static inline int n48pd_take(uint64_t k, uint64_t first, uint64_t every) {
++    return k < first || (every && (k % every) == 0);
++}
++
++// Up to `max` frames after `skip`, "img+0xoff(sym+0xoff) | ..." into out.
++static void n48pd_frames(char *out, size_t cap, int skip, int max) {
++    void *fr[32]; int n = backtrace(fr, 32); size_t len = 0; out[0] = 0;
++    for (int i = skip; i < n && i < skip + max && len + 8 < cap; i++) {
++        Dl_info di; memset(&di, 0, sizeof di);
++        int w;
++        if (dladdr(fr[i], &di) && di.dli_fbase) {
++            const uintptr_t off = (uintptr_t)fr[i] - (uintptr_t)di.dli_fbase;
++            if (di.dli_sname) w = snprintf(out + len, cap - len, "%s%s+0x%lx(%.60s+0x%lx)", len ? " | " : "", n48pd_base(di.dli_fname),
++                                           (unsigned long)off, di.dli_sname, (unsigned long)((uintptr_t)fr[i] - (uintptr_t)di.dli_saddr));
++            else w = snprintf(out + len, cap - len, "%s%s+0x%lx", len ? " | " : "", n48pd_base(di.dli_fname), (unsigned long)off);
++        } else w = snprintf(out + len, cap - len, "%s%p", len ? " | " : "", fr[i]);
++        if (w < 0) break;
++        len += (size_t)w; if (len >= cap) { out[cap - 1] = 0; break; }
++    }
++}
++
++// What `p` is, without sending it a message: nil, not a live heap block (freed / not malloc'd), or a live block whose isa resolves to a class
++// symbol in a loaded image (dladdr on the class pointer: no dereference of the class).
++static void n48pd_what(const void *v, char *out, size_t cap) {   // raw pointer: ARC must not retain a freed object here
++    if (!v) { snprintf(out, cap, "nil"); return; }
++    const size_t ms = malloc_size(v);
++    if (!ms) { snprintf(out, cap, "%p: not a live heap block (freed or foreign)", v); return; }
++    const uintptr_t isa = *(const uintptr_t *)v & (uintptr_t)0x00007ffffffffff8ULL;   // x86_64 ISA_MASK (non-pointer isa)
++    Dl_info di; memset(&di, 0, sizeof di);
++    if (isa && dladdr((const void *)isa, &di) && di.dli_sname)
++        snprintf(out, cap, "%p: live block %zu B, isa -> %s (%s)", v, ms, di.dli_sname, n48pd_base(di.dli_fname));
++    else snprintf(out, cap, "%p: live block %zu B, isa -> 0x%lx (not a class symbol in an image)", v, ms, (unsigned long)isa);
++}
++#endif
+--- /dev/null	2026-11-22 05:55:16
++++ src/test-psodiag.m	2026-11-22 05:55:00
+@@ -0,0 +1,17 @@
++#import <Foundation/Foundation.h>
++#import <objc/runtime.h>
++#include "n48_psodiag.h"
++static int fails;
++#define T(c) do { if (!(c)) { printf("FAIL %s\n", #c); fails++; } } while (0)
++__attribute__((noinline)) static void caller(char *f, size_t n) { n48pd_frames(f, n, 1, 7); }
++int main(void) { setvbuf(stdout, NULL, _IONBF, 0); @autoreleasepool {
++  T(!strcmp(n48pd_base("/a/b/c.dylib"), "c.dylib")); T(!strcmp(n48pd_base("x"), "x")); T(!strcmp(n48pd_base(NULL), "?"));
++  T(n48pd_take(0, 24, 256) && n48pd_take(23, 24, 256) && !n48pd_take(24, 24, 256) && n48pd_take(256, 24, 256) && !n48pd_take(300, 24, 256));
++  char w[160], f[820];
++  n48pd_what(NULL, w, sizeof w); T(!strcmp(w, "nil")); printf("%s\n", w);
++  NSObject *o = [NSObject new]; n48pd_what((__bridge const void *)o, w, sizeof w); printf("%s\n", w); T(strstr(w, "OBJC_CLASS_$_NSObject") != NULL);
++  NSMutableArray *a = [NSMutableArray array]; n48pd_what((__bridge const void *)a, w, sizeof w); printf("%s\n", w); T(strstr(w, "live block") != NULL);
++  void *freed = malloc(64); free(freed); n48pd_what(freed, w, sizeof w); printf("%s\n", w);
++  caller(f, sizeof f); printf("frames: %s\n", f); T(strstr(f, "test-psodiag") != NULL); T(strlen(f) < sizeof f);
++  char small[40]; n48pd_frames(small, sizeof small, 0, 7); T(strlen(small) < sizeof small);
++  printf(fails ? "test-psodiag: %d FAIL\n" : "test-psodiag: PASS\n", fails); return fails != 0; } }

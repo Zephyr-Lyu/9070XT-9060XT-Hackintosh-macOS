@@ -1,0 +1,33 @@
+<!doctype html><html><body><script>
+const out=[];
+function run(name, internal, fmt, type, Arr, scale, samp, rows, neg, stage){
+ const c=document.createElement('canvas');c.width=c.height=8;const gl=c.getContext('webgl2');
+ const vt=samp==='isampler2D'?'ivec4':samp==='usampler2D'?'uvec4':'vec4';
+ const VS=`#version 300 es
+precision highp float; precision highp int; precision highp ${samp}; uniform ${samp} s; in float id; out vec4 col;
+void main(){ ${vt} v = texelFetch(s, ivec2(int(id), 0), 0); vec2 p = vec2(v.xy) / ${scale.toFixed(1)}; gl_Position=vec4(p,0,1); col = vec4(vec3(v.zzz)/${scale.toFixed(1)}, 1.0); }`;
+ const FS=`#version 300 es
+precision highp float; in vec4 col; out vec4 o; void main(){o=vec4(0,1,0,1);}`;
+ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o;}
+ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(pr,0,'id');gl.linkProgram(pr);gl.useProgram(pr);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,1,2,3,4,5]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,1,gl.FLOAT,false,0,0);
+ const S=scale, P=neg?[[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]]:[[0,0],[1,0],[0,1],[0,1],[1,0],[1,1]];
+ const W=64,H=rows; const data=new Arr(W*H*4); for(let i=0;i<6;i++){data[i*4]=P[i][0]*S;data[i*4+1]=P[i][1]*S;data[i*4+2]=S;data[i*4+3]=S;}
+ const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ if(stage==='storage'){gl.texStorage2D(gl.TEXTURE_2D,1,gl[internal],W,H); for(let r=0;r<H;r++) gl.texSubImage2D(gl.TEXTURE_2D,0,0,r,W,1,gl[fmt],gl[type],data.subarray(r*W*4,(r+1)*W*4));}
+ else gl.texImage2D(gl.TEXTURE_2D,0,gl[internal],W,H,0,gl[fmt],gl[type],data);
+ gl.clearColor(1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,6);
+ const a=new Uint8Array(4),z=new Uint8Array(4);gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,a);gl.readPixels(6,6,1,1,gl.RGBA,gl.UNSIGNED_BYTE,z);
+ out.push(name+' => lowleft '+a.join(',')+' upright '+z.join(',')+' err'+gl.getError());
+}
+const T=[
+ ['RGBA16I neg image','RGBA16I','RGBA_INTEGER','SHORT',Int16Array,1000,'isampler2D',1,true,'image'],
+ ['RGBA16I neg storage rows','RGBA16I','RGBA_INTEGER','SHORT',Int16Array,1000,'isampler2D',6,true,'storage'],
+ ['RGBA16I pos storage','RGBA16I','RGBA_INTEGER','SHORT',Int16Array,1000,'isampler2D',6,false,'storage'],
+ ['RGBA32F neg storage rows','RGBA32F','RGBA','FLOAT',Float32Array,1,'sampler2D',6,true,'storage'],
+ ['RGBA16UI pos storage','RGBA16UI','RGBA_INTEGER','UNSIGNED_SHORT',Uint16Array,1000,'usampler2D',6,false,'storage'],
+ ['RGBA32I neg storage','RGBA32I','RGBA_INTEGER','INT',Int32Array,1000,'isampler2D',6,true,'storage'],
+];
+for (const a of T) { try { run(...a); } catch(e) { out.push(a[0]+' EXC '+e); } }
+for (const s of out) console.log('VTF '+s);
+</script></body></html>

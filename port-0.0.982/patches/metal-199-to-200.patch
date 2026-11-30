@@ -1,0 +1,189 @@
+--- src/Navi48Device.m.199	2026-11-22 07:32:32
++++ src/Navi48Device.m	2026-11-22 07:51:42
+@@ -3511,7 +3511,31 @@
+ // ---------------------------------------------------------------------------------------------------------------
+ // N48Buffer: minimal MTLBuffer (10a: Shared only) = VkBuffer + host-visible coherent VkDeviceMemory, mapped once.
+ // ---------------------------------------------------------------------------------------------------------------
++// Metal 200 (22 Nov 2026): MANAGED BUFFERS WITH A COPY IN VIDEO MEMORY ("twin"), for Adobe video / image applications.
++// Until now a Managed buffer was ONE host-visible allocation in system memory (the same as Shared). Premiere Pro keeps every video frame in
++// a Managed buffer (3840x2160 RGBA32Float = 132.7 MB) with a linear texture over it, and its kernels read / write the frame both ways: as the
++// texture and as the raw buffer. Measured during an export (pass timing): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u, a
++// kernel with four BUFFER bindings and no texture, took 20.5 ms a frame reading the 132.7 MB frame from system memory over PCIe, and the
++// texture's path (b) copies moved the same 132.7 MB to video memory and back around every command buffer (lol-test/managed/mb.m: writing
++// the linear texture 11.4 ms, a private one 1.2 ms). A 17 min 4K60 clip took ~38 min to export.
++// A twin buffer is what a discrete card's Managed buffer is in Metal: the GPU's copy lives in video memory (_vkbuf, device-local) and the
++// CPU's copy (-contents) in a Shared companion buffer (_tw). They are brought together only where Metal's contract says so:
++//   * -didModifyRange: copies CPU -> GPU (one copy command on the queue, not waited for: every command buffer committed later sees it);
++//   * -[MTLBlitCommandEncoder synchronizeResource:] / synchronizeTexture: copies GPU -> CPU in that command buffer;
++//   * newBufferWithBytes and a linear texture's replaceRegion count as a CPU modification; its getBytes synchronizes first.
++// Premiere follows the contract (GF::MetalDeviceBufferManager::UnMapData / RegisterBuffer -> didModifyRange:, GF::MetalCommandQueue::
++// CopyDeviceToHost -> synchronizeResource:). Only buffers of at least 1 MiB (the small parameter buffers stay one allocation), only in
++// Adobe Premiere Pro / Media Encoder / Photoshop / After Effects, never inside a heap. Kill file /private/tmp/n48m-notwin (read once).
++#define N48TW_MIN_BYTES (1ull << 20)
++static BOOL n48tw_on(void) {
++    static int v = -1;
++    if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-notwin", F_OK) != 0) ? 1 : 0;
++    return v == 1;
++}
++static void n48_full_barrier(VkCommandBuffer cb);
++@class N48Buffer;
+ @interface N48Buffer : _MTLResource {
++    N48Buffer *_tw;   // Metal 200: the CPU copy of a twin (Managed) buffer; nil = one allocation
+     id _dev; NSUInteger _len; void *_ptr; VkBuffer _vkbuf; VkDeviceMemory _vkmem; NSString *_lbl; NSUInteger _opts; NSUInteger _asz;
+     N48_RES_IVARS
+     BOOL _noacct;   // heap resource: the heap's size is in n48_alloc_total, not this buffer's memory
+@@ -3527,6 +3551,8 @@
+ - (instancetype)initWithDevice:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;
+ - (instancetype)initWithDevice:(id)dev bytesNoCopy:(void *)p length:(NSUInteger)len options:(NSUInteger)opts deallocator:(void (^)(void *, NSUInteger))d error:(NSError **)err;
+ - (BOOL)n48Imported;
++- (BOOL)n48Twin;   // Metal 200
++- (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
+ - (VkBuffer)vkBuffer;
+ @end
+@@ -3548,6 +3574,7 @@
+     if (!self) return nil;
+     _dev = dev; _len = len; BOOL nozero = (opts & N48_OPT_NOZERO) != 0; _opts = opts & ~N48_OPT_NOZERO;   // P1: the marker never leaves this init
+     opts = _opts;
++    const BOOL twin = n48tw_on() && !n48_heap_context && ((opts >> 4) & 0xF) == 1 && (uint64_t)len >= N48TW_MIN_BYTES;   // Metal 200
+     if (!n48_radv_open(err)) return nil;
+     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = len,
+         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+@@ -3568,7 +3595,7 @@
+     }
+     // 11e: Shared (0) and Managed (1) are host-visible coherent memory (the CPU and GPU copies are one, so didModifyRange: is a no-op);
+     // Private (2) is DEVICE_LOCAL with no CPU mapping (contents = NULL). Memoryless (3) is refused.
+-    unsigned sm = (unsigned)((opts >> 4) & 0xF);
++    unsigned sm = twin ? 2u : (unsigned)((opts >> 4) & 0xF);   // Metal 200: a twin's own memory is device-local, like a Private buffer's
+     if (sm > 2) { if (err) *err = n48_err(25, @"buffer storage mode Memoryless is not supported"); return nil; }
+     int mt = sm == 2 ? n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                      : n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+@@ -3614,6 +3641,13 @@
+             if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 169: zero fill #%llu of a new private buffer (%lu bytes; %llu KiB so far)", (unsigned long long)k, (unsigned long)len, (unsigned long long)(by >> 10));
+         }
+     }
++    if (twin) {   // Metal 200: the CPU copy (zeroed by the CPU like every Shared buffer; the video-memory copy by the fill above)
++        _tw = [[N48Buffer alloc] initWithDevice:dev length:len options:(_opts & ~(NSUInteger)0xF0) | (nozero ? N48_OPT_NOZERO : 0) error:err];
++        if (!_tw) return nil;
++        _ptr = [_tw contents];
++        static _Atomic uint64_t ntw, btw; const uint64_t k = atomic_fetch_add(&ntw, 1) + 1, by = atomic_fetch_add(&btw, (uint64_t)len) + (uint64_t)len;
++        if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 200: twin Managed buffer #%llu %p: %lu bytes in video memory + a CPU copy at %p (%llu KiB of twins so far)", (unsigned long long)k, (__bridge void *)self, (unsigned long)len, _ptr, (unsigned long long)(by >> 10));
++    }
+     return self;
+ }
+ // 12 (no-copy): client memory, page-aligned and a page multiple, imported with VK_EXT_external_memory_host (the IOSurface texture path, 11h.6). The CPU pointer
+@@ -3680,7 +3714,29 @@
+ - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> 4) & 0xF); }
+ - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_opts & 0xF); }
+ - (MTLHazardTrackingMode)hazardTrackingMode { return (MTLHazardTrackingMode)((_opts >> 8) & 0x3); }
+-- (void)didModifyRange:(NSRange)r { (void)r; }   // Shared memory is coherent
++- (void)didModifyRange:(NSRange)r {
++    if (!_tw) return;   // one allocation: Shared memory is coherent
++    if (r.location >= _len) return;
++    if (r.length > _len - r.location) r.length = _len - r.location;
++    if (!r.length) return;
++    // Metal 200: CPU -> video memory, on the queue now: command buffers committed after this call see the new contents.
++    const VkBuffer src = [_tw vkBuffer], dst = _vkbuf; const VkBufferCopy bc = { r.location, r.location, r.length }; NSError *e = nil;
++    if (!n48_oneshot_x(&e, self, n48os_async(), ^(VkCommandBuffer cmd) { vkCmdCopyBuffer(cmd, src, dst, 1, &bc); }))
++        N48LOG("Metal 200: didModifyRange copy of a twin buffer failed: %s", e.localizedDescription.UTF8String);
++    static _Atomic uint64_t n, by; const uint64_t k = atomic_fetch_add(&n, 1) + 1, b = atomic_fetch_add(&by, (uint64_t)r.length) + (uint64_t)r.length;
++    if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 200: didModifyRange #%llu: %lu bytes at %lu CPU -> video memory (%llu KiB so far)", (unsigned long long)k, (unsigned long)r.length, (unsigned long)r.location, (unsigned long long)(b >> 10));
++}
++- (BOOL)n48Twin { return _tw != nil; }
++- (void)n48TwinToHost:(VkCommandBuffer)cmd {
++    if (!_tw) return;
++    const VkBufferCopy bc = { 0, 0, _len };
++    n48_full_barrier(cmd);   // what the GPU wrote before this point is in the video-memory copy
++    vkCmdCopyBuffer(cmd, _vkbuf, [_tw vkBuffer], 1, &bc);
++    VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT };
++    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
++    static _Atomic uint64_t n, by; const uint64_t k = atomic_fetch_add(&n, 1) + 1, b = atomic_fetch_add(&by, (uint64_t)_len) + (uint64_t)_len;
++    if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 200: synchronize #%llu: %lu bytes video memory -> CPU (%llu KiB so far)", (unsigned long long)k, (unsigned long)_len, (unsigned long long)(b >> 10));
++}
+ // ---- gap census: MTLResource / MTLBuffer surface sent by QuartzCore, SkyLight and Metal ----
+ N48_RESOURCE_SPI
+ - (NSUInteger)allocatedSize { return _hpHeap ? _hpSize : (_asz ? _asz : _len); }
+@@ -3969,6 +4025,7 @@
+ - (IOSurfaceRef)n48UCSurface;   // build 16 (F3): the retained surface (also for a GPU-only texture), NULL for a buffer-backed one
+ - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off;   // build 16 (P1): the range this texture covers: (IOSurface id, plane offset), or (0, host address) for a buffer-backed texture
+ - (BOOL)n48IsIOS;
++- (N48Buffer *)n48HostBuf;   // Metal 200: the buffer a linear texture lies over (nil = none); a view answers for its root
+ - (BOOL)n48IsDisp;
+ - (VkBuffer)n48DispBuf;
+ - (BOOL)n48DispImgOnly;   // P6: a display surface with no CPU mapping (protected): its copy source is the VkImage, not a buffer
+@@ -4685,7 +4742,8 @@
+ - (VkBuffer)n48DispBuf { return _ibuf ? _ibuf : _dbuf; }
+ - (BOOL)n48DispImgOnly { return _disp && _iosNoBase && !_ibuf && !_dbuf; }
+ - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
+-- (BOOL)n48IsIOS { return (_ios != NULL && !_iosNoBase) || _hostBuf != nil; }   // host-backed: IOSurface memory or a buffer's memory
++- (BOOL)n48IsIOS { return (_ios != NULL && !_iosNoBase) || _hostBuf != nil; }
++- (N48Buffer *)n48HostBuf { return _root ? [_root n48HostBuf] : _hostBuf; }   // host-backed: IOSurface memory or a buffer's memory
+ - (NSUInteger)n48IOSOffset { return _hostBuf ? _hoff : _ioff; }
+ - (IOSurfaceRef)n48UCSurface { return _ios; }
+ - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off {
+@@ -4740,6 +4798,7 @@
+         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
+         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
+         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
++        if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf didModifyRange:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // Metal 200: the rows reach the video-memory copy the next upload reads
+         if (_shadow) n48sh_invalidate(_shadow);                                        // Metal 132: the pages changed under the shadow
+         else if (_ios && n48sh_eligible_size(_ios)) { n48sh_latch(); if (N48SH.on) n48sh_bump(_ios); }      // ... and other processes' shadows of this surface must see it
+         N48LOGR("replaceRegion: %lux%lu into the IOSurface memory", (unsigned long)r.size.width, (unsigned long)r.size.height); return;
+@@ -4777,6 +4836,10 @@
+     if ([self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
+         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;
+         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("getBytes: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
++        if (_hostBuf && [_hostBuf n48Twin]) {   // Metal 200: the CPU copy is brought up to date first (waited for), as synchronizeTexture: would
++            N48Buffer *hb = _hostBuf; NSError *se = nil;
++            if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) { [hb n48TwinToHost:cmd]; })) N48LOG("Metal 200: getBytes synchronize failed: %s", se.localizedDescription.UTF8String);
++        }
+         for (NSUInteger y = 0; y < r.size.height; y++) memcpy((uint8_t *)dst + y * bpr, _ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, rb);
+         return;
+     }
+@@ -7313,6 +7376,7 @@
+ - (uint32_t)n48SHWhy:(struct n48sh_e *)e;   // build 16 (P1): the aliasing decision for this touch
+ - (N48Texture *)n48IOTex:(uintptr_t)key;
+ - (void)n48IOUnwrite:(N48Texture *)t;
++- (void)n48TwinFlush:(N48Buffer *)b;   // Metal 200
+ - (void)n48UCRelease;
+ - (void)n48IOWritten:(N48Texture *)t;
+ - (void)n48CBRead:(N48Texture *)t;   // Stage 0b: t's IOSurface is sampled / loaded by this command buffer
+@@ -8119,7 +8183,12 @@
+     if (i < 0) { *y0 = 0; *y1 = (int32_t)e->h; return YES; }
+     *y0 = _shR[i].y0; *y1 = _shR[i].y1; return *y1 > *y0;
+ }
+-- (void)n48IOUnwrite:(N48Texture *)t { [_iow removeObjectIdenticalTo:t]; }   // P1: flushed (copied back) mid-command-buffer: the end-of-command-buffer write-back must not copy it again over a later writer
++- (void)n48IOUnwrite:(N48Texture *)t { [_iow removeObjectIdenticalTo:t]; }
++// Metal 200: before a twin buffer is synchronized to the CPU, the linear textures over it that this command buffer wrote are copied back to
++// the buffer's video-memory copy NOW (their end-of-command-buffer write-back would come after the synchronize).
++- (void)n48TwinFlush:(N48Buffer *)b {
++    for (N48Texture *x in [_iow copy]) if ([x n48HostBuf] == b && [x n48IsIOS] && ![x n48Shadow]) { n48_ios_writeback(_vk, x); n48_full_barrier(_vk); [self n48IOUnwrite:x]; }
++}   // P1: flushed (copied back) mid-command-buffer: the end-of-command-buffer write-back must not copy it again over a later writer
+ // F3: this command buffer is finished with the GPU (or never will be): give back every use count it took, once. Called from n48PoolDone (completed / lost / failed to submit) and -dealloc (never submitted; a 60 s hang).
+ - (void)n48UCRelease {
+     if (!_ucLive) return;
+@@ -10650,8 +10719,13 @@
+     if (o) { [_cb n48Fail:@"blit copyFromTexture:toTexture:options: blit options are not supported"]; return; }
+     [self copyFromTexture:src sourceSlice:ss sourceLevel:sl sourceOrigin:so sourceSize:sz toTexture:dst destinationSlice:ds destinationLevel:dl destinationOrigin:dorg];
+ }
+-- (void)synchronizeResource:(id)r { (void)r; }   // Managed resources: host-visible coherent memory, nothing to flush
+-- (void)synchronizeTexture:(id)t slice:(NSUInteger)s level:(NSUInteger)l { (void)t; (void)s; (void)l; }
++// Managed resources are host-visible coherent memory (nothing to flush), except a Metal 200 twin buffer and the linear textures over one.
++- (void)synchronizeResource:(id)r {
++    N48Buffer *b = [r isKindOfClass:[N48Buffer class]] ? (N48Buffer *)r : [r isKindOfClass:[N48Texture class]] ? [(N48Texture *)r n48HostBuf] : nil;
++    if (!b || ![b n48Twin] || _ended || [_cb n48Error]) return;
++    [_cb n48Retain:b]; [_cb n48TwinFlush:b]; [b n48TwinToHost:[_cb vk]];
++}
++- (void)synchronizeTexture:(id)t slice:(NSUInteger)s level:(NSUInteger)l { (void)s; (void)l; [self synchronizeResource:t]; }
+ - (void)pushDebugGroup:(NSString *)s { (void)s; }
+ - (void)popDebugGroup {}
+ - (void)endEncoding {
+@@ -11713,7 +11787,7 @@
+ - (id)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options {
+     N48LOG("newBufferWithBytes:length:%lu options:0x%lx", (unsigned long)length, (unsigned long)options);
+     N48Buffer *b = [self newBufferWithLength:length options:options];
+-    if (b && [b contents] && bytes) memcpy([b contents], bytes, length);
++    if (b && [b contents] && bytes) { memcpy([b contents], bytes, length); [b didModifyRange:NSMakeRange(0, length)]; }   // Metal 200: a twin buffer gets the bytes in video memory too
+     else if (b && bytes) N48LOG("newBufferWithBytes: buffer has no CPU mapping (Private): contents NOT copied");
+     return b;
+ }

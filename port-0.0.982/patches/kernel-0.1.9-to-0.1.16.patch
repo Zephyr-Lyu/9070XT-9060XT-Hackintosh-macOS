@@ -1,0 +1,876 @@
+diff --git a/kernel/navi48-bringup/Info.plist b/kernel/navi48-bringup/Info.plist
+index 6cb6e3e..c8ddb0d 100644
+--- a/kernel/navi48-bringup/Info.plist
++++ b/kernel/navi48-bringup/Info.plist
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.1.9</string>
++	<string>0.1.16</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@ VCN46-BEGIN
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.1.9</string>
++	<string>0.1.16</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff --git a/kernel/navi48-bringup/src/Navi48Bringup.cpp b/kernel/navi48-bringup/src/Navi48Bringup.cpp
+index 6326d78..0fa9a9f 100644
+--- a/kernel/navi48-bringup/src/Navi48Bringup.cpp
++++ b/kernel/navi48-bringup/src/Navi48Bringup.cpp
+@@ -8246,7 +8246,57 @@ void Navi48Bringup::publishInterruptCounters() {
+ // IOService lifecycle
+ // ---------------------------------------------------------------------------
+ 
++// S3 step 0 (0.1.11, platform check): NVRAM navi48-s3probe=1 = ONE boot in which this driver does not attach to the card at all
++// ("identify only"), so the machine's own S3 (AM5 board, USB, Wi-Fi / Bluetooth) can be measured without our GPU code in the way.
++// The switch is latched once and DISARMED here (written to 0 + forced sync; on this machine a deleted variable comes back, a written
++// one persists - nb/nbguard.sh), before anything it selects happens: the next boot is a normal one whatever this one ends in.
++// A switch that cannot be disarmed is not run (916's rule). The latch is published on the PCI device ("Navi48,S3Probe"): RDNA4FB
++// 0.0.37 drops its system sleep veto and its idle sleep assertion ONLY when it finds that property, never from NVRAM itself, so
++// RDNA4FB can never be without its veto while this driver is running. Absent / 0 = exactly 0.1.10.
++// S3 step 1 (0.1.12, evidence): the value 2 is the same identify-only boot PLUS the witness of s3_witness.inc on the PCI device: it
++// records the power messages of a real S3 in order and with their times, reads two PCI configuration words and writes nothing to
++// the card. Any other value = no probe boot.
++namespace { bool nb_nvram_read(const char *name); uint32_t nb_nvram_u32(const char *name); }
++#include "s3_witness.inc"
++static uint32_t n48_s3probe_latched() {      // 0 = normal boot, 1 = identify-only, 2 = identify-only + witness
++	static uint32_t latched = 0;   // 0 = not read yet, 1 = off, 2 = mode 1, 3 = mode 2
++	if (latched == 0) {
++		const uint32_t v = nb_nvram_u32("navi48-s3probe");
++		const bool want = v == 1u || v == 2u;
++		bool disarmed = false;
++		if (want) {
++			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++				if (OSData *zero = OSData::withBytes("0", 1)) {
++					const bool wr = options->setProperty("navi48-s3probe", zero);
++					const bool syn = options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-s3probe");
++					zero->release();
++					// 0.1.13: the force-sync answers false this early (first try, 25 Nov 2026 12:12: "NOT disarmed", yet the variable read 0
++					// after the boot = the write itself had worked; xnu IODTNVRAM::syncInternal returns the backing store's sync() result).
++					// Disarmed = the write was taken AND reads back as 0. An unsynced 0 reaches the flash at the boot guard's own sync
++					// (~90 s in, nbguard nsync), at probe-run.sh's `nvram -s` or at a clean shutdown; a reset before that only gives one
++					// more identify-only boot (the safe mode: nothing of ours touches the card), which then syncs it the same way.
++					const bool back0 = nb_nvram_u32("navi48-s3probe") == 0u && !nb_nvram_read("navi48-s3probe");
++					disarmed = wr && back0;
++					N48LOG("s3probe: disarm write %s, read back %s, force-sync %s", wr ? "taken" : "REFUSED", back0 ? "0" : "STILL SET",
++					       syn ? "done" : "refused (this early in the boot; the guard's sync or a clean shutdown commits it)");
++				}
++				options->release();
++			}
++			N48LOG("s3probe: NVRAM navi48-s3probe=%u read and %s", v, disarmed ? "written back to 0: this boot is identify-only" : "NOT disarmed (the write was refused): ignored, normal boot");
++		}
++		latched = want && disarmed ? v + 1u : 1u;
++	}
++	return latched - 1u;
++}
++
+ IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
++	if (const uint32_t s3probe = n48_s3probe_latched()) {
++		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.16 did not attach (NVRAM navi48-s3probe=2, one boot)"
++		                                                                    : "identify-only: Navi48Bringup 0.1.16 did not attach (NVRAM navi48-s3probe=1, one boot)");
++		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
++		if (s3probe == 2u) n48_s3_witness_start(provider);
++		return nullptr;
++	}
+ 	uint32_t on = 0;
+ 	if (!PE_parse_boot_argn("navi48bringup", &on, sizeof(on)) || on == 0) return nullptr;
+ 	if (!super::probe(provider, score)) return nullptr;
+diff --git a/kernel/navi48-bringup/src/Navi48NativeABI.h b/kernel/navi48-bringup/src/Navi48NativeABI.h
+index 01711e8..35b01f9 100644
+--- a/kernel/navi48-bringup/src/Navi48NativeABI.h
++++ b/kernel/navi48-bringup/src/Navi48NativeABI.h
+@@ -30,7 +30,7 @@
+ #define N48N_ABI_MINOR     12u           /* 1.12 (kext 0.0.662, M6 Stage 2): selectors 22..26 also accept INSTANCE 1 (the monitor A: HUBP1 / OTG1; slot ids tagged 0x10 | k) behind the boot-arg navi48-m6flip1=1 (with navi48-m6=1 and navi48-m6flip=1; with it OFF instance 1 is answered kIOReturnBadArgument exactly as 1.11 did); SCANX_ACQUIRE returns the instance's geometry in a fifth output word (a call with four output words still works: the fifth is not written); N48N_SCANQ_M6FLIP1 in scan_query.flags says all three latches are on; no struct changes. 1.11 (kext 0.0.661, M6 Stage 1b): selectors 22..26 N48N_SEL_SCANX_* - the scanout of INSTANCE 2 (the monitor B: HUBP2 / OTG2), poll-only, behind the boot-args navi48-m6=1 AND navi48-m6flip=1 (a latch OFF answers every one with Unsupported and touches nothing); N48N_SCANQ_M6FLIP in scan_query.flags says both are on; no struct changes. 1.10 (kext 0.0.640, GPU-apps G4): n48n_info.reserved[3..7] report the session's VRAM budget (N48N_INFO_R_* / N48N_BUDGET_* below), so a user-space allocator (Mesa/RADV) can size its VRAM heap; no selector, no struct size changes. A third client role (APP, a non-root uid >= 501 process on the kernel allow-list) exists behind the boot-args navi48-apps=1 + navi48-multisession=1: it reaches selectors 0, 1, 3..8 and 21 only (never ReadRegs 2, never scanout 9..14, never 15..20); a refused selector is kIOReturnNotPrivileged. 1.9 (kext 0.0.612): selector 21 N48N_SEL_BO_IMPORT_HOST (milestone #11 step 11c: import a page-aligned range of the CALLER's address space as a SYSTEM-memory BO; limits 64 MiB per BO, 256 MiB per client), the class of the N48N user client is renamed IOAccelNavi48NativeClient (WindowServer's sandbox admits iokit-open only for IOAccel* classes; the service name and type 'N48N' are unchanged), and a uid-88 caller is admitted behind the boot-arg navi48-metal-ws=1; 1.8 (kext 0.0.610): selectors 19 N48N_SEL_METAL_NUB_PUBLISH and 20 N48N_SEL_METAL_NUB_WITHDRAW (milestone #9 route A: the software Navi48MetalNub the aux accelerator kext matches; published only on demand, only with the boot-arg navi48-metal=1); 1.7 (kext 0.0.609): HELD mode for row 120: selector 17 N48N_SEL_MODE_HOLD (enter row 120 and RETURN with the mode up, a scanout client may then Acquire and present at 120 Hz) and selector 18 N48N_SEL_MODE_RELEASE (end it, wait, return the final result); verdict 16 HELD, deny 25 / 26, N48N_HOLD_* words; the result's former reserved0 / reserved1 (offsets 204 / 252) are hold_end / hold_flags (the size stays 512 B); 1.6 (kext 0.0.608): row 120's blanked-transition underflow reads, DIO attribution and lock-hold witness code in the result's former reserved[8] (the size stays 512 B); 1.5 (kext 0.0.607): row 120 (the 1440p 120 Hz trial) runs behind the boot-arg navi48-row120=1 with the clock hold (P4); the result's ext.reserved words carry the hold report (its size is unchanged); new deny reasons 22 / 23, verdict 15, flags 22..24; 1.4 (kext 0.0.606): selector 16's result grows from 256 to 512 B (underflow / resync / OTG-lock report) and it accepts the rows 1 (DP1 resync) and 2 (V_TOTAL under the OTG lock) and a flags word; 1.3 (kext 0.0.605): the timed mode-trial selector 16, native-S2d; 1.2 (kext 0.0.604): the DAL experiment selector 15, native-S2-DISPCLK; 1.1 (kext 0.0.603): the scanout selectors 9..14, native-S2a. Reported when Hello asks (below) and in n48n_info.reserved[2]. */
+ #define N48N_HELLO_F_MINOR (1u << 8)     /* Hello flags bit 8: "report the minor": out[0] = ABI | (MINOR << 16). Without it out[0] is exactly the major, as in v1.0. Bit 8, not 0: flags = 1, which T1 leg 1 sends and expects refused, still is. */
+ #define N48N_MAX_IBS       64u
+-#define N48N_MAX_BOS       4096u            /* handles 1..4095; 0 is never valid */
++#define N48N_MAX_BOS       16384u           /* handles 1..16383; 0 is never valid. 0.1.16: was 4096 (Chromium's GPU process filled the table) */
+ #define N48N_MAX_CTX       64u              /* ids 1..64 */
+ #define N48N_FENCE_SLOTS   16u
+ #define N48N_WAIT_CAP_NS   2000000000ull
+diff --git a/kernel/navi48-bringup/src/amd/n48_s3ev_pure.h b/kernel/navi48-bringup/src/amd/n48_s3ev_pure.h
+new file mode 100644
+index 0000000..72797f9
+--- /dev/null
++++ b/kernel/navi48-bringup/src/amd/n48_s3ev_pure.h
+@@ -0,0 +1,132 @@
++// n48_s3ev_pure.h - S3 step 1 (0.1.12): the evidence record of the power messages a driver gets around a system sleep. Pure: no kernel
++// headers, host-tested by tests/s3ev_test.cpp. The includer provides snprintf (libkern in the kext, <cstdio> on the host).
++// Nothing here touches hardware; the kext side is src/s3_witness.inc.
++#ifndef N48_S3EV_PURE_H
++#define N48_S3EV_PURE_H
++#include <stdint.h>
++#include <stddef.h>
++namespace n48s3ev {
++constexpr uint32_t kSlots = 64;                 // the ring keeps the newest 64 events
++constexpr uint32_t kUnread = 0xFFFFFFFFu;       // "this register was not read for this event"
++constexpr size_t   kNvramMax = 384;             // the NVRAM text never exceeds this (terminator included)
++enum Kind : uint32_t { Arm = 0, Message = 1, Capability = 2, PowerState = 3 };
++// IOKit/IOMessage.h values (the kext static_asserts them against the SDK)
++constexpr uint32_t kMsgWillPowerOff = 0xe0000250u, kMsgPagingOff = 0xe0000255u, kMsgCanSleep = 0xe0000270u, kMsgWillSleep = 0xe0000280u,
++                   kMsgWillNotSleep = 0xe0000290u, kMsgHasPoweredOn = 0xe0000300u, kMsgWillRestart = 0xe0000310u,
++                   kMsgWillPowerOn = 0xe0000320u, kMsgCapabilityChange = 0xe0000340u;
++struct Event {
++    uint32_t seq;        // 1.. in arrival order
++    uint32_t kind;       // Kind
++    uint32_t message;    // Message / Capability: the IOKit message
++    uint32_t flags;      // Capability: changeFlags (1 = will change, 2 = did change)
++    uint32_t from, to;   // Capability: the capability sets; PowerState: to = the state ordinal
++    uint32_t pmcsr;      // the card's PCI power management control / status register, or kUnread
++    uint32_t id;         // the card's PCI vendor / device word, or kUnread (all ones also = the card does not answer)
++    uint64_t upNs;       // uptime: does NOT advance while the machine sleeps
++    uint64_t utcSec;     // calendar time: does advance; the difference of the two across a sleep is the time asleep
++    uint32_t utcUsec;
++};
++struct Ring { Event e[kSlots]; uint32_t count; };   // count = events ever added (zero-initialise the whole struct)
++
++inline Event &add(Ring &r) {
++    Event &ev = r.e[r.count % kSlots];
++    ev = Event{};
++    ev.seq = ++r.count; ev.pmcsr = kUnread; ev.id = kUnread;
++    return ev;
++}
++inline uint32_t stored(const Ring &r) { return r.count < kSlots ? r.count : kSlots; }
++// i = 0 is the oldest stored event
++inline const Event &at(const Ring &r, uint32_t i) { return r.e[(r.count - stored(r) + i) % kSlots]; }
++
++inline const char *message_name(uint32_t m, bool compact) {
++    switch (m) {
++    case kMsgCanSleep:         return compact ? "CS" : "CanSystemSleep";
++    case kMsgWillSleep:        return compact ? "WS" : "SystemWillSleep";
++    case kMsgWillNotSleep:     return compact ? "WN" : "SystemWillNotSleep";
++    case kMsgWillPowerOn:      return compact ? "WO" : "SystemWillPowerOn";
++    case kMsgHasPoweredOn:     return compact ? "HP" : "SystemHasPoweredOn";
++    case kMsgWillPowerOff:     return compact ? "OF" : "SystemWillPowerOff";
++    case kMsgWillRestart:      return compact ? "RS" : "SystemWillRestart";
++    case kMsgPagingOff:        return compact ? "PG" : "SystemPagingOff";
++    case kMsgCapabilityChange: return compact ? "CC" : "SystemCapabilityChange";
++    default:                   return nullptr;
++    }
++}
++// Which events are written to NVRAM at once (each write is a forced sync, so not every event): the ones that say how far a sleep or
++// a wake got. cpuBit = kIOPMSystemCapabilityCPU. sawDown = a power state 0 was already recorded (so a later state is the way back).
++inline bool persist_worthy(uint32_t kind, uint32_t message, uint32_t from, uint32_t to, uint32_t cpuBit, bool sawDown) {
++    if (kind == Message) return message == kMsgWillSleep || message == kMsgWillNotSleep || message == kMsgWillPowerOn || message == kMsgHasPoweredOn;
++    if (kind == Capability) return ((from ^ to) & cpuBit) != 0u;
++    if (kind == PowerState) return to == 0u || sawDown;
++    return false;
++}
++// One event as text. Returns the length written (0 = it did not fit; out is then an empty string). Never writes past cap.
++inline size_t format_event(const Event &ev, char *out, size_t cap, bool compact) {
++    if (!out || cap == 0) return 0;
++    char what[64]; int w = 0;
++    const char *name = message_name(ev.message, compact);
++    if (ev.kind == Arm) w = snprintf(what, sizeof what, compact ? "A" : "armed");
++    else if (ev.kind == PowerState) w = snprintf(what, sizeof what, compact ? "P%u" : "setPowerState(%u)", ev.to);
++    else if (ev.kind == Capability)
++        w = snprintf(what, sizeof what, compact ? "C%s%x>%x" : "CapabilityChange %s %#x->%#x",
++                     ev.flags == 1u ? (compact ? "w" : "will") : ev.flags == 2u ? (compact ? "d" : "did") : ev.flags == 0u ? (compact ? "s" : "snapshot") : (compact ? "?" : "flags?"),
++                     ev.from, ev.to);
++    else if (name) w = snprintf(what, sizeof what, "%s", name);
++    else w = snprintf(what, sizeof what, compact ? "M%x" : "message %#x", ev.message);
++    if (w < 0 || static_cast<size_t>(w) >= sizeof what) { out[0] = 0; return 0; }
++    const unsigned long long ms = ev.upNs / 1000000ull;
++    int n;
++    if (compact) {
++        if (ev.pmcsr != kUnread) n = snprintf(out, cap, "%u:%s@%llu/%x", ev.seq, what, ms, ev.pmcsr);
++        else n = snprintf(out, cap, "%u:%s@%llu", ev.seq, what, ms);
++    } else {
++        char reg[48]; reg[0] = 0;
++        if (ev.pmcsr != kUnread || ev.id != kUnread) snprintf(reg, sizeof reg, " pmcsr=%#06x id=%#010x", ev.pmcsr & 0xFFFFu, ev.id);
++        n = snprintf(out, cap, "#%u up=%llu.%03llus utc=%llu.%06u %s%s", ev.seq, ms / 1000ull, ms % 1000ull,
++                     static_cast<unsigned long long>(ev.utcSec), ev.utcUsec, what, reg);
++    }
++    if (n < 0 || static_cast<size_t>(n) >= cap) { out[0] = 0; return 0; }
++    return static_cast<size_t>(n);
++}
++// Every stored event, oldest first, "; " between them. An event that does not fit ends the text (never cut in the middle).
++inline size_t format_all(const Ring &r, char *out, size_t cap) {
++    if (!out || cap == 0) return 0;
++    size_t used = 0; out[0] = 0;
++    for (uint32_t i = 0; i < stored(r); i++) {
++        char one[160];
++        const size_t n = format_event(at(r, i), one, sizeof one, false);
++        const size_t sep = used ? 2 : 0;
++        if (n == 0 || used + sep + n + 1 > cap) break;
++        if (sep) { out[used++] = ';'; out[used++] = ' '; }
++        for (size_t k = 0; k < n; k++) out[used++] = one[k];
++        out[used] = 0;
++    }
++    return used;
++}
++// The NVRAM text: "v1 b=<boot time> n=<events ever> " + the NEWEST events that fit, oldest of them first, one space between.
++// The newest event is always there (it is what a bad wake leaves behind). cap is clamped to kNvramMax.
++inline size_t format_nvram(const Ring &r, uint64_t bootSec, char *out, size_t cap) {
++    if (!out || cap == 0) return 0;
++    if (cap > kNvramMax) cap = kNvramMax;
++    int h = snprintf(out, cap, "v1 b=%llu n=%u", static_cast<unsigned long long>(bootSec), r.count);
++    if (h < 0 || static_cast<size_t>(h) >= cap) { out[0] = 0; return 0; }
++    size_t used = static_cast<size_t>(h);
++    const uint32_t have = stored(r);
++    uint32_t first = have; size_t need = 0;
++    for (uint32_t i = have; i > 0; i--) {      // newest backwards: how many fit
++        char one[64];
++        const size_t n = format_event(at(r, i - 1), one, sizeof one, true);
++        if (n == 0 || used + need + 1 + n + 1 > cap) break;
++        need += 1 + n; first = i - 1;
++    }
++    for (uint32_t i = first; i < have; i++) {
++        char one[64];
++        const size_t n = format_event(at(r, i), one, sizeof one, true);
++        out[used++] = ' ';
++        for (size_t k = 0; k < n; k++) out[used++] = one[k];
++    }
++    out[used] = 0;
++    return used;
++}
++}  // namespace n48s3ev
++#endif
+diff --git a/kernel/navi48-bringup/src/amd/native_s1c.cpp b/kernel/navi48-bringup/src/amd/native_s1c.cpp
+index f0fd4ba..afbd579 100644
+--- a/kernel/navi48-bringup/src/amd/native_s1c.cpp
++++ b/kernel/navi48-bringup/src/amd/native_s1c.cpp
+@@ -191,6 +191,7 @@ struct Session {
+     uint8_t   boUsed[N48N_MAX_BOS];
+     Bo        bo[N48N_MAX_BOS];
+     VaEnt     maps[kMaxMaps];
++    uint32_t  mapsHi;          // 0.1.16: one past the highest maps[] slot ever filled since the table was last empty at the top; every entry at or above it is free. Scans stop here (the table is 16384 entries now). Under the session lock, like maps[].
+     uint8_t   ctxUsed[N48N_MAX_CTX + 1];
+     FenceSlot fslot[N48N_FENCE_SLOTS];
+     uint16_t  blk[kArenaBlocks];   // indices into gPt (the per-boot page-table reserve)
+@@ -1359,6 +1360,7 @@ static bool scan_unpin2(uint32_t h, Bo &b, RelMode mode) { return scan_unpinx(2u
+ // re-opened, its closing thread no longer touches it after its last gCliLock release).
+ static void sess_free_parked(Session *s, DeviceContext &dev) {
+     for (uint32_t h = 1; h < N48N_MAX_BOS; h++) if (s->boUsed[h]) bo_release(s, h, kRelClosing);
++    while (s->mapsHi > 0u && !va_ent_used(s->maps[s->mapsHi - 1u])) s->mapsHi--;   // 0.1.16: the next owner of this slot starts with a short scan again
+     bool slots = false;
+     const FenceWindow &win = gWin[s->slot];
+     for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) {
+@@ -1656,7 +1658,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
+     } else if (mode == kRelNormal) {
+         bool touched = false;
+         PtMem mem{ s };
+-        for (uint32_t i = 0; i < kMaxMaps; i++) {
++        for (uint32_t i = 0; i < s->mapsHi; i++) {
+             const VaEnt &e = s->maps[i];
+             if (va_ent_used(e) && e.handle == h) { pt_unmap(s->rootPa, e.start, e.size / kPage, mem); touched = true; }
+         }
+@@ -1682,7 +1684,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
+         // Leak: the memory, the PTEs and any fence-slot PTE stay; only the software records go.
+         for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) if (s->fslot[i].used && s->fslot[i].handle == h) s->fslot[i].used = 0;
+     }
+-    va_remove_handle(s->maps, kMaxMaps, h);
++    va_remove_handle(s->maps, s->mapsHi, h);
+     if (b.kind == kBoGtt) s->gttUsed -= b.size;
+     else if (b.kind == kBoHost) s->importedBytes = import_after_free(s->importedBytes, b.size);   // 0.0.612 (a leaked host BO: its pages stay wired, only the software record goes)
+     else s->vramBytes -= b.size;
+@@ -2143,7 +2145,7 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
+         bool mapped = false;
+         if (c.gpuStripped != 0ull) {
+             if (n48uqs::map_refused(mes_userq_mode(), s->ws, c.gpuStripped, size)) { rc = kIOReturnBadArgument; break; }   // 0.0.820 (C5 / K2)
+-            if (va_overlap(s->maps, kMaxMaps, c.gpuStripped, size) >= 0) { rc = kIOReturnBadArgument; break; }
++            if (va_overlap(s->maps, s->mapsHi, c.gpuStripped, size) >= 0) { rc = kIOReturnBadArgument; break; }
+             for (uint32_t i = 0; i < kMaxMaps; i++) if (!va_ent_used(s->maps[i])) { slot = i; break; }
+             if (slot == 0xFFFFFFFFu) { rc = kIOReturnNoResources; break; }
+             PtMem mem{ s };
+@@ -2161,6 +2163,7 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
+         taken = true;                                             // md and pages now belong to the BO record
+         if (mapped) {
+             s->maps[slot] = VaEnt{ c.gpuStripped, size, 0, h, (uint32_t)flags };
++            if (slot + 1u > s->mapsHi) s->mapsHi = slot + 1u;
+             amdgpu_hdp_flush(*gCtx->dev);
+             const uint32_t f = sess_flush(s);               // synchronous: the mapping is complete on return
+             if (f != kOk) rc = (IOReturn)f;                        // a hang was latched: the BO stays recorded (leaked at close)
+@@ -2211,14 +2214,14 @@ IOReturn n1c_shadow_bind(const N1cRef &ref, uint64_t handle, uint64_t sid, uint6
+             PtMem mem{ s };
+             uint32_t pr = kOk; bool touched = false;
+             const uint64_t newPa = pa_of_mc(r->a.gpu_va), oldPa = pa_of_mc(b.mc);
+-            for (uint32_t i = 0; i < kMaxMaps && pr == kOk; i++) {
++            for (uint32_t i = 0; i < s->mapsHi && pr == kOk; i++) {
+                 const VaEnt &e = s->maps[i];
+                 if (!va_ent_used(e) || e.handle != h) continue;
+                 pr = pt_map(s->rootPa, e.start, e.size / kPage, newPa + e.off, leaf_flags(e.flags, b.uc, false), mem);
+                 touched = true;
+             }
+             if (pr != kOk) {   // put every mapping back on the BO's own range (the tables exist now: pt_map cannot fail for lack of memory)
+-                for (uint32_t i = 0; i < kMaxMaps; i++) {
++                for (uint32_t i = 0; i < s->mapsHi; i++) {
+                     const VaEnt &e = s->maps[i];
+                     if (va_ent_used(e) && e.handle == h) (void)pt_map(s->rootPa, e.start, e.size / kPage, oldPa + e.off, leaf_flags(e.flags, b.uc, false), mem);
+                 }
+@@ -2305,7 +2308,7 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
+         }
+         if (in->operation == N48N_VA_OP_UNMAP && hung_now()) {
+             // HUNG: skip the wait and the tables; forget the software mapping (its PTEs are leaked with the BO).
+-            const int hit = va_find_exact(s->maps, kMaxMaps, in->handle, q.stripped, in->map_size);
++            const int hit = va_find_exact(s->maps, s->mapsHi, in->handle, q.stripped, in->map_size);
+             if (hit >= 0) s->maps[hit] = VaEnt{ 0, 0, 0, 0, 0 };
+             break;
+         }
+@@ -2317,7 +2320,7 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
+         PtMem mem{ s };
+         if (in->operation == N48N_VA_OP_MAP) {
+             if (n48uqs::map_refused(mes_userq_mode(), s->ws, q.stripped, in->map_size)) { rc = kIOReturnBadArgument; break; }   // 0.0.820 (C5 / K2): the queue's reserved megabyte (Mesa starts at 0x200000)
+-            if (va_overlap(s->maps, kMaxMaps, q.stripped, in->map_size) >= 0) { rc = kIOReturnBadArgument; break; }
++            if (va_overlap(s->maps, s->mapsHi, q.stripped, in->map_size) >= 0) { rc = kIOReturnBadArgument; break; }
+             const bool host = b.kind == kBoHost || (b.kind == kBoGtt && b.hpages != nullptr);   // 0.0.612: scattered pages (b.hpages); 808: a scattered GTT BO too
+             const bool sys = b.kind == kBoGtt || host;
+             const uint64_t basePa = host ? 0ull : (sys ? b.sm.bus : pa_of_mc(b.mc)) + in->offset_in_bo;
+@@ -2332,11 +2335,12 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
+             IOLockUnlock(gCliLock);
+             if (r != kOk) { rc = (IOReturn)r; break; }
+             s->maps[slot] = VaEnt{ q.stripped, in->map_size, in->offset_in_bo, in->handle, in->flags };
++            if (slot + 1u > s->mapsHi) s->mapsHi = slot + 1u;
+             amdgpu_hdp_flush(*gCtx->dev);
+             const uint32_t f = sess_flush(s);      // synchronous: the mapping is complete on return
+             if (f != kOk) rc = (IOReturn)f;
+         } else {
+-            const int hit = va_find_exact(s->maps, kMaxMaps, in->handle, q.stripped, in->map_size);
++            const int hit = va_find_exact(s->maps, s->mapsHi, in->handle, q.stripped, in->map_size);
+             if (hit < 0) { rc = kIOReturnBadArgument; break; }
+             if (!own_wait(s)) {
+                 // Not idle: leave the tables alone. This call's wait latched the hang, so it returns Timeout.
+@@ -2476,7 +2480,7 @@ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_
+         for (uint32_t i = 0; i < v.nIbs; i++) {
+             cs_ib(in, i, &va[i], &by[i]);
+             const uint64_t st = va_strip(va[i]);
+-            if (st < kVaFirst || (st >> 47) != ((st + by[i] - 1ull) >> 47) || !va_exec_covered(s->maps, kMaxMaps, st, by[i])) { bad = true; break; }
++            if (st < kVaFirst || (st >> 47) != ((st + by[i] - 1ull) >> 47) || !va_exec_covered(s->maps, s->mapsHi, st, by[i])) { bad = true; break; }
+         }
+         if (bad) { rc = kIOReturnBadArgument; break; }
+         uint64_t fenceAddr = 0;
+@@ -3985,6 +3989,7 @@ struct G1Env {
+             rc = pt_map(s->rootPa, kTestVa, kTestBytes / kPage, pa_of_mc(a.gpu_va), leaf_flags(vmf, true, false), mem);
+             if (rc != kOk) break;
+             s->maps[0] = VaEnt{ kTestVa, kTestBytes, 0, 1u, vmf };
++            if (s->mapsHi < 1u) s->mapsHi = 1u;
+             amdgpu_hdp_flush(dev);
+             rc = flush_vmid(kNativeVmid);
+         } while (false);
+diff --git a/kernel/navi48-bringup/src/amd/native_s1c_pure.h b/kernel/navi48-bringup/src/amd/native_s1c_pure.h
+index 7be9b71..53872c3 100644
+--- a/kernel/navi48-bringup/src/amd/native_s1c_pure.h
++++ b/kernel/navi48-bringup/src/amd/native_s1c_pure.h
+@@ -45,7 +45,7 @@ constexpr uint64_t kGttContigMax = 0ull;
+ constexpr uint64_t gtt_cap(bool isWs) { return isWs ? kGttCap : kGttCapApp; }
+ static_assert(kGttContigMax <= kGttMaxBo && kGttMaxBo <= kGttCapApp && kGttCap <= kGttCapApp, "GTT limits are ordered");
+ constexpr uint64_t kPtCap      = 32ull << 20;       // page-table bytes per client
+-constexpr uint32_t kMaxMaps    = 4096u;
++constexpr uint32_t kMaxMaps    = 16384u;   // 0.1.16: was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)
+ constexpr uint64_t kVaFirst    = 0x10000ull;
+ constexpr uint64_t kWaitCapNs  = N48N_WAIT_CAP_NS;
+ constexpr uint32_t kRingSlack  = 16u;
+diff --git a/kernel/navi48-bringup/src/amd/native_userq_sess.inc b/kernel/navi48-bringup/src/amd/native_userq_sess.inc
+index 3bb86cb..f1ba22e 100644
+--- a/kernel/navi48-bringup/src/amd/native_userq_sess.inc
++++ b/kernel/navi48-bringup/src/amd/native_userq_sess.inc
+@@ -273,7 +273,7 @@ static void uq_create(Session *s) {
+         if (db == 0u || (uint64_t)db * 4u + 8u > dev.bar2Size) { why = "no doorbell"; break; }
+         if (!ctx_geometry_ok(cntl)) { why = "context geometry"; break; }
+         if (b.stuck || mes_timeout_seen() || hung_now()) { why = "the slot's queue memory is held by an unconfirmed removal, or the MES / GPU is not answering"; break; }
+-        if (va_overlap(s->maps, kMaxMaps, n48uqs::kVaLo, n48uqs::kVaHi - n48uqs::kVaLo) >= 0) { why = "a user mapping sits in the reserved range"; break; }
++        if (va_overlap(s->maps, s->mapsHi, n48uqs::kVaLo, n48uqs::kVaHi - n48uqs::kVaLo) >= 0) { why = "a user mapping sits in the reserved range"; break; }
+         // 0.0.945: one place of the queue budget (an extended slot's session reserved its own at the open)
+         if (!s->uqBudget) {
+             // 0.0.949: no free place = another session's idle queue is parked and its place taken (uq_place_by_parking).
+diff --git a/kernel/navi48-bringup/src/amd/smu_boot_dpm.h b/kernel/navi48-bringup/src/amd/smu_boot_dpm.h
+index 9e8db34..d5c2d80 100644
+--- a/kernel/navi48-bringup/src/amd/smu_boot_dpm.h
++++ b/kernel/navi48-bringup/src/amd/smu_boot_dpm.h
+@@ -66,11 +66,18 @@ inline bool valid_boot_tables(const BootTables&t){
+ // a sleep, dark wake or display power transition, so the boot tables stay
+ // valid. The old initial-snapshot shape (flags 0, from 0) is still ignored.
+ // cpu/graphics/known are passed in so this stays free of IOKit headers.
++// Dark state (NOT run on a card yet): a notice whose before AND after both keep the CPU capability is ignorable as well, whatever
++// happens to graphics / audio. That is macOS dropping to the dark state while the machine stays on (0xf -> 0x9, "PMRD: ...
++// ON_STATE->ON_STATE, f->9") and coming back (0x9 -> 0xf): the card keeps its power, so the boot tables describe it as before.
++// Until now both directions invalidated the tables for the rest of the boot (nothing clears the flag), every later
++// "capabilities current" check failed, and the 160 Hz pair of the main display faulted on its next poll (24 and 25 Nov 2026:
++// no picture on the main display after the dark state, reset). A real sleep (the CPU capability goes away) and the wake from
++// it (the CPU capability was away before) still invalidate. `graphics` stays in the signature for the two callers.
+ inline bool capability_notice_ignorable(uint32_t flags,uint32_t from,uint32_t to,
+                                         uint32_t cpu,uint32_t graphics,uint32_t known){
+- if(!(to&cpu)||(to&~known))return false;
++ (void)graphics;
++ if(!cpu||!(to&cpu)||(to&~known))return false;
+  if(flags==0u&&from==0u)return true;
+- const uint32_t on=cpu|graphics;
+- return (from&on)==on&&(to&on)==on&&!(from&~known);
++ return (from&cpu)!=0u&&!(from&~known);
+ }
+ } // namespace n48dpmem
+diff --git a/kernel/navi48-bringup/src/s3_witness.inc b/kernel/navi48-bringup/src/s3_witness.inc
+new file mode 100644
+index 0000000..51cada8
+--- /dev/null
++++ b/kernel/navi48-bringup/src/s3_witness.inc
+@@ -0,0 +1,286 @@
++// s3_witness.inc - S3 step 1 (0.1.12), the EVIDENCE of a real system sleep; 0.1.15 adds the card's own state. Included by Navi48Bringup.cpp.
++//
++// Why a separate object: while RDNA4FB / Navi48Accel veto system sleep the machine never reaches S3, so the full driver can never
++// see the S3 messages; and without the vetoes the full driver would wake up on a card it cannot set up again. So the evidence is
++// taken in the identify-only boot of step 0 (NVRAM navi48-s3probe, one boot, disarmed before anything runs): Navi48Bringup does not
++// attach, RDNA4FB 0.0.37 holds no veto, and with the value 2 this small object is attached to the card's PCI device instead.
++//
++// It records, in arrival order and with two clocks (uptime, which stops during sleep, and calendar time, which does not):
++//   - every message of a priority sleep / wake client (CanSystemSleep, SystemWillSleep, SystemWillNotSleep, SystemWillPowerOn,
++//     SystemHasPoweredOn, PagingOff, ...) and every SystemCapabilityChange with its flags and both capability sets;
++//   - every setPowerState of a power-tree node directly under IOPMrootDomain (the same position as N48ShutdownTail).
++// It reads two PCI CONFIGURATION words of the card with each message (vendor / device and the power management control / status
++// register); it maps no BAR, reads no MMIO register and writes NOTHING to the card. It never delays or vetoes a power change.
++// The list is published as "Navi48,S3Evidence" on this object; the events that say how far a sleep or a wake got are also written
++// to NVRAM navi48-s3log with a forced sync (n48s3ev::persist_worthy), so a wake that ends in a reset leaves them behind.
++#include "amd/n48_s3ev_pure.h"
++static_assert(n48s3ev::kMsgWillPowerOff == kIOMessageSystemWillPowerOff && n48s3ev::kMsgPagingOff == kIOMessageSystemPagingOff &&
++              n48s3ev::kMsgCanSleep == kIOMessageCanSystemSleep && n48s3ev::kMsgWillSleep == kIOMessageSystemWillSleep &&
++              n48s3ev::kMsgWillNotSleep == kIOMessageSystemWillNotSleep && n48s3ev::kMsgHasPoweredOn == kIOMessageSystemHasPoweredOn &&
++              n48s3ev::kMsgWillRestart == kIOMessageSystemWillRestart && n48s3ev::kMsgWillPowerOn == kIOMessageSystemWillPowerOn &&
++              n48s3ev::kMsgCapabilityChange == kIOMessageSystemCapabilityChange, "n48_s3ev_pure.h message numbers differ from IOMessage.h");
++
++class N48S3Witness : public IOService {
++	OSDeclareDefaultStructors(N48S3Witness)
++public:
++	IOPCIDevice *card = nullptr;
++	UInt8 pmOffset = 0;            // the card's PCI power management capability (0 = none found)
++	IOLock *lock = nullptr;
++	IONotifier *notifier = nullptr;
++	uint64_t bootSec = 0;
++	bool sawDown = false;          // a power state 0 was recorded
++	uint32_t nvramWrites = 0, nvramRefused = 0, nvramUnsynced = 0;
++	n48s3ev::Ring ring {};
++	char text[6144];               // the published list (64 events of at most ~95 characters)
++	char nv[n48s3ev::kNvramMax];
++	// 0.1.15: the card's own state around the sleep (see cardSnap)
++	IOMemoryMap *regMap = nullptr; volatile uint32_t *reg = nullptr; uint32_t regBytes = 0;
++	IOMemoryMap *vramMap = nullptr; volatile uint32_t *vram = nullptr;
++	uint32_t armId = 0, armBar5 = 0, armBar0 = 0, cardLines = 0;
++	uint32_t vramSeed = 0;         // the pattern last written to the VRAM test page (0 = none)
++	thread_call_t afterWake = nullptr;
++	char cardText[8192];
++	bool cardReachable(uint32_t *id, uint32_t *cmd, uint32_t *bar5);
++	uint32_t vramMatch(uint32_t seed);
++	void vramWrite(uint32_t seed);
++	void cardSnap(const char *tag, uint32_t seq);
++	static void afterWakeFire(thread_call_param_t self, thread_call_param_t);
++	bool arm(IOPCIDevice *pci);
++	void note(uint32_t kind, uint32_t message, uint32_t flags, uint32_t from, uint32_t to, bool readCard);
++	IOReturn setPowerState(unsigned long ordinal, IOService *) override;
++	static IOReturn notice(void *target, void *, UInt32 message, IOService *, void *argument, vm_size_t size);
++};
++OSDefineMetaClassAndStructors(N48S3Witness, IOService)
++
++// ---- 0.1.15: what state does the CARD come back in? ---------------------------------------------------------------------------
++// Every sleep / wake document so far rests on an unmeasured assumption (the card loses power in S3 and returns as after a cold power
++// on). This reads, at each event and at four moments after the wake, a short list of registers through BAR5 - READ ONLY - and one
++// 4 KiB test page of VRAM through BAR0 at 192 MiB (far above the console, nothing uses it in the identify-only boot): a pattern is
++// written there when the sleep starts and looked for after the wake; then a second pattern is written and read back, which says
++// whether video memory works at all on a card nobody initialised (at a cold boot the firmware's display driver ran first; at a
++// wake from S3 it does not). No register of the card is written. RX 9070 XT only (the addresses are this card's): any other
++// PCI id, a cleared memory-enable bit or a moved BAR5 skips the reads.
++namespace {
++constexpr uint32_t kS3CardId = 0x75501002u;
++constexpr uint64_t kS3VramTestOffset = 192ull << 20;
++constexpr uint32_t kS3VramWords = 16u;
++const struct { const char *name; uint32_t byte; } kS3Regs[] = {
++	{ "memsize", 0x0378cu },    // RCC_CONFIG_MEMSIZE (MiB; 16304 when the card is initialised)
++	{ "psp35",   0x5818cu },    // MP0 C2PMSG_35: bit 31 = PSP bootloader ready (cold card: 0x80000000)
++	{ "psp64",   0x58200u },    // MP0 C2PMSG_64: ring command / response
++	{ "psp81",   0x58244u },    // MP0 C2PMSG_81: secure OS sign of life (cold card: 0)
++	{ "smu66",   0x58a08u },    // MP1 C2PMSG_66 / 82 / 90: the power firmware's mailbox
++	{ "smu82",   0x58a48u },
++	{ "smu90",   0x58a68u },
++	{ "thm",     0x59800u },    // THM_TCON_CUR_TMP (temperature in bits 31:21)
++	{ "tach",    0x59854u },    // CG_TACH_STATUS
++	{ "grbm",    0x08010u },    // GRBM_STATUS
++	{ "cpstat",  0x08680u },    // CP_STAT
++	{ "rlcboot", 0x3b9f0u },    // RLC_RLCS_BOOTLOAD_STATUS
++	{ "dbaper",  0x03780u },    // RCC_DOORBELL_APER_EN
++};
++}
++bool N48S3Witness::cardReachable(uint32_t *id, uint32_t *cmd, uint32_t *bar5) {
++	if (!card) return false;
++	*id = card->configRead32(kIOPCIConfigVendorID);
++	*cmd = card->configRead16(kIOPCIConfigCommand);
++	*bar5 = card->configRead32(kIOPCIConfigBaseAddress5);
++	return *id == kS3CardId && armId == kS3CardId && (*cmd & kIOPCICommandMemorySpace) && *bar5 == armBar5 && armBar5 != 0u && armBar5 != 0xFFFFFFFFu;
++}
++void N48S3Witness::vramWrite(uint32_t seed) {
++	if (!vram) return;
++	for (uint32_t i = 0; i < kS3VramWords; i++) vram[i] = seed ^ (i * 0x01010101u);
++	vramSeed = seed;
++}
++uint32_t N48S3Witness::vramMatch(uint32_t seed) {
++	if (!vram) return 0u;
++	uint32_t ok = 0;
++	for (uint32_t i = 0; i < kS3VramWords; i++) if (vram[i] == (seed ^ (i * 0x01010101u))) ok++;
++	return ok;
++}
++void N48S3Witness::cardSnap(const char *tag, uint32_t seq) {
++	if (!lock) return;
++	uint32_t id = 0, cmd = 0, bar5 = 0;
++	const bool ok = cardReachable(&id, &cmd, &bar5);
++	char line[420]; size_t n = 0;
++	// every piece is clamped: a piece that does not fit ends the line, never runs past it
++	#define N48_S3_ADD(...) do { if (n < sizeof line - 1u) { const int w_ = snprintf(line + n, sizeof line - n, __VA_ARGS__); if (w_ > 0) n = (static_cast<size_t>(w_) >= sizeof line - n) ? sizeof line - 1u : n + static_cast<size_t>(w_); } } while (0)
++	N48_S3_ADD("%s%s#%u id=%#x cmd=%#x bar5=%#x", cardLines ? "; " : "", tag, seq, id, cmd, bar5);
++	if (!ok || !reg) N48_S3_ADD(" MMIO NOT READ (%s)", !reg ? "no map" : "card not reachable by its PCI configuration");
++	else {
++		for (size_t i = 0; i < sizeof kS3Regs / sizeof kS3Regs[0]; i++)
++			N48_S3_ADD(" %s=%#x", kS3Regs[i].name, kS3Regs[i].byte + 4u <= regBytes ? reg[kS3Regs[i].byte / 4u] : 0xdeadbeefu);
++		if (vram) N48_S3_ADD(" vram=%#x,%#x match=%u/%u", vram[0], vram[1], vramSeed ? vramMatch(vramSeed) : 0u, kS3VramWords);
++	}
++	#undef N48_S3_ADD
++	IOLockLock(lock);
++	const size_t used = strlen(cardText);
++	if (n > 0 && used + n + 1u < sizeof cardText) { memcpy(cardText + used, line, n + 1u); cardLines++; }
++	IOLockUnlock(lock);
++	setProperty("Navi48,S3Card", cardText);
++	N48LOG("s3-witness: card %s", line + (line[0] == ';' ? 2 : 0));
++}
++// After SystemHasPoweredOn: the PCI tree is back by then. Four looks (0.5, 1.5, 3 and 6 s), then the video memory test.
++void N48S3Witness::afterWakeFire(thread_call_param_t param, thread_call_param_t) {
++	auto *self = static_cast<N48S3Witness *>(param);
++	if (!self) return;
++	static const uint32_t kWaitMs[4] = { 500u, 1000u, 1500u, 3000u };
++	static const char *const kTag[4] = { "wake+0.5s", "wake+1.5s", "wake+3s", "wake+6s" };
++	for (int i = 0; i < 4; i++) { IOSleep(kWaitMs[i]); self->cardSnap(kTag[i], 0u); }
++	uint32_t id = 0, cmd = 0, bar5 = 0;
++	if (self->vram && self->cardReachable(&id, &cmd, &bar5) && self->card->configRead32(kIOPCIConfigBaseAddress0) == self->armBar0) {
++		const uint32_t kept = self->vramSeed ? self->vramMatch(self->vramSeed) : 0u;
++		self->vramWrite(0x5A3C0F17u);
++		const uint32_t fresh = self->vramMatch(0x5A3C0F17u);
++		char st[160];
++		snprintf(st, sizeof st, "sleep pattern kept %u/%u words; fresh pattern after the wake reads back %u/%u words", kept, kS3VramWords, fresh, kS3VramWords);
++		self->setProperty("Navi48,S3VramTest", st);
++		N48LOG("s3-witness: vram test: %s", st);
++		self->cardSnap("wake+6s-after-write", 0u);
++	} else {
++		self->setProperty("Navi48,S3VramTest", "not run (no VRAM map, card not reachable or BAR0 moved)");
++		N48LOG("s3-witness: vram test not run");
++	}
++}
++
++void N48S3Witness::note(uint32_t kind, uint32_t message, uint32_t flags, uint32_t from, uint32_t to, bool readCard) {
++	if (!lock) return;
++	uint64_t abs = 0, ns = 0; clock_get_uptime(&abs); absolutetime_to_nanoseconds(abs, &ns);
++	clock_sec_t sec = 0; clock_usec_t usec = 0; clock_get_calendar_microtime(&sec, &usec);
++	uint32_t pmcsr = n48s3ev::kUnread, id = n48s3ev::kUnread;
++	if (readCard && card) {      // configuration space only; never while a power state of the tree is changing under us (setPowerState passes false)
++		id = card->configRead32(kIOPCIConfigVendorID);
++		if (pmOffset) pmcsr = card->configRead16(static_cast<UInt8>(pmOffset + 4));
++	}
++	IOLockLock(lock);
++	n48s3ev::Event &ev = n48s3ev::add(ring);
++	ev.kind = kind; ev.message = message; ev.flags = flags; ev.from = from; ev.to = to; ev.pmcsr = pmcsr; ev.id = id;
++	ev.upNs = ns; ev.utcSec = static_cast<uint64_t>(sec); ev.utcUsec = static_cast<uint32_t>(usec);
++	const bool persist = n48s3ev::persist_worthy(kind, message, from, to, kIOPMSystemCapabilityCPU, sawDown);
++	if (kind == n48s3ev::PowerState && to == 0u) sawDown = true;
++	char one[160]; one[0] = 0; n48s3ev::format_event(ev, one, sizeof one, false);
++	n48s3ev::format_all(ring, text, sizeof text);
++	bool wrote = false, synced = false;
++	if (persist && n48s3ev::format_nvram(ring, bootSec, nv, sizeof nv) > 0) {
++		if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++			if (OSData *data = OSData::withBytes(nv, static_cast<unsigned int>(strlen(nv)))) {
++				// 0.1.14: the write and its forced sync are counted apart (step 0, 25 Nov 2026: the sync answered false in probe()
++				// while the write itself had worked).
++				wrote = options->setProperty("navi48-s3log", data);
++				synced = wrote && options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-s3log");
++				data->release();
++			}
++			options->release();
++		}
++		if (wrote) nvramWrites++; else nvramRefused++;
++		if (wrote && !synced) nvramUnsynced++;
++	}
++	const uint32_t count = ring.count, writes = nvramWrites, refused = nvramRefused, unsynced = nvramUnsynced;
++	IOLockUnlock(lock);
++	setProperty("Navi48,S3Evidence", text);
++	setProperty("Navi48,S3EvidenceCount", static_cast<unsigned long long>(count), 32);
++	setProperty("Navi48,S3EvidenceNvramWrites", static_cast<unsigned long long>(writes), 32);
++	setProperty("Navi48,S3EvidenceNvramRefused", static_cast<unsigned long long>(refused), 32);
++	setProperty("Navi48,S3EvidenceNvramUnsynced", static_cast<unsigned long long>(unsynced), 32);
++	N48LOG("s3-witness: %s%s", one, !persist ? "" : !wrote ? " [NVRAM write REFUSED]" : synced ? " [NVRAM]" : " [NVRAM, sync refused]");
++	if (readCard && kind != n48s3ev::Arm) {
++		// the sleep starts with "graphics capability goes" (full -> dark): put the test pattern into video memory then
++		if (kind == n48s3ev::Capability && flags == 1u && (from & kIOPMSystemCapabilityGraphics) && !(to & kIOPMSystemCapabilityGraphics)) {
++			uint32_t cid = 0, ccmd = 0, cbar5 = 0;
++			if (vram && cardReachable(&cid, &ccmd, &cbar5)) vramWrite(0x4E343853u);
++		}
++		cardSnap(kind == n48s3ev::Capability ? "cap" : "msg", count);
++		if (kind == n48s3ev::Message && message == kIOMessageSystemHasPoweredOn && afterWake) thread_call_enter(afterWake);
++	}
++}
++
++IOReturn N48S3Witness::setPowerState(unsigned long ordinal, IOService *) {
++	note(n48s3ev::PowerState, 0u, 0u, 0u, static_cast<uint32_t>(ordinal), false);
++	return kIOPMAckImplied;      // done at once: never a delay for the power change
++}
++
++IOReturn N48S3Witness::notice(void *target, void *, UInt32 message, IOService *, void *argument, vm_size_t size) {
++	auto *self = static_cast<N48S3Witness *>(target);
++	if (!self) return kIOReturnSuccess;
++	if (message == kIOMessageSystemCapabilityChange) {
++		uint32_t flags = 0xFFFFFFFFu, from = 0u, to = 0u;
++		if (argument && size >= sizeof(IOPMSystemCapabilityChangeParameters)) {
++			auto *p = static_cast<IOPMSystemCapabilityChangeParameters *>(argument);
++			flags = p->changeFlags; from = p->fromCapabilities; to = p->toCapabilities;
++			p->maxWaitForReply = 0;      // synchronous, like the driver's three other clients
++		}
++		self->note(n48s3ev::Capability, message, flags, from, to, true);
++		return kIOReturnSuccess;
++	}
++	self->note(n48s3ev::Message, message, 0u, 0u, 0u, true);
++	switch (message) {      // the messages that carry an IOPowerStateChangeNotification: answer at once, no veto, no wait
++	case kIOMessageCanSystemSleep: case kIOMessageSystemWillSleep: case kIOMessageSystemWillNotSleep:
++	case kIOMessageSystemWillPowerOn: case kIOMessageSystemHasPoweredOn:
++	case kIOMessageSystemWillPowerOff: case kIOMessageSystemWillRestart: case kIOMessageSystemPagingOff:
++		if (argument && size >= sizeof(IOPowerStateChangeNotification)) static_cast<IOPowerStateChangeNotification *>(argument)->returnValue = 0;
++		break;
++	default: break;
++	}
++	return kIOReturnSuccess;
++}
++
++bool N48S3Witness::arm(IOPCIDevice *pci) {
++	card = pci;
++	lock = IOLockAlloc();
++	if (!lock) return false;
++	clock_sec_t sec = 0; clock_usec_t usec = 0; clock_get_calendar_microtime(&sec, &usec);
++	uint64_t abs = 0, ns = 0; clock_get_uptime(&abs); absolutetime_to_nanoseconds(abs, &ns);
++	bootSec = static_cast<uint64_t>(sec) - ns / 1000000000ull;      // approximate start of this boot: ties an NVRAM record to its boot
++	UInt8 off = 0;
++	if (pci->findPCICapability(kIOPCIPowerManagementCapability, &off) && off >= 0x40) pmOffset = off;
++	note(n48s3ev::Arm, 0u, 0u, 0u, 0u, true);
++	// 0.1.15: maps for the card-state reads (nothing is written here; the PCI command register is left as the firmware set it)
++	armId = pci->configRead32(kIOPCIConfigVendorID);
++	armBar5 = pci->configRead32(kIOPCIConfigBaseAddress5);
++	armBar0 = pci->configRead32(kIOPCIConfigBaseAddress0);
++	cardText[0] = 0;
++	if (armId == kS3CardId) {
++		if (IODeviceMemory *b5 = pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5)) {
++			regMap = b5->map();
++			if (regMap) { reg = reinterpret_cast<volatile uint32_t *>(regMap->getVirtualAddress()); regBytes = static_cast<uint32_t>(regMap->getLength()); }
++		}
++		if (IODeviceMemory *b0 = pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0)) {
++			if (b0->getLength() >= kS3VramTestOffset + 4096u) {
++				vramMap = b0->createMappingInTask(kernel_task, 0, kIOMapAnywhere, kS3VramTestOffset, 4096u);
++				if (vramMap) vram = reinterpret_cast<volatile uint32_t *>(vramMap->getVirtualAddress());
++			}
++		}
++		afterWake = thread_call_allocate(afterWakeFire, this);
++	}
++	cardSnap("arm", 1u);
++	PMinit();
++	IOPMrootDomain *root = getPMRootDomain();
++	if (root) root->joinPMtree(this);
++	static IOPMPowerState states[2] = {
++		{ kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
++		{ kIOPMPowerStateVersion1, kIOPMPowerOn, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 } };
++	const IOReturn pr = root ? registerPowerDriver(this, states, 2) : kIOReturnNotReady;
++	// 0.1.14: ask for state 1 ourselves. Without a desire the node may rest in state 0 and then no setPowerState(0) / (1) would be
++	// recorded around the sleep. A plain "on" request: the state carries no sleep-preventing capability flag, it follows the root.
++	if (pr == kIOPMNoErr) changePowerStateTo(1);
++	notifier = registerPrioritySleepWakeInterest(notice, this, nullptr);
++	char st[256];
++	snprintf(st, sizeof st, "armed: power node %s, priority client %s, PCI PM capability at %#x; card reads: registers %s, VRAM test page %s (no register write)",
++	         pr == kIOPMNoErr ? "registered" : "NOT registered", notifier ? "registered" : "NOT registered", pmOffset, reg ? "mapped" : "NOT mapped", vram ? "mapped" : "NOT mapped");
++	setProperty("Navi48,S3Witness", st);
++	N48LOG("s3-witness: %s", st);
++	return notifier != nullptr;
++}
++
++// Once per boot, from Navi48Bringup::probe in the identify-only boot with NVRAM navi48-s3probe=2. The object is never released.
++static void n48_s3_witness_start(IOService *provider) {
++	static bool started = false;
++	if (started) return;
++	started = true;
++	IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
++	if (!pci) { N48LOG("s3-witness: no PCI provider: not armed"); return; }
++	N48S3Witness *w = OSTypeAlloc(N48S3Witness);
++	if (!w || !w->init()) { if (w) w->release(); N48LOG("s3-witness: allocation failed: not armed"); return; }
++	if (!w->attach(pci)) { w->release(); N48LOG("s3-witness: attach refused: not armed"); return; }
++	if (!w->arm(pci)) N48LOG("s3-witness: NOT fully armed (see Navi48,S3Witness)");
++}
+diff --git a/kernel/navi48-bringup/tests/capnotice_test.cpp b/kernel/navi48-bringup/tests/capnotice_test.cpp
+new file mode 100644
+index 0000000..2264e58
+--- /dev/null
++++ b/kernel/navi48-bringup/tests/capnotice_test.cpp
+@@ -0,0 +1,66 @@
++// capnotice_test.cpp - host test of n48dpmem::capability_notice_ignorable (amd/smu_boot_dpm.h).
++// Build: clang++ -std=c++17 -Wall -Wextra -Werror -Isrc/amd tests/capnotice_test.cpp -o /tmp/capnotice_test && /tmp/capnotice_test
++#include "smu_boot_dpm.h"
++#include <cstdio>
++
++static int checks = 0, failed = 0;
++static void expect(bool ok, const char *what) { checks++; if (!ok) { failed++; std::printf("FAIL: %s\n", what); } }
++
++// IOPM.h: kIOPMSystemCapabilityCPU 1, Graphics 2, Audio 4, Network 8; change flags: WillChange 1, DidChange 2.
++constexpr uint32_t CPU = 1u, GFX = 2u, AUD = 4u, NET = 8u, KNOWN = CPU | GFX | AUD | NET, WILL = 1u, DID = 2u;
++static bool ign(uint32_t flags, uint32_t from, uint32_t to) { return n48dpmem::capability_notice_ignorable(flags, from, to, CPU, GFX, KNOWN); }
++
++int main() {
++    // The two transitions of the "sleep problem" (PMRD: ON_STATE->ON_STATE, f->9 and 9->f), both phases.
++    expect(ign(WILL, 0xf, 0x9), "f->9 will: dark state, the machine stays on");
++    expect(ign(DID,  0xf, 0x9), "f->9 did");
++    expect(ign(WILL, 0x9, 0xf), "9->f will: back from the dark state");
++    expect(ign(DID,  0x9, 0xf), "9->f did");
++
++    // What was ignorable before stays ignorable.
++    expect(ign(WILL, 0xf, 0xf), "ON->ON with everything kept (688)");
++    expect(ign(DID,  0xf, 0xf), "ON->ON, did phase");
++    expect(ign(0u, 0u, 0xf), "the initial snapshot of a new priority client (flags 0, from 0)");
++    expect(ign(0u, 0u, 0x9), "the initial snapshot taken in the dark state");
++    expect(ign(WILL, CPU | GFX, CPU | GFX), "CPU + graphics only, kept");
++
++    // Other dark-state shapes with the CPU kept on both sides.
++    expect(ign(WILL, 0xf, 0x1), "f->1: only the CPU left");
++    expect(ign(WILL, 0x1, 0xf), "1->f");
++    expect(ign(WILL, 0x9, 0x9), "9->9");
++    expect(ign(WILL, 0xb, 0x9), "b->9: graphics and network to network");
++
++    // A real sleep and the wake from it must still invalidate.
++    expect(!ign(WILL, 0xf, 0x0), "f->0: system sleep");
++    expect(!ign(DID,  0xf, 0x0), "f->0 did");
++    expect(!ign(WILL, 0x9, 0x0), "9->0: sleep from the dark state");
++    expect(!ign(WILL, 0x0, 0xf), "0->f: wake from sleep (the card may have lost its power)");
++    expect(!ign(DID,  0x0, 0xf), "0->f did");
++    expect(!ign(WILL, 0x0, 0x9), "0->9: dark wake from sleep");
++    expect(!ign(WILL, 0xe, 0xf), "e->f: the CPU capability was away before");
++    expect(!ign(WILL, 0xf, 0xe), "f->e: the CPU capability goes away");
++    expect(!ign(0u, 0u, 0x0), "an initial snapshot without the CPU capability");
++    expect(!ign(0u, 0u, 0xe), "an initial snapshot without the CPU capability, others set");
++
++    // Unknown capability bits are never trusted.
++    expect(!ign(WILL, 0xf, 0x1f), "an unknown bit after");
++    expect(!ign(WILL, 0x1f, 0xf), "an unknown bit before");
++    expect(!ign(0u, 0u, 0x19), "an unknown bit in the initial snapshot");
++    expect(!ign(WILL, 0x80000001u, 0x9), "a high unknown bit before");
++
++    // Degenerate arguments: no CPU mask means nothing can be proven.
++    expect(!n48dpmem::capability_notice_ignorable(WILL, 0xf, 0x9, 0u, GFX, KNOWN), "cpu mask 0");
++    expect(!n48dpmem::capability_notice_ignorable(0u, 0u, 0xf, 0u, GFX, KNOWN), "cpu mask 0, initial snapshot shape");
++    // The graphics mask no longer decides anything.
++    expect(n48dpmem::capability_notice_ignorable(WILL, 0xf, 0x9, CPU, 0u, KNOWN), "graphics mask 0: same answer");
++    expect(n48dpmem::capability_notice_ignorable(WILL, 0xf, 0x9, CPU, AUD, KNOWN), "another graphics mask: same answer");
++
++    // Every from / to pair of known bits with a nonzero change flag: ignorable exactly when the CPU bit is on both sides.
++    for (uint32_t from = 0; from <= 0xf; from++)
++        for (uint32_t to = 0; to <= 0xf; to++)
++            for (uint32_t flags = WILL; flags <= DID; flags++)
++                expect(ign(flags, from, to) == (((from & CPU) != 0u) && ((to & CPU) != 0u)), "exhaustive: CPU kept on both sides");
++
++    std::printf("capnotice_test: %d checks, %d failed\n", checks, failed);
++    return failed ? 1 : 0;
++}
+diff --git a/kernel/navi48-bringup/tests/s3ev_test.cpp b/kernel/navi48-bringup/tests/s3ev_test.cpp
+new file mode 100644
+index 0000000..6b7fac6
+--- /dev/null
++++ b/kernel/navi48-bringup/tests/s3ev_test.cpp
+@@ -0,0 +1,98 @@
++// s3ev_test.cpp - host test of amd/n48_s3ev_pure.h (S3 step 1, the evidence record).
++// Build: clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc/amd tests/s3ev_test.cpp -o /tmp/s3ev_test && /tmp/s3ev_test
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include "n48_s3ev_pure.h"
++using namespace n48s3ev;
++
++static int checks = 0, failed = 0;
++static void expect(bool ok, const char *what) { checks++; if (!ok) { failed++; std::printf("FAIL: %s\n", what); } }
++constexpr uint32_t CPU = 1u;
++
++static Event &push(Ring &r, uint32_t kind, uint32_t msg, uint32_t flags, uint32_t from, uint32_t to, uint64_t ms) {
++    Event &e = add(r); e.kind = kind; e.message = msg; e.flags = flags; e.from = from; e.to = to; e.upNs = ms * 1000000ull;
++    e.utcSec = 1795600000ull + ms / 1000ull; e.utcUsec = static_cast<uint32_t>(ms % 1000ull) * 1000u;
++    return e;
++}
++
++int main() {
++    // --- order and sequence numbers
++    Ring r{};
++    expect(stored(r) == 0 && r.count == 0, "empty ring");
++    push(r, Arm, 0, 0, 0, 0, 100);
++    push(r, Capability, kMsgCapabilityChange, 0, 0, 0xf, 101);
++    push(r, Message, kMsgCanSleep, 0, 0, 0, 5000);
++    Event &ws = push(r, Message, kMsgWillSleep, 0, 0, 0, 5010); ws.pmcsr = 0x0008; ws.id = 0x75501002u;
++    push(r, Capability, kMsgCapabilityChange, 1, 0xf, 0x0, 5020);
++    push(r, PowerState, 0, 0, 0, 0, 5100);
++    expect(r.count == 6 && stored(r) == 6, "six events stored");
++    expect(at(r, 0).seq == 1 && at(r, 5).seq == 6, "oldest first, sequence 1..6");
++    expect(at(r, 3).pmcsr == 0x0008 && at(r, 2).pmcsr == kUnread, "registers default to unread");
++
++    // --- one event as text
++    char buf[200];
++    expect(format_event(at(r, 3), buf, sizeof buf, false) > 0 && std::string(buf) == "#4 up=5.010s utc=1795600005.010000 SystemWillSleep pmcsr=0x0008 id=0x75501002", "full WillSleep line");
++    expect(format_event(at(r, 3), buf, sizeof buf, true) > 0 && std::string(buf) == "4:WS@5010/8", "compact WillSleep");
++    expect(format_event(at(r, 4), buf, sizeof buf, false) > 0 && std::strstr(buf, "CapabilityChange will 0xf->0") != nullptr, "full capability line");
++    expect(format_event(at(r, 4), buf, sizeof buf, true) > 0 && std::string(buf) == "5:Cwf>0@5020", "compact capability");
++    expect(format_event(at(r, 1), buf, sizeof buf, true) > 0 && std::string(buf) == "2:Cs0>f@101", "compact initial snapshot");
++    expect(format_event(at(r, 5), buf, sizeof buf, true) > 0 && std::string(buf) == "6:P0@5100", "compact power state");
++    expect(format_event(at(r, 5), buf, sizeof buf, false) > 0 && std::strstr(buf, "setPowerState(0)") != nullptr, "full power state");
++    expect(format_event(at(r, 0), buf, sizeof buf, true) > 0 && std::string(buf) == "1:A@100", "compact arm");
++    { Ring u{}; push(u, Message, 0xe0000999u, 0, 0, 0, 7);
++      expect(format_event(at(u, 0), buf, sizeof buf, true) > 0 && std::string(buf) == "1:Me0000999@7", "unknown message keeps its number");
++      expect(format_event(at(u, 0), buf, sizeof buf, false) > 0 && std::strstr(buf, "message 0xe0000999") != nullptr, "unknown message, full"); }
++    // too small a buffer: nothing written, never past the end
++    { char tiny[8]; std::memset(tiny, 'x', sizeof tiny); expect(format_event(at(r, 3), tiny, 5, true) == 0 && tiny[0] == 0 && tiny[5] == 'x', "event that does not fit writes an empty string"); }
++    expect(format_event(at(r, 3), nullptr, 10, true) == 0 && format_event(at(r, 3), buf, 0, true) == 0, "null / zero buffer");
++
++    // --- the whole list
++    char all[4096];
++    size_t n = format_all(r, all, sizeof all);
++    expect(n == std::strlen(all) && std::strncmp(all, "#1 ", 3) == 0 && std::strstr(all, "; #6 ") != nullptr, "list has all six, in order");
++    { char small[120]; size_t m = format_all(r, small, sizeof small);
++      expect(m == std::strlen(small) && m < sizeof small && std::strstr(small, "#1 ") == small, "short list starts with the oldest");
++      const char *last = std::strrchr(small, '#'); char one[160]; bool whole = false;
++      for (uint32_t i = 0; i < stored(r); i++) { format_event(at(r, i), one, sizeof one, false); if (last && std::strcmp(last, one) == 0) whole = true; }
++      expect(whole, "short list never cuts an event in the middle"); }
++
++    // --- wrap: 200 events, the newest 64 stay
++    Ring big{};
++    for (uint32_t i = 0; i < 200; i++) push(big, Message, kMsgWillSleep, 0, 0, 0, 1000 + i);
++    expect(big.count == 200 && stored(big) == kSlots && at(big, 0).seq == 137 && at(big, kSlots - 1).seq == 200, "ring keeps the newest 64");
++    n = format_all(big, all, sizeof all);
++    expect(n > 0 && std::strncmp(all, "#137 ", 5) == 0, "list after a wrap starts at the oldest stored");
++
++    // --- NVRAM text
++    char nv[1024]; std::memset(nv, 'x', sizeof nv);
++    n = format_nvram(r, 1795592010ull, nv, sizeof nv);
++    expect(n == std::strlen(nv) && std::string(nv) == "v1 b=1795592010 n=6 1:A@100 2:Cs0>f@101 3:CS@5000 4:WS@5010/8 5:Cwf>0@5020 6:P0@5100", "NVRAM text of the six events");
++    std::memset(nv, 'x', sizeof nv);
++    n = format_nvram(big, 1795592010ull, nv, sizeof nv);
++    expect(n < kNvramMax && nv[n] == 0 && nv[kNvramMax] == 'x', "NVRAM text is clamped to kNvramMax");
++    expect(std::strstr(nv, " 200:WS@1199") != nullptr && nv[n - 1] == '9', "the newest event is the last one in the NVRAM text");
++    expect(std::strstr(nv, "v1 b=1795592010 n=200 ") == nv, "NVRAM header carries the total count");
++    { const char *p = std::strchr(nv + 22, ' '); (void)p; unsigned firstSeq = 0; std::sscanf(nv + 22, "%u:", &firstSeq);
++      unsigned prev = firstSeq - 1; bool ordered = true; const char *q = nv + 22;
++      while (q && *q) { unsigned s = 0; if (std::sscanf(q, "%u:", &s) != 1 || s != prev + 1) { ordered = false; break; } prev = s; q = std::strchr(q, ' '); if (q) q++; }
++      expect(ordered && prev == 200 && firstSeq > 137, "NVRAM text: consecutive events ending at the newest"); }
++    { char tiny[24]; n = format_nvram(r, 1795592010ull, tiny, sizeof tiny); expect(n == std::strlen(tiny) && n < sizeof tiny, "NVRAM text in a tiny buffer stays inside it"); }
++    { char tiny[8]; expect(format_nvram(r, 1795592010ull, tiny, sizeof tiny) == 0 && tiny[0] == 0, "header that does not fit: empty"); }
++    { Ring e{}; n = format_nvram(e, 5, nv, sizeof nv); expect(std::string(nv) == "v1 b=5 n=0", "empty ring: header only"); }
++
++    // --- what is written to NVRAM at once
++    expect(persist_worthy(Message, kMsgWillSleep, 0, 0, CPU, false), "WillSleep is persisted");
++    expect(persist_worthy(Message, kMsgHasPoweredOn, 0, 0, CPU, false) && persist_worthy(Message, kMsgWillPowerOn, 0, 0, CPU, false), "the wake messages are persisted");
++    expect(persist_worthy(Message, kMsgWillNotSleep, 0, 0, CPU, false), "a cancelled sleep is persisted");
++    expect(!persist_worthy(Message, kMsgCanSleep, 0, 0, CPU, false) && !persist_worthy(Message, kMsgPagingOff, 0, 0, CPU, false), "CanSleep / PagingOff are not");
++    expect(persist_worthy(Capability, kMsgCapabilityChange, 0xf, 0x0, CPU, false) && persist_worthy(Capability, kMsgCapabilityChange, 0x0, 0xf, CPU, false), "a capability change that drops or regains the CPU");
++    expect(!persist_worthy(Capability, kMsgCapabilityChange, 0xf, 0x9, CPU, false) && !persist_worthy(Capability, kMsgCapabilityChange, 0x9, 0xf, CPU, false), "the dark state (f->9, 9->f) is not");
++    expect(!persist_worthy(Capability, kMsgCapabilityChange, 0, 0xf, 0, false), "no CPU bit given: nothing");
++    expect(persist_worthy(PowerState, 0, 0, 0, CPU, false) && !persist_worthy(PowerState, 0, 0, 1, CPU, false) && persist_worthy(PowerState, 0, 0, 1, CPU, true),
++           "power state 0 always; the way back only after a 0 (not the first state at registration)");
++    expect(!persist_worthy(Arm, 0, 0, 0, CPU, true), "arming is not persisted");
++
++    std::printf("s3ev_test: %d checks, %d failed\n", checks, failed);
++    return failed ? 1 : 0;
++}

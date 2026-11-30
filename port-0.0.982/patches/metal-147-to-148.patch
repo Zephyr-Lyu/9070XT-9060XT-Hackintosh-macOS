@@ -1,0 +1,81 @@
+--- a/metal/navi48metal/Navi48Device.m
++++ b/metal/navi48metal/Navi48Device.m
+@@ -6229,6 +6229,7 @@
+     free(_pbV); free(_pbF);
+     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);   // the published real object
+ }
++- (const char *)n48fdFrag { return _fep; }   // Metal 148 (frame dump): the fragment entry point's name
+ N48_DNR(N48RenderPipelineState)
+ - (VkPipeline)vkPipeline { return [self pipelineForTopology:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST cull:VK_CULL_MODE_NONE front:VK_FRONT_FACE_CLOCKWISE]; }
+ - (VkPipelineLayout)layout { return _pl; }
+@@ -6606,6 +6607,7 @@
+ - (id)functionHandleWithBinaryFunction:(id)f { (void)f; return nil; }
+ - (id)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"additional binary functions are not supported"); return nil; }
+ - (id)newComputePipelineStateWithBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"binary functions are not supported"); return nil; }
++- (const char *)n48fdKernel { return _ep; }   // Metal 148 (frame dump): the kernel entry point's name
+ N48_DNR(N48ComputePipelineState)
+ - (VkPipelineLayout)layout { return _pl; } - (VkDescriptorSetLayout)dsl { return _dsl; } - (const N48PB *)pb { return _pb; } - (uint32_t)npb { return _npb; }
+ // Metal 52 BEGIN cpso_impl: step E
+@@ -7970,7 +7972,7 @@
+             const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
+             if (atomic_exchange(&n48fd_stamp, stamp) != stamp) {
+                 char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
+-                atomic_store(&n48fd_left, 400); N48LOG("frame dump: armed for 400 render passes -> %s", dir);
++                atomic_store(&n48fd_left, 1200); N48LOG("frame dump: armed for 1200 textures -> %s", dir);
+             }
+         } else { atomic_store(&n48fd_stamp, 0); atomic_store(&n48fd_left, 0); }
+     }
+@@ -7982,7 +7984,7 @@
+     else if (e == 31) u = s | 0x7f800000u | (m << 13); else u = s | ((e + 112u) << 23) | (m << 13);
+     float f; memcpy(&f, &u, 4); return f;
+ }
+-static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, int att, NSString *label) {
++static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label) {   // kind: a = colour attachment, f = fragment texture (input), c = texture bound to a compute encoder
+     if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || [src textureType] == MTLTextureType3D || ([src n48FmtFlags] & (N48F_INT | N48F_BC)) || level >= [src n48Levels]) return;
+     if (atomic_fetch_sub(&n48fd_left, 1) <= 0) { atomic_store(&n48fd_left, 0); return; }
+     const uint32_t sw = (uint32_t)MAX((NSUInteger)1, src.width >> level), sh = (uint32_t)MAX((NSUInteger)1, src.height >> level);
+@@ -8005,7 +8007,7 @@
+     const uint32_t seq = atomic_fetch_add(&n48fd_seq, 1); const unsigned long pf = (unsigned long)[src pixelFormat]; const int pid = (int)getpid();
+     [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+         (void)done; char path[192];
+-        snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/p%05u-a%d-%ux%u-pf%lu-%ux%u.raw", pid, seq, att, sw, sh, pf, dw, dh);
++        snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/p%05u-%c%d-%ux%u-pf%lu-%ux%u.raw", pid, seq, kind, att, sw, sh, pf, dw, dh);
+         const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+         if (fd >= 0) { (void)write(fd, [buf contents], (size_t)dw * dh * 8u); close(fd); }
+         // one line per dump in index.txt: where it came from and what is in it (min / max / mean of every channel, NaN / Inf counts)
+@@ -8013,8 +8015,8 @@
+         const size_t np = (size_t)dw * dh;
+         for (size_t k = 0; k < np; k++) for (int c = 0; c < 4; c++) { const float v = n48fd_half(h[k * 4 + c]); if (!(v == v) || v > 6.5e4f || v < -6.5e4f) { bad++; continue; } if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; sm[c] += v; }
+         char line[512];
+-        const int ln = snprintf(line, sizeof line, "p%05u cb=%p label=%s att=%d tex=%p %ux%u pf=%lu level=%u slice=%u | min %.4g %.4g %.4g %.4g | max %.4g %.4g %.4g %.4g | mean %.4g %.4g %.4g %.4g | nan/inf %u\n",
+-            seq, (__bridge void *)done, label.UTF8String ?: "-", att, (__bridge void *)src, sw, sh, pf, level, slice, mn[0], mn[1], mn[2], mn[3], mx[0], mx[1], mx[2], mx[3],
++        const int ln = snprintf(line, sizeof line, "p%05u cb=%p label=%s att=%c%d tex=%p %ux%u pf=%lu level=%u slice=%u | min %.4g %.4g %.4g %.4g | max %.4g %.4g %.4g %.4g | mean %.4g %.4g %.4g %.4g | nan/inf %u\n",
++            seq, (__bridge void *)done, label.UTF8String ?: "-", kind, att, (__bridge void *)src, sw, sh, pf, level, slice, mn[0], mn[1], mn[2], mn[3], mx[0], mx[1], mx[2], mx[3],
+             sm[0] / (double)np, sm[1] / (double)np, sm[2] / (double)np, sm[3] / (double)np, bad);
+         snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/index.txt", pid);
+         const int fi = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+@@ -8679,7 +8681,12 @@
+     if (_inPass) { [self n48EndPass]; }
+     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
+     n48_full_barrier([_cb vk]);
+-    if (n48fd_on() && ![_cb n48Error]) for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], (int)i, _lbl);   // Metal 146 (no-op unless the flag file exists)
++    if (n48fd_on() && ![_cb n48Error]) {   // Metal 146 / 148 (no-op unless the flag file exists)
++        NSString *lb = [NSString stringWithFormat:@"R:%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", (unsigned)_dc.draws];
++        for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], 'a', (int)i, lb);
++        for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
++            if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
++    }
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
+     [super endEncoding];
+@@ -8882,6 +8889,10 @@
+     if (_ended) return;
+     _ended = YES;
+     n48_full_barrier([_cb vk]);
++    if (n48fd_on() && ![_cb n48Error]) {   // Metal 148 (no-op unless the flag file exists)
++        NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
++        for (int i = 0; i < 128; i++) if (_st.tex[i]) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);
++    }
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOGR("N48ComputeEncoder endEncoding");
+     [super endEncoding];

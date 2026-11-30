@@ -1,0 +1,594 @@
+--- metal-build/src/Navi48Device.m.218final	2026-11-23 07:14:09
++++ metal-build/src/Navi48Device.m	2026-11-23 07:14:09
+@@ -10593,10 +10593,56 @@
+     case MTLAttributeFormatFloat4: case MTLAttributeFormatUInt4: case MTLAttributeFormatInt4: return 16;
+     default: return 0;
+     }
++}
++// Metal 219 (23 Nov 2026): OpenCL on Metal. Apple's OpenCL (AppleMetalOpenGLRenderer, "GLD") makes its compute pipelines with
++// -setOpenCLModeEnabled:YES and, when the vendor compiler returns no linker-script plist (pluginReturnData nil, as here), binds
++// GLDQueueRec::executeKernel's way: buffer 0 = 16 bytes of global offset / work_dim, 1 = printf buffer, 2 = image-type buffer, then
++// every __global/__constant pointer and by-value argument at 3, 4, ... in argument order (by-values with setBytes); __local, images
++// and samplers at 0, 1, ... of their own kind. Our translations keep the AIR location indices, which are those ordinals without the
++// +3, so while an OpenCL-mode pipeline is bound the compute encoder moves buffer indices down by 3 and drops 0-2 (no kernel of ours
++// reads them). GLDKernelRec::initWithConfig reads reflection.arguments[1] and [2] (printf, image types): placeholders, inactive.
++// Kill file /private/tmp/n48m-nocl219 (latched per process).
++static const char n48cl219_key = 0;
++static BOOL n48cl219_on(void) {
++    static int v = -1;
++    if (v < 0) { struct stat sb; v = stat("/private/tmp/n48m-nocl219", &sb) != 0; N48_ONCE("Metal 219 OpenCL binding model: %s", v ? "ON" : "off (kill file)"); }
++    return v != 0;
+ }
++static BOOL n48cl219_mode(MTLComputePipelineDescriptor *d) {
++    SEL s = sel_registerName("openCLModeEnabled");
++    return n48cl219_on() && [d respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(d, s);
++}
++@interface N48CLPad219 : NSObject { @public NSString *_n; NSUInteger _i; }
++@end
++@implementation N48CLPad219
++- (NSString *)name { return _n; }
++- (NSUInteger)index { return _i; }
++- (NSUInteger)type { return 0; }
++- (NSUInteger)access { return 0; }
++- (BOOL)isActive { return NO; }
++- (BOOL)isUsed { return NO; }
++- (NSUInteger)bufferDataSize { return 0; }
++- (NSUInteger)arrayLength { return 1; }
++- (id)dataTypeDescription { return nil; }
++@end
++// Marks the pipeline and puts the three placeholders in front of the reflection's arguments.
++static void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r) {
++    if (!p || !n48cl219_mode(d)) return;
++    objc_setAssociatedObject(p, &n48cl219_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    N48_ONCE("Metal 219: OpenCL-mode compute pipeline (%s): buffer indices 3.. map to 0..", [[d.computeFunction name] UTF8String] ?: "?");
++    if (!r) return;
++    MTLAutoreleasedComputePipelineReflection *rp = (MTLAutoreleasedComputePipelineReflection *)r;
++    N48FnComputeReflection *c = [*rp isKindOfClass:[N48FnComputeReflection class]] ? (N48FnComputeReflection *)*rp : nil;
++    if (!c) { c = [[N48FnComputeReflection alloc] init]; c->_a = @[]; c->_b = @[]; (void)dev; }
++    NSMutableArray *a = [NSMutableArray arrayWithCapacity:c->_a.count + 3];
++    static NSString *const names[3] = { @"__cl_info", @"__cl_printf", @"__cl_image_types" };
++    for (NSUInteger k = 0; k < 3; k++) { N48CLPad219 *x = [N48CLPad219 new]; x->_n = names[k]; x->_i = k; [a addObject:x]; }
++    [a addObjectsFromArray:c->_a ?: @[]];
++    c->_a = a; *rp = c;
++}
+ @interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
+     MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;   // Metal 163
+-    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; }   // Metal 195: dynamic threadgroup memory
++    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219; }   // Metal 195: dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+ - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+ @end
+ 
+@@ -10619,13 +10665,15 @@
+     if (![p isKindOfClass:[N48ComputePipelineState class]]) { [_cb n48Fail:@"setComputePipelineState: not an N48ComputePipelineState"]; return; }
+     _pso = p; [_cb n48Retain:p]; _tg195User = p;   // Metal 195
+     _sin = objc_getAssociatedObject(p, kN48SinKey);   // Metal 163: the stage input descriptor this pipeline was made with (nil = none)
++    _cl219 = objc_getAssociatedObject(p, &n48cl219_key) ? 3u : 0u;   // Metal 219
+ }
+ - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
++    if (_cl219) { if (i < _cl219) return; i -= _cl219; }   // Metal 219: OpenCL-mode pipeline (setBytes comes through here too)
+     if(i<31)n48v_unbind(self,i,2);
+     if (i >= 31 || (b && ![b isKindOfClass:[N48Buffer class]])) { [_cb n48Fail:@"compute setBuffer: bad index or class"]; return; }
+     _st.buf[i].b = b; _st.buf[i].off = o; [_cb n48Retain:b];
+ }
+-- (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (i < 31) _st.buf[i].off = o; }
++- (void)setBufferOffset:(NSUInteger)o atIndex:(NSUInteger)i { if (_cl219) { if (i < _cl219) return; i -= _cl219; } if (i < 31) _st.buf[i].off = o; }
+ - (void)setBuffers:(const id __unsafe_unretained *)b offsets:(const NSUInteger *)o withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setBuffer:b[k] offset:o[k] atIndex:r.location + k]; }
+ - (void)setBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i {
+     if (i >= 31 || !p) { [_cb n48Fail:@"compute setBytes: bad index/bytes"]; return; }
+@@ -12147,7 +12195,40 @@
+     // independently; callers requesting framework reflection receive nil.
+     if (reflection) *reflection = nil;
+     return n48ae_new_encoder(fn, index);
++}
++// Metal 219: -[_MTLFunction reflectionWithOptions:pipelineLibrary:] asks the device's compiler service, which this device does not have,
++// so it answered nil and Apple's OpenCL (GLDComputeProgramRec::buildComputeProgram) saw kernels without arguments
++// (CL_KERNEL_NUM_ARGS 0, clSetKernelArg -49, Geekbench OpenCL stopped). For a function of this device the arguments come from the AIR
++// metadata (Metal 177 + 218 + 219: by-value = type 22, __local = threadgroup memory, isConstantBuffer).
++@interface N48CLFnRefl219 : NSObject { @public NSArray *_a; }
++@end
++@implementation N48CLFnRefl219
++- (NSArray *)arguments { return _a; }
++- (NSArray *)bindings { return _a; }
++- (NSArray *)builtInArguments { return @[]; }
++@end
++typedef id (*n48cl219_refl_fn)(id, SEL, NSUInteger, id);
++static n48cl219_refl_fn n48cl219_saved_refl;
++static id n48cl219_hook_refl(id fn, SEL cmd, NSUInteger opt, id lib) {
++    id r = n48cl219_saved_refl(fn, cmd, opt, lib);
++    if (!n48cl219_on() || ![[fn device] isKindOfClass:[Navi48Device class]]) return r;
++    if (r && [r respondsToSelector:@selector(arguments)] && [[r arguments] count]) return r;
++    NSArray *a = n48air_fn_bindings(fn);
++    if (!a) return r;
++    N48_ONCE("Metal 219: function reflection from AIR metadata for %s (%lu arguments)", [[fn name] UTF8String] ?: "?", (unsigned long)a.count);
++    N48CLFnRefl219 *o = [N48CLFnRefl219 new]; o->_a = a; return o;
+ }
++static void n48cl219_install_hook(void) {
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        Class cls = NSClassFromString(@"_MTLFunction");
++        SEL s = sel_registerName("reflectionWithOptions:pipelineLibrary:");
++        Method m = cls ? class_getInstanceMethod(cls, s) : NULL;
++        if (!m) { N48_ONCE("Metal 219: _MTLFunction has no reflectionWithOptions:pipelineLibrary:; OpenCL argument hook not installed"); return; }
++        n48cl219_saved_refl = (n48cl219_refl_fn)method_getImplementation(m);
++        if (!class_addMethod(cls, s, (IMP)n48cl219_hook_refl, method_getTypeEncoding(m))) method_setImplementation(m, (IMP)n48cl219_hook_refl);
++    });
++}
+ static void n48ae_install_hooks(void) {
+     if (n48_m3_status() != N48M3_ENABLED) return;
+     static dispatch_once_t once;
+@@ -12350,13 +12431,14 @@
+ // implemented here, the inherited one returned nil although the spvcache has the kernel, and QuartzCore aborts on nil (abort_with_payload, function=compute_average_luma).
+ #include "n48_prelink210.inc"   // Metal 210
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
+-    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); return n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d); }
++    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); id p219 = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d); n48cl219_mark(self, d, p219, NULL); return p219; }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d completionHandler:(void (^)(id, NSError *))h {
+     d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:&e], d); if (h) h(p, e); }
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
+     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,d,o,error)) return nil;
+     (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d);
+     if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
++    n48cl219_mark(self, d, p140, r);   // Metal 219
+     return p140; }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
+     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,o,&miss)) { if(h)h(nil,nil,miss); return; } }
+@@ -12544,6 +12626,7 @@
+     os_log(OS_LOG_DEFAULT, "Navi48Metal: initWithAcceleratorPort 0x%x -> %{public}s", port, self ? "ok" : "nil");
+     // Metal 56 BEGIN hook_init: no runtime mutation or log with the switch off.
+     if (self && n48_m3_status() == N48M3_ENABLED) n48ae_install_hooks();
++    if (self && !n48_is_ws()) n48cl219_install_hook();   // Metal 219 (never in WindowServer)
+     // Metal 56 END hook_init
+     if (self) n48_census_log();   // build 18: once per process that got a device
+     if (self && n48_is_ws() && !n48_acc_port) n48_acc_port = port;   // bundle 11: WindowServer reads the kernel's surface table through the parent (the nub) of this accelerator
+--- metal-build/src/n48_airrefl.h.218	2026-11-23 06:22:22
++++ metal-build/src/n48_airrefl.h	2026-11-23 06:22:22
+@@ -31,6 +31,7 @@
+ typedef struct {
+     int kind; char name[N48AIR_NAME], tname[N48AIR_NAME];
+     uint32_t argno, index, count, access, size, align, addrspace, hasSize; int st;
++    int byval;   // Metal 219: an OpenCL by-value argument ("air.constant")
+ } n48air_arg;
+ typedef struct {
+     n48air_arg arg[N48AIR_MAXARG]; int narg;
+@@ -259,7 +260,7 @@
+             else if (!strcmp(k, "air.write")) a->access = 2;
+         }
+         if (!haveIndex || !a->name[0]) continue;
+-        if (isConst) { a->addrspace = 2; a->access = 0; }
++        if (isConst) { a->addrspace = 2; a->access = 0; a->byval = 1; }
+         if (kind == N48AIR_BUFFER && !a->addrspace) a->addrspace = n48air_param_as(text, len, name, a->argno);
+         // Metal 218: a threadgroup (OpenCL __local) pointer argument is threadgroup memory at its location index, not a buffer.
+         if (kind == N48AIR_BUFFER && a->addrspace == 3) a->kind = N48AIR_TGMEM;
+--- metal-build/src/n48_airrefl_objc.inc.218	2026-11-23 06:22:22
++++ metal-build/src/n48_airrefl_objc.inc	2026-11-23 07:14:09
+@@ -36,7 +36,7 @@
+ - (MTLTextureReferenceType *)elementTextureReferenceType { return nil; }
+ - (MTLPointerType *)elementPointerType { return nil; }
+ @end
+-@interface N48ARPointer : MTLPointerType { @public MTLDataType _el; MTLBindingAccess _acc; NSUInteger _align, _size; MTLStructType *_est; }
++@interface N48ARPointer : MTLPointerType { @public MTLDataType _el; MTLBindingAccess _acc; NSUInteger _align, _size; MTLStructType *_est; BOOL _const; }
+ @end
+ @implementation N48ARPointer
+ - (MTLDataType)dataType { return MTLDataTypePointer; }
+@@ -47,19 +47,21 @@
+ - (BOOL)elementIsArgumentBuffer { return NO; }
+ - (MTLStructType *)elementStructType { return _est; }
+ - (MTLArrayType *)elementArrayType { return nil; }
++- (BOOL)isConstantBuffer { return _const; }   // Metal 219: Apple's OpenCL tells __constant from __global pointers by this
+ @end
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wobjc-property-implementation"
+ #pragma clang diagnostic ignored "-Wincompatible-property-type"
+ #pragma clang diagnostic ignored "-Wprotocol"
+ @interface N48ARBinding : MTLArgument <MTLBufferBinding, MTLTextureBinding> {
+-    @public NSString *_n; NSUInteger _type, _acc, _idx, _len, _align, _size, _ttype; MTLDataType _bdt, _tdt; BOOL _depth;
++    @public NSString *_n; NSUInteger _type, _acc, _idx, _len, _align, _size, _ttype; MTLDataType _bdt, _tdt; BOOL _depth, _byval;
+     MTLStructType *_st; MTLPointerType *_ptr;
+ }
+ @end
+ @implementation N48ARBinding
+ - (NSString *)name { return _n; }
+-- (MTLBindingType)type { return (MTLBindingType)_type; }
++- (MTLBindingType)type { return _byval ? (MTLBindingType)22 : (MTLBindingType)_type; }   // Metal 219: 22 = OpenCL by-value argument (GLD's classification)
++- (id)dataTypeDescription { return _ptr; }   // Metal 219: GLD asks it for isConstantBuffer
+ - (MTLBindingAccess)access { return (MTLBindingAccess)_acc; }
+ - (NSUInteger)index { return _idx; }
+ - (BOOL)isActive { return YES; }
+@@ -123,6 +125,7 @@
+             b->_bdt = b->_st ? MTLDataTypeStruct : (d ? (MTLDataType)d : MTLDataTypeNone);
+             N48ARPointer *p = [[N48ARPointer alloc] init];
+             p->_el = b->_bdt; p->_acc = (MTLBindingAccess)a->access; p->_align = b->_align; p->_size = b->_size; p->_est = b->_st;
++            p->_const = a->addrspace == 2; b->_byval = a->byval != 0;   // Metal 219
+             b->_ptr = p;
+         } else if (a->kind == N48AIR_TGMEM) {   // Metal 218
+             b->_type = MTLBindingTypeThreadgroupMemory; b->_acc = 1; b->_size = a->size; b->_align = a->align ? a->align : 4;
+--- xlate-build/backup218/integer_simd.rs	2026-11-23 06:42:54
++++ xlate-build/metal2vulkan/src/passes/air_calls/integer_simd.rs	2026-11-23 07:16:04
+@@ -1761,7 +1761,12 @@
+     let v3 = ctx.ty_vec_uint(3);
+     let size = ctx.kernel_workgroup_size_id();
+     let mut insts = Vec::new();
+-    let vector = if global {
++    let payload = if global { crate::passes::stage_input::kernel_grid_push_constant_for_call(ctx) } else { None };
++    let vector = if let Some(pc) = payload {
++        // Metal 219: a ThreadsDynamic dispatch can be split into regions (one vkCmdDispatch each); the grid the
++        // application asked for is in the region push constants (members 0-2), as for [[threads_per_grid]].
++        crate::passes::stage_input::materialize_kernel_dispatch_field(ctx, &mut insts, pc, 0, v3, 3)?
++    } else if global {
+         let groups = match existing_builtin_input_var(ctx, BuiltIn::NumWorkgroups, v3) {
+             Some(var) => var,
+             None => {
+@@ -1854,8 +1859,31 @@
+             var
+         }
+     };
+-    let loaded = ctx.module.fresh_id();
+-    let mut insts = vec![Instruction::new(Op::Load, Some(v3), Some(loaded), vec![Operand::IdRef(var)])];
++    let raw = ctx.module.fresh_id();
++    let mut insts = vec![Instruction::new(Op::Load, Some(v3), Some(raw), vec![Operand::IdRef(var)])];
++    // Metal 219: in a ThreadsDynamic kernel each region of a split dispatch starts its builtins at 0; the region's
++    // base thread / base group (members 3-5 / 6-8) and the grid's group count (9-11) are in the push constants,
++    // exactly as for [[thread_position_in_grid]] / [[threadgroup_position_in_grid]] / [[threadgroups_per_grid]].
++    // Without this a non-multiple global size made the last region rewrite the first elements and leave its own empty.
++    let first_member = match builtin {
++        BuiltIn::GlobalInvocationId => Some(3),
++        BuiltIn::WorkgroupId => Some(6),
++        BuiltIn::NumWorkgroups => Some(9),
++        _ => None,
++    };
++    let mut loaded = raw;
++    if let Some(first) = first_member {
++        if let Some(pc) = crate::passes::stage_input::kernel_grid_push_constant_for_call(ctx) {
++            let field = crate::passes::stage_input::materialize_kernel_dispatch_field(ctx, &mut insts, pc, first, v3, 3)?;
++            loaded = if builtin == BuiltIn::NumWorkgroups {
++                field
++            } else {
++                let sum = ctx.module.fresh_id();
++                insts.push(Instruction::new(Op::IAdd, Some(v3), Some(sum), vec![Operand::IdRef(raw), Operand::IdRef(field)]));
++                sum
++            };
++        }
++    }
+     if rty == uint {
+         insts.push(Instruction::new(
+             Op::VectorExtractDynamic,
+--- xlate-build/backup218/kernel_grid.rs	2026-11-23 06:42:54
++++ xlate-build/metal2vulkan/src/passes/stage_input/kernel_grid.rs	2026-11-23 07:16:04
+@@ -8,6 +8,12 @@
+     if let Some(var) = *slot {
+         return var;
+     }
++    // Metal 219: OpenCL work-item calls (lowered in air_calls) may have made the block already; a second
++    // PushConstant block in one entry point is invalid, so both users share the one named below.
++    if let Some(var) = existing_kernel_grid_push_constant(ctx) {
++        *slot = Some(var);
++        return var;
++    }
+     let uint_ty = ctx.ty_uint();
+     let block_ty = ctx.module.fresh_id();
+     ctx.new_globals.push(type_inst(
+@@ -196,3 +202,28 @@
+     ));
+     Ok(converted)
+ }
++
++/// Metal 219: the dispatch-region push-constant block if this module already has it (found by its debug name).
++fn existing_kernel_grid_push_constant(ctx: &mut Ctx) -> Option<Word> {
++    let var = ctx.module.debug_names.iter().find_map(|inst| {
++        (inst.class.opcode == Op::Name
++            && inst.operands.get(1) == Some(&Operand::LiteralString("metal2vulkan_dispatch_region".into())))
++        .then(|| match inst.operands.first() {
++            Some(Operand::IdRef(id)) => Some(*id),
++            _ => None,
++        })
++        .flatten()
++    })?;
++    if !ctx.interface.contains(&var) {
++        ctx.interface.push(var);
++    }
++    Some(var)
++}
++
++/// Metal 219: the dispatch-region block for an OpenCL work-item call, or None for a Workgroups kernel (whose
++/// builtins already are the whole grid).
++pub(in crate::passes) fn kernel_grid_push_constant_for_call(ctx: &mut Ctx) -> Option<Word> {
++    let range = ctx.kernel_dispatch.push_constant_range()?;
++    let mut slot = None;
++    Some(bind_kernel_grid_push_constant_once(ctx, &mut slot, range.offset))
++}
+--- xlate-build/backup218/cl_constant.rs	2026-11-23 06:44:41
++++ xlate-build/metal2vulkan/src/native/cl_constant.rs	2026-11-23 07:16:04
+@@ -1,15 +1,178 @@
+ const ROLE: &str = ", !\"air.constant\", !\"air.location_index\", i32 ";
+ 
+ pub(crate) fn lower_cl_constant_args(san_ll: &str) -> std::borrow::Cow<'_, str> {
+-    match lower_cl_constant_nodes(san_ll) {
++    let first = match lower_cl_constant_nodes(san_ll) {
+         std::borrow::Cow::Borrowed(borrowed) => lower_cl_int24(borrowed),
+         std::borrow::Cow::Owned(owned) => match lower_cl_int24(&owned) {
+             std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Owned(owned),
+             std::borrow::Cow::Owned(lowered) => std::borrow::Cow::Owned(lowered),
+         },
++    };
++    match first {
++        std::borrow::Cow::Borrowed(borrowed) => lower_cl_vload_vstore(borrowed),
++        std::borrow::Cow::Owned(owned) => match lower_cl_vload_vstore(&owned) {
++            std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Owned(owned),
++            std::borrow::Cow::Owned(lowered) => std::borrow::Cow::Owned(lowered),
++        },
+     }
+ }
+ 
++// Metal 219: OpenCL vloadN / vstoreN reach the driver as @air.vload.<space>.v<N><t>(i64 offset, ptr p) and
++// @air.vstore.<space>.v<N><t>(<N x T> value, i64 offset, ptr p): N elements at p + offset * N, element aligned (not
++// vector aligned). They had no lowering, so every kernel using them failed to translate and ran as an empty
++// placeholder (Geekbench OpenCL, a float3 vload3/vstore3 test wrote nothing). Rewritten here into a GEP and N
++// scalar loads / stores, which the emitter already handles for every address space.
++pub(crate) fn lower_cl_vload_vstore(san_ll: &str) -> std::borrow::Cow<'_, str> {
++    if !san_ll.contains("@air.vload.") && !san_ll.contains("@air.vstore.") {
++        return std::borrow::Cow::Borrowed(san_ll);
++    }
++    let mut out = String::with_capacity(san_ll.len() + 1024);
++    let mut counter = 0usize;
++    let mut changed = false;
++    for line in san_ll.split_inclusive('\n') {
++        let t = line.trim_start();
++        if t.starts_with("declare ") && (t.contains("@air.vload.") || t.contains("@air.vstore.")) {
++            changed = true;
++            continue;
++        }
++        match rewrite_vload_vstore(line, counter) {
++            Some(rewritten) => {
++                out.push_str(&rewritten);
++                counter += 1;
++                changed = true;
++            }
++            None => out.push_str(line),
++        }
++    }
++    if changed {
++        std::borrow::Cow::Owned(out)
++    } else {
++        std::borrow::Cow::Borrowed(san_ll)
++    }
++}
++
++fn cl_scalar_type(code: &str) -> Option<(&'static str, u32)> {
++    Some(match code {
++        "f32" => ("float", 4),
++        "f16" => ("half", 2),
++        "f64" => ("double", 8),
++        "i8" => ("i8", 1),
++        "i16" => ("i16", 2),
++        "i32" => ("i32", 4),
++        "i64" => ("i64", 8),
++        _ => return None,
++    })
++}
++
++// "v3f32" -> (3, "float", 4)
++fn cl_vector_code(code: &str) -> Option<(u32, &'static str, u32)> {
++    let rest = code.strip_prefix('v')?;
++    let split = rest.find(|c: char| !c.is_ascii_digit())?;
++    let n: u32 = rest[..split].parse().ok()?;
++    let (ty, size) = cl_scalar_type(&rest[split..])?;
++    (2..=16).contains(&n).then_some((n, ty, size))
++}
++
++// Splits a call's argument list at top-level commas.
++fn split_args(args: &str) -> Vec<String> {
++    let mut out = Vec::new();
++    let mut depth = 0i32;
++    let mut cur = String::new();
++    for c in args.chars() {
++        match c {
++            '(' | '<' | '[' | '{' => depth += 1,
++            ')' | '>' | ']' | '}' => depth -= 1,
++            _ => {}
++        }
++        if c == ',' && depth == 0 {
++            out.push(cur.trim().to_string());
++            cur.clear();
++        } else {
++            cur.push(c);
++        }
++    }
++    if !cur.trim().is_empty() {
++        out.push(cur.trim().to_string());
++    }
++    out
++}
++
++// "ptr addrspace(1) nocapture readonly %1" -> ("ptr addrspace(1)", "%1")
++fn pointer_operand(arg: &str) -> Option<(String, String)> {
++    let value = arg.split_whitespace().last()?.to_string();
++    let ty = if let Some(start) = arg.find("addrspace(") {
++        let end = arg[start..].find(')')? + start + 1;
++        format!("ptr {}", &arg[start..end])
++    } else {
++        "ptr".to_string()
++    };
++    arg.starts_with("ptr").then_some((ty, value))
++}
++
++fn rewrite_vload_vstore(line: &str, counter: usize) -> Option<String> {
++    let (is_load, at) = if let Some(at) = line.find("@air.vload.") {
++        (true, at)
++    } else if let Some(at) = line.find("@air.vstore.") {
++        (false, at)
++    } else {
++        return None;
++    };
++    if !line.contains(" call ") && !line.trim_start().starts_with("call ") {
++        return None;
++    }
++    let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
++    let name_start = at + 1;
++    let open = line[name_start..].find('(')? + name_start;
++    let name = &line[name_start..open];
++    let code = name.rsplit('.').next()?;
++    let (n, ty, size) = cl_vector_code(code)?;
++    let close = line.rfind(')')?;
++    let args = split_args(&line[open + 1..close]);
++    let p = format!("%m2v.vls{counter}");
++    let mut out = String::new();
++    if is_load {
++        let result = line.trim_start().split_once(" = ")?.0.trim().to_string();
++        if args.len() != 2 {
++            return None;
++        }
++        let offset = args[0].strip_prefix("i64 ")?.trim();
++        let (pty, pval) = pointer_operand(&args[1])?;
++        out.push_str(&format!("{indent}{p}.base = mul i64 {offset}, {n}\n"));
++        let mut vec = "poison".to_string();
++        for i in 0..n {
++            out.push_str(&format!("{indent}{p}.p{i} = getelementptr inbounds {ty}, {pty} {pval}, i64 {p}.idx{i}\n"));
++            out.push_str(&format!("{indent}{p}.e{i} = load {ty}, {pty} {p}.p{i}, align {size}\n"));
++            let dst = if i + 1 == n { result.clone() } else { format!("{p}.v{i}") };
++            out.push_str(&format!("{indent}{dst} = insertelement <{n} x {ty}> {vec}, {ty} {p}.e{i}, i64 {i}\n"));
++            vec = dst;
++        }
++        // the per-element indices come first (they must dominate the GEPs)
++        let mut idx = String::new();
++        for i in 0..n {
++            idx.push_str(&format!("{indent}{p}.idx{i} = add i64 {p}.base, {i}\n"));
++        }
++        let first_gep = out.find(&format!("{indent}{p}.p0 ="))?;
++        out.insert_str(first_gep, &idx);
++    } else {
++        if args.len() != 3 {
++            return None;
++        }
++        let value = args[0].rsplit(' ').next()?.to_string();
++        let vty = format!("<{n} x {ty}>");
++        let value = if args[0].starts_with(&vty) { args[0][vty.len()..].trim().to_string() } else { value };
++        let offset = args[1].strip_prefix("i64 ")?.trim();
++        let (pty, pval) = pointer_operand(&args[2])?;
++        out.push_str(&format!("{indent}{p}.base = mul i64 {offset}, {n}\n"));
++        for i in 0..n {
++            out.push_str(&format!("{indent}{p}.idx{i} = add i64 {p}.base, {i}\n"));
++            out.push_str(&format!("{indent}{p}.p{i} = getelementptr inbounds {ty}, {pty} {pval}, i64 {p}.idx{i}\n"));
++            out.push_str(&format!("{indent}{p}.e{i} = extractelement {vty} {value}, i64 {i}\n"));
++            out.push_str(&format!("{indent}store {ty} {p}.e{i}, {pty} {p}.p{i}, align {size}\n"));
++        }
++    }
++    Some(out)
++}
++
+ fn lower_cl_constant_nodes(san_ll: &str) -> std::borrow::Cow<'_, str> {
+     if !san_ll.contains(ROLE) {
+         return std::borrow::Cow::Borrowed(san_ll);
+@@ -134,3 +297,30 @@
+         assert_eq!(lower_cl_constant_args(src), src);
+     }
+ }
++
++#[cfg(test)]
++mod vload_vstore_tests {
++    use super::*;
++
++    #[test]
++    fn vload3_becomes_three_scalar_loads() {
++        let ll = "define void @k(ptr addrspace(1) %1) {\n  %3 = tail call <3 x float> @air.vload.global.v3f32(i64 %0, ptr addrspace(1) nocapture readonly %1) #10\n  ret void\n}\ndeclare <3 x float> @air.vload.global.v3f32(i64, ptr addrspace(1) nocapture readonly) local_unnamed_addr #5\n";
++        let out = lower_cl_vload_vstore(ll).into_owned();
++        assert!(!out.contains("@air.vload"), "{out}");
++        assert!(out.contains("%m2v.vls0.base = mul i64 %0, 3"), "{out}");
++        assert!(out.contains("load float, ptr addrspace(1) %m2v.vls0.p2, align 4"), "{out}");
++        assert!(out.contains("%3 = insertelement <3 x float> %m2v.vls0.v1, float %m2v.vls0.e2, i64 2"), "{out}");
++        let idx = out.find("%m2v.vls0.idx0 =").unwrap();
++        let gep = out.find("%m2v.vls0.p0 =").unwrap();
++        assert!(idx < gep, "{out}");
++    }
++
++    #[test]
++    fn vstore4_becomes_four_scalar_stores() {
++        let ll = "  tail call void @air.vstore.global.v4f32(<4 x float> %v, i64 %i, ptr addrspace(1) nocapture writeonly %o) #17\n";
++        let out = lower_cl_vload_vstore(ll).into_owned();
++        assert!(!out.contains("@air.vstore"), "{out}");
++        assert!(out.contains("%m2v.vls0.e3 = extractelement <4 x float> %v, i64 3"), "{out}");
++        assert!(out.contains("store float %m2v.vls0.e3, ptr addrspace(1) %m2v.vls0.p3, align 4"), "{out}");
++    }
++}
+--- xlate-build/backup218/conversions.rs	2026-11-23 06:47:20
++++ xlate-build/metal2vulkan/src/passes/air_calls/conversions.rs	2026-11-23 07:16:04
+@@ -199,6 +199,80 @@
+         };
+         out.push(instruction);
+         return Ok(out);
++    }
++    // Metal 219: OpenCL's convert_<int>[_sat][_rte|_rtn|_rtp] reach the driver as air.convert.<d>.<t>.f.<t>[.rte|.rtn|.rtp][.sat];
++    // the suffixes were ignored, so every such conversion truncated (convert_int_rtn(-2.5) gave -2) and a saturating
++    // one wrapped instead of clamping (convert_uchar_sat(300.0) gave 44). Round first, then clamp to the destination
++    // range (NaN -> 0, as OpenCL defines for _sat), then the plain truncating conversion.
++    if (dst == 'u' || dst == 's') && src == 'f' {
++        let round = parts.iter().find_map(|p| match *p {
++            "rte" => Some(GLSLstd450::RoundEven),
++            "rtn" => Some(GLSLstd450::Floor),
++            "rtp" => Some(GLSLstd450::Ceil),
++            _ => None,
++        });
++        let sat = parts.iter().any(|p| *p == "sat");
++        if round.is_some() || sat {
++            let src_ty = value_result_type(ctx, args[0]).ok_or_else(|| format!("{name} source has no type"))?;
++            let n = vector_len(ctx, src_ty);
++            let ext = ctx.glsl();
++            let mut out = Vec::new();
++            let mut value = args[0];
++            if let Some(op) = round {
++                let rounded = ctx.module.fresh_id();
++                out.push(Instruction::new(
++                    Op::ExtInst,
++                    Some(src_ty),
++                    Some(rounded),
++                    vec![Operand::IdRef(ext), Operand::LiteralExtInstInteger(op as u32), Operand::IdRef(value)],
++                ));
++                value = rounded;
++            }
++            if sat {
++                let bits = scalar_bit_width(ctx, rty);
++                // the largest float32 values not above the integer limits (2^31 - 1 and 2^32 - 1 are not representable)
++                let (lo, hi): (f32, f32) = match (dst, bits) {
++                    ('u', 8) => (0.0, 255.0),
++                    ('u', 16) => (0.0, 65535.0),
++                    ('u', 32) => (0.0, 4294967040.0),
++                    ('u', _) => (0.0, 18446742974197923840.0),
++                    ('s', 8) => (-128.0, 127.0),
++                    ('s', 16) => (-32768.0, 32767.0),
++                    ('s', 32) => (-2147483648.0, 2147483520.0),
++                    _ => (-9223372036854775808.0, 9223371487098961920.0),
++                };
++                let lo_c = splat_or_scalar(ctx, src_ty, lo, n);
++                let hi_c = splat_or_scalar(ctx, src_ty, hi, n);
++                let zero = splat_or_scalar(ctx, src_ty, 0.0, n);
++                let clamped = ctx.module.fresh_id();
++                out.push(Instruction::new(
++                    Op::ExtInst,
++                    Some(src_ty),
++                    Some(clamped),
++                    vec![
++                        Operand::IdRef(ext),
++                        Operand::LiteralExtInstInteger(GLSLstd450::FClamp as u32),
++                        Operand::IdRef(value),
++                        Operand::IdRef(lo_c),
++                        Operand::IdRef(hi_c),
++                    ],
++                ));
++                let bool_ty = if n > 1 { ctx.ty_vec_bool(n) } else { ctx.ty_bool() };
++                let nan = ctx.module.fresh_id();
++                out.push(Instruction::new(Op::IsNan, Some(bool_ty), Some(nan), vec![Operand::IdRef(value)]));
++                let chosen = ctx.module.fresh_id();
++                out.push(Instruction::new(
++                    Op::Select,
++                    Some(src_ty),
++                    Some(chosen),
++                    vec![Operand::IdRef(nan), Operand::IdRef(zero), Operand::IdRef(clamped)],
++                ));
++                value = chosen;
++            }
++            let op = if dst == 'u' { Op::ConvertFToU } else { Op::ConvertFToS };
++            out.push(Instruction::new(op, Some(rty), Some(res), vec![Operand::IdRef(value)]));
++            return Ok(out);
++        }
+     }
+     let op = match (dst, src) {
+         ('f', 'u') => Op::ConvertUToF,

@@ -1,0 +1,128 @@
+--- src/Navi48Device.m.214final	2026-11-23 01:34:49
++++ src/Navi48Device.m.215	2026-11-23 01:44:32
+@@ -3610,6 +3610,7 @@
+ - (BOOL)n48Imported;
+ - (BOOL)n48Twin;   // Metal 200
+ - (void)n48DidModify:(NSRange)r;   // Metal 214
++- (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt;   // Metal 215
+ - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
+ - (VkBuffer)vkBuffer;
+@@ -3846,6 +3847,18 @@
+ - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> 4) & 0xF); }
+ - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_opts & 0xF); }
+ - (MTLHazardTrackingMode)hazardTrackingMode { return (MTLHazardTrackingMode)((_opts >> 8) & 0x3); }
++// Metal 215: the memory a linear texture over this buffer can be bound to: this buffer's own allocation (a twin's video memory; else the
++// host-visible memory the CPU writes). NO for imported (no-copy) and heap buffers.
++- (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt {
++    if (_imported || _noacct || _hpHeap || !_ptr || !_vkbuf || _impG) return NO;
++    VkMemoryRequirements mr; vkGetBufferMemoryRequirements(N48R.dev, _vkbuf, &mr);
++    const unsigned sm = _tw ? 2u : (unsigned)((_opts >> 4) & 0xF);
++    const int t = _pooled ? (int)(_pm.key / 2) : (sm == 2 ? n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
++                                                         : n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
++    if (t < 0) return NO;
++    *mem = _pooled ? _pm.mem : _vkmem; *base = _pooled ? _pm.off : 0; *alloc = _pooled ? _pm.size : _asz; *mt = (uint32_t)t;
++    return *mem != VK_NULL_HANDLE;
++}
+ - (void)didModifyRange:(NSRange)r {   // the application's call (Metal 214: it marks the process as one that keeps the Managed contract)
+     if (((_opts >> 4) & 0xF) == 1) n48tw214_note();
+     [self n48DidModify:r];
+@@ -4902,6 +4915,51 @@
+             ((d.usage & MTLTextureUsageRenderTarget) ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0) | ((d.usage & MTLTextureUsageShaderWrite) ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : 0);
+         if ((ff & nd) != nd) BFAIL(131, @"pixel format %lu (vk %d): RADV features 0x%x lack 0x%x", (unsigned long)_pf, _fmt->vk, ff, nd & ~ff);
+         attOK = !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
++    }
++    // Metal 215 (23 Nov 2026): A TEXTURE OVER A BUFFER SHARES THE BUFFER'S MEMORY, as on Apple's drivers. Until 214 it was an optimal-tiled
++    // image of its own (copy path b): the buffer's bytes were copied into it at its first use in every command buffer and copied back after
++    // every write. Geekbench 7's Photo Filter makes two 87 MB RGBA textures over buffers every iteration: ~12 ms of copies on the GPU per
++    // iteration (the 1.4-3 ms "B" passes) and 1.5 ms per texture creation. Now, when Vulkan's linear layout of the image is exactly the
++    // requested one (row pitch = bytesPerRow, binding offset aligned, size inside the allocation), the texture is a LINEAR image bound to the
++    // buffer's own memory: a twin's video memory, else the buffer's host-visible memory. The existing path (a) handling (no upload, no
++    // write-back: barriers only) then applies. Anything else keeps path (b). WindowServer keeps path (b). Kill file /private/tmp/n48m-nolinalias215.
++    if (!n48_is_ws() && access("/private/tmp/n48m-nolinalias215", F_OK) != 0) {
++        VkDeviceMemory bm = VK_NULL_HANDLE; uint64_t bbase = 0, balloc = 0; uint32_t bmt = 0;
++        const BOOL rt = (d.usage & MTLTextureUsageRenderTarget) && attOK;
++        const VkImageUsageFlags lu = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
++            ((d.usage & MTLTextureUsageShaderWrite) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (rt ? (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) : 0);
++        VkImageFormatProperties fp;
++        if ([b n48LinBacking215:&bm base:&bbase alloc:&balloc type:&bmt] &&
++            vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, lu, 0, &fp) == VK_SUCCESS &&
++            _w <= fp.maxExtent.width && _h <= fp.maxExtent.height && (fp.sampleCounts & VK_SAMPLE_COUNT_1_BIT)) {
++            VkImageCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = _fmt->vk, .extent = { (uint32_t)_w, (uint32_t)_h, 1 },
++                .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED, .usage = lu };
++            VkImage li = VK_NULL_HANDLE;
++            if (vkCreateImage(N48R.dev, &lc, NULL, &li) == VK_SUCCESS) {
++                VkMemoryRequirements lmr; vkGetImageMemoryRequirements(N48R.dev, li, &lmr);
++                VkImageSubresource sub = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT }; VkSubresourceLayout lay; vkGetImageSubresourceLayout(N48R.dev, li, &sub, &lay);
++                const uint64_t at = bbase + (uint64_t)off;
++                const BOOL fits = lay.offset == 0 && lay.rowPitch == (VkDeviceSize)bpr && lmr.alignment && at % lmr.alignment == 0 && (lmr.memoryTypeBits & (1u << bmt)) &&
++                                  (uint64_t)off <= balloc && lmr.size <= balloc - (uint64_t)off;
++                VkImageView lv = VK_NULL_HANDLE;
++                if (fits && vkBindImageMemory(N48R.dev, li, bm, at) == VK_SUCCESS) {
++                    VkComponentMapping lcm = n48_view_map(_fmt, _swz); _viewSwz = !n48_is_identity_map(&lcm);
++                    VkImageViewCreateInfo lvc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = li, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = _fmt->vk, .components = lcm, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
++                    if (vkCreateImageView(N48R.dev, &lvc, NULL, &lv) == VK_SUCCESS) {
++                        _img = li; _view = lv; _levels = 1; _depth = 1; _layout = VK_IMAGE_LAYOUT_PREINITIALIZED; _iosLinear = YES;
++                        if (n48_m3_status() == N48M3_ENABLED) _m3ImageUsage = lu;
++                        _hostBuf = b; _hoff = off; _ibase = (uint8_t *)[b contents] + off; _ibpr = bpr;
++                        static _Atomic int told215; if (atomic_fetch_add(&told215, 1) < 3) N48LOG("Metal 215: texture %p %lux%lu pf %lu over buffer %p offset %lu row %lu: LINEAR image in the buffer's own memory (%s), no copies",
++                            (__bridge void *)self, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (__bridge void *)b, (unsigned long)off, (unsigned long)bpr, [b n48Twin] ? "twin video memory" : "host-visible memory");
++                        return self;
++                    }
++                }
++                static _Atomic int miss215; if (atomic_fetch_add(&miss215, 1) < 3) N48LOG("Metal 215: texture %lux%lu pf %lu over a buffer keeps copy path b (row %lu, linear pitch %llu, offset %llu, alignment %llu, size %llu of %llu, type bits 0x%x / %u)",
++                    (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (unsigned long)bpr, (unsigned long long)lay.rowPitch, (unsigned long long)at, (unsigned long long)lmr.alignment, (unsigned long long)lmr.size, (unsigned long long)balloc, lmr.memoryTypeBits, bmt);
++                if (lv) vkDestroyImageView(N48R.dev, lv, NULL);
++                vkDestroyImage(N48R.dev, li, NULL);
++            }
++        }
+     }
+     VkImageCreateInfo ic = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = _fmt->vk, .extent = { (uint32_t)_w, (uint32_t)_h, 1 },
+         .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+--- n48_m4tg104.inc.209	2026-11-22 15:12:18
++++ n48_m4tg104.inc.215	2026-11-23 01:44:32
+@@ -9,6 +9,24 @@
+ static void *n48_m104_tg_worker(void *opaque) {
+     N48M104TGJob *j=opaque;j->rc=n48_m104_tg_translate(j->request,j->length,&j->blob,&j->blobLen,&j->meta,&j->metaLen,j->why,sizeof j->why);return NULL;
+ }
++// Metal 215 (23 Nov 2026): a PROCESS-WIDE cache of the threadgroup specialisations. The cache below hangs on the base pipeline object, but
++// MetalPerformanceShaders (MPSGraph: Geekbench 7 Background Blur / Super Resolution / Face Tracking) makes NEW pipeline objects for the same
++// kernels on every graph run, so every dispatch with threadgroup memory missed it and ran the translator again on a worker thread that the
++// application's thread waited for (pthread_join): half of Background Blur's CPU time. Key: SHA-256 of the function's bitcode, its name,
++// the 31 lengths and the descriptor's thread limits; functions with linked functions are not cached here. Kill file /private/tmp/n48m-notgcache215.
++static NSString *n48tg215_key(MTLComputePipelineDescriptor *d,N48ComputePipelineState *base,const uint32_t lengths[31]) {
++    static int off=-1;if(off<0)off=access("/private/tmp/n48m-notgcache215",F_OK)==0;if(off)return nil;
++    id fn=d.computeFunction;if(!fn)return nil;
++    MTLLinkedFunctions *l=d.linkedFunctions;if(l.functions.count||l.privateFunctions.count||l.binaryFunctions.count||l.groups.count)return nil;
++    MTLLinkedFunctions *l2=objc_getAssociatedObject(base,kN48TG209LinksKey);if(l2.functions.count||l2.privateFunctions.count||l2.binaryFunctions.count||l2.groups.count)return nil;
++    SEL sel=NSSelectorFromString(@"bitcodeData");NSData *bc=[fn respondsToSelector:sel]?((NSData *(*)(id,SEL))objc_msgSend)(fn,sel):nil;if(!bc.length)return nil;
++    static const char k215;NSString *sha=objc_getAssociatedObject(fn,&k215);
++    if(!sha){sha=n48_sha256hex(bc);if(!sha)return nil;objc_setAssociatedObject(fn,&k215,sha,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
++    NSMutableString *k=[NSMutableString stringWithFormat:@"%@|%@|%lu|%d|%d|",sha,[fn name],(unsigned long)d.maxTotalThreadsPerThreadgroup,(int)d.threadGroupSizeIsMultipleOfThreadExecutionWidth,(int)d.supportIndirectCommandBuffers];
++    for(unsigned i=0;i<31;i++)[k appendFormat:@"%x,",lengths[i]];
++    return k;
++}
++static NSMutableDictionary *n48tg215_g;
+ static N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base,const uint32_t lengths[31],NSError **error) {
+ #define M104_TG_BAD(s) do{if(error)*error=n48_err(104,(s));return nil;}while(0)
+     if(!base)return nil;
+@@ -21,6 +39,11 @@
+         MTLComputePipelineDescriptor *descriptor=objc_getAssociatedObject(base,&n48_m101_descriptor_key);
+         if(!descriptor && !any)return base;
+         if(!descriptor)M104_TG_BAD(@"M104 dynamic threadgroup memory requires an M4 compiler descriptor");
++        NSString *gk=n48tg215_key(descriptor,base,lengths);   // Metal 215
++        if(gk){N48ComputePipelineState *g=nil;@synchronized([N48ComputePipelineState class]){g=n48tg215_g[gk];}
++            if(g){if(!cache){cache=[NSMutableDictionary dictionary];objc_setAssociatedObject(base,&n48_m104_tg_cache_key,cache,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}cache[key]=g;
++                static _Atomic int hit215;if(atomic_fetch_add(&hit215,1)==0)N48LOG("Metal 215: threadgroup specialisation found in the process-wide cache ('%s')",descriptor.computeFunction.name.UTF8String);
++                return g;}}
+         NSString *ll=cache[@"air"];
+         if(!ll){ll=n48_mesh_air(descriptor.computeFunction,error);if(!ll)return any?nil:base;
+             if(!cache){cache=[NSMutableDictionary dictionary];objc_setAssociatedObject(base,&n48_m104_tg_cache_key,cache,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}cache[@"air"]=ll;}
+@@ -67,6 +90,7 @@
+         objc_setAssociatedObject(result,&n48_m101_descriptor_key,specialized,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+         objc_setAssociatedObject(result,&n48_m101_limits_key,objc_getAssociatedObject(base,&n48_m101_limits_key),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+         if(!cache){cache=[NSMutableDictionary dictionary];objc_setAssociatedObject(base,&n48_m104_tg_cache_key,cache,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}cache[key]=result;
++        if(gk){@synchronized([N48ComputePipelineState class]){if(!n48tg215_g)n48tg215_g=[NSMutableDictionary dictionary];if(n48tg215_g.count>=4096)[n48tg215_g removeAllObjects];n48tg215_g[gk]=result;}}   // Metal 215
+         return result;
+     }
+ #undef M104_TG_BAD

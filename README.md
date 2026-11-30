@@ -1,0 +1,107 @@
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc4z.dmg`).
+> It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
+> Metal and two monitors work on a tester's card; open issues below). Read `READ FIRST.txt` in the DMG before you install, and
+> **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a
+> boot-menu entry that restores it).
+>
+> **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest)
+> sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
+> RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
+
+# RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
+
+An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
+kernel driver, display, Metal, video decode and encode, with a one-click installer.
+
+> **Status: release candidate, tested on ONE machine.** Everything marked *proven* below ran on the developers'
+> RX 9070 XT with two monitors. Other cards, boards and monitors have not been tested yet. Testers are very welcome.
+
+## What works (proven on an RX 9070 XT, macOS 26.7.2)
+
+| Area | State |
+|---|---|
+| Desktop | WindowServer on the card (Metal), AMFI and SIP left on (each Mac signs its own Metal bundle) |
+| Displays | DisplayPort 4K at 160 Hz + a second monitor at 165 Hz; modes and rates from the monitor's EDID; HDMI 2.0 up to 165 Hz |
+| Hot-plug | second monitor plugged / unplugged / moved while running, also while a video plays |
+| Metal | Metal 3 for apps (Metal 4 layer for applications), OpenGL through Apple's GL-on-Metal renderer |
+| WebGL | Google Maps (vector map) in Edge: 3D textures and their mipmaps, MSAA, integer vertex attributes (Navi48Metal 231-234) |
+| Scaled HiDPI | 4K in a scaled mode (e.g. 3008x1692): only finished frames reach the screen (glass sidebars no longer flicker; Navi48Metal 235) |
+| Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime |
+| Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
+| Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
+| Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
+| RX 9060 XT (Navi 44) | identified by the same kext; bring-up runs in test steps (PSP, engines) on testers' cards; no acceleration yet |
+
+Known issues: see [Known issues](#known-issues).
+
+## Install (users)
+
+Download the DMG from **Releases**, open it, open **RDNA4 Install** and follow
+[installer/README-INSTALL.md](installer/README-INSTALL.md). In short: back up your EFI folder to a USB stick, open the app
+(first time: right-click -> Open), read the list of changes, click **Install**, type your password into macOS's own dialog,
+click **Allow** once in Privacy & Security, restart. Settings, report and uninstall: Applications -> RDNA4.
+
+The installer edits your OpenCore `config.plist` (backed up first), adds the kexts and boot-args, creates a signing key that
+never leaves your Mac, and adds an OpenCore boot-menu entry that puts your old settings back.
+
+## Repository layout
+
+| Folder | What | Licence |
+|---|---|---|
+| `kernel/navi48-bringup` | `Navi48Bringup.kext`: the kernel driver (PSP, SMU, GFX, SDMA, MES, display, VCN, memory, Apple accelerator glue) | MIT / BSD-3 base, per file |
+| `kernel/dcn41`, `kernel/dml` | display engine and AMD display mode library pieces | MIT (AMD) |
+| `kernel/xlat12`, `kernel/shadercache` | GPU command / shader translation helpers used by the kernel | MIT |
+| `kernel/navi48-bringup/firmware` | AMD firmware files from linux-firmware | AMD redistributable licence |
+| `framebuffer/rdna4fb` | `RDNA4FB.kext`: the console / boot framebuffer | BSD-3-Clause |
+| `accel/navi48accel` | `Navi48Accel.kext`: the accelerator personality macOS attaches to | MIT / BSD-3 |
+| `metal/navi48metal` | `Navi48Metal.bundle`: the Metal driver loaded into applications and WindowServer | MIT |
+| `translator/metal2vulkan` | Metal shader (AIR) -> SPIR-V translator, built as `libn48xlate.dylib` | LGPL-3.0-or-later |
+| `mesa` | patches for Mesa RADV (Vulkan) on Darwin, against Mesa commit `f5cb8ee032a` | MIT |
+| `video/va-bridge` | `Navi48VADriver.bundle`: the bridge between Apple's video frameworks and the card's VCN | MIT |
+| `services` | boot-time services (boot guard, desktop start, video capabilities, application allow-list) | MIT |
+| `installer` | the one-click installer, settings, report and uninstall apps, release builder | MIT |
+| `tools/navi4xprobe` | a read-only identification kext for testers with new cards | MIT |
+| `tools/smcnavi48gpu` | `SMCNavi48GPU.kext` (VirtualSMC plugin: GPU temperatures as SMC keys) and the `n48smu` service that feeds it | MIT |
+| `docs` | design notes (RX 9060 XT plan, fan code review) | MIT |
+
+## Building (developers)
+
+Requirements: macOS 26 on x86_64, Xcode command-line tools, [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK),
+Rust (for the translator), a Mesa checkout at commit `f5cb8ee032a` with `mesa/radv-darwin.patch` applied and the files in
+`mesa/new-files/` added, meson + ninja.
+
+```bash
+make -C kernel/navi48-bringup all BUILD=build MKSDK=/path/to/MacKernelSDK
+```
+
+Each component folder has its own `Makefile` or `build.sh`; host-side unit tests live in each `tests/` folder.
+`installer/build-release.sh` assembles a release from built components (see the comments at its top).
+
+Binaries are not stored in this repository (except AMD firmware files); the release DMG carries them.
+
+## Known issues
+
+- Tested on one RX 9070 XT machine with two monitors (a 4K DisplayPort monitor and a 1080p DP / HDMI monitor).
+- RX 9060 XT (Navi 44, experimental, one tester's card): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
+  every app on its own GPU queue. Open: the main monitor stays at the refresh rate the firmware set (for example 120 Hz on a
+  180 Hz monitor: the rate list for monitors the driver was not tuned on is written but not yet tested), and single frames where
+  the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
+  while its shader is translated (the public package ships no ready-made shader cache).
+- Safari does not use the card. Firefox needs the boot-arg `ipc_control_port_options=0` (not set by the installer).
+- Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
+- A recurring APFS panic at root mount ("The global payload bytes pointer is NULL") is sometimes seen on the first boot
+  after an install; the next boot is fine. Its cause is not known yet (no third-party kext in the backtrace).
+- Releases so far are development builds (no project signature yet).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports: attach the zip from **RDNA4 Report** (it contains no serial numbers,
+user names or other logs).
+
+## Credits
+
+This work stands on: the Navi48 / Cobalt64 bring-up bases, RDNA4FB (Sunneva N. Mariu), Mesa RADV, metal2vulkan
+(Anees Iqbal) with NullMoth Systems' changes, AMD's open Linux amdgpu driver and firmware, Lilu, OpenCore and AMFIAnchor
+(acidanthera, b00t0x), rcodesign (Gregory Szorc). See [THIRD-PARTY.md](THIRD-PARTY.md).
+
+No Apple software is included in this repository.

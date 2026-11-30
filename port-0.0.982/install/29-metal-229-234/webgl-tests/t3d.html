@@ -1,0 +1,28 @@
+<!doctype html><html><body><script>
+function t(kind, mode){
+ const c=document.createElement('canvas'); c.width=4;c.height=4;
+ const gl=c.getContext('webgl2'); if(!gl) return 'noctx';
+ const T=kind==='3d'?gl.TEXTURE_3D:gl.TEXTURE_2D, W=4,H=4,D=kind==='3d'?4:1;
+ const tex=gl.createTexture(); gl.bindTexture(T,tex);
+ gl.texParameteri(T,gl.TEXTURE_MIN_FILTER,mode==='nomip'?gl.NEAREST:gl.NEAREST_MIPMAP_NEAREST);gl.texParameteri(T,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ const mk=(w,h,d,v)=>{const a=new Uint8Array(w*h*d*4);for(let i=0;i<w*h*d;i++){a[i*4]=v;a[i*4+1]=200;a[i*4+3]=255;}return a;};
+ if(kind==='3d'){
+   if(mode==='storage'){gl.texStorage3D(T,3,gl.RGBA8,W,H,D);for(let l=0;l<3;l++){const w=W>>l,h=H>>l,d=D>>l;gl.texSubImage3D(T,l,0,0,0,w,h,d,gl.RGBA,gl.UNSIGNED_BYTE,mk(w,h,d,50+l*50));}}
+   else if(mode==='manual'){for(let l=0;l<3;l++){const w=W>>l,h=H>>l,d=Math.max(1,D>>l);gl.texImage3D(T,l,gl.RGBA8,w,h,d,0,gl.RGBA,gl.UNSIGNED_BYTE,mk(w,h,d,50+l*50));}}
+   else {gl.texImage3D(T,0,gl.RGBA8,W,H,D,0,gl.RGBA,gl.UNSIGNED_BYTE,mk(W,H,D,50)); if(mode==='gen')gl.generateMipmap(T);}
+ } else { gl.texImage2D(T,0,gl.RGBA8,W,H,0,gl.RGBA,gl.UNSIGNED_BYTE,mk(W,H,1,50)); if(mode==='gen')gl.generateMipmap(T); }
+ const vs=`#version 300 es
+ in vec2 p; void main(){gl_Position=vec4(p,0,1);}`;
+ const fs=kind==='3d'?`#version 300 es
+ precision highp float; precision highp sampler3D; uniform sampler3D s; out vec4 o; void main(){o=texture(s,vec3(gl_FragCoord.xy/4.0,0.6));}`:`#version 300 es
+ precision highp float; uniform sampler2D s; out vec4 o; void main(){o=texture(s,gl_FragCoord.xy/4.0);}`;
+ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o;}
+ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.bindAttribLocation(pr,0,'p');gl.linkProgram(pr);gl.useProgram(pr);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ const px=new Uint8Array(4);gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+ const r=Array.from(px).join(',')+' e'+gl.getError()+' lost'+gl.isContextLost();
+ gl.getExtension('WEBGL_lose_context')?.loseContext(); return r;
+}
+const m=location.hash.slice(1).split('_'); console.log('T3D '+location.hash+' => '+t(m[0],m[1]));
+</script></body></html>

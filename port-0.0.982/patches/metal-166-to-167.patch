@@ -1,0 +1,117 @@
+--- metal-build/src/Navi48Device.m.166	2026-11-21 00:52:29
++++ metal-build/src/Navi48Device.m.167	2026-11-21 01:02:30
+@@ -8455,14 +8455,25 @@
+     else if (e == 31) u = s | 0x7f800000u | (m << 13); else u = s | ((e + 112u) << 23) | (m << 13);
+     float f; memcpy(&f, &u, 4); return f;
+ }
+-static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label) {   // kind: a = colour attachment, f = fragment texture (input), c = texture bound to a compute encoder
++// Metal 167: the pixel probe (n48pb_on below) uses the same dump with a crop rectangle (fractions of the texture: x, y, w, h) at up to 512
++// pixels wide, its own budget, and block-compressed sources (blitted, so decoded) when the format can be a blit source.
++static _Atomic int n48pb_left; static _Atomic uint32_t n48pb_maxw;
++static void n48fd_dump_x(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label, const float *crop, BOOL probe);
++static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label) { n48fd_dump_x(cb, src, level, slice, kind, att, label, NULL, NO); }
++static void n48fd_dump_x(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label, const float *crop, BOOL probe) {   // kind: a = colour attachment, f = fragment texture (input), c = texture bound to a compute encoder
+     // Metal 165: a 3D texture is dumped one depth slice at a time (`slice` is then the z of the slice; the fog volume of Rise of the Tomb Raider held NaNs nobody could see)
+     const BOOL is3 = src && [src textureType] == MTLTextureType3D;
+-    if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || ([src n48FmtFlags] & (N48F_INT | N48F_BC)) || level >= [src n48Levels]) return;
+-    if (is3 && slice >= MAX((NSUInteger)1, src.depth >> level)) return;
+-    if (atomic_fetch_sub(&n48fd_left, 1) <= 0) { atomic_store(&n48fd_left, 0); return; }
++    if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || ([src n48FmtFlags] & (N48F_INT | (probe ? 0u : N48F_BC))) || level >= [src n48Levels]) return;
++    if ([src n48FmtFlags] & N48F_BC) { VkFormatProperties fp = {0}; if (vkGetPhysicalDeviceFormatProperties) vkGetPhysicalDeviceFormatProperties(N48R.pd, [src vkFormat], &fp); if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) return; }
++    if (is3 && slice >= MAX((NSUInteger)1, src.depth >> level)) return;
++    if (probe) { if (atomic_fetch_sub(&n48pb_left, 1) <= 0) { atomic_store(&n48pb_left, 0); return; } }
++    else if (atomic_fetch_sub(&n48fd_left, 1) <= 0) { atomic_store(&n48fd_left, 0); return; }
+     const uint32_t sw = (uint32_t)MAX((NSUInteger)1, src.width >> level), sh = (uint32_t)MAX((NSUInteger)1, src.height >> level);
+-    const uint32_t dw = sw < 320u ? sw : 320u, dh = (uint32_t)MAX(1ull, (unsigned long long)sh * dw / sw);
++    uint32_t cx = 0, cy = 0, cw = sw, chh = sh;   // the source rectangle
++    if (crop) { cx = (uint32_t)(crop[0] * (float)sw); cy = (uint32_t)(crop[1] * (float)sh); if (cx >= sw) cx = sw - 1u; if (cy >= sh) cy = sh - 1u;
++                cw = (uint32_t)(crop[2] * (float)sw); chh = (uint32_t)(crop[3] * (float)sh); if (cw < 1u) cw = 1u; if (chh < 1u) chh = 1u; if (cx + cw > sw) cw = sw - cx; if (cy + chh > sh) chh = sh - cy; }
++    const uint32_t lim = probe ? atomic_load(&n48pb_maxw) : 320u;
++    const uint32_t dw = cw < lim ? cw : lim, dh = (uint32_t)MAX(1ull, (unsigned long long)chh * dw / cw);
+     id dev = [cb device];
+     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:dw height:dh mipmapped:NO];
+     d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = MTLStorageModePrivate;
+@@ -8471,13 +8482,13 @@
+     [cb n48Retain:src]; [cb n48Retain:tmp]; [cb n48Retain:buf];
+     VkCommandBuffer cmd = [cb vk]; const VkImageLayout was = [src layout];
+     n48_tex_to(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+-    VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level + [src n48ViewLevel], is3 ? 0u : slice + [src n48ViewSlice], 1 }, .srcOffsets = { { 0, 0, is3 ? (int32_t)slice : 0 }, { (int32_t)sw, (int32_t)sh, is3 ? (int32_t)slice + 1 : 1 } },
++    VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level + [src n48ViewLevel], is3 ? 0u : slice + [src n48ViewSlice], 1 }, .srcOffsets = { { (int32_t)cx, (int32_t)cy, is3 ? (int32_t)slice : 0 }, { (int32_t)(cx + cw), (int32_t)(cy + chh), is3 ? (int32_t)slice + 1 : 1 } },
+                        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)dw, (int32_t)dh, 1 } } };
+     vkCmdBlitImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+     n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+     VkBufferImageCopy bic = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { dw, dh, 1 } };
+     vkCmdCopyImageToBuffer(cmd, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [buf vkBuffer], 1, &bic);
+-    if (is3 && was != VK_IMAGE_LAYOUT_UNDEFINED) n48_tex_to(cmd, src, was);   // a 3D texture is dumped between two dispatches: it goes back to the layout its bindings expect
++    if ((is3 || probe) && was != VK_IMAGE_LAYOUT_UNDEFINED) n48_tex_to(cmd, src, was);   // dumped between two dispatches / draws: it goes back to the layout its bindings expect
+     n48_full_barrier(cmd);
+     const uint32_t seq = atomic_fetch_add(&n48fd_seq, 1); const unsigned long pf = (unsigned long)[src pixelFormat]; const int pid = (int)getpid();
+     [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+@@ -8497,6 +8508,37 @@
+         const int fi = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
+     }];
++}
++// ---- Metal 167 (21 Nov 2026): pixel probe: which draw paints a region, and from which textures ----
++// /private/tmp/n48m-probe holds "x y w h [fragment-prefix|-] [max width]" (fractions of the picture, e.g. "0.42 0.6 0.12 0.3 - 256"). While it
++// exists (applications; looked at twice a second; a changed file arms 1600 dumps of at most <max width> pixels, default 256), every draw of a render encoder whose first attachment is at least
++// 1280 pixels wide is followed by a dump of that rectangle of attachment 0 (the Vulkan pass is split around it), labelled
++// D:<fragment fn>|<vertex fn>:draw=<n>. With a prefix (hex digits of fragment_main_<prefix>...), only draws of matching fragment functions
++// are dumped, each with its bound fragment textures (kind t, whole texture, compressed ones decoded). Files as for the frame dump.
++#define N48_PB_FLAG "/private/tmp/n48m-probe"
++static _Atomic uint64_t n48pb_next, n48pb_stamp; static float n48pb_rc[4]; static char n48pb_fs[64];
++static BOOL n48pb_on(void) {
++    if (n48_is_ws()) return NO;
++    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48pb_next);
++    if (now >= nx && atomic_compare_exchange_strong(&n48pb_next, &nx, now + 500000000ull)) {
++        struct stat st;
++        if (stat(N48_PB_FLAG, &st) == 0) {
++            const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
++            if (atomic_exchange(&n48pb_stamp, stamp) != stamp) {
++                char b[160] = ""; const int fd = open(N48_PB_FLAG, O_RDONLY); if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); }
++                float r[4] = { 0, 0, 1, 1 }; char fs[64] = ""; unsigned mw = 256;
++                const int got = sscanf(b, "%f %f %f %f %63s %u", &r[0], &r[1], &r[2], &r[3], fs, &mw);
++                if (fs[0] == '-') fs[0] = 0;
++                atomic_store(&n48pb_maxw, mw < 16u ? 16u : mw > 2048u ? 2048u : mw);
++                if (got >= 4 && r[0] >= 0 && r[1] >= 0 && r[2] > 0 && r[3] > 0 && r[0] < 1 && r[1] < 1) {
++                    memcpy(n48pb_rc, r, sizeof r); memcpy(n48pb_fs, fs, sizeof fs);
++                    char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
++                    atomic_store(&n48pb_left, 1600); N48LOG("pixel probe: armed for 1600 dumps of %.3f,%.3f %.3fx%.3f%s%s -> %s", (double)r[0], (double)r[1], (double)r[2], (double)r[3], fs[0] ? ", fragment prefix " : "", fs, dir);
++                } else N48LOG("pixel probe: %s needs \"x y w h [fragment-prefix]\" (fractions)", N48_PB_FLAG);
++            }
++        } else { atomic_store(&n48pb_stamp, 0); atomic_store(&n48pb_left, 0); }
++    }
++    return atomic_load(&n48pb_left) > 0;
+ }
+ // ---- Metal 150 (20 Nov 2026): GPU time of every pass, for finding what makes a frame slow ----
+ // `touch /private/tmp/n48m-passtime`: the next 7000 passes (render, compute and blit encoders) of every admitted application get a GPU
+@@ -9205,7 +9247,20 @@
+ }
+ - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi {
+     _dvc = c * (ic ? ic : 1);
+-    if ([self n48PrepareDraw:n48_topo(t)]) vkCmdDraw([_cb vk], (uint32_t)c, (uint32_t)ic, (uint32_t)s, (uint32_t)bi);
++    if ([self n48PrepareDraw:n48_topo(t)]) { vkCmdDraw([_cb vk], (uint32_t)c, (uint32_t)ic, (uint32_t)s, (uint32_t)bi); [self n48Probe]; }
++}
++// Metal 167: the pixel probe after one draw (see n48pb_on). The pass is ended; the next draw continues it (loads what was stored).
++- (void)n48Probe {
++    if (!n48pb_on() || _ended || !_inPass || [_cb n48Error] || !_na || !_tex[0] || _w < 1280u) return;
++    const char *fn = _pso ? [_pso n48fdFrag] : "-";
++    const BOOL sel = n48pb_fs[0] != 0;
++    if (sel) { const char *q = strstr(fn, "_main_"); q = q ? q + 6 : fn; if (strncmp(q, n48pb_fs, strlen(n48pb_fs)) != 0) return; }
++    [self n48EndPass];
++    NSString *lb = [NSString stringWithFormat:@"D:%s|%s:draw=%u", fn, _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];
++    n48fd_dump_x(_cb, _tex[0], _fdLvl[0], _fdSlc[0], 'a', 0, lb, n48pb_rc, YES);
++    if (sel) for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na + _nd && k < 9; k++) att |= (_tex[k] == ft);
++        if (!att) n48fd_dump_x(_cb, ft, 0, 0, 't', i, lb, NULL, YES); }
++    n48_full_barrier([_cb vk]);
+ }
+ - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:1 baseInstance:0]; }
+ - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:0]; }
+@@ -9218,6 +9273,7 @@
+     [_cb n48Retain:ib];
+     vkCmdBindIndexBuffer([_cb vk], [(N48Buffer *)ib vkBuffer], off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+     vkCmdDrawIndexed([_cb vk], (uint32_t)c, (uint32_t)ic, 0, (int32_t)bv, (uint32_t)bi);
++    [self n48Probe];
+ }
+ - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off instanceCount:(NSUInteger)ic {
+     [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:off instanceCount:ic baseVertex:0 baseInstance:0];

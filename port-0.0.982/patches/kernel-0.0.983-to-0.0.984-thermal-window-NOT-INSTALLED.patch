@@ -1,0 +1,225 @@
+--- a/kernel/navi48-bringup/Info.plist
++++ b/kernel/navi48-bringup/Info.plist
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.983</string>
++	<string>0.0.984</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.983</string>
++	<string>0.0.984</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+--- a/kernel/navi48-bringup/src/amd/vcn50.h
++++ b/kernel/navi48-bringup/src/amd/vcn50.h
+@@ -62,6 +62,13 @@
+ bool vcn60Identity(n48vcn60::Failure&);
+ // VCN60-END
+ void vcn50RecordFault();bool vcn50Closing();
++// 0.0.984 thermal-window: a temperature reading INSIDE an open VCN window (vcn50_dal.inc). Enter admits one reading while no VCN
++// runtime power operation runs (Dekker pair with the power scope); every message of the reading is announced / committed like the
++// VCN's own send (gV50Before / gV50Transition / gV50Receipt), so the window's readers keep their serial proof. A power scope waits
++// (bounded) for a running reading. Boot-arg navi48-thermal-window=0 turns the in-window reading off.
++bool vcn50ThermalEnter(const DeviceContext&,uint32_t token);void vcn50ThermalLeave();bool vcn50ThermalSending();
++void vcn50ThermalAnnounce(uint64_t serial);void vcn50ThermalCommit(uint64_t serial);
++void vcn50PowerScopeEnter();void vcn50PowerScopeLeave();bool vcn50ThermalWindowOn();
+ bool vcn50OwnerHeld();
+ bool vcn50Prepare(DeviceContext&,uint32_t,uint32_t,uint64_t);
+ bool vcn50ClockHeld(uint32_t);
+--- a/kernel/navi48-bringup/src/amd/vcn50_dal.inc
++++ b/kernel/navi48-bringup/src/amd/vcn50_dal.inc
+@@ -254,7 +254,55 @@
+  if(vcn60Active()&&!ok&&vcn60NoSend())return Code::WindowBeforePower;
+ // VCN60-END
+  return ok?Code::Ok:Code::Transport;
++}
++// 0.0.984 thermal-window (vcn50.h). A reading admitted here runs while the window is steady: no VCN runtime power operation in
++// its scope, the window open and not closing, not VCN60, no transition announced, the readers' proof true (identity, serial ==
++// receipt) and, on the DP165 layout, the power-down not yet landed (after it the close compares dcf_receipt57 with the receipt).
++static uint32_t gV50ThermalFlag=0,gV50PowerScope=0,gV50ThermalOn=2;
++static thread_t gV50ThermalThread=nullptr;
++bool vcn50ThermalWindowOn(){
++ auto on=__atomic_load_n(&gV50ThermalOn,__ATOMIC_ACQUIRE);
++ if(on==2u){uint32_t v=1;on=(PE_parse_boot_argn("navi48-thermal-window",&v,sizeof(v))&&v==0u)?0u:1u;__atomic_store_n(&gV50ThermalOn,on,__ATOMIC_RELEASE);}
++ return on==1u;
++}
++bool vcn50ThermalEnter(const DeviceContext&dev,uint32_t t){
++ if(!vcn50ThermalWindowOn()||!t)return false;
++ uint32_t zero=0;
++ if(!__atomic_compare_exchange_n(&gV50ThermalFlag,&zero,1u,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST))return false;
++ // Dekker pair with vcn50PowerScopeEnter: flag first, then the scope (both SEQ_CST). Either side sees the other.
++ const bool steady=!__atomic_load_n(&gV50PowerScope,__ATOMIC_SEQ_CST)&&n48vcn50::window()&&!vcn50Closing()&&!vcn60Active()&&
++  !(__atomic_load_n(&gV50Transition,__ATOMIC_SEQ_CST)&1u)&&gV50Device==&dev&&t==vcn50Token()&&vcn50ReadGuard(nullptr)&&
++  smu_traffic_serial()==__atomic_load_n(&gV50Receipt,__ATOMIC_ACQUIRE)&&smu_traffic_serial()==gDpMemory.receipt&&
++  !__atomic_load_n(&gDpClockHealthFault,__ATOMIC_ACQUIRE)&&!n48vcn50::requested()&&
++  (!vcn57Dp()||gSharedClock.control.dcf_receipt57()!=gDpMemory.receipt);
++ if(!steady){__atomic_store_n(&gV50ThermalFlag,0u,__ATOMIC_SEQ_CST);return false;}
++ gV50ThermalThread=current_thread();return true;
++}
++void vcn50ThermalLeave(){
++ if(gV50ThermalThread!=current_thread())return;
++ gV50ThermalThread=nullptr;__atomic_store_n(&gV50ThermalFlag,0u,__ATOMIC_SEQ_CST);
+ }
++bool vcn50ThermalSending(){return __atomic_load_n(&gV50ThermalFlag,__ATOMIC_SEQ_CST)&&gV50ThermalThread==current_thread();}
++// One message: announced exactly like the VCN's own send (before, then odd), so a reader accepts serial == before or before + 1.
++void vcn50ThermalAnnounce(uint64_t serial){
++ if(!vcn50ThermalSending()||(__atomic_load_n(&gV50Transition,__ATOMIC_SEQ_CST)&1u))return;
++ __atomic_store_n(&gV50Before,serial,__ATOMIC_RELEASE);
++ __atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);
++}
++// The receipt is committed BEFORE the transition turns even (the VCN's order). A send that did not move the serial by exactly one
++// commits nothing: the even transition then fails the readers' proof, which is the same health fault an outside reading raises.
++void vcn50ThermalCommit(uint64_t serial){
++ if(!vcn50ThermalSending()||!(__atomic_load_n(&gV50Transition,__ATOMIC_SEQ_CST)&1u))return;
++ const auto before=__atomic_load_n(&gV50Before,__ATOMIC_ACQUIRE);
++ if(before!=UINT64_MAX&&serial==before+1){gDpMemory.receipt=serial;__atomic_store_n(&gV50Receipt,serial,__ATOMIC_RELEASE);}
++ __atomic_add_fetch(&gV50Transition,1u,__ATOMIC_SEQ_CST);
++}
++// Callers: the runtime's power operations (Prepare .. Close). Waits at most 250 ms for a reading (it is bounded by MaxTransferUs).
++void vcn50PowerScopeEnter(){
++ __atomic_add_fetch(&gV50PowerScope,1u,__ATOMIC_SEQ_CST);
++ for(unsigned n=0;n<250u&&__atomic_load_n(&gV50ThermalFlag,__ATOMIC_SEQ_CST);++n)IOSleep(1);
++}
++void vcn50PowerScopeLeave(){__atomic_sub_fetch(&gV50PowerScope,1u,__ATOMIC_SEQ_CST);}
+ bool vcn50Close(){
+ // VCN57-BEGIN
+ // VCN60-BEGIN
+--- a/kernel/navi48-bringup/src/amd/smu_dal.cpp
++++ b/kernel/navi48-bringup/src/amd/smu_dal.cpp
+@@ -1230,15 +1230,20 @@
+ // moves with the three messages like every owned transaction, so the held predicates (serial == receipt) stay true.
+ static uint32_t gDpThermalMonitorEpoch;   // 886: odd while a reading runs
+ uint32_t dal_dp_thermal_monitor_epoch(){return __atomic_load_n(&gDpThermalMonitorEpoch,__ATOMIC_SEQ_CST);}
+-bool dal_dp_thermal_monitor(DeviceContext&dev,n48tmon::Reading*out,uint64_t end,uint64_t*serialOut,uint64_t*receiptOut){
++bool dal_dp_thermal_monitor(DeviceContext&dev,n48tmon::Reading*out,uint64_t end,uint64_t*serialOut,uint64_t*receiptOut,bool windowOnly){
+  if(!out)return false;
+  *out={};
+  auto refuse=[&](n48tmon::Refusal r){out->refusal=static_cast<uint32_t>(r);return false;};
+ // VCN50-BEGIN
+- if(n48vcn50::window()||vcn50Closing())return refuse(n48tmon::Refusal::Busy);
++ // 0.0.984 thermal-window: inside an open VCN window the reading is admitted by vcn50ThermalEnter (steady window, no power
++ // operation) and takes the mailbox WITHOUT blocking; each of its messages keeps the window's serial proof (vcn50.h).
++ const bool inWindow=n48vcn50::window()||vcn50Closing();
++ if((inWindow&&!vcn50ThermalWindowOn())||(windowOnly&&!inWindow))return refuse(n48tmon::Refusal::Busy);
+ // VCN50-END
+  const auto token=__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);
+  if(!token)return refuse(n48tmon::Refusal::NoOwner);
++ struct WindowEntry{bool held=false;~WindowEntry(){if(held)vcn50ThermalLeave();}}windowEntry;   // released after every lock below
++ if(inWindow){if(!vcn50ThermalEnter(dev,token))return refuse(n48tmon::Refusal::Busy);windowEntry.held=true;}
+  // 886: announced BEFORE the lock is taken and withdrawn AFTER it is released (this object is destroyed after `operation` and
+  // `sequence`, and the receipt is moved before any destructor runs): every moment in which the scan path's clock check can answer
+  // "no" because of this reading lies inside the odd epoch.
+@@ -1250,6 +1255,9 @@
+  // epoch while holding DpClockRead). Mode 1/off/HDMI retain their old path.
+  if(vcn60Active()&&(n48vcn50::window()||vcn50Closing()))return refuse(n48tmon::Refusal::Busy);
+ // VCN60-END
++ struct WindowTry{bool held=true,own=false;explicit WindowTry(bool w){if(w){own=smu_lock_try_enter();held=own;}}
++                  ~WindowTry(){if(own)smu_lock_exit();}}windowTry(inWindow);   // 0.0.984: never wait for the mailbox in a window
++ if(!windowTry.held)return refuse(n48tmon::Refusal::Busy);
+  SmuSeq sequence;
+  if(!sequence.held||!dal_dp_thermal_owned(dev,token)||now_us()>=end||
+    (gDpMemory.phase!=n48dpmem::Phase::Qualified&&gDpMemory.phase!=n48dpmem::Phase::Held))return refuse(n48tmon::Refusal::Owner);
+--- a/kernel/navi48-bringup/src/amd/smu_dp_thermal_api.h
++++ b/kernel/navi48-bringup/src/amd/smu_dp_thermal_api.h
+@@ -26,7 +26,8 @@
+ uint64_t smu_dp_thermal_boot_seed_age_us();
+ // roadmap-4k160 885: a temperature / fan reading under the DisplayPort memory owner kept for the boot (n48_thermal_monitor_pure.h).
+ // dal_dp_thermal_monitor is the entry (takes the clock operation and the mailbox sequence); *serial / *receipt report what it compared.
+-bool dal_dp_thermal_monitor(DeviceContext&,n48tmon::Reading*,uint64_t deadline,uint64_t*serial,uint64_t*receipt);
++bool dal_dp_thermal_monitor(DeviceContext&,n48tmon::Reading*,uint64_t deadline,uint64_t*serial,uint64_t*receipt,
++                           bool windowOnly=false);   // 0.0.984: true = the caller does not hold gDpLtBusy (only the in-window path)
+ bool smu_dp_thermal_monitor(const DeviceContext&,uint32_t token,n48tmon::Reading*,uint64_t deadline);
+ uint32_t dal_dp_thermal_monitor_epoch();   // 886: odd while a reading runs (n48tmon::reading_overlaps)
+ }
+--- a/kernel/navi48-bringup/src/amd/kernel_smu_dp_thermal.inc
++++ b/kernel/navi48-bringup/src/amd/kernel_smu_dp_thermal.inc
+@@ -316,7 +316,9 @@
+         const auto now=probe_now_us();if(!capture.owns()||now>=capture.end||serial==UINT64_MAX)return false;
+         trace.requestedMsg=msg;trace.requestedParam=param;trace.requestUs=now;trace.sent=0;
+         bool sent=false;
++        vcn50ThermalAnnounce(serial);   // 0.0.984: no-op outside an in-window reading (vcn50.h)
+         const auto rc=smu_dp_ppsmc_send(dev,msg,param,capture.end-now,&value,&sent);attempted|=sent;
++        vcn50ThermalCommit(smu_traffic_serial());
+         trace.rc=static_cast<uint32_t>(rc);trace.rcKnown=1;trace.sent=sent;
+         if(msg==PPSMC::TransferTableSmu2Dram)trace.exportSent=sent;
+         if(rc!=kIOReturnSuccess||!sent||smu_traffic_serial()!=serial+1)return false;
+--- a/kernel/navi48-bringup/src/dcn/navi48_thermal_monitor.inc
++++ b/kernel/navi48-bringup/src/dcn/navi48_thermal_monitor.inc
+@@ -1,20 +1,28 @@
+ // roadmap-4k160 885: the temperature / fan reading's entry (amd/n48_thermal_monitor_pure.h). Included after navi48_foreign_clock.inc,
+ // inside n48dcn. One flight with every DisplayPort operation (gDpLtBusy), and never between a 160 Hz hold and its adoption.
+ static uint32_t gThermalReads;
++bool vcnHoldsDisplay();   // 0.0.984 (vcn50_dcn.inc)
+ uint32_t thermalMonitorRead(Navi48ThermalReading*out){
+  if(!out)return 1;
+  *out={};out->version=1;out->size=sizeof(*out);
+  auto refuse=[&](n48tmon::Refusal r){out->rc=3;out->refusal=static_cast<uint32_t>(r);return 0u;};
+  if(!gDcn.dev||!gDcn.armed)return refuse(n48tmon::Refusal::NoDevice);
+- if(!dpOperationAcquire()){out->rc=2;out->refusal=static_cast<uint32_t>(n48tmon::Refusal::Busy);return 0;}
+- struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
++ // 0.0.984 thermal-window: while a VCN bracket holds the display (and so gDpLtBusy, which excludes every DisplayPort operation for
++ // the bracket's whole length) the reading goes to amdgpu::dal_dp_thermal_monitor's in-window admission instead of refusing here.
++ const bool own=dpOperationAcquire();
++ if(!own&&!(vcnHoldsDisplay()&&n48vcn50::window()&&amdgpu::vcn50ThermalWindowOn())){
++  out->rc=2;out->refusal=static_cast<uint32_t>(n48tmon::Refusal::Busy);return 0;
++ }
++ struct Unlock{bool own;~Unlock(){if(own)__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock{own};
+  const uint64_t now=::now_ns()/1000ull;
+  const auto&hold=dp160PreholdReceipt();
+  if(n48tmon::adopt_pending(__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE)&&hold.result==n48prehold::Result::Held,gDp160Preheld.adopted,
+      hold.heldUs,now,n48prehold::MaxPolicyAgeUs))return refuse(n48tmon::Refusal::AdoptPending);
+  n48tmon::Reading r{};
+- const bool ok=amdgpu::dal_dp_thermal_monitor(*gDcn.dev,&r,now+200000ull,&out->serial,&out->receipt);
++ const bool ok=amdgpu::dal_dp_thermal_monitor(*gDcn.dev,&r,now+200000ull,&out->serial,&out->receipt,!own);
+  out->count=++gThermalReads;
++ if(ok&&!own){static uint32_t windowReads;if(++windowReads==1)   // 0.0.984: logged once per boot
++  N48LOG("thermal-window: first reading inside an open VCN window (edge %u hot %u mem %u C)",r.values.edgeC,r.values.hotspotC,r.values.memoryC);}
+  out->featuresLo=r.featuresLo;out->featuresHi=r.featuresHi;out->automaticFan=n48tmon::automatic_fan(r);
+  out->sentUs=r.sentUs;out->copiedUs=r.copiedUs;out->exportUs=r.exportUs;out->zeroRpmOff=r.zeroRpmOn?0u:1u;
+  if(!ok){
+--- a/kernel/navi48-bringup/src/amd/vcn50_runtime.inc
++++ b/kernel/navi48-bringup/src/amd/vcn50_runtime.inc
+@@ -20,6 +20,9 @@
+  if(service)n48vcn50::publish(*service,e);
+  if(lend)service50Park();
+ }
++// 0.0.984 thermal-window: a power operation (Prepare .. Close) excludes an in-window temperature reading and waits for one.
++struct PowerScope50{PowerScope50(){amdgpu::vcn50PowerScopeEnter();}~PowerScope50(){amdgpu::vcn50PowerScopeLeave();}
++ PowerScope50(const PowerScope50&)=delete;PowerScope50&operator=(const PowerScope50&)=delete;};
+ // VCN60-BEGIN
+ static bool service60Tick();static void schedule60Drain();
+ static bool run60(IOService&,amdgpu::BringupContext&,const uint8_t*,size_t,Op,uint64_t*);
+@@ -55,6 +58,7 @@
+ // VCN60-END
+   if(own)leave();__atomic_store_n(&g50Done,2u,__ATOMIC_RELEASE);return;
+  }
++ PowerScope50 scope;   // 0.0.984
+  auto before=g50Evidence;before.requestUs=__atomic_load_n(&g50RequestUs,__ATOMIC_ACQUIRE);before.event=4;before.reason=__atomic_load_n(&g50Fault,__ATOMIC_ACQUIRE);
+  (void)n48dcn::vcn50Sample(before,false);
+  auto down=g50Evidence;down.requestUs=__atomic_load_n(&g50RequestUs,__ATOMIC_ACQUIRE);
+@@ -88,6 +92,7 @@
+  if(n48vcn50::requested()||state.quarantined)return finish(Code::Quarantined);
+  if(op==Op::Status)return finish(Code::Ok);
+  if(op!=Op::Up&&op!=Op::Down&&op!=Op::IdleDown)return finish(Code::Argument);
++ PowerScope50 scope;   // 0.0.984
+  const bool up=op==Op::Up;
+  if(up&&state.powered)return finish(Code::AlreadyUp);
+  if(!up&&!state.powered)return finish(Code::NotUp);
+--- a/kernel/navi48-bringup/src/amd/vcn60_runtime.inc
++++ b/kernel/navi48-bringup/src/amd/vcn60_runtime.inc
+@@ -64,6 +64,7 @@
+  if(op==Op::Status)return finish(Code::Ok);
+  const bool dry=op==Op::Dry,up=op==Op::Up;
+  if(!dry&&!up&&op!=Op::Down&&op!=Op::IdleDown)return finish(Code::Argument);
++ PowerScope50 scope;   // 0.0.984
+  if((up||dry)&&state.powered)return finish(Code::AlreadyUp);
+  // An earlier unsent refusal may still await ordinary verification/readers.
+  // Never reset its Probe or drop active dispatch while that epoch is owned.

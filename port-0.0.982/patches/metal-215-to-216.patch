@@ -1,0 +1,22 @@
+--- src/n48_prelink210.inc.215	2026-11-23 02:02:06
++++ src/n48_prelink210.inc.216	2026-11-23 02:03:15
+@@ -97,7 +97,18 @@
+         if (bad) { N48PL.dmod(m); break; }
+         for (N48PLP f = N48PL.f0(m); f; f = N48PL.fn(f)) { size_t ln = 0; const char *nm = N48PL.name(f, &ln);
+             if (!N48PL.isdecl(f) && !(ln == strlen(entry.UTF8String) && !memcmp(nm, entry.UTF8String, ln))) N48PL.setlink(f, 8 /* LLVMInternalLinkage */); }
+-        N48PLP err = N48PL.run(m, "always-inline,globaldce,function(sroa,early-cse,instcombine,simplifycfg,sroa,instcombine),globaldce", NULL, N48PL.pbo());
++        // Metal 216 (23 Nov 2026): FULL UNROLLING of constant-trip loops before the last SROA. MPS's AMD convolution kernels
++        // (AMDConvolution::ndArrayConvolution2DAMD_NHWC, depthwiseConv*: Geekbench 7 Background Blur / Face Tracking / Super Resolution) keep a
++        // per-thread accumulator float[32][32][4][4][4] (256 KB, the template's upper bound) indexed by loop counters whose trip counts are
++        // function constants. Apple's compiler unrolls those loops, the indices become constants and the array becomes registers. Without
++        // unrolling it stayed an indexed array: RADV put it in scratch (128 KB per wave, every accumulator access a memory access).
++        // Kill file /private/tmp/n48m-nounroll216 (read per prelink); a pass string the system's LLVM rejects falls back to 210's.
++        static const char *P210 = "always-inline,globaldce,function(sroa,early-cse,instcombine,simplifycfg,sroa,instcombine),globaldce";
++        static const char *P216 = "always-inline,globaldce,function(sroa,early-cse,instcombine,simplifycfg,sroa,instcombine,loop-simplify,lcssa,"
++                                  "loop(loop-rotate,indvars,loop-unroll-full),sroa,instcombine,simplifycfg,early-cse,sroa,instcombine,simplifycfg),globaldce";
++        const BOOL u216 = access("/private/tmp/n48m-nounroll216", F_OK) != 0;
++        N48PLP err = N48PL.run(m, u216 ? P216 : P210, NULL, N48PL.pbo());
++        if (err && u216) { static _Atomic int said216; if (atomic_fetch_add(&said216, 1) < 2) N48LOG("Metal 216: the unrolling pass string was refused (%s); 210's passes", N48PL.emsg(err)); err = N48PL.run(m, P210, NULL, N48PL.pbo()); }
+         if (err) { *why = [NSString stringWithFormat:@"LLVM passes: %s", N48PL.emsg(err)]; N48PL.dmod(m); break; }
+         NSString *ft = n48pl_edit_final(n48pl_text(m)); N48PL.dmod(m);
+         if ([ft containsString:@".MTL_VISIBLE_FN_REF"]) { *why = @"a visible-function reference is left"; break; }

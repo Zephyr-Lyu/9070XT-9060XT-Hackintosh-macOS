@@ -1,0 +1,40 @@
+<!doctype html><html><body style="background:#fff;font:14px sans-serif">
+<div id=row></div>
+<script>
+const VS=`#version 300 es
+in vec2 p; void main(){gl_Position=vec4(p,0,1);}`, FS=`#version 300 es
+precision mediump float; uniform vec4 c; out vec4 o; void main(){o=c;}`;
+function prog(gl){function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o;}
+ const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);gl.useProgram(p);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);return gl.getUniformLocation(p,'c');}
+const TRI=new Float32Array([-0.9,-0.9,0.9,-0.9,0,0.9]), QUAD=new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]);
+function scene(gl,c,stencil){
+ gl.clearColor(0,0,1,1);gl.clearStencil(0);gl.clear(gl.COLOR_BUFFER_BIT|gl.STENCIL_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ if(!stencil){gl.bufferData(gl.ARRAY_BUFFER,TRI,gl.STATIC_DRAW);gl.uniform4f(c,0,1,0,1);gl.drawArrays(gl.TRIANGLES,0,3);return;}
+ gl.enable(gl.STENCIL_TEST);gl.colorMask(false,false,false,false);gl.stencilFunc(gl.ALWAYS,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INVERT);
+ gl.bufferData(gl.ARRAY_BUFFER,TRI,gl.STATIC_DRAW);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.colorMask(true,true,true,true);gl.stencilFunc(gl.NOTEQUAL,0,255);gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP);
+ gl.bufferData(gl.ARRAY_BUFFER,QUAD,gl.STATIC_DRAW);gl.uniform4f(c,0,1,0,1);gl.drawArrays(gl.TRIANGLES,0,6);gl.disable(gl.STENCIL_TEST);}
+function rp(gl){const px=new Uint8Array(4);gl.readPixels(64,40,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);return Array.from(px).join(',');}
+function cv(name){const d=document.createElement('div');d.style.cssText='display:inline-block;margin:6px;text-align:center';const c=document.createElement('canvas');c.width=c.height=128;c.style.cssText='width:128px;height:128px;border:1px solid #888';d.append(c,document.createElement('br'),name);row.append(d);return c;}
+const res={};
+function run(name,f){try{res[name]=f(cv(name));}catch(e){res[name]='EXC '+e;}}
+run('A default aa',c=>{const gl=c.getContext('webgl2',{antialias:true,stencil:true});const u=prog(gl);scene(gl,u,false);return rp(gl);});
+run('B default aa stencil',c=>{const gl=c.getContext('webgl2',{antialias:true,stencil:true});const u=prog(gl);scene(gl,u,true);return rp(gl);});
+function msaa(c,stencil,samples){const gl=c.getContext('webgl2',{antialias:false});const u=prog(gl);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+ const cr=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,cr);gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.RGBA8,128,128);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,cr);
+ const dr=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,dr);gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.DEPTH24_STENCIL8,128,128);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_STENCIL_ATTACHMENT,gl.RENDERBUFFER,dr);
+ const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);scene(gl,u,stencil);
+ gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fb);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.blitFramebuffer(0,0,128,128,0,0,128,128,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);return 'fb'+st.toString(16)+' '+rp(gl);}
+run('C msaa4 rb blit',c=>msaa(c,false,4));
+run('D msaa4 rb stencil blit',c=>msaa(c,true,4));
+run('E rb1 stencil blit',c=>msaa(c,true,0));
+run('F worker offscreen msaa',c=>{const off=c.transferControlToOffscreen();const src=`const VS=${JSON.stringify(VS)},FS=${JSON.stringify(FS)};const TRI=new Float32Array([${TRI}]),QUAD=new Float32Array([${QUAD}]);${prog};${scene};${rp};${msaa.toString().replace("c.getContext","c.getContext")};
+onmessage=e=>{const c=e.data;const r=msaa(c,true,4);postMessage(r);};`;
+ const w=new Worker(URL.createObjectURL(new Blob([src])));w.onmessage=e=>console.log('MSAA F => '+e.data);w.postMessage(off,[off]);return 'async';});
+run('G default aa stencil, then 2nd frame',c=>{const gl=c.getContext('webgl2',{antialias:true,stencil:true,preserveDrawingBuffer:false});const u=prog(gl);
+ scene(gl,u,true);requestAnimationFrame(()=>{scene(gl,u,true);console.log('MSAA G2 => '+rp(gl));});return rp(gl);});
+for(const k in res) console.log('MSAA '+k+' => '+res[k]);
+</script></body></html>

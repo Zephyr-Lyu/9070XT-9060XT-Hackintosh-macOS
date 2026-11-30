@@ -1,0 +1,152 @@
+--- Navi48Device.m.149	2026-11-20 20:52:30
++++ Navi48Device.m.150	2026-11-20 21:21:38
+@@ -5912,10 +5912,10 @@
+         }
+         pthread_mutex_unlock(&N48XL.mu);
+         char err[256], *out = NULL; size_t ol = 0; const uint64_t t0 = n48_now();
+-        const int rc = n48x_engine_run_vary(&N48XL.eng, sha.UTF8String, bc.bytes, bc.length, 4000, &out, &ol, err, sizeof err);
++        const int rc = n48x_engine_run_vary(&N48XL.eng, sha.UTF8String, bc.bytes, bc.length, 10000, &out, &ol, err, sizeof err);
+         static _Atomic int told;
+         if (rc == N48X_E_TIMEOUT) {   // the worker is busy: this pipeline keeps the declaration order, the next one asks again
+-            if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 149: the varyings of %s were not ready in 4 s (worker busy); this pipeline keeps the declaration order", [[fn name] UTF8String]);
++            if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 149: the varyings of %s were not ready in 10 s (worker busy); this pipeline keeps the declaration order", [[fn name] UTF8String]);
+             free(out); return nil;
+         }
+         if (rc == N48X_OK && out) r = n48m149_parse([NSData dataWithBytesNoCopy:out length:ol freeWhenDone:NO]);
+@@ -8147,9 +8147,70 @@
+         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
+     }];
+ }
++// ---- Metal 150 (20 Nov 2026): GPU time of every pass, for finding what makes a frame slow ----
++// `touch /private/tmp/n48m-passtime`: the next 7000 passes (render, compute and blit encoders) of every admitted application get a GPU
++// timestamp where their commands begin and one where they end (vkCmdWriteTimestamp, written by the GPU when the work before it has left the
++// pipeline). When the command buffer has completed, one line per pass goes to /private/var/tmp/n48m-frames/<pid>/passtime.txt:
++//   cb=<ptr> ns=<GPU time of the pass> ticks=<raw> start=<raw> <label>
++// label: R:<fragment fn>|<vertex fn>:draws=N:WxH, C:<kernel>, B (blit). Touching the file again arms it again. Nothing here runs without
++// the file; a device without timestamps logs that once and stays off.
++#define N48_PT_FLAG "/private/tmp/n48m-passtime"
++enum { N48PT_Q = 16384, N48PT_PASSES = 7000, N48PT_OFF = 0xffffffffu };
++static _Atomic int n48pt_left; static _Atomic uint64_t n48pt_next, n48pt_stamp; static _Atomic uint32_t n48pt_q;
++static VkQueryPool n48pt_pool; static PFN_vkCmdWriteTimestamp n48pt_wts; static _Atomic int n48pt_state;   // 0 not tried, 1 ready, -1 unavailable
++static BOOL n48pt_on(void) {
++    if (n48_is_ws()) return NO;
++    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48pt_next);
++    if (now >= nx && atomic_compare_exchange_strong(&n48pt_next, &nx, now + 500000000ull)) {
++        struct stat st;
++        if (stat(N48_PT_FLAG, &st) == 0) {
++            const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
++            if (atomic_exchange(&n48pt_stamp, stamp) != stamp) {
++                if (atomic_load(&n48pt_state) == 0) {
++                    n48pt_wts = vkGetDeviceProcAddr ? (PFN_vkCmdWriteTimestamp)vkGetDeviceProcAddr(N48R.dev, "vkCmdWriteTimestamp") : NULL;
++                    VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = N48PT_Q };
++                    VkResult r = (n48pt_wts && N48R.occOK) ? vkCreateQueryPool(N48R.dev, &qi, NULL, &n48pt_pool) : VK_ERROR_FEATURE_NOT_PRESENT;
++                    atomic_store(&n48pt_state, r == VK_SUCCESS ? 1 : -1);
++                    N48LOG("pass timing: %s (timestamp period %.3f ns, vkCmdWriteTimestamp %s, pool result %d)", r == VK_SUCCESS ? "ready" : "UNAVAILABLE", (double)N48R.lim.timestampPeriod, n48pt_wts ? "present" : "missing", r);
++                }
++                if (atomic_load(&n48pt_state) == 1) {
++                    char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
++                    atomic_store(&n48pt_q, 0); atomic_store(&n48pt_left, N48PT_PASSES); N48LOG("pass timing: armed for %d passes -> %s/passtime.txt", N48PT_PASSES, dir);
++                }
++            }
++        } else { atomic_store(&n48pt_stamp, 0); atomic_store(&n48pt_left, 0); }
++    }
++    return atomic_load(&n48pt_left) > 0;
++}
++// The begin mark of a pass: two fresh queries, the first one written here. Returns the first query's index, or N48PT_OFF.
++static uint32_t n48pt_begin(N48CommandBuffer *cb) {
++    if (!n48pt_on() || [cb n48Error]) return N48PT_OFF;
++    if (atomic_fetch_sub(&n48pt_left, 1) <= 0) { atomic_store(&n48pt_left, 0); return N48PT_OFF; }
++    const uint32_t q = atomic_fetch_add(&n48pt_q, 2) % N48PT_Q; VkCommandBuffer cmd = [cb vk];
++    vkCmdResetQueryPool(cmd, n48pt_pool, q, 2);
++    n48pt_wts(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, n48pt_pool, q);
++    return q;
++}
++// The end mark, and the line that is written when the command buffer has completed.
++static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
++    if (q == N48PT_OFF || [cb n48Error]) return;
++    n48pt_wts([cb vk], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, n48pt_pool, q + 1);
++    const int pid = (int)getpid(); double period = (double)N48R.lim.timestampPeriod;
++    if (!(period > 0.0) || period > 1.0e6) period = 10.0;   // the winsys names no reference clock (period comes out infinite): AMD's GPU counter runs at 100 MHz; "ticks" is the raw value
++    [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++        uint64_t raw[4] = { 0, 0, 0, 0 };
++        const VkResult r = vkGetQueryPoolResults(N48R.dev, n48pt_pool, q, 2, sizeof raw, raw, 2 * sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
++        char line[400]; int ln;
++        if (r != VK_SUCCESS || !raw[1] || !raw[3]) ln = snprintf(line, sizeof line, "cb=%p UNAVAILABLE result=%d avail=%llu/%llu %s\n", (__bridge void *)done, r, raw[1], raw[3], label.UTF8String ?: "-");
++        else ln = snprintf(line, sizeof line, "cb=%p ns=%.0f ticks=%llu start=%llu %s\n", (__bridge void *)done, (double)(raw[2] - raw[0]) * period, raw[2] - raw[0], raw[0], label.UTF8String ?: "-");
++        char path[128]; snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/passtime.txt", pid);
++        const int fi = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
++        if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
++    }];
++}
+ @interface N48RenderEncoder : _MTLCommandEncoder {
+     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
+-    uint8_t _fdLvl[9]; uint16_t _fdSlc[9];   // Metal 146: level and slice of each colour attachment, for the frame dump
++    uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Metal 146: level and slice of each colour attachment, for the frame dump
+     N48CommandBuffer *_cb; BOOL _ended, _inPass, _begun; uint32_t _w, _h, _na; NSString *_lbl;
+     BOOL _n48Made;   // Metal 72 (reviewer): the init finished; a refused pass (init returned nil) leaves it NO
+     VkRenderPass _rp1; BOOL _rp1c; VkFramebuffer _fb, _fbf; VkClearValue _cvs[9]; VkAttachmentDescription _ads[9];
+@@ -8288,6 +8349,7 @@
+     // Metal's default viewport = the attachment, y down; translated shaders do not flip clip Y (F6): the viewport is emitted with a negative height.
+     _vp = (MTLViewport){ 0, 0, _w, _h, 0, 1 }; _sr = (MTLScissorRect){ 0, 0, _w, _h };
+     N48LOGR("N48RenderEncoder %p: %u x %u, %u attachment(s); the Vulkan render pass begins at the first draw (or at endEncoding)", (__bridge void *)self, _w, _h, na);
++    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150: query index + 1, 0 = off (the flag file is absent)
+     [self n48OccInit:d];   // build 18 (P2): outside any render pass (the previous encoder has ended), so the query reset is legal
+     if (_gl92Live && n48gl92_line) n48gl92_line([_cb vk], 1.0f);
+     _n48Made = YES;
+@@ -8811,6 +8873,7 @@
+         for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
+             if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
+     }
++    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h]);   // Metal 150
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
+     [super endEncoding];
+@@ -8820,7 +8883,7 @@
+ // ---------------------------------------------------------------------------------------------------------------
+ // N48ComputeEncoder (11e R2)
+ // ---------------------------------------------------------------------------------------------------------------
+-@interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; }
++@interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq; }
+ - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+ @end
+ 
+@@ -8829,6 +8892,7 @@
+     (void)dummy;
+     self = [super initWithCommandBuffer:cb]; if (!self) return nil;
+     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,1); N48LOGR("N48ComputeEncoder %p", (__bridge void *)self);
++    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150
+     return self;
+ }
+ N48_DNR(N48ComputeEncoder)
+@@ -9017,13 +9081,14 @@
+         NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
+         for (int i = 0; i < 128; i++) if (_st.tex[i]) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);
+     }
++    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"]);   // Metal 150
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOGR("N48ComputeEncoder endEncoding");
+     [super endEncoding];
+ }
+ @end
+ 
+-@interface N48BlitEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; }
++@interface N48BlitEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; uint32_t _ptq; }
+ - (instancetype)initWithCommandBuffer:(id)cb blit:(int)dummy;
+ @end
+ 
+@@ -9050,6 +9115,7 @@
+     self = [super initWithCommandBuffer:cb];
+     if (!self) return nil;
+     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,2); // M72, M77
++    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150
+     N48LOGR("N48BlitEncoder %p", (__bridge void *)self);
+     return self;
+ }
+@@ -9264,6 +9330,7 @@
+     if (_ended) return;
+     _ended = YES;
+     n48_full_barrier([_cb vk]);
++    if (_ptq) n48pt_end(_cb, _ptq - 1u, @"B");   // Metal 150
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOG("N48BlitEncoder endEncoding");
+     [super endEncoding];

@@ -1,0 +1,47 @@
+--- Navi48Device.m.155	2026-11-20 22:28:19
++++ Navi48Device.m.156	2026-11-20 22:36:52
+@@ -6878,6 +6878,7 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
++    dispatch_semaphore_t _cwSem;   // Metal 156: -commit waits on this until the GPU has finished (a command buffer that wrote an IOSurface and presents nothing itself)
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
+     int _dslot;   // S5.2a: the scanout slot this command buffer's appended copy targets (-1 = none)
+@@ -7409,6 +7410,7 @@
+ // Presents what was recorded. Called once per command buffer on every path that ends it (completed, failed to submit, timed out): a drawable
+ // that is never presented would never come back to its layer.
+ - (void)n48PdFire {
++    { dispatch_semaphore_t cw; @synchronized (self) { cw = _cwSem; _cwSem = nil; } if (cw) dispatch_semaphore_signal(cw); }   // Metal 156
+     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+     for (NSArray *e in a) {
+         id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
+@@ -7529,7 +7531,28 @@
+         n48cbl_line_locked("C t=%llu cb=%llu q=%#llx tid=%llu w=%s r=%s", (unsigned long long)_tcommit, (unsigned long long)_cbid, (unsigned long long)(uintptr_t)(__bridge void *)_nq, (unsigned long long)tid, w, r);
+         pthread_mutex_unlock(&N48CB.mu);
+     }
++    // Metal 156 (20 Nov 2026): an application's command buffer that WROTE an IOSurface and does not present a drawable itself returns from
++    // -commit when the GPU has finished it (at most 60 ms later). Whoever shows that surface next (Apple's OpenGL layer swapping its window
++    // surface, a CALayer whose contents is the surface, another process) is told right after -commit, and on Apple's drivers the kernel makes
++    // the reader wait for the pending write. Here nothing does: with the GPU busy WindowServer composited the surface BEFORE the frame was
++    // drawn into it and showed what it held three frames ago (Unigine Heaven: the picture jumped back and went on). -presentDrawable: is
++    // already deferred to the completion (Metal 152), so those command buffers do not wait. Off: /private/tmp/n48m-nocommitwait.
++    dispatch_semaphore_t cw = nil;
++    {
++        static _Atomic int st; int v = atomic_load(&st);
++        if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nocommitwait", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 156: -commit of a command buffer that wrote an IOSurface waits for the GPU (/private/tmp/n48m-nocommitwait turns it off)"); }
++        if (v == 1 && _iow.count && ![self n48Error]) {
++            @synchronized (self) { if (!_pdr.count) { cw = dispatch_semaphore_create(0); _cwSem = cw; } }
++        }
++    }
+     [super commit];
++    if (cw) {
++        static _Atomic uint64_t n, lateN, us;
++        const uint64_t t0 = n48_now();
++        const long to = dispatch_semaphore_wait(cw, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC));
++        const uint64_t d = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&n, 1) + 1; atomic_fetch_add(&us, d); if (to) atomic_fetch_add(&lateN, 1);
++        if (k <= 6 || k % 2000 == 0) N48LOG("Metal 156: commit wait #%llu: %llu us%s (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)d, to ? " RAN OUT" : "", (unsigned long long)(atomic_load(&us) / 1000ull), (unsigned long long)atomic_load(&lateN));
++    }
+ }
+ - (void)n48CBSubmit:(uint64_t)tq {
+     if (!n48cbl_on()) return;

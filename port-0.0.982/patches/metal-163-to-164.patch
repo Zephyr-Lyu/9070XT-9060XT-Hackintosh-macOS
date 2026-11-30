@@ -1,0 +1,37 @@
+--- Navi48Device.m.163	2026-11-20 23:51:43
++++ Navi48Device.m.164	2026-11-20 23:59:22
+@@ -9391,9 +9391,32 @@
+         const char kind = [ps n48SinKind:a];
+         const BOOL direct = !indexed && stride == 16 && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4);
+         if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 163: stage-in attribute %u: format %lu, buffer %lu offset %lu + %lu, stride %lu, step %lu, origin %lu, %lu elements, shader type '%c' -> %s", a, (unsigned long)fmt, (unsigned long)bi,
+-            (unsigned long)saved[bi].off, (unsigned long)ad.offset, (unsigned long)stride, (unsigned long)step, (unsigned long)origin, (unsigned long)count, kind, direct ? "bound in place" : "converted copy");
++            (unsigned long)saved[bi].off, (unsigned long)ad.offset, (unsigned long)stride, (unsigned long)step, (unsigned long)origin, (unsigned long)count, kind,
++            direct ? "bound in place" : (!indexed && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) ? "gathered on the GPU" : "converted copy (CPU)");
+         if (direct) { _st.buf[a].b = src; _st.buf[a].off = base + origin * 16; continue; }
+-        const uint8_t *sp = [src contents]; const NSUInteger sl = [src length];
++        const NSUInteger sl = [src length];
++        // Metal 164: an attribute that needs no conversion (16 raw bytes: float4 / int4 / uint4) but sits in a wider element is gathered ON THE
++        // GPU: one copy region per element into a temporary buffer of 16-byte elements. Exact at execution time, and it works for a buffer
++        // without CPU contents (Rise of the Tomb Raider: two float4 attributes at offsets 0 and 16 of 32-byte elements in buffer 30, which
++        // is usually GPU-only: Metal 163 said "no CPU contents: bound as before" for those and nothing changed on the screen).
++        if (!indexed && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) {
++            NSUInteger avail = 0;
++            if (base + origin * stride + 16 <= sl) avail = (sl - (base + origin * stride) - 16) / stride + 1;
++            const NSUInteger n_ = MIN(count, avail);
++            NSError *ae = nil;
++            N48Buffer *tb = [[N48Buffer alloc] initWithDevice:[_cb device] length:count * 16 options:MTLResourceStorageModeShared error:&ae];   // zero-filled: elements outside the source stay zero
++            VkBufferCopy *rg = n_ ? (VkBufferCopy *)malloc(n_ * sizeof *rg) : NULL;
++            if (tb && (rg || !n_)) {
++                for (NSUInteger i = 0; i < n_; i++) rg[i] = (VkBufferCopy){ .srcOffset = base + (origin + i) * stride, .dstOffset = i * 16, .size = 16 };
++                [_cb n48Retain:src]; [_cb n48Retain:tb];
++                if (n_) { vkCmdCopyBuffer([_cb vk], [src vkBuffer], [tb vkBuffer], (uint32_t)n_, rg); n48_full_barrier([_cb vk]); }
++                free(rg);
++                _st.buf[a].b = tb; _st.buf[a].off = 0;
++                continue;
++            }
++            free(rg);
++        }
++        const uint8_t *sp = [src contents];
+         const uint8_t *ip = NULL; NSUInteger il = 0, isz = 0;
+         if (indexed) {
+             const NSUInteger ib = _sin.indexBufferIndex; isz = _sin.indexType == MTLIndexTypeUInt16 ? 2 : 4;

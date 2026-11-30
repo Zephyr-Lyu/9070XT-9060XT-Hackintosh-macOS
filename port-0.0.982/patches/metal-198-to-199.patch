@@ -1,0 +1,35 @@
+--- src/Navi48Device.m.198	2026-11-22 07:01:16
++++ src/Navi48Device.m	2026-11-22 07:32:32
+@@ -1630,6 +1630,22 @@
+     static int no8 = -1; if (no8 < 0) no8 = access("/private/var/tmp/n48m-noshadow8", F_OK) == 0 ? 1 : 0;
+     return bpp == 4 || (bpp == 8 && !no8);
+ }
++// Metal 199: Adobe video / image applications (Premiere Pro, Media Encoder, Photoshop, After Effects).
++static BOOL n48_adobe_media_app(void) {
++    static int v = -1;
++    if (v < 0) { const char *pn = getprogname(); v = (pn && !n48_is_ws() && (!strncmp(pn, "Adobe Premiere Pro", 18) || !strncmp(pn, "Adobe Media Encoder", 19) ||
++        !strncmp(pn, "Adobe Photoshop", 15) || !strncmp(pn, "Adobe After Effects", 19))) ? 1 : 0; }
++    return v == 1;
++}
++// Metal 199: an IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
++// takes path (b): an optimal VRAM image, uploaded at its first use in a command buffer and written back at the end, instead of path (a), a
++// LINEAR image on the surface's system-memory pages. Premiere's export writes each 1080p frame for the hardware encoder into the NV12
++// planes of a CVPixelBuffer (R8 / RG8 storage writes over PCIe): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u took 20 ms
++// a frame (76 % of the GPU; 17 min of 4K60 -> 37 min estimated). Kill file /private/tmp/n48m-nob199 (read once per process).
++static BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
++    static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nob199", F_OK) == 0 ? 1 : 0;
++    return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
++}
+ static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= N48SH_MIN_BYTES; }
+ static void n48sh_bump(IOSurfaceRef s) {
+     if (IOSurfaceLock(s, kIOSurfaceLockAvoidSync, NULL) == kIOReturnSuccess) { IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL); atomic_fetch_add(&N48SH.bumps, 1); }
+@@ -4543,6 +4559,9 @@
+                         n48sh_put(se);
+                     }
+                 } else _shWhy = 3;
++            }
++            if (fits && !shadowed && n48b199_prefer_b(d.usage, (uint64_t)ialloc)) {   // Metal 199
++                fits = NO; static _Atomic int l199; if (atomic_fetch_add(&l199, 1) < 8) N48LOG("Metal 199: IOSurface %u plane %lu %lux%lu pf %lu (written, %zu KiB): path (b) in VRAM instead of the system-memory pages", IOSurfaceGetID(s), (unsigned long)plane, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (size_t)(ialloc >> 10));
+             }
+             if (fits && !shadowed) { r = vkBindImageMemory(N48R.dev, li, _imem, poff); if (r != VK_SUCCESS) { N48LOGR("newTexture(iosurface): path (a) unavailable: vkBindImageMemory = %d", r); fits = NO; } }
+             if (fits || shadowed) { _img = li; _iosLinear = YES; } else vkDestroyImage(N48R.dev, li, NULL);

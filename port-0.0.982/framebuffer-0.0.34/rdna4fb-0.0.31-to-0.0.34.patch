@@ -1,0 +1,635 @@
+diff -ruN a/Info.plist b/Info.plist
+--- a/Info.plist	2026-11-25 08:48:09
++++ b/Info.plist	2026-11-25 08:48:09
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.31</string>
++	<string>0.0.34</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.31</string>
++	<string>0.0.34</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN a/src/Navi48MainRates.h b/src/Navi48MainRates.h
+--- a/src/Navi48MainRates.h	1970-01-01 02:00:00
++++ b/src/Navi48MainRates.h	2026-11-25 08:48:09
+@@ -0,0 +1,51 @@
++#pragma once
++#include <stdint.h>
++// 0.1.5 / RDNA4FB 0.0.33 (global monitor modes, step 2b): the refresh rates of the MAIN display when its monitor is NOT the qualified one
++// (any monitor, any RDNA4 card). Off unless NVRAM navi48-mainrates=1.
++//
++// The bring-up kext owns the link and the pipe; RDNA4FB owns the list macOS sees. The kext builds the monitor's mode table from ITS OWN EDID
++// (the second display's builder, n48dp2m, run for pipe 0) and hands RDNA4FB the rows (op Table, once, before WindowServer asks for modes).
++// RDNA4FB lists them (with its drawing sizes) and RECORDS macOS's selection; the kext asks for it (op Want) twice a second and, when it
++// differs from what pipe 0 scans, runs the rate change (the second display's proven step list on OTG0 / HUBP0 / DP DTO0), measures it and
++// reports what the pipe really scans (op Now). Same private-call pattern as Navi48DpWant.h: the kext calls RDNA4FB::callPlatformFunction.
++// This header is copied byte for byte into RDNA4FB's src (the static_asserts pin the ABI).
++#define N48_MAIN_RATES_FUNCTION "Navi48MainRatesV1"
++namespace n48mainrates {
++constexpr uint32_t kVersion = 1u;
++constexpr uint32_t kMaxRows = 15u;          // rate ids 1..15 (RDNA4FB keeps a drawing-size index in bits 4..7 of a mode id)
++enum : uint32_t { OpTable = 1u, OpWant = 2u, OpNow = 3u };
++struct Row {
++    uint32_t id;                            // 1..15; id 1 = the mode the pipe scans at boot
++    uint32_t milliHz;                       // the row's refresh rate
++    uint32_t pixKhz, hTotal, vTotal;        // its raster (for RDNA4FB's timing answers)
++    uint32_t width, height;                 // its active size (all rows have the boot mode's size in this version)
++};
++struct Msg {
++    uint32_t version = kVersion, size = sizeof(Msg), op = 0;
++    uint32_t count = 0;                     // OpTable: rows used
++    Row rows[kMaxRows] = {};
++    uint32_t wanted = 0;                    // OpWant answer: the rate id macOS selected last (0 = no list published)
++    uint32_t changes = 0;                   // OpWant answer: a new number = a new request
++    uint32_t pad = 0;                       // keeps changedAtNs 8-byte aligned (explicit: no hidden padding in the ABI)
++    uint64_t changedAtNs = 0;               // OpWant answer: uptime of the last change
++    uint32_t now = 0, nowMilliHz = 0;       // OpNow: the rate id the pipe scans and its MEASURED rate
++    uint32_t reserved = 0, accepted = 0;    // accepted: RDNA4FB's answer to OpTable (1 = the list is published)
++};
++static_assert(sizeof(Row) == 28, "main rates row ABI");
++static_assert(sizeof(Msg) == 16 + 15 * 28 + 4 + 4 + 4 + 8 + 4 + 4 + 4 + 4 && sizeof(Msg) == 472, "main rates ABI");
++inline bool row_ok(const Row &r) {
++    return r.id >= 1u && r.id <= kMaxRows && r.milliHz >= 23000u && r.milliHz <= 500000u && r.pixKhz && r.hTotal > r.width && r.vTotal > r.height &&
++           r.width >= 640u && r.height >= 480u;
++}
++inline bool table_ok(const Msg &m) {
++    if (m.version != kVersion || m.size != sizeof(Msg) || m.op != OpTable || m.count < 1u || m.count > kMaxRows || m.reserved || m.pad) return false;
++    for (uint32_t i = 0; i < m.count; ++i) {
++        if (!row_ok(m.rows[i]) || m.rows[i].width != m.rows[0].width || m.rows[i].height != m.rows[0].height) return false;
++        for (uint32_t j = 0; j < i; ++j) if (m.rows[j].id == m.rows[i].id) return false;
++    }
++    return m.rows[0].id == 1u;
++}
++// Settle time after a selection (WindowServer finishes its own mode change first), retry pacing, as the DP want rules.
++constexpr uint64_t SettleNs = 1500000000ull, RetryNs = 1000000000ull;
++constexpr uint32_t MaxTries = 3u;           // per request; a failed change that was undone is not tried again for the same request
++}  // namespace n48mainrates
+diff -ruN a/src/dp_provider.inc b/src/dp_provider.inc
+--- a/src/dp_provider.inc	2026-11-25 08:48:09
++++ b/src/dp_provider.inc	2026-11-25 08:48:09
+@@ -72,12 +72,14 @@
+  const bool mode1=fn&&fn->isEqualTo(N48_DP_MODE_FUNCTION);
+  const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // 0.0.11 (A1b)
+  const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // 0.0.28 (HDR stage 2)
+- if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
++ const bool mainRates=fn&&fn->isEqualTo(N48_MAIN_RATES_FUNCTION);   // 0.0.33 (Navi48MainRates.h)
++ if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr&&!mainRates)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
+  if(!dpProtocolLock||wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
+  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
+  if(!caller||!caller->metaCast("Navi48Bringup")||caller->getProvider()!=pciDevice||caller->isInactive())return kIOReturnNotPermitted;
+  DpProviderLock locked(dpProtocolLock);
+  if(dpWriters.closing())return kIOReturnOffline;
++ if(mainRates)return mainRatesCall(p2,p3);   // 0.0.33
+  if(want){
+   // 0.0.11 (roadmap-4k160 A1b): READ ONLY. Which mode macOS selected last (setDisplayMode records it under this lock). No
+   // sibling is needed and nothing changes here; the bring-up kext decides what to do with the answer (Navi48DpWant.h).
+@@ -229,4 +231,50 @@
+  // Keep retained old/private allocations and sibling pinned through reboot.
+  // ReleaseWriters opens admission only; it does not free a GPU allocation.
+  return kIOReturnSuccess;
++}
++
++// 0.0.33 (Navi48MainRates.h): the unqualified main monitor's own rates. Called by the bring-up kext only (checked above), under the
++// provider lock. OpTable: taken once, only with the switch, only for an unqualified monitor and only before macOS has asked for the mode
++// list (the list never changes under WindowServer). OpWant: READ ONLY, the rate id macOS selected last. OpNow: what the pipe scans now.
++IOReturn RDNA4FB::mainRatesCall(const void*p2,void*p3){
++ const auto&q=*static_cast<const n48mainrates::Msg*>(p2);auto&o=*static_cast<n48mainrates::Msg*>(p3);
++ if(q.version!=n48mainrates::kVersion||q.size!=sizeof(q))return kIOReturnBadArgument;
++ o=n48mainrates::Msg{};o.op=q.op;
++ if(q.op==n48mainrates::OpTable){
++  if(!n48mainrates::table_ok(q))return kIOReturnBadArgument;
++  const bool qualified=rdna4modes::monitor_qualified(edidData,edidLen);
++  if(!mainSwitch||qualified||__atomic_load_n(&listServed,__ATOMIC_ACQUIRE)||__atomic_load_n(&mainRowCount,__ATOMIC_ACQUIRE)||
++     q.rows[0].width!=fbWidth||q.rows[0].height!=fbHeight){
++   FBLOG("main rates: the kext's table of %u mode(s) NOT taken (switch %u, qualified monitor %u, list already served %u, rows %ux%u vs panel %ux%u)",
++         (unsigned)q.count,(unsigned)mainSwitch,(unsigned)qualified,(unsigned)__atomic_load_n(&listServed,__ATOMIC_ACQUIRE),
++         (unsigned)q.rows[0].width,(unsigned)q.rows[0].height,(unsigned)fbWidth,(unsigned)fbHeight);
++   return kIOReturnSuccess;   // accepted stays 0
++  }
++  for(uint32_t i=0;i<q.count;++i)mainRows[i]=q.rows[i];
++  __atomic_store_n(&mainNowId,1u,__ATOMIC_RELEASE);__atomic_store_n(&mainNowMilliHz,q.rows[0].milliHz,__ATOMIC_RELEASE);
++  __atomic_store_n(&mainRowCount,q.count,__ATOMIC_RELEASE);
++  o.accepted=1;
++  char t[160];size_t at=0;t[0]=0;
++  for(uint32_t i=0;i<q.count&&at<sizeof(t);++i)at+=(size_t)snprintf(t+at,sizeof(t)-at,"%s%u.%03u",i?", ":"",(unsigned)(q.rows[i].milliHz/1000u),(unsigned)(q.rows[i].milliHz%1000u));
++  setProperty("RDNA4,MainRates",t);
++  FBLOG("main rates: the monitor's own rates are offered: %s Hz (%u x %u)",t,(unsigned)fbWidth,(unsigned)fbHeight);
++  return kIOReturnSuccess;
++ }
++ if(q.op==n48mainrates::OpWant){
++  if(mainList()){
++   o.wanted=rdna4modes::rate_id(__atomic_load_n(&dpWantedMode,__ATOMIC_ACQUIRE));
++   o.changes=__atomic_load_n(&dpModeChanges,__ATOMIC_ACQUIRE);o.changedAtNs=dpWantedAtNs;
++  }
++  return kIOReturnSuccess;
++ }
++ if(q.op==n48mainrates::OpNow){
++  if(!mainRow(q.now))return kIOReturnBadArgument;
++  __atomic_store_n(&mainNowId,q.now,__ATOMIC_RELEASE);__atomic_store_n(&mainNowMilliHz,q.nowMilliHz,__ATOMIC_RELEASE);
++  if(q.nowMilliHz)__atomic_store_n(&dpPublishedMilliHz,q.nowMilliHz,__ATOMIC_RELEASE);
++  char t[64];snprintf(t,sizeof(t),"mode %u, %u.%03u Hz measured",(unsigned)q.now,(unsigned)(q.nowMilliHz/1000u),(unsigned)(q.nowMilliHz%1000u));
++  setProperty("RDNA4,MainRateNow",t);
++  FBLOG("main rates: the pipe scans %s",t);
++  return kIOReturnSuccess;
++ }
++ return kIOReturnBadArgument;
+ }
+diff -ruN a/src/framebuffer.cpp b/src/framebuffer.cpp
+--- a/src/framebuffer.cpp	2026-11-25 08:48:09
++++ b/src/framebuffer.cpp	2026-11-25 08:48:09
+@@ -2239,6 +2239,33 @@
+ 	const uint32_t id = pci->configRead32(kIOPCIConfigVendorID);
+ 	return (id & 0xFFFFu) == 0x1002u && ((id >> 16) == 0x7550u || (id >> 16) == 0x7551u);
+ }
++// 0.0.33: a small decimal from NVRAM (absent / not a number = 0)
++static uint32_t rdna4_nvram_decimal(const char *name) {
++	uint32_t v = 0; bool ok = false;
++	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++		if (OSObject *value = options->copyProperty(name)) {
++			const char *text = nullptr; unsigned length = 0;
++			if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
++			else if (OSString *s = OSDynamicCast(OSString, value)) { text = s->getCStringNoCopy(); length = s->getLength(); }
++			while (text && length && text[length - 1] == 0) --length;
++			ok = text && length >= 1 && length <= 4;
++			for (unsigned i = 0; ok && i < length; ++i) { if (text[i] < '0' || text[i] > '9') ok = false; else v = v * 10u + (uint32_t)(text[i] - '0'); }
++			value->release();
++		}
++		options->release();
++	}
++	return ok ? v : 0u;
++}
++// 0.0.33: HiDPI (drawing sizes) is offered by default on every RDNA4 card this driver drives (0x7590 = RX 9060 XT too) and for any monitor;
++// unlike the other defaults it changes nothing on the link or the timing. navi48-nodefaults=1 or rdna4-hidpi=0 still turn it off.
++static bool rdna4_hidpi_default(IOService *provider) {
++	uint32_t off = 0;
++	if (PE_parse_boot_argn("navi48-nodefaults", &off, sizeof(off)) && off != 0) return false;
++	IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
++	if (!pci) return false;
++	const uint32_t id = pci->configRead32(kIOPCIConfigVendorID);
++	return (id & 0xFFFFu) == 0x1002u && ((id >> 16) == 0x7550u || (id >> 16) == 0x7551u || (id >> 16) == 0x7590u);
++}
+ static bool rdna4_arg(IOService *provider, const char *name, uint32_t *value, uint32_t proven) {
+ 	if (PE_parse_boot_argn(name, value, sizeof(*value))) return true;
+ 	if (!rdna4_navi48_defaults(provider)) return false;
+@@ -2272,13 +2299,18 @@
+ 	// Vendor 0x1002 (AMD), Navi 48 family: 0x7550 (RX 9070 / 9070 XT),
+ 	// 0x7551 (Radeon AI PRO R9700 — same die, compute bring-up proven on
+ 	// macOS by lemonade-sdk/mac-amdgpu). Same DCN 4.1.0 display core.
++	// 0x7590 (RX 9060 XT, Navi 44): rc4k's 0.0.23 reached the testers' desktop with this check byte-patched away (0xb9ed ja -> jmp:
++	// every 1002 device); here the ID is named instead. The Navi 48 built-in defaults stay Navi 48 only.
+ 	if ((vendorDevice & 0xffff) != 0x1002 ||
+-	    (device != 0x7550 && device != 0x7551)) {
++	    (device != 0x7550 && device != 0x7551 && device != 0x7590)) {
+ 		FBLOG("device id mismatch, not matching");
+ 		return nullptr;
+ 	}
+-	FBLOG("Navi 48 variant: %s",
+-	      device == 0x7550 ? "RX 9070 / 9070 XT" : "R9700");
++	if (device == 0x7590)
++		FBLOG("Navi 44 variant: RX 9060 XT");
++	else
++		FBLOG("Navi 48 variant: %s",
++		      device == 0x7550 ? "RX 9070 / 9070 XT" : "R9700");
+ 
+ 	if (score) *score += 20000;
+ 	return this;
+@@ -2449,15 +2481,9 @@
+ 			}
+ 		}
+ 		if (!hidpiSet && rdna4_navi48_defaults(provider)) hidpi = 2u;   // 0.0.26: the default only on the proven Navi 48
++		if (!hidpiSet && rdna4_hidpi_default(provider)) hidpi = 2u;     // 0.0.33: and on every other RDNA4 card we drive (RX 9060 XT), for any monitor
+ 		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 0.0.17: 1 = 5120 x 2880 only, 2 = all three sizes
+-		if (dpHiDpiRequested) {
+-			const rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // 0.0.17: one aperture, sized for the largest PUBLISHED drawing size
+-			const vm_size_t bytes = static_cast<vm_size_t>(big.width) * big.height * 4u;
+-			drawAperture = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIOMemoryKernelUserShared | kIODirectionInOut, bytes, page_size);
+-			if (drawAperture) bzero(drawAperture->getBytesNoCopy(), bytes);
+-			FBLOG("start: drawing sizes up to %u x %u requested (rdna4-hidpi=%u): aperture %s (%lu bytes)", (unsigned)big.width, (unsigned)big.height, (unsigned)dpHiDpiRequested,
+-			      drawAperture ? "allocated" : "NOT allocated, size not published", (unsigned long)bytes);
+-		}
++		mainSwitch = rdna4_nvram_decimal("navi48-mainrates") == 1u ? 1u : 0u;   // 0.0.33: the unqualified monitor's own rates (the bring-up kext's table)
+ 	}
+ 
+ 	uint32_t hwcur = 0;
+@@ -2475,6 +2501,29 @@
+ 		return false;
+ 	}
+ 
++	// 0.0.34: the drawing sizes and their aperture need the PANEL size, known only from here on (0.0.33 sized them before
++	// captureConsoleInfo(): fbWidth was 0, so no aperture and no HiDPI sizes at all, also on the qualified 4K monitor).
++	{
++		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // 0.0.33: the steps of THIS panel (used when the monitor is not the qualified one)
++		if (genSizes.count) {
++			char t[160]; size_t at = 0; t[0] = 0;
++			for (unsigned i = 0; i < genSizes.count && at < sizeof(t); ++i)
++				at += (size_t)snprintf(t + at, sizeof(t) - at, "%s%ux%u", i ? ", " : "", (unsigned)genSizes.size[i].width, (unsigned)genSizes.size[i].height);
++			FBLOG("start: drawing sizes of this %u x %u panel (any monitor): %s", (unsigned)fbWidth, (unsigned)fbHeight, t);
++		}
++		if (dpHiDpiRequested) {
++			rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // 0.0.17: one aperture, sized for the largest PUBLISHED drawing size
++			if (fbWidth != 3840u || fbHeight != 2160u) big = rdna4modes::Size{0u, 0u};   // 0.0.33: the fixed table is only ever published for a 3840 x 2160 panel
++			const rdna4hidpi::Size gen = dpHiDpiRequested == 1u && genSizes.count ? genSizes.size[0] : rdna4hidpi::largest(genSizes);
++			if ((uint64_t)gen.width * gen.height > (uint64_t)big.width * big.height) big = rdna4modes::Size{gen.width, gen.height};   // 0.0.33
++			const vm_size_t bytes = static_cast<vm_size_t>(big.width) * big.height * 4u;
++			if (bytes) drawAperture = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIOMemoryKernelUserShared | kIODirectionInOut, bytes, page_size);
++			if (drawAperture) bzero(drawAperture->getBytesNoCopy(), bytes);
++			FBLOG("start: drawing sizes up to %u x %u requested (rdna4-hidpi=%u): aperture %s (%lu bytes)", (unsigned)big.width, (unsigned)big.height, (unsigned)dpHiDpiRequested,
++			      drawAperture ? "allocated" : "NOT allocated, size not published", (unsigned long)bytes);
++		}
++	}
++
+ 	// Enable memory space so the aperture is reachable; do NOT enable bus
+ 	// mastering — we never issue DMA.
+ 	pciDevice->setMemoryEnable(true);
+@@ -2681,10 +2730,40 @@
+ 	if (!drawAperture || !modeSizes()) return rdna4cursor::Ratio{1, 1};
+ 	const uint32_t index = rdna4modes::size_index(__atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE));
+ 	if (index == 0) return rdna4cursor::Ratio{1, 1};
+-	return rdna4cursor::ratio(fbWidth, rdna4modes::draw_size(index).width);
++	return rdna4cursor::ratio(fbWidth, drawSizeOf(index).width);
+ }
+ 
+-unsigned RDNA4FB::modeSizes() { return rdna4modes::sizes(dpHiDpiRequested, modeLevel(), drawAperture != nullptr); }
++unsigned RDNA4FB::modeSizes() {
++	const unsigned level = modeLevel();
++	if (level) return rdna4modes::sizes(dpHiDpiRequested, level, drawAperture != nullptr);   // the qualified monitor: exactly 0.0.32
++	// 0.0.33: any other monitor: the steps of its panel (src/hidpigen.hpp), one with rdna4-hidpi=1, all with 2 (the default)
++	if (!drawAperture || !dpHiDpiRequested || !genSizes.count) return 0u;
++	return dpHiDpiRequested == 1u ? 1u : genSizes.count;
++}
++// 0.0.33: the drawing size of a size index for THIS monitor (index 0 = the panel)
++rdna4modes::Size RDNA4FB::drawSizeOf(uint32_t index) {
++	if (modeLevel()) return rdna4modes::draw_size(index);   // the qualified 3840 x 2160 monitor: the fixed table, exactly 0.0.32
++	const rdna4hidpi::Size s = rdna4hidpi::at(genSizes, fbWidth, fbHeight, index);
++	return rdna4modes::Size{s.width, s.height};
++}
++// 0.0.33 (Navi48MainRates.h): the unqualified monitor's own rates. Never for the qualified monitor (its fixed list stays exactly 0.0.32's).
++bool RDNA4FB::mainList() { return mainSwitch && __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE) >= 2u && modeLevel() == 0u; }
++const n48mainrates::Row *RDNA4FB::mainRow(uint32_t rateId) {
++	const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE);
++	for (uint32_t i = 0; i < n && i < n48mainrates::kMaxRows; ++i) if (mainRows[i].id == rateId) return &mainRows[i];
++	return nullptr;
++}
++// the ids, rates first in the kext's order, then the same rates at every drawing size
++uint32_t RDNA4FB::mainModeCount() { return __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE) * (1u + modeSizes()); }
++uint32_t RDNA4FB::mainIdAt(uint32_t i) {
++	const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE);
++	if (!n) return 0u;
++	const uint32_t size = i / n, row = i % n;
++	return size <= modeSizes() ? (mainRows[row].id | (size << rdna4modes::kSizeShift)) : 0u;
++}
++bool RDNA4FB::mainKnown(uint32_t id) {
++	return rdna4modes::size_index(id) <= modeSizes() && rdna4modes::size_index(id) <= rdna4modes::kMaxIndex && mainRow(rdna4modes::rate_id(id)) != nullptr;
++}
+ 
+ // ---------------------------------------------------------------------------
+ // 0.0.27 — HDR stage 1 (src/hdrcaps.hpp): capability only, nothing on the link changes
+@@ -2800,7 +2879,7 @@
+ }
+ 
+ IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
+-	if (!info || !hdrOn(rdna4hdr::kSwTiming))
++	if (!info || !hdrOn(rdna4hdr::kSwTiming) || mainList())   // 0.0.33: the monitor's own list has no fixed timing answers
+ 		return super::getTimingInfoForDisplayMode(displayMode, info);
+ 	const uint32_t id = static_cast<uint32_t>(displayMode);
+ 	const bool twin = rdna4hdr::is_twin(id);
+@@ -2809,7 +2888,7 @@
+ 		return kIOReturnBadArgument;
+ 	rdna4hdr::Timing w{};
+ 	if (!rdna4hdr::timing(rdna4modes::rate_id(base), &w)) return kIOReturnBadArgument;
+-	const rdna4modes::Size draw = rdna4modes::draw_size(rdna4modes::size_index(base));
++	const rdna4modes::Size draw = drawSizeOf(rdna4modes::size_index(base));
+ 	bzero(&info->detailedInfo, sizeof(info->detailedInfo));
+ 	info->appleTimingID = kIOTimingIDInvalid;
+ 	info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
+@@ -2844,6 +2923,8 @@
+ }
+ 
+ IOItemCount RDNA4FB::getDisplayModeCount() {
++	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);   // 0.0.33: from now on the list never changes
++	if (mainList()) return mainModeCount();
+ 	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count;
+ 	return hdrOn(rdna4hdr::kSwTwins) ? count * 2u : count;   // 0.0.27: an HDR10 twin of every mode
+ }
+@@ -2851,6 +2932,12 @@
+ IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
+ 	if (!allDisplayModes)
+ 		return kIOReturnBadArgument;
++	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);
++	if (mainList()) {   // 0.0.33: the unqualified monitor's own rates x the drawing sizes (no HDR twins on this list)
++		const uint32_t n = mainModeCount();
++		for (uint32_t i = 0; i < n; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(mainIdAt(i));
++		return kIOReturnSuccess;
++	}
+ 	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
+ 	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(l.ids[i]);
+ 	if (hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: the twins follow, in the same order
+@@ -2864,22 +2951,25 @@
+ 	const bool twin = rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins);
+ 	if (twin) displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
+ 	const unsigned two = modeLevel();   // 0.0.12: the level (0 one mode, 1, 2)
+-	if (!info || !rdna4modes::known_x(two, modeSizes(), static_cast<uint32_t>(displayMode)))
++	const bool mainL = mainList();     // 0.0.33
++	if (!info || !(mainL ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(two, modeSizes(), static_cast<uint32_t>(displayMode))))
+ 		return kIOReturnBadArgument;
+ 
+ 	bzero(info, sizeof(*info));
+ 	// 0.0.14: the mode's drawing size (size index 0 = the panel, exactly fbWidth x fbHeight as before)
+ 	const uint32_t sizeIndex = rdna4modes::size_index(static_cast<uint32_t>(displayMode));
+-	info->nominalWidth  = sizeIndex ? rdna4modes::draw_size(sizeIndex).width : fbWidth;
+-	info->nominalHeight = sizeIndex ? rdna4modes::draw_size(sizeIndex).height : fbHeight;
++	info->nominalWidth  = sizeIndex ? drawSizeOf(sizeIndex).width : fbWidth;
++	info->nominalHeight = sizeIndex ? drawSizeOf(sizeIndex).height : fbHeight;
+ 	// 0.0.5: the optional fixed label replaces only this reported number.
+ 	// 0.0.10: with two modes each mode reports its own fixed rate (src/modelist.hpp); one mode: the 0.0.9 rule.
+-	const uint32_t reportedMilliHz = rdna4modes::milli_hz(two, rdna4modes::rate_id(static_cast<uint32_t>(displayMode)), dpLabelMilliHz,
+-	                                                     __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE));
++	uint32_t reportedMilliHz = rdna4modes::milli_hz(two, rdna4modes::rate_id(static_cast<uint32_t>(displayMode)), dpLabelMilliHz,
++	                                               __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE));
++	if (mainL) { const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(static_cast<uint32_t>(displayMode))); reportedMilliHz = row ? row->milliHz : 0u; }   // 0.0.33: the row's own rate
+ 	info->refreshRate   = static_cast<IOFixed1616>((uint64_t(reportedMilliHz) << 16) / 1000u);
+ 	info->maxDepthIndex = 0;
+ 	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag |
+-	              (!twin && rdna4modes::is_default(two, static_cast<uint32_t>(displayMode)) ? kDisplayModeDefaultFlag : 0u);
++	              (!twin && (mainL ? rdna4modes::rate_id(static_cast<uint32_t>(displayMode)) == 1u : rdna4modes::is_default(two, static_cast<uint32_t>(displayMode))) && !sizeIndex ?
++	               kDisplayModeDefaultFlag : 0u);   // 0.0.33: never a drawing size; on the monitor's own list: the boot mode
+ 	// 0.0.9 (roadmap-4k160 B1): the physical image size in millimetres, from the EDID as cached NOW (this call comes long after
+ 	// the EDID read). Unknown -> zero, as before. Not reported with the raw-EDID switch (0.0.6 behaviour in full).
+ 	uint16_t mmW = 0, mmH = 0;
+@@ -2900,12 +2990,12 @@
+                                          IOPixelInformation *pixelInfo) {
+ 	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: same pixels as its SDR mode
+ 		displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
+-	if (!rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode)) || depth != 0 ||
++	if (!(mainList() ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode))) || depth != 0 ||
+ 	    aperture != kIOFBSystemAperture || !pixelInfo)
+ 		return kIOReturnBadArgument;
+ 	// 0.0.14: the extra drawing size has its own geometry (its aperture is drawAperture, full pitch)
+ 	const uint32_t pixSize = rdna4modes::size_index(static_cast<uint32_t>(displayMode));
+-	const rdna4modes::Size drawSize = rdna4modes::draw_size(pixSize);
++	const rdna4modes::Size drawSize = drawSizeOf(pixSize);
+ 
+ 	bzero(pixelInfo, sizeof(*pixelInfo));
+ 	pixelInfo->bytesPerRow      = pixSize ? drawSize.width * 4u : fbRowBytes;
+@@ -2955,7 +3045,7 @@
+ 
+ IOReturn RDNA4FB::getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) {
+ 	// 0.0.10: the mode macOS selected last (always id 1 with one mode).
+-	if (displayMode) *displayMode = static_cast<IODisplayModeID>((twoModes() ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |
++	if (displayMode) *displayMode = static_cast<IODisplayModeID>(((twoModes() || modeSizes() || mainList()) ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |   // 0.0.33
+ 	                                                             (__atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) ? rdna4hdr::kHdrTwinBit : 0u));   // 0.0.27
+ 	if (depth)       *depth       = 0;
+ 	return kIOReturnSuccess;
+@@ -2987,9 +3077,10 @@
+ IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth) {
+ 	// 0.0.11 (roadmap-4k160 A1b): with two modes the selection is RECORDED; the link is not touched here. The bring-up kext
+ 	// reads the record (N48_DP_WANT_FUNCTION, dp_provider.inc) and runs the return / round engine when the link differs.
+-	if (twoModes()) {
++	if (twoModes() || modeSizes() || mainList()) {   // 0.0.33: a single rate with drawing sizes, or the monitor's own rates: recorded the same way
+ 		const uint32_t current = __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE);
+-		const uint32_t verdict = rdna4modes::set_verdict_x(modeLevel(), modeSizes(), current, static_cast<uint32_t>(displayMode), depth);
++		const uint32_t verdict = mainList() ? ((depth != 0 || !mainKnown(static_cast<uint32_t>(displayMode))) ? 2u : static_cast<uint32_t>(displayMode) == current ? 0u : 1u)
++		                                    : rdna4modes::set_verdict_x(modeLevel(), modeSizes(), current, static_cast<uint32_t>(displayMode), depth);
+ 		if (verdict == 2u)
+ 			return kIOReturnUnsupported;
+ 		if (!rdna4modes::set_admitted(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
+@@ -3011,11 +3102,11 @@
+ 			setProperty("RDNA4,WantedMode", static_cast<unsigned long long>(displayMode), 32);
+ 			{
+ 				// 0.0.14: which size macOS draws now (bookkeeping; nothing scales it yet)
+-				const rdna4modes::Size ds = rdna4modes::draw_size(rdna4modes::size_index(static_cast<uint32_t>(displayMode)));
++				const rdna4modes::Size ds = drawSizeOf(rdna4modes::size_index(static_cast<uint32_t>(displayMode)));
+ 				char text[24]; snprintf(text, sizeof(text), "%ux%u", (unsigned)ds.width, (unsigned)ds.height);
+ 				setProperty("RDNA4,DrawSize", text);
+ 				if (rdna4modes::size_index(static_cast<uint32_t>(displayMode)) != rdna4modes::size_index(current))
+-					FBLOG("mode: drawing size is now %s (the panel stays 3840 x 2160)", text);
++					FBLOG("mode: drawing size is now %s (the panel stays %u x %u)", text, (unsigned)fbWidth, (unsigned)fbHeight);
+ 			}
+ 			setProperty("RDNA4,ModeChanges", static_cast<unsigned long long>(changes), 32);
+ 		} else if (sets <= 8u) {
+diff -ruN a/src/framebuffer.hpp b/src/framebuffer.hpp
+--- a/src/framebuffer.hpp	2026-11-25 08:48:09
++++ b/src/framebuffer.hpp	2026-11-25 08:48:09
+@@ -26,6 +26,9 @@
+ #include <IOKit/IOLocks.h>
+ #include <IOKit/IOBufferMemoryDescriptor.h>   // 0.0.14
+ #include "cursorscale.hpp"                     // 0.0.15
++#include "modelist.hpp"                        // 0.0.33: rdna4modes::Size in the class
++#include "hidpigen.hpp"                        // 0.0.33: drawing sizes of any panel
++#include "Navi48MainRates.h"                   // 0.0.33: the foreign main monitor's own rates (the bring-up kext's table)
+ #include "hdrcaps.hpp"                         // 0.0.27 (HDR stage 1)
+ #include "Navi48DpHdr.h"                       // 0.0.28 (HDR stage 2): the private HDR answer to the bring-up kext
+ #include "Navi48FbWriters.h"
+@@ -113,6 +116,16 @@
+ 	uint32_t dpHiDpiRequested {0};
+ 	IOBufferMemoryDescriptor *drawAperture {nullptr};
+ 	unsigned modeSizes();
++	// 0.0.33: drawSizeOf(index) = the drawing size of a size index for THIS monitor (index 0 = panel); genSizes: at the end of the class.
++	rdna4modes::Size drawSizeOf(uint32_t index);
++	// 0.0.33 (Navi48MainRates.h): the unqualified monitor's own rates, as the bring-up kext hands them over. mainList() = they are what macOS
++	// sees (level 0, at least two rows); mainRow(rate id) = that row or nullptr; mainCount()/mainIdAt() = the published ids (rate | size << 4).
++	bool mainList();
++	const n48mainrates::Row *mainRow(uint32_t rateId);
++	uint32_t mainModeCount();
++	uint32_t mainIdAt(uint32_t i);
++	bool mainKnown(uint32_t id);
++	IOReturn mainRatesCall(const void *p2, void *p3);
+ 	uint32_t dpModeProtocol {0};
+ 	bool dpSelfPinned {false};
+ 	bool dpCursorIngress();
+@@ -462,6 +475,15 @@
+ 	// Report that this framebuffer's console is already usable so IOGraphics
+ 	// does not attempt to reprogram hardware we cannot drive.
+ 	bool isConsoleDevice() override;
++	// 0.0.33: the drawing sizes of ANY panel (src/hidpigen.hpp), used when the monitor is not the qualified one (mode level 0); computed
++	// once in start() from the panel size. Kept LAST so that no member of 0.0.32 moves.
++	rdna4hidpi::Sizes genSizes {};
++	// 0.0.33 (Navi48MainRates.h): the table (taken once, only before macOS has asked for the mode list), the switch, what the pipe scans.
++	n48mainrates::Row mainRows[n48mainrates::kMaxRows] {};
++	volatile uint32_t mainRowCount {0};
++	volatile uint32_t listServed {0};      // macOS asked for the mode list: from now on the list never changes
++	uint32_t mainSwitch {0};               // NVRAM navi48-mainrates=1 (read in start())
++	volatile uint32_t mainNowId {0}, mainNowMilliHz {0};
+ };
+ 
+ #endif /* RDNA4FB_hpp */
+diff -ruN a/src/hidpigen.hpp b/src/hidpigen.hpp
+--- a/src/hidpigen.hpp	1970-01-01 02:00:00
++++ b/src/hidpigen.hpp	2026-11-25 08:48:09
+@@ -0,0 +1,75 @@
++// RDNA4FB 0.0.33: HiDPI drawing sizes for ANY panel (any monitor, any RDNA4 card). Pure; host-tested (tests/hidpigen_test.cpp).
++//
++// Until 0.0.32 the main display's drawing sizes were a fixed table for ONE panel (modelist.hpp draw_size: 5120x2880, 6016x3384,
++// 6720x3780 for the qualified 3840x2160 monitor), so every other monitor - and every RX 9060 XT - had no HiDPI ("scaled") choices.
++// The second display already computes its sizes for any plane (bring-up kext n48dp2m::draw_size, roadmap 884); this is the same idea
++// for the main display, with steps that also exist on 1920 / 2560 wide panels.
++//
++// What a drawing size is: macOS draws that many pixels ("looks like" half of it at 2x) and the presentation path (the Metal bundle)
++// brings them down to the panel. Nothing of the link, the timing or the panel changes. The consumers' rules (aux kext 0.0.11, Metal
++// bundle 50, the same ones n48dp2m follows): the panel's exact aspect ratio, strictly larger than the panel, at most twice as wide,
++// 4 bytes per pixel, at most 128 MiB, at most 7680 x 4320.
++//
++// The steps: "looks like" widths near 2/3, 3/4, 5/6 and 7/8 of the panel width, each the nearest one (in 8-pixel steps) that gives a
++// WHOLE height of the panel's aspect and passes the rules above. The qualified 3840 x 2160 monitor keeps modelist.hpp's fixed table.
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++
++namespace rdna4hidpi {
++
++constexpr unsigned kMaxSizes = 4u;                     // extra drawing sizes at most (ids: rate | index << 4, index 1..4)
++constexpr uint64_t kCapBytes = 128ull << 20;           // 128 MiB per drawing (aux kext / Metal bundle rule)
++constexpr uint32_t kMaxW = 7680u, kMaxH = 4320u;
++constexpr uint32_t kMinPanelW = 1600u;                 // below this no steps (a 1280 / 1440 wide panel has nothing to gain)
++
++struct Size { uint32_t width, height; };
++struct Sizes { unsigned count; Size size[kMaxSizes]; };
++
++// The drawing size for a "looks like" width lw on a w x h panel; {0,0} when it breaks a rule.
++constexpr Size draw_for(uint32_t w, uint32_t h, uint32_t lw) {
++	if (!w || !h || !lw) return Size{0u, 0u};
++	const uint64_t lhNum = (uint64_t)lw * h;
++	if (lhNum % w) return Size{0u, 0u};                  // the panel's exact aspect ratio: a whole "looks like" height
++	const uint64_t lh = lhNum / w, dw = 2ull * lw, dh = 2ull * lh;
++	if (dw <= w || dh <= h) return Size{0u, 0u};         // strictly larger than the panel
++	if (dw > 2ull * w || dw > kMaxW || dh > kMaxH) return Size{0u, 0u};
++	if (lw % 16u || lh % 2u) return Size{0u, 0u};        // a "looks like" size of round numbers (width / 16, even height), as macOS lists them
++	if (dw * dh * 4ull > kCapBytes) return Size{0u, 0u};
++	return Size{(uint32_t)dw, (uint32_t)dh};
++}
++
++// The valid "looks like" width nearest to num/den of the panel width (searching outward in steps of 8 pixels), 0 = none within 1/16 of w.
++constexpr uint32_t nearest_lw(uint32_t w, uint32_t h, uint32_t num, uint32_t den) {
++	const uint32_t target = (uint32_t)(((uint64_t)w * num + den / 2u) / den) & ~7u;
++	const uint32_t reach = w / 16u;
++	for (uint32_t d = 0; d <= reach; d += 8u) {
++		if (draw_for(w, h, target + d).width) return target + d;
++		if (d && target > d && draw_for(w, h, target - d).width) return target - d;
++	}
++	return 0u;
++}
++
++// The steps for a w x h panel, ascending, without duplicates.
++inline Sizes sizes_for(uint32_t w, uint32_t h) {
++	Sizes s{0u, {}};
++	if (w < kMinPanelW || !h) return s;
++	static const uint32_t num[] = {2u, 3u, 5u, 7u}, den[] = {3u, 4u, 6u, 8u};
++	for (unsigned i = 0; i < 4u && s.count < kMaxSizes; ++i) {
++		const uint32_t lw = nearest_lw(w, h, num[i], den[i]);
++		if (!lw) continue;
++		const Size d = draw_for(w, h, lw);
++		if (!d.width || (s.count && d.width <= s.size[s.count - 1u].width)) continue;
++		s.size[s.count++] = d;
++	}
++	return s;
++}
++
++// The largest size (the aperture is allocated for it); {0,0} when there is none.
++inline Size largest(const Sizes &s) { return s.count ? s.size[s.count - 1u] : Size{0u, 0u}; }
++// Size of index 1..count (index 0 = the panel itself).
++inline Size at(const Sizes &s, uint32_t w, uint32_t h, uint32_t index) {
++	return (index >= 1u && index <= s.count) ? s.size[index - 1u] : Size{w, h};
++}
++
++}  // namespace rdna4hidpi
+diff -ruN a/src/modelist.hpp b/src/modelist.hpp
+--- a/src/modelist.hpp	2026-11-25 08:48:09
++++ b/src/modelist.hpp	2026-11-25 08:48:09
+@@ -83,13 +83,16 @@
+ inline unsigned wanted_sizes(unsigned requested) { return requested == 1u ? 1u : requested == 2u ? kExtraSizes : 0u; }
+ // how many EXTRA drawing sizes are published
+ inline unsigned sizes(unsigned requested, unsigned level, bool storage) { return (level >= 1u && storage) ? wanted_sizes(requested) : 0u; }
++// 0.0.33: a size index may go up to kMaxIndex on the single-rate list of an unqualified monitor (src/hidpigen.hpp: up to four steps);
++// the qualified list never asks for more than kExtraSizes, so its ids are exactly the 0.0.32 ones (16 at most: 4 rates x 4 sizes).
++constexpr uint32_t kMaxIndex = 4u;
+ inline ListX list_x(unsigned level, unsigned extra) {
+ 	const List l = list(level); ListX x{0u, {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}};
+-	for (uint32_t s = 0; s <= extra && s <= kExtraSizes; ++s)
++	for (uint32_t s = 0; s <= extra && s <= (level ? kExtraSizes : kMaxIndex); ++s)
+ 		for (uint32_t i = 0; i < l.count; ++i) x.ids[x.count++] = l.ids[i] | (s << kSizeShift);
+ 	return x;
+ }
+-inline bool known_x(unsigned level, unsigned extra, uint32_t id) { return size_index(id) <= extra && size_index(id) <= kExtraSizes && known(level, rate_id(id)); }
++inline bool known_x(unsigned level, unsigned extra, uint32_t id) { return size_index(id) <= extra && size_index(id) <= (level ? kExtraSizes : kMaxIndex) && known(level, rate_id(id)); }
+ inline uint32_t set_verdict_x(unsigned level, unsigned extra, uint32_t current, uint32_t id, int64_t depth) {
+ 	if (depth != 0 || !known_x(level, extra, id)) return 2u;
+ 	return id == current ? 0u : 1u;
+diff -ruN a/tests/hidpigen_test.cpp b/tests/hidpigen_test.cpp
+--- a/tests/hidpigen_test.cpp	1970-01-01 02:00:00
++++ b/tests/hidpigen_test.cpp	2026-11-25 08:48:09
+@@ -0,0 +1,41 @@
++// Host test of src/hidpigen.hpp: clang++ -std=c++17 -fsanitize=address,undefined -I src tests/hidpigen_test.cpp && ./a.out
++#include <cstdio>
++#include <cstdlib>
++#include "hidpigen.hpp"
++using namespace rdna4hidpi;
++static int fails = 0;
++#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
++static void rules(uint32_t w, uint32_t h, const Sizes &s) {
++	for (unsigned i = 0; i < s.count; ++i) {
++		const Size d = s.size[i];
++		CHECK((uint64_t)d.width * h == (uint64_t)d.height * w);        // same aspect
++		CHECK(d.width > w && d.height > h);                             // strictly larger
++		CHECK(d.width <= 2u * w && d.width <= kMaxW && d.height <= kMaxH);
++		CHECK((uint64_t)d.width * d.height * 4u <= kCapBytes);
++		CHECK(d.width % 32u == 0u && d.height % 4u == 0u);
++		if (i) CHECK(d.width > s.size[i - 1].width);                    // ascending, no duplicates
++	}
++}
++int main() {
++	struct P { uint32_t w, h; } panels[] = {
++		{1920,1080},{2560,1440},{3840,2160},{2560,1080},{3440,1440},{1920,1200},{2560,1600},{5120,2880},{1680,1050},
++		{1600,900},{1440,900},{1280,720},{3840,1600},{5120,1440},{2880,1800},{3024,1964},{7680,4320},{1366,768},{1,1},{0,0}};
++	for (const P &p : panels) {
++		const Sizes s = sizes_for(p.w, p.h);
++		rules(p.w, p.h, s);
++		printf("%5ux%-5u -> %u steps:", p.w, p.h, s.count);
++		for (unsigned i = 0; i < s.count; ++i) printf(" %ux%u (looks like %ux%u)", s.size[i].width, s.size[i].height, s.size[i].width / 2, s.size[i].height / 2);
++		printf("\n");
++	}
++	// pinned expectations
++	{ Sizes s = sizes_for(1920, 1080); CHECK(s.count >= 2); CHECK(s.size[0].width == 2560 && s.size[0].height == 1440); }
++	{ Sizes s = sizes_for(2560, 1440); CHECK(s.count >= 2); bool has3840 = false; for (unsigned i = 0; i < s.count; ++i) has3840 |= s.size[i].width == 3840 && s.size[i].height == 2160; CHECK(has3840); }
++	{ Sizes s = sizes_for(3840, 2160); CHECK(s.count >= 3); CHECK(s.size[0].width == 5120 && s.size[0].height == 2880); CHECK(largest(s).width == 6720); }
++	{ CHECK(sizes_for(1440, 900).count == 0); CHECK(sizes_for(0, 0).count == 0); CHECK(sizes_for(1, 1).count == 0); }
++	{ Sizes s = sizes_for(2560, 1440); CHECK(at(s, 2560, 1440, 0).width == 2560); CHECK(at(s, 2560, 1440, 1).width == s.size[0].width); CHECK(at(s, 2560, 1440, 9).width == 2560); }
++	CHECK(draw_for(1920, 1080, 1920).width == 3840);   // twice the panel is the upper bound (allowed); the steps never reach it
++	CHECK(draw_for(1920, 1080, 1928).width == 0);       // above twice the panel
++	CHECK(draw_for(1920, 1080, 960).width == 0);        // not larger than the panel
++	printf(fails ? "FAILED %d\n" : "all passed\n", fails);
++	return fails ? 1 : 0;
++}
+diff -ruN a/tests/modelist_compat_test.cpp b/tests/modelist_compat_test.cpp
+--- a/tests/modelist_compat_test.cpp	1970-01-01 02:00:00
++++ b/tests/modelist_compat_test.cpp	2026-11-25 08:48:09
+@@ -0,0 +1,24 @@
++// 0.0.33: the qualified monitor's list must be EXACTLY 0.0.32's (old header vs new header, every level / extra / id).
++#include <cstdio>
++#include "/tmp/modelist_old.hpp"
++#include "modelist.hpp"
++int main() {
++	int fails = 0;
++	for (unsigned level = 1; level <= 3; ++level)
++		for (unsigned extra = 0; extra <= 3; ++extra) {
++			const auto a = rdna4modes_old::list_x(level, extra); const auto b = rdna4modes::list_x(level, extra);
++			if (a.count != b.count) { printf("count differs level %u extra %u\n", level, extra); ++fails; continue; }
++			for (unsigned i = 0; i < a.count; ++i) if (a.ids[i] != b.ids[i]) { printf("id differs\n"); ++fails; }
++			for (uint32_t id = 0; id < 0x100; ++id) {
++				if (rdna4modes_old::known_x(level, extra, id) != rdna4modes::known_x(level, extra, id)) { printf("known_x differs %u %u %#x\n", level, extra, id); ++fails; }
++				for (uint32_t cur = 0; cur < 0x50; cur += 7)
++					if (rdna4modes_old::set_verdict_x(level, extra, cur, id, 0) != rdna4modes::set_verdict_x(level, extra, cur, id, 0)) { ++fails; }
++			}
++		}
++	// level 0 with sizes (new): ids 1, 0x11, 0x21, 0x31, 0x41
++	const auto l = rdna4modes::list_x(0, 4);
++	if (l.count != 5 || l.ids[4] != 0x41) { printf("level 0 list wrong (%u)\n", l.count); ++fails; }
++	if (!rdna4modes::known_x(0, 4, 0x41) || rdna4modes::known_x(0, 3, 0x41) || rdna4modes::known_x(0, 4, 0x51) || rdna4modes::known_x(0, 4, 0x12)) { printf("level 0 known_x wrong\n"); ++fails; }
++	printf(fails ? "FAILED %d\n" : "qualified list identical to 0.0.32; level-0 list ok\n", fails);
++	return fails != 0;
++}

@@ -1,0 +1,4 @@
+From AMFIAnchor by b00t0x (BSD-3-Clause, see LICENSE.txt), https://github.com/b00t0x/AMFIAnchor
+  Docs/signing-ca.cnf   - the certificate profile AMFIAnchor documents for "sign your own modules"
+  tools/make_injector.py - generates the codeless anchor kext from a PUBLIC root certificate
+Unmodified copies, source commit a53eb2f4187ea7c83163ef68c21288d8fa1781f1 (release 0.1.2).

@@ -1,0 +1,150 @@
+--- Navi48Device.m.175	2026-11-21 02:53:06
++++ Navi48Device.m.176	2026-11-21 03:20:02
+@@ -1706,23 +1706,42 @@
+ // committing thread waits for completions (at most 50 ms in all). The GPU stays busy (the queue is never empty while the application is
+ // ahead), so a GPU-bound application loses nothing, and WindowServer's work is at most that far behind. Off: /private/tmp/n48m-nobacklogcap.
+ #define N48BK_CAP_NS 8000000ull
+-static struct { pthread_mutex_t mu; pthread_cond_t cv; uint64_t t[512]; uint32_t head, n; _Atomic int state; _Atomic uint64_t waits, waitedUs, ranOut; } N48BK = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
++// Metal 176 (21 Nov 2026): the rule is now about WORK, not age. With the age rule a committing thread waited until every buffer older than
++// 8 ms had completed; both of the game's encoder threads then stood still, nothing new was submitted, and the GPU ran dry before they had
++// encoded the next buffers (Rise of the Tomb Raider at 160 Hz: 62 - 69 FPS with the GPU busy 70% of the time, the encoder threads 24% of
++// theirs inside this wait). Now: the average GPU time of a command buffer is measured at every completion (the time from the previous
++// completion, or from its own submission if the queue was empty, to its completion), and -commit waits only while
++// (buffers on the GPU) x (that average) is more than the cap. The queue therefore always holds up to 8 ms of work and never empties while
++// the application is ahead; WindowServer's composite is still at most about that far behind. /private/tmp/n48m-agecap brings the old rule back.
++static struct { pthread_mutex_t mu; pthread_cond_t cv; uint64_t t[512]; uint32_t head, n; uint64_t lastPop, avgNs; _Atomic int state, age; _Atomic uint64_t waits, waitedUs, ranOut; } N48BK = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+ static BOOL n48bk_on(void) {
+     int v = atomic_load(&N48BK.state);
+-    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nobacklogcap", F_OK) == 0) ? 2 : 1; atomic_store(&N48BK.state, v); if (v == 1) N48LOG("Metal 161: at most %d ms of this process's work waits on the GPU (/private/tmp/n48m-nobacklogcap turns it off)", (int)(N48BK_CAP_NS / 1000000ull)); }
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nobacklogcap", F_OK) == 0) ? 2 : 1; atomic_store(&N48BK.state, v); atomic_store(&N48BK.age, access("/private/tmp/n48m-agecap", F_OK) == 0);
++        if (v == 1) N48LOG("Metal 176: at most %d ms of this process's work waits on the GPU, measured as %s (/private/tmp/n48m-nobacklogcap turns it off, /private/tmp/n48m-agecap = the rule of Metal 161)", (int)(N48BK_CAP_NS / 1000000ull), atomic_load(&N48BK.age) ? "the age of the oldest buffer" : "buffers x average GPU time"); }
+     return v == 1;
+ }
+ static void n48bk_push(void) { pthread_mutex_lock(&N48BK.mu); if (N48BK.n < 512) { N48BK.t[(N48BK.head + N48BK.n) & 511] = n48_now(); N48BK.n++; } pthread_mutex_unlock(&N48BK.mu); }
+-static void n48bk_pop(void) { pthread_mutex_lock(&N48BK.mu); if (N48BK.n) { N48BK.head = (N48BK.head + 1) & 511; N48BK.n--; } pthread_cond_broadcast(&N48BK.cv); pthread_mutex_unlock(&N48BK.mu); }
++static void n48bk_pop(void) {
++    pthread_mutex_lock(&N48BK.mu);
++    if (N48BK.n) {
++        const uint64_t now = n48_now(), sub = N48BK.t[N48BK.head & 511], from = N48BK.lastPop > sub ? N48BK.lastPop : sub;   // completions arrive in submission order
++        uint64_t svc = now > from ? now - from : 0; if (svc > 50000000ull) svc = 50000000ull;
++        N48BK.avgNs = N48BK.avgNs ? (N48BK.avgNs * 7u + svc) / 8u : svc; N48BK.lastPop = now;
++        N48BK.head = (N48BK.head + 1) & 511; N48BK.n--;
++    }
++    pthread_cond_broadcast(&N48BK.cv); pthread_mutex_unlock(&N48BK.mu);
++}
+ static __thread int n48bk_tl_completion;   // 1 on the completion queue's thread while it finishes a command buffer: a -commit from a completion handler must not wait for completions that only this thread delivers
+ static void n48bk_tl_clear(int *x) { (void)x; n48bk_tl_completion = 0; }
+ static void n48bk_wait(void) {
+     if (n48bk_tl_completion) return;
+     const uint64_t t0 = n48_now(); int waited = 0, out = 0;
+     pthread_mutex_lock(&N48BK.mu);
++    const int age = atomic_load(&N48BK.age);
+     while (N48BK.n) {
+         const uint64_t now = n48_now(), oldest = N48BK.t[N48BK.head & 511];
+-        if (now < oldest || now - oldest <= N48BK_CAP_NS) break;
++        if (age) { if (now < oldest || now - oldest <= N48BK_CAP_NS) break; }
++        else if (N48BK.n < 2u || (uint64_t)N48BK.n * N48BK.avgNs <= N48BK_CAP_NS) break;   // Metal 176: up to the cap's worth of work stays queued
+         if (now - t0 >= 50000000ull) { out = 1; break; }
+         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+         pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts); waited = 1;
+@@ -1731,7 +1750,7 @@
+     pthread_mutex_unlock(&N48BK.mu);
+     if (waited) {
+         const uint64_t us = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&N48BK.waits, 1) + 1; atomic_fetch_add(&N48BK.waitedUs, us); if (out) atomic_fetch_add(&N48BK.ranOut, 1);
+-        if (k <= 6 || k % 5000 == 0) N48LOG("Metal 161: backlog wait #%llu: %llu us%s, %u buffers still on the GPU (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)us, out ? " RAN OUT" : "", depth,
++        if (k <= 6 || k % 5000 == 0) N48LOG("Metal 176: backlog wait #%llu: %llu us%s, %u buffers still on the GPU (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)us, out ? " RAN OUT" : "", depth,
+             (unsigned long long)(atomic_load(&N48BK.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48BK.ranOut));
+     }
+ }
+--- n48_xlate.h.175	2026-11-21 03:19:17
++++ n48_xlate.h.176	2026-11-21 03:20:02
+@@ -408,13 +408,30 @@
+     return k;
+ }
+ // Executes the trim on one cache directory. Plain files only (lstat); .crash / .inflight markers are never counted and never removed. Returns the number of shas removed.
++static inline int n48x_ent_cmp(const void *a, const void *b) { return memcmp(((const n48x_ent *)a)->sha, ((const n48x_ent *)b)->sha, 64); }
++// Metal 176: one pass over a cache directory: the bytes of its .meta.json / .spv / .fail files (the quantity the cap is about). No grouping.
++static inline uint64_t n48x_dir_bytes(const char *dir) {
++    DIR *d = opendir(dir); if (!d) return 0;
++    uint64_t total = 0; struct dirent *de;
++    while ((de = readdir(d)) != NULL) {
++        const char *nm = de->d_name; const size_t l = strlen(nm);
++        if (l < 65 || nm[64] != '.') continue;
++        const char *ext = nm + 64;
++        if (strcmp(ext, N48X_EXT_SPV) && strcmp(ext, N48X_EXT_META) && strcmp(ext, N48X_EXT_FAIL)) continue;
++        char p[N48X_PATH_MAX]; struct stat st;
++        if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p || lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
++        total += (uint64_t)st.st_size;
++    }
++    closedir(d);
++    return total;
++}
+ static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
+     DIR *d = opendir(dir);
+     if (!d) return 0;
+     size_t cap = 256, n = 0; n48x_ent *e = (n48x_ent *)malloc(cap * sizeof *e);
+     if (!e) { closedir(d); return 0; }
+     struct dirent *de;
+-    while ((de = readdir(d)) != NULL) {
++    while ((de = readdir(d)) != NULL) {   // Metal 176: one entry per FILE first (was a linear search per file: 14000 shaders = 10^8 string compares, a second of CPU per trim)
+         const char *nm = de->d_name; const size_t l = strlen(nm);
+         if (l < 65 || nm[64] != '.') continue;
+         const char *ext = nm + 64;
+@@ -423,16 +440,19 @@
+         if (!n48x_sha_ok(sha)) continue;
+         char p[N48X_PATH_MAX]; struct stat st;
+         if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p || lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+-        size_t i = 0; while (i < n && strcmp(e[i].sha, sha)) i++;
+-        if (i == n) {
+-            if (n == cap) { n48x_ent *g = (n48x_ent *)realloc(e, cap * 2 * sizeof *e); if (!g) break; e = g; cap *= 2; }
+-            memcpy(e[n].sha, sha, 65); e[n].mtime = 0; e[n].bytes = 0; n++;
+-        }
+-        const int64_t mt = (int64_t)st.st_mtimespec.tv_sec;
+-        if (mt > e[i].mtime) e[i].mtime = mt;
+-        e[i].bytes += (uint64_t)st.st_size;
++        if (n == cap) { n48x_ent *g = (n48x_ent *)realloc(e, cap * 2 * sizeof *e); if (!g) break; e = g; cap *= 2; }
++        memcpy(e[n].sha, sha, 65); e[n].mtime = (int64_t)st.st_mtimespec.tv_sec; e[n].bytes = (uint64_t)st.st_size; n++;
+     }
+     closedir(d);
++    if (n > 1) {   // then one entry per sha: sorted by name, neighbours merged (newest time, summed bytes)
++        qsort(e, n, sizeof *e, n48x_ent_cmp);
++        size_t m = 0;
++        for (size_t i = 1; i < n; i++) {
++            if (!memcmp(e[m].sha, e[i].sha, 64)) { if (e[i].mtime > e[m].mtime) e[m].mtime = e[i].mtime; e[m].bytes += e[i].bytes; }
++            else e[++m] = e[i];
++        }
++        n = m + 1;
++    }
+     unsigned char *del = (unsigned char *)calloc(n ? n : 1, 1);
+     size_t removed = 0;
+     if (del && n48x_trim_select(e, n, capBytes, del)) {
+@@ -443,6 +463,20 @@
+         }
+     }
+     free(del); free(e);
++    return removed;
++}
++// Metal 176: the trim after a translation, without scanning the directory every time. The directory's size is measured once per process
++// (and again after a trim), then kept up to date with the bytes each translation adds; the full trim runs only when that total is above
++// the cap. Before, every translated shader was followed by a scan of the whole directory (42000 files in Rise of the Tomb Raider's cache,
++// about a second on the single translation thread), so in a new scene the shaders waited behind the scans.
++static inline size_t n48x_trim_maybe(const char *dir, uint64_t capBytes, uint64_t addedBytes) {
++    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static char known[N48X_PATH_MAX]; static uint64_t total; static int valid;
++    size_t removed = 0;
++    pthread_mutex_lock(&mu);
++    if (!valid || strcmp(known, dir) != 0) { total = n48x_dir_bytes(dir); snprintf(known, sizeof known, "%s", dir); valid = 1; }   // includes the files just written
++    else total += addedBytes;
++    if (total > capBytes) { removed = n48x_trim_dir(dir, capBytes); valid = 0; }
++    pthread_mutex_unlock(&mu);
+     return removed;
+ }
+ // Modification time touched on a cache hit (the caller does it once per sha per process).
+@@ -728,7 +762,7 @@
+     if (spv) dp->release(dp->ctx, spv, sl);
+     if (meta) dp->release(dp->ctx, meta, ml);
+     if (!mem) n48x_marker_remove(dir, sha);
+-    if (rc == N48X_OK && !mem) (void)n48x_trim_dir(dir, N48X_CACHE_CAP);
++    if (rc == N48X_OK && !mem) (void)n48x_trim_maybe(dir, N48X_CACHE_CAP, (uint64_t)ml + (uint64_t)sl);
+     if (err && errn && why[0]) snprintf(err, errn, "%s", why);
+     return rc;
+ }

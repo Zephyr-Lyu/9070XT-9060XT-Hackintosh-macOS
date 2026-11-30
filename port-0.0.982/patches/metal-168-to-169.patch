@@ -1,0 +1,25 @@
+--- metal-build/src/Navi48Device.m.168	2026-11-21 01:21:19
++++ metal-build/src/Navi48Device.m.169	2026-11-21 01:33:04
+@@ -3482,6 +3482,22 @@
+     }
+     N48LOGR("N48Buffer %p: %lu bytes (alloc %llu, memtype %d) mapped at %p", (__bridge void *)self, (unsigned long)len,
+            (unsigned long long)mr.size, mt, _ptr);
++    // Metal 169 (21 Nov 2026): a new PRIVATE buffer reads as zeros too. Metal zero-fills every new buffer; here only the mapped storage modes
++    // were cleared (by the CPU), a private buffer kept whatever its recycled / never-cleared video memory held. Rise of the Tomb Raider leaves
++    // parts of GPU-only buffers unwritten and counts on the zeros: stale values there became the mud / snow layer weights of Lara's trousers
++    // (the "leopard" spots) and the state of the snow particles. One fill on the queue at creation (not waited for in applications, like the
++    // texture uploads of Metal 151): every command buffer submitted later sees zeros. Applications only (WindowServer keeps what it had);
++    // /private/tmp/n48m-nobufzero turns it off.
++    if (sm == 2 && !nozero && !n48_is_ws() && vkCmdFillBuffer) {
++        static _Atomic int off = -1; int o = atomic_load(&off);
++        if (o < 0) { o = access("/private/tmp/n48m-nobufzero", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 169: new private buffers are %s", o ? "NOT zeroed (/private/tmp/n48m-nobufzero)" : "zeroed by a fill on the queue (/private/tmp/n48m-nobufzero turns it off)"); }
++        if (!o) {
++            NSError *ze = nil; const VkBuffer vb = _vkbuf; static _Atomic uint64_t nfill, bytes;
++            if (!n48_oneshot_x(&ze, self, n48os_async(), ^(VkCommandBuffer cmd) { vkCmdFillBuffer(cmd, vb, 0, VK_WHOLE_SIZE, 0u); })) N48LOG("Metal 169: zero fill of a new private buffer failed: %s", ze.localizedDescription.UTF8String ?: "?");
++            const uint64_t k = atomic_fetch_add(&nfill, 1) + 1, by = atomic_fetch_add(&bytes, (uint64_t)len) + (uint64_t)len;
++            if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 169: zero fill #%llu of a new private buffer (%lu bytes; %llu KiB so far)", (unsigned long long)k, (unsigned long)len, (unsigned long long)(by >> 10));
++        }
++    }
+     return self;
+ }
+ // 12 (no-copy): client memory, page-aligned and a page multiple, imported with VK_EXT_external_memory_host (the IOSurface texture path, 11h.6). The CPU pointer

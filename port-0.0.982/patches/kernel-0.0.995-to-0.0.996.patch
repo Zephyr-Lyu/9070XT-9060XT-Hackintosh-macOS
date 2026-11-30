@@ -1,0 +1,444 @@
+diff -ruN -x build* k995/kernel/dcn41/dcn41_dp_modeset.c k996/kernel/dcn41/dcn41_dp_modeset.c
+--- k995/kernel/dcn41/dcn41_dp_modeset.c	2026-11-22 05:18:47
++++ k996/kernel/dcn41/dcn41_dp_modeset.c	2026-11-24 04:03:39
+@@ -97,6 +97,17 @@
+  }
+  return guard(s);
+ }
++/* 0.0.996 (HDR stage 3): the read-only pre-checks accept a 10-bit desktop plane (SURFACE_PIXEL_FORMAT 10 where the profile reads 8, every
++ * other bit equal) on the HUBP surface-config and DPP CNVC pixel-format rows: the same plane for a pre-check. The run itself starts after the
++ * kext's format hold has put the plane(s) back to 8, and its own checks (check_words) stay exact. */
++static bool fmt_row(const struct dcn41_dp_ms_check *p) {
++ return p->segment==2u&&(p->offset==0x5e5u||p->offset==0x6c1u||p->offset==0x79du||p->offset==0x879u||
++                         p->offset==0xccfu||p->offset==0xe3au||p->offset==0xfa5u||p->offset==0x1110u);
++}
++static bool precheck_match(const struct dcn41_dp_ms_check *p,uint32_t v) {
++ if((v&p->mask)==p->value)return true;
++ return fmt_row(p)&&(p->mask&0x7fu)==0x7fu&&(p->value&0x7fu)==8u&&(v&0x7fu)==10u&&((v&p->mask&~0x7fu)==(p->value&~0x7fu));
++}
+ static bool precheck_dynamic(const struct dcn41_dp_ms_check *p) {
+  return p->segment==2u&&(p->offset==0x1b89u||p->offset==0x613u||p->offset==0x8a7u);
+ }
+@@ -108,7 +119,7 @@
+   if(precheck_dynamic(p)||dcn41_dp_skip_row(p->segment,p->offset))continue;   /* 852 (H2) */
+   uint32_t v=UINT32_MAX;
+   const bool ok=read(ctx,p->segment,p->offset,&v);
+-  if(!ok||(v&p->mask)!=p->value) {
++  if(!ok||!precheck_match(p,v)) {
+    out->index=i;out->segment=p->segment;out->reason=p->reason;out->offset=p->offset;
+    out->mask=p->mask;out->expected=p->value;out->observed=ok?v:UINT32_MAX;
+    return (int)i;
+@@ -126,7 +137,7 @@
+   if(precheck_dynamic(p)||dcn41_dp_skip_row(p->segment,p->offset))continue;   /* 852 (H2) */
+   uint32_t v=UINT32_MAX;
+   const bool ok=read(ctx,p->segment,p->offset,&v);
+-  if(!ok||(v&p->mask)!=p->value) {
++  if(!ok||!precheck_match(p,v)) {
+    if(failing<max){out[failing].index=i;out[failing].segment=p->segment;out[failing].reason=p->reason;out[failing].offset=p->offset;
+     out[failing].mask=p->mask;out[failing].expected=p->value;out[failing].observed=ok?v:UINT32_MAX;}
+    ++failing;
+diff -ruN -x build* k995/kernel/navi48-bringup/Info.plist k996/kernel/navi48-bringup/Info.plist
+--- k995/kernel/navi48-bringup/Info.plist	2026-11-24 03:33:55
++++ k996/kernel/navi48-bringup/Info.plist	2026-11-24 03:51:10
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.995</string>
++	<string>0.0.996</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.995</string>
++	<string>0.0.996</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build* k995/kernel/navi48-bringup/src/Navi48DpHdr.h k996/kernel/navi48-bringup/src/Navi48DpHdr.h
+--- k995/kernel/navi48-bringup/src/Navi48DpHdr.h	2026-11-24 03:33:41
++++ k996/kernel/navi48-bringup/src/Navi48DpHdr.h	2026-11-24 03:48:30
+@@ -18,6 +18,7 @@
+  uint64_t changedAtNs = 0;
+ };
+ constexpr uint32_t FlagVsc = 1u;
++constexpr uint32_t Flag10Bit = 2u;   // 0.0.30 / 0.0.996: advertise ARGB2101010 for the DP desktop (the 10-bit scanout path)
+ static_assert(sizeof(State) == 64, "private HDR ABI");
+ inline bool sdp_ok(const uint8_t *s) {
+  // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
+@@ -27,7 +28,7 @@
+  return true;
+ }
+ inline bool valid(const State &s) {
+- return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~FlagVsc) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++ return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~(FlagVsc | Flag10Bit)) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
+ }
+ // ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
+ struct Meta {
+diff -ruN -x build* k995/kernel/navi48-bringup/src/amd/native_s1c.cpp k996/kernel/navi48-bringup/src/amd/native_s1c.cpp
+--- k995/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-23 03:36:10
++++ k996/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-24 03:47:49
+@@ -3250,7 +3250,7 @@
+ static uint32_t gDpFrameBusyLogs; static uint64_t gDpFrameSlotWaits;   // 793 diagnostics, under gCliLock
+ IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request *in,n48dpf_reply *out) {
+     if (!in || !out || in->version!=N48DPF_VERSION || in->size!=sizeof *in ||
+-        in->reserved0 || in->reserved1 || op>N48DPF_PRESENT) return kIOReturnBadArgument;
++        (in->reserved0 & ~1u) || (in->reserved0 && op!=N48DPF_PRESENT) || in->reserved1 || op>N48DPF_PRESENT) return kIOReturnBadArgument;   // 0.0.996: PRESENT reserved0 bit 0 = ARGB2101010
+     bzero(out,sizeof *out); out->version=N48DPF_VERSION; out->size=sizeof *out;
+     const uint64_t t0=now_ns(); uint32_t why=0; uint64_t detail=0;   // 804 (A1/K1)
+     if (!sess_hello(ref)) { IOLockLock(gCliLock); dp_frame_notready_log(op,1u,in->slot,in->ticket,0,t0); IOLockUnlock(gCliLock); return kIOReturnNotReady; }
+@@ -3399,7 +3399,7 @@
+         dp_frame_active_locked(s) && proof.sourceMc==source && proof.destMc==dest &&
+         proof.bytes==15360ull*2160u && proof.nonce==nonce && navi48_dp_frame_copy_verified(proof);
+     uint64_t words[3]{}; rc=kIOReturnNotReady;
+-    if (verified) rc=(IOReturn)n48dcn::scanDpPrivatePresent((uint32_t)in->generation,(uint32_t)lease,in->slot,words);
++    if (verified) rc=(IOReturn)n48dcn::scanDpPrivatePresent((uint32_t)in->generation,(uint32_t)lease,in->slot,words,(in->reserved0&1u)?10u:8u);
+     if (rc==kIOReturnSuccess) {
+         s->dpFrames.busy=false; s->dpFrames.busyTicket=0;
+         out->ticket=in->ticket; out->present_id=words[0]; out->target_frame=words[1];
+diff -ruN -x build* k995/kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp k996/kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp
+--- k995/kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp	2026-11-22 05:18:47
++++ k996/kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp	2026-11-24 03:48:30
+@@ -1855,7 +1855,11 @@
+         // build 0.0.514 B1: gRa, else the LIVE Console,Width/Height, else 1920x1080.
+         uint32_t w = 0u, h = 0u;
+         agdc_endpoint(&w, &h);
+-        kr = n48_agdc_fill_pipeline_caps(reinterpret_cast<uint8_t *>(outp), len, w, h) ? 0xe00002c2u : 0u;
++        // 0.0.996 (HDR stage 3): ARGB2101010 is listed too when RDNA4FB's 10-bit switch is on (asked at every gather; a gather happens at
++        // WindowServer start and on display changes).
++        const bool deep = capType == N48_AGDC_SCALER_TYPE && n48dcn::hdrDeepAdvertise();
++        if (deep && !(gAg.dumpedCmd & 0x80u)) { gAg.dumpedCmd |= 0x80u; DPGLOG("agdc: 0x711 scaler formats: ARGB8888 + ARGB2101010 (10-bit desktop advertised)"); }
++        kr = n48_agdc_fill_pipeline_caps_fmt(reinterpret_cast<uint8_t *>(outp), len, w, h, deep ? N48_AGDC_FMT_10BPC : N48_AGDC_FMT_8BPC) ? 0xe00002c2u : 0u;
+         if (kr) gAg.badLen++;
+         // One dump per capability type per boot. A type that is a single bit gets its own bit of dumped711
+         // (0x1 CSC .. 0x8000 Cursor); anything else shares bit 2 of dumpedCmd so a malformed type cannot flood.
+diff -ruN -x build* k995/kernel/navi48-bringup/src/apple/display_pipe_guard.h k996/kernel/navi48-bringup/src/apple/display_pipe_guard.h
+--- k995/kernel/navi48-bringup/src/apple/display_pipe_guard.h	2026-11-22 05:18:47
++++ k996/kernel/navi48-bringup/src/apple/display_pipe_guard.h	2026-11-24 03:48:30
+@@ -383,7 +383,14 @@
+  * load-bearing field; the entry body de-risks the device-dictionary builder. Other types are zero-filled and return 0
+  * (the gather issues them best-effort after type 0x10 succeeds, and their returns do not gate). Returns 1 on a wrong
+  * length or null buffer, else 0. */
++static inline int n48_agdc_fill_pipeline_caps_fmt(uint8_t *out, size_t len, uint32_t w, uint32_t h, uint32_t formats);
++/* 0.0.996: the pixel formats of the scaler entries (the AGDC pixel format type, IOPresentment AGDCPixelFormatTypeToIOPresentment: bit 0 / 16
++ * = ARGB8888 'BGRA', bit 1 / 17 = ARGB2101010 'l10r'). 0x00050005 is the value every reply had (AMD's); 0x00070007 adds 'l10r'. */
++#define N48_AGDC_FMT_8BPC  0x00050005u
++#define N48_AGDC_FMT_10BPC 0x00070007u
+ static inline int n48_agdc_fill_pipeline_caps(uint8_t *out, size_t len, uint32_t w, uint32_t h)
++{ return n48_agdc_fill_pipeline_caps_fmt(out, len, w, h, N48_AGDC_FMT_8BPC); }
++static inline int n48_agdc_fill_pipeline_caps_fmt(uint8_t *out, size_t len, uint32_t w, uint32_t h, uint32_t formats)
+ {
+     if (!out || len != N48_AGDC_PIPELINE_CAPS_LEN) return 1;
+     const uint32_t type = n48_agdc_rd32(out, 0x04u);   /* read the input type flag BEFORE zeroing (in==out) */
+@@ -409,14 +416,14 @@
+         n48_le32(out, 0x34u, h);             /* entry+0x28  height */
+         n48_le32(out, 0x38u, w);             /* entry+0x2c  width  */
+         n48_le32(out, 0x3cu, h);             /* entry+0x30  height */
+-        n48_le32(out, 0x40u, 0x00050005u);   /* entry+0x34  marker */
++        n48_le32(out, 0x40u, formats);       /* entry+0x34  the first sub-entry's pixel formats (0.0.996: was the constant 0x00050005) */
+         n48_le32(out, 0x44u, 4u);            /* entry+0x38  marker */
+         n48_le32(out, 0x1b0u, 1u);           /* entry+0x1a4 count-ish = 1 */
+         n48_le32(out, 0x1b8u, w);            /* entry+0x1ac width  */
+         n48_le32(out, 0x1bcu, h);            /* entry+0x1b0 height */
+         n48_le32(out, 0x1c0u, w);            /* entry+0x1b4 width  */
+         n48_le32(out, 0x1c4u, h);            /* entry+0x1b8 height */
+-        n48_le32(out, 0x1c8u, 0x00050005u);  /* entry+0x1bc marker */
++        n48_le32(out, 0x1c8u, formats);      /* entry+0x1bc the second sub-entry's pixel formats (0.0.996) */
+         n48_le32(out, 0x1ccu, 4u);           /* entry+0x1c0 marker */
+     }
+     return 0;
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp k996/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp
+--- k995/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp	2026-11-24 03:23:59
++++ k996/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp	2026-11-24 04:03:39
+@@ -264,6 +264,14 @@
+ 	uint64_t firstLatchNs { 0 }, lastLatchNs { 0 }, lastActivityNs { 0 };
+ };
+ ScanState gScan;
++// 0.0.996 (HDR stage 3, 10-bit desktop). The rate engines require the DP plane(s) at format 8 (their pre-checks read
++// DCSURF_SURFACE_CONFIG == 8 and their profiles write 8). While gScanFmtHold > 0 (a counted hold: a running dp160TrialRate operation, after
++// its own quick refusals) or gScanFmtBootHold (the boot's first transition may start) every Present is ACCEPTED but scanned as format 8; a
++// 10-bit frame then shows wrong colours for that time, nothing is refused (a refusal after the copy fails the producer closed). When the
++// holds end, the plane(s) take the format of the last Present again (gScanFmtLast), so a static desktop is right again without a new frame.
++uint32_t gScanFmtHold = 0, gScanFmtBootHold = 0, gScanFmtLast = 8;
++uint64_t gHdrHoldUntil = 0;
++uint64_t gScanFmtSwitches = 0;
+ 
+ // ---- build 0.0.605 (native S2d): the timed mode trial. State only; the Hw callbacks and the selector are at the end of this file. ----
+ // LOCK RANK: gMtLock is a LEAF (nothing that takes another lock is called under it: only register I/O, the clock, the log, IOSleep / IODelay). 0.0.606: the trial's hardware sequences (the DP1 resync,
+@@ -1610,6 +1618,41 @@
+ 	return gScan.lock;
+ }
+ 
++// 0.0.996 (HDR stage 3): the scanned format of the DP desktop plane(s). HUBPn DCSURF_SURFACE_CONFIG.SURFACE_PIXEL_FORMAT and the
++// DPPn CNVC_SURFACE_PIXEL_FORMAT (Linux hubp2_program_pixel_format / dpp3_cnv_setup: ARGB8888 = 8, ARGB2101010 = 10; FORMAT_CONTROL is the
++// same for both). `pair`: pipes 0 and 3 (the 120/144/160 Hz ODM pair), else pipe 0 only (pipe 3's clock is off at 4K60). Caller holds the
++// scan lock. Returns true when every pipe reads back `want`.
++static bool scan_fmt_sync_locked(uint32_t want, bool pair, const char *why) {
++	if ((want != 8u && want != 10u) || !gDcn.armed) return false;
++	const uint32_t pipes[2] = { 0u, 3u };
++	bool ok = true, changed = false;
++	for (uint32_t i = 0; i < (pair ? 2u : 1u); ++i) {
++		const uint32_t p = pipes[i];
++		const uint32_t ha = hubp_reg(kOffSurfConfig, p);
++		const uint32_t ca = gDcn.seg[2] + 0x0ccfu + 0x16bu * p;     // CNVC_CFGn_CNVC_SURFACE_PIXEL_FORMAT, DPP stride 0x16b
++		const uint32_t h = dcn_rreg(&gDcn, ha), c = dcn_rreg(&gDcn, ca);
++		if (h == UINT32_MAX || c == UINT32_MAX) { ok = false; continue; }
++		if ((h & 0x7Fu) == want && (c & 0x7Fu) == want) continue;
++		const char *saved = gDcn.tag; gDcn.tag = "scanfmt";
++		if ((c & 0x7Fu) != want) dcn_wreg(&gDcn, ca, (c & ~0x7Fu) | want);
++		if ((h & 0x7Fu) != want) dcn_wreg(&gDcn, ha, (h & ~0x7Fu) | want);
++		gDcn.tag = saved;
++		changed = true;
++		ok = ok && (dcn_rreg(&gDcn, ha) & 0x7Fu) == want && (dcn_rreg(&gDcn, ca) & 0x7Fu) == want;
++	}
++	if (changed) {
++		const uint64_t n = ++gScanFmtSwitches;
++		if (n <= 16u || (n & 255u) == 0u)
++			N48LOG("n48scan: desktop plane now %s (%s, %s pipe%s); switch %llu%s", want == 10u ? "ARGB2101010 (10 bpc)" : "ARGB8888 (8 bpc)", why,
++			       pair ? "both" : "one", pair ? "s" : "", (unsigned long long)n, ok ? "" : " - READ-BACK DIFFERS");
++	}
++	return ok;
++}
++// 0.0.996: the format a Present of `want` scans now (scan lock held): 8 while a hold is up. The caller records `want` in gScanFmtLast
++// only after its flip / submit succeeded (the resume must describe the buffer really on screen).
++static uint32_t scan_fmt_effective_locked(uint32_t want) {
++	return (__atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE) || __atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE)) ? 8u : want;
++}
+ struct ScanGeom { uint32_t w, h, pitchPx, fmt, sw; bool dcc; };
+ // HUBP0's plane geometry, read from the hardware (5 register reads). Caller holds the lock or is single-threaded.
+ static void scan_read_geom(ScanGeom *g) {
+@@ -1648,7 +1691,7 @@
+         const uint32_t flip=dcn_rreg(&gDcn,hubp_reg(kOffFlipControl,pipe));
+         const uint32_t start=dcn_rreg(&gDcn,hubp_reg(kOffViewportStart,pipe));
+         if(dim!=((2160u<<16)|1920u) || (pitch&0xffffu)+1u!=gScan.pitchPx ||
+-            (cfg&0x7fu)!=8u || (tile&0x1fu)!=0 || (ctl&3u)!=0 ||
++            ((cfg&0x7fu)!=8u&&(cfg&0x7fu)!=10u) || (tile&0x1fu)!=0 || (ctl&3u)!=0 ||   /* 0.0.996: 8 or 10 bpc ARGB */
+             (vmid&0xfu)!=0 || (flip&2u)!=0 || start!=(pipe==3u?1920u:0u))return false;
+     }
+     return true;
+@@ -1792,6 +1835,8 @@
+ 		return 0;
+ 	}
+ 	gScan.restoring = true;
++	(void)scan_fmt_sync_locked(8u, gScan.dpPair.live, "console restore");   // 0.0.996: the console buffer is ARGB8888
++	gScanFmtLast = 8u;
+ 	const uint64_t consoleMc = gScan.consoleMc;
+ 	const uint64_t t0 = now_ns();
+ 	uint64_t pres = gScan.tbl.presents, lat = gScan.tbl.latched, rep = gScan.tbl.replaced, rpt = gScan.tbl.repeats;
+@@ -2123,20 +2168,21 @@
+  m|=((uint32_t)gScan.dpPair.first&0xffu)<<24;
+  IOLockUnlock(l);return m;
+ }
+-uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3]){
+- if(!out||slot>=3)return n48scan::kBadArg;
++uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3],uint32_t fmt){
++ if(!out||slot>=3||(fmt!=8u&&fmt!=10u))return n48scan::kBadArg;
+  IOLock*l=gScan.lock;if(!l)return n48scan::kNotReady;IOLockLock(l);
++ const uint32_t reqFmt=fmt;fmt=scan_fmt_effective_locked(fmt);   // 0.0.996: 8 while a rate-engine hold is up (accepted, never refused)
+  uint32_t rc=n48scan::kNotReady;
+  if(gDcn.armed&&gScan.acquired&&gScan.dpPrivateTable&&!gScan.dpOriginal.returning&&generation==gScan.gen&&generation==gScan.dpHold.generation&&
+     lease==gScan.dpLeaseToken&&gScan.dpPair.live&&gScan.dpHold.held&&gScan.dpHold.touched&&!gScan.dpHold.faulted&&
+     !__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE)&&!gScan.wantRestore&&!gScan.restoring&&!gScan.restoreFailed&&
+     gHdmiLease.presentation_owner(lease)&&amdgpu::dal_hdmi_owned(lease)){
+   (void)scan_pair_poll_locked(false);
+-  if(!gScan.dpHold.faulted&&gScan.presentSeq!=UINT64_MAX){
++  if(!gScan.dpHold.faulted&&gScan.presentSeq!=UINT64_MAX&&scan_fmt_sync_locked(fmt,true,"DP frame")){   // 0.0.996: both pipes take the slot's format first
+    uint64_t target=0;const uint64_t id=gScan.presentSeq+1;
+    rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,slot,gScan.pitchPx,id,now_ns(),target);
+    if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
+-   if(rc==n48scan::kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;}
++   if(rc==n48scan::kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
+   }
+  }
+  IOLockUnlock(l);return rc;
+@@ -2204,6 +2250,7 @@
+ bool scanDpPrivateResumeSingle(uint32_t generation,uint32_t lease,uint64_t mc,uint32_t pitchBytes){
+  IOLock*l=gScan.lock;if(!l)return false;IOLockLock(l);
+  bool ok=pitchBytes==15360u&&scan_dp_return_owner_locked(generation,lease)&&gScan.dpPrivateTable;
++ if(ok)(void)scan_fmt_sync_locked(8u,false,"return to 60 Hz");   // 0.0.996: the restored single pipe scans the 8-bit plane the engine expects
+  if(ok){
+   ScanGeom geom{};ScanExact exact{};scan_read_geom(&geom);scan_read_exact(&exact);
+   ok=geom.w==3840u&&geom.h==2160u&&geom.pitchPx==3840u&&geom.fmt==8u&&geom.sw==0u&&!geom.dcc&&
+@@ -2785,11 +2832,15 @@
+ 
+  firstFaultSample(n48firstfault::BeforePresent,0,slotIn,0,0);
+ 	using namespace n48scan;
+-	if (flags != 0ull || slotIn >= kMaxSlots) return kBadArg;
++	// 0.0.996 (HDR stage 3): flags bit 0 = the slot holds ARGB2101010 (the bundle's 10-bit display surface); the plane(s) are switched
++	// to the slot's format right before its flip (format 8 while a rate-engine hold is up: never refused for it).
++	if ((flags & ~1ull) != 0ull || slotIn >= kMaxSlots) return kBadArg;
+ 	IOLock *l = gScan.lock;
+ 	if (l == nullptr) return kNotReady;
+ 	IOLockLock(l);
+ 	uint32_t rc = kOk;
++	const uint32_t reqFmt = (flags & 1ull) ? 10u : 8u;
++	const uint32_t wantFmt = scan_fmt_effective_locked(reqFmt);
+ 	do {
+         if(gScan.dpPrivateTable){rc=kNotReady;break;} // typed final-copy is the only private Present authority
+         if(gScan.dpPair.live) {
+@@ -2798,10 +2849,11 @@
+             (void)scan_pair_poll_locked(false);
+             if(gScan.dpHold.faulted){rc=kNotReady;break;}
+             uint64_t target=0;const uint64_t id=gScan.presentSeq+1;
++            if(!scan_fmt_sync_locked(wantFmt,true,"pair present")){++gScan.refused;rc=kNotReady;break;}   // 0.0.996
+             gDcn.tag="dp-pair-flip";
+             rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,(uint32_t)slotIn,gScan.pitchPx,id,now_ns(),target);
+             if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
+-            if(rc==kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;}
++            if(rc==kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
+             else ++gScan.refused;
+             break;
+         }
+@@ -2824,10 +2876,12 @@
+ 		const uint64_t target = fcNow + 1ull;
+ 		const uint64_t mc = present_begin(gScan.tbl, (uint32_t)slotIn, id, target);
+ 		if (mc == 0ull || !flip_target_ok(gScan.tbl, mc)) { gScan.tbl = saved; gScan.refused++; rc = kBadArg; break; }
++		if (!scan_fmt_sync_locked(wantFmt, false, "present")) { gScan.tbl = saved; gScan.refused++; rc = kNotReady; break; }   // 0.0.996
+ 		gDcn.tag = "scanflip";
+ 		const int fr = dcn41_hubp_program_flip(&gDcn.d, 0u, mc, 0u, false, false);
+ 		if (fr != DCN41_OK) { gScan.tbl = saved; gScan.refused++; N48LOG("n48scan: Present of slot %llu refused by the flip layer (%d)", (unsigned long long)slotIn, fr); rc = kNotReady; break; }
+ 		gScan.presentSeq = id;
++		gScanFmtLast = reqFmt;   // 0.0.996: what is on screen from now
+ 		out[0] = id; out[1] = target; out[2] = gScan.vupdates;
+ 	} while (false);
+ 	IOLockUnlock(l);
+@@ -2885,6 +2939,36 @@
+ }
+ 
+ uint32_t scanRelease(const char *why, uint64_t out[2]) { return scan_restore(why, false, 0u, out); }
++// 0.0.996 (HDR stage 3): the rate-engine format hold. Begin: counted, then the DP plane(s) to ARGB8888 under the scan lock (a Present that
++// took the lock first is overwritten here; every later one sees the hold). End: when the last hold is gone, the plane(s) take the format of
++// the last Present again.
++static void scan_fmt_resume(const char *why) {
++	IOLock *l = gScan.lock;
++	if (l == nullptr || !gDcn.armed) return;
++	IOLockLock(l);
++	if (!__atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE) && !__atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE) &&
++	    gScan.acquired && !gScan.restoring && gScanFmtLast == 10u)
++		(void)scan_fmt_sync_locked(10u, gScan.dpPair.live, why);
++	IOLockUnlock(l);
++}
++static void scan_fmt_to8(const char *why) {
++	IOLock *l = gScan.lock;
++	if (l == nullptr || !gDcn.armed) return;
++	IOLockLock(l);
++	if (gScan.acquired && !gScan.restoring) (void)scan_fmt_sync_locked(8u, gScan.dpPair.live, why);
++	IOLockUnlock(l);
++}
++void scanFmtHoldBegin(const char *why) { __atomic_add_fetch(&gScanFmtHold, 1u, __ATOMIC_ACQ_REL); scan_fmt_to8(why); }
++void scanFmtHoldEnd(const char *why) {
++	uint32_t v = __atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE);
++	while (v && !__atomic_compare_exchange_n(&gScanFmtHold, &v, v - 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
++	if (v == 1u) scan_fmt_resume(why);
++}
++void scanFmtBootHold(bool on, const char *why) {
++	const uint32_t was = __atomic_exchange_n(&gScanFmtBootHold, on ? 1u : 0u, __ATOMIC_ACQ_REL);
++	if (on && !was) scan_fmt_to8(why);
++	else if (!on && was) scan_fmt_resume(why);
++}
+ 
+ // A BO hosting scanout slots is going away (BoFree, the HUNG leak, the close of the session). n48scan::unpin_plan decides: alwaysFull (leak / close)
+ // or ANY slot that is shown (EARLIEST_INUSE) or pending forces the full restore FIRST, otherwise the slots are just dropped. pinGen is the
+@@ -3832,6 +3916,9 @@
+ #include "navi48_dp_hdr.inc"   // 0.0.994 (HDR stage 2)
+ #include "navi48_dp160_trial.inc"
+ #include "navi48_dp_want_runtime.inc"   // 0.0.834 (A1b)
++// 0.0.996 (HDR stage 3): RDNA4FB's switch for the 10-bit desktop (Navi48DpHdr.h Flag10Bit). Asked when IOPresentment gathers the DP's
++// pipeline capabilities (DisplayPipeGuard 0x711): with it ARGB2101010 is listed next to ARGB8888 and CoreDisplay may pick 'l10r'.
++bool hdrDeepAdvertise() { n48dphdr::State s{}; return dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }
+ 
+ // 0.0.626 (F4): the dispatcher asks this BEFORE bind(): with navi48-dmubcmd absent (the default) verb 95 must not even bind the display layer (bind() allocates a lock, reads registers and arms gDcn).
+ bool dmubCmdLatchedOn() { return dm_latched_on(); }
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp k996/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp
+--- k995/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp	2026-11-22 05:18:47
++++ k996/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp	2026-11-24 04:00:37
+@@ -154,7 +154,11 @@
+ bool scanDpPrivateActivate(uint32_t generation,uint32_t lease);
+ bool scanDpPrivateHealthy(uint32_t generation,uint32_t lease);
+ uint32_t scanDpPrivateHealthMask(uint32_t generation,uint32_t lease);   // 804 (A1/K1): read-only reason bits after a failure
+-uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3]);
++uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3],uint32_t fmt=8u);   // 0.0.996: fmt 8 or 10
++void scanFmtHoldBegin(const char *why);   // 0.0.996: the rate-engine format hold (counted)
++void scanFmtHoldEnd(const char *why);
++void scanFmtBootHold(bool on, const char *why);
++bool hdrDeepAdvertise();               // 0.0.996: advertise ARGB2101010 to IOPresentment (RDNA4FB switch)
+ uint32_t scanDpPrivateStatus(uint32_t generation,uint32_t lease,struct n48n_scan_status *out);
+ // Internal manual-return adapters; native copy admission must be closed first.
+ bool scanDpPrivateReturnEnd(uint32_t generation,uint32_t lease,bool *pending);
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc k996/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc
+--- k995/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc	2026-11-24 03:23:59
++++ k996/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc	2026-11-24 04:00:37
+@@ -493,7 +493,8 @@
+  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
+ // DP51-END
+  *out={};out->version=1;out->size=sizeof(*out);out->op=op;
+- if((op>=1u&&op<=7u)||op==9u){char why[40];snprintf(why,sizeof(why),"DP160 operation %u",op);dpHdrSuspend(why);}   // 0.0.994: HDR packet off first
++ // 0.0.994: HDR packet off first (0.0.996: the format hold comes after the quick refusals below).
++ if((op>=1u&&op<=7u)||op==9u){char why[40];snprintf(why,sizeof(why),"DP160 operation %u",op);dpHdrSuspend(why);}
+  // 879: the display on pipe 0 is not the qualified one: nothing of these engines applies to it (status only).
+ // VCN43-BEGIN
+ // VCN48-BEGIN
+@@ -514,6 +515,10 @@
+  // 861: an enabled DPP pipe the clock plan does not own would make the clock stage refuse AFTER the pause: refuse here, before anything is touched.
+  if(op>=1u&&op<=6u){uint32_t en=0;if(!dpClockOwnersOk(&en)){out->rc=2;
+    N48LOG("DP160 operation %u refused before anything is paused: DPP pipes enabled 0x%x, the clock plan owns 0x%x",op,en,dpClockPlanOwners());return 0;}}
++ // 0.0.996 (HDR stage 3): past the quick refusals: the DP plane(s) at format 8 for the engine's pre-checks and profiles until this returns
++ // (Presents stay accepted, scanned as 8); then the last Present's format again.
++ struct FmtHold{bool on=false;~FmtHold(){if(on)scanFmtHoldEnd("rate operation ended");}}fmtHold;
++ if((op>=1u&&op<=7u)||op==9u){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
+  if(op==0){
+   const auto state=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
+   if(state==2){*out=gDp160Cached;out->op=0;}else if(state==1)out->rc=2;
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc k996/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc
+--- k995/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	2026-11-24 03:33:41
++++ k996/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	2026-11-24 03:48:30
+@@ -9,7 +9,7 @@
+ // differs latches the HDR path off for the boot (Navi48,HDR says why); nothing else depends on it.
+ namespace {
+ constexpr uint64_t kHdrHoldNs = 5000000000ull;
+-static uint64_t gHdrHoldUntil = 0;
++// gHdrHoldUntil lives beside gScan (0.0.996: navi48_dcn.cpp) so the scan code sees it too
+ static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
+ static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
+ static uint32_t gHdrVsc = 0;   // 0.0.995: the VSC SDP was sent with the packet now on
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc k996/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc
+--- k995/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-24 03:33:55
++++ k996/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-24 04:03:39
+@@ -193,8 +193,10 @@
+  if(dpWantQuery(&w)&&w.active){
+   delayMs=500;
+   {const auto l0=dpWantLink();const bool high=w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u;
+-   if(__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dpwant::Link::Boot60&&high)
+-    dpHdrSuspend("the first rate transition of this boot may start");}       // 0.0.994: never a secondary stream under a transition
++   const bool bootMay=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dpwant::Link::Boot60&&high;
++   if(bootMay)dpHdrSuspend("the first rate transition of this boot may start");}       // 0.0.994: never a secondary stream under a transition
++   // 0.0.996: no format hold while the boot transition waits: its read-only plan accepts a 10-bit plane (dcn41_dp_modeset.c precheck_match),
++   // and the transition itself (dp160TrialRate) takes the counted hold.
+   dpBootTick(w,dpWantLink());                                       // 851 (N3): the first transition of this boot
+   const auto link=dpWantLink();
+   const auto act=gDpWant.decide(w,link,::now_ns());
+diff -ruN -x build* k995/kernel/navi48-bringup/src/dcn/navi48_scanout_pure.h k996/kernel/navi48-bringup/src/dcn/navi48_scanout_pure.h
+--- k995/kernel/navi48-bringup/src/dcn/navi48_scanout_pure.h	2026-11-22 05:18:47
++++ k996/kernel/navi48-bringup/src/dcn/navi48_scanout_pure.h	2026-11-24 03:47:25
+@@ -29,7 +29,8 @@
+ constexpr uint32_t kStormLimit    = 1000u;              // classified DCE IRQs per window (120 Hz is 120)
+ constexpr uint64_t kStormWindowNs = 1000000000ull;
+ constexpr uint32_t kFcMask        = 0x00FFFFFFu;        // OTG_STATUS_FRAME_COUNT.OTG_FRAME_COUNT is 24 bits
+-constexpr uint32_t kFmtArgb8888   = 8u;                 // HUBP SURFACE_PIXEL_FORMAT 8 = ARGB8888: dword 0xAARRGGBB, bytes B,G,R,A = B8G8R8A8_UNORM
++constexpr uint32_t kFmtArgb8888   = 8u;
++constexpr uint32_t kFmtArgb2101010 = 10u;              // 0.0.996 (HDR stage 3): HUBP SURFACE_PIXEL_FORMAT 10 = ARGB2101010 (same 32 bpp, same pitch)                 // HUBP SURFACE_PIXEL_FORMAT 8 = ARGB8888: dword 0xAARRGGBB, bytes B,G,R,A = B8G8R8A8_UNORM
+ constexpr uint32_t kMaxDim        = 8192u;
+ constexpr uint32_t kMaxPitchPx    = 16384u;
+ 
+@@ -53,7 +54,7 @@
+ constexpr uint32_t geom_check(uint32_t w, uint32_t h, uint32_t pitchPx, uint32_t fmt, uint32_t swMode, bool dccEn) {
+     if (w == 0u || h == 0u || w > kMaxDim || h > kMaxDim) return kGeomDims;
+     if (pitchPx < w || pitchPx > kMaxPitchPx) return kGeomPitch;
+-    if (fmt != kFmtArgb8888) return kGeomFormat;
++    if (fmt != kFmtArgb8888 && fmt != kFmtArgb2101010) return kGeomFormat;   // 0.0.996: a 10-bit desktop plane is the same geometry
+     if (swMode != 0u) return kGeomTiling;
+     if (dccEn) return kGeomDcc;
+     return kGeomOk;

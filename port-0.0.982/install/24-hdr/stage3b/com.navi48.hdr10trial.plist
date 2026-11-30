@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.navi48.hdr10trial</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>i=0; while [ $i -lt 120 ]; do /usr/sbin/ioreg -l -w0 -c RDNA4FB 2&gt;/dev/null | /usr/bin/grep -q 'RDNA4,HDRSwitch' &amp;&amp; break; sleep 1; i=$((i+1)); done; /usr/sbin/nvram rdna4-hdr=127; /bin/rm -f /Library/LaunchDaemons/com.navi48.hdr10trial.plist; echo "$(/bin/date '+%Y-%m-%d %H:%M:%S') one-boot 10-bit trial: this boot read $(/usr/sbin/ioreg -l -w0 -c RDNA4FB | /usr/bin/grep -o '"RDNA4,HDRSwitch" = "[0-9]*"'), rdna4-hdr is 127 again for the next boot" &gt;&gt; /var/log/navi48-hdr10trial.log</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LaunchOnlyOnce</key>
+	<true/>
+</dict>
+</plist>

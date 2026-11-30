@@ -1,0 +1,58 @@
+--- metal-build/src/n48_airrefl.h.217	2026-11-23 05:58:55
++++ metal-build/src/n48_airrefl.h	2026-11-23 05:58:55
+@@ -23,7 +23,7 @@
+ #include <string.h>
+ #include <stdio.h>
+ 
+-enum { N48AIR_BUFFER = 0, N48AIR_TEXTURE = 2, N48AIR_SAMPLER = 3 };
++enum { N48AIR_BUFFER = 0, N48AIR_TGMEM = 1, N48AIR_TEXTURE = 2, N48AIR_SAMPLER = 3 };   // = MTLBindingType
+ enum { N48AIR_MAXARG = 128, N48AIR_MAXMEM = 8192, N48AIR_MAXST = 1024, N48AIR_NAME = 128 };
+ 
+ typedef struct { char name[N48AIR_NAME], tname[64]; uint32_t off, size, count; int st; } n48air_member;   // st: struct index or -1
+@@ -232,7 +232,11 @@
+         if (al[i].k != 'R') continue;
+         int n = n48air_node(&md, al[i].v, t, 256);
+         if (n < 2 || t[0].k != 'I' || t[1].k != 'S') continue;
+-        int kind = !strcmp(t[1].s, "air.buffer") ? N48AIR_BUFFER : !strcmp(t[1].s, "air.texture") ? N48AIR_TEXTURE :
++        // Metal 218: OpenCL kernels (Apple's OpenCL runs on Metal) pass every by-value argument (int, float4, a struct) as
++        // "air.constant" = a constant-address-space buffer the runtime fills with setBytes. Without it the argument list had holes and
++        // Apple's OpenCL runtime indexed past its end (GLDKernelRec::initWithConfig NSRangeException) or never bound the value.
++        const int isConst = !strcmp(t[1].s, "air.constant");
++        int kind = (!strcmp(t[1].s, "air.buffer") || isConst) ? N48AIR_BUFFER : !strcmp(t[1].s, "air.texture") ? N48AIR_TEXTURE :
+                    !strcmp(t[1].s, "air.sampler") ? N48AIR_SAMPLER : -1;
+         if (kind < 0 || f->narg >= N48AIR_MAXARG) continue;
+         n48air_arg *a = &f->arg[f->narg]; memset(a, 0, sizeof *a);
+@@ -255,7 +259,10 @@
+             else if (!strcmp(k, "air.write")) a->access = 2;
+         }
+         if (!haveIndex || !a->name[0]) continue;
++        if (isConst) { a->addrspace = 2; a->access = 0; }
+         if (kind == N48AIR_BUFFER && !a->addrspace) a->addrspace = n48air_param_as(text, len, name, a->argno);
++        // Metal 218: a threadgroup (OpenCL __local) pointer argument is threadgroup memory at its location index, not a buffer.
++        if (kind == N48AIR_BUFFER && a->addrspace == 3) a->kind = N48AIR_TGMEM;
+         f->narg++;
+     }
+     free(seen); n48air_md_close(&md);
+--- metal-build/src/n48_airrefl_objc.inc.217	2026-11-23 05:58:55
++++ metal-build/src/n48_airrefl_objc.inc	2026-11-23 05:58:55
+@@ -73,8 +73,8 @@
+ - (MTLDataType)bufferDataType { return _bdt; }
+ - (MTLStructType *)bufferStructType { return _st; }
+ - (MTLPointerType *)bufferPointerType { return _ptr; }
+-- (NSUInteger)threadgroupMemoryAlignment { return 0; }
+-- (NSUInteger)threadgroupMemoryDataSize { return 0; }
++- (NSUInteger)threadgroupMemoryAlignment { return _type == MTLBindingTypeThreadgroupMemory ? _align : 0; }
++- (NSUInteger)threadgroupMemoryDataSize { return _type == MTLBindingTypeThreadgroupMemory ? _size : 0; }
+ - (MTLTextureType)textureType { return (MTLTextureType)_ttype; }
+ - (MTLDataType)textureDataType { return _tdt; }
+ - (BOOL)isDepthTexture { return _depth; }
+@@ -124,6 +124,9 @@
+             N48ARPointer *p = [[N48ARPointer alloc] init];
+             p->_el = b->_bdt; p->_acc = (MTLBindingAccess)a->access; p->_align = b->_align; p->_size = b->_size; p->_est = b->_st;
+             b->_ptr = p;
++        } else if (a->kind == N48AIR_TGMEM) {   // Metal 218
++            b->_type = MTLBindingTypeThreadgroupMemory; b->_acc = 1; b->_size = a->size; b->_align = a->align ? a->align : 4;
++            b->_bdt = (MTLDataType)n48air_dtype(a->tname);
+         } else if (a->kind == N48AIR_TEXTURE) {
+             uint32_t tt, dt; int depth;
+             n48air_texture(a->tname, &tt, &dt, &depth);

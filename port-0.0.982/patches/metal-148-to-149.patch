@@ -1,0 +1,350 @@
+--- Navi48Device.m.148	2026-11-20 20:28:17
++++ Navi48Device.m.149	2026-11-20 20:52:30
+@@ -5866,6 +5866,127 @@
+     VkShaderModule m = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateShaderModule(N48R.dev, &smc, NULL, &m); n48t_add(&T1.shm, n48_now() - t_);
+     if (r != VK_SUCCESS) { if (err) *err = n48_err(42, [NSString stringWithFormat:@"vkCreateShaderModule(%s) = %d", role, r]); return VK_NULL_HANDLE; }
+     return m;
++}
++
++// ---- Metal 149 (20 Nov 2026): a fragment input is linked to the vertex output of the same NAME ----
++// Metal matches the two stages by the attribute name ("user(TEXCOORD1)"), whatever the order and however many of the outputs the fragment
++// function reads. The translator numbers each stage on its own (Location 0, 1, ... in declaration order), so a fragment function that reads
++// only the second output got the first one. Card, Rise of the Tomb Raider: the last full-screen copy (vertex outputs idxVarying1 + idxVarying2,
++// the fragment reads idxVarying2 = the texture coordinate) sampled one corner texel for the whole screen: a black picture. The suite's
++// varying_by_name test shows the same with three plain outputs. Applications only (a process that translates in process); OpenGL's generated
++// functions and every process without the translator keep the declaration order.
++// n48m149_vary: the stage's varyings as @[ @[ @(location), name ], ... ] (empty = none), nil = not known (no remap then). Sources: this
++// process's table, <cache>/<plain sha of the bitcode>.vary, else one job on the translation worker (reader + the library's complete
++// reflection, 1 - 6 ms for an ordinary shader), whose answer is written to that file.
++static NSArray *n48m149_parse(NSData *js) {
++    if (!js.length) return nil;
++    id o = [NSJSONSerialization JSONObjectWithData:js options:0 error:NULL];
++    if (![o isKindOfClass:[NSArray class]]) return nil;
++    NSMutableArray *r = [NSMutableArray array];
++    for (id v in (NSArray *)o) {
++        if (![v isKindOfClass:[NSDictionary class]]) return nil;
++        id loc = v[@"location"], sem = v[@"user_semantic"];
++        if (![loc isKindOfClass:[NSNumber class]] || ![sem isKindOfClass:[NSString class]] || ![(NSString *)sem length] || [loc unsignedIntValue] >= 32) return nil;   // a varying without a name: the order is all there is
++        [r addObject:@[ loc, sem ]];
++    }
++    return r;
++}
++static NSArray *n48m149_vary(id fn) {
++    NSString *dir = n48x_user_dir(); if (!dir || !fn) return nil;
++    SEL sel = NSSelectorFromString(@"bitcodeData");
++    NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
++    if (!bc.length) return nil;
++    NSString *sha = n48_sha256hex(bc);
++    static NSMutableDictionary *tab; id hit;
++    @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
++    if (hit) return hit == (id)[NSNull null] ? nil : hit;
++    const BOOL mem = n48x_dir_is_mem(dir);
++    NSArray *r = nil; BOOL final = NO;
++    if (!mem) { NSData *f = n48x_dir_read(dir, sha, N48X_EXT_VARY); if (f.length) { r = n48m149_parse(f); final = YES; } }   // a file that says "null": asked before, not known
++    if (!final) {
++        pthread_mutex_lock(&N48XL.mu);
++        if (!N48XL.engineInit) {
++            const char *rl = n48_allow() ? getenv("N48M_TEST_LLVM_LIB") : NULL;
++            n48x_engine_init(&N48XL.eng, NULL, NULL, rl, n48x_xlib_path().fileSystemRepresentation, N48X_WORKER_STACK);
++            N48XL.engineInit = 1;
++        }
++        pthread_mutex_unlock(&N48XL.mu);
++        char err[256], *out = NULL; size_t ol = 0; const uint64_t t0 = n48_now();
++        const int rc = n48x_engine_run_vary(&N48XL.eng, sha.UTF8String, bc.bytes, bc.length, 4000, &out, &ol, err, sizeof err);
++        static _Atomic int told;
++        if (rc == N48X_E_TIMEOUT) {   // the worker is busy: this pipeline keeps the declaration order, the next one asks again
++            if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 149: the varyings of %s were not ready in 4 s (worker busy); this pipeline keeps the declaration order", [[fn name] UTF8String]);
++            free(out); return nil;
++        }
++        if (rc == N48X_OK && out) r = n48m149_parse([NSData dataWithBytesNoCopy:out length:ol freeWhenDone:NO]);
++        else if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 149: no varyings for %s (code %d: %s); declaration order kept", [[fn name] UTF8String], rc, err);
++        if (!mem) {
++            char vp[N48X_PATH_MAX];
++            if (n48x_file_path(vp, sizeof vp, dir.fileSystemRepresentation, sha.UTF8String, N48X_EXT_VARY)) (void)n48x_write_atomic(vp, (r && out) ? out : "null", (r && out) ? ol : 4);
++        }
++        free(out);
++        (void)t0;
++    }
++    @synchronized ([N48LinkCtx class]) { tab[sha] = r ? (id)r : (id)[NSNull null]; }
++    return r;
++}
++// The fragment module with its inputs moved to the locations of the vertex outputs of the same names, or fsd itself (nothing to change / not known).
++static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char *vname, const char *fname) {
++    if (!vfn || !ffn || fsd.length < 20 || (fsd.length & 3) || vsd.length < 20) return fsd;
++    // the fragment module's Input variables with a Location (and the vertex module's Output locations, for the check below)
++    uint32_t inId[32], inLoc[32], nIn = 0, vOut = 0; BOOL odd = NO;
++    for (int pass = 0; pass < 2; pass++) {
++        NSData *m = pass ? vsd : fsd; const uint32_t *w = m.bytes; const size_t n = m.length / 4;
++        uint32_t did[96], dloc[96], nd = 0, vid[96], nv = 0; const uint32_t want = pass ? 3u : 1u;   // storage class Output / Input
++        for (size_t i = 5; i < n; ) {
++            const uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
++            if (!len || i + len > n) { odd = YES; break; }
++            if (op == 71 && len == 4 && w[i + 2] == 30) { if (nd < 96) { did[nd] = w[i + 1]; dloc[nd++] = w[i + 3]; } else odd = YES; }
++            else if (op == 72 && len >= 4 && w[i + 3] == 30) odd = YES;                    // a Location on a struct member: an interface block, not handled
++            else if (op == 59 && len >= 4 && w[i + 3] == want) { if (nv < 96) vid[nv++] = w[i + 2]; else odd = YES; }
++            i += len;
++        }
++        if (odd) return fsd;
++        for (uint32_t a = 0; a < nv; a++) for (uint32_t b = 0; b < nd; b++) if (did[b] == vid[a]) {
++            if (dloc[b] >= 32) return fsd;
++            if (pass) vOut |= 1u << dloc[b]; else if (nIn < 32) { inId[nIn] = vid[a]; inLoc[nIn++] = dloc[b]; }
++        }
++    }
++    if (!nIn) return fsd;   // the fragment function reads no varying
++    NSArray *vv = n48m149_vary(vfn), *fv = n48m149_vary(ffn);
++    if (!vv || !fv) return fsd;
++    // old fragment location -> new: the vertex output of the same name. A name the vertex stage does not have (Metal refuses such a pipeline):
++    // nothing is changed, the pipeline keeps the declaration order it had before Metal 149.
++    uint32_t map[32]; BOOL have[32] = { NO }; uint32_t change = 0;
++    (void)vOut;
++    for (NSArray *f in fv) {
++        const uint32_t fl = [f[0] unsignedIntValue]; uint32_t nl = UINT32_MAX;
++        for (NSArray *v in vv) if ([v[1] isEqualToString:f[1]]) { nl = [v[0] unsignedIntValue]; break; }
++        if (nl == UINT32_MAX) {
++            static _Atomic int toldU;
++            if (atomic_fetch_add(&toldU, 1) < 8) N48LOG("Metal 149: fragment input %s of %s has no vertex output of that name in %s; declaration order kept", [f[1] UTF8String], fname, vname);
++            return fsd;
++        }
++        if (have[fl]) return fsd;   // two varyings at one location: not the layout this understands
++        have[fl] = YES; map[fl] = nl;
++    }
++    for (uint32_t a = 0; a < nIn; a++) { if (!have[inLoc[a]]) return fsd; if (map[inLoc[a]] != inLoc[a]) change++; }   // every input of the module must be one the reflection names
++    if (!change) return fsd;
++    for (uint32_t a = 0; a < nIn; a++) for (uint32_t b = a + 1; b < nIn; b++) if (map[inLoc[a]] == map[inLoc[b]]) return fsd;
++    NSMutableData *o = [fsd mutableCopy]; uint32_t *w = o.mutableBytes; const size_t n = o.length / 4;
++    for (size_t i = 5; i < n; ) {
++        const uint32_t op = w[i] & 0xffffu, len = w[i] >> 16;
++        if (!len || i + len > n) return fsd;
++        if (op == 71 && len == 4 && w[i + 2] == 30) for (uint32_t a = 0; a < nIn; a++) if (inId[a] == w[i + 1]) { w[i + 3] = map[inLoc[a]]; break; }
++        i += len;
++    }
++    static _Atomic int told;
++    if (atomic_fetch_add(&told, 1) < 12) {
++        NSMutableString *t = [NSMutableString string];
++        for (uint32_t a = 0; a < nIn; a++) if (map[inLoc[a]] != inLoc[a]) [t appendFormat:@" %u->%u", inLoc[a], map[inLoc[a]]];
++        N48LOG("Metal 149: fragment inputs of %s linked by name to the outputs of %s:%s", fname, vname, t.UTF8String);
++    }
++    return o;
+ }
+ 
+ @implementation N48RenderPipelineState
+@@ -5964,6 +6085,9 @@
+     }
+     N48sRefl *rv = NULL, *rf = NULL; N48sMod mv = {0}, mf = {0}; char vep[128] = "main", fep[128] = "main";
+     NSData *fsp = nil;
++    if (!fb && d.fragmentFunction && n48x_active() && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48glrefl_is_gl(d.vertexFunction) && !n48glrefl_is_gl(d.fragmentFunction) &&
++        !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction))
++        fsd = n48m149_link(d.vertexFunction, d.fragmentFunction, vsd, fsd, _vnm, _fnm);   // Metal 149: fragment inputs take the locations of the vertex outputs of the same names
+     if (!fb) {
+         char why[256] = "";
+         // Metal 52 BEGIN fs_set: step E. With the switch on the heap's set keeps its number (every other set still becomes set 1).
+@@ -6229,7 +6353,7 @@
+     free(_pbV); free(_pbF);
+     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);   // the published real object
+ }
+-- (const char *)n48fdFrag { return _fep; }   // Metal 148 (frame dump): the fragment entry point's name
++- (const char *)n48fdFrag { return _fnm; }   // Metal 148 (frame dump); Metal 149: the Metal function's name (the SPIR-V entry point is always "main")
+ N48_DNR(N48RenderPipelineState)
+ - (VkPipeline)vkPipeline { return [self pipelineForTopology:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST cull:VK_CULL_MODE_NONE front:VK_FRONT_FACE_CLOCKWISE]; }
+ - (VkPipelineLayout)layout { return _pl; }
+@@ -8682,7 +8806,7 @@
+     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
+     n48_full_barrier([_cb vk]);
+     if (n48fd_on() && ![_cb n48Error]) {   // Metal 146 / 148 (no-op unless the flag file exists)
+-        NSString *lb = [NSString stringWithFormat:@"R:%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", (unsigned)_dc.draws];
++        NSString *lb = [NSString stringWithFormat:@"R:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];   // Metal 149: fragment | vertex function names of the LAST pipeline
+         for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], 'a', (int)i, lb);
+         for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
+             if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
+--- n48_xlate.h.148	2026-11-20 20:02:16
++++ n48_xlate.h.149	2026-11-20 20:49:39
+@@ -206,6 +206,7 @@
+ #define N48X_EXT_FAIL     ".fail"
+ #define N48X_EXT_INFLIGHT ".inflight"
+ #define N48X_EXT_CRASH    ".crash"
++#define N48X_EXT_VARY     ".vary"   // Metal 149: the stage's varyings (location + name), under the PLAIN sha of its bitcode
+ static inline size_t n48x_file_path(char *out, size_t n, const char *dir, const char *sha, const char *ext) {
+     if (!out || n == 0) return 0;
+     out[0] = 0;
+@@ -424,8 +425,8 @@
+     size_t removed = 0;
+     if (del && n48x_trim_select(e, n, capBytes, del)) {
+         for (size_t i = 0; i < n; i++) if (del[i]) {
+-            static const char *const exts[] = { N48X_EXT_META, N48X_EXT_SPV, N48X_EXT_FAIL };
+-            for (size_t x = 0; x < 3; x++) { char p[N48X_PATH_MAX]; struct stat st; if (n48x_file_path(p, sizeof p, dir, e[i].sha, exts[x]) && lstat(p, &st) == 0 && S_ISREG(st.st_mode)) (void)unlink(p); }
++            static const char *const exts[] = { N48X_EXT_META, N48X_EXT_SPV, N48X_EXT_FAIL, N48X_EXT_VARY };
++            for (size_t x = 0; x < 4; x++) { char p[N48X_PATH_MAX]; struct stat st; if (n48x_file_path(p, sizeof p, dir, e[i].sha, exts[x]) && lstat(p, &st) == 0 && S_ISREG(st.st_mode)) (void)unlink(p); }
+             removed++;
+         }
+     }
+@@ -522,8 +523,60 @@
+     int (*air_to_text_simplified)(void *ctx, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn);
+     // Metal 146: the same with a pass LEVEL (1 = loop-simplify, 2 = LLVM's CFG structurizer, see N48X_PASSES_2). NULL = level 1 only, through the entry above.
+     int (*air_to_text_level)(void *ctx, const uint8_t *air, size_t n, int level, char **text, size_t *len, char *err, size_t errn);
++    // Metal 149: LLVM text -> the library's COMPLETE reflection JSON (n48x_translate_reflected_v1; the SPIR-V it also makes is dropped). NULL = the library has no such entry.
++    int (*reflect)(void *ctx, const char *ll, size_t llLen, uint8_t **meta, size_t *metaLen, char *err, size_t errn);
+ } n48x_deps;
+ 
++// Metal 149 (20 Nov 2026): Metal links a vertex output to a fragment input by its NAME ("user(TEXCOORD1)"), the translator numbers each stage's
++// varyings on its own, in declaration order (Location 0, 1, ...). A fragment function that reads only SOME of the outputs (every pixel shader
++// of an engine that converts HLSL) then reads the wrong ones: Rise of the Tomb Raider's final copy sampled with the first output instead of the
++// texture coordinate and the whole picture was the texel at one corner: black. The trimmed .meta.json has no varyings, the complete reflection
++// has (location, name, type_name, user_semantic). This returns a malloc'ed copy of the reflection's "varyings" array text ("[...]"), or NULL.
++// The array is the one at depth 2: {"schema_version":1,...,"reflection":{...,"varyings":[...]}}.
++static inline char *n48x_vary_extract(const uint8_t *js, size_t n, size_t *outLen) {
++    static const char key[] = "\"varyings\":[";
++    const size_t kl = sizeof key - 1;
++    int depth = 0; size_t i = 0;
++    while (i < n) {
++        const uint8_t c = js[i];
++        if (c == '"') {
++            if (depth == 2 && n - i >= kl && memcmp(js + i, key, kl) == 0) {
++                const size_t a = i + kl - 1; size_t j = a; int d = 0, in = 0;
++                for (; j < n; j++) {
++                    const uint8_t x = js[j];
++                    if (in) { if (x == '\\') j++; else if (x == '"') in = 0; continue; }
++                    if (x == '"') in = 1; else if (x == '[' || x == '{') d++; else if (x == ']' || x == '}') { if (--d == 0) break; }
++                }
++                if (j >= n) return NULL;
++                const size_t l = j - a + 1; char *o = (char *)malloc(l + 1);
++                if (!o) return NULL;
++                memcpy(o, js + a, l); o[l] = 0; if (outLen) *outLen = l;
++                return o;
++            }
++            for (i++; i < n && js[i] != '"'; i++) if (js[i] == '\\') i++;   // skip the string
++            i++; continue;
++        }
++        if (c == '{' || c == '[') depth++; else if (c == '}' || c == ']') depth--;
++        i++;
++    }
++    return NULL;
++}
++// One function's varyings: reader, complete reflection, the array text. *out is malloc'ed. N48X_OK or a code (the message in err).
++static inline int n48x_vary_job(const n48x_deps *dp, const uint8_t *air, size_t airLen, char **out, size_t *outLen, char *err, size_t errn) {
++    *out = NULL; if (outLen) *outLen = 0;
++    if (!dp || !dp->air_to_text || !dp->free_text || !dp->release || !dp->reflect) { if (err && errn) snprintf(err, errn, "the translator library has no complete reflection"); return N48X_E_UNAVAILABLE; }
++    char *text = NULL; size_t tl = 0; char why[200]; why[0] = 0;
++    if (dp->air_to_text(dp->ctx, air, airLen, &text, &tl, why, sizeof why) != 0 || !text) { if (err && errn) snprintf(err, errn, "reader: %s", why); return N48X_E_READER; }
++    uint8_t *meta = NULL; size_t ml = 0;
++    const int tr = dp->reflect(dp->ctx, text, tl, &meta, &ml, why, sizeof why);
++    dp->free_text(dp->ctx, text);
++    if (tr != 0 || !meta) { if (err && errn) snprintf(err, errn, "translator code %d: %s", tr, why); return N48X_E_REFUSED; }
++    *out = n48x_vary_extract(meta, ml, outLen);
++    dp->release(dp->ctx, meta, ml);
++    if (!*out) { if (err && errn) snprintf(err, errn, "the reflection has no varyings array"); return N48X_E_IO; }
++    return N48X_OK;
++}
++
+ // Metal 144 (20 Nov 2026): is this module the translator's FLATTENED control flow? When its structured tier refuses a function (one refused
+ // shape is enough: a loop left by a break from nested ifs, "selection:nested-exit-bypass"), the translator emits one dispatcher loop with a
+ // switch over the basic blocks. Every value then lives across that loop; measured on the card with the tiled light-culling kernel of Rise of
+@@ -804,6 +857,7 @@
+     void (*freep)(uint8_t *, size_t);
+     int (*translate_linked)(const uint8_t *, size_t, const uint32_t *, const void *, size_t, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // build 18 (P3), ABI 2
+     void (*set_rsc)(uint32_t);   // Metal 40: optional (n48x_set_raster_sample_count)
++    int (*translate_reflected)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // Metal 149: optional (n48x_translate_reflected_v1)
+ } n48x_xlib;
+ static inline int n48x_xlib_load(n48x_xlib *x, const char *path, char *err, size_t errn) {
+     memset(x, 0, sizeof *x);
+@@ -814,6 +868,7 @@
+     *(void **)&x->freep = dlsym(h, "n48x_free");
+     *(void **)&x->translate_linked = dlsym(h, "n48x_translate_linked");
+     *(void **)&x->set_rsc = dlsym(h, "n48x_set_raster_sample_count");   // Metal 40: optional
++    *(void **)&x->translate_reflected = dlsym(h, "n48x_translate_reflected_v1");   // Metal 149: optional
+     if (!x->abi_version || !x->translate || !x->freep || !x->translate_linked) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library lacks the n48x_* entry points: %s", path); return -1; }
+     if (x->abi_version() != N48X_ABI_VERSION) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library has an unknown ABI version: %s", path); return -1; }
+     x->h = h;
+@@ -829,6 +884,12 @@
+     return ((n48x_real *)c)->xl.translate((const uint8_t *)ll, ll_len, local, spv, sl, meta, ml, e, en);
+ }
+ static inline void n48x_real_release(void *c, uint8_t *p, size_t n) { ((n48x_real *)c)->xl.freep(p, n); }
++static inline int n48x_real_reflect(void *c, const char *ll, size_t ll_len, uint8_t **meta, size_t *ml, char *e, size_t en) {   // Metal 149
++    n48x_real *r = (n48x_real *)c; uint8_t *spv = NULL; size_t sl = 0;
++    const int rc = r->xl.translate_reflected((const uint8_t *)ll, ll_len, NULL, &spv, &sl, meta, ml, e, en);
++    if (spv) r->xl.freep(spv, sl);
++    return rc;
++}
+ static inline void n48x_real_set_rsc(void *c, uint32_t rsc) { if (((n48x_real *)c)->xl.set_rsc) ((n48x_real *)c)->xl.set_rsc(rsc); }
+ // The library's N48xDep: { symbol, symbol_len, ll, ll_len }.
+ typedef struct { const uint8_t *symbol; size_t symbol_len; const uint8_t *ll; size_t ll_len; } n48x_cdep;
+@@ -849,6 +910,7 @@
+     dp->set_rsc = r->xl.set_rsc ? n48x_real_set_rsc : NULL;
+     dp->air_to_text_simplified = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_simplified : NULL;   // Metal 144
+     dp->air_to_text_level = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_level : NULL;   // Metal 146
++    dp->reflect = r->xl.translate_reflected ? n48x_real_reflect : NULL;   // Metal 149
+     return 0;
+ }
+ 
+@@ -862,6 +924,7 @@
+     n48x_ldep *deps; size_t nd;   // build 18 (P3): owned copies (name + bitcode) of the linked dependencies
+     uint32_t rsc;                 // Metal 40: raster sample count for this translation (0 = none); part of the caller's key, so jobs never mix
+     int refs, done, rc; char err[256];
++    int mode; char *out; size_t outLen;   // Metal 149: mode 1 = a varyings job (n48x_vary_job): nothing is written, the array text comes back in out
+ } n48x_job;
+ typedef struct n48x_engine {
+     pthread_mutex_t mu; pthread_cond_t cvWork, cvDone;
+@@ -888,7 +951,7 @@
+ }
+ static inline void n48x_job_unref(n48x_engine *e, n48x_job *j) {   // caller holds e->mu
+     (void)e;
+-    if (--j->refs == 0) { for (size_t i = 0; i < j->nd; i++) { free((void *)j->deps[i].symbol); free((void *)j->deps[i].air); } free(j->deps); free(j->air); free(j); }
++    if (--j->refs == 0) { for (size_t i = 0; i < j->nd; i++) { free((void *)j->deps[i].symbol); free((void *)j->deps[i].air); } free(j->deps); free(j->air); free(j->out); free(j); }
+ }
+ static inline void *n48x_worker_main(void *arg) {
+     n48x_engine *e = (n48x_engine *)arg;
+@@ -907,6 +970,7 @@
+         pthread_mutex_unlock(&e->mu);
+         int rc;
+         if (!e->ready) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "%s", e->loadErr[0] ? e->loadErr : "translator unavailable"); }
++        else if (j->mode == 1) rc = n48x_vary_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);   // Metal 149
+         else {
+             if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .crash
+             if (j->rsc && !e->deps.set_rsc) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "the translator library cannot take a raster sample count"); }
+@@ -982,6 +1046,47 @@
+     pthread_mutex_unlock(&e->mu);
+     return rc;
+ }
++// Metal 149: one function's varyings (see n48x_vary_extract). sha: the plain sha-256 of the bitcode. Waits up to waitMs; *out is a malloc'ed copy of the array text.
++#define N48X_VARY_DIR "vary:"   // the job's "directory": only a name that keeps these jobs apart from translations of the same sha
++static inline int n48x_engine_run_vary(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
++    if (err && errn) err[0] = 0;
++    *out = NULL; if (outLen) *outLen = 0;
++    if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
++    if (!n48x_sha_ok(sha)) return N48X_E_IO;
++    pthread_mutex_lock(&e->mu);
++    n48x_job *j = n48x_find_job(e, N48X_VARY_DIR, sha);
++    if (j) j->refs++;
++    else {
++        j = (n48x_job *)calloc(1, sizeof *j);
++        uint8_t *copy = (uint8_t *)malloc(airLen);
++        if (!j || !copy) { free(j); free(copy); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
++        memcpy(copy, air, airLen);
++        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = 1;
++        snprintf(j->dir, sizeof j->dir, "%s", N48X_VARY_DIR); memcpy(j->sha, sha, 65);
++        if (!e->started) {
++            pthread_t t;
++            if (n48x_spawn(&t, n48x_worker_main, e, e->stack) != 0) { j->refs = 1; n48x_job_unref(e, j); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
++            e->started = 1;
++        }
++        if (e->tail) e->tail->next = j; else e->head = j;
++        e->tail = j;
++        pthread_cond_signal(&e->cvWork);
++    }
++    int rc = N48X_E_TIMEOUT;
++    if (waitMs > 0) {
++        struct timeval tv; gettimeofday(&tv, NULL);
++        struct timespec ts; ts.tv_sec = tv.tv_sec + waitMs / 1000; ts.tv_nsec = (long)tv.tv_usec * 1000 + (long)(waitMs % 1000) * 1000000L;
++        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
++        while (!j->done) { if (pthread_cond_timedwait(&e->cvDone, &e->mu, &ts) == ETIMEDOUT) break; }
++    }
++    if (j->done) {
++        rc = j->rc; if (err && errn) snprintf(err, errn, "%s", j->err);
++        if (rc == N48X_OK && j->out) { char *o = (char *)malloc(j->outLen + 1); if (o) { memcpy(o, j->out, j->outLen + 1); *out = o; if (outLen) *outLen = j->outLen; } else rc = N48X_E_IO; }
++    }
++    n48x_job_unref(e, j);
++    pthread_mutex_unlock(&e->mu);
++    return rc;
++}
+ // The unlinked request (every caller before build 18).
+ static inline int n48x_engine_run(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, int waitMs, char *err, size_t errn) {
+     return n48x_engine_run_linked(e, dir, sha, fname, air, airLen, NULL, 0, waitMs, err, errn);

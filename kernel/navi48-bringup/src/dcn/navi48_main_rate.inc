@@ -1,0 +1,316 @@
+// 0.1.5 (global monitor modes, step 2b): the refresh rate of the MAIN display when its monitor is NOT the qualified one, on any RDNA4 card.
+// Off unless NVRAM navi48-mainrates=1 (read once by the native boot). Included after navi48_dp2_model.inc, inside n48dcn.
+//
+// What it is: the second display's engine (navi48_dp2_rate.inc, proven at 120 / 144 / 165 Hz) run for PIPE 0. The step list is
+// n48dp2r::build(..., pipe 0, lanes) (host test tests/g1: the pipe-1 plans are unchanged, the pipe-0 plans name no pipe-1 register);
+// the writer, the executor and the allow-list are dp2e's; only the pipe's own registers differ: OTG0 (frame counter, control), HUBP0,
+// DP DTO0, and the main connector (virtual connector 1: the register accessors exchange it with the real one, n48_portswap).
+// The mode table is the monitor's own (n48dp2m::build_modes_base on its EDID, boot mode = id 1 = the EDID's preferred timing, which
+// must be exactly what OTG0 scans), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
+// The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
+// Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
+namespace {
+struct MainRates {
+    uint32_t on = 0, ready = 0, rate = 0;           // switch, table published, the id OTG0 is verified to scan (0 = unknown)
+    uint32_t linkKhz = 0, lanes = 0, dppKhz = 0, dispKhz = 0;
+    uint32_t seenChanges = 0, tries = 0; uint64_t nextAtNs = 0;
+    uint32_t changes = 0, failures = 0, gaveUp = 0;
+    n48dp2r::Table tb{};
+    n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
+    Edid::DetailedTiming base{};
+};
+MainRates gMain;
+volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
+thread_call_t gMainCall = nullptr;
+volatile uint32_t gMainClosing = 0;
+constexpr uint32_t kMainConn = 1u;                   // the main display's VIRTUAL connector (n48_portswap exchanges it with the real one)
+constexpr uint32_t kOtg0Control = 0x1b43u, kOtg0Frame = 0x1b4du, kHubp0Cntl = 0x05f4u, kDto0Modulo = 0x82u;
+inline n48dp2::Regs mainRegs() { return n48dp2::regs(kMainConn); }
+bool mRegOwned(void *) { return gDcn.dev && gDcn.armed; }
+bool mRegRead(void *, uint32_t a, uint32_t *w) { if (!gDcn.dev || uint64_t(a) >= gDcn.dev->rmmioSize / 4) return false; *w = dcn_rreg(&gDcn, a); return *w != UINT32_MAX; }
+// The display / DPP clocks the card runs now (DFS / DENTIST readback, the prehold's snapshot). false = not readable or not settled.
+bool mainClocks(uint32_t &dispKhz, uint32_t &dppKhz) {
+    dispKhz = dppKhz = 0u;
+    if (!gDcn.dev) return false;
+    const n48shared::Registers r{nullptr, gDcn.seg[1], gDcn.dev->rmmioSize / 4, mRegOwned, mRegRead, nullptr};
+    n48shared::Snapshot s{};
+    if (!r.snapshot(s) || !s.clock.ok || !s.clock.dentAgree || !s.clock.chgDone) return false;
+    dispKhz = s.clock.dispKhz; dppKhz = s.clock.dppKhz;
+    return dispKhz != 0u && dppKhz != 0u;
+}
+// The model's image for a timing on pipe 0: the main display alone, or beside the second display at the rate it scans now.
+bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
+    n48dml_stream s[2]; n48dml_clocks c{};
+    unsigned n = 1u;
+    s[0] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
+    Edid::DetailedTiming t2{};
+    if (dp2e::gUp && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {
+        s[1] = n48dml_stream{ t2.hActive, t2.vActive, t2.hTotal(), t2.vTotal(), t2.hSyncOffset, t2.vSyncOffset, t2.hSyncWidth, t2.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
+        n = 2u;
+    }
+    c = n48dml_clocks{ gMain.dispKhz, { gMain.dppKhz, n == 2u ? n48dp2r::kPipe1DppKhz : gMain.dppKhz } };
+    n48dml_out *o = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
+    if (!o) return false;
+    const n48dml_mem mem = { dp2e::dml_alloc, dp2e::dml_release };
+    int rc = n48dml_run(s, n, &c, &mem, o);
+    bool ok = rc == N48DML_OK && n48dp2r::image_from_model(o->stream[0], t, img, gMain.dppKhz);
+    if (ok) {      // support with the detile buffer pipe 0 really has at boot (192 KiB, DET0_CTRL 0x303), as the second display's run 2
+        c.det_kb[0] = n48dp2r::kPipe1DetKb; c.det_kb[1] = n48dp2r::kPipe1DetKb;
+        rc = n48dml_run(s, n, &c, &mem, o);
+        ok = rc == N48DML_OK && n48dp2r::top_ok(o->stream[0], gMain.dppKhz);
+    }
+    IOFree(o, sizeof(n48dml_out));
+    return ok;
+}
+// pipe 0's 40 model fields, read twice (they must not move), and they must describe exactly the boot mode
+bool main_capture(n48dp2r::Image &img) {
+    n48dp2r::Image a{}, b{};
+    for (int pass = 0; pass < 2; ++pass) {
+        n48dp2r::Image &v = pass ? b : a;
+        for (unsigned i = 0; i < n48dp2r::kFields; ++i) {
+            const n48dp2r::Field f = n48dp2r::field_p(0u, i);
+            const uint32_t r = dp2e::rd(f.reg);
+            if (r == 0xffffffffu) return false;
+            v.bits[i] = r & f.mask;
+        }
+        v.valid = true;
+    }
+    if (memcmp(a.bits, b.bits, sizeof a.bits) != 0 || !n48dp2r::image_matches(a, gMain.base)) return false;
+    img = a;
+    return true;
+}
+// The main RDNA4FB service (exactly one, on our PCI device), retained; nullptr when none.
+IOService *main_fb() {
+    if (!gDcn.owner) return nullptr;
+    auto *pci = gDcn.owner->getProvider(); if (!pci) return nullptr;
+    auto *it = pci->getChildIterator(gIOServicePlane); if (!it) return nullptr;
+    IOService *fb = nullptr; unsigned found = 0;
+    while (auto *o = it->getNextObject()) if (auto *s = OSDynamicCast(IOService, o)) if (s->metaCast("RDNA4FB")) { ++found; if (!fb) { fb = s; fb->retain(); } }
+    it->release();
+    if (found != 1u || !fb || fb->isInactive() || fb->getProvider() != pci) { if (fb) fb->release(); return nullptr; }
+    return fb;
+}
+bool main_call(n48mainrates::Msg &q, n48mainrates::Msg &r) {
+    IOService *fb = main_fb(); if (!fb) return false;
+    bool ok = false;
+    if (const OSSymbol *sym = OSSymbol::withCString(N48_MAIN_RATES_FUNCTION)) {
+        r = n48mainrates::Msg{};
+        ok = fb->callPlatformFunction(sym, false, gDcn.owner, &q, &r, nullptr) == kIOReturnSuccess && r.version == n48mainrates::kVersion && r.size == sizeof(r);
+        sym->release();
+    }
+    fb->release();
+    return ok;
+}
+void main_publish_now(uint32_t id, uint32_t milliHz) {
+    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
+    if (q && r) { *q = n48mainrates::Msg{}; q->op = n48mainrates::OpNow; q->now = id; q->nowMilliHz = milliHz; (void)main_call(*q, *r); }
+    if (q) IODelete(q, n48mainrates::Msg, 1);
+    if (r) IODelete(r, n48mainrates::Msg, 1);
+}
+}  // namespace
+
+bool mainRateBusy() { return __atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) != 0u; }
+
+// The change. Everything in the report (the second display's report type: its rate_* fields). out->rc 0 = OTG0 scans `mode`.
+void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
+    using namespace dp2e;
+    const uint64_t t0 = us_now();
+    *out = {}; out->version = 1; out->connector = kMainConn;
+    out->rate_want = mode; out->rate_from = gMain.rate; out->rate_now = gMain.rate; out->stage = 50;
+    if (!gMain.ready || !dpMainForeign() || !n48dp2r::find(gMain.tb, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }
+    if (mode == gMain.rate) { out->rc = N48DP2_OK; return; }
+    if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
+    if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
+    struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    const n48dp2::Regs R0 = mainRegs();
+    RateRun x{ out, t0 + 6000000ull, false, false, 0u };
+    const uint32_t otg = rd(abs2(kOtg0Control)), vs = rd(abs2(R0.kVidStream));
+    if (gMain.rate == 0u || (otg & 0x10001u) != 0x10001u || (vs & 0x10001u) != 0x10001u) { out->rc = N48DP2_STATE; out->reason = 54; out->reg = abs2(R0.kVidStream); out->value = vs; out->expect = otg; return; }
+    if (!gMain.boot.valid) {
+        if (gMain.rate != 1u || !main_capture(gMain.boot)) { out->rc = N48DP2_STATE; out->reason = 41; N48LOG("main rates: the boot mode's image could not be captured from pipe 0 (is OTG0 at the boot mode?)"); return; }
+        N48LOG("main rates: boot image of pipe 0 captured (%u fields)", n48dp2r::kFields);
+    }
+    const uint32_t modulo = rd(abs1(kDto0Modulo));
+    struct Work { ModeSet::Plan scratch; n48dp2r::Plan plan, back; };
+    Work *w = static_cast<Work *>(IOMalloc(sizeof(Work)));
+    if (!w) { out->rc = N48DP2_STATE; out->reason = 55; return; }
+    const uint32_t from = gMain.rate;
+    out->stage = 52;
+    const n48dp2r::Why why = n48dp2r::build(gMain.tb, mode, from, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->plan, nullptr, 0u, 0u, gMain.lanes);
+    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gMain.tb, from, mode, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->back, nullptr, 0u, 0u, gMain.lanes) : why;
+    if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) {
+        out->rc = N48DP2_RATE; out->reason = 60u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack); out->reg = abs1(kDto0Modulo); out->value = modulo; out->expect = gMain.linkKhz;
+        N48LOG("main rates: mode %u -> %u: no plan (reason %u; DTO0 modulo %u, link %u kHz x %u lanes)", from, mode, out->reason, modulo, gMain.linkKhz, gMain.lanes);
+        IOFree(w, sizeof(Work)); return;
+    }
+    out->stage = 53;
+    for (int k = 0; k < 2 && !out->rc; ++k) {                                                                       // both directions judged by the allow-list before the first write
+        const n48dp2r::Plan &p = k ? w->back : w->plan;
+        for (unsigned i = 0; i < p.count; ++i) {
+            const ModeSet::Step &s = p.steps[i].op;
+            if (s.op != ModeSet::Op::Write && s.op != ModeSet::Op::Update) continue;
+            const char *whyNot = nullptr;
+            if (dcn41_allow_classify(n48dp2r::address(s), gDcn.allow.mmio_dwords, nullptr, &whyNot) != DCN41_ALLOW_OK) { out->rc = N48DP2_ALLOW; out->reason = 70; out->reg = n48dp2r::address(s); out->rate_step = i; break; }
+        }
+    }
+    if (out->rc) { N48LOG("main rates: mode %u -> %u refused by the write allow-list (step %u, reg 0x%x)", from, mode, out->rate_step, out->reg); IOFree(w, sizeof(Work)); return; }
+    N48LOG("main rates: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO0 reference %u Hz, link %u kHz x %u lanes", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
+           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gMain.linkKhz, gMain.lanes);
+    auto measure = [&](const n48dp2r::Plan &p, uint32_t stage, RateRun &run) -> bool {
+        const uint32_t expect = n48dp2r::milli_hz(p.pix_khz, p.htotal, p.vtotal);
+        IOSleep(30);
+        const uint64_t a = us_now(); const uint32_t f0 = rd(abs2(kOtg0Frame));
+        IOSleep(300);
+        const uint64_t b = us_now(); const uint32_t f1 = rd(abs2(kOtg0Frame));
+        const uint32_t frames = (f1 - f0) & 0xffffffu;
+        run.r->rate_frames = frames; run.r->rate_window_us = (uint32_t)(b - a); run.r->rate_expect_mhz = expect; run.r->rate_mhz = n48dp2r::measured_mhz(frames, b - a);
+        if (f0 == 0xffffffffu || f1 == 0xffffffffu) return rate_stop(run, stage, 20, abs2(kOtg0Frame), f1);
+        return n48dp2r::rate_ok(expect, frames, b - a) || rate_stop(run, stage, 21, abs2(kOtg0Frame), run.r->rate_mhz, expect);
+    };
+    auto check = [&](RateRun &run) -> bool {
+        const uint32_t v = rd(abs2(R0.kVidStream));
+        run.r->rate_stream = v; run.r->rate_fifo = rd(abs2(R0.kFifo0)); run.r->rate_hubp = rd(abs2(kHubp0Cntl));
+        return ((v & 0x10000u) && (v & 1u)) || rate_stop(run, 56, 30, abs2(R0.kVidStream), v, 0x10001);
+    };
+    const uint64_t p0 = us_now();
+    bool ok = rate_execute(x, w->plan, 54);
+    out->rate_plan_us = (uint32_t)(us_now() - p0);
+    ok = ok && measure(w->plan, 55, x) && check(x);
+    if (ok) { gMain.rate = mode; ++gMain.changes; }
+    else {
+        ++gMain.failures;
+        N48LOG("main rates: mode %u -> %u STOPPED at stage %u reason %u step %u of %u (reg 0x%x value 0x%x expect 0x%x); written %u", from, mode, out->stage, out->reason, out->rate_step, out->rate_steps,
+               out->reg, out->value, out->expect, x.mutated ? 1u : 0u);
+        if (x.mutated) {
+            Navi48Dp2Report *br = IONew(Navi48Dp2Report, 1);
+            bool back = false;
+            if (br) {
+                memset(br, 0, sizeof(*br));
+                RateRun y{ br, us_now() + 2500000ull, false, false, 0u };
+                back = rate_execute(y, w->back, 57) && measure(w->back, 58, y) && check(y);
+                N48LOG("main rates: the way back to mode %u %s (stage %u reason %u step %u; measured %u mHz, expected %u)", from, back ? "is verified" : "FAILED", br->stage, br->reason, br->rate_step, br->rate_mhz, br->rate_expect_mhz);
+                IODelete(br, Navi48Dp2Report, 1);
+            }
+            out->rate_restored = back ? 1u : 0u;
+            if (!back) gMain.rate = 0u;      // unknown: every later request is refused
+        }
+    }
+    out->rate_mutated = x.mutated ? 1u : 0u; out->rate_now = gMain.rate;
+    if (x.mutated) {      // the main scanout's frame counter and the main vblank sample start again from the new raster
+        if (IOLock *l = scan_lock()) { IOLockLock(l); uint32_t raw = 0; if (dcn41_otg_get_frame_count(&gDcn.d, 0u, &raw) == DCN41_OK) (void)n48scan::fc_rebase(gScan.fc, raw); IOLockUnlock(l); }
+        gVbl.valid = 0u;
+    }
+    if (ok) out->rc = N48DP2_OK;
+    out->us = us_now() - t0;
+    N48LOG("main rates: rc %u; OTG0 scans mode %u (%u frames in %u us = %u mHz, plan %u mHz); stream 0x%08x FIFO 0x%08x HUBP0 0x%08x; steps took %u us, %u optional wait(s) missed; %llu us",
+           out->rc, out->rate_now, out->rate_frames, out->rate_window_us, out->rate_mhz, out->rate_expect_mhz, out->rate_stream, out->rate_fifo, out->rate_hubp, out->rate_plan_us, out->rate_soft, (unsigned long long)out->us);
+    IOFree(w, sizeof(Work));
+}
+
+namespace {
+void mainRatesTick(thread_call_param_t, thread_call_param_t) {
+    if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
+    uint32_t delayMs = 500u;
+    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
+    if (q && r) {
+        *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
+        if (main_call(*q, *r) && r->wanted >= 1u && r->wanted <= n48mainrates::kMaxRows) {
+            const uint64_t now = ::now_ns();
+            if (r->changes != gMain.seenChanges) { gMain.seenChanges = r->changes; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u; }
+            const bool settled = now >= r->changedAtNs && now - r->changedAtNs >= n48mainrates::SettleNs && now >= gMain.nextAtNs;
+            if (r->wanted != gMain.rate && gMain.rate != 0u && !gMain.gaveUp && settled && n48dp2r::find(gMain.tb, r->wanted)) {
+                Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
+                if (rep) {
+                    N48LOG("main rates: macOS selected mode %u (change %u); OTG0 scans %u: changing", r->wanted, r->changes, gMain.rate);
+                    mainRateSet(r->wanted, rep);
+                    ++gMain.tries;
+                    if (rep->rc == N48DP2_OK) main_publish_now(gMain.rate, rep->rate_mhz);
+                    else {
+                        if (rep->rate_mutated || gMain.tries >= n48mainrates::MaxTries) gMain.gaveUp = 1u;   // undone (or tried enough): not again for this request
+                        gMain.nextAtNs = now + n48mainrates::RetryNs;
+                        main_publish_now(gMain.rate, 0u);                                                     // RDNA4FB reports what really scans
+                    }
+                    char text[120];
+                    snprintf(text, sizeof(text), "wanted %u, scans %u: rc %u reason %u (%u mHz measured); changes %u, failures %u", r->wanted, gMain.rate, rep->rc, rep->reason, rep->rate_mhz, gMain.changes, gMain.failures);
+                    if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", text);
+                    IODelete(rep, Navi48Dp2Report, 1);
+                }
+            }
+        } else delayMs = 2000u;
+    }
+    if (q) IODelete(q, n48mainrates::Msg, 1);
+    if (r) IODelete(r, n48mainrates::Msg, 1);
+    if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || gMain.rate == 0u) return;
+    uint64_t deadline = 0; clock_interval_to_deadline(delayMs, kMillisecondScale, &deadline);
+    thread_call_enter_delayed(gMainCall, deadline);
+}
+}  // namespace
+
+// From the native boot, once, after a FOREIGN main display went ACTIVE. edid = the main display's EDID as RDNA4FB read it.
+// 0 = the table was handed to RDNA4FB and the rate follows macOS; anything else = not started (the reason is logged and in
+// Navi48,MainRates). Nothing is written to the card here.
+uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
+    using namespace dp2e;
+    if (gMain.ready || !dpMainForeign()) return 1u;
+    auto note = [&](uint32_t rc, const char *why) { char t[160]; snprintf(t, sizeof(t), "not started: %s", why); if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t); N48LOG("main rates: %s", t); return rc; };
+    if (!edid || len < 128u) return note(2u, "no EDID of the main display");
+    Edid::DetailedTiming base{};
+    if (!Edid::preferredTiming(edid, len, base) || base.interlaced) return note(3u, "no usable preferred timing in the EDID");
+    // OTG0 must scan exactly that raster (the firmware lit the preferred timing)
+    uint32_t ht1 = 0, vt1 = 0; bool en = false; uint32_t aw = 0, ah = 0;
+    if (dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) != DCN41_OK || !en || aw != base.hActive || ah != base.vActive) return note(4u, "OTG0 does not scan the EDID's preferred size");
+    if (dcn41_otg_get_totals(&gLr.d, 0u, &ht1, &vt1) != DCN41_OK || ht1 + 1u != base.hTotal() || vt1 + 1u != base.vTotal()) return note(5u, "OTG0's totals are not the EDID's preferred timing");
+    // the link the firmware trained: symbol clock from the stream's M / N (M = N x pixel clock / symbol clock), lanes from DP_CONFIG
+    const n48dp2::Regs R0 = mainRegs();
+    const uint32_t m = rd(abs2(R0.kVidM)) & 0xffffffu, n = rd(abs2(R0.kVidN)) & 0xffffffu, cfg = rd(abs2(R0.kConfig));
+    if (!m || !n || m == 0xffffffu || cfg == 0xffffffffu) return note(6u, "the stream's M / N are not readable");
+    const uint32_t linkKhz = (uint32_t)((uint64_t)base.pixelClockKHz * n / m);
+    const uint32_t lanesField = cfg & 3u, lanes = lanesField == 3u ? 4u : lanesField == 1u ? 2u : lanesField == 0u ? 1u : 0u;
+    // the standard symbol clocks (RBR 162, HBR 270, HBR2 540, HBR3 810 MHz), within 1 %
+    static const uint32_t kStd[] = { 162000u, 270000u, 540000u, 810000u };
+    uint32_t link = 0u;
+    for (uint32_t s : kStd) if (linkKhz * 100ull >= s * 99ull && linkKhz * 100ull <= s * 101ull) link = s;
+    if (!link || !lanes) { char t[96]; snprintf(t, sizeof(t), "link not understood (%u kHz from M %u / N %u, lanes field %u)", linkKhz, m, n, lanesField); return note(7u, t); }
+    uint32_t dispKhz = 0, dppKhz = 0;
+    if (!mainClocks(dispKhz, dppKhz)) return note(8u, "the display clocks are not readable / not settled");
+    gMain.linkKhz = link; gMain.lanes = lanes; gMain.dispKhz = dispKhz; gMain.dppKhz = dppKhz; gMain.base = base;
+    // the table: the monitor's own timings of this size that the link carries and the model plans for pipe 0
+    n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
+    if (!tb) return note(9u, "no memory");
+    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u);
+    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
+    uint32_t rc = 0u;
+    if (!q || !r) rc = note(9u, "no memory");
+    else {
+        *q = n48mainrates::Msg{}; q->op = n48mainrates::OpTable;
+        for (uint32_t i = 0; i < tb->n && q->count < n48mainrates::kMaxRows; ++i) {
+            const n48dp2r::Mode &md = tb->m[i];
+            if (md.id > n48mainrates::kMaxRows || md.t.hActive != base.hActive || md.t.vActive != base.vActive) continue;
+            if (md.t.pixelClockKHz > n48dp2r::link_max_khz(link, lanes)) continue;      // what this link carries (the builder assumed 4 lanes)
+            n48mainrates::Row &row = q->rows[q->count++];
+            row.id = md.id; row.milliHz = md.t.refreshMilliHz(); row.pixKhz = md.t.pixelClockKHz; row.hTotal = md.t.hTotal(); row.vTotal = md.t.vTotal();
+            row.width = md.t.hActive; row.height = md.t.vActive;
+        }
+        N48LOG("main rates: link %u kHz x %u lanes, clocks disp %u / dpp %u kHz; %u mode(s) of %ux%u from the EDID (%u in the table)", link, lanes, dispKhz, dppKhz, q->count, base.hActive, base.vActive, tb->n);
+        for (uint32_t i = 0; i < q->count; ++i) N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal);
+        if (q->count < 2u) rc = note(10u, "the monitor offers no other rate this link carries");
+        else if (!n48mainrates::table_ok(*q)) rc = note(11u, "the table is not well formed");
+        else if (!main_call(*q, *r) || !r->accepted) rc = note(12u, "RDNA4FB did not take the list (switch off there, or macOS already asked for its modes)");
+        else {
+            gMain.tb = *tb; gMain.rate = 1u; gMain.ready = 1u;
+            gMainCall = thread_call_allocate_with_options(mainRatesTick, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+            if (gMainCall) { uint64_t deadline = 0; clock_interval_to_deadline(1000, kMillisecondScale, &deadline); thread_call_enter_delayed(gMainCall, deadline); }
+            char t[96]; snprintf(t, sizeof(t), "ready: %u modes, link %u kHz x %u, scans mode 1", q->count, link, lanes);
+            if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t);
+            N48LOG("main rates: %s", t);
+        }
+    }
+    if (q) IODelete(q, n48mainrates::Msg, 1);
+    if (r) IODelete(r, n48mainrates::Msg, 1);
+    IOFree(tb, sizeof(n48dp2r::Table));
+    return rc;
+}
+void mainRatesClose() {
+    __atomic_store_n(&gMainClosing, 1u, __ATOMIC_RELEASE);
+    if (gMainCall) (void)thread_call_cancel_wait(gMainCall);
+}

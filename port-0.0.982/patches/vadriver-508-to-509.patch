@@ -1,0 +1,79 @@
+diff -ruN -x *.o ../va-bridge-508/Makefile ../va-bridge/Makefile
+--- ../va-bridge-508/Makefile	2026-11-24 07:23:22
++++ ../va-bridge/Makefile	2026-11-24 07:23:47
+@@ -95,7 +95,7 @@
+ n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
+ $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
+ 	mkdir -p $(N48R)/Contents/MacOS
+-	sed -e 's|<string>0.0.1</string>|<string>0.5.8</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>508</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
++	sed -e 's|<string>0.0.1</string>|<string>0.5.9</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>509</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+ 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
+ 	rm -rf $@.dSYM
+ 	codesign --force --sign - $(N48R)
+diff -ruN -x *.o ../va-bridge-508/src/bridge.c ../va-bridge/src/bridge.c
+--- ../va-bridge-508/src/bridge.c	2026-11-24 07:23:22
++++ ../va-bridge/src/bridge.c	2026-11-24 07:23:47
+@@ -5,6 +5,15 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <time.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <os/log.h>
++/* 0.5.9: a few lines about the surface output path, always in the unified log (subsystem com.navi48.va, category bridge) */
++__attribute__((format(printf, 1, 2))) static void n48e_bridge(const char *format, ...) {
++    static os_log_t lg; if (!lg) lg = os_log_create("com.navi48.va", "bridge");
++    char text[400]; va_list ap; va_start(ap, format); vsnprintf(text, sizeof text, format, ap); va_end(ap);
++    os_log_error(lg, "N48VA: %{public}s", text);
++}
+ static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+ 
+ #define MAX_BO_BYTES (64u * 1024u * 1024u)
+@@ -202,18 +211,38 @@
+  * plane at a multiple of 256 after at least align(height, 16) luma rows and with room for its rows. Otherwise, or when the kernel cannot
+  * wire it this time (no N48V_FLAG_SURFACE in the reply), the picture comes through the view and is copied as before. */
+ static int surface_target(struct n48_bridge *b, const struct n48_nv12_view *dst, uint32_t height, struct n48v_decode *d) {
+-    if (!b->surface_ok || !b->view || !dst || !dst->base || ((uintptr_t)dst->base & 4095u) || dst->y_offset ||
+-        dst->y_pitch != dst->uv_pitch || (dst->y_pitch & 255u) || dst->y_pitch > 16384u || dst->width > dst->y_pitch ||
+-        (dst->uv_offset & 255u)) return 0;
++    if (!b->surface_ok || !b->view || !dst || !dst->base) return 0;
++    /* 0.5.9: the luma plane may start after a header (CoreVideo's planar surfaces): the decoder's target is the LUMA address, which
++     * must be page-aligned, and the second plane is named relative to it. */
++    const char *why = NULL;
++    const uintptr_t luma = (uintptr_t)dst->base + dst->y_offset;
+     const uint64_t h16 = ((uint64_t)height + 15u) & ~15ull;
+-    if ((uint64_t)dst->uv_offset < (uint64_t)dst->y_pitch * h16) return 0;
+-    const uint64_t end = ((uint64_t)dst->uv_offset + (uint64_t)dst->y_pitch * (h16 / 2u) + 4095u) & ~4095ull;
+-    /* the kernel (review 999 #2) keeps 96 rows of its 32 MiB window free after the range, for streams that code more rows */
+-    if (end > dst->bytes || end + (uint64_t)dst->y_pitch * 96u > (32ull << 20)) return 0;
++    uint64_t chroma = 0, end = 0;
++    if (dst->y_offset > dst->bytes || dst->uv_offset < dst->y_offset) why = "plane offsets";
++    else if (luma & 4095u) why = "luma not page-aligned";
++    else if (dst->y_pitch != dst->uv_pitch) why = "plane pitches differ";
++    else if ((dst->y_pitch & 255u) || dst->y_pitch > 16384u || dst->width > dst->y_pitch) why = "pitch";
++    else if (((chroma = (uint64_t)(dst->uv_offset - dst->y_offset)) & 255u)) why = "chroma offset alignment";
++    else if (chroma < (uint64_t)dst->y_pitch * h16) why = "chroma before row align(h,16)";
++    else {
++        end = (chroma + (uint64_t)dst->y_pitch * (h16 / 2u) + 4095u) & ~4095ull;
++        /* the kernel (review 999 #2) keeps 96 rows of its 32 MiB window free after the range, for streams that code more rows */
++        if (end > dst->bytes - dst->y_offset || end + (uint64_t)dst->y_pitch * 96u > (32ull << 20)) why = "size";
++    }
++    if (why) {
++        static _Atomic int said;
++        if (atomic_fetch_add(&said, 1) < 6)
++            n48e_bridge("surface output not used (%s): base %p y_off %zu uv_off %zu pitch %zu/%zu width %u height %u alloc %zu", why,
++                        (void *)dst->base, dst->y_offset, dst->uv_offset, dst->y_pitch, dst->uv_pitch, dst->width, height, dst->bytes);
++        return 0;
++    }
+     d->reserved |= N48V_OUT_SURFACE;
+-    d->output_offset = (uint64_t)(uintptr_t)dst->base;
++    d->output_offset = (uint64_t)luma;
+     d->output_pitch = (uint32_t)dst->y_pitch;
+-    d->output_chroma_offset = (uint32_t)dst->uv_offset;
++    d->output_chroma_offset = (uint32_t)chroma;
++    {   static _Atomic int said;
++        if (!atomic_fetch_add(&said, 1))
++            n48e_bridge("surface output asked: pitch %zu, second plane at %llu, %llu KiB", dst->y_pitch, (unsigned long long)chroma, (unsigned long long)(end >> 10)); }
+     return 1;
+ }
+ static void surface_count(struct n48_bridge *b, int asked, int served) {

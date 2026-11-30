@@ -1,0 +1,13 @@
+--- metal-build/src/Navi48Device.m.172	2026-11-21 02:17:08
++++ metal-build/src/Navi48Device.m.173	2026-11-21 02:27:29
+@@ -9366,6 +9366,10 @@
+     if (sel) { const char *q = strstr(fn, "_main_"); q = q ? q + 6 : fn; if (strncmp(q, n48pb_fs, strlen(n48pb_fs)) != 0) return; }
+     [self n48EndPass];
+     NSString *lb = [NSString stringWithFormat:@"D:%s|%s:draw=%u", fn, _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];
++    // Metal 173: the raster / depth state of a selected draw, in the log (what the game asked for: compare function, depth write, bias, cull, winding)
++    if (sel) N48LOG("probe state: draw %u %s | %s: depth compare %lu write %d, bias %g clamp %g slope %g, cull %lu winding %lu raster 0x%x, viewport %g,%g %gx%g z %g..%g, scissor %lu,%lu %lux%lu, stencil ref %u/%u, vertices %lu",
++        (unsigned)_dc.draws, fn, _pso ? [_pso n48VName] : "-", _dsi.cmp, _dsi.write, (double)_bias[0], (double)_bias[1], (double)_bias[2], (unsigned long)_cull, (unsigned long)_wind, (unsigned)_m145Raster,
++        _vp.originX, _vp.originY, _vp.width, _vp.height, _vp.znear, _vp.zfar, (unsigned long)_sr.x, (unsigned long)_sr.y, (unsigned long)_sr.width, (unsigned long)_sr.height, _sref[0], _sref[1], (unsigned long)_dvc);
+     n48fd_dump_x(_cb, _tex[0], _fdLvl[0], _fdSlc[0], 'a', 0, lb, n48pb_rc, YES);
+     if (sel) for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na + _nd && k < 9; k++) att |= (_tex[k] == ft);
+         if (!att) { n48fd_dump_x(_cb, ft, 0, 0, 't', i, lb, NULL, YES); n48pb_depthdump(_cb, ft, i, lb); } }

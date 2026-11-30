@@ -1,0 +1,70 @@
+--- $HOME/rdna4-build/metal-build/src/Navi48Device.m.233	2026-11-28 21:05:33
++++ $HOME/rdna4-build/metal-build/src/Navi48Device.m	2026-11-28 21:05:05
+@@ -6886,7 +6886,8 @@
+     SEL sel = NSSelectorFromString(@"bitcodeData");
+     NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+     if (!bc.length) return nil;
+-    NSString *sha = n48_sha256hex(bc);
++    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // Metal 233: a get_num_samples function is read per pipeline sample count (its own key)
++    const uint32_t rsc233 = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
+     static NSMutableDictionary *tab; id hit;
+     @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
+     if (hit) return hit == (id)[NSNull null] ? nil : hit;
+@@ -6902,7 +6903,7 @@
+         }
+         pthread_mutex_unlock(&N48XL.mu);
+         char err[256], *out = NULL; size_t ol = 0; const uint64_t t0 = n48_now();
+-        const int rc = n48x_engine_run_vary(&N48XL.eng, sha.UTF8String, bc.bytes, bc.length, 10000, &out, &ol, err, sizeof err);
++        const int rc = n48x_engine_run_vary(&N48XL.eng, sha.UTF8String, bc.bytes, bc.length, rsc233, 10000, &out, &ol, err, sizeof err);
+         static _Atomic int told;
+         if (rc == N48X_E_TIMEOUT) {   // the worker is busy: this pipeline keeps the declaration order, the next one asks again
+             if (atomic_fetch_add(&told, 1) < 8) N48LOG("Metal 149: the varyings of %s were not ready in 10 s (worker busy); this pipeline keeps the declaration order", [[fn name] UTF8String]);
+--- $HOME/rdna4-build/metal-build/src/n48_xlate.h.232	2026-11-28 21:05:05
++++ $HOME/rdna4-build/metal-build/src/n48_xlate.h	2026-11-28 21:05:05
+@@ -1030,7 +1030,11 @@
+         pthread_mutex_unlock(&e->mu);
+         int rc;
+         if (!e->ready) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "%s", e->loadErr[0] ? e->loadErr : "translator unavailable"); }
+-        else if (j->mode == 1) rc = n48x_vary_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);   // Metal 149
++        else if (j->mode == 1) {   // Metal 149; Metal 233: a function asking air.get_num_samples is read for the pipeline's sample count (j->rsc)
++            if (j->rsc && e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);
++            rc = n48x_vary_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);
++            if (j->rsc && e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, 0);
++        }
+         else if (j->mode == 2) rc = n48x_airtext_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);   // Metal 177
+         else {
+             if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .crash
+@@ -1109,7 +1113,7 @@
+ }
+ // Metal 149: one function's varyings (see n48x_vary_extract). sha: the plain sha-256 of the bitcode. Waits up to waitMs; *out is a malloc'ed copy of the array text.
+ #define N48X_VARY_DIR "vary:"   // the job's "directory": only a name that keeps these jobs apart from translations of the same sha
+-static inline int n48x_engine_run_mode(n48x_engine *e, int mode, const char *jobdir, const char *sha, const uint8_t *air, size_t airLen, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
++static inline int n48x_engine_run_mode(n48x_engine *e, int mode, const char *jobdir, const char *sha, const uint8_t *air, size_t airLen, uint32_t rsc, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
+     if (err && errn) err[0] = 0;
+     *out = NULL; if (outLen) *outLen = 0;
+     if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
+@@ -1122,7 +1126,7 @@
+         uint8_t *copy = (uint8_t *)malloc(airLen);
+         if (!j || !copy) { free(j); free(copy); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
+         memcpy(copy, air, airLen);
+-        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = mode;
++        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = mode; j->rsc = rsc;   // Metal 233: the caller's sha already names rsc
+         snprintf(j->dir, sizeof j->dir, "%s", jobdir); memcpy(j->sha, sha, 65);
+         if (!e->started) {
+             pthread_t t;
+@@ -1148,12 +1152,12 @@
+     pthread_mutex_unlock(&e->mu);
+     return rc;
+ }
+-static inline int n48x_engine_run_vary(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
+-    return n48x_engine_run_mode(e, 1, N48X_VARY_DIR, sha, air, airLen, waitMs, out, outLen, err, errn);
++static inline int n48x_engine_run_vary(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, uint32_t rsc, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
++    return n48x_engine_run_mode(e, 1, N48X_VARY_DIR, sha, air, airLen, rsc, waitMs, out, outLen, err, errn);
+ }
+ #define N48X_AIRTEXT_DIR "<airtext>"
+ static inline int n48x_engine_run_airtext(n48x_engine *e, const char *sha, const uint8_t *air, size_t airLen, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
+-    return n48x_engine_run_mode(e, 2, N48X_AIRTEXT_DIR, sha, air, airLen, waitMs, out, outLen, err, errn);
++    return n48x_engine_run_mode(e, 2, N48X_AIRTEXT_DIR, sha, air, airLen, 0, waitMs, out, outLen, err, errn);
+ }
+ // The unlinked request (every caller before build 18).
+ static inline int n48x_engine_run(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, int waitMs, char *err, size_t errn) {

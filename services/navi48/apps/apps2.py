@@ -1,0 +1,989 @@
+#!/usr/local/navi48/python/bin/python3
+"""roadmap-4k160 apps2: application Metal, permanent (boot arguments navi48-apps=1 navi48-multisession=1 + a boot-time allow-list).
+apps3 (2026-11-10, C3): the same service; its config now ALSO switches hardware interrupts on (navi48-interrupts=0 -> 1, tried for one
+boot at 17:00 with package-irq1). The safety net below covers both: a boot that goes down reverts to the original config (no application
+arguments, interrupts off). The previous apps2 config (plan previous_after_sha256) is recognised as ours: --apply moves it to the new one.
+apps4 (2026-11-11, C5 / K4c): the same service; its config now ALSO carries navi48-userq=3 (every application session on its own MES
+user queue; tried for one boot at 02:32 with package-userq3 and kext 0.0.822). The apps2 and apps3 configs are both recognised as ours.
+The safety net is unchanged: a boot that goes down reverts to the ORIGINAL config, which also takes the user queues away. --apply
+refuses while a one-boot trial guard (package-irq1 / userq1..3) is still armed: its guard would write its own config over this one.
+
+Changes: the boot-args string of EFI/OC/config.plist, and one userland service. No kext, no restart, no EFI backup.
+  --apply         install the service and write the config with the two arguments (effective from the next boot)
+  --rollback      write the original config back and remove the service
+  --allow NAME    add an application (its executable's name) to the list; applied now if the arguments are active
+  --deny NAME     remove it, and keep the automatic discovery from adding it again
+  --auto on|off   automatic discovery: every application installed in the folders of roots.txt (default /Applications,
+                  ~/Applications, ~/Downloads, ~/Desktop, Steam's games, other volumes' top level) is added by itself, at boot and about a second after being installed
+  --status        read-only report
+  --run           (launchd, every boot) the service:
+     1. safety net: if an earlier boot with the arguments went down before its desktop was confirmed (freeze, reset,
+        forced restart), or the desktop's WindowServer dies right after it was confirmed, the ORIGINAL config is written
+        back and the service switches itself off. `--apply` turns everything on again.
+     2. once the desktop of this boot is confirmed (apps5: no longer after the 165 / 160 Hz steps): add every name of the list to the kernel.
+     3. then it stays running and adds the applications that get installed later (automatic discovery, if on).
+The same file is the installer (run from the package) and the installed service (/usr/local/navi48/apps/apps2.py).
+apps6 (17 Nov, asked for: detect the graphics card and the codec support automatically):
+  - bare tools inside an application (VideoProc's Contents/Frameworks/ffmpeg, a game's real binary next to a launcher script) are added when
+    the tool itself, or a library of the same bundle it loads, links Metal / VideoToolbox / OpenGL (Mach-O load commands, read-only);
+    at most TOOLS_PER_APP per application, after all main executables and helpers, never updater / crash / installer names
+  - the install folders are watched with kqueue: a new or replaced application is on the kernel's list about a second after it lands
+    (then re-read every second for a minute while it settles), so an application opened right after it is installed gets the GPU;
+    the full scan still runs every SCAN_PERIOD_S as a fallback
+  - hardware video codecs need nothing extra: VideoToolbox picks its hardware encoder / decoder IN the application's process from the Metal
+    device; a process the kernel refuses has no device, so VT reports no hardware codec (-12908). Allow-listed -> GPU and codecs together.
+  - the config pair follows the user's AMFI change (plan.json, stage apps6)."""
+from pathlib import Path
+import hashlib, json, os, plistlib, re, select, signal, stat, struct, subprocess, sys, tempfile, time
+
+HERE = Path(__file__).resolve().parent
+PLAN_SHA = 'ca6a9b4a2e566000af6b3151282191ee905d2621c28d18c794a5ad7142e522bf'   # RELEASE: the generic plan.json (no EFI identity, no config pair)
+BASE = Path('/usr/local/navi48/apps')
+DAEMONS = Path('/Library/LaunchDaemons')
+PLIST = 'com.navi48.apps.plist'
+SERVICE = 'system/com.navi48.apps'
+MOUNT = Path('/Volumes/EFI')   # RELEASE: config mode is refused (the installer owns config.plist); never used
+CONFIG = 'EFI/OC/config.plist'
+SUPPORT = Path('/Library/Application Support/Navi48')
+ENV = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'LANG': 'C', 'PYTHONDONTWRITEBYTECODE': '1'}
+INSTALLED = {'apps2.py': 0o644, 'plan.json': 0o644, 'n48appallow': 0o755, 'config.before.plist': 0o600, 'config.after.plist': 0o600}
+BOOT_SERVICES = ('com.navi48.desktop-startup', 'com.navi48.hdmi165', 'com.navi48.dp160')
+NAME_RE = r'[^\x00-\x1f\x7f/#]{1,64}'
+HEALTH_WAIT_S, CONFIRM_S, QUIET_WAIT_S = 300, 60, 6 * 3600
+KERNEL_MAX = 32               # the driver's allow-list size when it cannot be asked (native_g4_pure.h kMaxEntries: 32 up to 0.0.920, 128 from 0.0.921)
+KERNEL_ASK_MAX = 1024         # apps5 (15 Nov): the size the driver reports (`n48appallow list`: "... of N") is used, bounded by this
+KEY_CHARS = 16                # the driver keys on the first 16 characters of the process name (MAXCOMLEN)
+DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/Users/*/Applications/*', '/Users/*/Downloads', '/Users/*/Desktop',
+                 # apps5 (15 Nov): games outside /Applications: Steam's game folders (RELEASE: no machine-specific volume names)
+                 '/Users/*/Library/Application Support/Steam/steamapps/common/*',
+                 # apps6: the top of every mounted volume / disk image (an application opened straight from its .dmg)
+                 '/Volumes/*')
+HELPER_DIRS = ('Contents/Frameworks', 'Contents/Helpers', 'Contents/Library/LoginItems', 'Contents/XPCServices')
+# Which nested helper bundles get an entry: only the ones that do GPU work. Chromium / Electron name that process
+# "<App> Helper (GPU)" (or "... GPU)"), and some builds use the plain "<App> Helper". Updaters, installers, renderers, alert
+# and indexing helpers never open a Metal device of their own and would only use up the kernel's entries.
+def gpu_helper(name):
+    return 'GPU' in name or name.endswith(' Helper')
+SCAN_PERIOD_S = 10            # apps6: fallback full scan (was 30); the folders are also watched with kqueue
+BURST_S, BURST_STEP_S = 60, 1 # after a change in a watched folder: scan every second for a minute (a copy lands in pieces) ...
+BURST_FAST_S, BURST_FAST_STEP_S = 3, 0.1  # ... and every 0.1 s for the first 3 s (the folder event comes before Info.plist is written)
+SETTLE_S = 120                # a bundle changed less than this long ago (ctime) is re-read at every scan, not served from the cache
+# apps6: bare executables inside a bundle (no Info.plist of their own). Folder, how many levels below it.
+# apps6b (17 Nov 10:45): + Electron's unpacked native modules (Streamlabs' video engine obs64 sits at
+# Resources/app.asar.unpacked/node_modules/obs-studio-node/bin/obs64), bounded by TOOL_LIST_BUDGET folder listings per application
+TOOL_DIRS = (('Contents/MacOS', 0), ('Contents/Frameworks', 0), ('Contents/Helpers', 0), ('Contents/Resources', 1), ('Contents/Resources/app.asar.unpacked', 5))
+TOOLS_PER_APP = 6
+TOOL_LIST_BUDGET = 600
+# a bundled UI toolkit links Metal / OpenGL only to draw windows: never followed when looking for a tool's GPU use
+UI_FRAMEWORK = re.compile(r'^(Electron Framework|Chromium Embedded Framework|Qt\w*|Sparkle|Squirrel|Mantle|ReactiveObjC)$')
+GPU_FRAMEWORKS = frozenset(('Metal', 'MetalKit', 'MetalPerformanceShaders', 'MetalPerformanceShadersGraph', 'MetalFX', 'VideoToolbox', 'OpenGL'))
+GENERIC_TOOL = re.compile(r'(?i)updat|crash|report|install|relaunch|uninst')
+SKIP_DIR_SUFFIX = ('.app', '.xpc', '.framework', '.bundle', '.plugin', '.appex', '.lproj', '.dSYM')
+
+
+def require(ok, why):
+    if not ok:
+        raise RuntimeError(why)
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def valid_name(name):
+    return isinstance(name, str) and re.fullmatch(NAME_RE, name) is not None and name == name.strip()
+
+
+def key16(name):
+    return name[:KEY_CHARS]
+
+
+def effective(manual, found, excluded, limit=KERNEL_MAX):
+    """What goes to the kernel: the hand-kept list first, then the discovered names, minus the excluded ones; one entry per
+    16-character key; at most `limit`. Returns (names, left_out)."""
+    out, seen, left = [], set(), []
+    blocked = {key16(n) for n in excluded}
+    for n in list(manual) + [f for f in found if key16(f) not in blocked]:
+        k = key16(n)
+        if k in seen:
+            continue
+        seen.add(k)
+        (out if len(out) < limit else left).append(n)
+    return out, left
+
+
+def descend(entry):
+    """Folders worth looking into for helper bundles. Chromium keeps its helpers at
+    Contents/Frameworks/<X> Framework.framework/Versions/<version>/Helpers/<X> Helper (GPU).app; resource folders are skipped."""
+    return (entry.endswith('.framework') or entry in ('Versions', 'Helpers', 'Frameworks', 'XPCServices', 'Library', 'LoginItems', 'A', 'Current')
+            or entry[:1].isdigit())
+
+
+def helper_bundles(folder, list_dir, depth, budget):
+    for entry in sorted(list_dir(folder)):
+        if budget[0] <= 0:
+            return
+        path = folder + '/' + entry
+        if entry.endswith(('.app', '.xpc')):
+            yield path
+        elif depth > 0 and descend(entry):
+            budget[0] -= 1
+            yield from helper_bundles(path, list_dir, depth - 1, budget)
+
+
+def bundle_names(app, read_info, list_dir):
+    """Executable names of one .app: its own, then its GPU-capable helpers (nested .app / .xpc bundles, at most 5 levels down)."""
+    names = []
+    main = read_info(app)
+    if main and valid_name(main):
+        names.append(main)
+    budget = [200]                                         # folder listings per application: a bound, not a tuning knob
+    for sub in HELPER_DIRS:
+        for inner in helper_bundles(app + '/' + sub, list_dir, 5, budget):
+            n = read_info(inner)
+            if n and valid_name(n) and gpu_helper(n) and n not in names:
+                names.append(n)
+    return names
+
+
+def macho_links(read_at):
+    """Install names a Mach-O executable or library loads (LC_LOAD_DYLIB, weak, re-export, lazy, upward), from read_at(offset, n) -> bytes.
+    A fat file is read through its x86_64 slice (the first slice if there is none). Returns (filetype, [names]) or None if not Mach-O."""
+    h = read_at(0, 4096)
+    if len(h) < 32:
+        return None
+    off = 0; magic = struct.unpack_from('>I', h)[0]
+    if magic in (0xcafebabe, 0xcafebabf):
+        n = struct.unpack_from('>I', h, 4)[0]; size = 20 if magic == 0xcafebabe else 32
+        if not 0 < n <= 16 or 8 + n * size > len(h):
+            return None
+        slices = [struct.unpack_from('>iiI' if size == 20 else '>iiQ', h, 8 + i * size) for i in range(n)]
+        off = next((s[2] for s in slices if s[0] == 0x01000007), slices[0][2])
+        h = read_at(off, 32)
+        if len(h) < 32:
+            return None
+    magic = struct.unpack_from('<I', h)[0]
+    if magic not in (0xfeedfacf, 0xfeedface):
+        return None
+    filetype, ncmds, sizeofcmds = struct.unpack_from('<III', h, 12)
+    if ncmds > 4096 or sizeofcmds > (1 << 20):
+        return None
+    lc = read_at(off + (32 if magic == 0xfeedfacf else 28), sizeofcmds); p = 0; out = []
+    for _ in range(ncmds):
+        if p + 8 > len(lc):
+            break
+        cmd, size = struct.unpack_from('<II', lc, p)
+        if size < 8:
+            break
+        if cmd in (0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023) and p + 12 <= len(lc):
+            name_off = struct.unpack_from('<I', lc, p + 8)[0]
+            out.append(lc[p + name_off:p + size].split(b'\0')[0].decode('utf-8', 'replace'))
+        p += size
+    return filetype, out
+
+
+def frameworks(names):
+    """System framework names in a list of install names ('/System/Library/Frameworks/Metal.framework/Versions/A/Metal' -> 'Metal')."""
+    return {c[:-10] for n in names for c in n.split('/') if c.endswith('.framework')}
+
+
+def tool_uses_gpu(path, app, links):
+    """A bare executable counts if it links a GPU or video framework itself, or through the bundle's OWN libraries (@executable_path /
+    @loader_path / @rpath; a .dylib or a non-UI .framework) at most two steps away: ffmpeg -> libavcodec -> VideoToolbox, obs64 -> libobs ->
+    libavcodec -> VideoToolbox (apps6b). A library is looked up next to the one that loads it, next to the executable, in ../Frameworks of the
+    executable and in Contents/Frameworks; at most 32 libraries per tool. links(path) -> (filetype, names) or None."""
+    r = links(path)
+    if not r or r[0] != 2:                                  # MH_EXECUTE only: libraries and plug-ins are not processes
+        return False
+    if frameworks(r[1]) & GPU_FRAMEWORKS:
+        return True
+    todo = [(path, 0, n) for n in r[1]]; seen = set(); checked = 0
+    while todo and checked < 32:
+        frm, level, n = todo.pop(0)
+        if not n.startswith(('@executable_path/', '@loader_path/', '@rpath/')):
+            continue
+        rest = n.split('/', 1)[1]
+        fw = [c[:-10] for c in rest.split('/') if c.endswith('.framework')]
+        if (fw and UI_FRAMEWORK.match(fw[0])) or not (fw or rest.endswith('.dylib')):
+            continue
+        for d in (os.path.dirname(frm), os.path.dirname(path), os.path.dirname(path) + '/../Frameworks', app + '/Contents/Frameworks'):
+            cand = os.path.normpath(d + '/' + rest)
+            if cand in seen:
+                break
+            lib = links(cand)
+            if lib:
+                seen.add(cand); checked += 1
+                if frameworks(lib[1]) & GPU_FRAMEWORKS:
+                    return True
+                if level < 1:
+                    todo += [(cand, level + 1, m) for m in lib[1]]
+                break
+    return False
+
+
+def bundle_tools(app, main, list_dir, is_file, uses_gpu):
+    """apps6: names of bare executables inside one .app that use the GPU or the video engines (see tool_uses_gpu), at most TOOLS_PER_APP."""
+    out = []; budget = TOOL_LIST_BUDGET
+    for sub, depth in TOOL_DIRS:
+        stack = [(app + '/' + sub, depth)]
+        while stack and budget > 0:
+            folder, left = stack.pop(0); budget -= 1
+            for entry in sorted(list_dir(folder)):
+                path = folder + '/' + entry
+                if entry.endswith(SKIP_DIR_SUFFIX) or entry.startswith('.'):
+                    continue
+                kind = is_file(path)                         # 'file' (regular, executable), 'dir', or None
+                if kind == 'dir':
+                    if left > 0:
+                        stack.append((path, left - 1))
+                    continue
+                if kind != 'file' or (sub == 'Contents/MacOS' and entry == main) or not valid_name(entry) or GENERIC_TOOL.search(entry):
+                    continue
+                if entry not in out and entry != main and uses_gpu(path):
+                    out.append(entry)
+                    if len(out) >= TOOLS_PER_APP:
+                        return out
+    return out
+
+
+def discover(roots, expand, read_info, list_dir, names_of=None, tools_of=None):
+    """Every application in the root folders (one level: the folder's own *.app), main executables before helpers, bare tools last (apps6).
+    names_of(app) may replace bundle_names (the real Host passes a cached one); tools_of(app) gives the bare tools (none without it)."""
+    apps = []
+    for pattern in roots:
+        for folder in sorted(expand(pattern)):
+            if folder.endswith('.app'):
+                continue                                   # '/Applications/*' also matches the apps themselves
+            for entry in sorted(list_dir(folder)):
+                if entry.endswith('.app') and folder + '/' + entry not in apps:
+                    apps.append(folder + '/' + entry)
+    mains, helpers, tools = [], [], []
+    for app in apps:
+        names = names_of(app) if names_of else bundle_names(app, read_info, list_dir)
+        mains += names[:1]; helpers += names[1:]
+        if tools_of and names:
+            tools += tools_of(app)
+    out = []
+    for n in mains + helpers + tools:
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def parse_names(text):
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and valid_name(line) and line not in out:
+            out.append(line)
+    return out
+
+
+# ---------------------------------------------------------------- config.plist on the EFI partition
+def write_trial(host, plan, before, after):
+    """Config -> with the arguments. Accepts a config that already has them (re-apply after a self-revert is the same call)."""
+    host.identity(plan)
+    ours = host.mount()
+    try:
+        now = host.read_config()
+        previous = sha(now) in plan.get('previous_after_sha256', [])
+        require(now in (before, after) or previous, 'EFI config is neither the original nor ours; not overwritten')
+        if now != after:
+            try:
+                host.write_config(after)
+                require(host.read_config() == after, 'config readback failed')
+            except BaseException:
+                if host.read_config() != now:
+                    host.write_config(now)
+                require(host.read_config() == now, 'could not put the earlier config back')
+                raise
+    finally:
+        if ours:
+            host.unmount()
+    require(not ours or host.read_raw() == after, 'config is not on the device after unmount')
+
+
+def restore(host, plan, before, after, reason):
+    """Original config back if (and only if) ours is there."""
+    host.identity(plan)
+    ours = host.mount()
+    try:
+        now = host.read_config()
+        if now == after or sha(now) in plan.get('previous_after_sha256', []):
+            host.write_config(before)
+            require(host.read_config() == before, 'original config readback failed')
+            found = 'ours'
+        else:
+            found = 'original' if now == before else 'other'      # 'other' is not ours: left alone
+    finally:
+        if ours:
+            host.unmount()
+    require(found == 'other' or not ours or host.read_raw() == before, 'original config is not on the device after unmount')
+    return dict(reason=reason, found=found, restored=found == 'ours', boot_id=host.boot(), time=host.time())
+
+
+# ---------------------------------------------------------------- commands
+def apply(host, plan, before, after):
+    armed = host.trial_armed()
+    require(not armed, 'a one-boot trial guard is still armed (restart once or roll it back first): ' + ', '.join(armed))
+    host.install_files(plan, before, after)        # service first: a config with the arguments never exists without its safety net
+    host.reset_state()
+    try:
+        write_trial(host, plan, before, after)
+    except BaseException:
+        host.clear_state()                         # service stays installed but idle (not_installed)
+        raise
+    return dict(status='installed', boot_args_added=plan['boot_args_added'], boot_args_also=plan.get('boot_args_also'), effective='from the next boot',
+                allow_list=host.names(), restart_requested=False, gpu_commands=False)
+
+
+def rollback(host, plan, before, after):
+    r = restore(host, plan, before, after, 'rollback')
+    host.remove_files()
+    host.clear_state()
+    return dict(r, status='rolled_back', service_removed=True, note='the arguments of the running boot stay until the next restart')
+
+
+def edit(host, plan, name, add):
+    require(valid_name(name), 'not a usable application name')
+    names = host.names()
+    changed = (name not in names) if add else (name in names)
+    if changed:
+        host.save_names(names + [name] if add else [n for n in names if n != name])
+    excluded = host.excluded()                            # a denied name must not come back through the discovery
+    if add and name in excluded:
+        host.save_excluded([n for n in excluded if n != name])
+    if not add and name not in excluded:
+        host.save_excluded(excluded + [name])
+    live = None
+    if host.arguments_active(plan):
+        live = host.kernel_list('add' if add else 'remove', name)
+    refused = live is not None and live.get('rc') != 0
+    return dict(status=('allowed' if add else 'denied') + ('_in_file_only' if refused else ''), name=name, list_changed=changed,
+                allow_list=host.names(), applied_now=live,
+                note='the kernel refused the request now; the file is updated and it is applied at the next boot' if refused else
+                     None if live is not None else 'the arguments are not active on this boot: effective after a restart')
+
+
+def run(host, plan, before, after):
+    """The boot service."""
+    if not host.installed():
+        return dict(status='not_installed')
+    if host.disabled():
+        return dict(status='disabled')
+    bad = host.unhealthy_boots()
+    if bad:
+        return revert(host, plan, before, after, 'boot(s) %s went down before the desktop was confirmed' % ', '.join(bad), bad)
+    if not host.arguments_active(plan):
+        return dict(status='arguments_not_active')
+    host.begin()
+    health = host.wait_health()                    # 'ok' | 'none' (no Metal desktop this boot, or a clean shutdown) | 'bad'
+    if health == 'bad':
+        return revert(host, plan, before, after, 'WindowServer changed right after the desktop was confirmed', [host.boot()])
+    host.mark(health)
+    if health != 'ok':
+        return dict(status='no_metal_desktop', allow_list_applied=False)
+    # apps5 (15 Nov): the list goes to the kernel as soon as the desktop is confirmed (no longer after the 165 / 160 Hz boot steps, ~2.5 min):
+    # since 0.0.803 `appallow` passes the writer gate while the desktop is live at 160 Hz, and the early NVRAM list already admits its apps
+    # from the start of the boot. Programs started in the first minutes after login now get the GPU too.
+    # A request the kernel did not accept is a FAILURE and is reported as one (2026-11-10: with kext 0.0.802 every add was
+    # kIOReturnBusy while the desktop was live at 160 Hz, and this line still said "applied"). Three tries, 20 s apart.
+    results = {}
+    names, left = wanted(host)
+    for attempt in range(3):
+        results = {n: host.kernel_list('add', n) for n in names}
+        if all(listed(r) for r in results.values()):
+            return dict(status='allow_list_applied', count=len(names), names=list(names), left_out=left, attempts=attempt + 1,
+                        kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
+        host.pause(20)
+    return dict(status='allow_list_FAILED', names=results, left_out=left, attempts=3)
+
+
+def wanted(host):
+    """(names for the kernel, names that did not fit). apps5: the limit is the size the driver reports (32 before 0.0.921, 128 after)."""
+    found = host.discover() if host.auto() else []
+    limit = host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX
+    return effective(host.names(), found, host.excluded(), limit)
+
+
+def parse_kernel_max(text):
+    """The table size from `n48appallow list` ("entries on the list: N of MAX"); None when absent or implausible."""
+    m = re.search(r'entries on the list: \d+ of (\d+)', text or '')
+    if not m:
+        return None
+    v = int(m.group(1))
+    return v if 1 <= v <= KERNEL_ASK_MAX else None
+
+
+def watch_once(host, known):
+    """One pass of the stay-running part: add what is new since `known` (a set of 16-character keys). Returns the new names."""
+    names, _ = wanted(host)
+    added = []
+    for n in names:
+        if key16(n) not in known:
+            r = host.kernel_list('add', n)
+            if listed(r):
+                known.add(key16(n)); added.append(n)
+    return added
+
+
+def listed(r):
+    """The name is on the kernel's list: rc 0 with code 0 (added) or 4 (already there)."""
+    return r.get('rc') == 0 and r.get('code') in (0, 4)
+
+
+def revert(host, plan, before, after, reason, boots):
+    # RELEASE: nothing on the EFI is touched; the service only stops giving applications the GPU until the next install.
+    r = dict(reason=reason, config='not touched (the installer owns config.plist)') if plan.get('release') else restore(host, plan, before, after, reason)
+    host.close_boots(boots)
+    host.disable(reason)
+    host.record(r)
+    return dict(r, status='reverted_and_disabled')
+
+
+# ---------------------------------------------------------------- the real machine
+class Host:
+    state = SUPPORT / 'apps-state'
+    allow_file = BASE / 'allow.txt'
+    exclude_file = BASE / 'exclude.txt'
+    roots_file = BASE / 'roots.txt'
+    auto_off = BASE / 'auto.off'
+
+    def __init__(self):
+        self.term = False
+
+    def command(self, args, ok=(0,), timeout=60):
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=ENV)
+        require(p.returncode in ok, repr(args) + ': ' + p.stdout[-600:] + p.stderr[-600:])
+        return p.stdout
+
+    def time(self):
+        return time.time()
+
+    def boot(self):
+        return self.command(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid']).strip().upper()
+
+    def trial_armed(self):
+        return sorted(str(q) for q in SUPPORT.glob('*-state/armed.json'))
+
+    def arguments_active(self, plan):
+        words = self.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split()
+        if all(w in words for w in plan['boot_args_added'].split()):
+            return True
+        # kernel 0.0.991: a switch that is not on the boot-args line may be built into the driver; the driver publishes the value it
+        # uses ("Navi48,BootSwitches"). A switch written on the line is taken from the line only.
+        try:
+            reg0 = subprocess.run(['/usr/sbin/ioreg', '-r', '-c', 'Navi48Bringup', '-d1', '-w0'], capture_output=True, text=True,
+                                  timeout=30, env=ENV).stdout
+        except (OSError, subprocess.SubprocessError):
+            reg0 = ''
+        m = re.search(r'"Navi48,BootSwitches" = "([^"]*)"', reg0)
+        named = {w.split('=', 1)[0] for w in words if '=' in w}
+        effective = words + [w for w in (m.group(1).split() if m else []) if '=' in w and w.split('=', 1)[0] not in named]
+        if all(w in effective for w in plan['boot_args_added'].split()):
+            return True
+        # rc4k: a tester card's "Step 4: desktop" turns navi48-apps / navi48-multisession on INSIDE the driver for that one boot
+        # (no boot-args); the driver says so with the property Navi48,TesterDesktop
+        try:
+            reg = subprocess.run(['/usr/sbin/ioreg', '-r', '-c', 'Navi48Bringup', '-d1', '-l', '-w0'], capture_output=True, text=True,
+                                 timeout=30, env=ENV).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return '"Navi48,TesterDesktop" = "armed for this boot"' in reg
+
+    # --- EFI
+    def info(self):
+        return plistlib.loads(subprocess.run(['/usr/sbin/diskutil', 'info', '-plist', self.volume], capture_output=True,
+                                             timeout=60, env=ENV).stdout)
+
+    def identity(self, plan):
+        self.volume = plan['volume_uuid']
+        d = None
+        for _ in range(plan.get('disk_wait_s', 1)):
+            try:
+                d = self.info()
+                if d.get('VolumeUUID') == self.volume:
+                    break
+            except Exception:
+                d = None
+            time.sleep(1)
+        require(d is not None, 'EFI partition not found')
+        for key, want in {'VolumeUUID': plan['volume_uuid'], 'DiskUUID': plan['partition_uuid'], 'Content': 'EFI',
+                          'FilesystemType': 'msdos', 'VolumeName': 'EFI'}.items():
+            require(d.get(key) == want, 'wrong EFI partition: ' + key)
+        self.device = d['DeviceNode']
+
+    def mount(self):
+        if self.info().get('MountPoint'):
+            ours = False
+        else:
+            self.command(['/usr/sbin/diskutil', 'mount', self.volume]); ours = True
+        d = self.info()
+        require(d.get('MountPoint') == str(MOUNT) and d.get('WritableVolume') is True, 'EFI partition is not mounted writable')
+        require(stat.S_ISREG((MOUNT / CONFIG).lstat().st_mode), 'config is not a regular file')
+        return ours
+
+    def unmount(self):
+        self.command(['/usr/sbin/diskutil', 'unmount', self.volume])
+        require(not self.info().get('MountPoint'), 'EFI partition still mounted')
+
+    def read_config(self):
+        return (MOUNT / CONFIG).read_bytes()
+
+    def write_config(self, raw):
+        path = MOUNT / CONFIG
+        fd, name = tempfile.mkstemp(prefix='.n48-apps2-', dir=path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(raw); f.flush(); os.fsync(f.fileno())
+            os.replace(name, path)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+        d = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+
+    def read_raw(self):
+        return fat32_read(self.device, CONFIG)
+
+    # --- files
+    def _put(self, raw, dst, mode):
+        fd, name = tempfile.mkstemp(prefix='.n48-apps2-', dir=dst.parent)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                os.fchown(f.fileno(), 0, 0); os.fchmod(f.fileno(), mode); f.write(raw); f.flush(); os.fsync(f.fileno())
+            os.replace(name, dst)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def _root_dir(self, p, mode):
+        if not os.path.lexists(p):
+            os.mkdir(p, mode)
+        s = os.lstat(p)
+        require(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022, 'unsafe folder: ' + str(p))
+        os.chown(p, 0, 0); os.chmod(p, mode)
+
+    def install_files(self, plan, before, after):
+        files = {n: (HERE / n).read_bytes() for n in ('apps2.py', 'plan.json', 'n48appallow')}
+        files.update({'config.before.plist': before, 'config.after.plist': after})
+        require(sha(files['n48appallow']) == plan['n48appallow_sha256'], 'allow-list tool changed')
+        require(os.path.isdir('/usr/local/navi48') and os.path.isdir(SUPPORT), 'Navi48 folders missing')
+        self._root_dir(BASE, 0o755)
+        self._root_dir(self.state, 0o700)
+        for name, mode in INSTALLED.items():
+            self._put(files[name], BASE / name, mode)
+        if not os.path.lexists(self.allow_file):          # an existing list is the user's: kept
+            self._put((HERE / 'allow.txt').read_bytes(), self.allow_file, 0o644)
+        self._put((HERE / PLIST).read_bytes(), DAEMONS / PLIST, 0o644)
+        for name in INSTALLED:
+            require(sha((BASE / name).read_bytes()) == sha(files[name]), 'install verify failed: ' + name)
+        os.sync()
+
+    def remove_files(self):
+        subprocess.run(['/bin/launchctl', 'bootout', SERVICE], capture_output=True)       # not loaded -> ignored
+        for p in [DAEMONS / PLIST, self.allow_file, self.exclude_file, self.roots_file, self.auto_off] + [BASE / n for n in INSTALLED]:
+            if os.path.lexists(p):
+                require(p.is_file() and not p.is_symlink(), 'not a file: ' + str(p)); os.unlink(p)
+        if os.path.isdir(BASE) and not os.listdir(BASE):
+            os.rmdir(BASE)
+        os.sync()
+
+    # --- state
+    def _json(self, path, obj):
+        if os.path.lexists(path):
+            os.unlink(path)
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            json.dump(obj, f, indent=1); f.write('\n'); f.flush(); os.fsync(f.fileno())
+        d = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+
+    def _marks(self):
+        return sorted(os.listdir(self.state)) if os.path.isdir(self.state) else []
+
+    def reset_state(self):
+        for n in self._marks():
+            os.unlink(self.state / n)
+        self._json(self.state / 'installed.json', dict(boot_id=self.boot(), time=self.time()))
+
+    def clear_state(self):
+        for n in self._marks():
+            os.unlink(self.state / n)
+
+    def installed(self):
+        return os.path.lexists(self.state / 'installed.json')
+
+    def disabled(self):
+        return os.path.lexists(self.state / 'disabled.json')
+
+    def disable(self, reason):
+        self._json(self.state / 'disabled.json', dict(reason=reason, boot_id=self.boot(), time=self.time()))
+
+    def begin(self):
+        self._json(self.state / (self.boot() + '.begin'), dict(time=self.time()))
+
+    def mark(self, health):
+        self._json(self.state / (self.boot() + '.' + health), dict(time=self.time()))
+
+    def unhealthy_boots(self):
+        names = self._marks(); me = self.boot(); out = []
+        for n in names:
+            if n.endswith('.begin') and n[:-6] != me and not any(n[:-6] + s in names for s in ('.ok', '.none', '.closed')):
+                out.append(n[:-6])
+        return out
+
+    def close_boots(self, boots):
+        for b in boots:
+            self._json(self.state / (b + '.closed'), dict(time=self.time(), by=self.boot()))
+
+    def record(self, result):
+        self._json(self.state / 'last-revert.json', result)
+
+    # --- waiting (file metadata, process list and launchd state only: no GPU helper)
+    def _ws_pid(self):
+        p = subprocess.run(['/usr/bin/pgrep', '-x', 'WindowServer'], capture_output=True, text=True, env=ENV).stdout.split()
+        return int(p[0]) if len(p) == 1 else None
+
+    def pause(self, s):
+        self._sleep(s)
+
+    def _sleep(self, s):
+        end = time.time() + s
+        while time.time() < end and not self.term:
+            time.sleep(min(1.0, max(0.0, end - time.time())))
+
+    def wait_health(self):
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, 'term', True))      # a clean shutdown is not a failed boot
+        receipt = SUPPORT / 'desktop-startup-state/receipt.json'; me = self.boot(); end = time.time() + HEALTH_WAIT_S
+        pid = None
+        while time.time() < end and not self.term:
+            try:
+                r = json.loads(receipt.read_text())
+                if r.get('boot_id') == me:
+                    pid = r.get('ws_pid'); break
+            except (OSError, ValueError):
+                pass
+            self._sleep(2)
+        if pid is None:
+            return 'none'
+        end = time.time() + CONFIRM_S
+        while time.time() < end and not self.term:
+            if self._ws_pid() != pid:
+                return 'bad'
+            self._sleep(5)
+        return 'none' if self.term else 'ok'
+
+    def wait_quiet(self):
+        """This boot's HDMI 165 result is on disk (so a user is logged in) and the three boot services have exited."""
+        result = SUPPORT / 'hdmi165-state' / (self.boot() + '.result.json'); end = time.time() + QUIET_WAIT_S
+        while time.time() < end and not self.term:
+            if os.path.lexists(result):
+                states = [subprocess.run(['/bin/launchctl', 'print', 'system/' + s], capture_output=True, text=True, env=ENV).stdout
+                          for s in BOOT_SERVICES]
+                if all(re.search(r'^\s*state = not running\s*$', t, re.M) for t in states):
+                    self._sleep(5)
+                    return not self.term
+            self._sleep(5)
+        return False
+
+    # --- allow-list
+    def names(self):
+        return parse_names(self.allow_file.read_text()) if os.path.lexists(self.allow_file) else []
+
+    def excluded(self):
+        return parse_names(self.exclude_file.read_text()) if os.path.lexists(self.exclude_file) else []
+
+    def save_excluded(self, names):
+        text = '# apps2: names the automatic discovery must not add (written by apps2.py --deny).\n'
+        self._put((text + ''.join(n + '\n' for n in names)).encode(), self.exclude_file, 0o644)
+
+    def auto(self):
+        return not os.path.lexists(self.auto_off)
+
+    def set_auto(self, on):
+        if on and os.path.lexists(self.auto_off):
+            os.unlink(self.auto_off)
+        if not on and not os.path.lexists(self.auto_off):
+            self._put(b'automatic discovery switched off\n', self.auto_off, 0o644)
+
+    def roots(self):
+        if os.path.lexists(self.roots_file):
+            return [l.strip() for l in self.roots_file.read_text().splitlines() if l.strip().startswith('/')]
+        return list(DEFAULT_ROOTS)
+
+    def discover(self):
+        import glob
+
+        def read_info(bundle):
+            try:
+                with open(bundle + '/Contents/Info.plist', 'rb') as f:
+                    v = plistlib.load(f).get('CFBundleExecutable')
+                return v if isinstance(v, str) else None
+            except Exception:
+                return None                                # an unreadable or odd bundle is skipped, never an error
+
+        def list_dir(folder):
+            try:
+                return os.listdir(folder)
+            except OSError:
+                return []
+        def is_file(path):
+            try:
+                s = os.lstat(path)
+            except OSError:
+                return None
+            if stat.S_ISDIR(s.st_mode):
+                return 'dir'
+            return 'file' if stat.S_ISREG(s.st_mode) and s.st_mode & 0o111 and s.st_size >= 4096 else None
+
+        def links(path):
+            try:
+                with open(path, 'rb') as f:
+                    def read_at(off, n):
+                        f.seek(off); return f.read(n)
+                    return macho_links(read_at)
+            except (OSError, struct.error, ValueError, OverflowError):
+                return None
+        cache = self.__dict__.setdefault('_bundles', {})
+        now = time.time()
+
+        def entry(app):
+            """(names, tools) of one bundle; re-read when it changed, and at every scan while it is young (apps6: a copy lands in pieces and
+            Finder keeps the source's mtimes, so the inode change times decide)."""
+            try:
+                a, c = os.stat(app), os.stat(app + '/Contents')
+            except OSError:
+                return [], []
+            stamp = (a.st_mtime, c.st_mtime, a.st_ctime, c.st_ctime)
+            young = now - max(a.st_ctime, c.st_ctime) < SETTLE_S
+            if young or cache.get(app, (None,))[0] != stamp:
+                names = bundle_names(app, read_info, list_dir)
+                tools = bundle_tools(app, names[0], list_dir, is_file, lambda p: tool_uses_gpu(p, app, links)) if names else []
+                cache[app] = (stamp, names, tools)
+            return cache[app][1], cache[app][2]
+        return discover(self.roots(), glob.glob, read_info, list_dir, lambda app: entry(app)[0], lambda app: entry(app)[1])
+
+    def watch_folders(self):
+        """apps6: folders whose entries are watched: every root folder that exists, and for a pattern ending in '/*' its parent (a new
+        Steam game folder, a newly mounted volume or disk image appear there). Home folders and '/' are not watched."""
+        import glob
+        out = set()
+        for pattern in self.roots():
+            out.update(f for f in glob.glob(pattern) if not f.endswith('.app') and not os.path.islink(f))
+            if pattern.endswith('/*'):
+                out.update(glob.glob(pattern[:-2]))
+        out.add('/Volumes')
+        return sorted(f for f in out if os.path.isdir(f))
+
+    def wait_change(self, timeout):
+        """apps6: True as soon as an entry is added, removed or renamed in a watched folder (kqueue, EVFILT_VNODE), False after `timeout`
+        seconds. Waits in steps of at most one second so SIGTERM ends the service quickly."""
+        kq = self.__dict__.get('_kq')
+        if kq is None:
+            kq = self._kq = select.kqueue(); self._fds = {}
+        want = set(self.watch_folders())
+        for path in list(self._fds):
+            if path not in want:
+                os.close(self._fds.pop(path))
+        fflags = select.KQ_NOTE_WRITE | select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_LINK | select.KQ_NOTE_REVOKE
+        for path in want - set(self._fds):
+            try:
+                fd = os.open(path, 0x8000)                   # O_EVTONLY: does not keep a volume from being ejected
+            except OSError:
+                continue
+            self._fds[path] = fd
+            kq.control([select.kevent(fd, select.KQ_FILTER_VNODE, select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags)], 0, 0)
+        end = time.time() + timeout
+        while not self.term:
+            left = end - time.time()
+            if left <= 0:
+                return False
+            if kq.control(None, 16, min(1.0, left)):
+                for path, fd in list(self._fds.items()):     # a folder that went away (volume ejected) is opened again next time
+                    if not os.path.isdir(path):
+                        os.close(self._fds.pop(path))
+                return True
+        return False
+
+    def save_names(self, names):
+        text = '# apps2: applications that may use Metal (executable name, one per line). Edit with apps2.py --allow / --deny.\n'
+        self._put((text + ''.join(n + '\n' for n in names)).encode(), self.allow_file, 0o644)
+
+    def kernel_max(self):
+        """apps5: the driver's table size, asked once per process (`n48appallow list`); KERNEL_MAX when it cannot be asked."""
+        if getattr(self, '_kmax', None):
+            return self._kmax
+        try:
+            tool = BASE / 'n48appallow'
+            plan = json.loads((BASE / 'plan.json').read_text())
+            s = tool.lstat()
+            require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022 and
+                    sha(tool.read_bytes()) == plan['n48appallow_sha256'], 'allow-list tool changed')
+            p = subprocess.run([str(tool), 'list'], capture_output=True, text=True, timeout=30, env=ENV)
+            v = parse_kernel_max(p.stdout)
+        except Exception:
+            v = None
+        if v:
+            self._kmax = v                                 # cached only when the driver answered
+        return v or KERNEL_MAX
+
+    def kernel_list(self, op, name):
+        tool = BASE / 'n48appallow'
+        plan = json.loads((BASE / 'plan.json').read_text())
+        s = tool.lstat()
+        require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022 and
+                sha(tool.read_bytes()) == plan['n48appallow_sha256'], 'allow-list tool changed')
+        p = subprocess.run([str(tool), op, name], capture_output=True, text=True, timeout=30, env=ENV)
+        m = re.search(r'code (\d+) \(([^)]*)\)', p.stdout)
+        return dict(rc=p.returncode, code=int(m.group(1)) if m else None, text=m.group(2) if m else (p.stdout + p.stderr)[-200:])
+
+
+def fat32_read(device, path):
+    fd = os.open(device, os.O_RDONLY)
+    try:
+        b = os.pread(fd, 512, 0)
+        require(b[510:512] == b'\x55\xaa', 'no boot signature')
+        bps, spc, reserved, nfats = struct.unpack_from('<HBHB', b, 11)
+        fatsz, = struct.unpack_from('<I', b, 36)
+        root, = struct.unpack_from('<I', b, 44)
+        require(bps in (512, 1024, 2048, 4096) and spc and fatsz and struct.unpack_from('<H', b, 22)[0] == 0, 'not FAT32')
+        data = reserved + nfats * fatsz
+
+        def chain(n):
+            raw = b''; limit = 1 << 16
+            while 2 <= n < 0x0ffffff8 and limit:
+                raw += os.pread(fd, spc * bps, (data + (n - 2) * spc) * bps)
+                off = reserved * bps + n * 4; sec = off // bps * bps
+                n = struct.unpack_from('<I', os.pread(fd, bps, sec), off - sec)[0] & 0x0fffffff; limit -= 1
+            return raw
+
+        def entries(cluster):
+            raw = chain(cluster); out = {}; parts = {}
+            for i in range(0, len(raw), 32):
+                e = raw[i:i + 32]
+                if e[0] == 0: break
+                if e[0] == 0xe5: parts = {}; continue
+                if e[11] == 0x0f: parts[e[0] & 0x1f] = e[1:11] + e[14:26] + e[28:32]; continue
+                if e[11] & 0x08: parts = {}; continue
+                short = e[0:8].decode('latin1').rstrip() + ('.' + e[8:11].decode('latin1').rstrip() if e[8:11].strip() else '')
+                name = b''.join(parts[k] for k in sorted(parts)).decode('utf-16le').split('\x00')[0] if parts else short
+                parts = {}
+                out[name.lower()] = (struct.unpack_from('<H', e, 20)[0] << 16 | struct.unpack_from('<H', e, 26)[0],
+                                     struct.unpack_from('<I', e, 28)[0], bool(e[11] & 0x10))
+            return out
+        cluster = root; names = path.lower().split('/')
+        for p in names[:-1]:
+            cluster, _, isdir = entries(cluster)[p]; require(isdir, 'not a folder: ' + p)
+        first, size, isdir = entries(cluster)[names[-1]]; require(not isdir, 'not a file')
+        return chain(first)[:size]
+    finally:
+        os.close(fd)
+
+
+def load(root):
+    raw = (root / 'plan.json').read_bytes()
+    require(sha(raw) == PLAN_SHA, 'plan changed')
+    plan = json.loads(raw)
+    if plan.get('release'):
+        return plan, None, None       # RELEASE: no config pair; OpenCore's config.plist belongs to the installer
+    before = (root / 'config.before.plist').read_bytes(); after = (root / 'config.after.plist').read_bytes()
+    require(sha(before) == plan['before_sha256'] and sha(after) == plan['after_sha256'], 'config payload changed')
+    return plan, before, after
+
+
+def status(host):
+    marks = host._marks()
+    out = dict(service_files={n: os.path.lexists(BASE / n) for n in INSTALLED}, daemon=os.path.lexists(DAEMONS / PLIST),
+               installed=host.installed(), disabled=host.disabled(), boot_id=host.boot(), allow_list=host.names(), marks=marks[-12:],
+               automatic=host.auto(), roots=host.roots(), excluded=host.excluded(),
+               discovered=host.discover() if host.auto() else [], goes_to_kernel=wanted(host)[0], left_out=wanted(host)[1],
+               kernel_bootargs_have_apps='navi48-apps=1' in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split(),
+               kernel_bootargs_userq=[w for w in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split() if w.startswith('navi48-userq=')],
+               trial_guards_armed=host.trial_armed())
+    for n in ('disabled.json', 'last-revert.json'):
+        if n in marks:
+            out[n] = json.loads((host.state / n).read_text())
+    return out
+
+
+def main():
+    require(os.geteuid() == 0, 'root required')
+    a = sys.argv[1:]
+    require(a and a[0] in ('--apply', '--rollback', '--allow', '--deny', '--auto', '--status', '--run') and
+            len(a) == (2 if a[0] in ('--allow', '--deny', '--auto') else 1) and (a[0] != '--auto' or a[1] in ('on', 'off')),
+            'usage: apps2.py --apply|--rollback|--allow NAME|--deny NAME|--auto on|off|--status|--run')
+    mode = a[0]; host = Host()
+    if mode == '--status':
+        print(json.dumps(status(host), indent=1)); return
+    if mode == '--run':
+        require(HERE == BASE, 'the service runs only from its installed place')
+    plan, before, after = load(HERE)
+    if mode in ('--allow', '--deny'):
+        require(host.installed(), 'apps2 is not installed')
+        r = edit(host, plan, a[1], mode == '--allow')
+    elif mode == '--auto':
+        require(host.installed(), 'apps2 is not installed')
+        host.set_auto(a[1] == 'on')
+        r = dict(status='automatic discovery ' + a[1], goes_to_kernel=wanted(host)[0], left_out=wanted(host)[1],
+                 note='effective at the next boot, or at once for new names while the service is running')
+    elif mode == '--run':
+        plan = dict(plan, disk_wait_s=90)
+        for attempt in range(4):                       # only a failed config write is retried; marks stay for the next boot
+            try:
+                r = run(host, plan, before, after); break
+            except Exception as e:
+                if attempt == 3:
+                    raise
+                print('service attempt %d failed: %r' % (attempt + 1, e), flush=True); time.sleep(15)
+    else:
+        require(not plan.get('release'), 'RELEASE: install / remove the driver with RDNA4 Install / RDNA4 Uninstall')
+        require(HERE != BASE, 'run --apply / --rollback from the package')
+        r = (apply if mode == '--apply' else rollback)(host, plan, before, after)
+    print(time.strftime('%Y-%m-%d %H:%M:%S ') + json.dumps(r), flush=True)
+    if mode == '--run' and r.get('status') in ('allow_list_applied', 'allow_list_FAILED'):
+        # stay running: applications installed later are added about a second after they land (apps6: kqueue on the install folders,
+        # SCAN_PERIOD_S fallback; only folder listings, Info.plist and Mach-O header reads; the kernel is asked only when a new name
+        # appears). Ends at shutdown.
+        known = {key16(n) for n, v in (r['names'].items() if isinstance(r['names'], dict) else ((n, None) for n in r['names']))
+                 if v is None or listed(v)}
+        serve(host, known, lambda d: print(time.strftime('%Y-%m-%d %H:%M:%S ') + json.dumps(d), flush=True))
+
+
+def serve(host, known, emit, clock=time.time):
+    """The stay-running part (apps6): wait for a folder change or the fallback period, then one watch pass; after a change, a pass every
+    BURST_STEP_S for BURST_S. A failed wait (kqueue unusable) falls back to the plain period."""
+    burst_end = 0.0; watching = True
+    while not host.term:
+        now = clock()
+        step = (BURST_FAST_STEP_S if now < burst_end - BURST_S + BURST_FAST_S else BURST_STEP_S) if now < burst_end else SCAN_PERIOD_S
+        if watching:
+            try:
+                if host.wait_change(step):
+                    burst_end = clock() + BURST_S
+            except Exception as e:                           # reported once; the plain period from then on
+                emit(dict(status='watch_failed', error=repr(e)[:200])); watching = False; host.pause(step)
+        else:
+            host.pause(step)
+        if host.term or host.disabled() or not host.installed():
+            break
+        try:
+            added = watch_once(host, known)
+            if added:
+                emit(dict(status='added_later', names=added))
+        except Exception as e:
+            emit(dict(status='scan_failed', error=repr(e)[:200]))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except BaseException as e:
+        print(time.strftime('%Y-%m-%d %H:%M:%S ') + 'STOP: ' + repr(e), flush=True)
+        sys.exit(1)

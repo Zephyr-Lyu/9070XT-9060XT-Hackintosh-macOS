@@ -1,0 +1,59 @@
+--- src/Navi48Device.m.206	2026-11-22 13:17:04
++++ src/Navi48Device.m.207	2026-11-22 13:21:30
+@@ -7507,6 +7507,7 @@
+ - (BOOL)n48LateSchedule;   // Metal 157
+ - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;   // Metal 158
+ - (void)n48PoolDone;
++- (void)n48AfterComplete:(VkResult)r;   // Metal 207
+ - (BOOL)n48DpUncertain:(VkResult)r;
+ - (void)n48DpRetainUnknown:(VkResult)r;
+ - (n48occ *)n48OccNew:(N48Buffer *)vb accumulate:(int)acc pool:(VkQueryPool *)qp base:(uint32_t *)base;   // build 18 (P2)
+@@ -7647,6 +7648,7 @@
+             if (wr == VK_SUCCESS || (wr == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:wr])) [keep n48PoolDone];
+             [keep n48CBFence:(int)wr]; [keep n48DispDone:wr]; [keep n48PdFire]; [keep n48SignalEvents];
+             [q commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
++            [keep n48AfterComplete:wr];   // Metal 207
+         }
+         if (!werr) n48_mark_clean();
+     });
+@@ -7813,6 +7815,7 @@
+             [keep n48PdFire];   // Metal 152: the frame is rendered: now the drawable goes to its layer
+             [keep n48SignalEvents];
+             [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
++            [keep n48AfterComplete:r];   // Metal 207
+             N48LOGR("commandBufferDidComplete sent");
+             if (!werr) n48_mark_clean();
+         });
+@@ -8933,8 +8936,32 @@
+     if (!s) { s = access("/private/tmp/n48m-nobgreset", F_OK) == 0 ? 2 : 1; atomic_store(&st, s); }
+     return s == 1;
+ }
++// Metal 207 (22 Nov 2026): a COMPLETED command buffer holds no GPU resources, as in Metal, even while the application keeps it.
++// Before, its descriptor pools (80 KiB of GTT each) and its upload ring / referenced resources were released only at -dealloc. Geekbench 7
++// (and MPSGraph) keep every command buffer of a run for its timestamps: after ~2000 of them `radv/amdgpu: Failed to allocate a buffer`
++// (81920 B, GTT), "vkCreateDescriptorPool = -2", a nil -commandBuffer, and MPSGraph crashed on the nil it got back (22 Nov 13:10).
++//   * here (the GPU is finished with everything this buffer touched): its descriptor pools go back to the fence-gated free list;
++//   * -n48AfterComplete:, after the completed handlers ran: the upload ring and the retained references are dropped (VK_SUCCESS only).
++// Off: /private/tmp/n48m-noearlyfree (latched per process).
++static BOOL n48_earlyfree_on(void) {
++    static _Atomic int st; int v = atomic_load(&st);
++    if (!v) { v = access("/private/tmp/n48m-noearlyfree", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); if (v == 2) N48LOG("Metal 207: early free OFF (/private/tmp/n48m-noearlyfree)"); }
++    return v == 1;
++}
++- (void)n48AfterComplete:(VkResult)r {
++    if (r != VK_SUCCESS || !n48_earlyfree_on()) return;
++    _ring = nil; _ringUsed = 0;
++    [_refs removeAllObjects];
++    free(_rset); _rset = NULL; _rcap = 0; _rn = 0;
++}
+ - (void)n48PoolDone {
+     _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
++    if (N48R.ok && _pools.count && n48_earlyfree_on()) {   // Metal 207: back to the free list now, not at -dealloc
++        for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }
++        [_pools removeAllObjects]; _pool = VK_NULL_HANDLE;
++        static _Atomic uint64_t nEarly; const uint64_t k = atomic_fetch_add(&nEarly, 1) + 1;
++        if (k == 1 || k % 20000 == 0) N48LOG("Metal 207: descriptor pools of %llu completed command buffer(s) given back at completion", (unsigned long long)k);
++    }
+     if (_vk && _nq && _fence && n48b_on() && n48_bgreset_on()) {
+         pthread_mutex_t *plk_ = [_nq n48PoolLock];
+         pthread_mutex_lock(plk_); (void)vkResetCommandBuffer(_vk, 0); pthread_mutex_unlock(plk_);

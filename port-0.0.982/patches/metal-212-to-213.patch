@@ -1,0 +1,161 @@
+--- Navi48Device.m.212	2026-11-22 18:48:12
++++ Navi48Device.m.213	2026-11-22 18:48:50
+@@ -7282,12 +7282,14 @@
+     uint32_t _sinMask; char _sinKind[31];   // Metal 163: kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
+     uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // Metal 212: the kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
++    uint32_t _bufWr; BOOL _bufWrKnown;   // Metal 213: bit i = the kernel may WRITE [[buffer(i)]] (meta "access" is not ReadOnly / Unused)
+     N48LinkCtx *_hsLk;   // build 18 (P3): the kernel's link context at creation (nil = none); the rebuild on the watcher thread installs it
+ }
+ - (instancetype)initWithDevice:(id)dev function:(id)fn error:(NSError **)err;
+ - (instancetype)initPlaceholderWithDevice:(id)dev function:(id)fn;   // #12 R1: valid state whose dispatches encode nothing (hot-swapped when the .spv + .meta.json appear)
+ - (N48ComputePipelineState *)n48Real;
+ - (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt;   // Metal 212
++- (BOOL)n48BufWritable:(uint32_t)i;   // Metal 213
+ - (BOOL)n48HotRebuild;
+ - (BOOL)noop;
+ - (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;   // Metal 163
+@@ -7312,6 +7314,7 @@
+ }
+ - (N48ComputePipelineState *)n48Real { uintptr_t p = n48hs_load(&_realp); return p ? (__bridge N48ComputePipelineState *)(void *)p : nil; }
+ - (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt { *k = _argKind; *i = _argIdx; *nt = _ntexArgs; return _nargs; }   // Metal 212
++- (BOOL)n48BufWritable:(uint32_t)i { return !_bufWrKnown || i >= 31 || ((_bufWr >> i) & 1u); }   // Metal 213: unknown = may write
+ // Runs on the watcher queue: a NEW pipeline object through the normal init (a miss or an unusable .meta.json fails it, nothing is published).
+ - (BOOL)n48HotRebuild {
+     if (!_hsFn) return NO;
+@@ -7345,7 +7348,7 @@
+     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
+     for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
+     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Metal 212: argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
+-        BOOL ok212 = YES; uint32_t n212 = 0, t212 = 0;
++        BOOL ok212 = YES, ok213 = YES; uint32_t n212 = 0, t212 = 0, wr213 = 0;
+         for (NSDictionary *b_ in meta[@"bindings"]) {
+             if (![b_ isKindOfClass:[NSDictionary class]]) { ok212 = NO; break; }
+             NSString *kd = [b_[@"kind"] isKindOfClass:[NSString class]] ? b_[@"kind"] : @""; const BOOL isb = [kd isEqualToString:@"Buffer"], ist = [kd isEqualToString:@"Texture"] || [kd isEqualToString:@"StorageImage"];
+@@ -7353,8 +7356,9 @@
+             if (!(isb || ist) || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]] || n212 >= 48) { ok212 = NO; break; }
+             const uint32_t mi = [b_[@"metal_index"] unsignedIntValue]; if (mi > 127) { ok212 = NO; break; }
+             _argKind[n212] = isb ? 'b' : 't'; _argIdx[n212] = (uint8_t)mi; n212++; t212 += ist;
++            if (isb && mi < 31) { NSString *ac = [b_[@"access"] isKindOfClass:[NSString class]] ? b_[@"access"] : nil; if (!ac) ok213 = NO; else if (!([ac isEqualToString:@"ReadOnly"] || [ac isEqualToString:@"Unused"])) wr213 |= 1u << mi; }   // Metal 213
+         }
+-        _nargs = ok212 ? n212 : 0; _ntexArgs = ok212 ? t212 : 0;
++        _nargs = ok212 ? n212 : 0; _ntexArgs = ok212 ? t212 : 0; _bufWr = wr213; _bufWrKnown = ok212 && ok213;
+     }
+     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {   // Metal 163
+         if (![b_ isKindOfClass:[NSDictionary class]] || ![b_[@"kind"] isEqual:@"KernelStageInput"] || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]]) continue;
+@@ -7511,6 +7515,7 @@
+     uintptr_t *_rset; uint32_t _rcap, _rn;   // Metal 187: pointers already in _refs
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
++    NSMutableArray *_lb213;   // Metal 213: linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
+@@ -7574,6 +7579,9 @@
+ - (void)n48TwinFlush:(N48Buffer *)b;   // Metal 200
+ - (void)n48UCRelease;
+ - (void)n48IOWritten:(N48Texture *)t;
++- (void)n48LinBufUse:(N48Buffer *)b written:(BOOL)wr;   // Metal 213
++- (BOOL)n48LinStaleTake:(N48Texture *)t;                // Metal 213
++- (BOOL)n48LinAny;                                       // Metal 213
+ - (void)n48CBRead:(N48Texture *)t;   // Stage 0b: t's IOSurface is sampled / loaded by this command buffer
+ - (void)n48CBSubmit:(uint64_t)tq;    // Stage 0b: call with the submit lock held, right before vkQueueSubmit (after n48DispSeq)
+ - (void)n48CBDrop;
+@@ -8049,11 +8057,12 @@
+     const BOOL first = [cb n48IOFirstTouch:t];
+     const n48ia_act d = [cb n48IOAlias:t need:need write:write];
+     BOOL did = NO;
++    const BOOL stale213 = !first && [cb n48LinStaleTake:t];   // Metal 213: the buffer under this linear texture was written since the image was copied
+     if (d.flush && [cb n48SHFlush:d.flush endPass:endPass]) did = YES;   // Metal 132: a dirty shadow of this surface goes back to the pages first (every process, WindowServer too)
+     if (!n48_ioalias_acts()) {
+         if (d.flush) atomic_fetch_add(&N48LED.iaWsFlush, 1);
+         if (d.reupload) atomic_fetch_add(&N48LED.iaWsReup, 1);
+-        if (first && need) { if (endPass) endPass(); n48_ios_upload([cb vk], t); did = YES; }
++        if ((first && need) || stale213) { if (endPass) endPass(); n48_ios_upload([cb vk], t); did = YES; }
+         return did;
+     }
+     if (d.flush) {
+@@ -8066,7 +8075,7 @@
+             atomic_fetch_add(&N48LED.iaFlush, 1); did = YES;
+         }
+     }
+-    if (d.upload) {
++    if (d.upload || stale213) {
+         if (endPass) endPass();
+         n48_ios_upload([cb vk], t);
+         if (d.reupload) atomic_fetch_add(&N48LED.iaReup, 1);
+@@ -8386,6 +8395,38 @@
+ // the buffer's video-memory copy NOW (their end-of-command-buffer write-back would come after the synchronize).
+ - (void)n48TwinFlush:(N48Buffer *)b {
+     for (N48Texture *x in [_iow copy]) if ([x n48HostBuf] == b && [x n48IsIOS] && ![x n48Shadow]) { n48_ios_writeback(_vk, x); n48_full_barrier(_vk); [self n48IOUnwrite:x]; }
++}
++// Metal 213 (22 Nov 2026): A BUFFER AND THE LINEAR TEXTURE OVER IT, USED IN TURN INSIDE ONE COMMAND BUFFER. A linear texture over a buffer
++// has its own image (path b): it was copied from the buffer at its first use in a command buffer and copied back at the END of the command
++// buffer. Geekbench 7's RAW workload does, in one command buffer: correct_brightness writes buffer B; MPS (F13V / F13H, a separable
++// 13-tap filter) reads B and writes A, both as TEXTURES; quantize reads A as a BUFFER. quantize read A's old bytes (the unfiltered,
++// uncorrected picture): the result equalled quantize(raw) bit for bit and validation failed (lol-test/gbvis: RAW-Metal.png vs
++// RAW-reference.png; lol-test/lintex cases 1, 3, 4). Now, before a buffer is bound to a kernel or used by a buffer blit:
++//   - the linear textures over it that this command buffer wrote are copied back first (as -synchronizeResource already did);
++//   - when the use may WRITE the buffer, the linear textures over it that this command buffer already uses are marked: their next use
++//     copies the buffer into the image again (n48_ios_touch).
++// Nothing happens for a buffer without a linear texture used in this command buffer. Kill file /private/tmp/n48m-nolin213 (read once).
++static BOOL n48lin213_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nolin213", F_OK) == 0 ? 1 : 0; return v == 1; }
++- (BOOL)n48LinAny { return _iot.count != 0 && !n48lin213_off(); }
++- (void)n48LinBufUse:(N48Buffer *)b written:(BOOL)wr {
++    if (!b || !_iot.count || n48lin213_off()) return;
++    BOOL any = NO;
++    for (N48Texture *x in _iot) if ([x n48HostBuf] == b && [x n48IsIOS] && ![x n48Shadow]) { any = YES; break; }
++    if (!any) return;
++    const NSUInteger before = _iow.count;
++    [self n48TwinFlush:b];
++    if (_iow.count != before) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 4) N48LOG("Metal 213: a buffer bound after its linear texture was written in the same command buffer: the texture is copied back first (%lu texture(s))", (unsigned long)(before - _iow.count)); }
++    if (wr) for (N48Texture *x in _iot) if ([x n48HostBuf] == b && [x n48IsIOS] && ![x n48Shadow] && ![x n48IOSLinear]) {
++        if (!_lb213) _lb213 = [NSMutableArray array];
++        if ([_lb213 indexOfObjectIdenticalTo:x] == NSNotFound) [_lb213 addObject:x];
++    }
++}
++- (BOOL)n48LinStaleTake:(N48Texture *)t {
++    if (!_lb213.count) return NO;
++    const NSUInteger i = [_lb213 indexOfObjectIdenticalTo:t]; if (i == NSNotFound) return NO;
++    [_lb213 removeObjectAtIndex:i];
++    static _Atomic int told; if (atomic_fetch_add(&told, 1) < 4) N48LOG("Metal 213: a linear texture used after its buffer was written in the same command buffer: the buffer is copied into the texture again");
++    return YES;
+ }   // P1: flushed (copied back) mid-command-buffer: the end-of-command-buffer write-back must not copy it again over a later writer
+ // F3: this command buffer is finished with the GPU (or never will be): give back every use count it took, once. Called from n48PoolDone (completed / lost / failed to submit) and -dealloc (never submitted; a 60 s hang).
+ - (void)n48UCRelease {
+@@ -10658,6 +10699,9 @@
+     n48_each_tex([_pso pb], [_pso npb], &_st, dev, ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
+     VkCommandBuffer cmd = [_cb vk];
+     VkDescriptorSet s = VK_NULL_HANDLE;
++    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Metal 213: buffers of this kernel that have a linear texture used in this command buffer
++        for (uint32_t i213 = 0; i213 < [_pso npb]; i213++) if ((pb213[i213].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb213[i213].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb213[i213].binding < 31)
++            for (uint32_t k213 = 0; k213 < pb213[i213].count && pb213[i213].binding + k213 < 31; k213++) [_cb n48LinBufUse:_st.buf[pb213[i213].binding + k213].b written:[_pso n48BufWritable:pb213[i213].binding + k213]]; }
+     if ([_pso npb]) { s = [_cb n48AllocSet:[_pso dsl]]; if (!s || ![_cb n48FillSet:s bindings:[_pso pb] count:[_pso npb] state:&_st stage:"compute"]) return; }
+     // Metal 52 BEGIN dispatch_heap: step E
+     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
+@@ -10736,6 +10780,9 @@
+     n48_each_tex([_pso pb], [_pso npb], &_st, dev, ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
+     VkCommandBuffer cmd = [_cb vk];
+     VkDescriptorSet s = VK_NULL_HANDLE;
++    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Metal 213: buffers of this kernel that have a linear texture used in this command buffer
++        for (uint32_t i213 = 0; i213 < [_pso npb]; i213++) if ((pb213[i213].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb213[i213].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb213[i213].binding < 31)
++            for (uint32_t k213 = 0; k213 < pb213[i213].count && pb213[i213].binding + k213 < 31; k213++) [_cb n48LinBufUse:_st.buf[pb213[i213].binding + k213].b written:[_pso n48BufWritable:pb213[i213].binding + k213]]; }
+     if ([_pso npb]) { s = [_cb n48AllocSet:[_pso dsl]]; if (!s || ![_cb n48FillSet:s bindings:[_pso pb] count:[_pso npb] state:&_st stage:"compute"]) return; }
+     // Metal 52 BEGIN dispatch_heap: step E
+     if ([_pso n48Heap]) { const VkDescriptorSet hs_ = N48M3H.set; vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, [_pso layout], N48M3H_SET, 1, &hs_, 0, NULL); }
+@@ -10920,6 +10967,7 @@
+     if (!src || !dst) { N48_ONCE("blit copyFromBuffer:toBuffer: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
+     if (![src isKindOfClass:[N48Buffer class]] || ![dst isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit copyFromBuffer:toBuffer: bad classes"]; return; }
+     [_cb n48Retain:src]; [_cb n48Retain:dst];
++    if ([_cb n48LinAny]) { [_cb n48LinBufUse:src written:NO]; [_cb n48LinBufUse:dst written:YES]; }   // Metal 213
+     VkBufferCopy bc = { so, doff, size };
+     vkCmdCopyBuffer([_cb vk], [(N48Buffer *)src vkBuffer], [(N48Buffer *)dst vkBuffer], 1, &bc);
+     n48_full_barrier([_cb vk]);
+@@ -10927,6 +10975,7 @@
+ - (void)fillBuffer:(id)buf range:(NSRange)r value:(uint8_t)v {
+     if (![buf isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit fillBuffer: bad class"]; return; }
+     [_cb n48Retain:buf];
++    if ([_cb n48LinAny]) [_cb n48LinBufUse:buf written:YES];   // Metal 213
+     uint32_t w = v * 0x01010101u;
+     vkCmdFillBuffer([_cb vk], [(N48Buffer *)buf vkBuffer], r.location, r.length, w);
+     n48_full_barrier([_cb vk]);

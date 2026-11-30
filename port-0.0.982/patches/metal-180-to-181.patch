@@ -1,0 +1,11 @@
+--- Navi48Device.m.180	2026-11-21 12:36:16
++++ Navi48Device.m	2026-11-21 12:46:01
+@@ -4849,7 +4849,7 @@
+     if (root->_is1D) VFAIL(99, @"views of 1D / 1DArray textures are not implemented");
+     if (slice >= (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1)) VFAIL(98, @"slice %lu of a texture with %u slice(s)", (unsigned long)slice, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // Metal 67: one slice of a cube / 2D array
+     if (nsl < 1 || nsl > (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1) - slice || (kind != N48TD_K_2D && kind != N48TD_K_2DARRAY && kind != N48TD_K_CUBE && kind != N48TD_K_CUBEARRAY) || (kind == N48TD_K_2D && nsl != 1) ||
+-        ((kind == N48TD_K_CUBE && (nsl != N48TD_CUBE_FACES || root->_tdk != N48TD_K_CUBE)) && !(root->_tdk == N48TD_K_CUBEARRAY && nsl == 6))) VFAIL(98, @"%lu slice(s) from %lu as a kind-%u view of a texture with %u slice(s)", (unsigned long)nsl, (unsigned long)slice, kind, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // Metal 71: the view's own type
++        ((kind == N48TD_K_CUBE && (nsl != N48TD_CUBE_FACES || !(root->_tdk == N48TD_K_CUBE || root->_cubeOK))) && !(root->_tdk == N48TD_K_CUBEARRAY && nsl == 6))) VFAIL(98, @"%lu slice(s) from %lu as a kind-%u view of a texture with %u slice(s)", (unsigned long)nsl, (unsigned long)slice, kind, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // Metal 71: the view's own type
+     if (kind == N48TD_K_CUBEARRAY && (root->_tdk != N48TD_K_CUBEARRAY || nsl % 6 || slice % 6)) VFAIL(98, @"cube-array view needs whole cubes from a cube-array root");
+     if (root->_samples > 1) VFAIL(100, @"views of multisample textures are not implemented");
+     }

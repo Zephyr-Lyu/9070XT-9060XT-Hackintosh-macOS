@@ -1,0 +1,46 @@
+--- src/Navi48Device.m.188	2026-11-22 03:00:19
++++ src/Navi48Device.m	2026-11-22 03:00:19
+@@ -7145,6 +7145,7 @@
+ @interface N48CommandBuffer : _MTLCommandBuffer {
+     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
+     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
++    __unsafe_unretained id _devU;   // Metal 189: see N48RenderEncoder._devU
+     uintptr_t *_rset; uint32_t _rcap, _rn;   // Metal 187: pointers already in _refs
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+@@ -8685,7 +8686,7 @@
+     if (!n48_rt_fill(self,set,pb,n,st)) return NO; // M72
+     enum { MAXW = 96, MAXI = 640 };
+     if (n > MAXW) { [self n48Fail:[NSString stringWithFormat:@"%s stage has %u descriptors (> %d)", nm, n, MAXW]]; return NO; }
+-    VkWriteDescriptorSet w[MAXW]; VkDescriptorBufferInfo bi[MAXI]; VkDescriptorImageInfo ii[MAXI]; VkBufferView bv[MAXI]; uint32_t nbi = 0, nii = 0; id dev = [self device];
++    VkWriteDescriptorSet w[MAXW]; VkDescriptorBufferInfo bi[MAXI]; VkDescriptorImageInfo ii[MAXI]; VkBufferView bv[MAXI]; uint32_t nbi = 0, nii = 0; __unsafe_unretained id dev = _devU; if (!dev) { _devU = [self device]; dev = _devU; }   // Metal 189
+     for (uint32_t i = 0; i < n; i++) {
+         const N48PB *p = &pb[i];
+         if (p->count > MAXI - nbi || p->count > MAXI - nii) { [self n48Fail:[NSString stringWithFormat:@"%s binding %u: too many array descriptors", nm, p->binding]]; return NO; }
+@@ -9176,6 +9177,8 @@
+     BOOL _gl92Live, _gl92Draw; unsigned _gl92Raster; VkCullModeFlags _vkCull; float _gl92Width;
+     unsigned _m145Raster;   // Metal 145: N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
+     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
++    __unsafe_unretained id _devU;   // Metal 189: the device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
++    // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
+     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
+     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
+     uint32_t _clrm; NSUInteger _dvc;   // #12 D2: attachments whose load action was Clear and not yet consumed by a presentable draw; vertex/index count of the draw being prepared (diagnostic)
+@@ -9187,7 +9190,7 @@
+ - (instancetype)initWithCommandBuffer:(id)cb descriptor:(MTLRenderPassDescriptor *)d {
+     self = [super initWithCommandBuffer:cb];
+     if (!self) return nil;
+-    _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,d,0); _wind = MTLWindingClockwise;
++    _cb = cb; _devU = [cb device]; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,d,0); _wind = MTLWindingClockwise;
+     _gl92Live = atomic_load_explicit(&n48gl_live, memory_order_relaxed); _gl92Raster = N48GL_NORESTART; _gl92Width = 1;
+     if (_gl92Live) {
+         n48gl108_descriptor(d,"pass");
+@@ -9660,7 +9663,7 @@
+     if (n48_rt_has_pipeline(_pso)) _dcOn=NO; // mutable table snapshots must be refreshed
+     if (![_cb n48ResolveEmbedded:[_pso pbV] count:[_pso npbV] state:&_sv] ||
+         ![_cb n48ResolveEmbedded:[_pso pbF] count:[_pso npbF] state:&_sf]) return NO;
+-    id dev = [_cb device];
++    __unsafe_unretained id dev = _devU;   // Metal 189: no retain / release of the device per draw (see _devU)
+     if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
+         [self n48EachTex:[_pso pbV] n:[_pso npbV] state:&_sv dev:dev];
+         [self n48EachTex:[_pso pbF] n:[_pso npbF] state:&_sf dev:dev];

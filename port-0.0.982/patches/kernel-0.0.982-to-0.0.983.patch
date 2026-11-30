@@ -1,0 +1,53 @@
+--- a/kernel/navi48-bringup/src/Navi48Bringup.cpp
++++ b/kernel/navi48-bringup/src/Navi48Bringup.cpp
+@@ -886,8 +886,14 @@
+ }
+ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 message, IOService *, void *, vm_size_t) {
+ 	auto *self = static_cast<Navi48Bringup *>(target);
+-	if (message == kIOMessageSystemWillPowerOff) self->finalReset("power off");
+-	else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
++	// 0.0.983: at POWER OFF the reset is not sent any more (unless navi48-final-reset=2). The card loses its power there, so the
++	// next start finds it in its power-on state anyway; and on the RX 9070 XT of 20 Nov 2026 a "Shut Down" from the desktop ended in
++	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
++	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
++	if (message == kIOMessageSystemWillPowerOff) {
++		if (self->finalResetOn >= 2u) self->finalReset("power off");
++		else N48LOG("final-reset: not sent at power off (the card loses its power; navi48-final-reset=2 sends it there too)");
++	} else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
+ 	return kIOReturnSuccess;
+ }
+ void Navi48Bringup::finalResetTestFire(void *owner, void *) {
+@@ -905,9 +911,10 @@
+ 		return;
+ 	}
+ 	finalResetNotifier = registerPrioritySleepWakeInterest(finalResetPowerNotice, this, nullptr);
+-	N48LOG("final-reset: %s for shutdown and restart (SMU debug mailbox, mode-1 reset; ladder reached stage %u)",
+-	       finalResetNotifier ? "armed" : "NOT armed (no power notifier)", static_cast<uint32_t>(gBringup.reached));
+-	setProperty("Navi48,FinalReset", finalResetNotifier ? "armed" : "not-armed");
++	N48LOG("final-reset: %s for %s (SMU debug mailbox, mode-1 reset; ladder reached stage %u)",
++	       finalResetNotifier ? "armed" : "NOT armed (no power notifier)", on >= 2u ? "restart and power off" : "restart only",
++	       static_cast<uint32_t>(gBringup.reached));
++	setProperty("Navi48,FinalReset", !finalResetNotifier ? "not-armed" : on >= 2u ? "armed (restart and power off)" : "armed (restart only)");
+ 	if (test >= 1u && test <= 3600u) {      // seconds: the reset fires while the system keeps running (a test of the reset itself)
+ 		finalResetTestCall = thread_call_allocate(finalResetTestFire, this);
+ 		if (finalResetTestCall) {
+--- a/kernel/navi48-bringup/Info.plist
++++ b/kernel/navi48-bringup/Info.plist
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.982</string>
++	<string>0.0.983</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.982</string>
++	<string>0.0.983</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>

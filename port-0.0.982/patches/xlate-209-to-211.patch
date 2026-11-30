@@ -1,0 +1,152 @@
+--- src/native/emitter/ops/air_calls.rs.203	2026-11-22 16:18:41
++++ src/native/emitter/ops/air_calls.rs	2026-11-22 16:26:41
+@@ -590,6 +590,14 @@
+     }
+     if semantics == MemorySemantics::ACQUIRE_RELEASE {
+         semantics |= MemorySemantics::WORKGROUP_MEMORY;
++    }
++    // Metal 211 (22 Nov 2026): a threadgroup barrier also orders DEVICE memory between the threads of the threadgroup, as Apple
++    // GPUs do (Metal only promises threadgroup memory for mem_flags::mem_threadgroup; Geekbench 7's find_min_and_max reduces in a
++    // device buffer across threadgroup_barrier(mem_threadgroup)). With storage semantics the barrier waits for the threads' device
++    // stores before they continue; n48xlate's patch_coherent_buffers makes the reads bypass the per-CU L0. Simdgroup barriers keep
++    // their flags. Kill file /private/tmp/n48m-nobarrierdev.
++    if call.callee == "air.wg.barrier" && semantics.contains(MemorySemantics::WORKGROUP_MEMORY) && !std::path::Path::new("/private/tmp/n48m-nobarrierdev").exists() {
++        semantics |= MemorySemantics::UNIFORM_MEMORY;
+     }
+     semantics
+ }
+--- n48xlate/src/lib.rs.203	2026-11-22 16:24:18
++++ n48xlate/src/lib.rs	2026-11-22 16:24:18
+@@ -501,7 +501,132 @@
+ /// Port of `patch_storage_formats` (pc-translate.py): the runtime format of a storage image is not
+ /// known from AIR, so declare the image `Unknown` and add the StorageImage{Read,Write}WithoutFormat
+ /// capabilities the module's accesses need. Returns the bytes and the number of image types patched.
++/// Metal 211 (22 Nov 2026): in a kernel with a workgroup barrier, every storage buffer the kernel writes is decorated `Coherent`.
++/// Metal kernels exchange DEVICE memory between the threads of a threadgroup across threadgroup_barrier (Geekbench 7's ORB
++/// sort_keypoints bitonic-sorts in a device buffer; Apple GPUs keep that coherent). On RDNA a workgroup of more than 4 waves runs in
++/// WGP mode on two CUs with separate L0 caches, and RADV does not invalidate L0 at a workgroup barrier of the GLSL450 memory model:
++/// threads read stale elements (lol-test/bartest: 0 bad reads at <= 128 threads, thousands at 256+; kpsort 1116 of 1139 keypoints
++/// out of place). `Coherent` makes those accesses bypass L0. Buffers the kernel only reads keep the cached path. A pointer whose root
++/// cannot be followed (variable pointers) marks every storage buffer. Kill file /private/tmp/n48m-nocoherent.
++pub fn patch_coherent_buffers(b: &[u8]) -> Vec<u8> {
++    if b.len() % 4 != 0 || b.len() < 20 || std::path::Path::new("/private/tmp/n48m-nocoherent").exists() {
++        return b.to_vec();
++    }
++    let w: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
++    use std::collections::{HashMap, HashSet};
++    let mut consts: HashMap<u32, u32> = HashMap::new();
++    let mut ptr_sc: HashMap<u32, u32> = HashMap::new();
++    let mut svars: Vec<u32> = Vec::new();
++    let mut root: HashMap<u32, u32> = HashMap::new(); // pointer id -> storage-buffer variable
++    let mut written: HashSet<u32> = HashSet::new();
++    let mut all = false;
++    let mut barrier = false;
++    let mut coherent: HashSet<u32> = HashSet::new();
++    let mut last_annot = 0usize;
++    let mut p = 5usize;
++    while p < w.len() {
++        let wc = (w[p] >> 16) as usize;
++        let op = w[p] & 0xffff;
++        if wc == 0 || p + wc > w.len() {
++            return b.to_vec();
++        }
++        let a = &w[p + 1..p + wc];
++        match op {
++            71 | 72 | 332 => last_annot = p + wc, // OpDecorate, OpMemberDecorate, OpDecorateId
++            _ => {}
++        }
++        if op == 71 && a.len() >= 2 && a[1] == 23 {
++            coherent.insert(a[0]);
++        }
++        match op {
++            43 if a.len() >= 3 => {
++                consts.insert(a[1], a[2]);
++            }
++            32 if a.len() >= 2 => {
++                ptr_sc.insert(a[0], a[1]);
++            }
++            59 if a.len() >= 3 && ptr_sc.get(&a[0]) == Some(&12) => {
++                svars.push(a[1]);
++                root.insert(a[1], a[1]);
++            }
++            // OpAccessChain, OpInBoundsAccessChain, OpPtrAccessChain, OpInBoundsPtrAccessChain: result <- base
++            65 | 66 | 67 | 70 if a.len() >= 3 => {
++                if let Some(r) = root.get(&a[2]).copied() {
++                    root.insert(a[1], r);
++                }
++            }
++            83 if a.len() >= 3 => {
++                // OpCopyObject
++                if let Some(r) = root.get(&a[2]).copied() {
++                    root.insert(a[1], r);
++                }
++            }
++            245 | 169 if a.len() >= 3 => {
++                // OpPhi / OpSelect over storage pointers: follow conservatively
++                if a[2..].iter().any(|x| root.contains_key(x)) {
++                    all = true;
++                }
++            }
++            62 if !a.is_empty() => {
++                // OpStore pointer
++                match root.get(&a[0]) {
++                    Some(r) => {
++                        written.insert(*r);
++                    }
++                    None => {}
++                }
++            }
++            63 if !a.is_empty() => {
++                // OpCopyMemory target
++                if let Some(r) = root.get(&a[0]) {
++                    written.insert(*r);
++                }
++            }
++            227..=242 | 4606 if a.len() >= 3 => {
++                // OpAtomic*: result type, result, pointer
++                if let Some(r) = root.get(&a[2]) {
++                    written.insert(*r);
++                }
++            }
++            228 if !a.is_empty() => {
++                // OpAtomicStore: pointer first
++                if let Some(r) = root.get(&a[0]) {
++                    written.insert(*r);
++                }
++            }
++            224 if !a.is_empty() => {
++                // OpControlBarrier: execution scope Workgroup (2)
++                if consts.get(&a[0]) == Some(&2) {
++                    barrier = true;
++                }
++            }
++            _ => {}
++        }
++        p += wc;
++    }
++    if !barrier || svars.is_empty() || last_annot == 0 {
++        return b.to_vec();
++    }
++    let targets: Vec<u32> = svars
++        .iter()
++        .copied()
++        .filter(|v| (all || written.contains(v)) && !coherent.contains(v))
++        .collect();
++    if targets.is_empty() {
++        return b.to_vec();
++    }
++    let mut out: Vec<u32> = Vec::with_capacity(w.len() + targets.len() * 3);
++    out.extend_from_slice(&w[..last_annot]);
++    for v in targets {
++        out.extend_from_slice(&[(3u32 << 16) | 71, v, 23]);
++    }
++    out.extend_from_slice(&w[last_annot..]);
++    out.iter().flat_map(|x| x.to_le_bytes()).collect()
++}
++
+ pub fn patch_storage_formats(b: &[u8], meta: &Value) -> (Vec<u8>, usize) {
++    let coherent_owned = patch_coherent_buffers(b);   // Metal 211
++    let b: &[u8] = &coherent_owned;
+     if b.len() % 4 != 0 || b.len() < 20 {
+         return (b.to_vec(), 0);
+     }

@@ -1,0 +1,26 @@
+--- src/Navi48Device.m.187	2026-11-22 02:43:40
++++ src/Navi48Device.m	2026-11-22 02:44:08
+@@ -9661,6 +9661,12 @@
+     if (![_cb n48ResolveEmbedded:[_pso pbV] count:[_pso npbV] state:&_sv] ||
+         ![_cb n48ResolveEmbedded:[_pso pbF] count:[_pso npbF] state:&_sf]) return NO;
+     id dev = [_cb device];
++    if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
++        [self n48EachTex:[_pso pbV] n:[_pso npbV] state:&_sv dev:dev];
++        [self n48EachTex:[_pso pbF] n:[_pso npbF] state:&_sf dev:dev];
++    } else {
++    // Metal 188: the block is made only on this path. Defined at function scope it was copied to the heap (ARC: objc_retainBlock) and released
++    // on EVERY draw although the P5b path never calls it: _Block_copy / _Block_release were 17 % of n48PrepareDraw in Euro Truck Simulator 2.
+     void (^needTex)(N48Texture *, VkImageLayout) = ^(N48Texture *t, VkImageLayout l) {
+         if ([[t n48Base] n48IsIOS]) (void)n48_ios_touch(self->_cb, [t n48Base], YES, l == VK_IMAGE_LAYOUT_GENERAL, ^{   // Metal 40: a view is touched as its root   // 11h.6 / build 16 (P1): upload / flush outside the render pass (splits it if one is open)
+             if (self->_inPass) { [self n48EndPass]; N48LOGR("render pass split: IOSurface texture %p uploaded", (__bridge void *)t); } });
+@@ -9669,10 +9675,6 @@
+         if (([[t n48Base] n48IsIOS] || [t n48DispImgOnly]) && l == VK_IMAGE_LAYOUT_GENERAL) { [self->_cb n48IOWritten:t]; [self->_cb n48DispNote:t bits:N48DF_W_COMPUTE pso:nil]; }   // a storage-image write from a render pass
+         [self n48Need:t layout:l];
+     };
+-    if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
+-        [self n48EachTex:[_pso pbV] n:[_pso npbV] state:&_sv dev:dev];
+-        [self n48EachTex:[_pso pbF] n:[_pso npbF] state:&_sf dev:dev];
+-    } else {
+     n48_each_tex([_pso pbV], [_pso npbV], &_sv, dev, needTex);
+     n48_each_tex([_pso pbF], [_pso npbF], &_sf, dev, needTex);
+     }

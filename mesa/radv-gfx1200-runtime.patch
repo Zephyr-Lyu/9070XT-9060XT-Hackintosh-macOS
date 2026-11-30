@@ -1,0 +1,108 @@
+--- ac_darwin_drm.c.orig	2026-11-18 02:45:51
++++ ac_darwin_drm.c	2026-11-18 02:46:13
+@@ -28,7 +28,13 @@
+ 
+ /* amdgpu.ids: 7550,C0 */
+ #define ACD_MARKETING_NAME "AMD Radeon RX 9070 XT"
++/* UNI (18 Nov): amdgpu.ids 7590,C0 */
++#define ACD_MARKETING_NAME_GFX1200 "AMD Radeon RX 9060 XT"
+ 
++/* UNI: what the kernel's QueryInfo said about the card (set once by the first handshake of the process). */
++static uint32_t g_live_gc_version; /* (maj << 16) | (min << 8) | rev; 0 = not known (mock / HOST_BO) */
++static uint32_t g_live_gb_addr_config;
++
+ #define ACD_METADATA_MAX 256
+ /* How long a submit blocks on a dependency that was never submitted (WAIT_FOR_SUBMIT). */
+ #define ACD_CS_DEP_TIMEOUT_NS (60ull * 1000000000ull)
+@@ -94,6 +100,50 @@
+          return &amdgpu_devices[i];
+    }
+    return NULL;
++}
++
++/* UNI: the Navi 44 (RX 9060 XT, gfx1200) device record. Mesa's canned table (amdgpu_devices.c) only carries a captured
++ * gfx1201 (RX 9070 XT); gfx1200 starts from it and changes what differs on Navi 44. Memory sizes are never canned (they come
++ * from QueryInfo), GB_ADDR_CONFIG is the card's live value. The engine layout below is Navi 44's full die (AMD: 32 CU,
++ * 2 shader engines, 64 ROPs = 8 RBs, 128-bit GDDR6, 32 MiB Infinity Cache, 4 MiB L2) and must match the tester's
++ * Navi4xProbe report (GC table: SE x SA x WGP, harvested units) before N4. */
++static const struct amdgpu_device *
++acd_canned_gfx1200(void)
++{
++   static struct amdgpu_device d;
++   static bool built;
++   if (built)
++      return &d;
++   const struct amdgpu_device *base = find_canned("gfx1201");
++   if (!base)
++      return NULL;
++   d = *base;
++   d.name = "gfx1200";
++   d.radeon_family = CHIP_GFX1200;
++   d.hw_ip_gfx.ip_discovery_version = 0xc0000;
++   d.hw_ip_compute.ip_discovery_version = 0xc0000;
++   d.fw_gfx_me.ver = 3110;  /* gc_12_0_0_me.bin ucode 0xc26 (linux-firmware 7f7e8052) */
++   d.fw_gfx_pfp.ver = 3220; /* gc_12_0_0_pfp.bin 0xc94 */
++   d.fw_gfx_mec.ver = 3490; /* gc_12_0_0_mec.bin 0xda2 */
++   d.mmr_regs[2] = g_live_gb_addr_config;
++   d.dev.device_id = 0x7590;
++   d.dev.num_shader_engines = 2;
++   d.dev.num_shader_arrays_per_engine = 2;
++   d.dev.num_cu_per_sh = 8;
++   d.dev.cu_active_number = 32;
++   memset(d.dev.cu_bitmap, 0, sizeof(d.dev.cu_bitmap));
++   for (unsigned se = 0; se < 2; se++)
++      d.dev.cu_bitmap[se][0] = d.dev.cu_bitmap[se][1] = 0xff;
++   d.dev.enabled_rb_pipes_mask = 0xff;
++   d.dev.num_rb_pipes = 8;
++   d.dev.vram_bit_width = 128;
++   d.dev.num_tcc_blocks = 16;
++   d.dev.gl2c_cache_size = 4096;
++   d.dev.mall_size = UINT64_C(33554432);
++   d.dev.max_engine_clock = UINT64_C(3130000);
++   d.dev.pcie_num_lanes = 16;
++   built = true;
++   return &d;
+ }
+ 
+ /* kext wait callback for the sync provider: -ETIME from the kernel means "hung". */
+@@ -153,7 +203,16 @@
+          return r;
+       }
+    }
+-   if (gb != ACD_GB_ADDR_CONFIG_GFX1201 && !env_is_1("RADV_DARWIN_ALLOW_ADDRCFG")) {
++   g_live_gc_version = info.gc_version;
++   g_live_gb_addr_config = gb;
++   /* UNI: GC 12.0.0 (Navi 44) has its own tiling layout: the live value is taken (acd_canned_gfx1200 below). GC 12.0.1
++    * keeps 0.0.969's exact check against the canned gfx1201 value. */
++   if (info.gc_version == 0x0c0000u) {
++      if (!gb || gb == 0xffffffffu) {
++         fprintf(stderr, "radv-darwin: GC 12.0.0: no usable live GB_ADDR_CONFIG (0x%08x)\n", gb);
++         return -ENODEV;
++      }
++   } else if (gb != ACD_GB_ADDR_CONFIG_GFX1201 && !env_is_1("RADV_DARWIN_ALLOW_ADDRCFG")) {
+       fprintf(stderr, "radv-darwin: live GB_ADDR_CONFIG 0x%08x != canned gfx1201 0x%08x (set "
+                       "RADV_DARWIN_ALLOW_ADDRCFG=1 to override)\n",
+               gb, ACD_GB_ADDR_CONFIG_GFX1201);
+@@ -286,6 +345,13 @@
+    if (r) {
+       free(dev);
+       return r;
++   }
++
++   /* UNI: the card decides the record: GC 12.0.0 = Navi 44 (gfx1200); anything else keeps gfx1201 as before. */
++   if (!dev->host_bo && g_live_gc_version == 0x0c0000u) {
++      const struct amdgpu_device *n44 = acd_canned_gfx1200();
++      if (n44)
++         dev->canned = n44;
+    }
+ 
+    dev->sync = dev->core->sync->clone(dev->core->sync);
+@@ -331,7 +397,7 @@
+ const char *
+ acd_get_marketing_name(acd_device_handle dev)
+ {
+-   return ACD_MARKETING_NAME;
++   return dev->canned && dev->canned->radeon_family == CHIP_GFX1200 ? ACD_MARKETING_NAME_GFX1200 : ACD_MARKETING_NAME;
+ }
+ 
+ int

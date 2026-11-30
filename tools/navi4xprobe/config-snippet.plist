@@ -1,0 +1,11 @@
+<!-- Paste inside config.plist: Kernel -> Add (an <array>), as its LAST <dict>. -->
+<dict>
+	<key>Arch</key><string>x86_64</string>
+	<key>BundlePath</key><string>Navi4xProbe.kext</string>
+	<key>Comment</key><string>RDNA4 read-only probe</string>
+	<key>Enabled</key><true/>
+	<key>ExecutablePath</key><string>Contents/MacOS/Navi4xProbe</string>
+	<key>MaxKernel</key><string></string>
+	<key>MinKernel</key><string></string>
+	<key>PlistPath</key><string>Contents/Info.plist</string>
+</dict>

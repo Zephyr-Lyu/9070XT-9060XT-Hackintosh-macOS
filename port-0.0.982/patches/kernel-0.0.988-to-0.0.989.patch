@@ -1,0 +1,165 @@
+diff -ru ../../../r988/kernel/navi48-bringup/src/Navi48Bringup.cpp src/Navi48Bringup.cpp
+--- ../../../r988/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-23 03:38:41
++++ src/Navi48Bringup.cpp	2026-11-23 22:00:43
+@@ -884,6 +884,81 @@
+ 	N48LOG("final-reset: (%s) mode-1 reset sent. before: C2PMSG_35 %#x C2PMSG_81 %#x; after %u ms: C2PMSG_35 %#x C2PMSG_81 %#x -> %s",
+ 	       why, c35, c81, kFinalResetWaitMs, a35, a81, verdict);
+ }
++// ---- 0.0.989: power-off quiesce -------------------------------------------------------------------------------------------------
++// The functions whose PME could wake the board from S5: every IOPCIDevice under the card's switch downstream port (VGA + HDMI audio)
++// and each port above the card (SWDS, SWUS, the root port). PMCSR = PM capability + 4: bit 8 PME_En, bit 15 PME_Status (write 1 clears).
++static unsigned n48_pme_targets(IOPCIDevice *pci, IOPCIDevice *out[8]) {
++	unsigned n = 0;
++	if (!pci) return 0;
++	IORegistryEntry *parent = pci->getParentEntry(gIOServicePlane);
++	if (parent) {      // the card's functions: siblings under the same bridge
++		if (OSIterator *it = parent->getChildIterator(gIOServicePlane)) {
++			while (OSObject *o = it->getNextObject()) if (IOPCIDevice *d = OSDynamicCast(IOPCIDevice, o)) if (n < 4) out[n++] = d;
++			it->release();
++		}
++	}
++	bool self = false; for (unsigned i = 0; i < n; i++) if (out[i] == pci) self = true;
++	if (!self && n < 8) out[n++] = pci;
++	unsigned ports = 0;
++	for (IORegistryEntry *e = parent; e && n < 8 && ports < 3; e = e->getParentEntry(gIOServicePlane))
++		if (IOPCIDevice *d = OSDynamicCast(IOPCIDevice, e)) { out[n++] = d; ports++; }
++	return n;
++}
++static void n48_pme_describe(IOPCIDevice *pci, char *text, size_t bytes) {
++	IOPCIDevice *t[8] = {}; const unsigned n = n48_pme_targets(pci, t); size_t used = 0;
++	if (bytes) text[0] = 0;
++	for (unsigned i = 0; i < n && used + 40 < bytes; i++) {
++		UInt8 off = 0;
++		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || off < 0x40) {
++			used += static_cast<size_t>(snprintf(text + used, bytes - used, "%s%s no-PM", i ? "; " : "", t[i]->getName())); continue;
++		}
++		const unsigned cs = t[i]->configRead16(static_cast<UInt8>(off + 4));
++		used += static_cast<size_t>(snprintf(text + used, bytes - used, "%s%s %#06x%s%s", i ? "; " : "", t[i]->getName(), cs,
++		                                     (cs & 0x0100u) ? " EN" : "", (cs & 0x8000u) ? " ST" : ""));
++	}
++	if (!n && bytes) snprintf(text, bytes, "no PCI device");
++}
++static unsigned n48_pme_off(IOPCIDevice *pci) {
++	IOPCIDevice *t[8] = {}; const unsigned n = n48_pme_targets(pci, t); unsigned changed = 0;
++	for (unsigned i = 0; i < n; i++) {
++		UInt8 off = 0;
++		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || off < 0x40) continue;
++		const UInt16 cs = t[i]->configRead16(static_cast<UInt8>(off + 4));
++		if (cs == 0xFFFFu || !(cs & 0x8100u)) continue;
++		// PME_En off, PME_Status cleared (RW1C), power state and the rest unchanged; the VIRTUAL write (see n48_pcie_aspm_off)
++		t[i]->configWrite16(t[i]->space, static_cast<UInt8>(off + 4), static_cast<UInt16>((cs & ~0x0100u) | 0x8000u));
++		changed++;
++	}
++	return changed;
++}
++void Navi48Bringup::powerOffQuiesce() {
++	uint32_t expected = 0u;
++	if (!__atomic_compare_exchange_n(&powerOffDone, &expected, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
++	uint32_t mode = 1u; PE_parse_boot_argn("navi48-poweroff", &mode, sizeof mode);
++	if (!mode) { N48LOG("power-off: quiesce off (navi48-poweroff=0)"); return; }
++	char before[256]; n48_pme_describe(pciDevice, before, sizeof before);
++	const unsigned pme = n48_pme_off(pciDevice);
++	kern_return_t k1 = kIOReturnUnsupported, k2 = kIOReturnUnsupported;
++	const char *smu = "not asked (navi48-poweroff=2)";
++	if (mode != 2u) {
++		if (static_cast<uint32_t>(gBringup.reached) <= static_cast<uint32_t>(amdgpu::BringupStage::PSPInit) || !dev.smuOnline) smu = "skipped (SMU not online)";
++		else if (amdgpu::gN48NoHwAccess) smu = "skipped (register access fenced)";
++		else {
++			amdgpu::SmuTrySeq seq;      // never wait at power off for a sender that holds the mailbox
++			if (!seq.held) smu = "skipped (SMU mailbox busy)";
++			else {
++				if (intSource) intSource->disable();
++				// Linux order: smu_smc_hw_cleanup (features off), then the SMC block's mp1 state (smu_v14_0_2_set_mp1_state: UNLOAD)
++				k1 = amdgpu::smu_send_msg(dev, amdgpu::PPSMC::DisableAllSmuFeatures);
++				k2 = amdgpu::smu_send_msg_with_param(dev, amdgpu::PPSMC::PrepareMp1ForUnload, 0u, nullptr);
++				(void)__atomic_exchange_n(&amdgpu::gN48NoHwAccess, 1u, __ATOMIC_SEQ_CST);   // nothing of this driver touches the card after the unload
++				smu = "sent";
++			}
++		}
++	}
++	N48LOG("power-off: PME before [%s], %u cleared; SMU %s (DisableAllSmuFeatures kr %#x, PrepareMp1ForUnload kr %#x)",
++	       before, pme, smu, (unsigned)k1, (unsigned)k2);
++}
+ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 message, IOService *, void *, vm_size_t) {
+ 	auto *self = static_cast<Navi48Bringup *>(target);
+ 	// 0.0.983: at POWER OFF the reset is not sent any more (unless navi48-final-reset=2). The card loses its power there, so the
+@@ -891,6 +966,7 @@
+ 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
+ 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
+ 	if (message == kIOMessageSystemWillPowerOff) {
++		self->powerOffQuiesce();   // 0.0.989
+ 		if (self->finalResetOn >= 2u) self->finalReset("power off");
+ 		else N48LOG("final-reset: not sent at power off (the card loses its power; navi48-final-reset=2 sends it there too)");
+ 	} else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
+@@ -904,13 +980,22 @@
+ 	PE_parse_boot_argn("navi48-final-reset", &on, sizeof on);
+ 	PE_parse_boot_argn("navi48-final-reset-test", &test, sizeof test);
+ 	finalResetOn = on;
++	// 0.0.989: the notifier is registered in every case: the power-off quiesce needs it even when the final reset is off
++	finalResetNotifier = registerPrioritySleepWakeInterest(finalResetPowerNotice, this, nullptr);
++	{
++		char pm[256]; n48_pme_describe(pciDevice, pm, sizeof pm);
++		uint32_t mode = 1u; PE_parse_boot_argn("navi48-poweroff", &mode, sizeof mode);
++		N48LOG("power-off: quiesce %s (navi48-poweroff=%u)%s; PME now: %s", mode == 0u ? "OFF" : mode == 2u ? "PME only" : "PME + SMU unload",
++		       mode, finalResetNotifier ? "" : " - NO power notifier", pm);
++		setProperty("Navi48,PowerOffPME", pm);
++		setProperty("Navi48,PowerOff", !finalResetNotifier ? "not-armed" : mode == 0u ? "off" : mode == 2u ? "armed (PME only)" : "armed (PME + SMU unload)");
++	}
+ 	if (!on) {
+ 		N48LOG("final-reset: off (%s): the card stays as it is at shutdown / restart",
+ 		       amdgpu::card().proven ? "navi48-final-reset=0" : "unproven card; navi48-final-reset=1 turns it on");
+ 		setProperty("Navi48,FinalReset", "off");
+ 		return;
+ 	}
+-	finalResetNotifier = registerPrioritySleepWakeInterest(finalResetPowerNotice, this, nullptr);
+ 	N48LOG("final-reset: %s for %s (SMU debug mailbox, mode-1 reset; ladder reached stage %u)",
+ 	       finalResetNotifier ? "armed" : "NOT armed (no power notifier)", on >= 2u ? "restart and power off" : "restart only",
+ 	       static_cast<uint32_t>(gBringup.reached));
+diff -ru ../../../r988/kernel/navi48-bringup/src/Navi48Bringup.hpp src/Navi48Bringup.hpp
+--- ../../../r988/kernel/navi48-bringup/src/Navi48Bringup.hpp	2026-11-22 05:18:47
++++ src/Navi48Bringup.hpp	2026-11-23 22:00:43
+@@ -120,6 +120,12 @@
+ 	void finalReset(const char *why);
+ 	static IOReturn finalResetPowerNotice(void *,void *,UInt32,IOService *,void *,vm_size_t);
+ 	static void finalResetTestFire(void *, void *);
++	// 0.0.989: at POWER OFF the card is quiesced the way Linux amdgpu does it (amdgpu_pci_shutdown: suspend with mp1_state UNLOAD):
++	// wake signalling (PME) off on the card's functions and the ports above it, SMU features off, PrepareMp1ForUnload. Before this a
++	// "Shut Down" left the card fully running and the board came straight back on (4 of 4 desktop Shut Downs, 20 - 23 Nov 2026).
++	// Boot-arg navi48-poweroff: 0 = nothing, 1 = PME + SMU (default), 2 = PME only.
++	volatile uint32_t powerOffDone = 0;
++	void powerOffQuiesce();
+ 	void captureBootClocks();
+ 	void capturePostEngineTelemetry();
+ 	bool pinBootSmuResources(bool requireBar0);
+diff -ru ../../../r988/kernel/navi48-bringup/src/amd/amdgpu_ip.h src/amd/amdgpu_ip.h
+--- ../../../r988/kernel/navi48-bringup/src/amd/amdgpu_ip.h	2026-11-22 05:18:47
++++ src/amd/amdgpu_ip.h	2026-11-23 22:00:43
+@@ -378,6 +378,8 @@
+     constexpr uint32_t PowerDownVcn               = 0x2B;
+     constexpr uint32_t PowerUpVcn                 = 0x2A;   // 912: VCN stage 3 (navi48-vcn=3), parameter instance << 16
+     constexpr uint32_t PowerDownJpeg              = 0x2D;
++    // 0.0.989: smu_v14_0_2_ppsmc.h PPSMC_MSG_PrepareMp1ForUnload 0x2E (Linux sends it at shutdown: amdgpu_pci_shutdown -> UNLOAD)
++    constexpr uint32_t PrepareMp1ForUnload        = 0x2E;
+ }
+ 
+ // smu14_driver_if_v14_0.h POWER_SOURCE_e (Linux v6.16 and a32e63a613aa).
+--- ../../../r988/kernel/navi48-bringup/Info.plist	2026-11-23 03:36:28
++++ Info.plist	2026-11-23 22:00:43
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.988</string>
++	<string>0.0.989</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.988</string>
++	<string>0.0.989</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>

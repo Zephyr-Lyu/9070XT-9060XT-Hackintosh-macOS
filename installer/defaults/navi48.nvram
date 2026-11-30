@@ -1,0 +1,28 @@
+# RX 9070 / 9070 XT (Navi 48): driver switches. Only navi48-* keys are accepted. Proven set of the reference machine, 18 Nov 2026.
+# Persistent (the boot guard never touches them):
+navi48-gva=1
+navi48-vcnrt=2
+navi48-dp2idle=1
+navi48-dp2hdmi=1
+navi48-dp2hidpi=1
+navi48-hdmirate=1
+navi48-hdmiedid=1
+navi48-foreign2=1
+navi48-foreign-clk=1
+navi48-foreign-pref=1
+# One boot each, armed for the FIRST boot here; afterwards the boot guard (nbguard) arms them again only after a boot that proved good,
+# from the flags in defaults/navi48.always:
+navi48-nativeboot=1
+navi48-bootrates=1
+navi48-dp2boot=1
+navi48-gfxcg=1
+navi48-surfalign=1
+navi48-gfxmax=1
+navi48-idlex=680
+navi48-gfxmin=1500
+navi48-vcnhint=0x406407d0,0xa0000000
+# rc4n: a KNOWN fan policy. Without any fan request the driver's 160 Hz round is refused (FanPolicy unknown) and hardware video fails at
+# 160 Hz. navi48-fan-zero=1 = "Automatic" in RDNA4 Settings: the card's own fan curve with Zero RPM, unchanged (verified 21 Nov 2026).
+navi48-fan-zero=1
+# rc4n: busy boost (0.0.988, verified on the reference card: Geekbench Metal 140k -> 154k, idle unchanged). 2 = every boot; delete to stop.
+navi48-boost=2

@@ -1,0 +1,56 @@
+--- src/Navi48Device.m.216final	2026-11-23 02:31:50
++++ src/Navi48Device.m.217	2026-11-23 02:32:34
+@@ -12263,13 +12263,30 @@
+     MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = fn;
+     objc_setAssociatedObject(p, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ }
++static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry point creates its pipeline (those get descriptor-specific associated state: not shared)
++- (id)n48NewComputePipeline217d:(id)fn error:(NSError **)error { n48pc217_desc++; id p = [self n48NewComputePipeline:fn error:error]; n48pc217_desc--; return p; }
+ - (id)n48NewComputePipeline:(id)fn error:(NSError **)error {
+     if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+     NSError *e = nil;
+     N48_LK_SCOPE;   // build 18 (P3): the descriptor variants install the kernel's link context just before calling this; a plain function-based call must never see an old one
++    // Metal 217 (23 Nov 2026): A PROCESS-WIDE CACHE OF COMPUTE PIPELINES for plain kernels (no link context). Applications that make the
++    // same pipeline again and again (Geekbench 7 Video Filter: ~40 a frame, 882 in a run; Photo Filter ~11 a frame; games compiling on the
++    // fly) paid ~0.14 ms each, mostly reading the translated SPIR-V back from the disk cache and parsing its JSON sidecar. A pipeline state
++    // is immutable, so the same object is handed out again for a function with the same bitcode (SHA-256, remembered on the function
++    // object) and name. Placeholders (no-op pipelines awaiting a translation) are never cached. Not WindowServer. Kill file /private/tmp/n48m-nopsocache217.
++    NSString *ck217 = nil;
++    if (!n48pc217_desc && n48_lk_for(fn) == nil && !n48_is_ws() && access("/private/tmp/n48m-nopsocache217", F_OK) != 0) {
++        SEL bs = NSSelectorFromString(@"bitcodeData"); static const char k217;
++        NSString *sha = objc_getAssociatedObject(fn, &k217);
++        if (!sha && [fn respondsToSelector:bs]) { NSData *bc = ((NSData *(*)(id, SEL))objc_msgSend)(fn, bs); if (bc.length) { sha = n48_sha256hex(bc); if (sha) objc_setAssociatedObject(fn, &k217, sha, OBJC_ASSOCIATION_RETAIN_NONATOMIC); } }
++        if (sha) ck217 = [NSString stringWithFormat:@"%@|%@|%lu", sha, [fn respondsToSelector:@selector(name)] ? [fn name] : @"?", (unsigned long)n48_tl_rsc];
++    }
++    static NSMutableDictionary *g217; static NSLock *l217; static dispatch_once_t o217; dispatch_once(&o217, ^{ g217 = [NSMutableDictionary dictionary]; l217 = [NSLock new]; });
++    if (ck217) { [l217 lock]; N48ComputePipelineState *hit = g217[ck217]; [l217 unlock];
++        if (hit && ![hit noop]) { n48tg195_keep(hit, fn); static _Atomic int s217; if (atomic_fetch_add(&s217, 1) == 0) N48LOG("Metal 217: compute pipeline reused from the process-wide cache"); return hit; } }
+     if (n48_lk_for(fn) == nil) n48_lk_install(2, nil);
+     N48ComputePipelineState *p = [[N48ComputePipelineState alloc] initWithDevice:self function:fn error:&e];
+-    if (p) { n48tg195_keep(p, fn); return p; }
++    if (p) { n48tg195_keep(p, fn); if (ck217 && ![p noop]) { [l217 lock]; if (g217.count >= 4096) [g217 removeAllObjects]; g217[ck217] = p; [l217 unlock]; } return p; }
+     if(e.code==N48V_ERROR){if(error)*error=e;return nil;}
+     const BOOL inproc = (e.code == 41 && n48x_active()) ? YES : NO;
+     // build 16 (P4): the first attempt of an application that translates in process is NOT a failure: it is a miss in the bundle's own cache, followed by "inproc OK" and a created pipeline (0 COMPUTE FALLBACK lines in the b14 trial).
+@@ -12333,17 +12350,17 @@
+ // implemented here, the inherited one returned nil although the spvcache has the kernel, and QuartzCore aborts on nil (abort_with_payload, function=compute_average_luma).
+ #include "n48_prelink210.inc"   // Metal 210
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
+-    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); return n48sin_keep([self n48NewComputePipeline:d.computeFunction error:error], d); }
++    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); return n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d); }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d completionHandler:(void (^)(id, NSError *))h {
+-    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:&e], d); if (h) h(p, e); }
++    d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:&e], d); if (h) h(p, e); }
+ - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
+     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,d,o,error)) return nil;
+-    (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:error], d);
++    (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d);
+     if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
+     return p140; }
+ - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
+     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,o,&miss)) { if(h)h(nil,nil,miss); return; } }
+-    (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline:d.computeFunction error:&e], d); if (h) h(p, p ? n48refl_compute(self, d.computeFunction) : nil, e); }
++    (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:completionHandler:"); NSError *e = nil; id p = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:&e], d); if (h) h(p, p ? n48refl_compute(self, d.computeFunction) : nil, e); }
+ 
+ // ---- 10c: textures ----
+ - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d {

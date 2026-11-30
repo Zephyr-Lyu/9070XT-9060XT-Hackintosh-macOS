@@ -1,0 +1,319 @@
+--- Navi48Device.m.177final	2026-11-21 11:24:38
++++ Navi48Device.m	2026-11-21 12:17:49
+@@ -21,6 +21,7 @@
+ #include <stdarg.h>
+ #include <string.h>
+ #include <dlfcn.h>
++#include <os/lock.h>   // Metal 179
+ #include <sys/stat.h>
+ #include <mach-o/dyld.h>   // Metal 131: _NSGetExecutablePath (late admission)
+ #include <limits.h>
+@@ -132,6 +133,8 @@
+ - (void)setCurrentCommandEncoder:(id)e;
+ - (void)commit;
+ - (void)commitAndWaitUntilSubmitted;   // Metal 160: Apple's OpenGL layer flushes with this
++- (void)waitUntilScheduled;   // Metal 178
++- (void)waitUntilCompleted;   // Metal 178
+ - (void)presentDrawable:(id)d;   // Metal 152: the base class presents from a scheduled handler
+ - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t;
+ - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t;
+@@ -7088,9 +7091,15 @@
+ @interface N48CommandQueue : _MTLCommandQueue {
+     VkCommandPool _pool; dispatch_queue_t _cq; id _ndev;
+     NSUInteger _gprio, _bprio; id _compQ;   // gap census: SkyLight's priority / completion-queue setters (recorded only)
++    pthread_mutex_t _plk;   // Metal 178: guards _pool (allocate / free of command buffers) instead of the queue-submit lock
++    os_unfair_lock _rcl; VkCommandBuffer _rc[256]; int _nrc;   // Metal 179: finished Vulkan command buffers kept for the next command buffer (begin resets them)
+ }
+ - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err;
+ - (VkCommandPool)pool;
++- (pthread_mutex_t *)n48PoolLock;   // Metal 178
++- (dispatch_queue_t)n48CQ;          // Metal 178
++- (VkCommandBuffer)n48TakeCB;         // Metal 179
++- (BOOL)n48GiveCB:(VkCommandBuffer)c; // Metal 179
+ @end
+ 
+ // CRC diagnostic, completion time (fence done, the copy ran): A1, B, A2. Returns the record the present step uses for C (nil when the check cannot run).
+@@ -7126,7 +7135,7 @@
+ 
+ @interface N48CommandBuffer : _MTLCommandBuffer {
+     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
+-    VkCommandBuffer _vk; VkFence _fence; BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
++    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+@@ -7154,6 +7163,8 @@
+     struct n48sh_e *_shSeedE[16]; uint32_t _shSeedV[16]; int _nShSeed; IOSurfaceRef _shBump[8]; int _nShBump;   // Metal 132: seeds to record / surfaces to bump when this command buffer completed
+     n48uc_list _uc; BOOL _ucLive; n48ia _ia;   // build 16: F3 the surfaces this command buffer use-counts while in flight (n48UCRelease gives them back, exactly once); P1 the per-range aliasing state
+ }
++- (BOOL)n48Batchable;   // Metal 178
++- (void)n48SetFenceBox:(id)box fence:(VkFence)f;   // Metal 178
+ - (void)n48M77BeginEncoder;
+ - (void)n48M77DidDispatch;
+ - (BOOL)n48M77CPUIndirect;
+@@ -7211,7 +7222,118 @@
+ - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo;
+ - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
+ - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
++@end
++
++// ---------------------------------------------------------------------------------------------------------------
++// Metal 178 (21 Nov 2026): batched submission. Apple's OpenGL layer commits a command buffer for every glBufferSubData of a buffer the
++// current one uses (GLDContextRec::flushResource -> flushContext -> -commitAndWaitUntilSubmitted): Euro Truck Simulator 2 committed
++// 15 000 - 39 000 command buffers a second, and each one cost a kernel submission, a fence, a fence wait on the completion thread and
++// the queue lock it shares with -dealloc (sample of the game at 8 FPS: a third of the main thread in -commitAndWaitUntilSubmitted).
++// A PLAIN command buffer (no IOSurface touched, no display slot, no events, no deferred drawable, no shadow bookkeeping, not a Metal 4
++// queue, not WindowServer) is no longer submitted alone: up to N48B_MAX of them of the SAME queue go to the GPU in ONE vkQueueSubmit
++// with ONE fence, in commit order. The batch is sent when it is full, when any other command buffer is submitted (before it, so the
++// GPU order stays the commit order of the process), when someone waits on a command buffer (-waitUntilScheduled / -waitUntilCompleted),
++// and at the latest N48B_DELAY_NS after its first command buffer. Off: /private/tmp/n48m-nobatch or /Library/GPUBundles/Navi48Metal.nobatch.
++// ---------------------------------------------------------------------------------------------------------------
++#define N48B_MAX 32
++#define N48B_DELAY_NS 150000ull   // Metal 179: 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
++@interface N48FenceBox : NSObject { @public VkFence f; }
+ @end
++@implementation N48FenceBox
++- (void)dealloc { if (N48R.ok && f) vkDestroyFence(N48R.dev, f, NULL); }
++@end
++static struct { pthread_mutex_t mu; uint64_t gen, t0; _Atomic int state; _Atomic uint64_t flushes, cbs; } N48B = { .mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER };
++static NSMutableArray *n48b_cbs; static N48CommandQueue *n48b_q;
++enum { N48B_FULL, N48B_OTHER, N48B_WAIT, N48B_TIMER, N48B_QUEUE }; static _Atomic uint64_t n48b_why[5];   // why batches were sent
++static BOOL n48b_on(void) {
++    int v = atomic_load(&N48B.state);
++    if (!v) {
++        v = (n48_is_ws() || access("/private/tmp/n48m-nobatch", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.nobatch", F_OK) == 0) ? 2 : 1; atomic_store(&N48B.state, v);
++        if (v == 1) N48LOG("Metal 178: plain command buffers are submitted in batches of up to %d (at most %llu us late; /private/tmp/n48m-nobatch turns it off)", N48B_MAX, N48B_DELAY_NS / 1000ull);
++    }
++    return v == 1;
++}
++// Call with N48B.mu held (recursive: a scheduled / completed handler may commit again on this thread).
++static void n48b_flush_locked(int why) {
++    const NSUInteger n = n48b_cbs.count;
++    if (!n) return;
++    atomic_fetch_add(&n48b_why[why], 1);
++    NSArray *cbs = [n48b_cbs copy]; [n48b_cbs removeAllObjects];
++    N48CommandQueue *q = n48b_q; n48b_q = nil;
++    const uint64_t t0 = N48B.t0; N48B.gen++;
++    VkCommandBuffer v[N48B_MAX]; uint32_t k = 0;
++    for (N48CommandBuffer *cb in cbs) v[k++] = [cb vk];
++    NSError *err = nil; BOOL ok = YES;
++    N48FenceBox *box = [[N48FenceBox alloc] init];
++    VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
++    VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &box->f);
++    if (r != VK_SUCCESS) { box->f = VK_NULL_HANDLE; err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
++    if (ok) {
++        for (N48CommandBuffer *cb in cbs) [cb n48SetFenceBox:box fence:box->f];
++        VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = k, .pCommandBuffers = v };
++        n48_qlock();
++        for (N48CommandBuffer *cb in cbs) [cb n48CBSubmit:t0];   // Stage 0b (logs only when its switch is on)
++        r = vkQueueSubmit(N48R.q, 1, &si, box->f);
++        pthread_mutex_unlock(&N48R.qlock);
++        if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s (batch of %u)", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : "", k]); ok = NO; }
++    }
++    const uint64_t t1 = n48_now();
++    const uint64_t nf = atomic_fetch_add(&N48B.flushes, 1) + 1, nc = atomic_fetch_add(&N48B.cbs, n) + n;
++    if (nf <= 3 || nf % 20000 == 0) N48LOG("Metal 178: batch #%llu: %u command buffers in one submission (%llu command buffers in %llu submissions so far; sent because full %llu, other buffer %llu, a wait %llu, timer %llu, other queue %llu)%s", (unsigned long long)nf, k, (unsigned long long)nc, (unsigned long long)nf,
++        (unsigned long long)atomic_load(&n48b_why[0]), (unsigned long long)atomic_load(&n48b_why[1]), (unsigned long long)atomic_load(&n48b_why[2]), (unsigned long long)atomic_load(&n48b_why[3]), (unsigned long long)atomic_load(&n48b_why[4]), ok ? "" : " FAILED");
++    if (!ok) {
++        for (N48CommandBuffer *cb in cbs) {
++            [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN];
++            [cb didScheduleWithStartTime:t0 endTime:t1 error:err];
++            if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone];
++            [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents];
++            [q commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err];
++        }
++        return;
++    }
++    if (n48bk_on()) for (N48CommandBuffer *cb in cbs) [cb n48BkIn];   // Metal 161
++    for (N48CommandBuffer *cb in cbs) [cb didScheduleWithStartTime:t0 endTime:t1 error:nil];
++    const VkFence fence = box->f; const uint64_t tenq = n48_now();
++    dispatch_async([q n48CQ], ^{
++        n48bk_tl_completion = 1;
++        __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
++        n48t_add(&T1.wake, n48_now() - tenq);
++        VkResult wr = VK_TIMEOUT; int slices = 0;
++        while (wr == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap (as for a single command buffer)
++            wr = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
++            if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
++        }
++        NSError *werr = wr == VK_SUCCESS ? nil : n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", wr, wr == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : wr == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
++        n48t_add(&T1.gpu, n48_now() - t1);
++        for (N48CommandBuffer *keep in cbs) {
++            n48ctr_keep_uncertain(keep, wr);
++            n48_heap_keep_uncertain(keep, wr);
++            [keep n48DpRetainUnknown:wr];
++            if (wr == VK_SUCCESS || (wr == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:wr])) [keep n48PoolDone];
++            [keep n48CBFence:(int)wr]; [keep n48DispDone:wr]; [keep n48PdFire]; [keep n48SignalEvents];
++            [q commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
++        }
++        if (!werr) n48_mark_clean();
++    });
++}
++static void n48b_flush(int why) {
++    if (atomic_load(&N48B.state) != 1) return;
++    pthread_mutex_lock(&N48B.mu); n48b_flush_locked(why); pthread_mutex_unlock(&N48B.mu);
++}
++static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
++    pthread_mutex_lock(&N48B.mu);
++    if (n48b_q && n48b_q != q) n48b_flush_locked(N48B_QUEUE);   // one queue per batch: completions stay in order on each queue's completion thread
++    if (!n48b_cbs) n48b_cbs = [NSMutableArray array];
++    if (!n48b_cbs.count) {
++        N48B.t0 = n48_now(); const uint64_t g = ++N48B.gen;
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48B_DELAY_NS), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
++            pthread_mutex_lock(&N48B.mu); if (N48B.gen == g) n48b_flush_locked(N48B_TIMER); pthread_mutex_unlock(&N48B.mu);
++        });
++    }
++    [n48b_cbs addObject:cb]; n48b_q = q;
++    if (n48b_cbs.count >= N48B_MAX) n48b_flush_locked(N48B_FULL);
++    pthread_mutex_unlock(&N48B.mu);
++}
+ 
+ @implementation N48CommandQueue
+ - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err {
+@@ -7220,6 +7342,7 @@
+     // storage (the observed dispatch_release(NULL) crash).
+     id qd = desc ? [desc copy] : [[NSClassFromString(@"MTLCommandQueueDescriptor") alloc] init];
+     if ([[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] == 0) [qd setValue:@64 forKey:@"maxCommandBufferCount"];   // base asserts on 0
++    if (n48b_on() && [[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] < 256) [qd setValue:@256 forKey:@"maxCommandBufferCount"];   // Metal 178: a batch holds up to 32 of them until it is sent; Apple's OpenGL layer then waited for free ones in -commandBuffer
+     self = [super initWithDevice:dev descriptor:qd];
+     if (!self) { if (err) *err = n48_err(50, @"_MTLCommandQueue initWithDevice:descriptor: returned nil"); return nil; }
+     VkCommandPoolCreateInfo cpc = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = N48R.qfi,
+@@ -7227,12 +7350,17 @@
+     VkResult r = vkCreateCommandPool(N48R.dev, &cpc, NULL, &_pool);
+     if (r != VK_SUCCESS) { if (err) *err = n48_err(51, [NSString stringWithFormat:@"vkCreateCommandPool = %d", r]); return nil; }
+     _ndev = dev; _cq = dispatch_queue_create("navi48.completion", DISPATCH_QUEUE_SERIAL);
++    pthread_mutex_init(&_plk, NULL); _rcl = OS_UNFAIR_LOCK_INIT;
+     N48LOG("N48CommandQueue %p: pool %p", (__bridge void *)self, (void *)_pool);
+     return self;
+ }
+-- (void)dealloc { if (N48R.ok && _pool) vkDestroyCommandPool(N48R.dev, _pool, NULL); }
++- (void)dealloc { if (N48R.ok && _pool) vkDestroyCommandPool(N48R.dev, _pool, NULL); }   // destroying the pool frees the kept command buffers too
+ N48_DNR(N48CommandQueue)
+ - (VkCommandPool)pool { return _pool; }
++- (pthread_mutex_t *)n48PoolLock { return &_plk; }
++- (dispatch_queue_t)n48CQ { return _cq; }
++- (VkCommandBuffer)n48TakeCB { VkCommandBuffer c = VK_NULL_HANDLE; os_unfair_lock_lock(&_rcl); if (_nrc) c = _rc[--_nrc]; os_unfair_lock_unlock(&_rcl); return c; }
++- (BOOL)n48GiveCB:(VkCommandBuffer)c { BOOL ok = NO; os_unfair_lock_lock(&_rcl); if (_nrc < 256) { _rc[_nrc++] = c; ok = YES; } os_unfair_lock_unlock(&_rcl); return ok; }
+ - (id)device { return _ndev; }
+ // ---- gap census: MTLCommandQueueSPI, sent by SkyLight right after -newCommandQueue (census rdt1). Priorities are recorded; there is one hardware queue. ----
+ // Return values as measured on an Apple-silicon Mac (mtlprobe apigaps): setGPUPriority: YES, the background setters NO.
+@@ -7267,6 +7395,8 @@
+         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER finish ok=%d",(__bridge void *)cb,ok);
+         BOOL isFrame = [cb n48IsFrame];
+         if (isFrame) { atomic_fetch_add(&n48_t1_frames, 1); uint64_t lf = atomic_exchange(&n48_t1_lastframe, t0); if (lf) n48t_add(&T1.fgap, t0 - lf); }
++        if (ok && n48b_on() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 178
++        n48b_flush(N48B_OTHER);   // Metal 178: whatever was batched goes first (commit order = GPU order)
+         if (ok) ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks the submission, in commit order
+         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
+         VkFence fence = VK_NULL_HANDLE;
+@@ -7799,6 +7929,13 @@
+     else if ([t n48DispImgOnly]) _ncbw = n48cb_addsid(_cbw, _ncbw, N48CB_MAXW, [t n48DispSid]);   // P6: the transaction correlation also sees protected display surfaces
+ }
+ - (void)n48CBRead:(N48Texture *)t { t = [t n48Base]; if (t && [t n48IsIOS] && [t n48IOSRef]) _ncbr = n48cb_addsid(_cbr, _ncbr, N48CB_MAXR, IOSurfaceGetID([t n48IOSRef])); }
++// Metal 179: Apple's OpenGL layer runs in this process (its renderer is loaded). It paces itself (it waits for its own buffers and the swap);
++// the backlog cap of Metal 161 / 176 made Euro Truck Simulator 2's thousands of tiny command buffers a frame wait in -commit (10 % of the main thread).
++static BOOL n48_is_gl_client(void) {
++    static _Atomic int st; int s = atomic_load(&st);
++    if (!s) { s = dlopen("/System/Library/Extensions/AppleMetalOpenGLRenderer.bundle/Contents/MacOS/AppleMetalOpenGLRenderer", RTLD_LAZY | RTLD_NOLOAD) ? 1 : 2; atomic_store(&st, s); if (s == 1) N48LOG("Metal 179: OpenGL client: no backlog cap in -commit"); }
++    return s == 1;
++}
+ // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
+ - (void)commit {
+     _tcommit = n48_now();
+@@ -7819,7 +7956,7 @@
+         }
+     }
+     [super commit];
+-    if (n48bk_on()) n48bk_wait();   // Metal 161: do not let this process run further ahead of the GPU than the cap
++    if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Metal 161: do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
+ }
+ // Metal 160 (20 Nov 2026): -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
+ // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
+@@ -7829,11 +7966,33 @@
+ // (a recording of Heaven, frames A B A A C: lol-test/../video/vana.py finds them). Metal 156 waited inside -commit, which this method
+ // calls BEFORE it submits: every wait ran out. Waiting after the base implementation has returned waits for a buffer that is on the GPU.
+ // At most 100 ms. Not for a buffer with a deferred -presentDrawable: (Metal 152). Off: /private/tmp/n48m-nosubmitwait.
++// Metal 178b: the wait is only needed for the flush that ENDS a frame (Apple's OpenGL layer: gldPresentFramebufferData -> flushContext ->
++// -commitAndWaitUntilSubmitted, then the swap). Euro Truck Simulator 2 also flushed ~800 times a second from glBufferSubData into its window
++// surface (GLDContextRec::flushResource), and waiting ~0.8 ms for each of those cost most of the frame (10 FPS). The caller is found on the
++// stack by the exported symbol's address; when the symbol cannot be found the wait stays as before. /private/tmp/n48m-submitwaitall = every flush.
++#include <execinfo.h>
++static BOOL n48_gl_present_caller(void) {
++    static void *sym; static _Atomic int st;
++    int s = atomic_load(&st);
++    if (!s) {
++        void *h = dlopen("/System/Library/Extensions/AppleMetalOpenGLRenderer.bundle/Contents/MacOS/AppleMetalOpenGLRenderer", RTLD_LAZY | RTLD_NOLOAD);
++        sym = h ? dlsym(h, "gldPresentFramebufferData") : NULL;
++        s = (sym && access("/private/tmp/n48m-submitwaitall", F_OK) != 0) ? 1 : 2; atomic_store(&st, s);
++        N48LOG("Metal 178b: the Metal 160 wait %s", s == 1 ? "is only for the OpenGL present flush (gldPresentFramebufferData on the stack)" : "stays on every flush that wrote an IOSurface (present symbol not found or switch file)");
++    }
++    if (s == 2) return YES;
++    void *fr[12]; const int n = backtrace(fr, 12);
++    for (int i = 1; i < n; i++) { Dl_info di; if (dladdr(fr[i], &di) && di.dli_saddr == sym) return YES; }
++    return NO;
++}
+ - (void)commitAndWaitUntilSubmitted {
+     static _Atomic int st; int v = atomic_load(&st);
+     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nosubmitwait", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 160: -commitAndWaitUntilSubmitted of a command buffer that wrote an IOSurface waits for the GPU (/private/tmp/n48m-nosubmitwait turns it off)"); }
+     dispatch_semaphore_t sw = nil;
+-    if (v == 1 && _iow.count && ![self n48Error]) { @synchronized (self) { if (!_pdr.count) { sw = dispatch_semaphore_create(0); _swSem = sw; } } }
++    if (v == 1 && _iow.count && ![self n48Error]) {
++        if (n48_gl_present_caller()) { @synchronized (self) { if (!_pdr.count) { sw = dispatch_semaphore_create(0); _swSem = sw; } } }
++        else { static _Atomic uint64_t skip; const uint64_t k = atomic_fetch_add(&skip, 1) + 1; if (k <= 3 || k % 20000 == 0) N48LOG("Metal 178b: no wait for flush #%llu (not the present flush)", (unsigned long long)k); }
++    }
+     [super commitAndWaitUntilSubmitted];
+     if (sw) {
+         static _Atomic uint64_t n, lateN, us;
+@@ -7924,9 +8083,13 @@
+     _dslot = -1; _nq = q; _rps = [NSMutableArray array]; _fbs = [NSMutableArray array]; _refs = [NSMutableArray array]; _pools = [NSMutableArray array];
+     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = [_nq pool],
+         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
+-    n48_qlock();
+-    VkResult vr = vkAllocateCommandBuffers(N48R.dev, &ai, &_vk);
+-    pthread_mutex_unlock(&N48R.qlock);
++    pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;   // Metal 178: the pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
++    VkResult vr = VK_SUCCESS;
++    if (!(n48b_on() && (_vk = [_nq n48TakeCB]))) {   // Metal 179: a kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
++        pthread_mutex_lock(plk_);
++        vr = vkAllocateCommandBuffers(N48R.dev, &ai, &_vk);
++        pthread_mutex_unlock(plk_);
++    }
+     if (vr != VK_SUCCESS) { N48LOG("vkAllocateCommandBuffers = %d", vr); return nil; }
+     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+     vr = vkBeginCommandBuffer(_vk, &bi);
+@@ -7956,8 +8119,8 @@
+         for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
+         for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
+         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
+-        if (_fence) vkDestroyFence(N48R.dev, _fence, NULL);
+-        if (_vk && _nq) { n48_qlock(); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(&N48R.qlock); }
++        if (_fence && !_fbox) vkDestroyFence(N48R.dev, _fence, NULL);   // Metal 178: a batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
++        if (_vk && _nq && !(n48b_on() && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Metal 179: kept when the GPU is done with it (or it never went there)
+     }
+     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
+     [m4PoolLock unlock];
+@@ -8003,6 +8166,15 @@
+ - (id)device { return [_nq device]; }
+ - (VkFence)fence { return _fence; }
+ - (void)setFence:(VkFence)f { _fence = f; }
++- (void)n48SetFenceBox:(id)box fence:(VkFence)f { _fbox = box; _fence = f; }   // Metal 178
++// Metal 178: may this command buffer wait in a batch? Only when nothing outside this process's GPU order depends on WHEN it is submitted.
++- (BOOL)n48Batchable {
++    if (_encErr || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;
++    BOOL r; @synchronized (self) { r = _pdr.count == 0; }
++    return r;
++}
++- (void)waitUntilScheduled { n48b_flush(N48B_WAIT); [super waitUntilScheduled]; }   // Metal 178: a waiter never waits for the batch timer
++- (void)waitUntilCompleted { n48b_flush(N48B_WAIT); [super waitUntilCompleted]; }
+ - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb {
+     [_rps addObject:[NSValue valueWithPointer:(void *)rp]]; [_fbs addObject:[NSValue valueWithPointer:(void *)fb]];
+ }
+@@ -8246,7 +8418,7 @@
+     }
+     [_ojb removeAllObjects];
+ }
+-- (void)n48PoolDone { n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser); }
++- (void)n48PoolDone { _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser); }
+ // Copies bytes into the command buffer's upload ring (Shared memory, 256-byte aligned: covers every storage/uniform offset alignment).
+ - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo {
+     NSUInteger need = ((n ? n : 1) + 255) & ~(NSUInteger)255;

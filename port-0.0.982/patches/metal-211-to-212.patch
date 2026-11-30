@@ -1,0 +1,128 @@
+--- Navi48Device.m.211	2026-11-22 18:03:10
++++ Navi48Device.m.212	2026-11-22 18:03:58
+@@ -4186,10 +4186,27 @@
+ - (MTLStorageMode)storageMode;
+ @end
+ 
++// Metal 212 (22 Nov 2026): COMPUTE ICB COMMANDS THAT NAME THEIR ARGUMENTS BY POSITION. An indirect compute command can bind buffers only.
++// Geekbench 7's Path Tracer runs its whole frame as one compute ICB and binds the arguments of its 'miss' kernel
++// (rays, pixel_indices, ray_counter, hits, throughputs, texture2d sky, result_radiance) by POSITION: kernel buffer 5 is the buffer the sky's
++// linear texture lies over, kernel buffer 6 is result_radiance. By Metal's own numbering the kernel has texture(0) and result_radiance
++// at buffer(5): the replay bound the sky's bytes as result_radiance and sampled an unbound texture (1x1 dummy): black sky, wrong light,
++// validation failed (lol-test/gbvis: path-tracer-Metal.png vs -reference.png). With the positions mapped to the arguments the picture
++// equals the reference (mean difference 0.008, lol-test/icbfix probe). Applied only when ALL of this holds: the pipeline has texture
++// arguments; the command binds a buffer at the LAST argument position and nothing beyond; every texture position holds a buffer that
++// a live linear texture lies over. A command bound by Metal's indices never has a buffer at the last position. Kill file
++// /private/tmp/n48m-noicbpos (read once).
++static const char n48icbpos_key;
++static BOOL n48icbpos_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-noicbpos", F_OK) == 0 ? 1 : 0; return v == 1; }
++
+ @implementation N48Buffer (Textures)
+ // Linear textures over this buffer (public -newTextureWithDescriptor:offset:bytesPerRow:, SPI -newLinearTexture..., -newTiledTexture...): see N48Texture initWithDevice:descriptor:buffer:
+ - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr {
+     NSError *e = nil; id t = [[N48Texture alloc] initWithDevice:_dev descriptor:d buffer:self offset:off bytesPerRow:bpr error:&e];
++    if (t) { @synchronized (self) {   // Metal 212: the linear textures over this buffer (weak), for a compute ICB that names a texture argument by this buffer
++        NSPointerArray *lt = objc_getAssociatedObject(self, &n48icbpos_key);
++        if (!lt) { lt = [NSPointerArray weakObjectsPointerArray]; objc_setAssociatedObject(self, &n48icbpos_key, lt, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
++        [lt addPointer:(__bridge void *)t]; } }
+     if (!t) N48LOG("buffer newTextureWithDescriptor:offset:bytesPerRow: NIL: %s; pf %lu type %lu usage 0x%lx storage %lu %lux%lu", e.localizedDescription.UTF8String,
+                    (unsigned long)d.pixelFormat, (unsigned long)d.textureType, (unsigned long)d.usage, (unsigned long)d.storageMode, (unsigned long)d.width, (unsigned long)d.height);
+     return t;
+@@ -4197,6 +4214,13 @@
+ - (id)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi { (void)bpi; return [self newTextureWithDescriptor:d offset:off bytesPerRow:bpr]; }
+ - (id)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr { return [self newTextureWithDescriptor:d offset:off bytesPerRow:bpr]; }
+ @end
++// Metal 212: the newest live linear texture over this buffer (nil = none).
++static N48Texture *n48icbpos_linear(id buf) {
++    if (![buf isKindOfClass:[N48Buffer class]]) return nil;
++    N48Texture *r = nil;
++    @synchronized (buf) { NSPointerArray *lt = objc_getAssociatedObject(buf, &n48icbpos_key); for (NSUInteger q = lt.count; q-- > 0 && !r; ) { void *p_ = [lt pointerAtIndex:q]; if (p_) r = (__bridge N48Texture *)p_; } }
++    return r;
++}
+ 
+ // Metal 45: A TEXTURE THAT WAS NEVER WRITTEN READS AS ZEROS. Metal leaves the contents of a new texture undefined, but macOS drivers hand out
+ // zero-filled memory and WindowServer / AppKit / browsers draw into parts of fresh textures and then show all of them. Until now that held by
+@@ -7257,11 +7281,13 @@
+     uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; char _fdn[96]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
+     uint32_t _sinMask; char _sinKind[31];   // Metal 163: kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
++    uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // Metal 212: the kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
+     N48LinkCtx *_hsLk;   // build 18 (P3): the kernel's link context at creation (nil = none); the rebuild on the watcher thread installs it
+ }
+ - (instancetype)initWithDevice:(id)dev function:(id)fn error:(NSError **)err;
+ - (instancetype)initPlaceholderWithDevice:(id)dev function:(id)fn;   // #12 R1: valid state whose dispatches encode nothing (hot-swapped when the .spv + .meta.json appear)
+ - (N48ComputePipelineState *)n48Real;
++- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt;   // Metal 212
+ - (BOOL)n48HotRebuild;
+ - (BOOL)noop;
+ - (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;   // Metal 163
+@@ -7285,6 +7311,7 @@
+     return self;
+ }
+ - (N48ComputePipelineState *)n48Real { uintptr_t p = n48hs_load(&_realp); return p ? (__bridge N48ComputePipelineState *)(void *)p : nil; }
++- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt { *k = _argKind; *i = _argIdx; *nt = _ntexArgs; return _nargs; }   // Metal 212
+ // Runs on the watcher queue: a NEW pipeline object through the normal init (a miss or an unusable .meta.json fails it, nothing is published).
+ - (BOOL)n48HotRebuild {
+     if (!_hsFn) return NO;
+@@ -7317,6 +7344,18 @@
+     else if ([kd isKindOfClass:[NSDictionary class]] && kd[@"ThreadsDynamic"]) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
+     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
+     for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
++    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Metal 212: argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
++        BOOL ok212 = YES; uint32_t n212 = 0, t212 = 0;
++        for (NSDictionary *b_ in meta[@"bindings"]) {
++            if (![b_ isKindOfClass:[NSDictionary class]]) { ok212 = NO; break; }
++            NSString *kd = [b_[@"kind"] isKindOfClass:[NSString class]] ? b_[@"kind"] : @""; const BOOL isb = [kd isEqualToString:@"Buffer"], ist = [kd isEqualToString:@"Texture"] || [kd isEqualToString:@"StorageImage"];
++            if ([kd isEqualToString:@"StaticSampler"]) continue;
++            if (!(isb || ist) || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]] || n212 >= 48) { ok212 = NO; break; }
++            const uint32_t mi = [b_[@"metal_index"] unsignedIntValue]; if (mi > 127) { ok212 = NO; break; }
++            _argKind[n212] = isb ? 'b' : 't'; _argIdx[n212] = (uint8_t)mi; n212++; t212 += ist;
++        }
++        _nargs = ok212 ? n212 : 0; _ntexArgs = ok212 ? t212 : 0;
++    }
+     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {   // Metal 163
+         if (![b_ isKindOfClass:[NSDictionary class]] || ![b_[@"kind"] isEqual:@"KernelStageInput"] || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]]) continue;
+         const uint32_t a_ = [b_[@"metal_index"] unsignedIntValue]; if (a_ >= 31) continue;
+--- n48_icb_impl.inc.211	2026-11-22 18:03:10
++++ n48_icb_impl.inc.212	2026-11-22 18:03:58
+@@ -281,6 +281,7 @@
+     N48IndirectCommandBuffer *b = n48_icb_checked(_cb, icb, r, N48ICB_COMPUTE, _ended); if (!b) return;
+     N48ComputePipelineState *pso0 = _pso; N48BufSlot k0[N48ICB_MAX_BUFFERS]; memcpy(k0, _st.buf, sizeof k0);
+     uint32_t tg0[31]; memcpy(tg0, _tg195, sizeof tg0); const BOOL tgAny0 = _tg195Any; N48ComputePipelineState *tgUser0 = _tg195User;   // Metal 208
++    __unsafe_unretained N48Texture *tex0_[128]; BOOL texSaved_ = NO;   // Metal 212: the encoder's textures come back after positional commands
+     NSUInteger ran = 0;
+     for (NSUInteger i = r.location; i < r.location + r.length && ![_cb n48Error]; i++) {
+         N48ICBCommand *c = [b n48Command:i create:NO]; if (!c || c->kind == N48ICB_EMPTY) continue;
+@@ -289,7 +290,23 @@
+             [self setComputePipelineState:c->pso];
+         } else if (!_pso) { [_cb n48Fail:@"executeCommandsInBuffer: the buffer inherits the pipeline state but the encoder has none"]; break; }
+         if (![_pso supportIndirectCommandBuffers]) { [_cb n48Fail:@"M77 ICB requires a real replay-capable compute pipeline"]; break; }
+-        if (!b->_inhBuf) for (uint32_t k = 0; k < b->_maxV; k++) [self setBuffer:c->buf[0][k] offset:c->off[0][k] atIndex:k];
++        if (!b->_inhBuf) {
++            // Metal 212: a command that names its arguments by position (see n48icbpos_key in Navi48Device.m)
++            N48ComputePipelineState *rp_ = [_pso n48Real] ?: _pso; const uint8_t *ak_ = NULL, *ai_ = NULL; uint32_t nt_ = 0; const uint32_t na_ = [rp_ n48ArgKinds:&ak_ idx:&ai_ texArgs:&nt_];
++            BOOL pos_ = nt_ && na_ && na_ <= b->_maxV && !n48icbpos_off() && c->buf[0][na_ - 1];
++            for (uint32_t q = 0; q < na_ && pos_; q++) if (ak_[q] == 't' && !n48icbpos_linear(c->buf[0][q])) pos_ = NO;
++            for (uint32_t k = na_; k < b->_maxV && pos_; k++) if (c->buf[0][k]) pos_ = NO;
++            if (pos_) {
++                if (!texSaved_) { memcpy(tex0_, _st.tex, sizeof tex0_); texSaved_ = YES; }
++                for (uint32_t k = 0; k < b->_maxV; k++) [self setBuffer:nil offset:0 atIndex:k];
++                for (uint32_t q = 0; q < na_; q++) {
++                    if (ak_[q] == 'b') [self setBuffer:c->buf[0][q] offset:c->off[0][q] atIndex:ai_[q]];
++                    else [self setTexture:n48icbpos_linear(c->buf[0][q]) atIndex:ai_[q]];
++                }
++                static _Atomic int said212; if (atomic_fetch_add(&said212, 1) < 4) N48LOG("Metal 212: indirect compute command %lu ('%s') binds its %u arguments by position: %u texture argument(s) taken from the linear texture over the bound buffer", (unsigned long)i, [rp_ n48fdKernel], na_, nt_);
++            } else
++            for (uint32_t k = 0; k < b->_maxV; k++) [self setBuffer:c->buf[0][k] offset:c->off[0][k] atIndex:k];
++        }
+         memset(_tg195, 0, sizeof _tg195); _tg195Any = NO;   // Metal 208: a command's threadgroup lengths are its own (not inherited)
+         if (c->hasTgm) for (uint32_t k = 0; k < 31; k++) if (c->tgm[k]) [self setThreadgroupMemoryLength:c->tgm[k] atIndex:k];
+         if (c->kind == N48ICB_DISPATCH_GROUPS) [self dispatchThreadgroups:c->grid threadsPerThreadgroup:c->tpt];
+@@ -298,6 +315,7 @@
+     }
+     _pso = pso0; memcpy(_st.buf, k0, sizeof k0);
+     memcpy(_tg195, tg0, sizeof tg0); _tg195Any = tgAny0; _tg195User = tgUser0;   // Metal 208
++    if (texSaved_) memcpy(_st.tex, tex0_, sizeof tex0_);   // Metal 212
+     N48LOGR("executeCommandsInBuffer (compute): %lu of %lu command(s) replayed", (unsigned long)ran, (unsigned long)r.length);
+ }
+ - (void)executeCommandsInBuffer:(id)icb indirectBuffer:(id)buf indirectBufferOffset:(NSUInteger)off {

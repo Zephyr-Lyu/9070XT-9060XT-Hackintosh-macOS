@@ -1,0 +1,161 @@
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/Info.plist fb029/rdna4fb/Info.plist
+--- fb028/rdna4fb/Info.plist	2026-11-24 03:25:25
++++ fb029/rdna4fb/Info.plist	2026-11-24 03:34:33
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.28</string>
++	<string>0.0.29</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.28</string>
++	<string>0.0.29</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/Navi48DpHdr.h fb029/rdna4fb/src/Navi48DpHdr.h
+--- fb028/rdna4fb/src/Navi48DpHdr.h	2026-11-24 03:25:14
++++ fb029/rdna4fb/src/Navi48DpHdr.h	2026-11-24 03:34:32
+@@ -14,9 +14,10 @@
+  uint32_t wanted = 0;      // 1 = macOS selected an HDR10 mode and the HDR signal switch is on
+  uint32_t changes = 0;     // a new number = a new request (or new metadata)
+  uint8_t  sdp[SdpBytes] = {};   // header 00 87 1D 4C + payload (01 1A + the 26 CTA-861.3 bytes), valid when wanted
+- uint32_t reserved = 0;
++ uint32_t flags = 0;      // 0.0.29 / 0.0.995: bit 0 = also send the VSC SDP with BT.2020 RGB colorimetry (the sink sets DPCD 0x2210 bit 3)
+  uint64_t changedAtNs = 0;
+ };
++constexpr uint32_t FlagVsc = 1u;
+ static_assert(sizeof(State) == 64, "private HDR ABI");
+ inline bool sdp_ok(const uint8_t *s) {
+  // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
+@@ -26,7 +27,7 @@
+  return true;
+ }
+ inline bool valid(const State &s) {
+- return s.version == 1 && s.size == sizeof(State) && !s.reserved && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++ return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~FlagVsc) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
+ }
+ // ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
+ struct Meta {
+@@ -72,6 +73,16 @@
+  for (int i = 0; i < 3; ++i) { put16(d + 2 + i * 4, m.primary[i][0]); put16(d + 4 + i * 4, m.primary[i][1]); }
+  put16(d + 14, m.white[0]); put16(d + 16, m.white[1]);
+  put16(d + 18, m.maxLum); put16(d + 20, m.minLum); put16(d + 22, m.maxCll); put16(d + 24, m.maxFall);
++}
++// 0.0.995: the DP 1.4 VSC SDP, revision 5 (pixel encoding / colorimetry format), as Linux mod_build_vsc_infopacket builds it for
++// COLOR_SPACE_2020_RGB_FULLRANGE: header 00 07 05 13, DB16 = RGB (0) << 4 | ITU-R BT.2020 RGB (6), DB17 = VESA full range (bit 7 = 0) |
++// component depth code (1 = 8 bpc, 2 = 10 bpc), DB18 = content type 0 (not defined).
++inline void build_vsc(uint8_t out[SdpBytes], uint32_t bpc) {
++ for (size_t i = 0; i < SdpBytes; ++i) out[i] = 0;
++ out[0] = 0x00; out[1] = 0x07; out[2] = 0x05; out[3] = 0x13;
++ out[4 + 16] = 0x06;
++ out[4 + 17] = bpc == 8u ? 0x01 : bpc == 12u ? 0x03 : bpc == 16u ? 0x04 : 0x02;
++ out[4 + 18] = 0x00;
+ }
+ // ---- the kext's decision, per tick -----------------------------------------------------------------------------------------
+ // stable = no rate transition running or about to run this tick, and the link is in a state the engines leave alone.
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/dp_provider.inc fb029/rdna4fb/src/dp_provider.inc
+--- fb028/rdna4fb/src/dp_provider.inc	2026-11-24 03:25:14
++++ fb029/rdna4fb/src/dp_provider.inc	2026-11-24 03:34:33
+@@ -95,12 +95,13 @@
+   // 0.0.28 (HDR stage 2): READ ONLY. Whether macOS selected an HDR10 twin mode, and the packet for it (built from this monitor's
+   // EDID when HDR was decided). The bring-up kext sends it only while the link is stable (Navi48DpHdr.h).
+   const auto&q=*static_cast<const n48dphdr::State*>(p2);auto&o=*static_cast<n48dphdr::State*>(p3);
+-  if(q.version!=1||q.size!=sizeof(q)||q.wanted||q.changes||q.reserved||q.changedAtNs)return kIOReturnBadArgument;
++  if(q.version!=1||q.size!=sizeof(q)||q.wanted||q.changes||q.flags||q.changedAtNs)return kIOReturnBadArgument;
+   o={};
+   const bool decided=__atomic_load_n(&hdrState,__ATOMIC_ACQUIRE)>=2u;
+   if(decided&&hdrSdpOk&&(hdrSwitch&rdna4hdr::kSwSignal)&&(hdrSwitch&rdna4hdr::kSwTwins)&&(hdrSwitch&rdna4hdr::kSwTiming)&&
+      __atomic_load_n(&hdrWanted,__ATOMIC_ACQUIRE)){
+    o.wanted=1;memcpy(o.sdp,hdrSdp,sizeof(o.sdp));
++   if(hdrVscSink&&(hdrSwitch&rdna4hdr::kSwVsc))o.flags|=n48dphdr::FlagVsc;   // 0.0.29: BT.2020 colorimetry in a VSC SDP
+   }
+   o.changes=__atomic_load_n(&hdrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=hdrChangedAtNs;
+   return kIOReturnSuccess;
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/dpcdaux.hpp fb029/rdna4fb/src/dpcdaux.hpp
+--- fb028/rdna4fb/src/dpcdaux.hpp	2026-11-23 23:48:18
++++ fb029/rdna4fb/src/dpcdaux.hpp	2026-11-24 03:34:33
+@@ -12,6 +12,7 @@
+ constexpr uint32_t ExtendedReceiverAddress = 0x2200;
+ constexpr uint32_t DscAddress = 0x060;
+ constexpr uint32_t FecAddress = 0x090;
++constexpr uint32_t DprxFeatureAddress = 0x2210;   // RDNA4FB 0.0.29: DPRX_FEATURE_ENUMERATION_LIST (bit 3 = VSC SDP for colorimetry)
+ constexpr uint32_t IdentityAddress = 0xffffffff; // EDID recheck, not a DPCD address.
+ 
+ enum class Status { Ok, Argument, Transport, ReplyShape, DeferLimit,
+@@ -58,6 +59,8 @@
+     uint8_t extendedReceiver[16];
+     uint8_t dsc[16];
+     uint8_t fec[1];
++    uint8_t dprxFeatures;   // 0.0.29: valid when hasDprx
++    bool hasDprx;
+     bool hasExtended;
+     bool complete;
+ };
+@@ -91,6 +94,12 @@
+     if(status!=Status::Ok) return status;
+     status=read(FecAddress,pending.fec,sizeof(pending.fec));
+     if(status!=Status::Ok) return status;
++    // 0.0.29: optional (DP 1.4 sinks with the extended field only). A failed read is not a failed snapshot: the feature is then
++    // simply not claimed (no VSC SDP is ever sent without it).
++    if(pending.hasExtended) {
++        uint8_t feature[1]={};
++        if(readExact(io,DprxFeatureAddress,feature,1)==Status::Ok){pending.dprxFeatures=feature[0];pending.hasDprx=true;}
++    }
+     failedAddress=IdentityAddress;
+     uint8_t after[128]={};
+     if(EdidAux::readBlock(io,0,after)!=EdidAux::Status::Ok || !EdidAux::baseValid(after))
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/framebuffer.cpp fb029/rdna4fb/src/framebuffer.cpp
+--- fb028/rdna4fb/src/framebuffer.cpp	2026-11-24 03:25:25
++++ fb029/rdna4fb/src/framebuffer.cpp	2026-11-24 03:34:33
+@@ -674,7 +674,12 @@
+ 	                                  OSData::withBytes(raw.extendedReceiver,sizeof(raw.extendedReceiver)))) &&
+ 	        add("DSCCaps",OSData::withBytes(raw.dsc,sizeof(raw.dsc))) &&
+ 	        add("FECCaps",OSData::withBytes(raw.fec,sizeof(raw.fec))) &&
++	        (!raw.hasDprx || add("DprxFeatures",OSData::withBytes(&raw.dprxFeatures,1))) &&   // 0.0.29
+ 	        add("CapturePhase",OSString::withCString("boot-after-edid"));
++	// 0.0.29 (HDR): the sink takes the colorimetry from a VSC SDP (DPCD 0x2210 bit 3) -> the bring-up kext may send BT.2020 there
++	hdrVscSink = raw.hasDprx && (raw.dprxFeatures & 0x08u);
++	FBLOG("dpcd: AUX%u DPRX features %s0x%02x: VSC SDP colorimetry %s", inst, raw.hasDprx ? "" : "(not read) ", raw.dprxFeatures,
++	      hdrVscSink ? "supported" : "not listed");
+ 	if(ok) ok=setProperty("DPCD,Snapshot",snapshot);
+ 	snapshot->release();
+ 	setProperty("DPCD,Status",ok?"complete":"publication-failed");
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/framebuffer.hpp fb029/rdna4fb/src/framebuffer.hpp
+--- fb028/rdna4fb/src/framebuffer.hpp	2026-11-24 03:25:14
++++ fb029/rdna4fb/src/framebuffer.hpp	2026-11-24 03:34:33
+@@ -91,6 +91,7 @@
+ 	uint64_t hdrChangedAtNs {0};
+ 	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
+ 	bool     hdrSdpOk {false};
++	bool     hdrVscSink {false};    // 0.0.29: DPCD 0x2210 bit 3 of the main display
+ 	uint8_t  hdrEdid[256] {};
+ 	rdna4hdr::Sink hdrSink {};
+ 	uint32_t hdrSeen[32] {};
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/hdrcaps.hpp fb029/rdna4fb/src/hdrcaps.hpp
+--- fb028/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:25:14
++++ fb029/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:34:33
+@@ -24,7 +24,8 @@
+ constexpr uint32_t kSwTwins   = 8u;    // an HDR10 twin of every driver mode (needs kSwTiming)
+ constexpr uint32_t kSwConnect = 16u;   // connection attributes ' bpc', '\0grd', 'colr' answered
+ constexpr uint32_t kSwSignal  = 32u;   // 0.0.28: the bring-up kext sends the HDR static metadata packet while macOS selects an HDR10 mode
+-constexpr uint32_t kSwAll     = 63u;
++constexpr uint32_t kSwVsc     = 64u;   // 0.0.29: with the signal, the VSC SDP (RGB, BT.2020) when the sink lists it (DPCD 0x2210 bit 3)
++constexpr uint32_t kSwAll     = 127u;
+ 
+ // ---- EDID ------------------------------------------------------------------------------------------------------------------
+ struct Sink {
+diff -ruN -x build -x source-tree -x MacKernelSDK fb028/rdna4fb/src/kmod_info.c fb029/rdna4fb/src/kmod_info.c
+--- fb028/rdna4fb/src/kmod_info.c	2026-11-24 03:25:25
++++ fb029/rdna4fb/src/kmod_info.c	2026-11-24 03:34:33
+@@ -33,7 +33,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.28", _start, _stop)
++KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.29", _start, _stop)
+ 
+ __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;

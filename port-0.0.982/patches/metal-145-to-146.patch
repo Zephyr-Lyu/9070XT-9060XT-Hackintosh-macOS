@@ -1,0 +1,176 @@
+--- a/metal/navi48metal/Navi48Device.m
++++ b/metal/navi48metal/Navi48Device.m
+@@ -7953,8 +7953,59 @@
+     return rp;
+ }
+ 
++// ---- Metal 146: frame dump (a debugging aid for "the game is black": see what every render pass produced without seeing the screen) ----
++// While /private/tmp/n48m-framedump exists (applications only; looked at twice a second), the colour attachments of the next 400 render
++// passes of the process are each scaled to at most 320 pixels wide into an RGBA16Float image, copied to a buffer and written, when the
++// command buffer completes, to /private/var/tmp/n48m-frames/<pid>/pNNNNN-aK-<w>x<h>-pf<format>-<dw>x<dh>.raw (half floats, RGBA, top row
++// first). Touch the file again for another 400. Integer, multisample, 3D and depth attachments are skipped. Nothing here runs without the file.
++#define N48_FD_FLAG "/private/tmp/n48m-framedump"
++static _Atomic int n48fd_left; static _Atomic uint64_t n48fd_next, n48fd_stamp; static _Atomic uint32_t n48fd_seq;
++static BOOL n48fd_on(void) {
++    if (n48_is_ws()) return NO;
++    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48fd_next);
++    if (now >= nx && atomic_compare_exchange_strong(&n48fd_next, &nx, now + 500000000ull)) {
++        struct stat st;
++        if (stat(N48_FD_FLAG, &st) == 0) {
++            const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
++            if (atomic_exchange(&n48fd_stamp, stamp) != stamp) {
++                char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
++                atomic_store(&n48fd_left, 400); N48LOG("frame dump: armed for 400 render passes -> %s", dir);
++            }
++        } else { atomic_store(&n48fd_stamp, 0); atomic_store(&n48fd_left, 0); }
++    }
++    return atomic_load(&n48fd_left) > 0;
++}
++static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, int att) {
++    if (!src || [src n48Aspects] || [src n48Samples] > 1 || [src textureType] == MTLTextureType3D || ([src n48FmtFlags] & (N48F_INT | N48F_BC)) || level >= [src n48Levels]) return;
++    if (atomic_fetch_sub(&n48fd_left, 1) <= 0) { atomic_store(&n48fd_left, 0); return; }
++    const uint32_t sw = (uint32_t)MAX((NSUInteger)1, src.width >> level), sh = (uint32_t)MAX((NSUInteger)1, src.height >> level);
++    const uint32_t dw = sw < 320u ? sw : 320u, dh = (uint32_t)MAX(1ull, (unsigned long long)sh * dw / sw);
++    id dev = [cb device];
++    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:dw height:dh mipmapped:NO];
++    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = MTLStorageModePrivate;
++    N48Texture *tmp = (N48Texture *)[dev newTextureWithDescriptor:d]; N48Buffer *buf = (N48Buffer *)[dev newBufferWithLength:(NSUInteger)dw * dh * 8u options:MTLResourceStorageModeShared];
++    if (![tmp isKindOfClass:[N48Texture class]] || ![buf isKindOfClass:[N48Buffer class]]) return;
++    [cb n48Retain:src]; [cb n48Retain:tmp]; [cb n48Retain:buf];
++    VkCommandBuffer cmd = [cb vk];
++    n48_tex_to(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++    VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level + [src n48ViewLevel], slice + [src n48ViewSlice], 1 }, .srcOffsets = { { 0, 0, 0 }, { (int32_t)sw, (int32_t)sh, 1 } },
++                       .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)dw, (int32_t)dh, 1 } } };
++    vkCmdBlitImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
++    n48_tex_to(cmd, tmp, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
++    VkBufferImageCopy bic = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { dw, dh, 1 } };
++    vkCmdCopyImageToBuffer(cmd, [tmp vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [buf vkBuffer], 1, &bic);
++    n48_full_barrier(cmd);
++    const uint32_t seq = atomic_fetch_add(&n48fd_seq, 1); const unsigned long pf = (unsigned long)[src pixelFormat]; const int pid = (int)getpid();
++    [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++        (void)done; char path[192];
++        snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/p%05u-a%d-%ux%u-pf%lu-%ux%u.raw", pid, seq, att, sw, sh, pf, dw, dh);
++        const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++        if (fd >= 0) { (void)write(fd, [buf contents], (size_t)dw * dh * 8u); close(fd); }
++    }];
++}
+ @interface N48RenderEncoder : _MTLCommandEncoder {
+     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
++    uint8_t _fdLvl[9]; uint16_t _fdSlc[9];   // Metal 146: level and slice of each colour attachment, for the frame dump
+     N48CommandBuffer *_cb; BOOL _ended, _inPass, _begun; uint32_t _w, _h, _na; NSString *_lbl;
+     BOOL _n48Made;   // Metal 72 (reviewer): the init finished; a refused pass (init returned nil) leaves it NO
+     VkRenderPass _rp1; BOOL _rp1c; VkFramebuffer _fb, _fbf; VkClearValue _cvs[9]; VkAttachmentDescription _ads[9];
+@@ -8022,6 +8073,7 @@
+             .initialLayout = wholeImg ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : load ? [t layout] : VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+         if (ca.loadAction == MTLLoadActionClear) _clrm |= 1u << na;
+         views[na] = [t n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)ca.slice]; _views[na] = views[na]; _tex[na] = t; _sf.att[na] = t;
++        _fdLvl[na] = (uint8_t)lvl; _fdSlc[na] = (uint16_t)ca.slice;   // Metal 146
+         MTLClearColor c = ca.clearColor;
+         if ([t n48IsUInt]) {   // bundle 19: an integer attachment is cleared through .uint32 with Metal's conversion (truncate, saturate; measured on an Apple-silicon Mac, n48_intfmt.h); .float32 would put float bits in the texture
+             const unsigned cb_ = n48if2_bits([t n48FmtFlags]), ab_ = n48if2_alpha_bits([t n48FmtFlags]);   // Metal 82: the format's own channel widths (16 for RG16Uint, as before)
+@@ -8609,6 +8661,7 @@
+     if (_inPass) { [self n48EndPass]; }
+     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
+     n48_full_barrier([_cb vk]);
++    if (n48fd_on() && ![_cb n48Error]) for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], (int)i);   // Metal 146 (no-op unless the flag file exists)
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
+     [super endEncoding];
+--- a/metal/navi48metal/n48_xlate.h
++++ b/metal/navi48metal/n48_xlate.h
+@@ -520,6 +520,8 @@
+     void (*set_rsc)(void *ctx, uint32_t rsc);
+     // Metal 144: bitcode -> LLVM text of the module AFTER LLVM's loop-simplify pass (see n48x_spv_flattened). NULL = the reader cannot run passes.
+     int (*air_to_text_simplified)(void *ctx, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn);
++    // Metal 146: the same with a pass LEVEL (1 = loop-simplify, 2 = LLVM's CFG structurizer, see N48X_PASSES_2). NULL = level 1 only, through the entry above.
++    int (*air_to_text_level)(void *ctx, const uint8_t *air, size_t n, int level, char **text, size_t *len, char *err, size_t errn);
+ } n48x_deps;
+ 
+ // Metal 144 (20 Nov 2026): is this module the translator's FLATTENED control flow? When its structured tier refuses a function (one refused
+@@ -603,30 +605,38 @@
+         const int tr = nld ? dp->translate_linked(dp->ctx, text, tl, loc, dl, nld, &spv, &sl, &meta, &ml, why, sizeof why)
+                            : dp->translate(dp->ctx, text, tl, loc, &spv, &sl, &meta, &ml, why, sizeof why);
+         dp->free_text(dp->ctx, text); text = NULL;
+-        for (size_t i = 0; i < ndt; i++) dp->free_text(dp->ctx, dtext[i]);
+-        ndt = 0; free(dl); free(dtext); dl = NULL; dtext = NULL;
+         int tr2 = tr;
+-        // Metal 144: a refused shader, or one that came out as the flattened dispatcher loop, is translated once more from the module after
+-        // LLVM's loop-simplify pass; that result is used only when it is a structured module. Everything else keeps the first result, so a
+-        // shader that translated well before is translated exactly as before. Not for linked translations (the dependencies are separate modules).
+-        if (!nld && dp->air_to_text_simplified && (tr != 0 || n48x_spv_flattened(spv, sl))) {
++        // Metal 144 / 146: a refused shader, or one that came out as the flattened dispatcher loop (correct, but far too slow on the GPU: Rise of
++        // the Tomb Raider's kernels took 0.7 - 0.9 s per command buffer), is translated again from the module after LLVM passes, level by level:
++        //   1  loop-simplify                                     enough for the light-culling kernels (Metal 144)
++        //   2  lowerswitch, fix-irreducible, unify-loop-exits, structurizecfg   LLVM's own CFG structurizer (Metal 146: the two kernels level 1 leaves flattened)
++        // A level's result is used only when it is a structured module; otherwise the first result stays, so a shader that translated well
++        // before is translated exactly as before. Linked translations take part since Metal 146: the passes run on the entry module, the
++        // dependencies keep their plain text.
++        for (int lvl = 1; lvl <= 2 && (tr2 != 0 || n48x_spv_flattened(spv, sl)); lvl++) {
++            if (!(dp->air_to_text_level || (lvl == 1 && dp->air_to_text_simplified))) break;
+             char *t2 = NULL; size_t l2 = 0; char why2[512]; why2[0] = 0;
+-            if (dp->air_to_text_simplified(dp->ctx, air, airLen, &t2, &l2, why2, sizeof why2) == 0 && t2 && n48x_ll_size_ok(l2)) {
+-                uint8_t *spv2 = NULL, *meta2 = NULL; size_t sl2 = 0, ml2 = 0;
+-                const int r2 = dp->translate(dp->ctx, t2, l2, loc, &spv2, &sl2, &meta2, &ml2, why2, sizeof why2);
++            const int pr = dp->air_to_text_level ? dp->air_to_text_level(dp->ctx, air, airLen, lvl, &t2, &l2, why2, sizeof why2)
++                                                 : dp->air_to_text_simplified(dp->ctx, air, airLen, &t2, &l2, why2, sizeof why2);
++            if (pr == 0 && t2 && n48x_ll_size_ok(l2)) {
++                uint8_t *spv2 = NULL, *meta2 = NULL; size_t sl2 = 0, ml2 = 0;
++                const int r2 = nld ? dp->translate_linked(dp->ctx, t2, l2, loc, dl, nld, &spv2, &sl2, &meta2, &ml2, why2, sizeof why2)
++                                   : dp->translate(dp->ctx, t2, l2, loc, &spv2, &sl2, &meta2, &ml2, why2, sizeof why2);
+                 if (r2 == 0 && spv2 && meta2 && !n48x_spv_flattened(spv2, sl2)) {
+-                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 144 loop-simplify retry USED for %{public}s (first attempt %{public}s; %zu -> %zu bytes of SPIR-V)", sha, tr != 0 ? "refused" : "flattened", sl, sl2);
++                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 146 pass level %d USED for %{public}s (first attempt %{public}s; %zu -> %zu bytes of SPIR-V)", lvl, sha, tr != 0 ? "refused" : "flattened", sl, sl2);
+                     if (spv) dp->release(dp->ctx, spv, sl);
+                     if (meta) dp->release(dp->ctx, meta, ml);
+                     spv = spv2; sl = sl2; meta = meta2; ml = ml2; tr2 = 0; why[0] = 0;
+                 } else {
+-                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 144 loop-simplify retry not used for %{public}s (%{public}s)", sha, r2 != 0 ? why2 : "still flattened");
++                    os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 146 pass level %d not used for %{public}s (%{public}s)", lvl, sha, r2 != 0 ? why2 : "still flattened");
+                     if (spv2) dp->release(dp->ctx, spv2, sl2);
+                     if (meta2) dp->release(dp->ctx, meta2, ml2);
+                 }
+-            }
++            } else os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 146 pass level %d could not run for %{public}s (%{public}s)", lvl, sha, why2);
+             if (t2) dp->free_text(dp->ctx, t2);
+         }
++        for (size_t i = 0; i < ndt; i++) dp->free_text(dp->ctx, dtext[i]);
++        ndt = 0; free(dl); free(dtext); dl = NULL; dtext = NULL;
+         if (tr2 != 0) { rc = N48X_E_REFUSED; goto refused; }
+     }
+     if (!n48x_spv_size_ok(sl) || !n48x_meta_size_ok(ml)) { snprintf(why, sizeof why, "SPIR-V %zu bytes / meta %zu bytes outside the caps", sl, ml); rc = N48X_E_CAP; goto refused; }
+@@ -745,6 +755,7 @@
+     if (s) { snprintf(d->msg, sizeof d->msg, "%s", s); d->r->DisposeMessage(s); }
+ }
+ #include "n48_glir_impl.inc"   // M84: loaded only for GLIR, never for ordinary AIR
++#define N48X_PASSES_2 "function(lowerswitch,fix-irreducible,unify-loop-exits,structurizecfg)"   /* Metal 146: what LLVM's GPU back ends run to get a structured CFG */
+ #define N48X_SIMPLIFY_PASSES "function(loop-simplify)"   /* dedicated preheaders, exits and a single latch per loop: what the translator's structured tier accepts */
+ static inline int n48x_reader_can_simplify(const n48x_reader *r) { return r && r->RunPasses && r->CreatePassBuilderOptions && r->DisposePassBuilderOptions; }
+ static inline int n48x_reader_print_x(const n48x_reader *r, const uint8_t *air, size_t n, int simplify, char **text, size_t *len, char *err, size_t errn) {
+@@ -761,8 +772,9 @@
+     int passFailed = 0;
+     if (buf && r->ParseBitcodeInContext2(ctx, buf, &mod) == 0 && mod && simplify) {   // Metal 144
+         void *opts = r->CreatePassBuilderOptions();
+-        void *e = opts ? r->RunPasses(mod, N48X_SIMPLIFY_PASSES, NULL, opts) : (void *)1;
+-        if (e) { passFailed = 1; if (opts && r->ConsumeError) r->ConsumeError(e); n48x_set_err(err, errn, "LLVM refused the passes %s", N48X_SIMPLIFY_PASSES); }
++        const char *passes = simplify >= 2 ? N48X_PASSES_2 : N48X_SIMPLIFY_PASSES;   // Metal 146: `simplify` is the pass level
++        void *e = opts ? r->RunPasses(mod, passes, NULL, opts) : (void *)1;
++        if (e) { passFailed = 1; if (opts && r->ConsumeError) r->ConsumeError(e); n48x_set_err(err, errn, "LLVM refused the passes %s", passes); }
+         if (opts) r->DisposePassBuilderOptions(opts);
+     }
+     if (passFailed) { /* nothing is printed */ }
+@@ -811,6 +823,7 @@
+ typedef struct { n48x_reader rd; n48x_xlib xl; } n48x_real;
+ static inline int n48x_real_air_to_text(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print(&((n48x_real *)c)->rd, air, n, t, l, e, en); }
+ static inline int n48x_real_air_to_text_simplified(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print_x(&((n48x_real *)c)->rd, air, n, 1, t, l, e, en); }
++static inline int n48x_real_air_to_text_level(void *c, const uint8_t *air, size_t n, int level, char **t, size_t *l, char *e, size_t en) { return n48x_reader_print_x(&((n48x_real *)c)->rd, air, n, level < 1 ? 1 : level > 2 ? 2 : level, t, l, e, en); }
+ static inline void n48x_real_free_text(void *c, char *t) { (void)c; free(t); }
+ static inline int n48x_real_translate(void *c, const char *ll, size_t ll_len, const uint32_t *local, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
+     return ((n48x_real *)c)->xl.translate((const uint8_t *)ll, ll_len, local, spv, sl, meta, ml, e, en);
+@@ -835,6 +848,7 @@
+     dp->ctx = r; dp->air_to_text = n48x_real_air_to_text; dp->free_text = n48x_real_free_text; dp->translate = n48x_real_translate; dp->release = n48x_real_release; dp->translate_linked = n48x_real_translate_linked;
+     dp->set_rsc = r->xl.set_rsc ? n48x_real_set_rsc : NULL;
+     dp->air_to_text_simplified = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_simplified : NULL;   // Metal 144
++    dp->air_to_text_level = n48x_reader_can_simplify(&r->rd) ? n48x_real_air_to_text_level : NULL;   // Metal 146
+     return 0;
+ }
+ 

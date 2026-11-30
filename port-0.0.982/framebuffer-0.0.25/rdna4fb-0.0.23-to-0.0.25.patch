@@ -1,0 +1,62 @@
+diff -ru src/framebuffer.cpp src/framebuffer.cpp
+--- src/framebuffer.cpp	2026-11-23 23:57:15
++++ src/framebuffer.cpp	2026-11-23 23:49:19
+@@ -2344,11 +2344,13 @@
+ 
+ 	// 0.0.10 (roadmap-4k160 A1a): the two-mode list, opt-in (NVRAM or boot-arg rdna4-modes=1). Absent: one mode, as in 0.0.9.
+ 	{
+-		uint32_t modes = 0;
+-		(void)PE_parse_boot_argn("rdna4-modes", &modes, sizeof(modes));
++		// 0.0.25: absent everywhere = 3 (four modes), so a Reset NVRAM no longer takes the 120 / 144 / 160 Hz modes away; an explicit
++		// rdna4-modes=0 (NVRAM or boot-arg) still asks for the single mode.
++		uint32_t modes = 0; bool modesSet = PE_parse_boot_argn("rdna4-modes", &modes, sizeof(modes));
+ 		if (!modes) {
+ 			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+ 				if (OSObject *value = options->copyProperty("rdna4-modes")) {
++					modesSet = true;
+ 					const char *text = nullptr; unsigned length = 0;
+ 					if (OSData *data = OSDynamicCast(OSData, value)) {
+ 						text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength();
+@@ -2361,6 +2363,7 @@
+ 				options->release();
+ 			}
+ 		}
++		if (!modesSet) modes = 3u;
+ 		dpModesRequested = (modes >= 1 && modes <= 3) ? modes : 0;   // 0.0.12: 2 = with the 120 Hz mode; 0.0.13: 3 = with 120 and 144
+ 		FBLOG("start: mode list: %s", dpModesRequested == 3 ? "four modes requested (rdna4-modes=3); decided when macOS first asks" :
+ 		      dpModesRequested == 2 ? "three modes requested (rdna4-modes=2); decided when macOS first asks" :
+@@ -2370,11 +2373,12 @@
+ 	// 0.0.14 (roadmap-4k160 B2a-0): the extra drawing size, opt-in (NVRAM or boot-arg rdna4-hidpi=1). Its aperture memory is
+ 	// allocated here, once; without it the size is never published.
+ 	{
+-		uint32_t hidpi = 0;
+-		(void)PE_parse_boot_argn("rdna4-hidpi", &hidpi, sizeof(hidpi));
++		// 0.0.25: absent everywhere = 2 (all three drawing sizes = the scaled HiDPI list); an explicit rdna4-hidpi=0 still turns it off.
++		uint32_t hidpi = 0; bool hidpiSet = PE_parse_boot_argn("rdna4-hidpi", &hidpi, sizeof(hidpi));
+ 		if (!hidpi) {
+ 			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+ 				if (OSObject *value = options->copyProperty("rdna4-hidpi")) {
++					hidpiSet = true;
+ 					const char *text = nullptr; unsigned length = 0;
+ 					if (OSData *data = OSDynamicCast(OSData, value)) {
+ 						text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength();
+@@ -2387,6 +2391,7 @@
+ 				options->release();
+ 			}
+ 		}
++		if (!hidpiSet) hidpi = 2u;
+ 		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 0.0.17: 1 = 5120 x 2880 only, 2 = all three sizes
+ 		if (dpHiDpiRequested) {
+ 			const rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // 0.0.17: one aperture, sized for the largest PUBLISHED drawing size
+diff -ru src/kmod_info.c src/kmod_info.c
+--- src/kmod_info.c	2026-11-23 23:57:15
++++ src/kmod_info.c	2026-11-23 23:49:19
+@@ -33,7 +33,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.23", _start, _stop)
++KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.25", _start, _stop)
+ 
+ __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;

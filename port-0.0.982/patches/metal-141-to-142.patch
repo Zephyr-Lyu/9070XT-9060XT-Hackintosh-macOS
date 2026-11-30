@@ -1,0 +1,28 @@
+--- src/Navi48Device.m.141	2026-11-20 04:21:56
++++ src/Navi48Device.m	2026-11-20 04:29:16
+@@ -4077,7 +4077,12 @@
+     d = n48_usage_fit(d, _fmt); _usage = d.usage;   // Metal 89
+     // Metal 90 (reviewer): the OpenGL renderer looks at its sRGB drawable surface through a UNORM view (and back): in a GL process an
+     // IOSurface texture created with PixelFormatView usage gets a format-mutable image (card: OBS, "view ... must keep its Vulkan format").
+-    const VkImageCreateFlags iosMut = (atomic_load_explicit(&n48gl_live, memory_order_relaxed) && (d.usage & MTLTextureUsagePixelFormatView)) ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
++    // Metal 142 (20 Nov 2026): the same for every application when the format has an sRGB twin (RGBA8 / BGRA8, with or without sRGB). Metal lets
++    // a view differ from its texture in sRGB-ness without PixelFormatView usage, and Feral's Rise of the Tomb Raider draws into its
++    // BGRA8Unorm_sRGB drawable through a BGRA8Unorm view: the view was refused (1711 times: "must keep its Vulkan format (50 -> 44)"), every
++    // pass then had no attachment and the picture stayed black. Not in WindowServer (its surface images stay as they were).
++    const BOOL iosTwin = !n48_is_ws() && (d.pixelFormat == MTLPixelFormatRGBA8Unorm || d.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB || d.pixelFormat == MTLPixelFormatBGRA8Unorm || d.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB);
++    const VkImageCreateFlags iosMut = ((atomic_load_explicit(&n48gl_live, memory_order_relaxed) && (d.usage & MTLTextureUsagePixelFormatView)) || iosTwin) ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
+     if (iosMut) objc_setAssociatedObject(self, &n48ios_mutable_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+     {   // the colour-attachment / sampled features of this format (RADV decides; before m11h9 every surface was 32 bpp BGRA8/RGBA8 and this was implied)
+         VkFormatFeatureFlags ff = n48_fmt_feats(_fmt), nd = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+@@ -4638,7 +4643,10 @@
+     if ([root n48IsIOS] && f->vk != root->_fmt->vk && !objc_getAssociatedObject(root, &n48ios_mutable_key)) VFAIL(102, @"a view of an IOSurface-backed texture must keep its Vulkan format (%d -> %d): the surface image is not format-mutable", root->_fmt->vk, f->vk);
+     if (pf != root->_pf && !n48gl108_stencil_view(gl94,root->_pf,pf)) {
+         if (f->bpp != root->_fmt->bpp) VFAIL(95, @"view pixel format %lu has %u bytes per pixel, the texture has %u", (unsigned long)pf, f->bpp, root->_fmt->bpp);
+-        if (!(root->_usage & MTLTextureUsagePixelFormatView)) VFAIL(96, @"the texture was not created with MTLTextureUsagePixelFormatView");
++        // Metal 142: a view that differs only in sRGB-ness needs no PixelFormatView usage (Metal's rule); here for an IOSurface texture whose image is format-mutable.
++        const BOOL twin142 = [root n48IsIOS] && objc_getAssociatedObject(root, &n48ios_mutable_key) && ((unsigned long)pf ^ 1ul) == (unsigned long)root->_pf &&
++                             (pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatRGBA8Unorm_sRGB || pf == MTLPixelFormatBGRA8Unorm || pf == MTLPixelFormatBGRA8Unorm_sRGB);
++        if (!(root->_usage & MTLTextureUsagePixelFormatView) && !twin142) VFAIL(96, @"the texture was not created with MTLTextureUsagePixelFormatView");
+     }
+     if (level >= (root->_levels ? root->_levels : 1) || nlev < 1 || nlev > (root->_levels ? root->_levels : 1) - level) VFAIL(103, @"levels %lu+%lu of a %lu-level texture", (unsigned long)level, (unsigned long)nlev, (unsigned long)(root->_levels ? root->_levels : 1));
+     _root = root; _dev = root->_dev; _pf = pf; _fmt = f; _usage = root->_usage; _opts = root->_opts; _swz = swz;

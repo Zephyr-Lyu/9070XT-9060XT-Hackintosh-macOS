@@ -1,0 +1,637 @@
+#include "bridge.h"
+#include "native_subset.h"
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <time.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <os/log.h>
+/* 0.5.9: a few lines about the surface output path, always in the unified log (subsystem com.navi48.va, category bridge) */
+__attribute__((format(printf, 1, 2))) static void n48e_bridge(const char *format, ...) {
+    static os_log_t lg; if (!lg) lg = os_log_create("com.navi48.va", "bridge");
+    char text[400]; va_list ap; va_start(ap, format); vsnprintf(text, sizeof text, format, ap); va_end(ap);
+    os_log_error(lg, "N48VA: %{public}s", text);
+}
+static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+#define MAX_BO_BYTES (64u * 1024u * 1024u)
+struct bo { uint32_t handle; uint8_t *data; size_t bytes; };
+struct n48_bridge {
+    struct n48_io io;
+    struct n48_h264 *parser;
+    struct n48_vp9 *vp9;
+    struct n48_hevc *hevc;
+    uint32_t service_flags; /* STATUS reply flags at connect */
+    atomic_flag busy;
+    uint32_t connection, session;
+    int dead;
+    struct bo input, output;
+    struct n48v_create config;
+    struct n48v_reply layout;
+    uint64_t t_call, t_copy, kernel_us, wait_us; /* reviewer: last picture's timing (ns, ns, kernel-reported us, firmware wait us) */
+    const uint8_t *view; /* REVIEW 936: the session's system-memory picture, mapped read-only by the kernel (NULL = BO output) */
+    uint8_t *in;         /* REVIEW 940 (kernel 0.0.940+): the view's writable bitstream tail (NULL = bitstream BO) */
+    int small_bos;       /* kernel 0.0.943+: the two BOs are names only (64 KiB); every picture must come through the view */
+    int surface_ok;      /* 0.5.8 (kernel 0.0.999+): the decoder may write the picture straight into the caller's surface */
+    unsigned surface_mode; /* 0.5.10 (kernel 0.1.0+, N48V_FLAG_SURFACE_ANY): N48_SURF_* bits, read once per session */
+    int surface_any;     /* the kernel has N48V_FLAG_SURFACE_ANY (0.1.0+); without it pitch and plane distance must be multiples of 256 (0.0.999) */
+    uint64_t surfaced, unsurfaced; /* pictures written into the surface / that still went through the view */
+    int hash_left, hash_n; /* 0.5.10 test aid: /private/tmp/n48va-hash at session creation = log a hash of the first 24 pictures */
+};
+
+const char *n48_reason_name(uint32_t reason) {
+    /* Only 9 is named by the supplied task evidence. vcn_runtime.h, which
+     * declares the other names, was not supplied. Preserve the numeric code. */
+    if (reason == 0) return "none";
+    if (reason == 9) return "owner-unavailable";
+    if (reason == UINT32_MAX) return "reply-unavailable";
+    return "service-refusal";
+}
+
+static void event(struct n48_bridge *b, const char *stage, int status, uint32_t why) {
+    if (b->io.log) b->io.log(b->io.opaque, stage, status, why);
+}
+
+static int service(struct n48_bridge *b, uint32_t selector, const void *in,
+                   size_t bytes, uint64_t handle, struct n48v_reply *out) {
+    const char *stage = selector == N48V_CREATE ? "CREATE" :
+                        selector == N48V_DECODE ? "DECODE" :
+                        selector == N48V_DESTROY ? "DESTROY" : "STATUS";
+    for (unsigned attempt = 0; attempt < N48_BUSY_ATTEMPTS; ++attempt) {
+        size_t n = sizeof *out;
+        memset(out, 0, sizeof *out);
+        int rc = b->io.call(b->io.opaque, b->connection, selector,
+                            bytes ? NULL : &handle, bytes ? 0 : 1, in, bytes,
+                            NULL, NULL, out, &n);
+        int valid = n == sizeof *out && out->version == N48V_VERSION;
+        if (!rc && valid && !out->reason) return 1;
+        /* 935 may omit the structured reply on Busy. The rc itself, not a
+         * potentially stale global registry reason, proves non-submission.
+         * Refuse contradictory/incompatible structured replies conservatively. */
+        int busy = (uint32_t)rc == N48_NATIVE_BUSY;
+        /* 0.4.4: STATUS and DESTROY are retried too (Busy = the service was running another caller's call: nothing happened). */
+        int retry = busy &&
+            ((!valid && out->version == 0) ||
+             (valid && (out->reason == 0 || out->reason == 9) && !(out->flags & 4)));
+        const uint32_t why = valid ? out->reason : UINT32_MAX;
+        if (busy) memset(out, 0, sizeof *out); /* No session was acquired. */
+        if (retry && attempt + 1 < N48_BUSY_ATTEMPTS && (b->io.wait_ms || b->io.wait_us)) {
+            /* 0.4.6: a retried Busy is silent; short waits first. */
+            int wait_rc = (b->io.wait_us && attempt < N48_BUSY_FAST) ? b->io.wait_us(b->io.opaque, N48_BUSY_FAST_US) :
+                          b->io.wait_ms ? b->io.wait_ms(b->io.opaque, N48_BUSY_DELAY_MS) : b->io.wait_us(b->io.opaque, N48_BUSY_DELAY_MS * 1000u);
+            if (!wait_rc) continue;
+            event(b, "busy-delay", wait_rc, UINT32_MAX);
+        }
+        event(b, stage, rc ? rc : N48_ERROR, why);
+        if (b->io.diagnostic) b->io.diagnostic(b->io.opaque, b->connection, selector);
+        return 0;
+    }
+    return 0;
+}
+
+static int free_bo(struct n48_bridge *b, struct bo *bo) {
+    int ok = 1;
+    if (bo->data) {
+        int rc = b->io.unmap(b->io.opaque, b->connection, bo->handle, bo->data);
+        if (rc) { event(b, "unmap", rc, UINT32_MAX); ok = 0; }
+    }
+    if (bo->handle) {
+        uint64_t handle = bo->handle;
+        int rc = b->io.call(b->io.opaque, b->connection, N48N_SEL_BOFREE,
+                            &handle, 1, NULL, 0, NULL, NULL, NULL, NULL);
+        if (rc) { event(b, "BOFREE", rc, UINT32_MAX); ok = 0; }
+    }
+    memset(bo, 0, sizeof *bo);
+    return ok;
+}
+
+static int make_bo(struct n48_bridge *b, size_t bytes, struct bo *bo) {
+    if (!bytes || bytes > MAX_BO_BYTES) return 0;
+    struct n48n_gem_create_in in = {bytes, 4096, N48N_GEM_DOMAIN_VRAM,
+        N48N_GEM_CPU_ACCESS_REQUIRED | N48N_GEM_UNCACHED};
+    uint64_t out[4] = {0};
+    uint32_t count = 4;
+    int rc = b->io.call(b->io.opaque, b->connection, N48N_SEL_BOCREATE,
+                        NULL, 0, &in, sizeof in, out, &count, NULL, NULL);
+    if (out[0] && (out[0] == b->input.handle || out[0] == b->output.handle)) {
+        /* A repeated handle names the BO already owned here. Do not acquire a
+         * second cleanup obligation or map it a second time. */
+        event(b, "BOCREATE-duplicate", N48_ERROR, UINT32_MAX);
+        return 0;
+    }
+    if (out[0] && out[0] < 4096) bo->handle = (uint32_t)out[0];
+    if (rc || count != 4 || !bo->handle || out[1] < bytes ||
+        out[1] > MAX_BO_BYTES || out[2] != N48N_GEM_DOMAIN_VRAM) {
+        event(b, "BOCREATE", rc ? rc : N48_ERROR, UINT32_MAX);
+        return 0;
+    }
+    rc = b->io.map(b->io.opaque, b->connection, bo->handle, &bo->data, &bo->bytes);
+    if (rc || !bo->data || bo->bytes < bytes || bo->bytes > MAX_BO_BYTES ||
+        bo->bytes > UINTPTR_MAX - (uintptr_t)bo->data) {
+        event(b, "map", rc ? rc : N48_ERROR, UINT32_MAX);
+        return 0;
+    }
+    return 1;
+}
+
+static int connect_service(struct n48_bridge *b) {
+    int rc = b->io.open(b->io.opaque, &b->connection);
+    if (rc || !b->connection) { event(b, "open", rc ? rc : N48_ERROR, UINT32_MAX); return 0; }
+    const uint64_t in[2] = {N48N_ABI_VERSION, 0};
+    uint64_t out[4] = {0};
+    uint32_t count = 4;
+    rc = b->io.call(b->io.opaque, b->connection, N48N_SEL_HELLO,
+                    in, 2, NULL, 0, out, &count, NULL, NULL);
+    if (rc || count != 4 || out[0] != N48N_ABI_VERSION) {
+        event(b, "Hello", rc ? rc : N48_ERROR, UINT32_MAX);
+        return 0;
+    }
+    struct n48v_reply status;
+    if (!service(b, N48V_STATUS, NULL, 0, 0, &status)) return 0;
+    b->service_flags = status.flags;
+    if (!(status.flags & 1) || (status.flags & 4)) {
+        event(b, "service-disabled-or-quarantined", N48_ERROR, status.reason);
+        return 0;
+    }
+    return 1;
+}
+
+static unsigned surface_mode_now(int kernel_caches); /* 0.5.10, below */
+static int create_session(struct n48_bridge *b, const struct n48v_create *config) {
+    if (!n48_create_valid(config) || (!b->connection && !connect_service(b))) return 0;
+    struct n48v_reply r;
+    if (!service(b, N48V_CREATE, config, sizeof *config, 0, &r)) {
+        /* A valid partial CREATE reply may still own a session. Close will also
+         * retire it, but use DESTROY when the reply unambiguously names one. */
+        if (r.version == 1) b->session = r.handle;
+        return 0;
+    }
+    b->session = r.handle;
+    if (!r.handle || r.width != config->width || r.height != config->height ||
+        !(r.flags & 1) || (r.flags & 4) || !r.pitch || r.pitch > 16384 ||
+        (r.pitch & 255) || r.pitch < config->width * ((config->codec == N48V_CODEC_HEVC || config->codec == N48V_CODEC_VP9) && config->profile == 2 ? 2u : 1u) || (r.chroma_offset & 4095) ||
+        r.chroma_offset < (uint64_t)r.pitch * config->height ||
+        !r.output_bytes || r.output_bytes > MAX_BO_BYTES ||
+        (uint64_t)r.chroma_offset + (uint64_t)r.pitch * (config->height / 2) > r.output_bytes) {
+        event(b, "CREATE-layout", N48_ERROR, r.reason);
+        return 0;
+    }
+    b->config = *config;
+    b->layout = r;
+    /* REVIEW 936 (kernel 0.0.936+): reading the VRAM output BO costs ~22 MB/s; the kernel can leave the picture in a
+     * system-memory buffer it maps into this process. Older kernels return 0 here and keep the BO output. */
+    b->view = (const uint8_t *)(uintptr_t)((uint64_t)r.reserved[0] | (uint64_t)r.reserved[1] << 32);
+    /* REVIEW 940: reading the VRAM bitstream BO back costs the kernel 0.13 us per byte (a 500 KB frame = 65 ms); a kernel
+     * that says so takes the frame from the view's tail instead. */
+    b->in = b->view && (r.flags & N48V_FLAG_SYSTEM_INPUT) ? (uint8_t *)(uintptr_t)b->view +
+        ((r.flags & N48V_FLAG_BIG_VIEW) ? N48V_IN_OFFSET_BIG : N48V_IN_OFFSET) : NULL; /* kernel 0.0.942: a picture over 16 MiB moves the tail */
+    /* Kernel 0.0.943+: with the system-memory picture the output BO is only a name (never sized or written), so a small
+     * one does; a 4K 10-bit decoder would otherwise need 24 MiB of CPU-visible VRAM in one piece and not get it. The
+     * bitstream BO is likewise only a name once the frame travels in the view. */
+    const int names_only = b->view && b->in && (r.flags & N48V_FLAG_SMALL_OUTPUT_BO);
+    b->small_bos = names_only;
+    b->surface_ok = b->view && (r.flags & N48V_FLAG_SURFACE) && access("/private/tmp/n48va-nosurface", F_OK) != 0; /* 0.5.8 */
+    b->hash_left = access("/private/tmp/n48va-hash", F_OK) == 0 ? 24 : 0; b->hash_n = 0;
+    /* 0.5.10: an older kernel takes page-aligned, 256-pitch surfaces only. 0.5.11: the proven set is on by itself only on a kernel that
+     * keeps the surfaces wired (0.1.1, N48V_FLAG_SURFACE_CACHE): on 0.1.0 surface output was 5-12 % SLOWER than the copy. */
+    b->surface_any = (r.flags & N48V_FLAG_SURFACE_ANY) != 0;
+    b->surface_mode = (r.flags & N48V_FLAG_SURFACE_ANY) ? surface_mode_now((r.flags & N48V_FLAG_SURFACE_CACHE) != 0) : 0u;
+    return make_bo(b, names_only ? 65536u : N48V_MAX_BITSTREAM, &b->input) &&
+           make_bo(b, names_only ? 65536u : r.output_bytes, &b->output) &&
+           b->input.handle != b->output.handle;
+}
+
+struct n48_bridge *n48_bridge_new(const struct n48_io *io) {
+    if (!io || !io->open || !io->close || !io->call || !io->map || !io->unmap) return NULL;
+    struct n48_bridge *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->io = *io;
+    atomic_flag_clear(&b->busy);
+    b->parser = n48_h264_new();
+    if (!b->parser) { free(b); return NULL; }
+    return b;
+}
+
+/* 0.5.10: what a real picture surface looks like (measured 24 Nov 2026 on AppleGVA's and VideoToolbox's two-plane IOSurfaces): a 32-byte
+ * header, then the luma plane with rows exactly as wide as the picture (1920 for 1080p: not a multiple of 256), the second plane
+ * align(height, 16) rows later. Kernel 0.1.0 takes such a surface; whether the DECODER does is proven per layout on the card, so each
+ * relaxation is a bit, and the bits come from switch files (looked for when a session is created):
+ *   /private/tmp/n48va-surf-a = luma inside its page, given in the target address     -o = the same, as plane offsets in the message
+ *   /private/tmp/n48va-surf-p = pitch any multiple of 16 (default: of 128 samples)            -0 = forget the built-in set
+ * The files ADD to the proven set below (review 0.1.0 L5); -o wins over -a. */
+enum { N48_SURF_ADDRESS = 1u, N48_SURF_PLANES = 2u, N48_SURF_PITCH16 = 4u };
+/* Card, 24 Nov 2026 (kernel 0.1.0, video10/tools/surftest.sh: every picture compared with the software decoder's): the luma plane 32
+ * bytes into its page, given in the target address, is right for H.264, HEVC 8/10-bit and pitches 1280, 1920, 2560, 3840; pitches 960
+ * and 1088 (multiples of 64 but not of 128) gave WRONG pictures. So: address mode on, and the pitch must be a multiple of 128 SAMPLES
+ * (the kernel's own HEVC Main10 layout uses 128 too). */
+#define N48_SURF_PROVEN N48_SURF_ADDRESS
+static unsigned surface_mode_now(int kernel_caches) {
+    /* names only (access()): the decoder service's sandbox lets it see these files but perhaps not read them */
+    unsigned m = access("/private/tmp/n48va-surf-0", F_OK) == 0 ? 0u : (kernel_caches ? N48_SURF_PROVEN : 0u);   /* -0 = start from nothing, whatever is built in */
+    if (access("/private/tmp/n48va-surf-a", F_OK) == 0) m |= N48_SURF_ADDRESS;
+    if (access("/private/tmp/n48va-surf-o", F_OK) == 0) m |= N48_SURF_PLANES;
+    if (access("/private/tmp/n48va-surf-p", F_OK) == 0) m |= N48_SURF_PITCH16;
+    if (m & N48_SURF_PLANES) m &= ~N48_SURF_ADDRESS;
+    return m;
+}
+/* 0.5.8 (kernel 0.0.999, N48V_OUT_SURFACE): ask the decoder to write the picture straight into the caller's locked surface, so the
+ * copy out of the view (n48_nv12_copy: the one remaining CPU copy of every picture) goes away. The request names the LUMA plane's
+ * address, the pitch both planes share and the second plane's distance from the first. When the surface does not qualify, or the
+ * kernel cannot wire it this time (no N48V_FLAG_SURFACE in the reply), the picture comes through the view and is copied as before. */
+static int surface_target(struct n48_bridge *b, const struct n48_nv12_view *dst, uint32_t height, uint32_t sample, struct n48v_decode *d) {
+    if (!b->surface_ok || !b->view || !dst || !dst->base) return 0;
+    const char *why = NULL;
+    const unsigned mode = b->surface_mode;
+    const uintptr_t luma = (uintptr_t)dst->base + dst->y_offset;
+    const uint64_t h16 = ((uint64_t)height + 15u) & ~15ull, h64 = ((uint64_t)height + 63u) & ~63ull;
+    uint64_t chroma = 0, need = 0;
+    /* review 0.1.1 L2/L3: 128 samples (256 bytes for 10-bit) on a kernel with SURFACE_ANY, else kernel 0.0.999's 256 bytes */
+    const uint32_t unit = b->surface_any ? 128u * (sample == 2 ? 2u : 1u) : 256u;
+    if (dst->y_offset > dst->bytes || dst->uv_offset < dst->y_offset) why = "plane offsets";
+    else if ((luma & 15u) || ((luma & 4095u) && !(mode & (N48_SURF_ADDRESS | N48_SURF_PLANES)))) why = "luma not page-aligned";
+    else if (dst->y_pitch != dst->uv_pitch) why = "plane pitches differ";
+    else if ((dst->y_pitch & 15u) || ((dst->y_pitch % unit) && !(mode & N48_SURF_PITCH16)) || dst->y_pitch > 16384u || dst->width > dst->y_pitch) why = "pitch";
+    else if (((chroma = (uint64_t)(dst->uv_offset - dst->y_offset)) & 15u) || ((chroma % unit) && !(mode & N48_SURF_PITCH16))) why = "chroma offset alignment";
+    else if (chroma < (uint64_t)dst->y_pitch * h16) why = "chroma before row align(h,16)";
+    else {
+        /* the surface must hold what the kernel wires (its pages are whole: no rounding here), and the kernel refuses a request whose
+         * farthest possible write (pitch rounded to 512, rows to 64, 96 rows and a page more) leaves its 32 MiB window: same sum here */
+        /* (kernel surfaceReach(): keep the two sums the same. Pitch to 512 = 256 samples of a 10-bit picture.) */
+        const uint64_t p256 = ((uint64_t)dst->y_pitch + 511u) & ~511ull, lumaEnd = p256 * h64;
+        need = chroma + (uint64_t)dst->y_pitch * (h16 / 2u);
+        if (need > dst->bytes - dst->y_offset) why = "size";
+        else if ((luma & 4095u) + (chroma > lumaEnd ? chroma : lumaEnd) + p256 * (h64 / 2u) + p256 * 96u + 4096u > (32ull << 20)) why = "window";
+    }
+    if (why) {
+        static _Atomic int said;
+        if (atomic_fetch_add(&said, 1) < 6)
+            n48e_bridge("surface output not used (%s, mode %u): base %p y_off %zu uv_off %zu pitch %zu/%zu width %u height %u alloc %zu", why, mode,
+                        (void *)dst->base, dst->y_offset, dst->uv_offset, dst->y_pitch, dst->uv_pitch, dst->width, height, dst->bytes);
+        return 0;
+    }
+    d->reserved |= N48V_OUT_SURFACE | (((luma & 4095u) && (mode & N48_SURF_PLANES)) ? N48V_SURFACE_PLANES : 0u);
+    d->output_offset = (uint64_t)luma;
+    d->output_pitch = (uint32_t)dst->y_pitch;
+    d->output_chroma_offset = (uint32_t)chroma;
+    {   static _Atomic int said;
+        if (atomic_fetch_add(&said, 1) < 3)
+            n48e_bridge("surface output asked (mode %u): luma %u bytes into its page, pitch %zu, second plane at %llu, %llu KiB", mode, (unsigned)(luma & 4095u),
+                        dst->y_pitch, (unsigned long long)chroma, (unsigned long long)(need >> 10)); }
+    return 1;
+}
+/* 0.5.10 test aid: the same stream must give the same hashes whether the decoder wrote the surface itself or the picture was copied
+ * out of the view (compare two runs: with and without /private/tmp/n48va-nosurface). Visible samples only. */
+static void picture_hash(struct n48_bridge *b, const struct n48_nv12_view *dst, int surfaced) {
+    if (b->hash_left <= 0 || !dst || !dst->base) return;
+    b->hash_left--;
+    uint64_t h[2] = {14695981039346656037ull, 14695981039346656037ull};
+    for (int plane = 0; plane < 2; plane++) {
+        const uint8_t *q = dst->base + (plane ? dst->uv_offset : dst->y_offset);
+        const size_t pitch = plane ? dst->uv_pitch : dst->y_pitch, rows = plane ? dst->height / 2u : dst->height;
+        for (size_t y = 0; y < rows; y++) { const uint8_t *r = q + y * pitch; for (uint32_t x = 0; x < dst->width; x++) { h[plane] ^= r[x]; h[plane] *= 1099511628211ull; } }
+    }
+    n48e_bridge("picture %d: %ux%u %s luma %016llx chroma %016llx", b->hash_n++, dst->width, dst->height, surfaced ? "surface" : "copied",
+                (unsigned long long)h[0], (unsigned long long)h[1]);
+}
+static void surface_count(struct n48_bridge *b, int asked, int served) {
+    if (!asked) return;
+    if (served) b->surfaced++; else b->unsurfaced++;
+}
+
+int n48_bridge_decode(struct n48_bridge *b, const uint8_t *au, size_t bytes,
+                      const struct n48_nv12_view *dst, uint64_t cookie,
+                      struct n48_completion *completion) {
+    if (completion) memset(completion, 0, sizeof *completion);
+    if (!b || !completion || !n48_nv12_valid(dst)) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_ERROR;
+    if (b->dead) { rc = N48_DEAD; goto done; }
+    const struct n48_h264_picture *p;
+    if (!n48_h264_prepare(b->parser, au, bytes, &p)) { rc = N48_UNSUPPORTED; goto done; }
+    if (p->config.width != dst->width || p->config.height != dst->height) {
+        rc = N48_ARGUMENT;
+        goto cancel;
+    }
+    if (!b->session && !create_session(b, &p->config)) goto poison;
+    if (memcmp(&b->config, &p->config, sizeof b->config)) { rc = N48_UNSUPPORTED; goto cancel; }
+    struct n48v_decode d = p->request;
+    d.handle = b->session;
+    d.bitstream_bo = b->input.handle;
+    d.output_bo = b->output.handle;
+    d.output_pitch = b->layout.pitch;
+    d.output_chroma_offset = b->layout.chroma_offset;
+    d.reserved = b->view ? 1u : 0u; /* N48V_OUT_SYSTEM */
+    const int surf = surface_target(b, dst, p->config.height, 1u, &d);
+    if (p->bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+    struct n48_nv12_view src = {b->output.data, b->output.bytes, 0,
+        b->layout.chroma_offset, b->layout.pitch, b->layout.pitch,
+        p->config.width, p->config.height};
+    if (b->small_bos) { src.base = (uint8_t *)(uintptr_t)b->view; src.bytes = b->layout.output_bytes; }
+    /* Validate source and cross-mapping aliasing before submission. */
+    if (!n48_nv12_valid(&src) ||
+        ((uintptr_t)dst->base < (uintptr_t)src.base + src.bytes &&
+         (uintptr_t)src.base < (uintptr_t)dst->base + dst->bytes) ||
+        ((uintptr_t)dst->base < (uintptr_t)b->input.data + b->input.bytes &&
+         (uintptr_t)b->input.data < (uintptr_t)dst->base + dst->bytes) ||
+        ((uintptr_t)src.base < (uintptr_t)b->input.data + b->input.bytes &&
+         (uintptr_t)b->input.data < (uintptr_t)src.base + src.bytes)) {
+        rc = N48_ARGUMENT;
+        goto cancel;
+    }
+    if (b->in) { memcpy(b->in, p->bitstream, p->bytes); d.reserved |= N48V_IN_SYSTEM; d.bitstream_offset = 0; }
+    else memcpy(b->input.data, p->bitstream, p->bytes);
+    struct n48v_reply reply;
+    uint64_t t0 = now_ns();
+    if (!service(b, N48V_DECODE, &d, sizeof d, 0, &reply)) goto poison;
+    uint64_t t1 = now_ns();
+    if (reply.handle != b->session || reply.fence != d.fence || (reply.flags & 4)) {
+        event(b, "DECODE-fence", N48_ERROR, reply.reason);
+        goto poison;
+    }
+    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
+    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
+        /* 0.5.8: the picture is already in the caller's surface */
+    } else {
+    if (b->view && (reply.flags & 32u)) { /* N48V_FLAG_SYSTEM_OUTPUT: the picture is in the mapped system buffer */
+        src.base = (uint8_t *)(uintptr_t)b->view;
+        src.bytes = b->layout.output_bytes;
+        if (!n48_nv12_valid(&src)) goto poison;
+    } else if (b->small_bos) goto poison; /* names-only BOs: the picture can only be in the view */
+    else if (b->view) b->view = NULL; /* asked but not served: stay on the BO from now on */
+    if (!n48_nv12_copy(dst, &src)) goto poison;
+    }
+    picture_hash(b, dst, surf && (reply.flags & N48V_FLAG_SURFACE));
+    b->t_call = t1 - t0;
+    b->t_copy = now_ns() - t1;
+    b->kernel_us = reply.elapsed_us;
+    b->wait_us = reply.wait_us;
+    struct n48_completion result = {d.fence, cookie, p->display_poc};
+    if (!n48_h264_commit(b->parser)) goto poison;
+    *completion = result;
+    rc = N48_OK;
+    goto done;
+poison:
+    b->dead = 1; /* Firmware may have seen the picture. Never resubmit or advance DPB. */
+cancel:
+    n48_h264_cancel(b->parser);
+done:
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+/* VP9 (kernel 0.0.939+). Same transport as H.264: frame into the input BO, one synchronous DECODE, picture out of the
+ * session's system-memory view (or the output BO). */
+int n48_bridge_decode_vp9(struct n48_bridge *b, const uint8_t *frame, size_t bytes,
+                          const struct n48_nv12_view *dst, struct n48_vp9_result *result) {
+    if (result) memset(result, 0, sizeof *result);
+    if (!b || !result || !frame || !bytes) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_ERROR;
+    if (b->dead) { rc = N48_DEAD; goto done; }
+    if (!b->vp9 && !(b->vp9 = n48_vp9_new())) goto done;
+    struct n48_vp9_info info;
+    struct n48v_decode d;
+    const int kind = n48_vp9_prepare(b->vp9, frame, bytes, &info, &d);
+    if (kind == N48_VP9_BAD) { rc = N48_UNSUPPORTED; goto done; }
+    result->fence = info.fence; result->slot = info.slot; result->width = info.width; result->height = info.height;
+    if (kind == N48_VP9_SHOW) { result->show_existing = result->show = 1; rc = N48_OK; goto done; }
+    /* 0.5.7: profile 2 = 10-bit samples in 16-bit words (P010): the views count BYTES per row, as for HEVC Main10. */
+    const uint32_t sample = info.profile == 2 ? 2u : 1u;
+    if (!n48_nv12_valid(dst) || info.width * sample != dst->width || info.height != dst->height) { rc = N48_ARGUMENT; goto cancel; }
+    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, info.width, info.height, info.profile, 0, N48V_VP9_SLOTS, 0};
+    if (b->session && memcmp(&b->config, &config, sizeof config)) {
+        /* Another size. Only a key frame starts over (it replaces every reference); the old session goes first. */
+        if (!info.key) { rc = N48_UNSUPPORTED; goto cancel; }
+        struct n48v_reply gone;
+        if (!service(b, N48V_DESTROY, NULL, 0, b->session, &gone)) goto poison;
+        b->session = 0; b->view = NULL; b->in = NULL;
+        if (!free_bo(b, &b->output) || !free_bo(b, &b->input)) goto poison;
+    }
+    if (!b->session && !create_session(b, &config)) {
+        if (!n48_create_valid(&config)) { rc = N48_UNSUPPORTED; goto cancel; }
+        goto poison;
+    }
+    d.handle = b->session;
+    d.bitstream_bo = b->input.handle;
+    d.output_bo = b->output.handle;
+    d.output_pitch = b->layout.pitch;
+    d.output_chroma_offset = b->layout.chroma_offset;
+    d.reserved = b->view ? 1u : 0u;
+    const int surf = surface_target(b, dst, info.height, b->config.profile == 2 ? 2u : 1u, &d);
+    if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+    struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+        b->layout.pitch, info.width * sample, info.height};
+    if (b->small_bos) { src.base = (uint8_t *)(uintptr_t)b->view; src.bytes = b->layout.output_bytes; }
+    if (!n48_nv12_valid(&src)) { rc = N48_ARGUMENT; goto cancel; }
+    if (b->in) { memcpy(b->in, frame, bytes); d.reserved |= N48V_IN_SYSTEM; d.bitstream_offset = 0; }
+    else memcpy(b->input.data, frame, bytes);
+    struct n48v_reply reply;
+    uint64_t t0 = now_ns();
+    if (!service(b, N48V_DECODE, &d, sizeof d, 0, &reply)) goto poison;
+    uint64_t t1 = now_ns();
+    if (reply.handle != b->session || reply.fence != d.fence || (reply.flags & 4)) {
+        event(b, "DECODE-fence", N48_ERROR, reply.reason);
+        goto poison;
+    }
+    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
+    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
+        /* 0.5.8: the picture is already in the caller's surface */
+    } else {
+    if (b->view && (reply.flags & 32u)) {
+        src.base = (uint8_t *)(uintptr_t)b->view;
+        src.bytes = b->layout.output_bytes;
+        if (!n48_nv12_valid(&src)) goto poison;
+    } else if (b->small_bos) goto poison;
+    else if (b->view) b->view = NULL;
+    if (!n48_nv12_copy(dst, &src)) goto poison;
+    }
+    picture_hash(b, dst, surf && (reply.flags & N48V_FLAG_SURFACE));
+    b->t_call = t1 - t0;
+    b->t_copy = now_ns() - t1;
+    b->kernel_us = reply.elapsed_us;
+    b->wait_us = reply.wait_us;
+    n48_vp9_commit(b->vp9);
+    result->decoded = 1; result->show = info.show_frame; result->key = info.key;
+    rc = N48_OK;
+    goto done;
+poison:
+    b->dead = 1;
+cancel:
+    n48_vp9_cancel(b->vp9);
+done:
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+uint32_t n48_bridge_service_flags(const struct n48_bridge *b) { return b ? b->service_flags : 0; }
+
+/* HEVC (kernel 0.0.941+). */
+int n48_bridge_decode_hevc(struct n48_bridge *b, const struct n48_hevc_in *in, const uint8_t *au, size_t bytes,
+                           const uint8_t *lists, const struct n48_nv12_view *dst, struct n48_hevc_result *result) {
+    if (result) memset(result, 0, sizeof *result);
+    if (!b || !result || !in || !au || !bytes || bytes > N48V_MAX_BITSTREAM) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_ERROR;
+    if (b->dead) { rc = N48_DEAD; goto done; }
+    if (!b->hevc && !(b->hevc = n48_hevc_new())) goto done;
+    struct n48v_create config;
+    struct n48v_decode d;
+    unsigned missing = 0;
+    if (!n48_hevc_prepare(b->hevc, in, &config, &d, &missing)) { rc = N48_UNSUPPORTED; goto done; }
+    /* Main10: 16-bit samples; the views count bytes per row. A kernel before 0.0.942 refuses the session creation. */
+    const uint32_t sample = config.profile == 2 ? 2u : 1u;
+    if (!n48_nv12_valid(dst) || in->width * sample != dst->width || in->height != dst->height || !n48_create_valid(&config) ||
+        (lists != NULL) != ((in->pic.sps_flags & 1u) != 0) || (lists && bytes > N48V_SIDE_OFFSET)) { rc = N48_UNSUPPORTED; goto cancel; }
+    if (b->session && memcmp(&b->config, &config, sizeof config)) {
+        /* Another size or buffering: a new coded video sequence (IRAP picture) starts over in a new session. */
+        if (in->nal_type < 16 || in->nal_type > 21) { rc = N48_UNSUPPORTED; goto cancel; }
+        struct n48v_reply gone;
+        if (!service(b, N48V_DESTROY, NULL, 0, b->session, &gone)) goto poison;
+        b->session = 0; b->view = NULL; b->in = NULL;
+        if (!free_bo(b, &b->output) || !free_bo(b, &b->input)) goto poison;
+        n48_hevc_reset(b->hevc);
+        if (!n48_hevc_prepare(b->hevc, in, &config, &d, &missing)) { rc = N48_UNSUPPORTED; goto done; }
+    }
+    if (!b->session && !create_session(b, &config)) goto poison;
+    if (lists && !b->in) { rc = N48_UNSUPPORTED; goto cancel; } /* the lists travel in the system-memory view (kernel 0.0.940+) */
+    struct n48v_hevc *p = (struct n48v_hevc *)(void *)&d.pic;
+    p->flags = lists ? 1u : 0u;
+    d.handle = b->session;
+    d.bitstream_bo = b->input.handle;
+    d.output_bo = b->output.handle;
+    d.bitstream_bytes = (uint32_t)bytes;
+    d.output_pitch = b->layout.pitch;
+    d.output_chroma_offset = b->layout.chroma_offset;
+    d.reserved = b->view ? 1u : 0u;
+    const int surf = surface_target(b, dst, in->height, b->config.profile == 2 ? 2u : 1u, &d);
+    if (bytes > (b->in ? (size_t)N48V_MAX_BITSTREAM : b->input.bytes)) goto poison;
+    struct n48_nv12_view src = {b->output.data, b->output.bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+        b->layout.pitch, in->width * sample, in->height};
+    if (b->small_bos) { src.base = (uint8_t *)(uintptr_t)b->view; src.bytes = b->layout.output_bytes; }
+    if (!n48_nv12_valid(&src)) { rc = N48_ARGUMENT; goto cancel; }
+    if (b->in) {
+        memcpy(b->in, au, bytes);
+        if (lists) memcpy(b->in + N48V_SIDE_OFFSET, lists, 992);
+        d.reserved |= N48V_IN_SYSTEM; d.bitstream_offset = 0;
+    } else memcpy(b->input.data, au, bytes);
+    struct n48v_reply reply;
+    uint64_t t0 = now_ns();
+    if (!service(b, N48V_DECODE, &d, sizeof d, 0, &reply)) goto poison;
+    uint64_t t1 = now_ns();
+    if (reply.handle != b->session || reply.fence != d.fence || (reply.flags & 4)) {
+        event(b, "DECODE-fence", N48_ERROR, reply.reason);
+        goto poison;
+    }
+    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
+    if (surf && (reply.flags & N48V_FLAG_SURFACE)) {
+        /* 0.5.8: the picture is already in the caller's surface */
+    } else {
+    if (b->view && (reply.flags & 32u)) {
+        src.base = (uint8_t *)(uintptr_t)b->view;
+        src.bytes = b->layout.output_bytes;
+        if (!n48_nv12_valid(&src)) goto poison;
+    } else if (b->small_bos) goto poison;
+    else if (b->view) b->view = NULL;
+    if (!n48_nv12_copy(dst, &src)) goto poison;
+    }
+    picture_hash(b, dst, surf && (reply.flags & N48V_FLAG_SURFACE));
+    b->t_call = t1 - t0;
+    b->t_copy = now_ns() - t1;
+    b->kernel_us = reply.elapsed_us;
+    b->wait_us = reply.wait_us;
+    n48_hevc_commit(b->hevc);
+    result->fence = d.fence; result->slot = p->slot; result->missing = missing; result->poc = p->poc;
+    rc = N48_OK;
+    goto done;
+poison:
+    b->dead = 1;
+cancel:
+    n48_hevc_cancel(b->hevc);
+done:
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+int n48_bridge_start_vp9(struct n48_bridge *b, uint32_t width, uint32_t height, int ten) {
+    if (!b) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_VP9, width, height, ten ? 2u : 0u, 0, N48V_VP9_SLOTS, 0};
+    int rc = N48_OK;
+    if (b->dead) rc = N48_DEAD;
+    else if (!n48_create_valid(&config)) rc = N48_UNSUPPORTED;
+    else if (!b->session && !create_session(b, &config)) { b->dead = 1; rc = N48_ERROR; }
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+int n48_bridge_probe(struct n48_bridge *b, const struct n48v_create *config) {
+    if (!b || !config) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_OK;
+    if (b->dead) rc = N48_DEAD;
+    else if (b->session) rc = N48_OK;               /* it already has its session */
+    else if (!n48_create_valid(config)) rc = N48_UNSUPPORTED;
+    else {
+        int ok = create_session(b, config);
+        if (b->session) {                            /* also after a refused layout: the reply named a session */
+            struct n48v_reply reply;
+            if (!service(b, N48V_DESTROY, NULL, 0, b->session, &reply)) ok = 0;
+            b->session = 0;
+        }
+        if (!free_bo(b, &b->output)) ok = 0;
+        if (!free_bo(b, &b->input)) ok = 0;
+        memset(&b->config, 0, sizeof b->config);
+        memset(&b->layout, 0, sizeof b->layout);
+        b->view = NULL; b->in = NULL; b->small_bos = 0;
+        if (!ok) { event(b, "probe", N48_ERROR, UINT32_MAX); rc = N48_ERROR; }
+    }
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+int n48_bridge_free(struct n48_bridge *b) {
+    if (!b) return N48_OK;
+    int ok = 1;
+    if (b->session) {
+        struct n48v_reply reply;
+        ok = service(b, N48V_DESTROY, NULL, 0, b->session, &reply);
+    }
+    /* vcn_service.h: no caller BO is retained after the synchronous call;
+     * uncertain internal firmware resources are the kernel's responsibility. */
+    if (!free_bo(b, &b->output)) ok = 0;
+    if (!free_bo(b, &b->input)) ok = 0;
+    if (b->connection) {
+        int rc = b->io.close(b->io.opaque, b->connection);
+        if (rc) { event(b, "close", rc, UINT32_MAX); ok = 0; }
+    }
+    n48_h264_free(b->parser);
+    n48_vp9_free(b->vp9);
+    n48_hevc_free(b->hevc);
+    free(b);
+    return ok ? N48_OK : N48_ERROR;
+}
+
+/* Reviewer (16 Nov): the AVD driver injects parsed parameter sets. */
+struct n48_h264 *n48_bridge_parser(struct n48_bridge *b) { return b ? b->parser : NULL; }
+void n48_bridge_timing(const struct n48_bridge *b, uint64_t *call_ns, uint64_t *copy_ns, uint64_t *kernel_us) {
+    *call_ns = b->t_call; *copy_ns = b->t_copy; *kernel_us = b->kernel_us;
+}
+
+/* Reviewer (16 Nov, card run m1): the kernel hands out a limited number of native sessions. Connect when the decoder
+ * is CREATED, so that "no session left / service off" becomes a creation failure (VideoToolbox then uses its software
+ * decoder) instead of failed pictures later. */
+uint64_t n48_bridge_wait_us(const struct n48_bridge *b) { return b ? b->wait_us : 0; } /* last picture: time the firmware took */
+int n48_bridge_connect(struct n48_bridge *b) {
+    if (!b) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_OK;
+    if (!b->connection && !connect_service(b)) {
+        if (b->connection) b->io.close(b->io.opaque, b->connection);
+        b->connection = 0;
+        rc = N48_ERROR;
+    }
+    atomic_flag_clear(&b->busy);
+    return rc;
+}

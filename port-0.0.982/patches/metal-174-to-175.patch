@@ -1,0 +1,210 @@
+--- Navi48Device.m.174	2026-11-21 02:38:25
++++ Navi48Device.m.175	2026-11-21 02:53:06
+@@ -6088,16 +6088,18 @@
+     if (role && !strcmp(role, "vertex") && !n48_is_ws() && !(bytes & 3u)) {
+         static _Atomic int off = -1; int o = atomic_load(&off);
+         if (o < 0) { o = access("/private/tmp/n48m-noinvariant", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 172: vertex positions are %s", o ? "NOT marked invariant (/private/tmp/n48m-noinvariant)" : "invariant (/private/tmp/n48m-noinvariant turns it off)"); }
++        // Metal 175: the canonicaliser also turns fused multiply-adds into products and sums (a pre-pass written with fma against a colour pass
++        // written without: far terrain of Rise of the Tomb Raider) and orders sums independently of the vertex attribute location.
+         // Metal 174: first the Position canonicaliser (n48_spvcanon.h): the invariant decoration alone was not enough, the two vertex functions
+         // of a pre-pass / colour-pass pair come out of the Metal compiler with their additions in a different order. /private/tmp/n48m-noposorder
+         // turns it off.
+         static _Atomic int coff = -1; int co = atomic_load(&coff); uint32_t *can = NULL; size_t nwc = 0;
+-        if (co < 0) { co = access("/private/tmp/n48m-noposorder", F_OK) == 0; atomic_store(&coff, co); N48LOG("Metal 174: vertex position arithmetic is %s", co ? "left as written (/private/tmp/n48m-noposorder)" : "put into one canonical order (/private/tmp/n48m-noposorder turns it off)"); }
++        if (co < 0) { co = access("/private/tmp/n48m-noposorder", F_OK) == 0; atomic_store(&coff, co); N48LOG("Metal 175: vertex position arithmetic is %s", co ? "left as written (/private/tmp/n48m-noposorder)" : "put into one canonical order (/private/tmp/n48m-noposorder turns it off)"); }
+         if (!o && !co) {
+             unsigned cnt[2] = { 0, 0 }; static _Atomic uint64_t nmod, nch;
+             can = n48_spv_canon_position((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL);
+             const uint64_t k = atomic_fetch_add(&nmod, 1) + 1; if (can) atomic_fetch_add(&nch, 1);
+-            if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 174: vertex module #%llu: %s (%u sums, %u dot products); %llu rewritten so far", (unsigned long long)k, can ? "position arithmetic reordered" : "left as it is", cnt[0], cnt[1], (unsigned long long)atomic_load(&nch));
++            if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 175: vertex module #%llu: %s (%u sums, %u dot products); %llu rewritten so far", (unsigned long long)k, can ? "position arithmetic reordered" : "left as it is", cnt[0], cnt[1], (unsigned long long)atomic_load(&nch));
+             if (can) { code = can; bytes = nwc * 4u; }
+         }
+         size_t nw2 = 0;
+--- n48_spvcanon.h.174	2026-11-21 02:50:02
++++ n48_spvcanon.h.175	2026-11-21 02:53:06
+@@ -9,7 +9,7 @@
+ //
+ // What: in everything that feeds the value stored to the Position built-in of a vertex module
+ //   * every chain of OpFAdd is rebuilt as ONE left-to-right sum whose terms are ordered by a structural hash, and
+-//   * every OpDot becomes explicit products, summed in the same kind of order.
++//   * every OpDot and (Metal 175) every fused multiply-add becomes explicit products that are terms of the same kind of sum.
+ // The hash is computed per vector COMPONENT and is independent of result ids, of the order of additions, of the operand order of commutative
+ // operations, and of how a vector was put together (shuffles, inserts, extracts, constructs, merges of equal values are looked through);
+ // loads are identified by their variable's decorations (binding, location, built-in) and their access-chain indices. Two functions whose
+@@ -29,7 +29,14 @@
+     uint64_t *hc; uint8_t *st;     // [bound * 4]: per-component hash; 0 none, 1 in progress, 2 done
+     uint64_t *hs; uint8_t *hsst;   // [bound]: structural hash (types, pointers, whole values)
+     uint32_t depth; int fail;
++    uint32_t glsl, f32;            // the GLSL.std.450 import and the 32-bit float type (0 = none)
++    // Metal 175: two hashes. The pre-pass and the colour pass may take the SAME vertex data through different attribute locations (their
++    // pipelines have different vertex descriptors), so the order of a sum is decided first by a hash that ignores the location of a vertex
++    // input (noloc = 1) and only between equal ones by the hash that includes it (noloc = 0). Each has its own memo tables (n48cn_mode).
++    uint64_t *dhn; int noloc;
++    struct { uint64_t *hc; uint8_t *st; uint64_t *hs; uint8_t *hsst; } memo[2];
+ } n48cn_t;
++static inline void n48cn_mode(n48cn_t *c, int noloc) { c->noloc = noloc; c->hc = c->memo[noloc].hc; c->st = c->memo[noloc].st; c->hs = c->memo[noloc].hs; c->hsst = c->memo[noloc].hsst; }
+ 
+ enum { N48CN_MAXLEAVES = 128, N48CN_MAXDEPTH = 1500 };
+ 
+@@ -50,12 +57,27 @@
+     const uint32_t n = n48cn_width_of_type(c, n48cn_arg(c, id, 1)); return n >= 1u && n <= 4u ? n : 1u;
+ }
+ static uint64_t n48cn_hc(n48cn_t *c, uint32_t id, uint32_t k);
+-// The terms of a chain of float additions (anything that is not an OpFAdd is a term). 0 = too many.
+-static inline int n48cn_flat(const n48cn_t *c, uint32_t id, uint32_t *out, size_t *n) {
++// Metal 175: a sum is an OpFAdd, a fused multiply-add (GLSL.std.450 Fma: a * b + c) or a float dot product. One of two vertex functions of
++// the same mesh may be written with fma and the other with separate products and sums (far terrain of Rise of the Tomb Raider: the pre-pass
++// M3 + fma(z, M2, fma(x, M0, y * M1)), the colour pass ((M1 * y + M0 * x) + M2 * z) + M3); a fused product is not rounded, so the two differ
++// in the last bits. Both are therefore brought to the same form: products on their own, then one ordered sum.
++// A term of a sum is a value, the product a * b of an Fma, or product j of a dot product (the two kinds of product get an id of their own).
++typedef uint64_t n48cn_leaf;
++#define N48CN_LF(kind, j, id) (((uint64_t)(kind) << 32) | ((uint64_t)(j) << 40) | (uint64_t)(id))
++static inline int n48cn_isfma(const n48cn_t *c, uint32_t x) { return c->glsl && n48cn_op(c, x) == 12u && n48cn_len(c, x) == 8u && n48cn_arg(c, x, 3) == c->glsl && n48cn_arg(c, x, 4) == 50u; }
++static inline int n48cn_isdot(const n48cn_t *c, uint32_t x) {
++    if (!c->f32 || n48cn_op(c, x) != 148u || n48cn_len(c, x) != 5u || n48cn_arg(c, x, 1) != c->f32) return 0;
++    const uint32_t wd = n48cn_tw(c, n48cn_arg(c, x, 3)); return wd >= 2u && wd <= 4u && n48cn_tw(c, n48cn_arg(c, x, 4)) == wd;
++}
++static inline int n48cn_issum(const n48cn_t *c, uint32_t x) { return n48cn_op(c, x) == 129u || n48cn_isfma(c, x) || n48cn_isdot(c, x); }
++// The terms of a sum, looked through nested sums. 0 = too many.
++static inline int n48cn_flat(const n48cn_t *c, uint32_t id, n48cn_leaf *out, size_t *n) {
+     uint32_t stack[N48CN_MAXLEAVES + 8]; size_t sp = 0; stack[sp++] = id;
+     while (sp) {
+         const uint32_t x = stack[--sp];
+         if (n48cn_op(c, x) == 129u) { if (sp + 2 > N48CN_MAXLEAVES) return 0; stack[sp++] = n48cn_arg(c, x, 4); stack[sp++] = n48cn_arg(c, x, 3); }   // left first
++        else if (n48cn_isfma(c, x)) { if (*n >= N48CN_MAXLEAVES || sp + 1 > N48CN_MAXLEAVES) return 0; out[(*n)++] = N48CN_LF(1, 0, x); stack[sp++] = n48cn_arg(c, x, 7); }
++        else if (n48cn_isdot(c, x)) { const uint32_t wd = n48cn_tw(c, n48cn_arg(c, x, 3)); if (*n + wd > N48CN_MAXLEAVES) return 0; for (uint32_t j = 0; j < wd; j++) out[(*n)++] = N48CN_LF(2, j, x); }
+         else { if (*n >= N48CN_MAXLEAVES) return 0; out[(*n)++] = x; }
+     }
+     return 1;
+@@ -71,12 +93,18 @@
+     else if (op == 24u) r = n48cn_mix(n48cn_mix(n48cn_tag("mat"), n48cn_hs(c, n48cn_arg(c, id, 2))), n48cn_arg(c, id, 3));
+     else if (op == 28u || op == 29u || op == 30u || op == 33u) { r = n48cn_mix(n48cn_tag("ty"), op); for (uint32_t k = 2; k < len; k++) r = n48cn_mix(r, n48cn_hs(c, n48cn_arg(c, id, k))); }
+     else if (op >= 19u && op <= 33u) { r = n48cn_mix(n48cn_tag("ty"), op); for (uint32_t k = 2; k < len; k++) r = n48cn_mix(r, n48cn_arg(c, id, k)); }
+-    else if (op == 59u) r = n48cn_mix(n48cn_mix(n48cn_tag("var"), n48cn_arg(c, id, 3)), c->dh[id]);
++    else if (op == 59u) r = n48cn_mix(n48cn_mix(n48cn_tag("var"), n48cn_arg(c, id, 3)), c->noloc && n48cn_arg(c, id, 3) == 1u ? c->dhn[id] : c->dh[id]);
+     else if (op == 65u || op == 66u) { r = n48cn_mix(n48cn_tag("ac"), n48cn_hs(c, n48cn_arg(c, id, 3))); for (uint32_t k = 4; k < len; k++) r = n48cn_mix(r, n48cn_hc(c, n48cn_arg(c, id, k), 0)); }
+     else { r = n48cn_tag("v"); const uint32_t n = n48cn_tw(c, id); for (uint32_t k = 0; k < n; k++) r = n48cn_mix(r, n48cn_hc(c, id, k)); }
+     c->depth--; c->hs[id] = r; c->hsst[id] = 2; return r;
+ }
+ static inline uint32_t n48cn_k(const n48cn_t *c, uint32_t x, uint32_t k) { return n48cn_tw(c, x) > 1u ? k : 0u; }   // the component of an operand that belongs to component k of the result
++static inline uint64_t n48cn_lh(n48cn_t *c, n48cn_leaf l, uint32_t k) {   // component k of a term
++    const uint32_t x = (uint32_t)l, kind = (uint32_t)(l >> 32) & 3u, j = (uint32_t)(l >> 40) & 3u;
++    if (kind == 1u) { const uint32_t a = n48cn_arg(c, x, 5), b = n48cn_arg(c, x, 6); uint64_t p[2] = { n48cn_hc(c, a, n48cn_k(c, a, k)), n48cn_hc(c, b, n48cn_k(c, b, k)) }; return n48cn_set(n48cn_tag("mul"), p, 2); }
++    if (kind == 2u) { uint64_t p[2] = { n48cn_hc(c, n48cn_arg(c, x, 3), j), n48cn_hc(c, n48cn_arg(c, x, 4), j) }; return n48cn_set(n48cn_tag("mul"), p, 2); }
++    return n48cn_hc(c, x, n48cn_k(c, x, k));
++}
+ static uint64_t n48cn_hc(n48cn_t *c, uint32_t id, uint32_t k) {
+     if (id >= c->bound || !c->def[id] || k > 3u) return n48cn_tag("?");
+     const size_t key = (size_t)id * 4u + k;
+@@ -99,8 +127,9 @@
+     else if (op == 81u) { if (len == 5u && n48cn_tw(c, A(3)) > 1u) r = n48cn_hc(c, A(3), A(4));
+         else { r = n48cn_mix(n48cn_tag("ex"), n48cn_hs(c, A(3))); for (uint32_t j = 4; j < len; j++) r = n48cn_mix(r, A(j)); r = n48cn_mix(r, k); } }
+     else if (op == 82u) { if (len == 6u) r = A(5) == k ? n48cn_hc(c, A(3), 0) : n48cn_hc(c, A(4), k); else r = n48cn_mix(n48cn_tag("ins"), k); }
+-    else if (op == 129u) { uint32_t lv[N48CN_MAXLEAVES]; size_t n = 0; uint64_t hv[N48CN_MAXLEAVES];
+-        if (!n48cn_flat(c, id, lv, &n)) { c->fail = 1; r = 0; } else { for (size_t j = 0; j < n; j++) hv[j] = n48cn_hc(c, lv[j], n48cn_k(c, lv[j], k)); r = n48cn_set(n48cn_tag("sum"), hv, n); } }
++    else if (n48cn_issum(c, id)) { size_t n = 0; uint64_t *sc = (uint64_t *)malloc(N48CN_MAXLEAVES * 16u);   // on the heap: this function recurses deeply
++        if (!sc || !n48cn_flat(c, id, sc, &n)) { c->fail = 1; r = 0; } else { uint64_t *hv = sc + N48CN_MAXLEAVES; for (size_t j = 0; j < n; j++) hv[j] = n48cn_lh(c, sc[j], k); r = n48cn_set(n48cn_tag("sum"), hv, n); }
++        free(sc); }
+     else if (op == 133u) { uint64_t p[2] = { n48cn_hc(c, A(3), n48cn_k(c, A(3), k)), n48cn_hc(c, A(4), n48cn_k(c, A(4), k)) }; r = n48cn_set(n48cn_tag("mul"), p, 2); }
+     else if (op == 142u) { uint64_t p[2] = { n48cn_hc(c, A(3), k), n48cn_hc(c, A(4), 0) }; r = n48cn_set(n48cn_tag("mul"), p, 2); }
+     else if (op == 148u) { uint64_t hv[4]; const uint32_t n = n48cn_tw(c, A(3));
+@@ -139,15 +168,19 @@
+     const uint32_t bound = w[3];
+     if (bound < 2u || bound > (1u << 22)) return NULL;
+     n48cn_t c; memset(&c, 0, sizeof c); c.w = w; c.nw = nw; c.bound = bound;
+-    c.def = (uint32_t *)calloc(bound, 4); c.dh = (uint64_t *)calloc(bound, 8); c.hc = (uint64_t *)calloc((size_t)bound * 4u, 8); c.st = (uint8_t *)calloc((size_t)bound * 4u, 1);
+-    c.hs = (uint64_t *)calloc(bound, 8); c.hsst = (uint8_t *)calloc(bound, 1); uint8_t *reach = (uint8_t *)calloc(bound, 1); uint32_t *stack = (uint32_t *)malloc((size_t)bound * 4u + 16u);
++    c.def = (uint32_t *)calloc(bound, 4); c.dh = (uint64_t *)calloc(bound, 8); c.dhn = (uint64_t *)calloc(bound, 8); int mok = 1;
++    for (int m = 0; m < 2; m++) { c.memo[m].hc = (uint64_t *)calloc((size_t)bound * 4u, 8); c.memo[m].st = (uint8_t *)calloc((size_t)bound * 4u, 1); c.memo[m].hs = (uint64_t *)calloc(bound, 8); c.memo[m].hsst = (uint8_t *)calloc(bound, 1);
++        mok &= c.memo[m].hc && c.memo[m].st && c.memo[m].hs && c.memo[m].hsst; }
++    n48cn_mode(&c, 1); uint8_t *reach = (uint8_t *)calloc(bound, 1); uint32_t *stack = (uint32_t *)malloc((size_t)bound * 4u + 16u);
++    uint32_t *vid = (uint32_t *)calloc(bound, 4);
+     uint32_t *res = NULL; n48cn_buf ob; memset(&ob, 0, sizeof ob);
+-    if (!c.def || !c.dh || !c.hc || !c.st || !c.hs || !c.hsst || !reach || !stack) goto done;
++    if (!c.def || !c.dh || !c.dhn || !mok || !reach || !stack || !vid) goto done;
+     uint32_t posvar = 0, f32 = 0, root = 0; int ok = 1;
+     for (size_t i = 5; i < nw; ) {   // definitions, decorations, the store to Position
+         const uint32_t op = w[i] & 0xffffu, n = w[i] >> 16;
+         if (!n || i + n > nw) { ok = 0; break; }
+-        if (op == 71u && n >= 3 && w[i + 1] < bound) { uint64_t h = n48cn_tag("d"); for (uint32_t j = 2; j < n; j++) h = n48cn_mix(h, w[i + j]); c.dh[w[i + 1]] += h;   // a sum: independent of the order of the decorations
++        if (op == 11u && n >= 6 && w[i + 1] < bound && !memcmp(&w[i + 2], "GLSL.std.450", 13)) c.glsl = w[i + 1];
++        else if (op == 71u && n >= 3 && w[i + 1] < bound) { uint64_t h = n48cn_tag("d"); for (uint32_t j = 2; j < n; j++) h = n48cn_mix(h, w[i + j]); c.dh[w[i + 1]] += h; if (w[i + 2] != 30u) c.dhn[w[i + 1]] += h;   // a sum: independent of the order of the decorations
+             if (n >= 4 && w[i + 2] == 11u && w[i + 3] == 0u) posvar = w[i + 1]; }
+         else if (op >= 19u && op <= 33u) { if (n >= 2 && w[i + 1] < bound) c.def[w[i + 1]] = (uint32_t)i; if (op == 22u && n >= 3 && w[i + 2] == 32u && !f32) f32 = w[i + 1]; }
+         else if ((op == 1u || (op >= 41u && op <= 46u) || op == 55u || op == 57u || op == 59u || op == 61u || op == 65u || op == 66u || (op >= 79u && op <= 83u) || op == 12u || op == 245u || (op >= 86u && op <= 215u)) && n >= 3 && w[i + 2] < bound)
+@@ -156,6 +189,7 @@
+         i += n;
+     }
+     if (!ok || !posvar || !root || !f32 || root >= bound) goto done;
++    c.f32 = f32;
+     for (int guard = 0; guard < 8; guard++) {   // look through "extract member i of (insert ... )" to the inserted value
+         if (n48cn_op(&c, root) != 81u || n48cn_len(&c, root) != 5u || n48cn_tw(&c, n48cn_arg(&c, root, 3)) != 1u) break;
+         uint32_t comp = n48cn_arg(&c, root, 3); const uint32_t idx = n48cn_arg(&c, root, 4); uint32_t found = 0;
+@@ -176,41 +210,44 @@
+         }
+     }
+     const uint32_t nroot = n48cn_tw(&c, root);
+-    for (uint32_t k = 0; k < nroot; k++) { const uint64_t h = n48cn_hc(&c, root, k); if (hash) hash[k] = h; }
++    for (uint32_t k = 0; k < nroot; k++) { const uint64_t h = n48cn_hc(&c, root, k); if (hash) hash[k] = h; }   // the location-independent hash
+     if (c.fail) goto done;
++    n48cn_mode(&c, 0); for (uint32_t k = 0; k < nroot; k++) (void)n48cn_hc(&c, root, k);
++    if (c.fail) goto done;
+     uint32_t nb = bound; unsigned nsum = 0, ndot = 0;
++    for (uint32_t x = 1; x < bound; x++) {   // the ids of the products that Fma and dot products get (vid[x]: the product, or 3 ids per component)
++        if (!reach[x]) continue;
++        if (n48cn_isfma(&c, x)) vid[x] = nb++; else if (n48cn_isdot(&c, x)) { vid[x] = nb; nb += 3u * n48cn_tw(&c, n48cn_arg(&c, x, 3)); }
++    }
+     n48cn_put(&ob, w, 5);
+     for (size_t i = 5; i < nw; ) {
+         const uint32_t op = w[i] & 0xffffu, n = w[i] >> 16;
+-        if (op == 129u && n == 5 && w[i + 2] < bound && reach[w[i + 2]]) {
+-            uint32_t lv[N48CN_MAXLEAVES]; uint64_t key[N48CN_MAXLEAVES]; size_t m = 0; const uint32_t id = w[i + 2], wd = n48cn_tw(&c, id);
++        if ((op == 129u || op == 12u || op == 148u) && n >= 5 && w[i + 2] < bound && reach[w[i + 2]] && n48cn_issum(&c, w[i + 2])) {
++            const uint32_t id = w[i + 2], ty = w[i + 1], wd = n48cn_tw(&c, id); n48cn_leaf lv[N48CN_MAXLEAVES]; uint64_t key[N48CN_MAXLEAVES], key2[N48CN_MAXLEAVES]; size_t m = 0;
++            if (op == 12u) n48cn_ins5(&ob, 133u, ty, vid[id], w[i + 5], w[i + 6]);   // the product of an Fma, on its own
++            else if (op == 148u) { const uint32_t dw = n48cn_tw(&c, w[i + 3]);
++                for (uint32_t j = 0; j < dw; j++) { const uint32_t ea = vid[id] + 3u * j, eb = ea + 1u, mm = ea + 2u;
++                    n48cn_ins5(&ob, 81u, f32, ea, w[i + 3], j); n48cn_ins5(&ob, 81u, f32, eb, w[i + 4], j); n48cn_ins5(&ob, 133u, f32, mm, ea, eb); } }
+             if (!n48cn_flat(&c, id, lv, &m) || m < 2) { c.fail = 1; break; }
+-            for (size_t j = 0; j < m; j++) { uint64_t h = n48cn_tag("v"); for (uint32_t k = 0; k < wd; k++) h = n48cn_mix(h, n48cn_hc(&c, lv[j], n48cn_k(&c, lv[j], k))); key[j] = h; }
+-            for (size_t a = 1; a < m; a++) { const uint32_t v = lv[a]; const uint64_t kv = key[a]; size_t j = a; while (j && key[j - 1] > kv) { lv[j] = lv[j - 1]; key[j] = key[j - 1]; j--; } lv[j] = v; key[j] = kv; }   // stable
+-            uint32_t acc = lv[0];
+-            for (size_t j = 1; j < m; j++) { const uint32_t rid = j == m - 1 ? id : nb++; n48cn_ins5(&ob, 129u, w[i + 1], rid, acc, lv[j]); acc = rid; }
+-            nsum++; i += n; continue;
++            for (int md = 1; md >= 0; md--) { n48cn_mode(&c, md); uint64_t *kk = md ? key : key2;
++                for (size_t j = 0; j < m; j++) { uint64_t h = n48cn_tag("v"); for (uint32_t k = 0; k < wd; k++) h = n48cn_mix(h, n48cn_lh(&c, lv[j], k)); kk[j] = h; } }
++            for (size_t a = 1; a < m; a++) { const n48cn_leaf v = lv[a]; const uint64_t kv = key[a], k2 = key2[a]; size_t j = a;   // stable
++                while (j && (key[j - 1] > kv || (key[j - 1] == kv && key2[j - 1] > k2))) { lv[j] = lv[j - 1]; key[j] = key[j - 1]; key2[j] = key2[j - 1]; j--; }
++                lv[j] = v; key[j] = kv; key2[j] = k2; }
++            #define N48CN_LID(l) (((uint32_t)((l) >> 32) & 3u) == 1u ? vid[(uint32_t)(l)] : ((uint32_t)((l) >> 32) & 3u) == 2u ? vid[(uint32_t)(l)] + 3u * ((uint32_t)((l) >> 40) & 3u) + 2u : (uint32_t)(l))
++            uint32_t acc = N48CN_LID(lv[0]);
++            for (size_t j = 1; j < m; j++) { const uint32_t rid = j == m - 1 ? id : nb++; n48cn_ins5(&ob, 129u, ty, rid, acc, N48CN_LID(lv[j])); acc = rid; }
++            #undef N48CN_LID
++            if (op == 148u) ndot++; else nsum++;
++            i += n; continue;
+         }
+-        if (op == 148u && n == 5 && w[i + 2] < bound && reach[w[i + 2]] && w[i + 1] == f32) {
+-            const uint32_t id = w[i + 2], a = w[i + 3], b = w[i + 4], wd = n48cn_tw(&c, a); uint32_t pr[4]; uint64_t key[4];
+-            if (wd < 2u || wd > 4u || n48cn_tw(&c, b) != wd) { c.fail = 1; break; }
+-            for (uint32_t j = 0; j < wd; j++) {
+-                const uint32_t ea = nb++, eb = nb++, mm = nb++;
+-                n48cn_ins5(&ob, 81u, f32, ea, a, j); n48cn_ins5(&ob, 81u, f32, eb, b, j); n48cn_ins5(&ob, 133u, f32, mm, ea, eb);
+-                uint64_t p[2] = { n48cn_hc(&c, a, j), n48cn_hc(&c, b, j) }; key[j] = n48cn_set(n48cn_tag("mul"), p, 2); pr[j] = mm;
+-            }
+-            for (uint32_t x = 1; x < wd; x++) { const uint32_t v = pr[x]; const uint64_t kv = key[x]; uint32_t j = x; while (j && key[j - 1] > kv) { pr[j] = pr[j - 1]; key[j] = key[j - 1]; j--; } pr[j] = v; key[j] = kv; }
+-            uint32_t acc = pr[0];
+-            for (uint32_t j = 1; j < wd; j++) { const uint32_t rid = j == wd - 1 ? id : nb++; n48cn_ins5(&ob, 129u, f32, rid, acc, pr[j]); acc = rid; }
+-            ndot++; i += n; continue;
+-        }
+         n48cn_put(&ob, w + i, n); i += n;
+     }
+     if (c.fail || ob.oom || (!nsum && !ndot)) goto done;
+     ob.w[3] = nb; res = ob.w; ob.w = NULL; *outw = ob.n;
+     if (counts) { counts[0] = nsum; counts[1] = ndot; }
+ done:
+-    free(c.def); free(c.dh); free(c.hc); free(c.st); free(c.hs); free(c.hsst); free(reach); free(stack); free(ob.w);
++    free(c.def); free(c.dh); free(c.dhn); for (int m = 0; m < 2; m++) { free(c.memo[m].hc); free(c.memo[m].st); free(c.memo[m].hs); free(c.memo[m].hsst); } free(reach); free(stack); free(vid); free(ob.w);
+     return res;
+ }
+ #endif

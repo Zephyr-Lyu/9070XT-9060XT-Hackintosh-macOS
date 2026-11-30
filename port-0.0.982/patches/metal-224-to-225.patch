@@ -1,0 +1,75 @@
+--- $HOME/rdna4-build/metal-build/src/Navi48Device.m.224	2026-11-23 09:12:34
++++ $HOME/rdna4-build/metal-build/src/Navi48Device.m	2026-11-24 04:00:50
+@@ -1999,6 +1999,15 @@
+ #define N48_HOLD_FILE "/private/tmp/n48m-hold"   // native #12 P3 present hold: absent = OFF (today's behaviour); present = ON, content "1".."8" = H in ms, else 3; polled every 1 s
+ static struct { _Atomic int on, ms; uint64_t held, held_sup, held_pres, hold_ns; } N48H;   // switch state (atomics); counters are written by the present queue under N48S.mu
+ #define N48S_FOURCC_BGRA 0x42475241u   // 'BGRA'
++#ifndef N48N_SEL_SCAN_PRESENT
++#define N48N_SEL_SCAN_PRESENT 12u   /* Navi48NativeABI.h: in [0] slot [1] flags (bit 0 = ARGB2101010 since kext 0.0.996) */
++#endif
++#define N48S_FOURCC_L10R 0x6c313072u   // Metal 225 (HDR stage 3): 'l10r' = ARGB2101010 little-endian, CoreDisplay's 10-bit display surface
++// Metal 225: the format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
++// when it is presented: the kernel (0.0.996) switches the DP plane(s) to the slot's format right before the flip. A 0.0.995 kernel refuses
++// the 10-bit present: the kill file /private/tmp/n48m-no10bit keeps every present at 8 (and the 10-bit surfaces are then not classified).
++static _Atomic uint8_t n48s_slotfmt[N48N_SCAN_MAX_SLOTS];
++static int n48s_10bit_on(void) { static _Atomic int v; int x = atomic_load(&v); if (!x) { x = access("/private/tmp/n48m-no10bit", F_OK) == 0 ? 2 : 1; atomic_store(&v, x); } return x == 1; }
+ 
+ typedef int (*n48s_query_t)(VkDevice, struct n48n_scan_query *);
+ typedef int (*n48s_acquire_t)(VkDevice, uint64_t *, uint64_t *);
+@@ -2497,7 +2506,7 @@
+     pthread_mutex_lock(&N48S.mu); *h = N48S.cc.hits; *m = N48S.cc.misses; *mm = N48S.cc.mismatches; pthread_mutex_unlock(&N48S.mu);
+ }
+ static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, size_t bpr, size_t alloc, unsigned sid, const void *base) {
+-    if (spf != N48S_FOURCC_BGRA || !(usage & MTLTextureUsageRenderTarget) || w < 1024 || h < 600) return NO;   // cheap prefilter: no lock, no log
++    if ((spf != N48S_FOURCC_BGRA && !(spf == N48S_FOURCC_L10R && n48s_10bit_on())) || !(usage & MTLTextureUsageRenderTarget) || w < 1024 || h < 600) return NO;   // cheap prefilter: no lock, no log (Metal 225: 'l10r' too)
+     BOOL ok = NO;
+     pthread_mutex_lock(&N48S.mu);
+     n48s_bind_locked();
+@@ -3295,6 +3304,7 @@
+                 // No new plan may overwrite them until SDMA proves completion.
+                 sm->inflight[slot]=1;
+                 struct n48dpf_request q=n48s_dp_frame_request_locked(sids[slot],ticket);
++                if (slot < (int)N48N_SCAN_MAX_SLOTS && atomic_load(&n48s_slotfmt[slot]) == 10) q.reserved0 = 1u;   // Metal 225: the slot holds ARGB2101010 (kernel 0.0.996)
+                 struct n48dpf_reply f;
+                 pthread_mutex_unlock(&N48S.mu);
+                 const uint64_t tq0=n48_now();
+@@ -3319,6 +3329,10 @@
+                 else {if(rc==-ETIME)N48LOG("scanout: DP frames skipped for %llu s without a present (%llu in this streak): giving up as before",
+                         (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)N48DL.streak);
+                     n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
++            }else if(!xinst&&slot<(int)N48N_SCAN_MAX_SLOTS&&atomic_load(&n48s_slotfmt[slot])==10){
++                // Metal 225: a 10-bit slot is presented straight to the kernel with flags bit 0 (RADV's export always sends 0)
++                const uint64_t in[2]={sids[slot],1ull};uint32_t no=3;
++                rc=N48X.call(N48R.dev,N48N_SEL_SCAN_PRESENT,in,2,NULL,0,o,&no,NULL,NULL)?:(no==3?0:-EIO);
+             }else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);
+             n48cbl_present(tp0_, n48_now(), sid, seq, slot, rc);   // Stage 0b (no-op unless /private/tmp/n48m-cblog exists)
+             if (rc == 0) n48df_count_present_cls(sm, cls);
+@@ -4269,6 +4283,7 @@
+ - (VkBuffer)n48DispBuf;
+ - (BOOL)n48DispImgOnly;   // P6: a display surface with no CPU mapping (protected): its copy source is the VkImage, not a buffer
+ - (unsigned)n48DispSid;   // P6: IOSurfaceGetID of the retained surface for any display texture (n48IOSRef is nil for a base-less one)
++- (uint32_t)n48DispPF;    // Metal 225: IOSurfaceGetPixelFormat of the same surface (0 = none)
+ - (const uint8_t *)n48IBase;
+ - (IOSurfaceRef)n48IOSRef;
+ - (BOOL)n48OwnMemory;   // Metal 45: the image's memory is this driver's own allocation (no IOSurface of any kind, no buffer memory)
+@@ -5085,6 +5100,7 @@
+ - (VkBuffer)n48DispBuf { return _ibuf ? _ibuf : _dbuf; }
+ - (BOOL)n48DispImgOnly { return _disp && _iosNoBase && !_ibuf && !_dbuf; }
+ - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
++- (uint32_t)n48DispPF { return (_disp && _ios) ? (uint32_t)IOSurfaceGetPixelFormat(_ios) : 0u; }
+ - (BOOL)n48IsIOS { return (_ios != NULL && !_iosNoBase) || _hostBuf != nil; }
+ - (N48Buffer *)n48HostBuf { return _root ? [_root n48HostBuf] : _hostBuf; }   // host-backed: IOSurface memory or a buffer's memory
+ - (NSUInteger)n48IOSOffset { return _hostBuf ? _hoff : _ioff; }
+@@ -9144,7 +9160,11 @@
+             }
+             // Metal 54 END catchup_finish
+             if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);   // Metal 125
+-            if (sl >= 0) { n48_full_barrier(_vk); if (scaled) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid]; }
++            if (sl >= 0) { n48_full_barrier(_vk); if (scaled) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
++                if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // Metal 225: what this DP slot now holds
++                    const uint8_t f = [dt n48DispPF] == N48S_FOURCC_L10R ? 10 : 8;   // the surface's own code (the one classified), not the view format
++                    if (atomic_exchange(&n48s_slotfmt[sl], f) != f) { static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 16) N48LOG("scanout: DP slot %d now holds %s (display surface %u)", sl, f == 10 ? "ARGB2101010 (10 bpc)" : "ARGB8888", [dt n48DispSid]); }
++                } }
+             if (n48s_crc_on() && pinst == N48X_PLAN_DP && !scaled) { _dcrc = YES; _dtex = dt; }   // bundle 13: the CRC diagnostic reads the DP's slot: never a monitor B frame
+         }
+     }

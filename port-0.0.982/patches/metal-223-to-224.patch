@@ -1,0 +1,29 @@
+--- metal-build/src/n48_archive_impl.inc.223	2026-11-23 09:41:12
++++ metal-build/src/n48_archive_impl.inc	2026-11-23 09:41:12
+@@ -123,6 +123,26 @@
+ - (BOOL)addTileRenderPipelineFunctionsWithDescriptor:(MTLTileRenderPipelineDescriptor *)d error:(NSError **)e { (void)d; if(e)*e=n48ar_error(3,@"tile pipelines are not supported by this bundle"); return NO; }
+ - (BOOL)addLibraryWithDescriptor:(MTLStitchedLibraryDescriptor *)d error:(NSError **)e { (void)d; if(e)*e=n48ar_error(3,@"standalone stitched library compilation is not supported; add a supported linked pipeline"); return NO; }
+ - (BOOL)addFunctionWithDescriptor:(MTLFunctionDescriptor *)d library:(id<MTLLibrary>)l error:(NSError **)e { (void)d; (void)l; if(e)*e=n48ar_error(3,@"standalone visible/intersection binary functions are not supported; add a supported linked pipeline"); return NO; }
++/* Metal 224: Metal's own function cache (MultiLevelFunctionCache: specialized functions, e.g. the VectorKit shaders of Maps) asks every
++   binary archive of a function descriptor for a ready-made function, with private selectors of Apple's archive class. An N48 archive keeps
++   fingerprints, not compiled functions: it answers "not here" and Metal compiles the function as it would without the archive. Any other
++   private selector of Apple's archive gets a zero answer instead of an "unrecognized selector" exception that ends the application. */
++- (id)newSpecializedFunctionWithHash:(const void *)hash libraryPath:(NSString *)path { (void)hash; (void)path; return nil; }
++- (id)newStitchedLibraryWithKey:(const void *)key descriptors:(const void *)d { (void)key; (void)d; return nil; }
++- (void *)findProgramObjectForFunction:(const void *)h { (void)h; return NULL; }
++- (void *)programObjectForFunction:(const void *)h { (void)h; return NULL; }
++- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
++    NSMethodSignature *m=[super methodSignatureForSelector:sel]; if(m)return m;
++    Method am=class_getInstanceMethod(NSClassFromString(@"_MTLBinaryArchive"),sel);
++    if(!am || !method_getTypeEncoding(am))return nil;
++    @try { m=[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(am)]; } @catch(NSException *e) { (void)e; m=nil; }
++    if(m) N48LOG("Metal 224: N48BinaryArchive: Apple archive selector %s answered with zeros", sel_getName(sel));
++    return m;
++}
++- (void)forwardInvocation:(NSInvocation *)inv {
++    NSUInteger n=inv.methodSignature.methodReturnLength;
++    if(n) { void *z=calloc(1,n); if(z) { [inv setReturnValue:z]; free(z); } }
++}
+ - (BOOL)serializeToURL:(NSURL *)url error:(NSError **)error {
+     if(!url.isFileURL) { if(error)*error=n48ar_error(1,@"archive requires a file URL"); return NO; }
+     NSMutableData *file;

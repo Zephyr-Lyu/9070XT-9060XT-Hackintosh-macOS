@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>IOGVAXDecode</key><string>1</string>
+	<key>IOGVAVP9Decode</key><string>1</string>
+	<key>IOGVAVP9DecodeCapabilities</key>
+	<dict>
+		<key>VTPerProfileDetails</key>
+		<dict>
+			<key>0</key><dict><key>VTMaxDecodeLevel</key><integer>51</integer></dict>
+			<key>2</key><dict><key>VTMaxDecodeLevel</key><integer>51</integer></dict>
+		</dict>
+		<key>VTSupportedProfileArray</key>
+		<array><integer>0</integer><integer>2</integer></array>
+	</dict>
+</dict>
+</plist>

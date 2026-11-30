@@ -1,0 +1,250 @@
+--- src/Navi48Device.m.201	2026-11-22 08:47:34
++++ src/Navi48Device.m	2026-11-22 08:49:34
+@@ -347,6 +347,7 @@
+ }
+ // GPU-apps G4: 1 once the kernel admitted this (non-WindowServer, non-N48M_ALLOW) process as an allow-listed application (n48_admit's probe succeeded).
+ static _Atomic int n48_app_admitted;
++static BOOL n48a8k_dev;   // Metal 202: VK_KHR_maintenance5 enabled at device creation and VK_FORMAT_A8_UNORM_KHR renderable: A8Unorm render targets (applications only)
+ static _Atomic uint64_t n48_budget_cap;   // Metal 43 (C4b): the kernel's VRAM budget for this process (QueryInfo reserved[4..5]); 0 = none known
+ static _Atomic uint64_t n48_card_bytes;   // Metal 139: the card's memory size (the IOPCIDevice's "VRAM,totalMB"), read by the application probe; 0 = unknown
+ // Metal 139: "VRAM,totalMB" of the GPU's IOPCIDevice, looked up from the accelerator through its parents. 0 when absent or filtered by a sandbox.
+@@ -988,6 +989,26 @@
+             }
+         }
+         // Metal 88 END gl_clip
++        // Metal 202 BEGIN a8k: VK_KHR_maintenance5 (+ VK_KHR_dynamic_rendering, its dependency below Vulkan 1.3) for VK_FORMAT_A8_UNORM_KHR. Only the
++        // extensions are enabled (no feature structure): nothing else about the device changes. Applications only; /private/tmp/n48m-noa8k keeps the old device.
++        if (!n48_is_ws() && vkEnumerateDeviceExtensionProperties && vkGetPhysicalDeviceFormatProperties && access("/private/tmp/n48m-noa8k", F_OK) != 0) {
++            uint32_t an = 0; BOOL m5 = NO, dr = NO;
++            if (vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &an, NULL) == VK_SUCCESS && an && an <= 4096) {
++                VkExtensionProperties *ax = calloc(an, sizeof *ax);
++                if (ax && vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &an, ax) == VK_SUCCESS)
++                    for (uint32_t i = 0; i < an; i++) { m5 |= !strcmp(ax[i].extensionName, "VK_KHR_maintenance5"); dr |= !strcmp(ax[i].extensionName, "VK_KHR_dynamic_rendering"); }
++                free(ax);
++            }
++            VkFormatProperties ap = { 0 }; vkGetPhysicalDeviceFormatProperties(N48R.pd, (VkFormat)1000470001, &ap);
++            const VkFormatFeatureFlags an8 = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
++            if (m5 && (ap.optimalTilingFeatures & an8) == an8 && dci.enabledExtensionCount + 2 <= 32) {
++                devExts[dci.enabledExtensionCount++] = "VK_KHR_maintenance5";
++                if (dr) devExts[dci.enabledExtensionCount++] = "VK_KHR_dynamic_rendering";
++                n48a8k_dev = YES;
++            }
++            N48LOG("Metal 202: A8Unorm render targets %s (maintenance5 %d, dynamic_rendering %d, A8_UNORM_KHR optimal features 0x%x)", n48a8k_dev ? "ON (VK_FORMAT_A8_UNORM_KHR)" : "off", m5, dr, ap.optimalTilingFeatures);
++        }
++        // Metal 202 END a8k
+         if (!n48_is_ws()) { ef.samplerAnisotropy = pf.samplerAnisotropy; n48m145_aniso = ef.samplerAnisotropy ? YES : NO; }   // Metal 145: before the blocks below, which copy ef
+         #include "n48_gl92_device.inc"
+         #include "n48_gl108_device.inc"
+@@ -3764,7 +3785,15 @@
+ #include "n48_intfmt2.h"   // Metal 82 (reviewer): N48IF2_SINT, channel widths in the flags, the signed clear conversion (tests/test-m82.c)
+ #define N48F_SINT N48IF2_SINT
+ #define N48F_INT (N48F_UINT | N48F_SINT)
++// Metal 202: Metal A8Unorm as VK_FORMAT_A8_UNORM_KHR (VK_KHR_maintenance5; RADV on gfx12 offers sampled / colour attachment / blend / storage). Used for
++// A8Unorm render-target textures and A8Unorm pipeline attachments only; every other A8Unorm texture stays R8 + the (0,0,0,R) view (N48F_A8), as before.
++// The KHR format samples as (0,0,0,a) by itself, so its views are identity. Off: /private/tmp/n48m-noa8k (read at device creation).
++#define N48F_A8K 32u
+ typedef struct { MTLPixelFormat mtl; VkFormat vk; uint32_t bpp; uint32_t flags; } N48Fmt;
++static const N48Fmt n48_fmt_a8k = { MTLPixelFormatA8Unorm, (VkFormat)1000470001 /* VK_FORMAT_A8_UNORM_KHR */, 1, N48F_A8K };   // Metal 202
++// Metal 202: 3D render targets (applications only): a 3D texture with RenderTarget usage gets VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT and is attached
++// one depth plane at a time (a 2D view of that plane), or several planes as a 2D-array view in a layered pass. Off: /private/tmp/n48m-nort3d.
++static BOOL n48rt3d_on(void) { static int v = -1; if (v < 0) v = (!n48_is_ws() && access("/private/tmp/n48m-nort3d", F_OK) != 0) ? 1 : 0; return v == 1; }
+ static const N48Fmt n48_fmts[] = {
+     { MTLPixelFormatBGRA8Unorm,      VK_FORMAT_B8G8R8A8_UNORM, 4, 0 },
+     { MTLPixelFormatBGRA8Unorm_sRGB, VK_FORMAT_B8G8R8A8_SRGB,  4, 0 },
+@@ -4000,7 +4029,7 @@
+     unsigned _tdk;   // bundle 9: N48TD_K_* (0 = 2D, so IOSurface-, buffer-backed and view textures stay 2D); _layers is also set for cube (6) and 2DArray (arrayLength)
+     BOOL _is1D, _arr1D; NSUInteger _layers;   // m11h3: MTLTextureType1D / 1DArray (VkImageType 1D, arrayLayers = _layers); 2D textures keep _is1D NO, _layers 0
+     // m11h9: mip levels (2D and 3D), 3D textures (VkImageType 3D, _depth slices) and A8 (the view carries a swizzle, so an identity view per level is made on demand for attachments / storage)
+-    NSUInteger _levels, _depth; BOOL _is3D, _viewSwz; NSMutableDictionary<NSNumber *, NSNumber *> *_lvViews;
++    NSUInteger _levels, _depth; BOOL _is3D, _viewSwz, _rt3d; NSMutableDictionary<NSNumber *, NSNumber *> *_lvViews;
+     uint32_t _vlevel;   // Metal 48: a view of ONE mip level of its root: that level (0 for a root and for a level-0 view). Every copy / blit through this object adds it.
+     uint32_t _vslice;   // Metal 67 (reviewer): a view of ONE slice of a cube / 2D-array root: that layer (0 otherwise). Added like _vlevel.
+     N48Texture *_vparent;   // Metal 71 (reviewer): a view made from a VIEW: that view (parentTexture); _root stays the image owner and _vlevel / _vslice stay relative to the root
+@@ -4055,6 +4084,8 @@
+ - (NSUInteger)n48Samples;
+ - (unsigned)n48CopyAspect;   // the aspect of a buffer<->image copy (0 = refuse: a combined depth/stencil format)
+ - (VkImageView)n48AttViewLevel:(uint32_t)lv;
++- (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n;   // Metal 202: n layers (or depth planes of a 3D render target) as one attachment view; NULL = not possible
++- (BOOL)n48Rt3D;   // Metal 202
+ - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly;   // bundle 9: cube / 2D array render targets and attachments are per-layer 2D views
+ - (VkFormat)vkFormat;
+ - (BOOL)n48IsBC;
+@@ -4217,8 +4248,11 @@
+     { NSUInteger md = MAX(MAX(_w, _h), is3D ? depth : (NSUInteger)1), maxLevels = 1; while (md > 1) { md >>= 1; maxLevels++; }
+       if (levels > maxLevels) { if (err) *err = n48_err(42, [NSString stringWithFormat:@"%lu mip levels for a %lux%lux%lu texture (at most %lu)", (unsigned long)levels, (unsigned long)_w, (unsigned long)_h, (unsigned long)depth, (unsigned long)maxLevels]); return nil; } }
+     if ((_fmt->flags & N48F_A8) && (d.usage & MTLTextureUsageRenderTarget)) {
+-        if (err) *err = n48_err(44, @"A8Unorm render targets are not supported (an R8 attachment cannot take the fragment's alpha)"); return nil; }
+-    if (is3D && (d.usage & MTLTextureUsageRenderTarget)) { if (err) *err = n48_err(45, @"3D render targets are not supported"); return nil; }
++        if (n48a8k_dev) _fmt = &n48_fmt_a8k;   // Metal 202: stored as VK_FORMAT_A8_UNORM_KHR (the fragment's alpha lands in the attachment)
++        else { if (err) *err = n48_err(44, @"A8Unorm render targets are not supported (an R8 attachment cannot take the fragment's alpha)"); return nil; } }
++    const BOOL rt3d = is3D && (d.usage & MTLTextureUsageRenderTarget) && !isDS && n48rt3d_on();   // Metal 202
++    if (is3D && (d.usage & MTLTextureUsageRenderTarget) && !rt3d) { if (err) *err = n48_err(45, @"3D render targets are not supported"); return nil; }
++    _rt3d = rt3d;
+     if (!n48_radv_open(err)) return nil;
+     _is1D = is1D; _arr1D = tt == MTLTextureType1DArray; _layers = ti.layersIvar; _tdk = ti.kind; _is3D = is3D; _levels = levels; _depth = depth; _samples = ti.samples > 1 ? ti.samples : 0;
+     if (ti.samples > 1 && d.storageMode != MTLStorageModePrivate) { if (err) *err = n48_err(31, [NSString stringWithFormat:@"multisample textures are Private storage only (storage mode %lu)", (unsigned long)d.storageMode]); return nil; }
+@@ -4239,7 +4273,7 @@
+             if (err) *err = n48_err(48, [NSString stringWithFormat:@"%s (pixel format %lu vk %d features 0x%x type %lu storage %lu usage 0x%lx)", why, (unsigned long)_pf, _fmt->vk, ff, (unsigned long)tt, (unsigned long)d.storageMode, (unsigned long)d.usage]); return nil; }
+     }
+     if ((ff & need) != need) { if (err) *err = n48_err(38, [NSString stringWithFormat:@"pixel format %lu (vk %d): RADV features 0x%x lack sampled/transfer", (unsigned long)_pf, _fmt->vk, ff]); return nil; }
+-    BOOL canRT = isDS ? ((ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) : (!is1D && !is3D && !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));
++    BOOL canRT = isDS ? ((ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) : (!is1D && (!is3D || rt3d) && !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));   // Metal 202: + 3D render targets
+     if ((d.usage & MTLTextureUsageRenderTarget) && !canRT) {
+         if (err) *err = n48_err(39, [NSString stringWithFormat:@"pixel format %lu (vk %d) type %lu cannot be a render target on RADV (features 0x%x)", (unsigned long)_pf, _fmt->vk, (unsigned long)tt, ff]); return nil; }
+     BOOL wantSt = (d.usage & MTLTextureUsageShaderWrite) != 0 && !ti.noStorage;   // Metal 39: a multisample texture never gets storage usage
+@@ -4253,6 +4287,7 @@
+     VkImageCreateFlags icf = ((d.usage & MTLTextureUsagePixelFormatView) ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0) | ti.flags;   // bundle 9: ti.flags = CUBE_COMPATIBLE for a cube   // gap census: views may reinterpret the format only when the client asked (DCC stays on otherwise)
+     if (_fmt->flags & N48F_BC) icf &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; // BC reinterpretation explicitly refused below
+     if (n48_heap_context) icf |= VK_IMAGE_CREATE_ALIAS_BIT; // M65: query and creation have identical flags
++    if (rt3d) icf |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;   // Metal 202: its depth planes can be 2D (array) attachment views
+     VkImageType vit = (VkImageType)ti.imageType;
+     VkImageFormatProperties ifp;
+     VkResult qr = vkGetPhysicalDeviceImageFormatProperties ? vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, vit, VK_IMAGE_TILING_OPTIMAL, iu, icf, &ifp) : VK_SUCCESS;
+@@ -4358,7 +4393,36 @@
+     }
+ }
+ - (VkImageView)n48AttViewLevel:(uint32_t)lv { return [self n48AttViewLevel:lv layer:0]; }
++- (BOOL)n48Rt3D { return _root ? NO : _rt3d; }
++// Metal 202: an attachment view of n consecutive layers (2D array / cube / cube array root) or depth planes (3D render target) of level lv, from layer / plane ly.
++// n == 1 is a plain 2D view (only asked for a 3D render target's plane). VK_NULL_HANDLE when the texture cannot be attached that way (the caller keeps the old view).
++- (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n {
++    if (!n || _samples > 1 || lv >= (_levels ? _levels : 1)) return VK_NULL_HANDLE;
++    VkImage img; uint32_t bl, bs, avail; VkImageAspectFlags asp;
++    if (_root) {   // a 2D-array / cube view of a root: its own slices
++        if (!n48td_is_layered2d(_tdk) || n < 2) return VK_NULL_HANDLE;
++        img = [_root vkImage]; bl = _vlevel; bs = _vslice; avail = n48vt_slices(_tdk, (unsigned)_layers);
++        asp = _root->_aspects ? n48dp_view_aspect(_root->_aspects) : VK_IMAGE_ASPECT_COLOR_BIT;
++    } else if (_rt3d) {
++        img = _img; bl = 0; bs = 0; avail = (uint32_t)MAX((NSUInteger)1, _depth >> lv); asp = VK_IMAGE_ASPECT_COLOR_BIT;
++    } else {
++        if (!n48td_is_layered2d(_tdk) || n < 2) return VK_NULL_HANDLE;
++        img = _img; bl = 0; bs = 0; avail = n48td_nlayers((unsigned)_layers); asp = n48dp_barrier_aspect(_aspects);
++    }
++    if ((uint64_t)ly + n > avail) return VK_NULL_HANDLE;
++    @synchronized (self) {
++        if (!_lvViews) _lvViews = [NSMutableDictionary dictionary];
++        NSNumber *key = @((1ull << 63) | ((unsigned long long)n << 44) | ((unsigned long long)ly << 20) | lv);   // never equal to a (layer << 32 | level) key of n48AttViewLevel:layer:
++        NSNumber *have = _lvViews[key]; if (have) return (VkImageView)(uintptr_t)have.unsignedLongLongValue;
++        VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img, .viewType = n > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, .format = _fmt->vk,
++            .subresourceRange = { asp, bl + lv, 1, bs + ly, n } };   // a 3D image with 2D_ARRAY_COMPATIBLE: the array layers of the view are the level's depth planes
++        VkImageView v = VK_NULL_HANDLE; VkResult r = vkCreateImageView(N48R.dev, &vc, NULL, &v);
++        if (r != VK_SUCCESS) { N48LOG("Metal 202: attachment view level %u layers %u+%u: vkCreateImageView = %d", lv, ly, n, r); return VK_NULL_HANDLE; }
++        _lvViews[key] = @((unsigned long long)(uintptr_t)v); return v;
++    }
++}
+ - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly {
++    if (_rt3d && !_root) { VkImageView v = [self n48AttViewLevel:lv layer:ly count:1]; if (v) return v; }   // Metal 202: one depth plane of a 3D render target
+     if (_root) {   // Metal 67 (reviewer): a view of several levels is attached one level at a time: a single-level view of the root image in THIS view's format
+         // Metal 71 (reviewer): a 2D-array / cube view is attached one of ITS slices at a time (a 2D view of root layer _vslice + ly), like a layered root
+         const BOOL lay = n48td_is_layered2d(_tdk);
+@@ -5012,6 +5076,9 @@
+     if (root->_samples > 1) VFAIL(100, @"views of multisample textures are not implemented");
+     }
+     const N48Fmt *f = n48_fmt(pf);
++    if (root->_fmt && (root->_fmt->flags & N48F_A8K)) {   // Metal 202: VK_FORMAT_A8_UNORM_KHR is alone in its compatibility class
++        if (pf != MTLPixelFormatA8Unorm) VFAIL(95, @"views of an A8Unorm render target keep A8Unorm (pixel format %lu asked)", (unsigned long)pf);
++        f = root->_fmt; }
+     if (root->_aspects) {   // bundle 10: a view of a depth/stencil texture keeps the texture's own format (no reinterpretation) and its single sampling aspect
+         if (gl94 && pf==261) { static dispatch_once_t once; dispatch_once(&once,^{ fprintf(stderr,"N48GL109 stencil-view root=%lu view=%lu samples=%lu\n",(unsigned long)root->_pf,(unsigned long)pf,(unsigned long)[root n48Samples]); }); }
+         if (pf != root->_pf && !n48gl108_stencil_view(gl94,root->_pf,pf)) VFAIL(101, @"pixel-format views of a depth/stencil texture (%lu -> %lu) are not supported", (unsigned long)root->_pf, (unsigned long)pf);
+@@ -6620,6 +6687,7 @@
+         if (n48bc_bytes(ca.pixelFormat)) { if (err) *err=n48_err(159,@"BC render attachment formats are unsupported"); return nil; }
+         if (!f) { N48LOG("pipeline: colour attachment %lu pixel format %lu has no Vulkan mapping in the format table", (unsigned long)i, (unsigned long)ca.pixelFormat);
+                   if (err) *err = n48_err(43, [NSString stringWithFormat:@"unsupported colour attachment format %lu", (unsigned long)ca.pixelFormat]); free(rv); free(rf); return nil; }
++        if ((f->flags & N48F_A8) && n48a8k_dev) f = &n48_fmt_a8k;   // Metal 202: the attachment is VK_FORMAT_A8_UNORM_KHR (the fragment's alpha is written)
+         if (f->flags & N48F_A8) { N48LOG("pipeline: colour attachment %lu is A8Unorm: not supported (the fragment's alpha cannot be written into an R8 attachment)", (unsigned long)i);
+                   if (err) *err = n48_err(43, @"unsupported colour attachment format 1 (A8Unorm render targets are not supported)"); free(rv); free(rf); return nil; }
+         if (!n48_radv_open(err)) { free(rv); free(rf); return nil; }
+@@ -9355,6 +9423,7 @@
+     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
+     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
+     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
++    uint32_t _fbLayers;   // Metal 202: the framebuffer's layer count (renderTargetArrayLength when every attachment could be attached layered, else 1 as before)
+     uint32_t _clrm; NSUInteger _dvc;   // #12 D2: attachments whose load action was Clear and not yet consumed by a presentable draw; vertex/index count of the draw being prepared (diagnostic)
+ }
+ - (instancetype)initWithCommandBuffer:(id)cb descriptor:(MTLRenderPassDescriptor *)d;
+@@ -9373,6 +9442,12 @@
+     }
+     _dcOn = N48DO.on; if (_dcOn) n48dc_enc_init(&_dc);
+     VkImageView views[9]; uint32_t na = 0; _dsi = n48_dsinfo_default();
++    // Metal 202: layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
++    // 3D render target) and gets a framebuffer of that many layers, so [[render_target_array_index]] (BuiltIn Layer) picks the layer. Until Metal 201 every
++    // draw went to the first layer. An attachment that cannot be attached so keeps the old single-layer view and the pass the old one-layer framebuffer.
++    const NSUInteger rtal202 = ([d respondsToSelector:@selector(renderTargetArrayLength)] && access("/private/tmp/n48m-nolayered", F_OK) != 0) ? d.renderTargetArrayLength : 0;
++    BOOL layeredOK = rtal202 > 1 && rtal202 <= N48R.lim.maxFramebufferLayers;
++    VkImageView one202[9];   // the single-layer view of each attachment (what Metal 201 attached), the fallback when the pass cannot be layered
+     for (NSUInteger i = 0; i < 8; i++) {
+         MTLRenderPassColorAttachmentDescriptor *ca = d.colorAttachments[i];
+         if (_gl92Live && n48gl92_uint(ca,@"yInvert")) N48_ONCE("GL resolve yInvert needs an oriented blit; resolve remains unflipped");
+@@ -9385,7 +9460,8 @@
+         _encSamples = (unsigned)tsm;
+         // m11h9: a mip level of a 2D texture can be the attachment (the compositor renders into the base level of mipmapped textures and generates the rest)
+         NSUInteger lvl = ca.level;
+-        if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || ca.depthPlane != 0) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); return nil; }
++        const BOOL plane3d = [t n48Rt3D] && ca.depthPlane < MAX((NSUInteger)1, [t depth] >> lvl);   // Metal 202: a depth plane of a 3D render target
++        if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || (ca.depthPlane != 0 && !plane3d)) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); return nil; }
+         if (na == 0) { _w = (uint32_t)MAX((NSUInteger)1, t.width >> lvl); _h = (uint32_t)MAX((NSUInteger)1, t.height >> lvl); }
+         [_cb n48SHInRP:YES];   // Metal 132: a shadow attachment that loads its contents is written back by the rows its draws cover
+         n48_ios_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // 11h.6: IOSurface contents are never discarded (only Clear skips the upload)
+@@ -9414,7 +9490,14 @@
+             .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+             .initialLayout = wholeImg ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : load ? [t layout] : VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+         if (ca.loadAction == MTLLoadActionClear) _clrm |= 1u << na;
+-        views[na] = [t n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)ca.slice]; _views[na] = views[na]; _tex[na] = t; _sf.att[na] = t;
++        {   // Metal 202: layered (n layers / planes) or one plane of a 3D render target; otherwise the view as before
++            const uint32_t ly0 = [t n48Rt3D] ? (uint32_t)ca.depthPlane : (uint32_t)ca.slice;
++            VkImageView lv202 = layeredOK ? [t n48AttViewLevel:(uint32_t)lvl layer:ly0 count:(uint32_t)rtal202] : VK_NULL_HANDLE;
++            if (rtal202 > 1 && !lv202) layeredOK = NO;
++            one202[na] = [t n48AttViewLevel:(uint32_t)lvl layer:ly0];
++            views[na] = lv202 ? lv202 : one202[na];
++        }
++        _views[na] = views[na]; _tex[na] = t; _sf.att[na] = t;
+         _fdLvl[na] = (uint8_t)lvl; _fdSlc[na] = (uint16_t)ca.slice;   // Metal 146
+         MTLClearColor c = ca.clearColor;
+         if ([t n48IsUInt]) {   // bundle 19: an integer attachment is cleared through .uint32 with Metal's conversion (truncate, saturate; measured on an Apple-silicon Mac, n48_intfmt.h); .float32 would put float bits in the texture
+@@ -9432,7 +9515,8 @@
+         // render-target usage), so the pass's own clear never reached it, and Vulkan cannot clear one depth plane alone: all planes of the
+         // level take the clear colour.
+         const BOOL layeredPass = [d respondsToSelector:@selector(renderTargetArrayLength)] && d.renderTargetArrayLength > 1;
+-        if (ca.loadAction == MTLLoadActionClear && wholeImg && tsm <= 1 && vkCmdClearColorImage && ([t depth] > 1 || (layeredPass && [t n48Layers] > 1))) {
++        // Metal 202: not for a 3D render target: its pass attaches the plane(s) themselves and the load action clears exactly those (Metal's rule)
++        if (ca.loadAction == MTLLoadActionClear && wholeImg && tsm <= 1 && vkCmdClearColorImage && ![t n48Rt3D] && ([t depth] > 1 || (layeredPass && [t n48Layers] > 1))) {
+             n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+             const VkImageSubresourceRange lr = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + [t n48ViewLevel], 1, [t n48ViewSlice], [t n48Layers] };
+             vkCmdClearColorImage([_cb vk], [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &_cvs[na].color, 1, &lr);
+@@ -9481,7 +9565,11 @@
+             .initialLayout = wholeImg ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : ops.undefinedInitial ? VK_IMAGE_LAYOUT_UNDEFINED : [dt layout], .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+         _cvs[na] = (VkClearValue){ .depthStencil = { ops2.depthZero ? 0.0f : (float)da.clearDepth, ops2.stencilZero ? 0u : (uint32_t)sa.clearStencil } };
+         if (ops2.depthZero || ops2.stencilZero) n48_fresh_counted(dt, ops2.depthZero && ops2.stencilZero ? "first pass loads depth + stencil" : ops2.stencilZero ? "first pass loads stencil" : "first pass loads depth");
+-        views[na] = [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc]; _views[na] = views[na]; _tex[na] = dt; _dsVkFmt = [dt vkFormat]; _nd = 1;
++        { VkImageView lv202 = layeredOK ? [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc count:(uint32_t)rtal202] : VK_NULL_HANDLE;   // Metal 202
++          if (rtal202 > 1 && !lv202) layeredOK = NO;
++          one202[na] = [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc];
++          views[na] = lv202 ? lv202 : one202[na]; }
++        _views[na] = views[na]; _tex[na] = dt; _dsVkFmt = [dt vkFormat]; _nd = 1;
+         [dt setLayout:VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL];
+         [_cb n48Retain:dt]; [_cb n48CanonNote:dt];
+         N48LOGR("render pass: depth/stencil attachment %p pixel format %lu (vk %d) aspects 0x%x level %lu slice %lu, %lu sample(s), depth load %u store %u, stencil load %u store %u", (__bridge void *)dt, (unsigned long)dt.pixelFormat, [dt vkFormat], asp,
+@@ -9492,7 +9580,12 @@
+     _na = na;
+     for (uint32_t i = 0; i < na + _nd; i++) _curLay[i] = _ads[i].initialLayout;
+     _rp1 = n48_mk_rp_c(_ads, na, _nd, NO, &_rp1c); if (!_rp1) return nil;
+-    VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = _rp1, .attachmentCount = na + _nd, .pAttachments = views, .width = _w, .height = _h, .layers = 1 };
++    if (rtal202 > 1 && !layeredOK) {   // Metal 202: an attachment could not be attached layered: every view goes back to one layer (a framebuffer's views must all hold its layer count)
++        for (uint32_t i = 0; i < na + _nd; i++) { views[i] = one202[i]; _views[i] = one202[i]; }
++        N48_ONCE("Metal 202: a layered pass (renderTargetArrayLength %lu) has an attachment that cannot be attached layered: draws go to the first layer, as before", (unsigned long)rtal202);
++    }
++    _fbLayers = layeredOK ? (uint32_t)rtal202 : 1;
++    VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = _rp1, .attachmentCount = na + _nd, .pAttachments = views, .width = _w, .height = _h, .layers = _fbLayers };
+     VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fb);
+     if (r != VK_SUCCESS) { N48LOG("render pass: vkCreateFramebuffer = %d", r); if (!_rp1c) vkDestroyRenderPass(N48R.dev, _rp1, NULL); return nil; }
+     [_cb keepRenderPass:_rp1c ? VK_NULL_HANDLE : _rp1 framebuffer:_fb];
+@@ -9604,7 +9697,7 @@
+         if (!rp) { [_cb n48Fail:@"cannot create the continuation / framebuffer-fetch render pass"]; return; }
+         if (_fetch) {
+             if (!_fbf) {   // the fetch framebuffer: same views, a fetch-shaped (input-attachment) render pass for compatibility
+-                VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = _na + _nd, .pAttachments = _views, .width = _w, .height = _h, .layers = 1 };
++                VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = _na + _nd, .pAttachments = _views, .width = _w, .height = _h, .layers = _fbLayers ? _fbLayers : 1 };   // Metal 202
+                 VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fbf);
+                 if (r != VK_SUCCESS) { _fbf = VK_NULL_HANDLE; if (!rpc) vkDestroyRenderPass(N48R.dev, rp, NULL); [_cb n48Fail:[NSString stringWithFormat:@"vkCreateFramebuffer (fetch) = %d", r]]; return; }
+                 [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:_fbf];

@@ -1,0 +1,44 @@
+PASS clear
+PASS solid_and_uv
+PASS bgra_target
+PASS viewport_scissor
+PASS depth_test
+  [depth_clip_clamp] clip mode Clamp must keep z > 1: pixel 50,30 is 0,0,0,255, expected 0,255,0,255
+FAIL depth_clip_clamp
+PASS stencil
+PASS blend
+PASS mrt_independent_blend
+PASS dual_source_blend
+PASS msaa_resolve
+PASS alpha_to_coverage (resolved 128)
+PASS instancing
+PASS indexed_and_indirect
+PASS points_lines_restart
+  [cull_winding_fill] fill mode Lines leaves the interior: pixel 56,40 is 255,255,255,255, expected 0,0,0,255
+FAIL cull_winding_fill
+PASS fragment_features
+PASS clip_distance
+  [layered_rendering] layer 0: pixel 30,30 is 0,0,255,255, expected 255,0,0,255
+  [layered_rendering] layer 1: pixel 30,30 is 0,0,0,0, expected 0,255,0,255
+  [layered_rendering] layer 2: pixel 30,30 is 0,0,0,0, expected 0,0,255,255
+FAIL layered_rendering
+PASS occlusion_query
+PASS load_store_and_offsets
+FAIL formats_create: 64 of 541 format / type / usage combinations give no texture: R8Unorm/3D/target RG8Unorm/3D/target RGBA8Unorm/3D/target RGBA8Unorm_sRGB/3D/target BGRA8Unorm/3D/target BGRA8Unorm_sRGB/3D/target RGB10A2Unorm/3D/target BGR10A2Unorm/3D/target RG11B10Float/3D/target RGB9E5Float/2D/read RGB9E5Float/2DArray/read RGB9E5Float/Cube/read RGB9E5Float/CubeArray/read RGB9E5Float/3D/read R16Float/3D/target RG16Float/3D/target RGBA16Float/3D/target R32Float/3D/target RG32Float/3D/target RGBA32Float/3D/target R16Unorm/3D/target RG16Unorm/3D/target RGBA16Unorm/3D/target R8Snorm/3D/target RGBA8Snorm/3D/target R8Uint/3D/target R16Uint/3D/target R32Uint/3D/target RG32Uint/3D/target RGBA32Uint/3D/target RGBA8Uint/3D/target RGBA16Uint/3D/target R32Sint/3D/target RGBA16Sint/3D/target A8Unorm/2D/target A8Unorm/2DArray/target A8Unorm/Cube/target A8Unorm/CubeArray/target A8Unorm/3D/target A8Unorm/2DMS4/target Depth16Unorm/2DArray/read Depth16Unorm/2DArray/target Depth16Unorm/Cube/read Depth16Unorm/Cube/target Depth16Unorm/CubeArray/read Depth16Unorm/CubeArray/target Depth32Float/2DArray/read Depth32Float/2DArray/target Depth32Float/Cube/read Depth32Float/Cube/target Depth32Float/CubeArray/read Depth32Float/CubeArray/target Depth32Float_Stencil8/2DArray/read Depth32Float_Stencil8/2DArray/target Depth32Float_Stencil8/Cube/read Depth32Float_Stencil8/Cube/target Depth32Float_Stencil8/CubeArray/read Depth32Float_Stencil8/CubeArray/target Stencil8/2DArray/read Stencil8/2DArray/target Stencil8/Cube/read Stencil8/Cube/target Stencil8/CubeArray/read Stencil8/CubeArray/target
+PASS sample_filter_mips
+FAIL address_modes: exception NSInvalidArgumentException: *** -[__NSPlaceholderArray initWithObjects:count:]: attempt to insert nil object from objects[0]
+PASS cube_array_3d
+PASS depth_sampling
+PASS replace_get_bytes
+PASS copy_texture
+PASS bc_upload
+PASS bc_copy_levels
+  [bc_copy_rounded_small_levels] command buffer status 5 error blit copyFromTexture:toTexture: region outside a texture level
+FAIL bc_copy_rounded_small_levels
+PASS generate_mipmaps
+PASS srgb_and_views
+PASS format_roundtrip
+PASS msaa_texture_read
+PASS compute_buffers
+PASS compute_textures
+PASS compute_control_flow

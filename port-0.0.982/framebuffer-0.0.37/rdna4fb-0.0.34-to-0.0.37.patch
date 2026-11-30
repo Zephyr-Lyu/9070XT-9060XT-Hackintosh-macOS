@@ -1,0 +1,97 @@
+diff -ruN a/Info.plist b/Info.plist
+--- a/Info.plist	2026-11-26 04:31:40
++++ b/Info.plist	2026-11-25 11:01:21
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.34</string>
++	<string>0.0.37</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.34</string>
++	<string>0.0.37</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN a/src/framebuffer.cpp b/src/framebuffer.cpp
+--- a/src/framebuffer.cpp	2026-11-26 04:31:40
++++ b/src/framebuffer.cpp	2026-11-25 11:01:21
+@@ -3,6 +3,7 @@
+ //  RDNA4FB
+ //
+ 
++#include <IOKit/pwr_mgt/RootDomain.h>   // 0.0.36: createPMAssertion
+ #include "framebuffer.hpp"
+ #include "edid.hpp"
+ #include "dpcdaux.hpp"
+@@ -2138,8 +2139,15 @@
+ 	// system sleep would come back to a black screen. Veto system sleep from
+ 	// every state until native mode setting exists. Display sleep (doze) is
+ 	// unaffected.
+-	for (auto &state : powerStates)
+-		state.capabilityFlags |= kIOPMPreventSystemSleep;
++	// 0.0.37 (S3 step 0, platform check): the kernel driver 0.1.11 publishes "Navi48,S3Probe" on the PCI device in the ONE boot in
++	// which it does not attach (NVRAM navi48-s3probe=1, disarmed by that driver before it publishes). Only then: no system sleep
++	// veto, no idle sleep assertion, and the display power path does nothing (after S3 the card is not set up again by anybody, so
++	// nothing is written to it on the way back; a black screen after the wake is EXPECTED in that boot). NVRAM is deliberately not
++	// read here: without that property (every normal boot, any older kernel driver) this is exactly 0.0.36.
++	const bool s3probe = pciDevice && pciDevice->getProperty("Navi48,S3Probe") != nullptr;
++	if (!s3probe)
++		for (auto &state : powerStates)
++			state.capabilityFlags |= kIOPMPreventSystemSleep;
+ 
+ 	// Register with the policy maker (IOFramebuffer::start already did
+ 	// PMinit + joinPMtree). Without this no power states exist for this
+@@ -2151,7 +2159,27 @@
+ 	changePowerStateTo(1);
+ 	if (pciDevice)
+ 		pciDevice->setProperty("IOPMIsPowerManaged", true);  // key is SDK-private
++	if (s3probe) {
++		displaySleepEnabled = false;
++		setProperty("RDNA4,S3Probe", "no system sleep veto, no idle sleep assertion, display power path off (this boot only)");
++		FBLOG("power: S3 PROBE boot: registered power states WITHOUT the system sleep veto; no idle sleep assertion");
++		return;
++	}
+ 	FBLOG("power: registered power states (doze-only, system sleep vetoed)");
++	// 0.0.36: no IDLE sleep either. With only the veto above macOS still STARTS an idle sleep when the sleep timer fires (pmset sleep,
++	// 10 min): the machine stays on, but in the reduced state without the graphics capability ("PMRD: sleep reason Idle Sleep ...
++	// ON_STATE->ON_STATE, f->9"), and the way back ("9->f") left the main display without a picture and the second one crawling -
++	// twice on the reference machine (24 Nov 07:57, 25 Nov 04:16), both ended in a reset. A display sleep alone comes back fine.
++	// 0.0.35 tried kIOPMPreventIdleSleep in the power states: macOS ignores that flag from every driver but its own display wrangler
++	// (xnu IOPMrootDomain::updatePreventIdleSleepListInternal). What it does honour is a kernel assertion of this type: the root domain
++	// then lists itself as an idle sleep preventer and cancels an idle sleep in progress (evaluateAssertions). Released in stop().
++	// A sleep the user asks for (Apple menu) is still not supported.
++	if (!idleSleepAssertion) {
++		if (IOPMrootDomain *root = getPMRootDomain())
++			idleSleepAssertion = root->createPMAssertion(kIOPMDriverAssertionPreventSystemIdleSleepBit, kIOPMDriverAssertionLevelOn, this,
++			                                             "RDNA4FB: no idle sleep (the card cannot be brought back from it yet)");
++		FBLOG("power: idle sleep assertion %s", idleSleepAssertion ? "held (macOS will not start an idle sleep)" : "NOT created");
++	}
+ }
+ 
+ bool RDNA4FB::regWriteDmu(uint8_t baseIdx, uint32_t dwordOffset, uint32_t value) {
+@@ -2590,6 +2618,10 @@
+ 
+ void RDNA4FB::stop(IOService *provider) {
+ 	FBLOG("stop");
++	if (idleSleepAssertion) {   // 0.0.36
++		if (IOPMrootDomain *root = getPMRootDomain()) (void)root->releasePMAssertion(idleSleepAssertion);
++		idleSleepAssertion = 0;
++	}
+ 	bool drained = false;
+ 	{
+ 		DpProviderLock locked(dpProtocolLock);
+diff -ruN a/src/framebuffer.hpp b/src/framebuffer.hpp
+--- a/src/framebuffer.hpp	2026-11-26 04:31:40
++++ b/src/framebuffer.hpp	2026-11-25 09:06:21
+@@ -484,6 +484,8 @@
+ 	volatile uint32_t listServed {0};      // macOS asked for the mode list: from now on the list never changes
+ 	uint32_t mainSwitch {0};               // NVRAM navi48-mainrates=1 (read in start())
+ 	volatile uint32_t mainNowId {0}, mainNowMilliHz {0};
++	// 0.0.36: the kernel assertion that keeps macOS from starting an idle sleep (initForPM); 0 = none. Kept last.
++	uint64_t idleSleepAssertion {0};
+ };
+ 
+ #endif /* RDNA4FB_hpp */

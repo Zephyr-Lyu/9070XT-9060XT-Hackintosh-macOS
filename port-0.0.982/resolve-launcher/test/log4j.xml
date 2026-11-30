@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<log4j:configuration xmlns:log4j="http://jakarta.apache.org/log4j/">
+  <appender name="E" class="org.apache.log4j.ConsoleAppender"><param name="Target" value="System.err"/>
+    <layout class="org.apache.log4j.PatternLayout"><param name="ConversionPattern" value="%-5p | %m%n"/></layout></appender>
+  <root><priority value="ALL" /><appender-ref ref="E"/></root>
+</log4j:configuration>

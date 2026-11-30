@@ -1,0 +1,130 @@
+--- src/Navi48Device.m.194	2026-11-22 06:00:39
++++ src/Navi48Device.m	2026-11-22 06:25:34
+@@ -10034,10 +10034,13 @@
+     }
+ }
+ @interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
+-    MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive; }   // Metal 163
++    MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;   // Metal 163
++    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; }   // Metal 195: dynamic threadgroup memory
+ - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+ @end
+ 
++static const char n48_m101_descriptor_key;   // Metal 195: defined (tentatively) again in n48_m4dispatch101.inc
++static N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base, const uint32_t lengths[31], NSError **error);   // n48_m4tg104.inc
+ @implementation N48ComputeEncoder
+ - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy {
+     (void)dummy;
+@@ -10053,7 +10056,7 @@
+ - (NSUInteger)dispatchType { return 0; }
+ - (void)setComputePipelineState:(id)p {
+     if (![p isKindOfClass:[N48ComputePipelineState class]]) { [_cb n48Fail:@"setComputePipelineState: not an N48ComputePipelineState"]; return; }
+-    _pso = p; [_cb n48Retain:p];
++    _pso = p; [_cb n48Retain:p]; _tg195User = p;   // Metal 195
+     _sin = objc_getAssociatedObject(p, kN48SinKey);   // Metal 163: the stage input descriptor this pipeline was made with (nil = none)
+ }
+ - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
+@@ -10082,7 +10085,38 @@
+ - (void)setStageInRegion:(MTLRegion)r { _sinRegion = r; _sinRegionSet = YES; }   // Metal 163
+ - (void)setSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { (void)a; (void)b; [self setSamplerState:s atIndex:i]; }
+ - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
+-- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { N48LOG("compute setThreadgroupMemoryLength %lu at %lu: threadgroup buffers have no descriptor (ignored)", (unsigned long)n, (unsigned long)i); }
++// Metal 195: dynamic threadgroup memory ([[threadgroup(n)]] kernel arguments sized by the encoder). Until Metal 194 the lengths were ignored and
++// such kernels ran with the translator's default allocation (lol-test/tgmem: 4096 of 8704 values wrong; Premiere's MotionRenderQuadKernel /
++// MotionKernel gave a black or flat picture). The lengths are kept here and, at dispatch, the pipeline is swapped for its M104 threadgroup
++// specialisation (n48_m4tg104.inc: the kernel's AIR translated again with these allocations, cached per pipeline and length set).
++// Kill file: /Library/GPUBundles/Navi48Metal.notg195 or /private/tmp/n48m-notg195 (read once per process).
++static BOOL n48tg195_off(void) {
++    static int v = -1;
++    if (v < 0) v = (n48_is_ws() || access("/Library/GPUBundles/Navi48Metal.notg195", F_OK) == 0 || access("/private/tmp/n48m-notg195", F_OK) == 0) ? 1 : 0;
++    return v == 1;
++}
++- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i {
++    if (i >= 31 || n48tg195_off()) { N48LOGR("compute setThreadgroupMemoryLength %lu at %lu: ignored", (unsigned long)n, (unsigned long)i); return; }
++    const NSUInteger r = (n + 15u) & ~(NSUInteger)15u;   // Metal requires a multiple of 16
++    if (r > N48R.lim.maxComputeSharedMemorySize) { [_cb n48Fail:[NSString stringWithFormat:@"setThreadgroupMemoryLength %lu at %lu exceeds the device limit %u", (unsigned long)n, (unsigned long)i, N48R.lim.maxComputeSharedMemorySize]]; return; }
++    _tg195[i] = (uint32_t)r; if (r) _tg195Any = YES;
++}
++// Before a dispatch: the pipeline specialised for the current threadgroup lengths (no-op when none was set).
++- (void)n48TG195Prepare {
++    if (!_tg195Any || !_tg195User || n48tg195_off()) return;
++    N48ComputePipelineState *base = [_tg195User n48Real] ?: _tg195User;
++    if ([base noop]) return;   // placeholder: nothing to specialise until the hot-swap installs the real pipeline
++    if (!objc_getAssociatedObject(base, &n48_m101_descriptor_key)) {   // a hot-swapped real pipeline: take the descriptor of the pipeline the application set
++        id d = objc_getAssociatedObject(_tg195User, &n48_m101_descriptor_key);
++        if (d) objc_setAssociatedObject(base, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    }
++    NSError *e = nil; N48ComputePipelineState *p = n48_m104_tg_pipeline(base, _tg195, &e);
++    if (!p) { static _Atomic int told; if (atomic_fetch_add(&told, 1) < 16) N48LOG("Metal 195: threadgroup specialisation of '%s' failed: %s (the dispatch uses the unspecialised pipeline)", [base label].UTF8String ?: "?", e.localizedDescription.UTF8String ?: "?"); return; }
++    if (p != _pso) {
++        static _Atomic int said; if (p != base && atomic_fetch_add(&said, 1) < 16) N48LOG("Metal 195: dispatch uses the threadgroup specialisation %p of %p (lengths[0..2] = %u %u %u)", (__bridge void *)p, (__bridge void *)base, _tg195[0], _tg195[1], _tg195[2]);
++        _pso = p; [_cb n48Retain:p];
++    }
++}
+ - (void)memoryBarrierWithScope:(NSUInteger)s { (void)s; n48_full_barrier([_cb vk]); }
+ - (void)memoryBarrierWithResources:(const id __unsafe_unretained *)r count:(NSUInteger)n { (void)r; (void)n; n48_full_barrier([_cb vk]); }
+ - (void)updateFence:(id)f { (void)f; N48_ONCE("compute updateFence: ordered by submission order; ignored"); }
+@@ -10097,6 +10131,7 @@
+ // Metal 163: binds the kernel's stage-in attributes for one dispatch (see the comment above n48sin_keep). The encoder's buffer slots of
+ // the attribute numbers are replaced for the length of the dispatch and put back afterwards.
+ - (void)n48Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
++    [self n48TG195Prepare];   // Metal 195
+     const uint32_t mask = (_sin && !_sinActive && _pso && !n48_is_ws()) ? [([_pso n48Real] ?: _pso) n48SinMask] : 0;
+     if (!mask) { [self n48DispatchInner:grid tpt:tpt exactThreads:exact]; return; }
+     N48BufSlot saved[31]; memcpy(saved, _st.buf, sizeof saved);
+@@ -10247,6 +10282,7 @@
+     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }
+     if (!n48_indirect_buffer(_cb,buffer,offset,2)) return;
+     if (!_pso) { [_cb n48Fail:@"indirect dispatch without a compute pipeline"]; return; }
++    [self n48TG195Prepare];   // Metal 195
+     N48ComputePipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
+     if(!n48v_prepare(self,_pso,_cb,&_st,2))return;
+     if (n48i_dispatch([_pso mode],[_pso pcSize],[_pso noop],n48_DispatchIndirect!=NULL,1)!=N48I_GPU) {
+@@ -11643,13 +11679,19 @@
+ }
+ 
+ // ---- 11e R2: compute pipelines from the SPIR-V cache (a miss dumps the AIR; in WindowServer it returns a no-op placeholder (#12 R1), elsewhere an NSError) ----
++// Metal 195: a classic pipeline remembers its function (as a one-function descriptor) for the threadgroup specialisation; M4 pipelines already carry theirs.
++static void n48tg195_keep(N48ComputePipelineState *p, id fn) {
++    if (!p || !fn || n48tg195_off() || objc_getAssociatedObject(p, &n48_m101_descriptor_key)) return;
++    MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = fn;
++    objc_setAssociatedObject(p, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
+ - (id)n48NewComputePipeline:(id)fn error:(NSError **)error {
+     if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+     NSError *e = nil;
+     N48_LK_SCOPE;   // build 18 (P3): the descriptor variants install the kernel's link context just before calling this; a plain function-based call must never see an old one
+     if (n48_lk_for(fn) == nil) n48_lk_install(2, nil);
+     N48ComputePipelineState *p = [[N48ComputePipelineState alloc] initWithDevice:self function:fn error:&e];
+-    if (p) return p;
++    if (p) { n48tg195_keep(p, fn); return p; }
+     if(e.code==N48V_ERROR){if(error)*error=e;return nil;}
+     const BOOL inproc = (e.code == 41 && n48x_active()) ? YES : NO;
+     // build 16 (P4): the first attempt of an application that translates in process is NOT a failure: it is a miss in the bundle's own cache, followed by "inproc OK" and a created pipeline (0 COMPUTE FALLBACK lines in the b14 trial).
+@@ -11658,7 +11700,7 @@
+     if (inproc && n48x_translate_fn(fn, "kernel", n48_now() + (uint64_t)N48G_SYNC_WAIT_MS * 1000000ull)) {   // bundle 14: translate in this process first; the dump + daemon wait below are then skipped
+         NSError *e3 = nil;
+         N48ComputePipelineState *p3 = [[N48ComputePipelineState alloc] initWithDevice:self function:fn error:&e3];
+-        if (p3) return p3;
++        if (p3) { n48tg195_keep(p3, fn); return p3; }
+         if (n48m3h_hard_error(n48_m3_status() == N48M3_ENABLED, (int)e3.code)) { if (error) *error = e3; return nil; }
+         N48LOG("compute pipeline creation failed after the in-process translation: %s", e3.localizedDescription.UTF8String);
+     }
+@@ -11674,7 +11716,7 @@
+         if (ksha && n48_sync_wait("kernel", @[ ksha ], YES)) {
+             NSError *e2 = nil;
+             N48ComputePipelineState *p2 = [[N48ComputePipelineState alloc] initWithDevice:self function:fn error:&e2];
+-            if (p2) return p2;
++            if (p2) { n48tg195_keep(p2, fn); return p2; }
+             if (n48m3h_hard_error(n48_m3_status() == N48M3_ENABLED, (int)e2.code)) { if (error) *error = e2; return nil; }
+             N48LOG("compute pipeline creation failed after the wait: %s", e2.localizedDescription.UTF8String);
+         }
+@@ -11685,7 +11727,7 @@
+         NSMutableArray *paths = [NSMutableArray array], *notes = [NSMutableArray array];
+         if (!inproc) n48_dump_function(fn, "kernel", paths, notes);
+         N48LOG("COMPUTE FALLBACK %s (%s); %s: %s", ([fn respondsToSelector:@selector(name)] ? [fn name] : @"?").UTF8String, e.localizedDescription.UTF8String, inproc ? "not dumped (in-process translation did not produce it)" : "AIR dumped", [paths componentsJoinedByString:@"; "].UTF8String);
+-        return [[N48ComputePipelineState alloc] initPlaceholderWithDevice:self function:fn];
++        N48ComputePipelineState *ph = [[N48ComputePipelineState alloc] initPlaceholderWithDevice:self function:fn]; n48tg195_keep(ph, fn); return ph;
+     }
+     if (e.code == 41) {
+         NSMutableArray *paths = [NSMutableArray array], *notes = [NSMutableArray array];

@@ -1,0 +1,133 @@
+--- src/Navi48Device.m.203	2026-11-22 09:13:44
++++ src/Navi48Device.m	2026-11-22 09:13:44
+@@ -1161,10 +1161,19 @@
+ typedef struct { int kind; VkDeviceMemory mem; uint8_t *map; uint64_t slab, off, size; uint32_t key; } N48Mem;   // kind 0 = own allocation, 1 = slab range, 2 = whole (recycled / recyclable)
+ static struct { BOOL on; pthread_mutex_t mu; n48p_pool p; BOOL reqOK; uint64_t lastTrim, lastSig; unsigned unchanged;
+     PFN_vkGetBufferMemoryRequirements2 bmr2; PFN_vkGetImageMemoryRequirements2 imr2; PFN_vkResetDescriptorPool rdp; } N48P = { .mu = PTHREAD_MUTEX_INITIALIZER };
++static BOOL n48_adobe_media_app(void);
++// Metal 204: Premiere's export allocates and frees one 127.5 MiB optimal image per frame (a 4K RGBA32Float texture over a Managed buffer, path (b)):
++// above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
++// 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
++// 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
++static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) ? 1 : 0; return v == 1; }
+ static void n48_pool_latch(void) {
+     static int done; if (done) return; done = 1;
+     N48P.on = access(N48_POOL_FILE, F_OK) == 0 || access(N48_POOL_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-pool-off disables
+     n48p_init(&N48P.p, N48P.on);
++    if (N48P.on && n48_bigpool()) { N48P.p.recMax = 256ULL << 20; N48P.p.recCap = 3ULL << 30; N48P.p.deferMax = 3ULL << 30;
++        N48LOG("Metal 204: big recycling ON for this Adobe application: whole allocations up to %llu MiB, %llu MiB cached / deferred (/private/tmp/n48m-nobigpool turns it off)",
++               (unsigned long long)(N48P.p.recMax >> 20), (unsigned long long)(N48P.p.recCap >> 20)); }
+     if (!N48P.on) { N48LOG("T1 pool: OFF (no %s at device creation; latched for the life of this process)", N48_POOL_FILE); return; }
+     N48P.bmr2 = (PFN_vkGetBufferMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetBufferMemoryRequirements2");
+     N48P.imr2 = (PFN_vkGetImageMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetImageMemoryRequirements2");
+@@ -1194,12 +1203,14 @@
+     pthread_mutex_lock(&N48P.mu); n48p_fmt(&N48P.p, line, sizeof line); sig = N48P.p.subAlloc + N48P.p.subFree + N48P.p.recHit + N48P.p.recMiss + N48P.p.dpReuse + N48P.p.dpCreate + N48P.p.slabNew + N48P.p.slabRel + N48P.p.directAlloc; pthread_mutex_unlock(&N48P.mu);
+     if (sig != N48P.lastSig || tick % 6 == 5) { N48P.lastSig = sig; N48LOG("%s [%s pid %d, cumulative]", line, getprogname(), (int)getpid()); }
+ }
+-static BOOL n48_pool_dedicated(VkBuffer b, VkImage i) {
++static BOOL n48_pool_dedicated(VkBuffer b, VkImage i, uint64_t size) {
+     if (!N48P.reqOK) return YES;   // cannot ask: keep the old behaviour (own allocation)
+     VkMemoryDedicatedRequirements dr = { .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS };
+     VkMemoryRequirements2 r2 = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dr };
+     if (b) { VkBufferMemoryRequirementsInfo2 bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2, .buffer = b }; N48P.bmr2(N48R.dev, &bi, &r2); }
+     else { VkImageMemoryRequirementsInfo2 ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, .image = i }; N48P.imr2(N48R.dev, &ii, &r2); }
++    // Metal 204: a large allocation that RADV only PREFERS dedicated (no dedicated-allocation info is ever chained here anyway) is recycled under big recycling
++    if (dr.prefersDedicatedAllocation && !dr.requiresDedicatedAllocation && size > N48P_SUB_MAX && size <= N48P.p.recMax && n48_bigpool()) return NO;
+     return dr.prefersDedicatedAllocation || dr.requiresDedicatedAllocation;
+ }
+ static VkResult n48_pool_vkalloc(uint32_t mt, uint64_t size, BOOL map, VkDeviceMemory *mem, uint8_t **mp) {
+@@ -1227,7 +1238,7 @@
+     uint64_t gran = N48R.lim.bufferImageGranularity ? N48R.lim.bufferImageGranularity : 1;
+     uint64_t align = mr.alignment > gran ? mr.alignment : gran, sz = n48p_alup(mr.size, gran), sub = sz;
+     uint32_t key = mt * 2u + (map ? 1u : 0u);
+-    BOOL ded = n48_pool_dedicated(b, i), newSlab = NO;
++    BOOL ded = n48_pool_dedicated(b, i, mr.size), newSlab = NO;
+     for (int tries = 0; tries < 4 && !ded; tries++) {
+         n48p_res r; pthread_mutex_lock(&N48P.mu); int k = n48p_alloc(&N48P.p, key, sz, align, n48_now(), &r);
+         if (k == N48P_R_SUB && newSlab) n48p_note_new_slab_use(&N48P.p);
+@@ -3578,6 +3589,23 @@
+ - (VkBuffer)vkBuffer;
+ @end
+ 
++// Metal 204: Premiere registers every decoded 4K NV12 frame (12.5 MB of its own memory) as a no-copy buffer and releases it after the frame. The
++// release (GPU VA unmap + kernel BO free + unwire) ran on Premiere's render thread: 30 % of it (22 Nov 09:10). The GPU no longer uses a buffer
++// that is being deallocated (command buffers retain what they use), so the free goes to one serial background queue instead; the client's
++// deallocator runs after it, as before. At most N48AF_MAX frees wait (then the caller's thread does it, as before). Adobe media applications
++// only; off: /private/tmp/n48m-noasyncfree.
++#define N48AF_MAX 64
++static _Atomic int n48af_pending;
++static BOOL n48_asyncfree_on(void) {
++    static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-noasyncfree", F_OK) != 0) ? 1 : 0;
++    return v == 1 && atomic_load(&n48af_pending) < N48AF_MAX;
++}
++static void n48_asyncfree(dispatch_block_t work) {
++    static dispatch_queue_t q; static dispatch_once_t once;
++    dispatch_once(&once, ^{ q = dispatch_queue_create("com.navi48.metal.asyncfree", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
++    atomic_fetch_add(&n48af_pending, 1);
++    dispatch_async(q, ^{ work(); atomic_fetch_sub(&n48af_pending, 1); });
++}
+ @implementation N48Buffer
+ // Metal 52 BEGIN buffer_impl: step B. No-copy (imported) buffers are not created for addresses yet: they answer 0 and gpuAddress falls
+ // through to what it answered before.
+@@ -3714,6 +3742,12 @@
+ }
+ - (void)dealloc {
+     N48_HEAP_DEALLOC
++    if (N48R.ok && _imported && _vkmem && !_pooled && n48_asyncfree_on()) {   // Metal 204: unmap + free of a no-copy import off the caller's thread
++        const VkBuffer vb = _vkbuf; const VkDeviceMemory vm = _vkmem; const NSUInteger len = _len; void (^d)(void *, NSUInteger) = _deallocator; void *ptr = _ptr;
++        _vkbuf = VK_NULL_HANDLE; _vkmem = VK_NULL_HANDLE; _deallocator = nil;
++        n48_asyncfree(^{ if (vb) vkDestroyBuffer(N48R.dev, vb, NULL); vkFreeMemory(N48R.dev, vm, NULL); @synchronized ([Navi48Device class]) { N48R.impTotal -= len; } if (d) d(ptr, len); });
++        return;
++    }
+     if (N48R.ok) {
+         if (_vkbuf) vkDestroyBuffer(N48R.dev, _vkbuf, NULL);
+         if (_pooled) { n48_mem_free(&_pm); if (!_noacct) atomic_fetch_sub(&n48_alloc_total, (uint64_t)_asz); }   // P1
+--- src/n48_pool.h.203	2026-11-22 09:13:12
++++ src/n48_pool.h	2026-11-22 09:13:12
+@@ -44,12 +44,13 @@
+     uint64_t *hv, *hs; size_t hh, hn, hc;                                    // (d) handle FIFO
+     // statistics
+     uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc;
++    uint64_t recMax, recCap, deferMax;   // Metal 204: the recycle / defer limits (N48P_REC_MAX / N48P_REC_CAP / N48P_DEFER_MAX unless the caller raises them)
+ } n48p_pool;
+ 
+-static inline void n48p_init(n48p_pool *p, int on) { memset(p, 0, sizeof *p); p->on = on; }
++static inline void n48p_init(n48p_pool *p, int on) { memset(p, 0, sizeof *p); p->on = on; p->recMax = N48P_REC_MAX; p->recCap = N48P_REC_CAP; p->deferMax = N48P_DEFER_MAX; }
+ static inline void n48p_destroy(n48p_pool *p) {
+     for (size_t i = 0; i < p->nsl; i++) { free(p->sl[i]->fr); free(p->sl[i]); }
+-    free(p->sl); free(p->rc); free(p->df); free(p->rl); free(p->pend); free(p->hv); free(p->hs); { int on = p->on; memset(p, 0, sizeof *p); p->on = on; }
++    free(p->sl); free(p->rc); free(p->df); free(p->rl); free(p->pend); free(p->hv); free(p->hs); { int on = p->on; uint64_t a = p->recMax, b = p->recCap, c = p->deferMax; memset(p, 0, sizeof *p); p->on = on; p->recMax = a; p->recCap = b; p->deferMax = c; }
+ }
+ #define N48P_GROW(arr, n, cap, T) do { if ((n) == (cap)) { (cap) = (cap) ? (cap) * 2 : 16; (arr) = (T *)realloc((arr), (cap) * sizeof(T)); } } while (0)
+ 
+@@ -120,8 +121,8 @@
+     memmove(&p->rc[i], &p->rc[i + 1], (p->nrc - i - 1) * sizeof *p->rc); p->nrc--;
+ }
+ static inline void n48p_rec_put(n48p_pool *p, uint32_t key, uint64_t size, void *mem, void *map, uint64_t now) {
+-    if (size > N48P_REC_CAP) { n48p_release(p, mem, map, size, key, 0); p->recRel++; return; }
+-    while (p->nrc && p->recBytes + size > N48P_REC_CAP) { size_t o = 0; for (size_t i = 1; i < p->nrc; i++) if (p->rc[i].lastUse < p->rc[o].lastUse) o = i; n48p_rec_drop(p, o); }
++    if (size > p->recCap) { n48p_release(p, mem, map, size, key, 0); p->recRel++; return; }
++    while (p->nrc && p->recBytes + size > p->recCap) { size_t o = 0; for (size_t i = 1; i < p->nrc; i++) if (p->rc[i].lastUse < p->rc[o].lastUse) o = i; n48p_rec_drop(p, o); }
+     N48P_GROW(p->rc, p->nrc, p->crc, n48p_rec); p->rc[p->nrc++] = (n48p_rec){ key, size, now, mem, map }; p->recBytes += size;
+ }
+ 
+@@ -159,7 +160,7 @@
+         }
+         r->kind = N48P_R_NEED_SLAB; return r->kind;
+     }
+-    if (size > N48P_SUB_MAX && size <= N48P_REC_MAX) {
++    if (size > N48P_SUB_MAX && size <= p->recMax) {
+         for (size_t i = 0; i < p->nrc; i++) if (p->rc[i].key == key && p->rc[i].size == size) {
+             r->kind = N48P_R_REC; r->mem = p->rc[i].mem; r->map = p->rc[i].map; p->recBytes -= size;
+             memmove(&p->rc[i], &p->rc[i + 1], (p->nrc - i - 1) * sizeof *p->rc); p->nrc--; p->recHit++; p->avoided++; return r->kind;
+@@ -184,8 +185,8 @@
+ static inline int n48p_free_whole(n48p_pool *p, uint32_t key, uint64_t size, void *mem, void *map, uint64_t now) {
+     if (!p->on) return 0;
+     n48p_reap(p, now);
+-    if (size > N48P_REC_MAX) return 0;
+-    if (p->deferWhole + size > N48P_DEFER_MAX) return 0;
++    if (size > p->recMax) return 0;
++    if (p->deferWhole + size > p->deferMax) return 0;
+     n48p_def d = { 1, p->submitted, 0, 0, size, key, mem, map };
+     if (d.stamp <= p->completed && p->hd == p->nd) n48p_rec_put(p, key, size, mem, map, now);
+     else { p->deferWhole += size; n48p_defer(p, d); }

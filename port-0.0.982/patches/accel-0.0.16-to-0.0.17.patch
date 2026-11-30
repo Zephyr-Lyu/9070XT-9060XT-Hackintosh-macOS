@@ -1,0 +1,58 @@
+--- $HOME/rdna4-build/acc017/native/navi48accel/src/Navi48Accel.cpp.016	2026-11-24 00:37:35
++++ $HOME/rdna4-build/acc017/native/navi48accel/src/Navi48Accel.cpp	2026-11-24 00:37:35
+@@ -82,11 +82,42 @@
+ static void *gCtx;                       // the bring-up kext's per-device state (device_open)
+ static volatile int32_t gGateState;      // 0 unchecked, 1 PASS, 2 FAIL (fail closed: probe refuses for the rest of the boot)
+ 
++// ---- 0.0.17: built-in boot-argument defaults ----------------------------------------------------------------------------------------------------
++// The bring-up kext (0.0.991) decides once per boot whether the proven RX 9070 XT boot-args are built in and publishes it FIRST in its start as
++// "Navi48,BootDefaults" = "on (...)" / "off (...)". An absent navi48-aux / navi48-metal-ws / navi48-m6 then takes the proven value (1). A
++// boot-arg that is present always wins. The answer is kept once the property was found; before that, absent = absent (as in 0.0.16).
++static volatile int32_t gBootDefaults = -1;   // -1 not known yet, 0 off, 1 on
++static bool n48_boot_defaults_on() {
++	const int32_t d = __atomic_load_n(&gBootDefaults, __ATOMIC_ACQUIRE);
++	if (d >= 0) return d == 1;
++	int32_t found = -1;
++	if (OSDictionary *m = IOService::serviceMatching("Navi48Bringup")) {
++		if (IOService *s = IOService::copyMatchingService(m)) {
++			if (OSString *p = OSDynamicCast(OSString, s->getProperty("Navi48,BootDefaults"))) found = !strncmp(p->getCStringNoCopy(), "on", 2) ? 1 : 0;
++			s->release();
++		}
++		m->release();
++	}
++	if (found >= 0) __atomic_store_n(&gBootDefaults, found, __ATOMIC_RELEASE);
++	return found == 1;
++}
++static bool n48_boot_arg(const char *name, uint32_t *value, uint32_t proven) {
++	if (PE_parse_boot_argn(name, value, sizeof(*value))) return true;
++	if (!n48_boot_defaults_on()) return false;
++	*value = proven;
++	return true;
++}
++
+ // ---- kill switch (MUST-FIX 5): the first statement of every entry point ------------------------------------------------------------------------
+ static bool n48_aux_on() {
++	static volatile int32_t cached = -1;      // 0.0.17: the boot-args cannot change; asked at every entry point, so read once (after the defaults are known)
++	int32_t c = __atomic_load_n(&cached, __ATOMIC_ACQUIRE);
++	if (c >= 0) return c == 1;
+ 	uint32_t v = 0;
+-	const bool present = PE_parse_boot_argn("navi48-aux", &v, sizeof(v));
+-	return aux_enabled(present, v);
++	const bool present = n48_boot_arg("navi48-aux", &v, 1u);
++	const bool on = aux_enabled(present, v);
++	if (present || __atomic_load_n(&gBootDefaults, __ATOMIC_ACQUIRE) >= 0) __atomic_store_n(&cached, on ? 1 : 0, __ATOMIC_RELEASE);
++	return on;
+ }
+ #define N48_AUX_ENTER(ret) do { if (!n48_aux_on()) return ret; } while (0)
+ #define N48_AUX_ENTER_V() do { if (!n48_aux_on()) return; } while (0)
+@@ -843,8 +874,8 @@
+ bool Navi48Framebuffer::start(IOService *provider) {
+ 	N48_AUX_ENTER(false);
+ 	uint32_t wsv = 0, m6v = 0;
+-	const bool metalWsArg = PE_parse_boot_argn("navi48-metal-ws", &wsv, sizeof(wsv));      // present with ANY value: that boot gives the DP to the GPU desktop
+-	const bool m6On = m6_on(PE_parse_boot_argn("navi48-m6", &m6v, sizeof(m6v)), m6v);       // 0.0.7 (M6 Stage 1a, R1): navi48-m6=1 lifts the refusal (the bring-up kext's routing guard replaces it)
++	const bool metalWsArg = n48_boot_arg("navi48-metal-ws", &wsv, 1u);      // present with ANY value: that boot gives the DP to the GPU desktop (0.0.17: or built in)
++	const bool m6On = m6_on(n48_boot_arg("navi48-m6", &m6v, 1u), m6v);       // 0.0.7 (M6 Stage 1a, R1): navi48-m6=1 lifts the refusal (the bring-up kext's routing guard replaces it)
+ 	const bool metalWs = fb_metal_ws_blocks(metalWsArg, m6On);                                // what the verdict below judges: metal-ws present AND the M6 latch OFF
+ 	const bool isNub = n48_is_class(provider, N48_DISP_NUB_CLASS);
+ 	const bool layoutOk = !metalWs && isNub && n48_layout_gate();         // the runtime layout gate runs HERE too: on an fb2 boot no accelerator is probed (the gate's other caller), and the framebuffer must never start unproven

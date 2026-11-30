@@ -1,0 +1,17 @@
+# Boot-guard flags (/usr/local/navi48/nb/<name>, content = value): which one-boot switches the guard re-arms after a verified boot.
+always
+always-rates
+always-dp2
+always-gfxcg
+always-surfalign
+always-gfxmax
+always-idlex=680
+# GFX floor by card series (decided 18 Nov: give it per card series): the idle fix (idlex) makes the firmware ramp up from the
+# lowest GFX clock, which stuttered window open / close / minimise on 13 Nov; a 1500 MHz soft minimum removed it at NO idle cost
+# (48..50 W measured): it only applies while the graphics engine works. Navi 48 = 1500 (proven on the RX 9070 XT; inside the RX 9070 /
+# GRE / R9700 clock ranges). A lower value (e.g. 1000) was never tried.
+always-gfxmin=1500
+always-vcnhint=0x406407d0,0xa0000000
+# rc4n: the early application list (NVRAM navi48-applist, written after a verified boot): programs started in the first minutes of a
+# boot (login items: Steam, Riot Client) get the card at once (reference machine since 20 Nov 2026)
+always-applist

@@ -1,0 +1,22 @@
+--- vendor/src/dml2_core/dml2_core_dcn4_calcs.c.orig	2026-11-12 09:34:37
++++ vendor/src/dml2_core/dml2_core_dcn4_calcs.c	2026-11-12 09:34:37
+@@ -10407,6 +10407,9 @@
+ 	for (k = 0; k < s->num_active_planes; ++k) {
+ 		mode_lib->mp.NoOfDPP[k] = cfg_support_info->plane_support_info[k].dpps_used;
+ 		mode_lib->mp.Dppclk[k] = programming->plane_programming[k].min_clocks.dcn4x.dppclk_khz / 1000.0;
++		/* N48 (roadmap-4k160 868): the pipe clock the card REALLY runs, when the caller knows it (the model's own, otherwise unused, hardware override) */
++		if (display_cfg->plane_descriptors[k].overrides.hw.dppclk_mhz > 0)
++			mode_lib->mp.Dppclk[k] = display_cfg->plane_descriptors[k].overrides.hw.dppclk_mhz;
+ 		DML_ASSERT(mode_lib->mp.Dppclk[k] > 0);
+ 	}
+ 
+@@ -10417,6 +10420,9 @@
+ 	}
+ 
+ 	mode_lib->mp.Dispclk = programming->min_clocks.dcn4x.dispclk_khz / 1000.0;
++	/* N48 (roadmap-4k160 868): the display clock the card REALLY runs, when the caller knows it */
++	if (display_cfg->overrides.hw.dispclk_mhz > 0)
++		mode_lib->mp.Dispclk = display_cfg->overrides.hw.dispclk_mhz;
+ 	mode_lib->mp.DCFCLKDeepSleep = programming->min_clocks.dcn4x.deepsleep_dcfclk_khz / 1000.0;
+ 
+ 	DML_ASSERT(mode_lib->mp.Dcfclk > 0);

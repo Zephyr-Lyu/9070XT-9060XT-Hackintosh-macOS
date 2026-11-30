@@ -1,0 +1,14 @@
+--- metal-build/src/n48_xlate.h.165	2026-11-21 00:38:53
++++ metal-build/src/n48_xlate.h.168	2026-11-21 01:21:19
+@@ -45,7 +45,10 @@
+ #define N48X_MAX_LL        (64u * 1024u * 1024u)       // LLVM text
+ #define N48X_MAX_SPV       (16u * 1024u * 1024u)       // SPIR-V
+ #define N48X_MAX_META      (8u * 1024u * 1024u)        // trimmed meta JSON
+-#define N48X_CACHE_CAP     (256ull * 1024ull * 1024ull)   // per application; trimmed to 80% when exceeded
++// Metal 168 (21 Nov 2026): 256 MiB was too small for one game. Rise of the Tomb Raider's translated shaders need more than that, so every
++// run trimmed away about a thousand shaders the next run needed again: 300 - 700 translations of 0.3 - 1.5 s each at every start (the game
++// stood still for minutes) and no end to it. 4 GiB per application.
++#define N48X_CACHE_CAP     (4096ull * 1024ull * 1024ull)   // per application; trimmed to 80% when exceeded
+ #define N48X_WORKER_STACK  ((size_t)64u * 1024u * 1024u)   // a default secondary thread has 512 KiB; the command-line tool's 8 MiB main stack is the only depth anyone has measured
+ #define N48X_KILL_FILE     "/private/tmp/n48m-noinproc"
+ #define N48X_CACHE_SUB     "com.navi48.xlate"

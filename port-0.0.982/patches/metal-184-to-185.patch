@@ -1,0 +1,53 @@
+--- src/Navi48Device.m.184	2026-11-22 02:18:12
++++ src/Navi48Device.m	2026-11-22 02:18:51
+@@ -508,7 +508,7 @@
+     X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkCreateDevice) \
+     X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) \
+     X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) X(vkUnmapMemory) \
+-    X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) X(vkFreeCommandBuffers) \
++    X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) X(vkFreeCommandBuffers) X(vkResetCommandBuffer) \
+     X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) \
+     X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkBindImageMemory) \
+     X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateRenderPass) X(vkDestroyRenderPass) \
+@@ -8574,7 +8574,22 @@
+     }
+     [_ojb removeAllObjects];
+ }
+-- (void)n48PoolDone { _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser); }
++// Metal 185 (22 Nov 2026): the kept VkCommandBuffer is reset HERE, on the completion thread, as soon as the GPU is done with it. Before,
++// vkBeginCommandBuffer reset it when the next MTLCommandBuffer was made, on the application's thread: Euro Truck Simulator 2's main
++// thread (MoltenVK makes its command buffers there) spent 19 % in radv_reset_cmd_buffer -> radv_amdgpu_winsys_bo_destroy. A reset buffer
++// is in the initial state, so the begin does no reset. Under the queue's pool lock, as allocation and freeing. Off: /private/tmp/n48m-nobgreset.
++static BOOL n48_bgreset_on(void) {
++    static _Atomic int st; int s = atomic_load(&st);
++    if (!s) { s = access("/private/tmp/n48m-nobgreset", F_OK) == 0 ? 2 : 1; atomic_store(&st, s); }
++    return s == 1;
++}
++- (void)n48PoolDone {
++    _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
++    if (_vk && _nq && _fence && n48b_on() && n48_bgreset_on()) {
++        pthread_mutex_t *plk_ = [_nq n48PoolLock];
++        pthread_mutex_lock(plk_); (void)vkResetCommandBuffer(_vk, 0); pthread_mutex_unlock(plk_);
++    }
++}
+ // Copies bytes into the command buffer's upload ring (Shared memory, 256-byte aligned: covers every storage/uniform offset alignment).
+ - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo {
+     NSUInteger need = ((n ? n : 1) + 255) & ~(NSUInteger)255;
+@@ -10459,7 +10474,7 @@
+     n48_full_barrier([_cb vk]);
+     if (_ptq) n48pt_end(_cb, _ptq - 1u, @"B");   // Metal 150
+     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
+-    N48LOG("N48BlitEncoder endEncoding");
++    N48LOGR("N48BlitEncoder endEncoding");   // Metal 185: rate-limited (ETS2: ~600 a second)
+     [super endEncoding];
+ }
+ @end
+@@ -11672,7 +11687,7 @@
+     return [[N48DepthStencilState alloc] initWithDevice:self descriptor:d];
+ }
+ // MTLIOAccelDevice -newFence SEGVs on this device (measured: -[MTLIOAccelDevice newFence] -> _dispatch_sync_f on a NULL queue).
+-- (id)newFence { N48LOG("newFence"); return [[N48Fence alloc] initWithDevice:self]; }
++- (id)newFence { N48LOGR("newFence"); return [[N48Fence alloc] initWithDevice:self]; }
+ // MTLIOAccelDevice -currentAllocatedSize SEGVs on this device (measured: it reads the IOAccel resource pool we do not have).
+ - (NSUInteger)currentAllocatedSize { return (NSUInteger)atomic_load(&n48_alloc_total); }
+ - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }   // Metal reports 32 KiB on every Mac GPU; RADV's local-memory limit is larger, so any kernel that fits here fits there

@@ -1,0 +1,143 @@
+--- src/Navi48Device.m.183	2026-11-22 02:03:14
++++ src/Navi48Device.m	2026-11-22 02:03:59
+@@ -583,6 +583,7 @@
+ }
+ 
+ static uint64_t n48_now(void);
++static BOOL n48if_on(void);   // Metal 184
+ 
+ // ---------------------------------------------------------------------------------------------------------------
+ // native #12 bundle work (lag investigation).
+@@ -7182,6 +7183,7 @@
+ - (n48occ *)n48OccNew:(N48Buffer *)vb accumulate:(int)acc pool:(VkQueryPool *)qp base:(uint32_t *)base;   // build 18 (P2)
+ - (void)n48OccResolve;   // build 18 (P2): called from n48PoolDone
+ - (BOOL)n48WaitEvents:(NSError **)err;
++- (void)n48IFRegister;   // Metal 184
+ - (uint64_t)n48TBegin;
+ - (BOOL)n48IsFrame;
+ - (void)n48SignalEvents;
+@@ -7419,6 +7421,7 @@
+             if (dpAdmitted) [cb n48CBSubmit:t0];   // Stage 0b
+             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit admitted=%d",(__bridge void *)cb,dpAdmitted);
+             VkResult r = dpAdmitted ? vkQueueSubmit(N48R.q, 1, &si, fence) : VK_ERROR_UNKNOWN;
++            if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Metal 184: its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
+             pthread_mutex_unlock(&N48R.qlock);
+             N48LOGR("vkQueueSubmit = %d", r);
+             if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
+@@ -7847,7 +7850,43 @@
+     for (int i = 0; i < n48so_n; i++) if (N48SO[i].ev == ev) { N48LOG("Metal 182:   promise of this event: queue %p buffer %p value %llu%s", N48SO[i].q, N48SO[i].cb, (unsigned long long)N48SO[i].v, N48SO[i].used ? " (used)" : ""); k++; }
+     N48LOG("Metal 182:   %d promise(s) of this event among %d", k, n48so_n);
+     pthread_mutex_unlock(&n48so_mu);
++}
++// ---- Metal 184 (22 Nov 2026): an event wait whose signal is ALREADY ON THE GPU is left to the GPU ----
++// Every command buffer of this process goes to ONE Vulkan queue (N48R.q) in submission order. When the buffer that signals an event to
++// a value has been submitted (vkQueueSubmit returned) and a later buffer waits for that value, the wait needs no CPU sleep: the full
++// barrier recorded at the wait's place in the waiting buffer orders everything submitted before it (the signalling buffer included)
++// before the work that follows. Before this, the queue thread slept until the signalling buffer COMPLETED, so the CPU and the GPU took
++// turns: Euro Truck Simulator 2 (MoltenVK semaphores = MTLEvents) spent 69 % of its queue thread in that sleep. Signals of other
++// processes are never in this table (their buffers go to their own queue): those waits stay on the CPU. The table holds the signals of
++// submitted buffers until the buffer completes. Off: /private/tmp/n48m-nogpuwait (latched per process).
++#define N48IF_MAX 256
++static struct { void *cb; __unsafe_unretained id ev; uint64_t v; } N48IF[N48IF_MAX];   // ev retained by hand
++static int n48if_n; static pthread_mutex_t n48if_mu = PTHREAD_MUTEX_INITIALIZER;
++static BOOL n48if_on(void) {
++    static _Atomic int st; int s = atomic_load(&st);
++    if (!s) { s = access("/private/tmp/n48m-nogpuwait", F_OK) == 0 ? 2 : 1; atomic_store(&st, s); }
++    return s == 1;
++}
++static void n48if_add(void *cb, id ev, uint64_t v) {
++    pthread_mutex_lock(&n48if_mu);
++    if (n48if_n < N48IF_MAX) { N48IF[n48if_n].cb = cb; N48IF[n48if_n].ev = ev; CFRetain((__bridge CFTypeRef)ev); N48IF[n48if_n].v = v; n48if_n++; }
++    pthread_mutex_unlock(&n48if_mu);
++}
++static BOOL n48if_has(id ev, uint64_t v) {
++    BOOL r = NO;
++    pthread_mutex_lock(&n48if_mu);
++    for (int i = 0; i < n48if_n && !r; i++) if (N48IF[i].ev == ev && N48IF[i].v >= v) r = YES;
++    pthread_mutex_unlock(&n48if_mu);
++    return r;
+ }
++static void n48if_drop(void *cb) {
++    pthread_mutex_lock(&n48if_mu);
++    for (int i = 0; i < n48if_n; ) {
++        if (N48IF[i].cb == cb) { CFRelease((__bridge CFTypeRef)N48IF[i].ev); N48IF[i] = N48IF[n48if_n - 1]; memset(&N48IF[n48if_n - 1], 0, sizeof N48IF[0]); n48if_n--; }
++        else i++;
++    }
++    pthread_mutex_unlock(&n48if_mu);
++}
+ @implementation N48CommandBuffer
+ // ---- Metal 152 (20 Nov 2026): an application's drawable is presented when its frame has been RENDERED, not when it was submitted ----
+ // -presentDrawable: of the framework's base class presents from a scheduled handler, and this bundle reports "scheduled" right after
+@@ -8220,13 +8259,20 @@
+             return;
+         }
+     }
++    if (n48if_on()) n48_full_barrier(_vk);   // Metal 184: the place where a GPU-ordered wait takes effect
+     if (!_evWait) _evWait = [NSMutableArray array];
+     [_evWait addObject:@[ e, @(v), @(ms) ]]; [self n48Retain:e];
+ }
++- (void)n48IFRegister { for (NSArray *w in _evSig) n48if_add((__bridge void *)self, w[0], [w[1] unsignedLongLongValue]); }
+ - (BOOL)n48WaitEvents:(NSError **)err {
+     for (NSArray *w in _evWait) {
+         id e = w[0]; uint64_t v = [w[1] unsignedLongLongValue]; uint32_t ms = [w[2] unsignedIntValue];
+         if (![e respondsToSelector:@selector(waitUntilSignaledValue:timeoutMS:)]) { if (err) *err = n48_err(56, @"encodeWaitForEvent: the event cannot be waited on from the CPU"); return NO; }
++        if (n48if_on() && [(id<MTLSharedEvent>)e signaledValue] < v && n48if_has(e, v)) {   // Metal 184: the signal is already on the GPU, earlier in queue order
++            static _Atomic uint64_t ngpu; const uint64_t k = atomic_fetch_add(&ngpu, 1) + 1;
++            if (k <= 5 || k % 10000 == 0) N48LOG("Metal 184: wait #%llu for value %llu left to the GPU (its signal is already submitted)", (unsigned long long)k, (unsigned long long)v);
++            continue;
++        }
+         uint64_t t0 = n48_now();
+         BOOL ok;
+         if (!n48so_on()) ok = [(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:ms];
+@@ -8237,6 +8283,7 @@
+                 if (el >= lim) break;
+                 uint64_t sl = el < 100000000ull ? 5 : 20; if ((lim - el) / 1000000ull < sl) sl = (lim - el) / 1000000ull + 1;
+                 if ([(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:(uint32_t)sl]) { ok = YES; break; }
++                if (n48if_on() && n48if_has(e, v)) { ok = YES; break; }   // Metal 184: the signal reached the GPU meanwhile (another queue's thread)
+                 const uint64_t pv = n48so_take((__bridge void *)_nq, e, v);
+                 if (pv) {
+                     if ([(id<MTLSharedEvent>)e signaledValue] < pv) [(id<MTLSharedEvent>)e setSignaledValue:pv];
+@@ -8258,6 +8305,7 @@
+     return YES;
+ }
+ - (void)n48SignalEvents {
++    if (n48if_on()) n48if_drop((__bridge void *)self);   // Metal 184
+     for (NSArray *w in _evSig) {
+         id e = w[0];
+         const uint64_t sv = [w[1] unsignedLongLongValue];
+--- src/n48_counter_impl.inc.183	2026-11-22 02:03:14
++++ src/n48_counter_impl.inc	2026-11-22 02:03:14
+@@ -78,8 +78,21 @@
+ @public VkQueryPool pool; uint32_t used; _Atomic BOOL complete; __weak N48CommandBuffer *owner;
+ }
+ @end
++// Metal 184 (22 Nov 2026): timestamp query pools are recycled. While any MTLCounterSampleBuffer lives, EVERY command buffer got a new
++// 16384-query pool (vkCreateQueryPool maps a new buffer object) and destroyed it at the end: Euro Truck Simulator 2 through MoltenVK
++// (vkCmdWriteTimestamp) spent a third of its render thread in radv_CreateQueryPool / radv_DestroyQueryPool. A pool is given back here
++// only when nothing references it any more (its command buffer and every sample ticket are gone, i.e. the GPU finished and the results
++// were dropped); the next user resets it in its own command buffer as before. Off: /private/tmp/n48m-noqpoolreuse.
++#define N48CTR_FREE_MAX 32
++static VkQueryPool n48ctr_free[N48CTR_FREE_MAX]; static int n48ctr_nfree; static pthread_mutex_t n48ctr_fmu=PTHREAD_MUTEX_INITIALIZER;
++static BOOL n48ctr_reuse_on(void) { static _Atomic int st; int s=atomic_load(&st); if(!s){s=access("/private/tmp/n48m-noqpoolreuse",F_OK)==0?2:1;atomic_store(&st,s);} return s==1; }
++static VkQueryPool n48ctr_take_free(void) { VkQueryPool q=VK_NULL_HANDLE; pthread_mutex_lock(&n48ctr_fmu); if(n48ctr_nfree)q=n48ctr_free[--n48ctr_nfree]; pthread_mutex_unlock(&n48ctr_fmu); return q; }
+ @implementation N48CounterPool
+-- (void)dealloc { if(pool && N48R.ok)vkDestroyQueryPool(N48R.dev,pool,NULL); }
++- (void)dealloc {
++    if(!pool || !N48R.ok)return;
++    if(n48ctr_reuse_on()){BOOL kept=NO;pthread_mutex_lock(&n48ctr_fmu);if(n48ctr_nfree<N48CTR_FREE_MAX){n48ctr_free[n48ctr_nfree++]=pool;kept=YES;}pthread_mutex_unlock(&n48ctr_fmu);if(kept)return;}
++    vkDestroyQueryPool(N48R.dev,pool,NULL);
++}
+ @end
+ @interface N48CounterTicket : NSObject {
+ @public N48CounterPool *pool; uint32_t query;
+@@ -110,8 +123,9 @@
+     N48CounterPool *p=objc_getAssociatedObject(cb,&n48ctr_cb_key);
+     if(!p && create && n48ctr_ready()) {
+         p=[N48CounterPool new];p->owner=cb;
++        if(n48ctr_reuse_on())p->pool=n48ctr_take_free();   // Metal 184: a recycled pool (reset below like a new one)
+         VkQueryPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=N48CTR_QUERY_COUNT};
+-        if(vkCreateQueryPool(N48R.dev,&ci,NULL,&p->pool)!=VK_SUCCESS){[cb n48Fail:@"M77 timestamp query pool allocation failed"];return nil;}
++        if(!p->pool && vkCreateQueryPool(N48R.dev,&ci,NULL,&p->pool)!=VK_SUCCESS){p->pool=VK_NULL_HANDLE;[cb n48Fail:@"M77 timestamp query pool allocation failed"];return nil;}
+         vkCmdResetQueryPool([cb vk],p->pool,0,N48CTR_QUERY_COUNT); // caller is OUTSIDE a render pass
+         objc_setAssociatedObject(cb,&n48ctr_cb_key,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+     }return p;

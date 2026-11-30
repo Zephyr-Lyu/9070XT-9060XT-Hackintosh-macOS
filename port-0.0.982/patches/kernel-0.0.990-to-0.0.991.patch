@@ -1,0 +1,121 @@
+diff -ru ../../../r990/kernel/navi48-bringup/src/Navi48Bringup.cpp src/Navi48Bringup.cpp
+--- ../../../r990/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-23 22:21:49
++++ src/Navi48Bringup.cpp	2026-11-24 00:37:17
+@@ -959,6 +959,35 @@
+ 	N48LOG("power-off: PME before [%s], %u cleared; SMU %s (DisableAllSmuFeatures kr %#x, PrepareMp1ForUnload kr %#x)",
+ 	       before, pme, smu, (unsigned)k1, (unsigned)k2);
+ }
++// ---- 0.0.991: built-in boot-argument defaults ----------------------------------------------------------------------------------
++// "Navi48,BootSwitches" = every switch of amd/n48_bootarg_defaults.h with the value this boot uses (from boot-args, else the default),
++// "Navi48,BootDefaults" = whether the defaults are active. The desktop service checks its required switches against this list.
++#include "amd/n48_bootarg_defaults.h"
++bool n48_bootarg_defaults_on();
++void Navi48Bringup::publishBootSwitches() {
++	char text[1400]; size_t used = 0; text[0] = 0; unsigned fromDefault = 0;
++	for (unsigned i = 0; i < n48bootarg::kNavi48DefaultCount && used + 48 < sizeof text; i++) {
++		uint32_t v = 0;
++		if (!PE_parse_boot_argn(n48bootarg::kNavi48Defaults[i].name, &v, sizeof(v))) continue;
++		used += static_cast<size_t>(snprintf(text + used, sizeof text - used, "%s%s=%u", used ? " " : "", n48bootarg::kNavi48Defaults[i].name, v));
++	}
++	for (unsigned i = 0; i < n48bootarg::kNavi48DefaultCount; i++) {
++		uint32_t v = 0;
++		// count the switches whose value came from the table: the kernel's own boot-args line does not name them
++		const char *n = n48bootarg::kNavi48Defaults[i].name;
++		if (PE_parse_boot_argn(n, &v, sizeof(v)) && !bootArgsLineHas(n)) fromDefault++;
++	}
++	setProperty("Navi48,BootSwitches", text);
++	char st[96]; snprintf(st, sizeof st, "%s (%u of %u switches from the built-in table)", n48_bootarg_defaults_on() ? "on" : "off", fromDefault, n48bootarg::kNavi48DefaultCount);
++	setProperty("Navi48,BootDefaults", st);
++	N48LOG("boot-switch defaults: %s; switches: %s", st, text);
++}
++bool n48_boot_argn_real(const char *name, void *value, int size);
++bool Navi48Bringup::bootArgsLineHas(const char *name) {
++	uint64_t v = 0;      // the kernel's own parser on the real line: true only when the user / OpenCore wrote the switch
++	return n48_boot_argn_real(name, &v, sizeof(v));
++}
++
+ // ---- 0.0.990: the CPU xHCI controllers at power off -----------------------------------------------------------------------------
+ OSDefineMetaClassAndStructors(N48ShutdownTail, IOService)
+ IOReturn N48ShutdownTail::setPowerState(unsigned long, IOService *) { return kIOPMAckImplied; }
+@@ -8215,6 +8244,7 @@
+ 	n48captureboot::StartScope startup(clockCaptureGate,reinterpret_cast<uintptr_t>(current_thread()));
+ 	if (!startup) return false;
+ 	if (!super::start(provider)) return false;
++	publishBootSwitches();   // 0.0.991: FIRST, before any nub exists: Navi48Accel reads "Navi48,BootDefaults" from here
+ // VTGVA-BEGIN
+ 	gGvaLatched = ::navi48_nvram_u32("navi48-gva")==1u;
+ // VTGVA-END
+diff -ru ../../../r990/kernel/navi48-bringup/src/Navi48Bringup.hpp src/Navi48Bringup.hpp
+--- ../../../r990/kernel/navi48-bringup/src/Navi48Bringup.hpp	2026-11-23 22:21:49
++++ src/Navi48Bringup.hpp	2026-11-24 00:34:45
+@@ -135,6 +135,8 @@
+ 	IOMemoryMap *usbMap[4] = {};
+ 	unsigned usbCount = 0;
+ 	void armUsbQuiesce();
++	void publishBootSwitches();            // 0.0.991
++	static bool bootArgsLineHas(const char *name);
+ public:
+ 	void usbQuiesce(uint32_t peType);
+ private:
+diff -ru ../../../r990/kernel/navi48-bringup/src/amd/n48_bootarg_cache.cpp src/amd/n48_bootarg_cache.cpp
+--- ../../../r990/kernel/navi48-bringup/src/amd/n48_bootarg_cache.cpp	2026-11-22 05:18:47
++++ src/amd/n48_bootarg_cache.cpp	2026-11-24 00:35:23
+@@ -1,14 +1,56 @@
+ // roadmap-4k160 0.0.948: the cached boot-argument reader (see n48_bootarg_cache_pure.h). The one place of the driver that calls the
+ // kernel's PE_parse_boot_argn itself.
++// 0.0.991: an absent argument takes the built-in Navi 48 default (n48_bootarg_defaults.h) when a Navi 48 card is in the machine.
+ #include <pexpert/pexpert.h>
++#include <IOKit/IOService.h>
++#include <IOKit/IOLib.h>
+ #include "n48_bootarg_cache_pure.h"
++#include "n48_bootarg_defaults.h"
+ #undef PE_parse_boot_argn
+ 
+ static n48bootarg::Entry gBootArgCache[n48bootarg::kSlots];   // zero = every slot empty (constant-initialised)
++static volatile int32_t gDefaults = -1;                       // -1 undecided, 0 off, 1 on
+ 
++static bool navi48_in_machine() {
++    bool found = false;
++    OSDictionary *match = IOService::serviceMatching("IOPCIDevice");
++    if (!match) return false;
++    if (OSIterator *it = IOService::getMatchingServices(match)) {
++        while (OSObject *o = it->getNextObject()) {
++            IORegistryEntry *e = OSDynamicCast(IORegistryEntry, o);
++            OSData *v = e ? OSDynamicCast(OSData, e->getProperty("vendor-id")) : nullptr, *d = e ? OSDynamicCast(OSData, e->getProperty("device-id")) : nullptr;
++            if (!v || !d || v->getLength() < 2 || d->getLength() < 2) continue;
++            const uint8_t *vb = static_cast<const uint8_t *>(v->getBytesNoCopy()), *db = static_cast<const uint8_t *>(d->getBytesNoCopy());
++            const uint16_t ven = (uint16_t)(vb[0] | (vb[1] << 8)), dev = (uint16_t)(db[0] | (db[1] << 8));
++            if (ven == 0x1002 && (dev == 0x7550 || dev == 0x7551)) { found = true; break; }
++        }
++        it->release();
++    }
++    match->release();
++    return found;
++}
++bool n48_bootarg_defaults_on() {
++    int32_t d = __atomic_load_n(&gDefaults, __ATOMIC_ACQUIRE);
++    if (d >= 0) return d == 1;
++    uint32_t off = 0;
++    const bool on = !(PE_parse_boot_argn("navi48-nodefaults", &off, sizeof(off)) && off != 0) && navi48_in_machine();
++    __atomic_store_n(&gDefaults, on ? 1 : 0, __ATOMIC_RELEASE);
++    return on;
++}
++
++// the boot-args line alone, without the defaults (what the user / OpenCore actually wrote)
++bool n48_boot_argn_real(const char *name, void *value, int size) { return PE_parse_boot_argn(name, value, size) != 0; }
++
+ bool n48_boot_argn_cached(const char *name, void *value, int size) {
+     return n48bootarg::parse(gBootArgCache, name, value, size,
+-        [](const char *n, void *v, int s) -> bool { return PE_parse_boot_argn(n, v, s) != 0; },
++        [](const char *n, void *v, int s) -> bool {
++            if (PE_parse_boot_argn(n, v, s) != 0) return true;
++            if (n == nullptr || v == nullptr || s <= 0 || s > 8) return false;
++            const n48bootarg::Default *def = n48bootarg::default_for(n);
++            if (!def || !n48_bootarg_defaults_on()) return false;
++            n48bootarg::write_value(v, s, def->value);
++            return true;
++        },
+         [](volatile uint32_t *st) -> bool { uint32_t expect = n48bootarg::kEmpty; return __atomic_compare_exchange_n(st, &expect, (uint32_t)n48bootarg::kFilling, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); },
+         [](volatile uint32_t *st) { __atomic_store_n(st, (uint32_t)n48bootarg::kReady, __ATOMIC_RELEASE); },
+         [](volatile uint32_t *st) -> uint32_t { return __atomic_load_n(st, __ATOMIC_ACQUIRE); });
+Only in src/amd: n48_bootarg_defaults.h

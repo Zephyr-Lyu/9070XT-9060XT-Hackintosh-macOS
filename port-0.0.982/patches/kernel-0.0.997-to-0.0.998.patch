@@ -1,0 +1,292 @@
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/Info.plist k998/kernel/navi48-bringup/Info.plist
+--- k997/kernel/navi48-bringup/Info.plist	2026-11-24 04:40:15
++++ k998/kernel/navi48-bringup/Info.plist	2026-11-24 06:24:12
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.997</string>
++	<string>0.0.998</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.997</string>
++	<string>0.0.998</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn50_dcn.inc k998/kernel/navi48-bringup/src/amd/vcn50_dcn.inc
+--- k997/kernel/navi48-bringup/src/amd/vcn50_dcn.inc	2026-11-22 05:18:47
++++ k998/kernel/navi48-bringup/src/amd/vcn50_dcn.inc	2026-11-24 06:29:08
+@@ -125,7 +125,7 @@
+  const auto delta=(yy-y)&0xffffffu;
+  if(e.secondaryPipe==1u)e.frames1=delta;else if(e.secondaryPipe==2u)e.frames2=delta;
+  return n48vcn55::qualified(gV55Layout)&&x!=UINT32_MAX&&xx!=UINT32_MAX&&y!=UINT32_MAX&&yy!=UINT32_MAX&&
+-  n48vcn55::frames(e.frames0,e.elapsedUs,160)&&(!secondary||n48vcn55::frames(delta,e.elapsedUs,165));
++  n48vcn55::frames(e.frames0,e.elapsedUs,160)&&(!secondary||n48vcn55::frames(delta,e.elapsedUs,e.secondaryPipe==1u?vcn55Pipe1Hz():165u));   // 0.0.998: pipe 1 at its own rate
+ #if 0
+ // VCN55-END
+  const auto a=gDcn.seg[2]+DCN41_OTG_OTG_STATUS_FRAME_COUNT(0);
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn55_dcn.inc k998/kernel/navi48-bringup/src/amd/vcn55_dcn.inc
+--- k997/kernel/navi48-bringup/src/amd/vcn55_dcn.inc	2026-11-22 05:18:47
++++ k998/kernel/navi48-bringup/src/amd/vcn55_dcn.inc	2026-11-24 06:37:57
+@@ -16,7 +16,7 @@
+  const auto&x=gSX[1];uint32_t b=0;
+  if(!dpOneDisplay())b|=1u;if(!dpSecondPipe1())b|=2u;
+  if(__atomic_load_n(&dp2e::gLinkLive,__ATOMIC_ACQUIRE))b|=4u;if(!__atomic_load_n(&dp2e::gUp,__ATOMIC_ACQUIRE))b|=8u;
+- if(__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)!=4u)b|=0x10u;if(__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE))b|=0x20u;
++ if(__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)==0u)b|=0x10u;   /* 0.0.998: any verified mode (was: mode 4 only) */if(__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE))b|=0x20u;
+  if(__atomic_load_n(&x.acquired,__ATOMIC_ACQUIRE))b|=0x40u;
+  if(__atomic_load_n(&x.restoring,__ATOMIC_ACQUIRE)||__atomic_load_n(&x.wantRestore,__ATOMIC_ACQUIRE))b|=0x80u;
+  if(__atomic_load_n(&x.watchdogAlive,__ATOMIC_ACQUIRE))b|=0x100u;
+@@ -44,6 +44,10 @@
+ // the presentation-metadata checks with this predicate. Any op in progress, a live link, an acquired / restoring secondary scan or
+ // a still running pipe-1 watchdog = not parked (refused as before).
+ static bool gV55Parked=false;
++// 0.0.998: what pipe 1 scans, recorded by vcn55Capture and held through the bracket instead of the 165 Hz constants: the DP DTO
++// phase (= the mode's pixel clock in Hz, as the dp2 engine programs it), OTG1's VSTARTUP and the refresh rate for the frame count.
++static uint32_t gV55P1Phase=389880000u,gV55P1Vstartup=55u,gV55P1Hz=165u;
++uint32_t vcn55Pipe1Hz(){return gV55P1Hz;}
+ // v6 (972 card test): after an unplug macOS keeps the scan of the offline display (gSX[1] acquired, its watchdog alive) for
+ // 10 s and more, so "parked" is not reached in time. LINK DOWN = the dp2 engine owns pipe 1 at mode 4 with no link and no HDMI
+ // row, no op running, while macOS still presents on it: the Pipe1Dp165 LIVE checks (presentation metadata, buffers, slots,
+@@ -51,7 +55,7 @@
+ static bool gV55LinkDown=false;
+ static bool vcn55Pipe1LinkDown(){
+  return dpOneDisplay()&&dpSecondPipe1()&&!__atomic_load_n(&dp2e::gLinkLive,__ATOMIC_ACQUIRE)&&
+-  __atomic_load_n(&dp2e::gUp,__ATOMIC_ACQUIRE)&&__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)==4u&&
++  __atomic_load_n(&dp2e::gUp,__ATOMIC_ACQUIRE)&&__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)!=0u&&
+   !__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE)&&
+   !__atomic_load_n(&gDp2RateBusy,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&gDp2Resizing,__ATOMIC_ACQUIRE)&&
+   !(__atomic_load_n(&dp2e::gLiveSeq,__ATOMIC_ACQUIRE)&1u);
+@@ -61,7 +65,7 @@
+  // v4.1 (hot-plug review): the dp2 engine owns pipe 1 at mode 4 (gUp, gRateMode 4) and no HDMI row drives the slot (an HDMI up
+  // leaves gLinkLive 0 and may leave the DP DTO words at their mode-4 values while a monitor is lit over PLL3).
+  return dpOneDisplay()&&dpSecondPipe1()&&!__atomic_load_n(&dp2e::gLinkLive,__ATOMIC_ACQUIRE)&&
+-  __atomic_load_n(&dp2e::gUp,__ATOMIC_ACQUIRE)&&__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)==4u&&
++  __atomic_load_n(&dp2e::gUp,__ATOMIC_ACQUIRE)&&__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE)!=0u&&
+   !__atomic_load_n(&dp2e::gHdmiLive,__ATOMIC_ACQUIRE)&&
+   !__atomic_load_n(&x.acquired,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&x.restoring,__ATOMIC_ACQUIRE)&&
+   !__atomic_load_n(&x.wantRestore,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&x.watchdogAlive,__ATOMIC_ACQUIRE)&&
+@@ -78,7 +82,10 @@
+ static n48vcn55::Layout vcn55CurrentLayout(){
+  uint32_t h1=0,v1=0,h2=0,v2=0;
+  if(!gDcn.dev||!gDcn.armed||!vcn55Raster(1,h1,v1)||!vcn55Raster(2,h2,v2))return n48vcn55::Unknown;
+- return n48vcn55::layout(dpOneDisplay(),dpSecondPipe1(),h1,v1,h2,v2);
++ // 0.0.998: the pixel clock of the mode the dp2 engine is scanning with these totals (0 = no verified mode / unknown raster)
++ const uint32_t mode1=__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE);
++ const uint64_t pix1=(h1&&v1&&mode1)?n48dp2r::pix_hz_for_raster(dp2e::gModes,mode1,h1,v1):0ull;
++ return n48vcn55::layout(dpOneDisplay(),dpSecondPipe1(),h1,v1,h2,v2,pix1);
+ }
+ static bool vcn55MainOwner(uint32_t token){
+  const auto&c=gDp160ClockConnection;auto&t=gDp160Trial;
+@@ -129,7 +136,7 @@
+   if(gV55Parked)return vcn55Pipe1Parked()&&!dp2e::gBusy&&vcn55Pipe1Retained()&&gV55Pipe1Mutators.ready(gV55MutationToken)&&
+    gV55MutationToken==__atomic_load_n(&gV55SecondaryToken,__ATOMIC_ACQUIRE)&&vcn55PresentationIdentity();   // v4
+   return dpOneDisplay()&&dpSecondPipe1()&&vcn55Pipe1Metadata()&&!dp2e::gBusy&&
+-   !gDp2RateBusy&&!gDp2Resizing&&!(dp2e::gLiveSeq&1u)&&dp2e::gUp&&(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()))&&dp2e::gRateMode==4u;   // v6
++   !gDp2RateBusy&&!gDp2Resizing&&!(dp2e::gLiveSeq&1u)&&dp2e::gUp&&(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()))&&dp2e::gRateMode!=0u;   // v6; 0.0.998: any verified mode
+  case n48vcn55::OneDisplay:
+   return dpOneDisplay()&&!dpSecondPipe1()&&!gV55MutationToken&&!vcn55Pipe1Retained()&&
+    !dp2e::gUp&&!gSX[1].acquired&&!gSX[2].acquired&&vcn55PresentationIdentity();
+@@ -156,8 +163,8 @@
+  if(gV55Parked){   // v4: the clocks of pipe 1 exactly as live; no plane / presentation (nothing is shown on it)
+   const auto a=gDcn.seg[1];
+   return vcn55Pipe1Parked()&&n48vcn55::pipe1Dto(gV55Dto1,reference)&&dcn_rreg(&gDcn,a+0x9au)==gV55Dto1&&
+-   (dcn_rreg(&gDcn,b+0x4bcu)&0x1f1fu)==0x303u&&dcn_rreg(&gDcn,a+0x85u)==389880000u&&dcn_rreg(&gDcn,a+0x86u)==720000000u&&
+-   (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==55u;
++   (dcn_rreg(&gDcn,b+0x4bcu)&0x1f1fu)==0x303u&&dcn_rreg(&gDcn,a+0x85u)==gV55P1Phase&&dcn_rreg(&gDcn,a+0x86u)==720000000u&&
++   (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==gV55P1Vstartup;
+  }
+  const auto*d=sx_desc(1);if(!d)return false;
+  // Live presents may move the addresses, but never the retained plane format,
+@@ -171,8 +178,8 @@
+  return vcn55Pipe1Metadata()&&n48vcn55::pipe1Dto(gV55Dto1,reference)&&
+   dcn_rreg(&gDcn,a+0x9au)==gV55Dto1&&
+   (dcn_rreg(&gDcn,b+0x4bcu)&0x1f1fu)==0x303u&&
+-  dcn_rreg(&gDcn,a+0x85u)==389880000u&&dcn_rreg(&gDcn,a+0x86u)==720000000u&&
+-  (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==55u;
++  dcn_rreg(&gDcn,a+0x85u)==gV55P1Phase&&dcn_rreg(&gDcn,a+0x86u)==720000000u&&
++  (dcn_rreg(&gDcn,b+0x1c05u)&0x3ffu)==gV55P1Vstartup;
+ }
+ static void vcn55Drop(){
+  __atomic_store_n(&gV55SecondaryToken,0u,__ATOMIC_RELEASE);
+@@ -191,7 +198,7 @@
+   if(!gSXLock[1]||dp2e::gBusy||gDp2RateBusy||gDp2Resizing||(dp2e::gLiveSeq&1u)){__atomic_store_n(&gV55CaptureStep,3u,__ATOMIC_RELEASE);return false;}
+   const bool parked=vcn55Pipe1Parked();   // v4
+   const bool linkDown=!parked&&vcn55Pipe1LinkDown();   // v6
+-  if(!parked&&!linkDown&&(!dp2e::gUp||!dp2e::gLinkLive||dp2e::gRateMode!=4u)){__atomic_store_n(&gV55CaptureStep,4u,__ATOMIC_RELEASE);return false;}
++  if(!parked&&!linkDown&&(!dp2e::gUp||!dp2e::gLinkLive||dp2e::gRateMode==0u)){__atomic_store_n(&gV55CaptureStep,4u,__ATOMIC_RELEASE);return false;}
+   gV55MutationToken=gV55Pipe1Mutators.begin();if(!gV55MutationToken){__atomic_store_n(&gV55CaptureStep,5u,__ATOMIC_RELEASE);return false;}
+   // Nonblocking admission: an in-progress register/return/restore refuses.
+   // The operation can be tried later; no sleep or borrowed scan lock.
+@@ -208,11 +215,22 @@
+   for(unsigned i=0;i<3;++i){gV55SlotMc[i]=x.tbl.s[i].mc;gV55SlotBytes[i]=x.tbl.s[i].bytes;gV55SlotUsed[i]=x.tbl.s[i].used;}
+   }
+   gV55Dto1=dcn_rreg(&gDcn,gDcn.seg[1]+0x9au);
++  // 0.0.998: pipe 1's own clock facts, and that they are the dp2 engine's mode (step 8): the DTO phase must be that mode's pixel
++  // clock, at most the proven one; the proven raster keeps its exact proven values.
++  bool modeOk=false;
++  {uint32_t h=0,v=0;const bool r=vcn55Raster(1,h,v);
++   const uint64_t pix=r&&h&&v?n48dp2r::pix_hz_for_raster(dp2e::gModes,dp2e::gRateMode,h,v):0ull;
++   const uint32_t phase=dcn_rreg(&gDcn,gDcn.seg[1]+0x85u),vs=dcn_rreg(&gDcn,gDcn.seg[2]+0x1c05u);
++   modeOk=pix&&pix<=n48vcn55::kPipe1ProvenHz&&phase==uint32_t(pix)&&vs!=UINT32_MAX&&
++    (!(h==2080u&&v==1136u)||(phase==389880000u&&(vs&0x3ffu)==55u));
++   if(modeOk){gV55P1Phase=phase;gV55P1Vstartup=vs&0x3ffu;gV55P1Hz=uint32_t((pix+uint64_t(h)*v/2u)/(uint64_t(h)*v));}}
+   IOLockUnlock(gSXLock[1]);if(!settled){__atomic_store_n(&gV55CaptureStep,7u,__ATOMIC_RELEASE);return false;}
++  if(!modeOk){__atomic_store_n(&gV55CaptureStep,8u,__ATOMIC_RELEASE);return false;}   // 0.0.998: pipe 1 does not scan a mode the dp2 engine vouches for
+   gV55Parked=parked;gV55LinkDown=linkDown;   // v6
+   __atomic_store_n(&gV55SecondaryToken,gV55MutationToken,__ATOMIC_RELEASE);
+   if(linkDown)N48LOG("vcn55: second display unplugged, macOS still presents on pipe 1: the bracket takes the link-down Pipe1Dp165 variant (live checks, no link)");
+-  if(parked)N48LOG("vcn55: pipe 1 parked (second display offline, mode 4 kept): the bracket takes the parked Pipe1Dp165 variant");
++  if(parked)N48LOG("vcn55: pipe 1 parked (second display offline, its mode kept): the bracket takes the parked Pipe1Dp165 variant");
++  {static uint32_t said=0;if(said!=gV55P1Phase){said=gV55P1Phase;N48LOG("vcn55: pipe 1 scans %u Hz pixel clock, %u Hz refresh (VSTARTUP %u): held through the bracket",gV55P1Phase,gV55P1Hz,gV55P1Vstartup);}}
+  }
+  const uint32_t raw=dcn_rreg(&gDcn,n48dal::kRegDfs1);
+  const bool owned=vcn55VariantOwned(token),did=raw==24u||raw==25u,held=owned&&did&&vcn55RegistersHeld(n48dal::did_khz(4500000u,raw));
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn55_pure.h k998/kernel/navi48-bringup/src/amd/vcn55_pure.h
+--- k997/kernel/navi48-bringup/src/amd/vcn55_pure.h	2026-11-22 05:18:47
++++ k998/kernel/navi48-bringup/src/amd/vcn55_pure.h	2026-11-24 06:28:55
+@@ -3,8 +3,14 @@
+ #include <stdint.h>
+ namespace n48vcn55 {
+ enum Layout : uint32_t { Unknown, Hdmi165, Pipe1Dp165, OneDisplay, Hdmi60 };
+-constexpr Layout layout(bool noHdmi,bool pipe1,uint32_t h1,uint32_t v1,uint32_t h2,uint32_t v2) {
+- return noHdmi ? (h2||v2 ? Unknown : pipe1 ? (h1==2080&&v1==1136?Pipe1Dp165:Unknown) :
++// 0.0.998: the second DisplayPort display (pipe 1) qualifies at ANY mode of the dp2 engine's table, not only 1920x1080 @ 165 Hz
++// (raster 2080 x 1136): `pix1` = the pixel clock in Hz of the mode the engine says is scanning this raster (0 = it knows none).
++// The bound is the proven mode's clock: a slower pipe 1 asks less of DCFCLK during the VCN window than the 165 Hz one the bracket
++// was proven with; a faster one stays refused. The plane stays 1920 x 1080 (the bracket's plane checks are unchanged).
++constexpr uint64_t kPipe1ProvenHz=389880000ull;
++constexpr bool pipe1Mode(uint32_t h1,uint32_t v1,uint64_t pix1){return (h1==2080&&v1==1136)||(h1&&v1&&pix1&&pix1<=kPipe1ProvenHz);}
++constexpr Layout layout(bool noHdmi,bool pipe1,uint32_t h1,uint32_t v1,uint32_t h2,uint32_t v2,uint64_t pix1=0) {
++ return noHdmi ? (h2||v2 ? Unknown : pipe1 ? (pipe1Mode(h1,v1,pix1)?Pipe1Dp165:Unknown) :
+                  (!h1&&!v1?OneDisplay:Unknown)) :
+         pipe1||h1||v1 ? Unknown : h2==2080&&v2==1136 ? Hdmi165 : h2==2200&&v2==1125 ? Hdmi60 : Unknown;
+ }
+@@ -12,7 +18,7 @@
+ constexpr uint32_t pipe(Layout l){return l==Pipe1Dp165?1u:l==Hdmi165?2u:UINT32_MAX;}
+ constexpr uint32_t owners(Layout l){return l==Pipe1Dp165?11u:l==OneDisplay?9u:15u;}
+ constexpr uint32_t enabled(Layout l){return l==Pipe1Dp165?11u:l==OneDisplay?9u:13u;}
+-inline const char*name(Layout l){switch(l){case Hdmi165:return "HDMI165";case Pipe1Dp165:return "pipe-1-DP165";
++inline const char*name(Layout l){switch(l){case Hdmi165:return "HDMI165";case Pipe1Dp165:return "pipe-1-DP165";   // the name is kept (logs, tools); since 0.0.998 = any qualified pipe-1 DP mode
+  case OneDisplay:return "one-display";case Hdmi60:return "HDMI60-closed";default:return "unknown-closed";}}
+ inline bool frames(uint32_t delta,uint32_t us,uint32_t hz){
+  return us>=250000&&us<=1000000&&uint64_t(delta)*1000000+2000000>=uint64_t(us)*hz&&
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn60_dcn.inc k998/kernel/navi48-bringup/src/amd/vcn60_dcn.inc
+--- k997/kernel/navi48-bringup/src/amd/vcn60_dcn.inc	2026-11-22 05:18:47
++++ k998/kernel/navi48-bringup/src/amd/vcn60_dcn.inc	2026-11-24 06:29:08
+@@ -128,7 +128,7 @@
+  C60(!(__atomic_load_n(&dp2e::gLiveSeq,__ATOMIC_ACQUIRE)&1u),SecondaryLiveSeq,dp2e::gLiveSeq);
+  C60(dp2e::gUp,SecondaryUp,dp2e::gUp);
+  C60(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()),SecondaryLinkLive,dp2e::gLinkLive|(gV55LinkDown?2u:0u));   // v6
+- C60(dp2e::gRateMode==4u,SecondaryRateMode,dp2e::gRateMode);
++ C60(dp2e::gRateMode!=0u,SecondaryRateMode,dp2e::gRateMode);   // 0.0.998: any verified mode
+  return true;
+ #undef C60
+ }
+@@ -145,7 +145,7 @@
+   if(!check(raw!=UINT32_MAX&&(raw&0x1f00u)==(sizes[i]<<8),Id(Det0+i),raw,f))return false;}
+  if(!check(n48vcn55::pipe1Dto(gV55Dto1,reference),Pipe1DtoRatio,gV55Dto1,f))return false;
+  const auto phase=dcn_rreg(&gDcn,a+0x85u),modulo=dcn_rreg(&gDcn,a+0x86u);
+- return check(phase==389880000u,PixelPhase,phase,f)&&check(modulo==720000000u,PixelModulo,modulo,f);
++ return check(phase==gV55P1Phase,PixelPhase,phase,f)&&check(modulo==720000000u,PixelModulo,modulo,f);   // 0.0.998: the captured mode's clock
+ }
+ void vcn60Health(){
+  // Worker context only. Exercise the actual health consumer during a dry run.
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn_service_abi.h k998/kernel/navi48-bringup/src/amd/vcn_service_abi.h
+--- k997/kernel/navi48-bringup/src/amd/vcn_service_abi.h	2026-11-22 06:45:07
++++ k998/kernel/navi48-bringup/src/amd/vcn_service_abi.h	2026-11-24 06:24:12
+@@ -80,6 +80,8 @@
+  uint32_t firmware_fence,wait_us,status[4]; /* raw registers, NOT typed codec success */
+  uint32_t width,height,pitch,chroma_offset,output_bytes,reason,reserved[2];
+ };
++/* 0.0.998: VP9 profile 2 (10-bit 4:2:0): CREATE profile 2; the output is P010 (pitch in bytes >= 2 * align(width, 256)), as HEVC Main10.
++ * A kernel before 0.0.998 refuses the CREATE (the bridge then leaves the stream to software). */
+ /* REVIEW 939: VP9 profile 0 (8-bit 4:2:0). CREATE: codec N48V_CODEC_VP9, profile 0, level 0, max_dpb N48V_VP9_SLOTS, even
+  * width / height (every frame of the session has this size: no reference scaling). DECODE: `pic` starts with struct n48v_vp9
+  * and is zero after it. The bitstream range is ONE frame starting at its uncompressed header (the caller splits superframes
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn_service_backend.inc k998/kernel/navi48-bringup/src/amd/vcn_service_backend.inc
+--- k997/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-22 06:45:07
++++ k998/kernel/navi48-bringup/src/amd/vcn_service_backend.inc	2026-11-24 06:24:12
+@@ -148,7 +148,7 @@
+    // (no show_existing_frame) and agrees with the caller's frame type and error-resilient bits.
+    if(vp9(s.config)){
+     if(!off){const unsigned b0=*reinterpret_cast<const uint8_t*>(scratch),f=reinterpret_cast<const n48v_vp9*>(&d->pic)->flags;
+-     if((b0&0xf8u)!=0x80u||((b0>>2)&1u)!=((f>>1)&1u)||(b0&1u)!=((f>>2)&1u)){o.reason=uint32_t(Code::Argument);return false;}}
++     if((b0&0xf8u)!=(vp9_10(s.config)?0x90u:0x80u)/* 0.0.998: profile 2 = 10 0 1 0 */||((b0>>2)&1u)!=((f>>1)&1u)||(b0&1u)!=((f>>2)&1u)){o.reason=uint32_t(Code::Argument);return false;}}
+    }else if(hevc(s.config))annexHevc.feed(reinterpret_cast<const uint8_t*>(scratch),n);   // REVIEW 941
+    else
+    // REVIEW 939-END
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn_service_message.cpp k998/kernel/navi48-bringup/src/amd/vcn_service_message.cpp
+--- k997/kernel/navi48-bringup/src/amd/vcn_service_message.cpp	2026-11-22 05:18:47
++++ k998/kernel/navi48-bringup/src/amd/vcn_service_message.cpp	2026-11-24 06:24:12
+@@ -70,6 +70,11 @@
+  for(unsigned a=0;a<8;++a)for(unsigned b=0;b<4;++b)for(unsigned c=0;c<2;++c)v->lf_adj_level[a][b][c]=p.lf_level[a][b][c];
+  v->base_qindex=p.base_qindex;v->y_dc_delta_q=p.y_dc_delta_q;v->uv_ac_delta_q=p.uv_ac_delta_q;v->uv_dc_delta_q=p.uv_dc_delta_q;
+  v->log2_tile_cols=p.log2_tile_cols;v->log2_tile_rows=p.log2_tile_rows;v->chroma_format=1;
++ if(vp9_10(s.config)){   // 0.0.998: profile 2 into a P010 target (Mesa get_vp9_msg: p010_mode 1, msb_mode 1), sizes as HEVC Main10 here
++  d->dt_pitch=l.pitch/2;d->dt_uv_pitch=l.pitch/4;
++  t->dpbLumaAlignedSize=l.dpbPitch*l.dpbH*2;t->dpbChromaAlignedSize=l.dpbPitch*l.dpbH;
++  v->bit_depth_luma_minus8=2;v->bit_depth_chroma_minus8=2;v->p010_mode=1;v->msb_mode=1;
++ }
+  for(unsigned i=0;i<3;++i){v->frame_refs[i]=uint8_t(p.ref_slot[i]);v->ref_frame_sign_bias[i]=p.sign_bias[i];}
+  v->compressed_header_size=p.compressed_bytes;v->uncompressed_header_size=p.header_bytes;
+  if(p.flags&0x80u){
+diff -ruN -x build-* -x *.o -x fw -x .DS_Store k997/kernel/navi48-bringup/src/amd/vcn_service_pure.h k998/kernel/navi48-bringup/src/amd/vcn_service_pure.h
+--- k997/kernel/navi48-bringup/src/amd/vcn_service_pure.h	2026-11-22 06:45:25
++++ k998/kernel/navi48-bringup/src/amd/vcn_service_pure.h	2026-11-24 06:24:12
+@@ -30,6 +30,10 @@
+ static_assert(Vp9Probs+sizeof(n48vcn46::rvcn_dec_vp9_probs_segment_t)<=4096u&&
+  72u+sizeof(n48vcn46::rvcn_dec_message_decode_t)+sizeof(n48vcn46::rvcn_dec_message_dynamic_dpb_t2_t)+sizeof(n48vcn46::rvcn_dec_message_vp9_t)<=Vp9Probs,"VP9 message page");
+ inline bool vp9(const n48v_create&c){return c.codec==N48V_CODEC_VP9;}
++// 0.0.998: VP9 profile 2 (10-bit 4:2:0, YouTube HDR). As HEVC Main10: P010 output (two bytes per sample), reference areas twice
++// the 8-bit size; hardware context = Mesa's VP9 context + 8 * 2 * 4096 (calc for PIPE_VIDEO_PROFILE_VP9_PROFILE2).
++inline bool vp9_10(const n48v_create&c){return c.codec==N48V_CODEC_VP9&&c.profile==2;}
++constexpr uint32_t Vp9Context10=Vp9Context+8u*2u*4096u;
+ // REVIEW 939-END
+ // REVIEW 941-BEGIN: HEVC Main. Message page: decode message + dynamic reference table + codec message below HevcIts, the
+ // scaling lists (Mesa rvcn_dec_hevc_its_t) at HevcIts. References are Mesa tier 2 as for VP9 (one storage area per slot).
+@@ -40,13 +44,13 @@
+ // REVIEW 942: HEVC Main10 (profile 2): 10-bit samples in 16-bit words (P010: the value in the upper bits), so a picture row is
+ // twice as many bytes as it has samples; reference pictures take two bytes per sample too (Mesa's P010 reference surfaces).
+ inline bool hevc10(const n48v_create&c){return c.codec==N48V_CODEC_HEVC&&c.profile==2;}
+-inline uint32_t rowBytes(const n48v_create&c){return hevc10(c)?c.width*2u:c.width;}
++inline uint32_t rowBytes(const n48v_create&c){return (hevc10(c)||vp9_10(c))?c.width*2u:c.width;}
+ // REVIEW 941-END
+ inline bool createValid(const n48v_create&c){
+  if(enc(c))return encCreateValid(c);   // REVIEW 955
+  // REVIEW 939
+  if(c.codec==N48V_CODEC_VP9)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+-    !c.profile&&!c.level&&c.max_dpb==N48V_VP9_SLOTS;
++    (c.profile==0||c.profile==2/* 0.0.998: 10-bit */)&&!c.level&&c.max_dpb==N48V_VP9_SLOTS;
+  // REVIEW 941
+  if(c.codec==N48V_CODEC_HEVC)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+     (c.profile==1||c.profile==2/* REVIEW 942: Main10 */)&&!c.level&&c.max_dpb>=2&&c.max_dpb<=17;
+@@ -58,6 +62,13 @@
+  Layout l{};if(!createValid(c))return l;
+  if(enc(c))return encLayout(c);   // REVIEW 955
+  // REVIEW 939-BEGIN: the reference areas are whole pages each (dpb / max_dpb), 64-aligned as Mesa's VCN 5 alignment.
++ if(vp9_10(c)){   // 0.0.998: pitch in bytes, 256 samples per alignment step as the 8-bit VP9 output
++  l.codedW=align(c.width,8);l.codedH=align(c.height,8);l.pitch=2u*align(c.width,256);
++  l.chroma=l.pitch*align(c.height,64);l.output=align(l.chroma*3/2,4096);
++  l.dpbPitch=align(c.width,64);l.dpbUV=l.dpbPitch/2;l.dpbH=align(c.height,64);
++  l.dpb=align(l.dpbPitch*l.dpbH*3,4096)*c.max_dpb;
++  l.hw=Vp9Context10;l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
++ }
+  if(vp9(c)){
+   l.codedW=align(c.width,8);l.codedH=align(c.height,8);l.pitch=align(c.width,256);
+   l.chroma=l.pitch*align(c.height,64);l.output=align(l.chroma*3/2,4096);
+@@ -144,7 +155,7 @@
+  uint32_t encPictures,encRecon,encRc,encBytes;   // REVIEW 955: pictures since the last sequence start, last written reconstructed picture, rate mode, last frame size
+ };
+ inline bool outputValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){
+- if(d.output_pitch<(hevc10(c)?2u*align(c.width,128):align(c.width,256))/* REVIEW 942 */||d.output_pitch>16384||(d.output_pitch&255)||
++ if(d.output_pitch<(hevc10(c)?2u*align(c.width,128):vp9_10(c)?2u*align(c.width,256):align(c.width,256))/* REVIEW 942, 0.0.998 */||d.output_pitch>16384||(d.output_pitch&255)||
+     (d.output_offset&4095)||(d.output_chroma_offset&4095)||d.output_chroma_offset<uint64_t(d.output_pitch)*c.height)return false;
+  return span(d.output_offset,uint64_t(d.output_chroma_offset)+uint64_t(d.output_pitch)*(c.height/2),cap);
+ }

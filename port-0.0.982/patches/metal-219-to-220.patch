@@ -1,0 +1,118 @@
+--- metal-build/src/Navi48Device.m.219final	2026-11-23 07:44:51
++++ metal-build/src/Navi48Device.m	2026-11-23 08:03:59
+@@ -21,6 +21,7 @@
+ #include <stdarg.h>
+ #include <string.h>
+ #include <dlfcn.h>
++#include <mach-o/loader.h>
+ #include <os/lock.h>   // Metal 179
+ #include <sys/stat.h>
+ #include <mach-o/dyld.h>   // Metal 131: _NSGetExecutablePath (late admission)
+@@ -1166,7 +1167,8 @@
+ // above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
+ // 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
+ // 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
+-static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) ? 1 : 0; return v == 1; }
++static BOOL n48cl220_process(void);
++static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = ((n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) || n48cl220_process()) ? 1 : 0; return v == 1; }   // Metal 220: + OpenCL processes
+ static void n48_pool_latch(void) {
+     static int done; if (done) return; done = 1;
+     N48P.on = access(N48_POOL_FILE, F_OK) == 0 || access(N48_POOL_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-pool-off disables
+@@ -3588,6 +3590,39 @@
+     const int r = n48tw214_rule();
+     return r == 2 || (r == 1 && atomic_load_explicit(&n48tw214_mark, memory_order_relaxed));
+ }
++// Metal 220 (23 Nov 2026): Apple's OpenCL (AppleMetalOpenGLRenderer) backs every cl_mem with its own page-aligned memory wrapped by
++// -newBufferWithBytesNoCopy:length:options:0x100010 (Managed + its private bit 20). The bundle imported that memory as host memory, so
++// every kernel read it over PCIe: a 512 MiB copy kernel ran at 43 GB/s, Geekbench OpenCL scored 7684. Managed lets the GPU keep its own
++// copy, and GLD keeps the contract (clEnqueueRead/WriteBuffer are blits; it synchronizes like on every Mac with a discrete GPU), so such
++// a buffer becomes a twin (Metal 200): video memory for the GPU, the client's memory as the CPU copy. Prototype (lol-test/ocl/twin220.m):
++// 517 GB/s, Geekbench OpenCL 55462, 11 of 11 validate. Also for the no-copy Managed buffers of processes that keep the Managed contract
++// (Metal 214 mark). Never WindowServer / system programs. >= 1 MiB only. Kill file /private/tmp/n48m-notwin220 (read once).
++// Metal 220: the caller is Apple's OpenGL / OpenCL renderer (AppleMetalOpenGLRenderer). Neither API promises the contents of a new
++// buffer, and it wraps a caller's memory for every clEnqueueRead/WriteBuffer (see below).
++static BOOL n48gld220_caller(void *ra) {
++    static uintptr_t lo, hi; static _Atomic int state;   // 0 unknown, 1 known
++    if (!ra) return NO;
++    if (atomic_load(&state) == 1) return (uintptr_t)ra >= lo && (uintptr_t)ra < hi;
++    Dl_info i; if (!dladdr(ra, &i) || !i.dli_fname || !strstr(i.dli_fname, "AppleMetalOpenGLRenderer")) return NO;
++    const struct mach_header_64 *mh = (const struct mach_header_64 *)i.dli_fbase; uintptr_t slide = 0, top = 0;
++    const struct load_command *lc = (const struct load_command *)(mh + 1);
++    for (uint32_t k = 0; k < mh->ncmds; k++, lc = (const struct load_command *)((const char *)lc + lc->cmdsize))
++        if (lc->cmd == LC_SEGMENT_64) { const struct segment_command_64 *sg = (const void *)lc; if (!strcmp(sg->segname, "__TEXT")) { slide = (uintptr_t)mh - (uintptr_t)sg->vmaddr; top = (uintptr_t)sg->vmaddr + sg->vmsize; } }
++    if (top) { lo = (uintptr_t)mh; hi = top + slide; atomic_store(&state, 1); }
++    return YES;
++}
++// Metal 220: an OpenCL process (OpenCL.framework loaded when the device opens): whole allocations up to 256 MiB are recycled as for
++// Adobe (Metal 204): GLD makes a new staging buffer for every clEnqueueRead/WriteBuffer, 128 MiB took 67 ms (fresh allocation) each time.
++static BOOL n48cl220_process(void) {
++    static int v = -1;
++    if (v < 0) { void *h = dlopen("/System/Library/Frameworks/OpenCL.framework/OpenCL", RTLD_NOLOAD | RTLD_LAZY); v = h && !n48_is_ws() && access("/private/tmp/n48m-nobigpool", F_OK) != 0; if (h) dlclose(h); }
++    return v == 1;
++}
++static BOOL n48tw220_want(NSUInteger opts, NSUInteger len) {
++    static int off = -1; if (off < 0) off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
++    if (off || ((opts >> 4) & 0xF) != 1 || (uint64_t)len < N48TW_MIN_BYTES || n48tw214_rule() == 0) return NO;
++    return (opts & (1ull << 20)) != 0 || n48tw_on();
++}
+ static void n48_full_barrier(VkCommandBuffer cb);
+ @class N48Buffer;
+ @interface N48Buffer : _MTLResource {
+@@ -3610,6 +3645,7 @@
+ - (BOOL)n48Imported;
+ - (BOOL)n48Twin;   // Metal 200
+ - (void)n48DidModify:(NSRange)r;   // Metal 214
++- (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;   // Metal 220
+ - (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt;   // Metal 215
+ - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
+@@ -3806,6 +3842,14 @@
+     return self;
+ }
+ - (BOOL)n48Imported { return _imported; }
++// Metal 220: a video-memory buffer whose CPU copy is a client's no-copy memory (see n48tw220_want).
++- (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {
++    self = [self initWithDevice:dev length:len options:(opts & ~(NSUInteger)0xF0) | (NSUInteger)MTLResourceStorageModePrivate | N48_OPT_NOZERO error:err];
++    if (!self) return nil;
++    _tw = cpu; _ptr = [cpu contents]; _opts = opts;
++    [self n48DidModify:NSMakeRange(0, len)];   // what the client's memory holds now
++    return self;
++}
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid {
+     _hpHeap = h; _hpOff = o; _hpSize = sz; _hpId = bid;
+     if (!_noacct && !_imported) { atomic_fetch_sub(&n48_alloc_total, (uint64_t)_asz); _noacct = YES; }
+@@ -12315,6 +12359,7 @@
+         return nil;
+     }
+     NSError *err = nil;
++    if (n48gld220_caller(__builtin_return_address(0)) && access("/private/tmp/n48m-nozero220-off", F_OK) != 0) options |= N48_OPT_NOZERO;   // Metal 220: OpenGL / OpenCL promise no initial contents
+     N48Buffer *b = [[N48Buffer alloc] initWithDevice:self length:length options:options error:&err];
+     if (!b) N48LOG("newBuffer: failed: %s", err.localizedDescription.UTF8String);
+     return b;
+@@ -12468,6 +12513,26 @@
+ // ---- 12: client-memory buffers and textures (QuartzCore: -newTiledTextureWithBytesNoCopy:length:descriptor:offset:bytesPerRow:, 4 per second at the login screen) ----
+ - (id)newBufferWithBytesNoCopy:(void *)p length:(NSUInteger)len options:(MTLResourceOptions)o deallocator:(void (^)(void *, NSUInteger))d {
+     N48LOGR("newBufferWithBytesNoCopy:length:%lu options:0x%lx", (unsigned long)len, (unsigned long)o);
++    // Metal 220: GLD wraps the caller's memory (Shared + its bit 20) for every clEnqueueRead/WriteBuffer; importing it pins the pages each
++    // time (1 MiB: 2.9 ms, 0.4 GB/s). Refused below 64 MiB, GLD copies through its own staging buffer (1 MiB: 0.27 ms); larger wraps stay
++    // imported (its staging path is slower there). /private/tmp/n48m-wrap220 keeps every wrap.
++    if (((o >> 4) & 0xF) == 0 && (o & (1ull << 20)) && len < (64u << 20) && n48gld220_caller(__builtin_return_address(0)) && access("/private/tmp/n48m-wrap220", F_OK) != 0) {
++        N48_ONCE("Metal 220: transient no-copy wraps of OpenCL / OpenGL (< 64 MiB) are refused; the renderer copies through its staging buffer");
++        return nil;   // a refused buffer never owned the memory: the deallocator is not called
++    }
++    if (n48tw220_want(o, len)) {   // Metal 220
++        NSError *e2 = nil; N48Buffer *cpu = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:p length:len options:o & ~(NSUInteger)0xF0 deallocator:d error:&e2];
++        if (cpu) {
++            N48Buffer *t = [[N48Buffer alloc] initN48TwinOfNoCopy:cpu device:self length:len options:o error:&e2];
++            if (t) {
++                static _Atomic uint64_t n, by; const uint64_t k = atomic_fetch_add(&n, 1) + 1, b2 = atomic_fetch_add(&by, (uint64_t)len) + (uint64_t)len;
++                if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 220: no-copy Managed buffer #%llu (%lu bytes, options 0x%lx) got a video-memory twin (%llu MiB so far)", (unsigned long long)k, (unsigned long)len, (unsigned long)o, (unsigned long long)(b2 >> 20));
++                return t;
++            }
++            N48LOG("Metal 220: video-memory twin refused (%s): the no-copy buffer stays host memory", e2.localizedDescription.UTF8String ?: "?");
++            return cpu;   // owns the memory now (its deallocator runs at its release)
++        }
++    }
+     NSError *e = nil; N48Buffer *b = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:p length:len options:o deallocator:d error:&e];
+     if (!b) N48LOG("newBufferWithBytesNoCopy: NIL: %s", e.localizedDescription.UTF8String);   // a refused buffer never owned the memory: the deallocator is NOT called
+     return b;

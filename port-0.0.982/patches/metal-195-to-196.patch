@@ -1,0 +1,29 @@
+--- src/Navi48Device.m.195	2026-11-22 06:25:34
++++ src/Navi48Device.m	2026-11-22 06:38:02
+@@ -5557,6 +5557,17 @@
+     return -1;
+ }
+ // Static (constexpr) sampler state from a reflection entry -> N48SampCfg (Metal enum values).
++// Metal 196: a constexpr coord::pixel sampler is NOT an unnormalized VkSampler for applications. The translator lowers every sample through
++// such a sampler itself: texel fetches (nearest, integer, bicubic, the four-fetch linear emulation) or, for a 2D clamp-to-edge linear sample
++// without mips, the hardware filter at uv = coord / size (metal2vulkan sample.rs pixel_linear_hw_coord: "the VkSampler behind a
++// pixel-coordinate Metal sampler is a normalized VkSampler"). An unnormalized VkSampler divided the coordinate twice: every pixel read the
++// top-left texel (lol-test/tgmem smp4: x 0..255 -> 0..1). Premiere's MotionKernel (every clip on a timeline) gave a flat colour.
++// WindowServer keeps the old answer. Kill file: /Library/GPUBundles/Navi48Metal.pixunnorm or /private/tmp/n48m-pixunnorm.
++static BOOL n48px196_unnorm(void) {
++    static int v = -1;
++    if (v < 0) v = (n48_is_ws() || access("/Library/GPUBundles/Navi48Metal.pixunnorm", F_OK) == 0 || access("/private/tmp/n48m-pixunnorm", F_OK) == 0) ? 1 : 0;
++    return v == 1;
++}
+ static BOOL n48_static_cfg(NSDictionary *ss, N48SampCfg *c, NSError **err) {
+     static const char *const filt[] = { "Nearest", "Linear", NULL }, *const mip[] = { "None", "Nearest", "Linear", NULL };
+     static const char *const addr[] = { "ClampToEdge", "MirrorClampToEdge", "Repeat", "MirroredRepeat", "ClampToZero", "ClampToBorder", NULL };   // index = MTLSamplerAddressMode
+@@ -5567,7 +5578,7 @@
+     if (mf < 0 || gf < 0 || mp < 0 || a1 < 0 || a2 < 0 || a3 < 0 || cf < 0 || bc < 0) {
+         if (err) *err = n48_err(73, [NSString stringWithFormat:@"static sampler state not understood: %@", ss]); return NO; }
+     *c = (N48SampCfg){ .minF = mf, .magF = gf, .mipF = mp, .as = a1, .at = a2, .ar = a3, .border = bc,
+-        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"], .lodMin = [ss[@"lod_min_clamp"] floatValue], .lodMax = [ss[@"lod_max_clamp"] floatValue] };
++        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"] && n48px196_unnorm(), .lodMin = [ss[@"lod_min_clamp"] floatValue], .lodMax = [ss[@"lod_max_clamp"] floatValue] };
+     // JSON compare index -> MTLCompareFunction: Less 1, Equal 2, LessEqual 3, Greater 4, NotEqual 5, GreaterEqual 6, Always 7 (== table index for 1..7)
+     return YES;
+ }

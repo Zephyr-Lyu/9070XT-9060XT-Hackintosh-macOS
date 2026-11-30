@@ -1,0 +1,2 @@
+# RX 9060 XT (Navi 44): being ported. The driver only identifies the card (read-only survey) until a step is released.
+navi48bringup=1

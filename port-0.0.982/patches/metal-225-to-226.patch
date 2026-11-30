@@ -1,0 +1,97 @@
+--- src/Navi48Device.m.225	2026-11-24 04:42:04
++++ src/Navi48Device.m	2026-11-24 05:02:53
+@@ -1999,13 +1999,10 @@
+ #define N48_HOLD_FILE "/private/tmp/n48m-hold"   // native #12 P3 present hold: absent = OFF (today's behaviour); present = ON, content "1".."8" = H in ms, else 3; polled every 1 s
+ static struct { _Atomic int on, ms; uint64_t held, held_sup, held_pres, hold_ns; } N48H;   // switch state (atomics); counters are written by the present queue under N48S.mu
+ #define N48S_FOURCC_BGRA 0x42475241u   // 'BGRA'
+-#ifndef N48N_SEL_SCAN_PRESENT
+-#define N48N_SEL_SCAN_PRESENT 12u   /* Navi48NativeABI.h: in [0] slot [1] flags (bit 0 = ARGB2101010 since kext 0.0.996) */
+-#endif
+ #define N48S_FOURCC_L10R 0x6c313072u   // Metal 225 (HDR stage 3): 'l10r' = ARGB2101010 little-endian, CoreDisplay's 10-bit display surface
+ // Metal 225: the format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
+-// when it is presented: the kernel (0.0.996) switches the DP plane(s) to the slot's format right before the flip. A 0.0.995 kernel refuses
+-// the 10-bit present: the kill file /private/tmp/n48m-no10bit keeps every present at 8 (and the 10-bit surfaces are then not classified).
++// when it is presented (n48s_fmt_note, Metal 226): the kernel (0.0.997) switches the DP plane(s) to the slot's format right before the flip.
++// The kill file /private/tmp/n48m-no10bit: 10-bit display surfaces are not classified (only for a kernel that does not advertise them).
+ static _Atomic uint8_t n48s_slotfmt[N48N_SCAN_MAX_SLOTS];
+ static int n48s_10bit_on(void) { static _Atomic int v; int x = atomic_load(&v); if (!x) { x = access("/private/tmp/n48m-no10bit", F_OK) == 0 ? 2 : 1; atomic_store(&v, x); } return x == 1; }
+ 
+@@ -2156,6 +2153,26 @@
+     if (rc) return rc;
+     if (no != 2) return -EIO;
+     *slot = (uint32_t)o[0]; *mc = o[1]; return 0;
++}
++// Metal 226 (HDR stage 3b): how the kernel learns that a DP slot holds ARGB2101010. The Vulkan library's exports refuse every way a present
++// could carry it (radv_darwin_n48n_call answers -1 for selector 12 and -EINVAL for a DP frame request with reserved0 set, both WITHOUT
++// calling the kernel: that was Metal 225's failed present -> FAIL CLOSED -> no desktop). Selectors 22..26 pass through unchanged, so the
++// format is a NOTE of its own (kext 0.0.997: selector 24, instance 0, flags 0x100 | 1) sent before the present. A 10-bit slot is noted
++// before EVERY present (the kernel forgets its notes at each console restore, and one call per frame is noise); an 8-bit slot only when
++// the kernel was last told 10. A note that fails is never a present failure: the frame is presented as before (wrong colours at worst).
++static _Atomic uint8_t n48s_kfmt[N48N_SCAN_MAX_SLOTS];
++static _Atomic int n48s_fmt_fail;
++static void n48s_fmt_note(int slot, uint64_t sid) {
++    if (slot < 0 || slot >= (int)N48N_SCAN_MAX_SLOTS || !N48X.call) return;
++    const uint8_t f = atomic_load(&n48s_slotfmt[slot]) == 10 ? 10 : 8;
++    if (f == 8 && atomic_load(&n48s_kfmt[slot]) != 10) return;
++    if (atomic_load(&n48s_fmt_fail) >= 8) return;   // a kernel without the note (<= 0.0.996): stop asking
++    const uint64_t in[3] = { 0, sid, 0x100ull | (f == 10 ? 1ull : 0ull) }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
++    const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
++    if (rc == 0) {
++        atomic_store(&n48s_fmt_fail, 0);
++        if (atomic_exchange(&n48s_kfmt[slot], f) != f) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) N48LOG("scanout: kernel noted DP slot %d as %s; it scans %llu bpc%s", slot, f == 10 ? "ARGB2101010" : "ARGB8888", (unsigned long long)o[0], o[2] ? " (10-bit latched OFF in the kernel for this boot)" : ""); }
++    } else { const int k = atomic_fetch_add(&n48s_fmt_fail, 1); N48LOG("scanout: the kernel refused the format note for DP slot %d (%s) rc %d (%d of 8): the frame is presented anyway", slot, f == 10 ? "ARGB2101010" : "ARGB8888", rc, k + 1); }
+ }
+ static int n48x_k_present(int inst, uint32_t slot, uint64_t o[3]) { const uint64_t in[3] = { (uint64_t)inst, slot, 0 }; uint32_t no = 3; return N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL) ?: (no == 3 ? 0 : -EIO); }
+ static int n48x_k_status(int inst, struct n48n_scan_status *st, uint64_t o[4]) {
+@@ -2758,6 +2775,7 @@
+     uint64_t cmc = 0, fc = 0;
+     int rc = N48S.fa(N48R.dev, &cmc, &fc);
+     if (rc) { char m[64]; snprintf(m, sizeof m, "scanout_acquire rc %d", rc); n48s_off_locked(N48DF_R_ERROR, m); return NO; }
++    atomic_store(&n48s_fmt_fail, 0); for (unsigned k_ = 0; k_ < N48N_SCAN_MAX_SLOTS; k_++) atomic_store(&n48s_kfmt[k_], 0);   // Metal 226: a new acquisition: the kernel's notes start at ARGB8888
+     n48df_mark_acquired(&N48S.sm);
+     int i = 0; char why[160] = "";
+     for (; i < N48DF_MAX_SLOTS; i++) {
+@@ -3298,13 +3316,13 @@
+             uint64_t tp0_ = n48_now();
+             int rc, returnBusy=0, lateSkip=0;   // Metal 32: this present was refused because the kernel is taking the frames back; Metal 42: the kernel skipped it
+             long long dpfFault=-1, dpfActive=-1; uint64_t dpfUs=0;   // Metal 34 (A1/M1): the kernel's reply to a failed DP present, for the FAIL CLOSED line
++            if(!xinst)n48s_fmt_note(slot,sids[slot]);   // Metal 226: the kernel learns the slot's format BEFORE its present; the present calls are Metal 224's, unchanged
+             if(!xinst&&N48S.dpFrameActive){
+                 // complete_held has consumed metadata; reserve the completed
+                 // staging bytes again BEFORE dropping the producer mutex.
+                 // No new plan may overwrite them until SDMA proves completion.
+                 sm->inflight[slot]=1;
+                 struct n48dpf_request q=n48s_dp_frame_request_locked(sids[slot],ticket);
+-                if (slot < (int)N48N_SCAN_MAX_SLOTS && atomic_load(&n48s_slotfmt[slot]) == 10) q.reserved0 = 1u;   // Metal 225: the slot holds ARGB2101010 (kernel 0.0.996)
+                 struct n48dpf_reply f;
+                 pthread_mutex_unlock(&N48S.mu);
+                 const uint64_t tq0=n48_now();
+@@ -3329,10 +3347,6 @@
+                 else {if(rc==-ETIME)N48LOG("scanout: DP frames skipped for %llu s without a present (%llu in this streak): giving up as before",
+                         (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)N48DL.streak);
+                     n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
+-            }else if(!xinst&&slot<(int)N48N_SCAN_MAX_SLOTS&&atomic_load(&n48s_slotfmt[slot])==10){
+-                // Metal 225: a 10-bit slot is presented straight to the kernel with flags bit 0 (RADV's export always sends 0)
+-                const uint64_t in[2]={sids[slot],1ull};uint32_t no=3;
+-                rc=N48X.call(N48R.dev,N48N_SEL_SCAN_PRESENT,in,2,NULL,0,o,&no,NULL,NULL)?:(no==3?0:-EIO);
+             }else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);
+             n48cbl_present(tp0_, n48_now(), sid, seq, slot, rc);   // Stage 0b (no-op unless /private/tmp/n48m-cblog exists)
+             if (rc == 0) n48df_count_present_cls(sm, cls);
+@@ -8224,7 +8238,7 @@
+     int k = -1, fr = -1;
+     for (int i = 0; i < 6; i++) { if (N48S.simg[i].img != VK_NULL_HANDLE && N48S.simg[i].fmt == fmt && N48S.simg[i].w == pw && N48S.simg[i].h == ph) k = i; else if (N48S.simg[i].img == VK_NULL_HANDLE && fr < 0) fr = i; }
+     if (k >= 0) out = N48S.simg[k].img;
+-    else if (fr >= 0 && !N48S.sbad) {
++    else if (fr >= 0 && N48S.sbad != (int)fmt) {   // Metal 226: the refusal is remembered per format (a 10-bit format that cannot be scaled must not stop the 8-bit copies)
+         VkFormatProperties fp = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, fmt, &fp);
+         const VkFormatFeatureFlags sf = srcLinear ? fp.linearTilingFeatures : fp.optimalTilingFeatures, sneed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                                    dneed = VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+@@ -8246,7 +8260,7 @@
+         else {
+             if (mem != VK_NULL_HANDLE) vkFreeMemory(N48R.dev, mem, NULL);
+             if (im != VK_NULL_HANDLE) vkDestroyImage(N48R.dev, im, NULL);
+-            N48S.sbad = 1;
++            N48S.sbad = (int)fmt;
+             N48LOG("scanout: scaled copy UNAVAILABLE for vk format %d (result %d; source %s features 0x%x need 0x%x, destination features 0x%x need 0x%x): larger display surfaces are not copied", fmt, r, srcLinear ? "linear" : "optimal", sf, sneed, fp.optimalTilingFeatures, dneed);
+         }
+     }

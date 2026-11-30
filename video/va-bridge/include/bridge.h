@@ -1,0 +1,97 @@
+#pragma once
+#include "h264_stream.h"
+#include "vp9_stream.h"
+#include "hevc_stream.h"
+
+/* SDK-neutral transport. A host test cannot reach IOKit: it links fake_io.c,
+ * never native_iokit.c. These are internal interfaces, not AVD structures. */
+struct n48_io {
+    void *opaque;
+    int (*open)(void *, uint32_t *connection);
+    int (*close)(void *, uint32_t connection);
+    int (*call)(void *, uint32_t, uint32_t selector,
+                const uint64_t *, uint32_t, const void *, size_t,
+                uint64_t *, uint32_t *, void *, size_t *);
+    int (*map)(void *, uint32_t, uint32_t bo, uint8_t **, size_t *);
+    int (*unmap)(void *, uint32_t, uint32_t bo, uint8_t *);
+    void (*log)(void *, const char *stage, int status, uint32_t reason);
+    /* Diagnostic registry state is shared/advisory, never submission evidence. */
+    void (*diagnostic)(void *, uint32_t connection, uint32_t selector);
+    int (*wait_ms)(void *, unsigned milliseconds);
+    int (*wait_us)(void *, unsigned microseconds);   /* 0.4.6, optional: a finer wait for the first retries (else wait_ms) */
+};
+
+/* Existing SDK kIOReturnBusy; this is not a kernel ABI extension. */
+#define N48_NATIVE_BUSY UINT32_C(0xe00002d5)
+/* 0.4.4 (17 Nov 2026): the kernel decoder service runs ONE call at a time and answers Busy to every other caller meanwhile. With a
+ * second player (Edge decoding 4K while VLC opens a film) a caller meets Busy for the length of the other's picture (6..8 ms for 4K,
+ * up to ~1.3 s for the first picture of a session). Five attempts 2 ms apart gave up within 8 ms, and STATUS was not retried at all:
+ * VLC's decoder asked for the status once, was told Busy and fell back to software. Now every service call is retried, 1 ms apart,
+ * for up to 2 s. */
+#define N48_BUSY_ATTEMPTS 2000u
+#define N48_BUSY_DELAY_MS 1u
+/* 0.4.6 (17 Nov 2026, VLC + Edge playing together: 11,000 Busy answers in two minutes): a Busy that is retried is NORMAL when two
+ * players share the service. It is no longer logged or diagnosed (each one cost an error log line and a registry read in the
+ * waiting decoder), and the first N48_BUSY_FAST retries wait N48_BUSY_FAST_US instead of a whole millisecond. Only a call that
+ * finally fails is reported. */
+/* 0.5.6: 50 us steps (were 200 us x 40): during an export the decoder meets the encoder's job at nearly every picture and slept
+ * 200 us each time; the fast window stays 8 ms. */
+#define N48_BUSY_FAST 160u
+#define N48_BUSY_FAST_US 50u
+#define N48_COPY_PARTS 3u   /* 0.5.6: bands of a big picture copied in parallel (nv12.c) */
+
+/* Both planes live in ONE caller-owned mapping. Offsets may include a gap;
+ * row pitches may differ. Only active width bytes in each row are written. */
+struct n48_nv12_view {
+    uint8_t *base;
+    size_t bytes, y_offset, uv_offset, y_pitch, uv_pitch;
+    uint32_t width, height;
+};
+int n48_nv12_valid(const struct n48_nv12_view *);
+int n48_nv12_copy(const struct n48_nv12_view *dst,
+                  const struct n48_nv12_view *src);
+
+enum n48_result {
+    N48_OK = 0, N48_ERROR = -1, N48_ARGUMENT = -2, N48_BUSY = -3,
+    N48_UNSUPPORTED = -4, N48_DEAD = -5
+};
+struct n48_completion { uint64_t fence, cookie; int32_t poc; };
+struct n48_bridge;
+struct n48_bridge *n48_bridge_new(const struct n48_io *);
+/* Synchronous. CREATE/DECODE retry only definite native Busy (nothing submitted),
+ * at most five attempts with four 2 ms delays. Other errors never retry.
+ * Success means confirmed fence + copied pixels. cookie belongs to the caller. */
+int n48_bridge_decode(struct n48_bridge *, const uint8_t *, size_t,
+                      const struct n48_nv12_view *, uint64_t cookie,
+                      struct n48_completion *);
+/* VP9 (kernel 0.0.939+): ONE frame (split superframes with n48_vp9_split). A decoded frame is written to dst (hidden
+ * frames too: the caller decides what to show). show_existing_frame decodes nothing: the result names the stored
+ * picture (slot + fence of an earlier result) and dst is left alone. A key frame of another size replaces the session. */
+struct n48_vp9_result { uint64_t fence; uint32_t slot, width, height; uint8_t decoded, show, show_existing, key; };
+int n48_bridge_decode_vp9(struct n48_bridge *, const uint8_t *frame, size_t bytes,
+                          const struct n48_nv12_view *dst, struct n48_vp9_result *);
+/* HEVC Main (kernel 0.0.941+). `in` = what the parameter sets and the slice header say (include/hevc_stream.h), au =
+ * the picture's slice segment NAL units (Annex B), lists = 992 bytes of scaling lists (Mesa rvcn_dec_hevc_its_t) or NULL.
+ * The kernel session is created at the first picture (its buffering comes from the SPS); another size / buffering at an
+ * IRAP picture replaces it. */
+struct n48_hevc_result { uint64_t fence; uint32_t slot, missing; int32_t poc; };
+int n48_bridge_decode_hevc(struct n48_bridge *, const struct n48_hevc_in *in, const uint8_t *au, size_t bytes,
+                           const uint8_t *lists, const struct n48_nv12_view *dst, struct n48_hevc_result *);
+/* After n48_bridge_connect: reply flags of the service (N48V_FLAG_HEVC = the kernel decodes HEVC). */
+uint32_t n48_bridge_service_flags(const struct n48_bridge *);
+/* Creates the VP9 kernel session NOW (decoder creation time): a kernel without VP9, a size outside the service or no
+ * session left then fail the creation instead of the first picture. */
+int n48_bridge_start_vp9(struct n48_bridge *, uint32_t width, uint32_t height, int ten /* 0.5.7: profile 2 (a 10-bit output format) */);
+/* 0.4.5: is there room in the kernel decoder service for a session like `config` RIGHT NOW? Creates such a session and gives it
+ * back at once (the connection stays). H.264 and HEVC sessions are made at the first picture (their buffering comes from the
+ * parameter sets), and a refusal there cannot be turned into software decode any more: AppleGVA ignores it and hands out unwritten
+ * (green) pictures. Asked while the decoder is being created, a refusal still makes VideoToolbox take its software decoder.
+ * N48_OK = a session of this size was created and released; anything else = refuse the decoder. */
+int n48_bridge_probe(struct n48_bridge *, const struct n48v_create *config);
+/* Caller must exclude destruction from all other calls, as with free(). */
+int n48_bridge_free(struct n48_bridge *);
+struct n48_h264 *n48_bridge_parser(struct n48_bridge *);
+int n48_bridge_connect(struct n48_bridge *);
+void n48_bridge_timing(const struct n48_bridge *, uint64_t *call_ns, uint64_t *copy_ns, uint64_t *kernel_us);
+uint64_t n48_bridge_wait_us(const struct n48_bridge *);
+const char *n48_reason_name(uint32_t);

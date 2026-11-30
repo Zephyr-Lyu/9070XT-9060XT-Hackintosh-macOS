@@ -1,0 +1,84 @@
+--- src/Navi48Device.m.204	2026-11-22 09:23:44
++++ src/Navi48Device.m	2026-11-22 09:35:37
+@@ -3573,6 +3573,7 @@
+     BOOL _noacct;   // heap resource: the heap's size is in n48_alloc_total, not this buffer's memory
+     N48Mem _pm; BOOL _pooled;   // P1: the memory comes from the pool (slab range / recycled allocation / own allocation made through n48_mem_alloc); _vkmem is then NULL
+     void (^_deallocator)(void *, NSUInteger); BOOL _imported;   // no-copy buffer: client memory imported as host memory; the block is called once, at release
++    dispatch_group_t _impG; N48Buffer *_impFB;   // Metal 206: the import runs in the background (left when it is done); the stand-in buffer of a failed one
+     // Metal 52 BEGIN buffer_ivar: step B. This buffer and its memory were created for a device address.
+     BOOL _m3bda;
+     // Metal 52 END buffer_ivar
+@@ -3606,6 +3607,25 @@
+     atomic_fetch_add(&n48af_pending, 1);
+     dispatch_async(q, ^{ work(); atomic_fetch_sub(&n48af_pending, 1); });
+ }
++// Metal 206: the import of a no-copy buffer in the background. With 204 Premiere's render thread spent 66 % of its time (22 Nov 09:21) inside
++// newBufferWithBytesNoCopy for each decoded 4K NV12 frame (kernel wire + page list + GPU VA map, ~3 ms); it registers the frame's memory first,
++// has the decoder fill it and uses it on the GPU afterwards. So the buffer object is returned at once and the import runs on one serial
++// background queue; whoever needs the Vulkan buffer (-vkBuffer: every encoder, the texture upload) waits for it there, normally not at all.
++// The buffer is retained until its import is done, so the client's memory cannot be released under it. A background import that fails (none
++// seen since the handle race was fixed in 201) is logged and replaced by an ordinary buffer that receives a copy of the client's memory at
++// every use (GPU writes to it do not reach the client then). At most N48AI_MAX imports wait; beyond that the import is done in place, as before.
++// Adobe media applications only, buffers >= 1 MiB; off: /private/tmp/n48m-noasyncimport.
++#define N48AI_MAX 16
++static _Atomic int n48ai_pending; static _Atomic uint64_t n48ai_n, n48ai_waits, n48ai_wait_ns, n48ai_failed;
++static BOOL n48_asyncimp_on(void) {
++    static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-noasyncimport", F_OK) != 0) ? 1 : 0;
++    return v == 1 && atomic_load(&n48ai_pending) < N48AI_MAX;
++}
++static dispatch_queue_t n48_asyncimp_queue(void) {
++    static dispatch_queue_t q; static dispatch_once_t once;
++    dispatch_once(&once, ^{ q = dispatch_queue_create("com.navi48.metal.asyncimport", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)); });
++    return q;
++}
+ @implementation N48Buffer
+ // Metal 52 BEGIN buffer_impl: step B. No-copy (imported) buffers are not created for addresses yet: they answer 0 and gpuAddress falls
+ // through to what it answered before.
+@@ -3723,6 +3743,30 @@
+     int mt = n48_find_mem(hp.memoryTypeBits & mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+     if (mt < 0) NCFAIL(117, @"no host-visible coherent memory type common to the import (0x%x) and the buffer (0x%x)", hp.memoryTypeBits, mr.memoryTypeBits);
+     if (!n48hm_binding_fits(mr.size, len, mr.memoryTypeBits, (uint32_t)mt)) NCFAIL(117, @"buffer requirements %llu exceed the caller's %lu-byte allocation", (unsigned long long)mr.size, (unsigned long)len);
++    if (len >= (1u << 20) && n48_asyncimp_on()) {   // Metal 206: the import itself goes to the background queue; -vkBuffer waits for it
++        _ptr = p; _imported = YES; _asz = 0; _deallocator = [d copy];
++        _impG = dispatch_group_create(); dispatch_group_enter(_impG); atomic_fetch_add(&n48ai_pending, 1);
++        const VkBuffer vb = _vkbuf; const dispatch_group_t g = _impG; const uint32_t mti = (uint32_t)mt; id devRef = dev;
++        dispatch_async(n48_asyncimp_queue(), ^{   // retains self until the import is done
++            const uint64_t t0 = n48_now();
++            VkImportMemoryHostPointerInfoEXT ai = { .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = p };
++            VkMemoryAllocateInfo am = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ai, .allocationSize = len, .memoryTypeIndex = mti };
++            VkDeviceMemory vm = VK_NULL_HANDLE; VkResult ar = vkAllocateMemory(N48R.dev, &am, NULL, &vm); n48t_add(&T1.imp, n48_now() - t0);
++            if (ar == VK_SUCCESS) { ar = vkBindBufferMemory(N48R.dev, vb, vm, 0); if (ar != VK_SUCCESS) { vkFreeMemory(N48R.dev, vm, NULL); vm = VK_NULL_HANDLE; } }
++            if (ar == VK_SUCCESS) { self->_vkmem = vm; @synchronized ([Navi48Device class]) { N48R.impTotal += len; } }
++            else {
++                atomic_fetch_add(&n48ai_failed, 1);
++                N48LOG("Metal 206: background import of %lu B at %p FAILED (%d): this buffer becomes a copy of the client's memory at every use", (unsigned long)len, p, ar);
++                self->_impFB = [[N48Buffer alloc] initWithDevice:devRef length:len options:N48_OPT_NOZERO error:NULL];
++            }
++            const uint64_t k = atomic_fetch_add(&n48ai_n, 1) + 1;
++            if (k <= 3 || (k & 2047) == 0) N48LOG("Metal 206: background imports %llu (failed %llu); uses that had to wait %llu, %.2f ms on average", (unsigned long long)k,
++                (unsigned long long)atomic_load(&n48ai_failed), (unsigned long long)atomic_load(&n48ai_waits), atomic_load(&n48ai_waits) ? (double)atomic_load(&n48ai_wait_ns) / 1e6 / (double)atomic_load(&n48ai_waits) : 0.0);
++            atomic_fetch_sub(&n48ai_pending, 1);
++            dispatch_group_leave(g);
++        });
++        return self;
++    }
+     VkImportMemoryHostPointerInfoEXT imp = { .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = p };
+     VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &imp, .allocationSize = len, .memoryTypeIndex = (uint32_t)mt };
+     r = vkAllocateMemory(N48R.dev, &ma, NULL, &_vkmem); n48t_add(&T1.imp, n48_now() - timp_);
+@@ -3759,7 +3803,15 @@
+     N48LOG("UNRECOGNIZED selector %s on N48Buffer", sel_getName(sel));
+     [super doesNotRecognizeSelector:sel];
+ }
+-- (VkBuffer)vkBuffer { if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); return _vkbuf; }
++- (VkBuffer)vkBuffer {
++    if (_impG) {   // Metal 206: the background import must be done before the GPU is given this buffer
++        if (dispatch_group_wait(_impG, DISPATCH_TIME_NOW) != 0) {
++            const uint64_t t0 = n48_now(); dispatch_group_wait(_impG, DISPATCH_TIME_FOREVER);
++            atomic_fetch_add(&n48ai_waits, 1); atomic_fetch_add(&n48ai_wait_ns, n48_now() - t0);
++        }
++        if (_impFB) { memcpy([_impFB contents], _ptr, _len); return [_impFB vkBuffer]; }   // the failed import's stand-in: the client's bytes as of now
++    }
++    if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); return _vkbuf; }
+ - (void *)contents { if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); return _ptr; }
+ - (NSUInteger)length { return _len; }
+ - (id)device { return _dev; }

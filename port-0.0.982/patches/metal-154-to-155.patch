@@ -1,0 +1,38 @@
+--- Navi48Device.m.154	2026-11-20 22:18:47
++++ Navi48Device.m.155	2026-11-20 22:28:19
+@@ -7993,7 +7993,34 @@
+                 uint32_t ix = p->binding + k; N48BufSlot s = ix < 31 ? st->buf[ix] : (N48BufSlot){ nil, 0 }; N48Buffer *b = s.b; NSUInteger off = s.off;
+                 if (!b) { N48LOG("WARN %s buffer(%u) is used by the shader but was never bound: zero-filled dummy", nm, ix); b = n48_dummy_buffer(dev); off = 0; }
+                 if (!b) { [self n48Fail:@"no dummy buffer"]; return NO; }
+-                if (align && off % align) { [self n48Fail:[NSString stringWithFormat:@"%s buffer(%u) offset %lu is not a multiple of %lu", nm, ix, (unsigned long)off, (unsigned long)align]]; return NO; }
++                if (align && off % align) {
++                    // Metal 155 (20 Nov 2026): Metal accepts any byte offset for a buffer binding, Vulkan only multiples of the device's alignment (4).
++                    // Apple's OpenGL layer binds client vertex / index data where the application put it: Unigine Heaven's first frames bound
++                    // "compute buffer(0)" at offset 38190, the command buffer was failed and nothing was drawn. The bytes from the offset to the
++                    // end of the buffer are now bound through an aligned copy: in a compute encoder a GPU copy recorded right here (exact, the
++                    // contents at execution time), in a render encoder (no copy can be recorded inside a render pass) the bytes the CPU sees
++                    // now, when the buffer has CPU contents and the range is at most 4 MiB. What the shader WRITES to such a binding is lost
++                    // (it goes to the copy); the cases seen are inputs.
++                    const NSUInteger blen = [b length]; N48Buffer *cb_ = nil; NSUInteger co_ = 0; BOOL done = NO;
++                    static _Atomic int told;
++                    if (off < blen) {
++                        const NSUInteger n_ = blen - off;
++                        if (!strcmp(nm, "compute") && n_ <= (64u << 20)) {
++                            NSError *ae = nil;
++                            cb_ = [[N48Buffer alloc] initWithDevice:dev length:(n_ + 3) & ~(NSUInteger)3 options:MTLResourceStorageModeShared | (N48P.on ? N48_OPT_NOZERO : 0) error:&ae];
++                            if (cb_) {
++                                [self n48Retain:b]; [self n48Retain:cb_];
++                                const VkBufferCopy rg = { .srcOffset = off, .dstOffset = 0, .size = n_ };
++                                vkCmdCopyBuffer(_vk, [b vkBuffer], [cb_ vkBuffer], 1, &rg); n48_full_barrier(_vk);
++                                done = YES;
++                            }
++                        } else if ([b contents] && n_ <= (4u << 20)) done = [self n48Bytes:(const uint8_t *)[b contents] + off length:n_ buffer:&cb_ offset:&co_];
++                    }
++                    if (!done) { [self n48Fail:[NSString stringWithFormat:@"%s buffer(%u) offset %lu is not a multiple of %lu", nm, ix, (unsigned long)off, (unsigned long)align]]; return NO; }
++                    if (atomic_fetch_add(&told, 1) < 6) N48LOG("Metal 155: %s buffer(%u) offset %lu is not a multiple of %lu: bound through an aligned copy of %lu bytes (%s)", nm, ix, (unsigned long)off, (unsigned long)align, (unsigned long)(blen - off), !strcmp(nm, "compute") ? "GPU copy" : "CPU bytes at encode time");
++                    bi[nbi++] = (VkDescriptorBufferInfo){ [cb_ vkBuffer], co_, VK_WHOLE_SIZE };
++                    continue;
++                }
+                 [self n48Retain:b];
+                 bi[nbi++] = (VkDescriptorBufferInfo){ [b vkBuffer], off, VK_WHOLE_SIZE };
+             }

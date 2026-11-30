@@ -1,0 +1,74 @@
+diff -ruN -x build -x source-tree -x MacKernelSDK fb029/rdna4fb/Info.plist fb030/rdna4fb/Info.plist
+--- fb029/rdna4fb/Info.plist	2026-11-24 03:34:33
++++ fb030/rdna4fb/Info.plist	2026-11-24 03:51:09
+@@ -15,11 +15,11 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>KEXT</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.29</string>
++	<string>0.0.30</string>
+ 	<key>CFBundleSignature</key>
+ 	<string>????</string>
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.29</string>
++	<string>0.0.30</string>
+ 	<key>IOKitPersonalities</key>
+ 	<dict>
+ 		<key>RDNA4FB</key>
+diff -ruN -x build -x source-tree -x MacKernelSDK fb029/rdna4fb/src/Navi48DpHdr.h fb030/rdna4fb/src/Navi48DpHdr.h
+--- fb029/rdna4fb/src/Navi48DpHdr.h	2026-11-24 03:34:32
++++ fb030/rdna4fb/src/Navi48DpHdr.h	2026-11-24 03:51:09
+@@ -18,6 +18,7 @@
+  uint64_t changedAtNs = 0;
+ };
+ constexpr uint32_t FlagVsc = 1u;
++constexpr uint32_t Flag10Bit = 2u;   // 0.0.30 / 0.0.996: advertise ARGB2101010 for the DP desktop (the 10-bit scanout path)
+ static_assert(sizeof(State) == 64, "private HDR ABI");
+ inline bool sdp_ok(const uint8_t *s) {
+  // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
+@@ -27,7 +28,7 @@
+  return true;
+ }
+ inline bool valid(const State &s) {
+- return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~FlagVsc) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++ return s.version == 1 && s.size == sizeof(State) && !(s.flags & ~(FlagVsc | Flag10Bit)) && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
+ }
+ // ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
+ struct Meta {
+diff -ruN -x build -x source-tree -x MacKernelSDK fb029/rdna4fb/src/dp_provider.inc fb030/rdna4fb/src/dp_provider.inc
+--- fb029/rdna4fb/src/dp_provider.inc	2026-11-24 03:34:33
++++ fb030/rdna4fb/src/dp_provider.inc	2026-11-24 03:51:09
+@@ -103,6 +103,8 @@
+    o.wanted=1;memcpy(o.sdp,hdrSdp,sizeof(o.sdp));
+    if(hdrVscSink&&(hdrSwitch&rdna4hdr::kSwVsc))o.flags|=n48dphdr::FlagVsc;   // 0.0.29: BT.2020 colorimetry in a VSC SDP
+   }
++  // 0.0.30: the 10-bit desktop is offered with HDR (the same monitor rule) and its own switch bit; asked when IOPresentment gathers.
++  if(decided&&(hdrSwitch&rdna4hdr::kSw10Bit))o.flags|=n48dphdr::Flag10Bit;
+   o.changes=__atomic_load_n(&hdrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=hdrChangedAtNs;
+   return kIOReturnSuccess;
+  }
+diff -ruN -x build -x source-tree -x MacKernelSDK fb029/rdna4fb/src/hdrcaps.hpp fb030/rdna4fb/src/hdrcaps.hpp
+--- fb029/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:34:33
++++ fb030/rdna4fb/src/hdrcaps.hpp	2026-11-24 03:51:09
+@@ -25,7 +25,8 @@
+ constexpr uint32_t kSwConnect = 16u;   // connection attributes ' bpc', '\0grd', 'colr' answered
+ constexpr uint32_t kSwSignal  = 32u;   // 0.0.28: the bring-up kext sends the HDR static metadata packet while macOS selects an HDR10 mode
+ constexpr uint32_t kSwVsc     = 64u;   // 0.0.29: with the signal, the VSC SDP (RGB, BT.2020) when the sink lists it (DPCD 0x2210 bit 3)
+-constexpr uint32_t kSwAll     = 127u;
++constexpr uint32_t kSw10Bit   = 128u;  // 0.0.30: the bring-up kext lists ARGB2101010 for the DP desktop (the 10-bit scanout path, kernel 0.0.996 + Metal 225)
++constexpr uint32_t kSwAll     = 255u;
+ 
+ // ---- EDID ------------------------------------------------------------------------------------------------------------------
+ struct Sink {
+diff -ruN -x build -x source-tree -x MacKernelSDK fb029/rdna4fb/src/kmod_info.c fb030/rdna4fb/src/kmod_info.c
+--- fb029/rdna4fb/src/kmod_info.c	2026-11-24 03:34:33
++++ fb030/rdna4fb/src/kmod_info.c	2026-11-24 03:51:09
+@@ -33,7 +33,7 @@
+ 	return KERN_SUCCESS;
+ }
+ 
+-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.29", _start, _stop)
++KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.30", _start, _stop)
+ 
+ __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
+ __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;

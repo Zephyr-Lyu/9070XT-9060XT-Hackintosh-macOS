@@ -1,0 +1,81 @@
+--- src/Navi48Device.m.207	2026-11-22 13:21:30
++++ src/Navi48Device.m.208	2026-11-22 14:20:29
+@@ -8953,6 +8953,15 @@
+     _ring = nil; _ringUsed = 0;
+     [_refs removeAllObjects];
+     free(_rset); _rset = NULL; _rcap = 0; _rn = 0;
++    // The VkCommandBuffer too: RADV keeps its 80 KiB command stream (GTT) across resets, so a kept MTLCommandBuffer still held one
++    // (the harness stopped at ~4200 held buffers after the pools were fixed). Same rule as -dealloc: the queue keeps <= 256, the rest is freed.
++    if (N48R.ok && _vk && _nq && _gpuDone) {
++        VkCommandBuffer c = _vk; _vk = VK_NULL_HANDLE;
++        if (!(n48b_on() && [_nq n48GiveCB:c])) {
++            pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;
++            pthread_mutex_lock(plk_); vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_);
++        }
++    }
+ }
+ - (void)n48PoolDone {
+     _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
+--- src/n48_icb_impl.inc.207	2026-11-22 14:20:40
++++ src/n48_icb_impl.inc.208	2026-11-22 14:20:29
+@@ -14,6 +14,7 @@
+     MTLIndexType indexType; id indexBuffer; NSUInteger indexOffset;
+     MTLSize grid, tpt;
+     id dss; BOOL hasDss, hasBias, hasClip, hasCull, hasWind, hasFill; float bias[3]; NSUInteger clip, cull, wind, fill;
++    uint32_t tgm[31]; BOOL hasTgm;   // Metal 208: per-command threadgroup memory lengths (compute)
+ }
+ - (instancetype)initWithTypes:(uint64_t)t maxVertex:(uint32_t)mv maxFragment:(uint32_t)mf;
+ - (N48ICBCommand *)n48Copy;
+@@ -26,6 +27,7 @@
+     kind = N48ICB_EMPTY; pso = nil; indexBuffer = nil; dss = nil;
+     for (unsigned s = 0; s < 4; s++) for (unsigned i = 0; i < N48ICB_MAX_BUFFERS; i++) { buf[s][i] = nil; off[s][i] = 0; }
+     hasDss = hasBias = hasClip = hasCull = hasWind = hasFill = NO;
++    memset(tgm, 0, sizeof tgm); hasTgm = NO;   // Metal 208
+ }
+ - (N48ICBCommand *)n48Copy {
+     N48ICBCommand *c = [[N48ICBCommand alloc] initWithTypes:types maxVertex:maxBind[0] maxFragment:maxBind[1]];
+@@ -35,6 +37,7 @@
+     for (unsigned s = 0; s < 4; s++) for (unsigned i = 0; i < N48ICB_MAX_BUFFERS; i++) { c->buf[s][i] = buf[s][i]; c->off[s][i] = off[s][i]; }
+     c->dss = dss; c->hasDss = hasDss; c->hasBias = hasBias; c->hasClip = hasClip; c->hasCull = hasCull; c->hasWind = hasWind; c->hasFill = hasFill;
+     memcpy(c->bias, bias, sizeof bias); c->clip = clip; c->cull = cull; c->wind = wind; c->fill = fill;
++    memcpy(c->tgm, tgm, sizeof tgm); c->hasTgm = hasTgm;   // Metal 208
+     return c;
+ }
+ - (void)n48Bind:(id)b offset:(NSUInteger)o index:(NSUInteger)i stage:(unsigned)s what:(const char *)what {
+@@ -100,7 +103,12 @@
+ - (void)concurrentDispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { if ([self n48Kind:N48ICB_DISPATCH_GROUPS what:"concurrentDispatchThreadgroups"]) { grid = g; tpt = t; } }
+ - (void)concurrentDispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { if ([self n48Kind:N48ICB_DISPATCH_THREADS what:"concurrentDispatchThreads"]) { grid = g; tpt = t; } }
+ - (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h { (void)w; (void)h; N48_ONCE("indirect command setImageblockWidth:height: imageblocks are not implemented; ignored"); }
+-- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i { (void)n; (void)i; N48_ONCE("indirect command setThreadgroupMemoryLength: threadgroup buffers have no descriptor here (ignored, as in the direct encoder)"); }
++// Metal 208 (22 Nov 2026): kept per command and applied when the command is replayed (it was ignored: Geekbench 7's ICB kernels then ran
++// with no threadgroup memory). Metal rounds to 16 bytes; the encoder checks the device limit when the command is replayed.
++- (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i {
++    if (i >= 31) { N48_ONCE("indirect command setThreadgroupMemoryLength: index >= 31 ignored"); return; }
++    tgm[i] = (uint32_t)((n + 15u) & ~(NSUInteger)15u); hasTgm = YES;
++}
+ - (void)setStageInRegion:(MTLRegion)r { (void)r; N48_ONCE("indirect command setStageInRegion: not implemented; ignored"); }
+ @end
+ 
+@@ -272,6 +280,7 @@
+ - (void)executeCommandsInBuffer:(id)icb withRange:(NSRange)r {
+     N48IndirectCommandBuffer *b = n48_icb_checked(_cb, icb, r, N48ICB_COMPUTE, _ended); if (!b) return;
+     N48ComputePipelineState *pso0 = _pso; N48BufSlot k0[N48ICB_MAX_BUFFERS]; memcpy(k0, _st.buf, sizeof k0);
++    uint32_t tg0[31]; memcpy(tg0, _tg195, sizeof tg0); const BOOL tgAny0 = _tg195Any; N48ComputePipelineState *tgUser0 = _tg195User;   // Metal 208
+     NSUInteger ran = 0;
+     for (NSUInteger i = r.location; i < r.location + r.length && ![_cb n48Error]; i++) {
+         N48ICBCommand *c = [b n48Command:i create:NO]; if (!c || c->kind == N48ICB_EMPTY) continue;
+@@ -281,11 +290,14 @@
+         } else if (!_pso) { [_cb n48Fail:@"executeCommandsInBuffer: the buffer inherits the pipeline state but the encoder has none"]; break; }
+         if (![_pso supportIndirectCommandBuffers]) { [_cb n48Fail:@"M77 ICB requires a real replay-capable compute pipeline"]; break; }
+         if (!b->_inhBuf) for (uint32_t k = 0; k < b->_maxV; k++) [self setBuffer:c->buf[0][k] offset:c->off[0][k] atIndex:k];
++        memset(_tg195, 0, sizeof _tg195); _tg195Any = NO;   // Metal 208: a command's threadgroup lengths are its own (not inherited)
++        if (c->hasTgm) for (uint32_t k = 0; k < 31; k++) if (c->tgm[k]) [self setThreadgroupMemoryLength:c->tgm[k] atIndex:k];
+         if (c->kind == N48ICB_DISPATCH_GROUPS) [self dispatchThreadgroups:c->grid threadsPerThreadgroup:c->tpt];
+         else if (c->kind == N48ICB_DISPATCH_THREADS) [self dispatchThreads:c->grid threadsPerThreadgroup:c->tpt];
+         ran++;
+     }
+     _pso = pso0; memcpy(_st.buf, k0, sizeof k0);
++    memcpy(_tg195, tg0, sizeof tg0); _tg195Any = tgAny0; _tg195User = tgUser0;   // Metal 208
+     N48LOGR("executeCommandsInBuffer (compute): %lu of %lu command(s) replayed", (unsigned long)ran, (unsigned long)r.length);
+ }
+ - (void)executeCommandsInBuffer:(id)icb indirectBuffer:(id)buf indirectBufferOffset:(NSUInteger)off {

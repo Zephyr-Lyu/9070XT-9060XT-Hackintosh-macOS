@@ -1,0 +1,37 @@
+--- src/Navi48Device.m.196	2026-11-22 06:38:02
++++ src/Navi48Device.m	2026-11-22 06:54:51
+@@ -1611,7 +1611,15 @@
+     }
+ }
+ // An eligible surface size (single plane, 4 bytes per pixel, >= 16 MiB): GPU writes to it that bypass a shadow bump its seed after completion.
+-static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && IOSurfaceGetBytesPerElement(s) == 4 && IOSurfaceGetAllocSize(s) >= N48SH_MIN_BYTES; }
++// Metal 197: 8 bytes per pixel too (RGBA16Float EDR windows). Premiere Pro 2026's Program monitor / Export preview surfaces (4072x2290 RGBA16F,
++// 75 MB) and its 6008x3082 window were drawn over PCIe into system memory: an OpaqueAlpha pass took 35 ms, the display pass 8.4 ms (the
++// Export page stuttered). Nothing in the shadow path depends on the pixel size (row bands, write-backs and uploads are bytesPerRow x rows).
++// Kill file /private/var/tmp/n48m-noshadow8 (read once per process): 4 bytes only, as before.
++static BOOL n48sh_bpp_ok(size_t bpp) {
++    static int no8 = -1; if (no8 < 0) no8 = access("/private/var/tmp/n48m-noshadow8", F_OK) == 0 ? 1 : 0;
++    return bpp == 4 || (bpp == 8 && !no8);
++}
++static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= N48SH_MIN_BYTES; }
+ static void n48sh_bump(IOSurfaceRef s) {
+     if (IOSurfaceLock(s, kIOSurfaceLockAvoidSync, NULL) == kIOReturnSuccess) { IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL); atomic_fetch_add(&N48SH.bumps, 1); }
+ }
+@@ -4508,7 +4516,7 @@
+             // Metal 135: the shadow binds at offset 0 of its OWN memory, so the host-pointer alignment / memory type of `fits` do not apply (the base address differs per process:
+             // one process could get the shadow and another not, and then every write of the second bumped the seed and made the first re-upload).
+             const BOOL shFits = pitchOK && mr.size <= (VkDeviceSize)ialloc;
+-            _shWhy = !((uint64_t)ialloc >= N48SH_MIN_BYTES) ? 7 : _fmt->bpp != 4 ? 6 : (poff != 0 || pc > 1) ? 5 : (_w != sw || _h != sh) ? 4 : !shFits ? 1 : 0;
++            _shWhy = !((uint64_t)ialloc >= N48SH_MIN_BYTES) ? 7 : !n48sh_bpp_ok(_fmt->bpp) ? 6 : (poff != 0 || pc > 1) ? 5 : (_w != sw || _h != sh) ? 4 : !shFits ? 1 : 0;
+             if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) _shWhy = 2;
+             if (!_shWhy) {
+                 n48sh_e *se = n48sh_get(s, (uint32_t)sw, (uint32_t)sh, (uint32_t)bpr, spf, (uint64_t)ialloc, mr.memoryTypeBits, mr.size);
+@@ -8531,7 +8539,7 @@
+                 if (N48SH.on) {
+                     [self n48SHBump:ws_];
+                     static _Atomic int bl_; static const char *const why_[] = { "unknown", "linear layout does not fit", "display surface", "no shadow given (off / opted out / refused)", "descriptor size differs from the surface",
+-                        "plane / offset", "not 4 bytes per pixel", "smaller than 16 MiB", "path (b): no usable LINEAR image", "binding to the shadow failed" };
++                        "plane / offset", "not 4 or 8 bytes per pixel", "smaller than 16 MiB", "path (b): no usable LINEAR image", "binding to the shadow failed" };
+                     const uint8_t w_ = [t n48ShWhy];
+                     if (atomic_fetch_add(&bl_, 1) < 24) N48LOG("Metal 135 shadows: GPU write to IOSurface %u %zux%zu WITHOUT a shadow (%s; texture %lux%lu pf %lu): its seed is bumped at completion",
+                         IOSurfaceGetID(ws_), IOSurfaceGetWidth(ws_), IOSurfaceGetHeight(ws_), w_ < 10 ? why_[w_] : "?", (unsigned long)t.width, (unsigned long)t.height, (unsigned long)t.pixelFormat);

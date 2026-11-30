@@ -1,0 +1,55 @@
+--- Navi48Device.m.159	2026-11-20 22:57:49
++++ Navi48Device.m.160	2026-11-20 23:10:42
+@@ -130,6 +130,7 @@
+ - (void)didScheduleWithStartTime:(uint64_t)st endTime:(uint64_t)et error:(NSError *)err;
+ - (void)setCurrentCommandEncoder:(id)e;
+ - (void)commit;
++- (void)commitAndWaitUntilSubmitted;   // Metal 160: Apple's OpenGL layer flushes with this
+ - (void)presentDrawable:(id)d;   // Metal 152: the base class presents from a scheduled handler
+ - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t;
+ - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t;
+@@ -6939,6 +6940,7 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
++    dispatch_semaphore_t _swSem;   // Metal 160: -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
+     IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Metal 158: surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
+@@ -7484,6 +7486,7 @@
+ - (void)n48RwCharge:(uint32_t)us { _rwUsedUs += us; }
+ - (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
+ - (void)n48PdFire {
++    { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }   // Metal 160
+     [self n48PwClear];   // Metal 158: the GPU is finished with (or never got) this buffer's writes
+     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+     for (NSArray *e in a) {
+@@ -7615,6 +7618,28 @@
+     }
+     [super commit];
+ }
++// Metal 160 (20 Nov 2026): -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
++// FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
++// gldPresentFramebufferData -> GLDContextRec::flushContext -> -[_MTLCommandBuffer commitAndWaitUntilSubmitted]); right after it the layer
++// swaps its window surface. On Apple's drivers "submitted" means the kernel knows the pending write and makes WindowServer's read wait
++// for it; here WindowServer read the surface before the frame was in it and showed the picture that surface held two frames ago
++// (a recording of Heaven, frames A B A A C: lol-test/../video/vana.py finds them). Metal 156 waited inside -commit, which this method
++// calls BEFORE it submits: every wait ran out. Waiting after the base implementation has returned waits for a buffer that is on the GPU.
++// At most 100 ms. Not for a buffer with a deferred -presentDrawable: (Metal 152). Off: /private/tmp/n48m-nosubmitwait.
++- (void)commitAndWaitUntilSubmitted {
++    static _Atomic int st; int v = atomic_load(&st);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-nosubmitwait", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 160: -commitAndWaitUntilSubmitted of a command buffer that wrote an IOSurface waits for the GPU (/private/tmp/n48m-nosubmitwait turns it off)"); }
++    dispatch_semaphore_t sw = nil;
++    if (v == 1 && _iow.count && ![self n48Error]) { @synchronized (self) { if (!_pdr.count) { sw = dispatch_semaphore_create(0); _swSem = sw; } } }
++    [super commitAndWaitUntilSubmitted];
++    if (sw) {
++        static _Atomic uint64_t n, lateN, us;
++        const uint64_t t0 = n48_now();
++        const long to = dispatch_semaphore_wait(sw, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC));
++        const uint64_t d = (n48_now() - t0) / 1000ull, k = atomic_fetch_add(&n, 1) + 1; atomic_fetch_add(&us, d); if (to) atomic_fetch_add(&lateN, 1);
++        if (k <= 6 || k % 2000 == 0) N48LOG("Metal 160: submit wait #%llu: %llu us%s (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)d, to ? " RAN OUT" : "", (unsigned long long)(atomic_load(&us) / 1000ull), (unsigned long long)atomic_load(&lateN));
++    }
++}
+ // Metal 157 (20 Nov 2026): for an application's command buffer that WROTE an IOSurface and presents no drawable through -presentDrawable:,
+ // "scheduled" is reported when the GPU has FINISHED it, not right after the submission. Whoever shows that surface next (Apple's OpenGL
+ // layer swapping its window surface after waiting for "scheduled", a scheduled handler that presents, another process) acts on that

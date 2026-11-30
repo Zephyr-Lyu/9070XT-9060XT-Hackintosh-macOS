@@ -1,0 +1,115 @@
+--- src/nv12.c.505	2026-11-22 09:57:54
++++ src/nv12.c	2026-11-22 09:57:54
+@@ -2,6 +2,8 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <immintrin.h>
++#include <dispatch/dispatch.h>
++#include <unistd.h>
+ 
+ /* Reviewer (16 Nov, card run x-h2160: 690 ms per 4K picture): the decoded picture is read from a
+  * write-combined VRAM mapping, where ordinary loads are very slow. Streaming loads (MOVNTDQA) read a
+@@ -92,14 +94,26 @@
+     const int nt = stream && (size_t)dst->width * dst->height * 3u / 2u >= ((size_t)1 << 20);
+     const uint8_t *src_end = src->base + src->bytes;
+     if (stream) _mm_mfence();
+-    for (unsigned plane = 0; plane < 2; ++plane) {
+-        size_t dp = plane ? dst->uv_pitch : dst->y_pitch;
+-        size_t sp = plane ? src->uv_pitch : src->y_pitch;
+-        uint8_t *db = dst->base + (plane ? dst->uv_offset : dst->y_offset);
+-        const uint8_t *sb = src->base + (plane ? src->uv_offset : src->y_offset);
+-        for (uint32_t y = 0; y < (plane ? dst->height / 2 : dst->height); ++y)
+-            row_copy(db + y * dp, sb + y * sp, dst->width, src_end, stream, nt);
+-    }
+-    if (stream) _mm_sfence();   /* 0.4.7: the non-temporal stores are complete before the picture is handed on */
++    /* 0.5.6 (22 Nov 2026, Premiere export of a 4K60 clip: the decoder thread is busy 93 %, 0.85 ms of each 6.25 ms picture is this copy):
++     * a picture of 6 MB and more is copied as N48_COPY_PARTS bands of rows in parallel (the Y rows, then the UV rows, split evenly).
++     * Each band ends with its own store fence. /private/tmp/n48va-copy1 keeps the single-threaded copy. */
++    const uint32_t rows = dst->height + dst->height / 2;
++    static int single = -1;
++    if (single < 0) single = access("/private/tmp/n48va-copy1", F_OK) == 0;
++    const size_t parts = (!single && (size_t)dst->width * dst->height * 3u / 2u >= ((size_t)6 << 20)) ? N48_COPY_PARTS : 1;
++    const struct n48_nv12_view *dv = dst, *sv = src;
++    void (^band)(size_t) = ^(size_t k) {
++        const uint32_t r0 = (uint32_t)((uint64_t)rows * k / parts), r1 = (uint32_t)((uint64_t)rows * (k + 1) / parts);
++        for (uint32_t r = r0; r < r1; ++r) {
++            const unsigned plane = r >= dv->height;
++            const uint32_t y = plane ? r - dv->height : r;
++            const size_t dp = plane ? dv->uv_pitch : dv->y_pitch, sp = plane ? sv->uv_pitch : sv->y_pitch;
++            row_copy(dv->base + (plane ? dv->uv_offset : dv->y_offset) + y * dp, sv->base + (plane ? sv->uv_offset : sv->y_offset) + y * sp,
++                     dv->width, src_end, stream, nt);
++        }
++        if (stream) _mm_sfence();   /* 0.4.7: the non-temporal stores are complete before the picture is handed on */
++    };
++    if (parts > 1) dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), band);
++    else band(0);
+     return 1;
+ }
+--- src/record.c.505	2026-11-22 09:57:54
++++ src/record.c	2026-11-22 09:57:54
+@@ -64,6 +64,19 @@
+ 
+ enum n48_record_mode n48_record_mode(void) { return mode; }
+ 
++/* 0.5.6: the readable regions this thread saw in the last 2 ms. A decode call reads a few kilobytes of the caller's structures in pieces;
++ * each piece asked the kernel for the region again (two system calls per piece, 0.6 ms a picture). Only READS use the memory: a read
++ * still goes through mach_vm_read_overwrite, which fails cleanly when the memory has gone since; a write is always checked afresh. */
++#include <time.h>
++static _Thread_local struct { mach_vm_address_t base, end; uint64_t at; } seen[4];
++static _Thread_local unsigned seen_next;
++static int seen_readable(uintptr_t address, size_t bytes) {
++    if (!address || !bytes || bytes > N48_RECORD_DUMP_MAX || bytes > UINTPTR_MAX - address) return 0;
++    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    for (unsigned i = 0; i < 4; i++)
++        if (seen[i].end && now - seen[i].at < 2000000u && seen[i].base <= address && address + bytes <= seen[i].end) return 1;
++    return 0;
++}
+ static int accessible(uintptr_t address, size_t bytes, vm_prot_t need) {
+     if (!address || !bytes || bytes > N48_RECORD_DUMP_MAX || bytes > UINTPTR_MAX - address) return 0;
+     mach_vm_address_t cursor = address, end = address + bytes;
+@@ -80,6 +93,7 @@
+         if (kr || count != VM_REGION_BASIC_INFO_COUNT_64 || base > cursor ||
+             !size || size > UINT64_MAX - base || base + size <= cursor ||
+             (info.protection & need) != need) return 0;
++        if (need == VM_PROT_READ) { seen[seen_next & 3] = (__typeof__(seen[0])){ base, base + size, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }; seen_next++; }
+         cursor = base + size < end ? base + size : end;
+     }
+     return cursor == end;
+@@ -88,7 +102,7 @@
+ int n48_vm_read(uintptr_t address, void *copy, size_t bytes) {
+     if (!copy || bytes > N48_RECORD_DUMP_MAX) return 0;
+     memset(copy, 0, bytes);
+-    if (!accessible(address, bytes, VM_PROT_READ)) return 0;
++    if (!seen_readable(address, bytes) && !accessible(address, bytes, VM_PROT_READ)) return 0;
+     mach_vm_size_t got = 0;
+     kern_return_t kr = mach_vm_read_overwrite(mach_task_self(), address, bytes,
+         (mach_vm_address_t)(uintptr_t)copy, &got);
+--- src/n48avd.c.505	2026-11-22 09:57:54
++++ src/n48avd.c	2026-11-22 09:57:54
+@@ -125,8 +125,8 @@
+ }
+ static int rd(uintptr_t address, void *copy, size_t bytes) {
+     if (!address) return 0;
+-    for (size_t off = 0; off < bytes; off += 256) { /* n48_vm_read takes at most 512 bytes */
+-        size_t n = bytes - off < 256 ? bytes - off : 256;
++    for (size_t off = 0; off < bytes; off += 512) { /* n48_vm_read takes at most 512 bytes (0.5.6: 512 a step, was 256) */
++        size_t n = bytes - off < 512 ? bytes - off : 512;
+         if (!n48_vm_read(address + off, (uint8_t *)copy + off, n)) return 0;
+     }
+     return 1;
+--- include/bridge.h.505	2026-11-22 09:57:54
++++ include/bridge.h	2026-11-22 09:57:54
+@@ -34,8 +34,11 @@
+  * players share the service. It is no longer logged or diagnosed (each one cost an error log line and a registry read in the
+  * waiting decoder), and the first N48_BUSY_FAST retries wait N48_BUSY_FAST_US instead of a whole millisecond. Only a call that
+  * finally fails is reported. */
+-#define N48_BUSY_FAST 40u
+-#define N48_BUSY_FAST_US 200u
++/* 0.5.6: 50 us steps (were 200 us x 40): during an export the decoder meets the encoder's job at nearly every picture and slept
++ * 200 us each time; the fast window stays 8 ms. */
++#define N48_BUSY_FAST 160u
++#define N48_BUSY_FAST_US 50u
++#define N48_COPY_PARTS 3u   /* 0.5.6: bands of a big picture copied in parallel (nv12.c) */
+ 
+ /* Both planes live in ONE caller-owned mapping. Offsets may include a gap;
+  * row pitches may differ. Only active width bytes in each row are written. */

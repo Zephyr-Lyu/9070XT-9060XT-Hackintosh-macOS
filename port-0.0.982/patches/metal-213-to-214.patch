@@ -1,0 +1,156 @@
+--- src/Navi48Device.m.213	2026-11-22 18:48:50
++++ src/Navi48Device.m.214	2026-11-22 19:38:23
+@@ -3559,10 +3559,34 @@
+ // CopyDeviceToHost -> synchronizeResource:). Only buffers of at least 1 MiB (the small parameter buffers stay one allocation), only in
+ // Adobe Premiere Pro / Media Encoder / Photoshop / After Effects, never inside a heap. Kill file /private/tmp/n48m-notwin (read once).
+ #define N48TW_MIN_BYTES (1ull << 20)
++// Metal 214 (22 Nov 2026): TWINS FOR EVERY APPLICATION THAT KEEPS THE MANAGED CONTRACT. A Managed buffer without a twin is host memory,
++// and every GPU access goes over PCIe: Geekbench 7's Fluid Simulation (2600 kernel dispatches a run on 1216x896 Managed buffers) spent
++// 1188 ms of GPU time a run, 0.46 ms a dispatch; the same kernel on Private or twin buffers takes 0.013 ms (lol-test/tgshape: Managed 0.437
++// ms, twin 0.015 ms; Photo Filter likewise). A twin needs the application to call -didModifyRange: after CPU writes and to synchronize
++// before CPU reads, as on every Mac with a discrete GPU. So: the first -didModifyRange: an application itself sends to a Managed buffer
++// (not the bundle's own calls from newBufferWithBytes / replaceRegion) marks the process; from then on its new Managed buffers of at least
++// 1 MiB get a video-memory copy. A process that never calls it keeps coherent host memory exactly as before. Adobe's media applications
++// keep twins from the start (Metal 200). WindowServer and the system's own programs (/System, /usr) never. Kill files /private/tmp/n48m-notwin (all twins), /private/tmp/n48m-notwin214
++// (this rule only); /private/tmp/n48m-twinall makes every application a twin user from the start (read once).
++static _Atomic int n48tw214_mark;
++static BOOL n48tw214_rule(void) {
++    static int v = -1;   // 0 off, 1 by the first didModifyRange, 2 from the start
++    if (v < 0) {
++        char path[4096]; uint32_t size = sizeof path; const BOOL sys = _NSGetExecutablePath(path, &size) == 0 && (!strncmp(path, "/System/", 8) || !strncmp(path, "/usr/", 5));
++        v = (n48_is_ws() || sys || access("/private/tmp/n48m-notwin", F_OK) == 0 || access("/private/tmp/n48m-notwin214", F_OK) == 0) ? 0 : access("/private/tmp/n48m-twinall", F_OK) == 0 ? 2 : 1;
++    }
++    return v;
++}
++static void n48tw214_note(void) {   // the application keeps the Managed contract
++    if (n48tw214_rule() != 1 || atomic_exchange(&n48tw214_mark, 1)) return;
++    N48LOG("Metal 214: the application calls -didModifyRange: on Managed buffers: its new Managed buffers of at least 1 MiB get a video-memory copy (twin)");
++}
+ static BOOL n48tw_on(void) {
+     static int v = -1;
+     if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-notwin", F_OK) != 0) ? 1 : 0;
+-    return v == 1;
++    if (v == 1) return YES;
++    const int r = n48tw214_rule();
++    return r == 2 || (r == 1 && atomic_load_explicit(&n48tw214_mark, memory_order_relaxed));
+ }
+ static void n48_full_barrier(VkCommandBuffer cb);
+ @class N48Buffer;
+@@ -3585,6 +3609,7 @@
+ - (instancetype)initWithDevice:(id)dev bytesNoCopy:(void *)p length:(NSUInteger)len options:(NSUInteger)opts deallocator:(void (^)(void *, NSUInteger))d error:(NSError **)err;
+ - (BOOL)n48Imported;
+ - (BOOL)n48Twin;   // Metal 200
++- (void)n48DidModify:(NSRange)r;   // Metal 214
+ - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
+ - (VkBuffer)vkBuffer;
+@@ -3821,7 +3846,11 @@
+ - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> 4) & 0xF); }
+ - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_opts & 0xF); }
+ - (MTLHazardTrackingMode)hazardTrackingMode { return (MTLHazardTrackingMode)((_opts >> 8) & 0x3); }
+-- (void)didModifyRange:(NSRange)r {
++- (void)didModifyRange:(NSRange)r {   // the application's call (Metal 214: it marks the process as one that keeps the Managed contract)
++    if (((_opts >> 4) & 0xF) == 1) n48tw214_note();
++    [self n48DidModify:r];
++}
++- (void)n48DidModify:(NSRange)r {   // Metal 214: the bundle's own calls (no mark)
+     if (!_tw) return;   // one allocation: Shared memory is coherent
+     if (r.location >= _len) return;
+     if (r.length > _len - r.location) r.length = _len - r.location;
+@@ -4972,7 +5001,7 @@
+         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
+         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
+         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
+-        if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf didModifyRange:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // Metal 200: the rows reach the video-memory copy the next upload reads
++        if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf n48DidModify:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // Metal 200: the rows reach the video-memory copy the next upload reads
+         if (_shadow) n48sh_invalidate(_shadow);                                        // Metal 132: the pages changed under the shadow
+         else if (_ios && n48sh_eligible_size(_ios)) { n48sh_latch(); if (N48SH.on) n48sh_bump(_ios); }      // ... and other processes' shadows of this surface must see it
+         N48LOGR("replaceRegion: %lux%lu into the IOSurface memory", (unsigned long)r.size.width, (unsigned long)r.size.height); return;
+@@ -7516,6 +7545,7 @@
+     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+     NSMutableArray *_lb213;   // Metal 213: linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
++    BOOL _waited214;   // Metal 214: someone waits on this command buffer (-waitUntilCompleted / -waitUntilScheduled); guarded by N48B.mu
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
+@@ -7542,6 +7572,7 @@
+     n48uc_list _uc; BOOL _ucLive; n48ia _ia;   // build 16: F3 the surfaces this command buffer use-counts while in flight (n48UCRelease gives them back, exactly once); P1 the per-range aliasing state
+ }
+ - (BOOL)n48Batchable;   // Metal 178
++- (BOOL)n48Waited214; - (void)n48SetWaited214;   // Metal 214 (call with N48B.mu held)
+ - (void)n48SetFenceBox:(id)box fence:(VkFence)f;   // Metal 178
+ - (void)n48M77BeginEncoder;
+ - (void)n48M77DidDispatch;
+@@ -7706,18 +7737,42 @@
+     if (atomic_load(&N48B.state) != 1) return;
+     pthread_mutex_lock(&N48B.mu); n48b_flush_locked(why); pthread_mutex_unlock(&N48B.mu);
+ }
++// Metal 214 (22 Nov 2026): A WAITER NO LONGER WAITS FOR THE BATCH TIMER. -commit reaches the queue (n48b_add) asynchronously, so the
++// flush in -waitUntilCompleted often ran BEFORE its command buffer was in the batch: the buffer then sat in the batch until the
++// dispatch_after timer fired, and GCD stretched that 150 us timer to ~1 ms (timer coalescing). Every commit + waitUntilCompleted of a
++// plain command buffer took 1.08 ms instead of 0.055 ms (lol-test/rtt; /private/tmp/n48m-nobatch: 0.055 ms) - Geekbench 7 waits on
++// nearly every command buffer. Now the waiter marks the buffer under N48B.mu and n48b_add sends a marked buffer at once; the timer is
++// a STRICT dispatch source with no leeway, so a batch nobody waits for leaves after 150 us as intended. Kill file
++// /private/tmp/n48m-nowait214 (read once).
++static BOOL n48w214_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowait214", F_OK) == 0 ? 1 : 0; return v == 1; }
++static void n48b_arm_timer(uint64_t g) {
++    if (n48w214_off()) {
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48B_DELAY_NS), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
++            pthread_mutex_lock(&N48B.mu); if (N48B.gen == g) n48b_flush_locked(N48B_TIMER); pthread_mutex_unlock(&N48B.mu);
++        });
++        return;
++    }
++    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, DISPATCH_TIMER_STRICT, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0));
++    if (!t) { n48b_flush_locked(N48B_TIMER); return; }
++    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48B_DELAY_NS), DISPATCH_TIME_FOREVER, 0);
++    __block dispatch_source_t keep = t;
++    dispatch_source_set_event_handler(t, ^{
++        pthread_mutex_lock(&N48B.mu); if (N48B.gen == g) n48b_flush_locked(N48B_TIMER); pthread_mutex_unlock(&N48B.mu);
++        dispatch_source_cancel(keep); keep = nil;
++    });
++    dispatch_resume(t);
++}
+ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
+     pthread_mutex_lock(&N48B.mu);
+     if (n48b_q && n48b_q != q) n48b_flush_locked(N48B_QUEUE);   // one queue per batch: completions stay in order on each queue's completion thread
+     if (!n48b_cbs) n48b_cbs = [NSMutableArray array];
+     if (!n48b_cbs.count) {
+         N48B.t0 = n48_now(); const uint64_t g = ++N48B.gen;
+-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48B_DELAY_NS), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+-            pthread_mutex_lock(&N48B.mu); if (N48B.gen == g) n48b_flush_locked(N48B_TIMER); pthread_mutex_unlock(&N48B.mu);
+-        });
++        n48b_arm_timer(g);   // Metal 214: strict timer
+     }
+     [n48b_cbs addObject:cb]; n48b_q = q;
+     if (n48b_cbs.count >= N48B_MAX) n48b_flush_locked(N48B_FULL);
++    else if (!n48w214_off() && [cb n48Waited214]) n48b_flush_locked(N48B_WAIT);   // Metal 214: its waiter is already waiting
+     pthread_mutex_unlock(&N48B.mu);
+ }
+ 
+@@ -8750,8 +8805,14 @@
+     return r;
+ }
+ - (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Metal 180: whoever waits for "scheduled" is told at once (never batched)
+-- (void)waitUntilScheduled { n48b_flush(N48B_WAIT); [super waitUntilScheduled]; }   // Metal 178: a waiter never waits for the batch timer
+-- (void)waitUntilCompleted { n48b_flush(N48B_WAIT); [super waitUntilCompleted]; }
++- (BOOL)n48Waited214 { return _waited214; }
++- (void)n48SetWaited214 { _waited214 = YES; }
++static void n48b_wait_mark(N48CommandBuffer *cb) {   // Metal 214
++    if (atomic_load(&N48B.state) != 1) return;
++    pthread_mutex_lock(&N48B.mu); [cb n48SetWaited214]; n48b_flush_locked(N48B_WAIT); pthread_mutex_unlock(&N48B.mu);
++}
++- (void)waitUntilScheduled { n48b_wait_mark(self); [super waitUntilScheduled]; }   // Metal 178 / 214: a waiter never waits for the batch timer
++- (void)waitUntilCompleted { n48b_wait_mark(self); [super waitUntilCompleted]; }
+ - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb {
+     [_rps addObject:[NSValue valueWithPointer:(void *)rp]]; [_fbs addObject:[NSValue valueWithPointer:(void *)fb]];
+ }
+@@ -12123,7 +12184,7 @@
+ - (id)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options {
+     N48LOG("newBufferWithBytes:length:%lu options:0x%lx", (unsigned long)length, (unsigned long)options);
+     N48Buffer *b = [self newBufferWithLength:length options:options];
+-    if (b && [b contents] && bytes) { memcpy([b contents], bytes, length); [b didModifyRange:NSMakeRange(0, length)]; }   // Metal 200: a twin buffer gets the bytes in video memory too
++    if (b && [b contents] && bytes) { memcpy([b contents], bytes, length); [b n48DidModify:NSMakeRange(0, length)]; }   // Metal 200: a twin buffer gets the bytes in video memory too (214: no mark)
+     else if (b && bytes) N48LOG("newBufferWithBytes: buffer has no CPU mapping (Private): contents NOT copied");
+     return b;
+ }

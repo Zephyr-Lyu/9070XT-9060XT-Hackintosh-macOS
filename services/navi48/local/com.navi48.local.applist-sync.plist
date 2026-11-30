@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.navi48.local.applist-sync</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/navi48/python/bin/python3</string><string>-I</string><string>-B</string>
+		<string>/usr/local/navi48/local/applist_sync.py</string>
+	</array>
+	<key>StartInterval</key><integer>30</integer>
+	<key>RunAtLoad</key><true/>
+	<key>StandardOutPath</key><string>/var/log/navi48-applist-sync.log</string>
+	<key>StandardErrorPath</key><string>/var/log/navi48-applist-sync.log</string>
+</dict>
+</plist>

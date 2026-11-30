@@ -1,0 +1,151 @@
+--- metal-build/src/Navi48Device.m.222final	2026-11-23 09:10:30
++++ metal-build/src/Navi48Device.m	2026-11-23 09:12:34
+@@ -3618,15 +3618,26 @@
+ static _Atomic int n48cl222_seen;
+ static void n48cl222_mark_seen(void);
+ static BOOL n48cl220_process(void) { return atomic_load_explicit(&n48cl222_seen, memory_order_relaxed) != 0 && !n48_is_ws(); }
++// Metal 223: set around -newBufferWithLength: of a Managed buffer made by AppleMetalOpenGLRenderer, which keeps the Managed contract
++// (Geekbench OpenCL's 547 MiB Feature Matching buffer, refused as a no-copy import before 223, came back here as Managed and stayed host
++// memory because the process was never marked by Metal 214). Off: /private/tmp/n48m-noglmanaged223.
++static __thread int n48tw223_force;
++// Metal 223: runs a client's no-copy deallocator once, when the last imported piece of a pieced twin lets go of it (and only if armed).
++@interface N48DeallocBox223 : NSObject { @public void (^d)(void *, NSUInteger); void *p; NSUInteger len; BOOL armed; }
++@end
++@implementation N48DeallocBox223
++- (void)dealloc { if (armed && d) d(p, len); }
++@end
+ static BOOL n48tw220_want(NSUInteger opts, NSUInteger len) {
+     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
+     if (off || ((opts >> 4) & 0xF) != 1 || (uint64_t)len < N48TW_MIN_BYTES || n48tw214_rule() == 0) return NO;
+-    return (opts & (1ull << 20)) != 0 || n48tw_on();
++    return ((opts & (1ull << 20)) != 0 && n48cl220_process()) || n48tw_on();   // Metal 223: the renderer's buffers in OpenCL processes only (games through its OpenGL path keep host memory as before 220)
+ }
+ static void n48_full_barrier(VkCommandBuffer cb);
+ @class N48Buffer;
+ @interface N48Buffer : _MTLResource {
+     N48Buffer *_tw;   // Metal 200: the CPU copy of a twin (Managed) buffer; nil = one allocation
++    NSArray *_twc;    // Metal 223: the CPU copy in imported pieces of <= 256 MiB (_tw = the first); nil = one piece
+     id _dev; NSUInteger _len; void *_ptr; VkBuffer _vkbuf; VkDeviceMemory _vkmem; NSString *_lbl; NSUInteger _opts; NSUInteger _asz;
+     N48_RES_IVARS
+     BOOL _noacct;   // heap resource: the heap's size is in n48_alloc_total, not this buffer's memory
+@@ -3646,6 +3657,7 @@
+ - (BOOL)n48Twin;   // Metal 200
+ - (void)n48DidModify:(NSRange)r;   // Metal 214
+ - (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;   // Metal 220
++- (instancetype)initN48TwinOfNoCopyPieces:(NSArray *)pieces pointer:(void *)p device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;   // Metal 223
+ - (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt;   // Metal 215
+ - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
+@@ -3705,7 +3717,7 @@
+     if (!self) return nil;
+     _dev = dev; _len = len; BOOL nozero = (opts & N48_OPT_NOZERO) != 0; _opts = opts & ~N48_OPT_NOZERO;   // P1: the marker never leaves this init
+     opts = _opts;
+-    const BOOL twin = n48tw_on() && !n48_heap_context && ((opts >> 4) & 0xF) == 1 && (uint64_t)len >= N48TW_MIN_BYTES;   // Metal 200
++    const BOOL twin = (n48tw_on() || n48tw223_force) && !n48_heap_context && ((opts >> 4) & 0xF) == 1 && (uint64_t)len >= N48TW_MIN_BYTES;   // Metal 200 (Metal 223: + a Managed buffer of the OpenGL / OpenCL renderer)
+     if (!n48_radv_open(err)) return nil;
+     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = len,
+         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+@@ -3848,6 +3860,14 @@
+     if (!self) return nil;
+     _tw = cpu; _ptr = [cpu contents]; _opts = opts;
+     [self n48DidModify:NSMakeRange(0, len)];   // what the client's memory holds now
++    return self;
++}
++// Metal 223: the same twin when the client's memory is larger than one import may be (N48_IMPORT_MAX_BO): the CPU copy is several imports.
++- (instancetype)initN48TwinOfNoCopyPieces:(NSArray *)pieces pointer:(void *)p device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {
++    self = [self initWithDevice:dev length:len options:(opts & ~(NSUInteger)0xF0) | (NSUInteger)MTLResourceStorageModePrivate | N48_OPT_NOZERO error:err];
++    if (!self) return nil;
++    _tw = pieces.firstObject; _twc = pieces; _ptr = p; _opts = opts;
++    [self n48DidModify:NSMakeRange(0, len)];
+     return self;
+ }
+ - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid {
+@@ -3913,18 +3933,36 @@
+     if (r.length > _len - r.location) r.length = _len - r.location;
+     if (!r.length) return;
+     // Metal 200: CPU -> video memory, on the queue now: command buffers committed after this call see the new contents.
+-    const VkBuffer src = [_tw vkBuffer], dst = _vkbuf; const VkBufferCopy bc = { r.location, r.location, r.length }; NSError *e = nil;
++    NSError *e = nil;
++    if (_twc) {   // Metal 223: one copy per imported piece the range touches
++        NSArray *pcs = _twc; const VkBuffer dst = _vkbuf; const NSRange rr = r;
++        if (!n48_oneshot_x(&e, self, n48os_async(), ^(VkCommandBuffer cmd) {
++            NSUInteger off = 0;
++            for (N48Buffer *pc in pcs) {
++                const NSUInteger pl = [pc length], lo = MAX(off, rr.location), hi = MIN(off + pl, rr.location + rr.length);
++                if (lo < hi) { const VkBufferCopy bc = { lo - off, lo, hi - lo }; vkCmdCopyBuffer(cmd, [pc vkBuffer], dst, 1, &bc); }
++                off += pl;
++            }
++        })) N48LOG("Metal 223: didModifyRange copy of a pieced twin buffer failed: %s", e.localizedDescription.UTF8String);
++    } else {
++    const VkBuffer src = [_tw vkBuffer], dst = _vkbuf; const VkBufferCopy bc = { r.location, r.location, r.length };
+     if (!n48_oneshot_x(&e, self, n48os_async(), ^(VkCommandBuffer cmd) { vkCmdCopyBuffer(cmd, src, dst, 1, &bc); }))
+         N48LOG("Metal 200: didModifyRange copy of a twin buffer failed: %s", e.localizedDescription.UTF8String);
++    }
+     static _Atomic uint64_t n, by; const uint64_t k = atomic_fetch_add(&n, 1) + 1, b = atomic_fetch_add(&by, (uint64_t)r.length) + (uint64_t)r.length;
+     if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 200: didModifyRange #%llu: %lu bytes at %lu CPU -> video memory (%llu KiB so far)", (unsigned long long)k, (unsigned long)r.length, (unsigned long)r.location, (unsigned long long)(b >> 10));
+ }
+ - (BOOL)n48Twin { return _tw != nil; }
+ - (void)n48TwinToHost:(VkCommandBuffer)cmd {
+     if (!_tw) return;
+-    const VkBufferCopy bc = { 0, 0, _len };
+     n48_full_barrier(cmd);   // what the GPU wrote before this point is in the video-memory copy
++    if (_twc) {   // Metal 223: piece by piece
++        NSUInteger off = 0;
++        for (N48Buffer *pc in _twc) { const VkBufferCopy pbc = { off, 0, [pc length] }; vkCmdCopyBuffer(cmd, _vkbuf, [pc vkBuffer], 1, &pbc); off += [pc length]; }
++    } else {
++    const VkBufferCopy bc = { 0, 0, _len };
+     vkCmdCopyBuffer(cmd, _vkbuf, [_tw vkBuffer], 1, &bc);
++    }
+     VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT };
+     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+     static _Atomic uint64_t n, by; const uint64_t k = atomic_fetch_add(&n, 1) + 1, b = atomic_fetch_add(&by, (uint64_t)_len) + (uint64_t)_len;
+@@ -12288,6 +12326,7 @@
+     NSArray *a = n48air_fn_bindings(fn);
+     if (!a) return r;
+     N48_ONCE("Metal 219: function reflection from AIR metadata for %s (%lu arguments)", [[fn name] UTF8String] ?: "?", (unsigned long)a.count);
++    if ([[fn name] hasPrefix:@"__entry_"]) n48cl222_mark_seen();   // Metal 223: Apple's OpenCL builds a program (its kernels are "__entry_<name>"): an OpenCL process from here, before its buffers are made
+     N48CLFnRefl219 *o = [N48CLFnRefl219 new]; o->_a = a; return o;
+ }
+ static void n48cl219_install_hook(void) {
+@@ -12387,8 +12426,12 @@
+         return nil;
+     }
+     NSError *err = nil;
+-    if (n48gld220_caller(__builtin_return_address(0)) && access("/private/tmp/n48m-nozero220-off", F_OK) != 0) options |= N48_OPT_NOZERO;   // Metal 220: OpenGL / OpenCL promise no initial contents
++    const BOOL gld = n48gld220_caller(__builtin_return_address(0));
++    if (gld && access("/private/tmp/n48m-nozero220-off", F_OK) != 0) options |= N48_OPT_NOZERO;   // Metal 220: OpenGL / OpenCL promise no initial contents
++    const int force = gld && ((options >> 4) & 0xF) == 1 && n48tw214_rule() != 0 && n48cl220_process() && access("/private/tmp/n48m-noglmanaged223", F_OK) != 0;   // Metal 223 (OpenCL processes only)
++    n48tw223_force = force;
+     N48Buffer *b = [[N48Buffer alloc] initWithDevice:self length:length options:options error:&err];
++    n48tw223_force = 0;
+     if (!b) N48LOG("newBuffer: failed: %s", err.localizedDescription.UTF8String);
+     return b;
+ }
+@@ -12547,6 +12590,27 @@
+     if (((o >> 4) & 0xF) == 0 && (o & (1ull << 20)) && len < (64u << 20) && n48gld220_caller(__builtin_return_address(0)) && access("/private/tmp/n48m-wrap220", F_OK) != 0) {
+         N48_ONCE("Metal 220: transient no-copy wraps of OpenCL / OpenGL (< 64 MiB) are refused; the renderer copies through its staging buffer");
+         return nil;   // a refused buffer never owned the memory: the deallocator is not called
++    }
++    if (n48tw220_want(o, len) && (uint64_t)len > N48_IMPORT_MAX_BO && access("/private/tmp/n48m-nopieces223", F_OK) != 0 && p
++        && !((uintptr_t)p & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095)) && !(len & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095))) {   // Metal 223
++        // larger than one import (Geekbench OpenCL Feature Matching's 547 MiB scale-space cube was refused, became host memory, and its
++        // copy kernel ran over PCIe at ~41 GB/s): import the client's memory in pieces of <= N48_IMPORT_MAX_BO as the twin's CPU copy. The
++        // client's deallocator runs once, after the last piece is released; never if the twin is not made (a refused buffer never owns it).
++        N48DeallocBox223 *box = [N48DeallocBox223 new]; box->d = [d copy]; box->p = p; box->len = len;
++        NSMutableArray *pcs = [NSMutableArray array]; NSError *e3 = nil; BOOL okp = YES;
++        for (NSUInteger off = 0; off < len && okp; off += (NSUInteger)N48_IMPORT_MAX_BO) {
++            const NSUInteger pl = MIN((NSUInteger)N48_IMPORT_MAX_BO, len - off);
++            N48Buffer *pc = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:(char *)p + off length:pl options:o & ~(NSUInteger)0xF0 deallocator:^(void *q, NSUInteger l) { (void)q; (void)l; (void)box; } error:&e3];
++            if (pc) [pcs addObject:pc]; else okp = NO;
++        }
++        N48Buffer *t = okp ? [[N48Buffer alloc] initN48TwinOfNoCopyPieces:pcs pointer:p device:self length:len options:o error:&e3] : nil;
++        if (t) {
++            box->armed = YES;
++            N48LOG("Metal 223: no-copy Managed buffer of %lu bytes (> %llu MiB) got a video-memory twin over %lu imported pieces", (unsigned long)len, (unsigned long long)(N48_IMPORT_MAX_BO >> 20), (unsigned long)pcs.count);
++            return t;
++        }
++        N48LOG("Metal 223: pieced twin of %lu bytes refused (%s): the renderer falls back", (unsigned long)len, e3.localizedDescription.UTF8String ?: "?");
++        return nil;
+     }
+     if (n48tw220_want(o, len)) {   // Metal 220
+         NSError *e2 = nil; N48Buffer *cpu = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:p length:len options:o & ~(NSUInteger)0xF0 deallocator:d error:&e2];

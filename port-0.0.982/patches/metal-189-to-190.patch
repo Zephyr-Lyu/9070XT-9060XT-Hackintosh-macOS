@@ -1,0 +1,56 @@
+--- src/Navi48Device.m.189	2026-11-22 03:12:42
++++ src/Navi48Device.m	2026-11-22 03:12:42
+@@ -196,6 +196,53 @@
+ // restart. When the root-owned file /Library/GPUBundles/Navi48Metal.metal4-on exists, the first process that loads this bundle and
+ // may write to /private/tmp puts the switch file back: at boot that is WindowServer (which itself never uses the layer), long before
+ // any application starts; sandboxed processes just find it there. Remove the kept file (root) to stop this.
++// Metal 190 (22 Nov 2026, the user: "kullanıcılar bunla uğraşmasın"): Euro Truck Simulator 2 / American Truck Simulator choose their renderer
++// from the cvar r_device in config.cfg ("" = the game's default, OpenGL; "vk" = Vulkan through the bundled MoltenVK). On this driver the
++// Vulkan path is the fast one (ETS2: OpenGL 8-10 FPS, Vulkan 40-50), but it needed the Steam launch option -rdevice vk. The game reads
++// config.cfg before this bundle is loaded and writes its values back when it quits, so the change is made at process exit (after the
++// game's own save): an EMPTY r_device becomes "vk" and the next start uses Vulkan. A value the user set ("gl", "vk", anything) is never
++// touched. The file is replaced atomically (temporary file + rename, same mode). Result line in /private/tmp/n48m-truckvk.log.
++// Off: /private/tmp/n48m-notruckvk or /Library/GPUBundles/Navi48Metal.notruckvk.
++static char n48tv_path[1024];
++static void n48tv_note(const char *what) {
++    const int fd = open("/private/tmp/n48m-truckvk.log", O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
++    if (fd < 0) return;
++    char line[1400]; const int n = snprintf(line, sizeof line, "%ld %s pid %d: %s (%s)\n", (long)time(NULL), getprogname(), getpid(), what, n48tv_path);
++    if (n > 0) (void)write(fd, line, (size_t)(n < (int)sizeof line ? n : (int)sizeof line - 1));
++    close(fd);
++}
++static void n48tv_atexit(void) {
++    if (access("/private/tmp/n48m-notruckvk", F_OK) == 0 || access("/Library/GPUBundles/Navi48Metal.notruckvk", F_OK) == 0) return;
++    const int fd = open(n48tv_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) { n48tv_note("no config.cfg"); return; }
++    struct stat st; if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > (1 << 20)) { close(fd); n48tv_note("config.cfg unreadable"); return; }
++    char *buf = malloc((size_t)st.st_size + 1); if (!buf) { close(fd); return; }
++    ssize_t got = 0; while (got < st.st_size) { ssize_t r = read(fd, buf + got, (size_t)(st.st_size - got)); if (r <= 0) break; got += r; }
++    close(fd); buf[got > 0 ? got : 0] = 0;
++    static const char key[] = "uset r_device \"\"";
++    char *at = strstr(buf, key);
++    if (!at || (at != buf && at[-1] != '\n')) { n48tv_note(strstr(buf, "uset r_device") ? "r_device already set: left as it is" : "no r_device line: left as it is"); free(buf); return; }
++    char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.n48tmp", n48tv_path);
++    const int wfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, st.st_mode & 0777);
++    if (wfd < 0) { n48tv_note("cannot write a temporary file"); free(buf); return; }
++    const size_t pre = (size_t)(at - buf), klen = sizeof key - 1;
++    static const char val[] = "uset r_device \"vk\"";
++    BOOL ok = write(wfd, buf, pre) == (ssize_t)pre && write(wfd, val, sizeof val - 1) == (ssize_t)(sizeof val - 1);
++    const size_t rest = (size_t)got - pre - klen;
++    if (ok && rest) ok = write(wfd, at + klen, rest) == (ssize_t)rest;
++    if (close(wfd) != 0) ok = NO;
++    if (ok && rename(tmp, n48tv_path) == 0) n48tv_note("r_device \"\" -> \"vk\": the next start uses Vulkan");
++    else { unlink(tmp); n48tv_note("write failed: left as it is"); }
++    free(buf);
++}
++__attribute__((constructor)) static void n48_truck_vk(void) {
++    const char *pn = getprogname(), *dir = NULL;
++    if (!strcmp(pn, "eurotrucks2")) dir = "Euro Truck Simulator 2"; else if (!strcmp(pn, "amtrucks")) dir = "American Truck Simulator";
++    if (!dir) return;
++    const char *home = getenv("HOME"); if (!home || !*home) return;
++    snprintf(n48tv_path, sizeof n48tv_path, "%s/Library/Application Support/%s/config.cfg", home, dir);
++    atexit(n48tv_atexit);
++}
+ __attribute__((constructor)) static void n48_m4_keep(void) {
+     struct stat ks;
+     if (lstat("/Library/GPUBundles/Navi48Metal.metal4-on", &ks) != 0 || ks.st_uid != 0) return;

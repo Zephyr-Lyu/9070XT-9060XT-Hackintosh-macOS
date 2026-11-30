@@ -1,0 +1,23 @@
+diff -ru ../../../r992/kernel/navi48-bringup/src/Navi48Bringup.cpp src/Navi48Bringup.cpp
+--- ../../../r992/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-24 00:37:17
++++ src/Navi48Bringup.cpp	2026-11-24 00:56:02
+@@ -8460,6 +8460,7 @@
+ 				char al[96];
+ 				snprintf(al, sizeof(al), "%u key(s) read from NVRAM (%u bytes), %u on the allow-list at the start of the boot", nKeys, (unsigned)len, onList);
+ 				setProperty("Navi48,AppListEarly", al);
++				setProperty("Navi48,AppListEarlyMax", static_cast<unsigned long long>(n48applist::kMaxKeys), 32);   // 0.0.993: nb/applist.py writes this many keys
+ 			}
+ 			setProperty("Navi48,SurfaceRowAlign", gNavi48SurfAlignSwitch == 2u ? "armed (published when the accelerator config is filled)" : "off");
+ 			if (nb_nvram_on() && !PE_parse_boot_argn("-x", &safeX, sizeof(safeX))) setProperty("Navi48,NativeBoot", "pending");
+diff -ru ../../../r992/kernel/navi48-bringup/src/amd/n48_applist_pure.h src/amd/n48_applist_pure.h
+--- ../../../r992/kernel/navi48-bringup/src/amd/n48_applist_pure.h	2026-11-22 05:18:47
++++ src/amd/n48_applist_pure.h	2026-11-24 00:56:02
+@@ -12,7 +12,7 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ namespace n48applist {
+-constexpr uint32_t kMaxKeys = 64u;                       // 15 Nov: the EARLY list 32 -> 64 keys (1 KB of NVRAM text); the kernel table holds n48native::g4::kMaxEntries (128)
++constexpr uint32_t kMaxKeys = 128u;                      // 15 Nov: the EARLY list 32 -> 64 keys; 0.0.993 (24 Nov): 64 -> 128 = the whole kernel table (n48native::g4::kMaxEntries), 2 KB of NVRAM text: the GPU helpers of browsers sat at 65..71 and were refused for the first ~2 minutes
+ constexpr uint64_t kKeyMask = (1ull << 60) - 1ull;       // N48A_KEY_MASK
+ constexpr size_t kMaxText = kMaxKeys * 16u;              // 15 digits + a comma each
+ // Parses "k,k,k" (lower- or upper-case hexadecimal, 1..15 digits each, no spaces; a trailing NUL or newline ends the text).

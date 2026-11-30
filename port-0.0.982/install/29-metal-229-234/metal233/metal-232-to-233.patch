@@ -1,0 +1,83 @@
+--- $HOME/rdna4-build/metal-build/src/Navi48Device.m.232	2026-11-28 20:52:00
++++ $HOME/rdna4-build/metal-build/src/Navi48Device.m	2026-11-28 20:57:21
+@@ -4759,6 +4759,23 @@
+ }
+ - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly {
+     if (_rt3d && !_root) { VkImageView v = [self n48AttViewLevel:lv layer:ly count:1]; if (v) return v; }   // Metal 202: one depth plane of a 3D render target
++    if (_root && _root->_aspects && n48dp_view_aspect(_root->_aspects) != _root->_aspects) {
++        // Metal 233: a view of a COMBINED depth/stencil texture (ANGLE attaches its Depth32Float_Stencil8 textures through views) is attached with
++        // both aspects: one level / slice of the root image in the root's format. Its sampling view (_view) names one aspect only, which Vulkan
++        // does not accept as the attachment of a depth+stencil pass. VK_NULL_HANDLE when it cannot be made (the pass is then refused).
++        if (lv >= (_levels ? _levels : 1) || ly >= n48vt_slices(_tdk, (unsigned)_layers)) return VK_NULL_HANDLE;
++        @synchronized (self) {
++            if (!_lvViews) _lvViews = [NSMutableDictionary dictionary];
++            NSNumber *key = @((1ull << 62) | ((unsigned long long)ly << 32) | lv);
++            NSNumber *have = _lvViews[key]; if (have) return (VkImageView)(uintptr_t)have.unsignedLongLongValue;
++            VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = [_root vkImage], .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = _root->_fmt->vk,
++                .subresourceRange = { _root->_aspects, _vlevel + lv, 1, _vslice + ly, 1 } };
++            VkImageView one = VK_NULL_HANDLE;
++            if (vkCreateImageView(N48R.dev, &vc, NULL, &one) != VK_SUCCESS) return VK_NULL_HANDLE;
++            static _Atomic int told233; if (atomic_fetch_add(&told233, 1) < 4) N48LOG("Metal 233: a view of a combined depth/stencil texture (vk format %d) attached with both aspects (level %u layer %u)", _root->_fmt->vk, _vlevel + lv, _vslice + ly);
++            _lvViews[key] = @((unsigned long long)(uintptr_t)one); return one;
++        }
++    }
+     if (_root) {   // Metal 67 (reviewer): a view of several levels is attached one level at a time: a single-level view of the root image in THIS view's format
+         // Metal 71 (reviewer): a 2D-array / cube view is attached one of ITS slices at a time (a 2D view of root layer _vslice + ly), like a layered root
+         const BOOL lay = n48td_is_layered2d(_tdk);
+@@ -6461,6 +6478,36 @@
+     return YES;
+ }
+ 
++// Metal 233: Metal converts a non-normalized integer vertex format (Short2, UChar4, ...) to float when the shader input is a float type
++// (ANGLE draws WebGL vertexAttribPointer(SHORT / BYTE, normalized = false) this way: Google Maps' land and water polygons). Vulkan's
++// *_SINT / *_UINT formats must feed integer inputs; the float conversion is the *_SSCALED / *_USCALED format of the same layout. 32-bit
++// integers have no scaled Vulkan format and stay as they are. Kill file /private/tmp/n48m-noscaled233 (read once per process).
++static int n48_vk_is_float(VkFormat f) {
++    switch (f) { case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R32G32_SFLOAT: case VK_FORMAT_R32G32B32_SFLOAT: case VK_FORMAT_R32G32B32A32_SFLOAT:
++                 case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16G16_SFLOAT: case VK_FORMAT_R16G16B16_SFLOAT: case VK_FORMAT_R16G16B16A16_SFLOAT: return 1;
++                 default: return 0; }
++}
++static VkFormat n48_vk_scaled233_map(VkFormat f);
++static VkFormat n48_vk_scaled233(VkFormat f) {
++    static int off = -1; if (off < 0) off = access("/private/tmp/n48m-noscaled233", F_OK) == 0;
++    if (off) return f;
++    const VkFormat sf = n48_vk_scaled233_map(f); if (sf == f) return f;
++    VkFormatProperties fp = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, sf, &fp);   // only where the device fetches the scaled format
++    return (fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) ? sf : f;
++}
++static VkFormat n48_vk_scaled233_map(VkFormat f) {
++    switch (f) {
++    case VK_FORMAT_R8_UINT: return VK_FORMAT_R8_USCALED; case VK_FORMAT_R8_SINT: return VK_FORMAT_R8_SSCALED;
++    case VK_FORMAT_R8G8_UINT: return VK_FORMAT_R8G8_USCALED; case VK_FORMAT_R8G8_SINT: return VK_FORMAT_R8G8_SSCALED;
++    case VK_FORMAT_R8G8B8_UINT: return VK_FORMAT_R8G8B8_USCALED; case VK_FORMAT_R8G8B8_SINT: return VK_FORMAT_R8G8B8_SSCALED;
++    case VK_FORMAT_R8G8B8A8_UINT: return VK_FORMAT_R8G8B8A8_USCALED; case VK_FORMAT_R8G8B8A8_SINT: return VK_FORMAT_R8G8B8A8_SSCALED;
++    case VK_FORMAT_R16_UINT: return VK_FORMAT_R16_USCALED; case VK_FORMAT_R16_SINT: return VK_FORMAT_R16_SSCALED;
++    case VK_FORMAT_R16G16_UINT: return VK_FORMAT_R16G16_USCALED; case VK_FORMAT_R16G16_SINT: return VK_FORMAT_R16G16_SSCALED;
++    case VK_FORMAT_R16G16B16_UINT: return VK_FORMAT_R16G16B16_USCALED; case VK_FORMAT_R16G16B16_SINT: return VK_FORMAT_R16G16B16_SSCALED;
++    case VK_FORMAT_R16G16B16A16_UINT: return VK_FORMAT_R16G16B16A16_USCALED; case VK_FORMAT_R16G16B16A16_SINT: return VK_FORMAT_R16G16B16A16_SSCALED;
++    default: return f;
++    }
++}
+ // MTLVertexFormat -> VkFormat (0 = unsupported).
+ static VkFormat n48_vkvfmt(MTLVertexFormat f) {
+     switch (f) {
+@@ -7187,6 +7234,10 @@
+         MTLVertexAttributeDescriptor *a = vd ? vd.attributes[loc] : nil;
+         if (a && a.format != MTLVertexFormatInvalid) {
+             VkFormat vf = n48_vkvfmt(a.format); NSUInteger bi = a.bufferIndex;
++            if (n48_vk_is_float(rv->va[i].format)) {   // Metal 233: integer data into a float input = Metal's conversion (SCALED)
++                const VkFormat sf = n48_vk_scaled233(vf);
++                if (sf != vf) { static _Atomic int told233v; if (atomic_fetch_add(&told233v, 1) < 4) N48LOG("Metal 233: vertex attribute %u: integer format %d into a float input -> scaled format %d", loc, vf, sf); vf = sf; }
++            }
+             if (vf == VK_FORMAT_UNDEFINED || bi >= 31 || a.offset > 2047) {
+                 if (err) *err = n48_err(57, [NSString stringWithFormat:@"vertex attribute %u: format %lu / bufferIndex %lu / offset %lu not supported", loc, (unsigned long)a.format, (unsigned long)bi, (unsigned long)a.offset]);
+                 free(rv); free(rf); return nil; }
+@@ -10133,7 +10184,7 @@
+         N48Texture *dt = ti; unsigned asp = [dt n48Aspects];
+         if (![dt n48IsDS]) { N48LOG("render pass: the depth/stencil attachment texture has a colour pixel format; refused"); return nil; }
+         if ((dtI && !(asp & N48DP_ASP_DEPTH)) || (stI && !(asp & N48DP_ASP_STENCIL))) { N48LOG("render pass: the %s attachment texture (pixel format %lu) has no %s aspect; refused", dtI ? "depth" : "stencil", (unsigned long)dt.pixelFormat, dtI ? "depth" : "stencil"); return nil; }
+-        if ([dt n48IsView] && asp != n48dp_view_aspect(asp)) { N48LOG("render pass: a view of a combined depth/stencil texture cannot be an attachment; refused"); return nil; }
++        if ([dt n48IsView] && asp != n48dp_view_aspect(asp) && ![dt n48AttViewLevel:(uint32_t)(dtI ? da.level : sa.level) layer:(uint32_t)(dtI ? da.slice : sa.slice)]) { N48LOG("render pass: a view of a combined depth/stencil texture: no attachment view with both aspects; refused"); return nil; }   // Metal 233
+         if (dtI && stI && (da.level != sa.level || da.slice != sa.slice)) { N48LOG("render pass: the depth and stencil attachments name different levels / slices; refused"); return nil; }
+         NSUInteger lvl = dtI ? da.level : sa.level, slc = dtI ? da.slice : sa.slice, dpl = dtI ? da.depthPlane : sa.depthPlane;
+         if (lvl >= [dt mipmapLevelCount] || slc >= [dt n48SliceCount] || dpl != 0) { N48LOG("render pass: the depth/stencil attachment level %lu slice %lu depthPlane %lu is outside the texture; refused", (unsigned long)lvl, (unsigned long)slc, (unsigned long)dpl); return nil; }

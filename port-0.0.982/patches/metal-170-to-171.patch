@@ -1,0 +1,57 @@
+--- metal-build/src/Navi48Device.m.170	2026-11-21 01:38:28
++++ metal-build/src/Navi48Device.m.171	2026-11-21 01:55:34
+@@ -8555,6 +8555,35 @@
+         } else { atomic_store(&n48pb_stamp, 0); atomic_store(&n48pb_left, 0); }
+     }
+     return atomic_load(&n48pb_left) > 0;
++}
++// Metal 171: the pixel probe also saves DEPTH textures bound to a selected draw (a shadow map cannot be blitted into a colour image): level 0,
++// slice 0, copied as it is (at most 4096 x 4096) into p<seq>-t<slot>-<w>x<h>-pf<format>-<w>x<h>.d16 (16-bit unsigned) or .d32 (floats).
++static void n48pb_depthdump(N48CommandBuffer *cb, N48Texture *src, int idx, NSString *label) {
++    if (!src || !([src n48Aspects] & VK_IMAGE_ASPECT_DEPTH_BIT) || [src n48Samples] > 1) return;
++    const VkFormat vf = [src vkFormat]; const BOOL d16 = vf == VK_FORMAT_D16_UNORM; const BOOL d32 = vf == VK_FORMAT_D32_SFLOAT || vf == VK_FORMAT_D32_SFLOAT_S8_UINT;
++    if (!d16 && !d32) return;
++    const uint32_t w = (uint32_t)MIN(src.width, (NSUInteger)4096), h = (uint32_t)MIN(src.height, (NSUInteger)4096); const NSUInteger n = (NSUInteger)w * h * (d16 ? 2u : 4u);
++    if (atomic_fetch_sub(&n48pb_left, 1) <= 0) { atomic_store(&n48pb_left, 0); return; }
++    N48Buffer *tmp = (N48Buffer *)[[cb device] newBufferWithLength:n options:MTLResourceStorageModeShared];
++    if (![tmp isKindOfClass:[N48Buffer class]]) return;
++    [cb n48Retain:src]; [cb n48Retain:tmp];
++    VkCommandBuffer cmd = [cb vk]; const VkImageLayout was = [src layout];
++    n48_tex_to(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
++    const VkBufferImageCopy bic = { .imageSubresource = { VK_IMAGE_ASPECT_DEPTH_BIT, [src n48ViewLevel], [src n48ViewSlice], 1 }, .imageExtent = { w, h, 1 } };
++    vkCmdCopyImageToBuffer(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [tmp vkBuffer], 1, &bic);
++    if (was != VK_IMAGE_LAYOUT_UNDEFINED) n48_tex_to(cmd, src, was);
++    const uint32_t seq = atomic_fetch_add(&n48fd_seq, 1); const int pid = (int)getpid(); const unsigned long pf = (unsigned long)[src pixelFormat];
++    const unsigned long sw = (unsigned long)src.width, sh = (unsigned long)src.height;
++    [(id<MTLCommandBuffer>)cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++        char path[192]; snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/p%05u-t%d-%lux%lu-pf%lu-%ux%u.%s", pid, seq, idx, sw, sh, pf, w, h, d16 ? "d16" : "d32");
++        const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++        if (fd >= 0) { (void)write(fd, [tmp contents], (size_t)n); close(fd); }
++        char line[512];
++        const int ln = snprintf(line, sizeof line, "p%05u cb=%p label=%s depth=t%d tex=%p %lux%lu pf=%lu dumped=%ux%u\n", seq, (__bridge void *)done, label.UTF8String ?: "-", idx, (__bridge void *)src, sw, sh, pf, w, h);
++        snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/index.txt", pid);
++        const int fi = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
++        if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
++    }];
+ }
+ // Metal 170: the pixel probe also saves the buffers bound to a selected draw (what the GPU sees at that point of the command buffer: a
+ // GPU copy of up to 64 KiB from the bound offset), as p<seq>-<v|f>b<slot>.bin, with one "buf=" line in index.txt (length, bound offset,
+@@ -9301,7 +9330,7 @@
+     NSString *lb = [NSString stringWithFormat:@"D:%s|%s:draw=%u", fn, _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];
+     n48fd_dump_x(_cb, _tex[0], _fdLvl[0], _fdSlc[0], 'a', 0, lb, n48pb_rc, YES);
+     if (sel) for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na + _nd && k < 9; k++) att |= (_tex[k] == ft);
+-        if (!att) n48fd_dump_x(_cb, ft, 0, 0, 't', i, lb, NULL, YES); }
++        if (!att) { n48fd_dump_x(_cb, ft, 0, 0, 't', i, lb, NULL, YES); n48pb_depthdump(_cb, ft, i, lb); } }
+     if (sel) { n48_full_barrier([_cb vk]);
+         for (int i = 0; i < 31; i++) { n48pb_bufdump(_cb, _sv.buf[i].b, _sv.buf[i].off, 'v', i, lb); n48pb_bufdump(_cb, _sf.buf[i].b, _sf.buf[i].off, 'f', i, lb); } }
+     n48_full_barrier([_cb vk]);
+@@ -9336,6 +9365,9 @@
+     if (_inPass) { [self n48EndPass]; }
+     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
+     n48_full_barrier([_cb vk]);
++    // Metal 171: probe keyword "zpass" (in place of a fragment prefix): the depth attachment of every depth-only pass (a shadow map) when it ends
++    if (n48pb_on() && !strcmp(n48pb_fs, "zpass") && !_na && _nd && _tex[0] && ![_cb n48Error])
++        n48pb_depthdump(_cb, _tex[0], 99, [NSString stringWithFormat:@"Z:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws]);
+     if (n48fd_on() && ![_cb n48Error]) {   // Metal 146 / 148 (no-op unless the flag file exists)
+         NSString *lb = [NSString stringWithFormat:@"R:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];   // Metal 149: fragment | vertex function names of the LAST pipeline
+         for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], 'a', (int)i, lb);

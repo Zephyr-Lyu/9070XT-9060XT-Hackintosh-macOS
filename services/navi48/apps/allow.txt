@@ -1,0 +1,20 @@
+# apps2: applications that may use Metal on the card (executable name, one per line). The automatic discovery adds the apps you
+# install (anything that links Metal / VideoToolbox / OpenGL); this list only seeds it with macOS's own apps.
+Chess
+Maps
+Photo Booth
+Preview
+QuickTime Player
+System Information
+system_profiler
+Terminal
+VTDecoderXPCService
+VTEncoderXPCService
+Geekbench 7
+geekbench7
+geekbench_avx2
+geekbench_aarch64
+heaven_x64.macos
+browser_x64.macos
+# PhoneCam (github.com/ekremx25/phonecam): phone camera / microphone / speaker; on the list it decodes the phone video on the card
+PhoneCam

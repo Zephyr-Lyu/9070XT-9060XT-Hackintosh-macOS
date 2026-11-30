@@ -1,0 +1,207 @@
+# RX 9060 XT (Navi 44) support on the current drivers - working tree (24 Nov 2026)
+
+NOT installed on this Mac, NOT pushed. Versions: kernel 0.1.4 (UUID 1F7D3B5A-E125-3F73-A20F-021FA81770BA), RDNA4FB 0.0.32 (UUID 0A41EFA8-F86B-3B00-97D8-46C2A25930FD);
+the HDR session was told on 24 Nov that these two numbers are taken.
+
+Base: kernel 0.1.3 (copy of hdr/k103/kernel), RDNA4FB 0.0.31 (copy of hdr/fb031/rdna4fb). Patches against those bases:
+- kernel-0.1.3-to-navi44.patch   (12 source files)
+- rdna4fb-0.0.31-to-navi44.patch (probe() accepts 0x7590 by name)
+
+Build: cd kernel/navi48-bringup && make -j12 BUILD=build-n44 all ; cd fb/rdna4fb && make -j12 all (fb/source-tree -> hdr/fb031/source-tree)
+
+What the kernel patch contains (all re-created from rc4k = 0.0.981's binary, vram/k981.asm, except the last item):
+1. tester step 4 latch: cardConfirmed() sets amdgpu::gN48TesterDesktop when navi48-n44=17 and NVRAM navi48-nativeboot=1.
+2. nine switch overrides while it is set: navi48-native, -metal, -metal-ws, -metal-disp, -m6, -m6flip, -multisession, -apps, DP producer.
+3. deferred native boot: waits for RDNA4FB's matched notification (300 s timeout), boot-arg navi48-test-defer, "ladder" precondition,
+   "no RDNA4FB with ..." diagnostic. Members added at the END of class Navi48Bringup (no existing offset moves).
+4. SMU: prepareBootSmuCompatibility arms the private sequence on a tester step >= 9 without the boot-arg; smu_704_setup accepts the
+   Navi 44 identity (PMFW 0x664700, driver-IF 0x33, GC 12.0.0, SCPM 0x40000000) and always sends the 200 MHz GFX maximum on it.
+5. Metal nub name "AMD Radeon RX 9060 XT" on Navi 44.
+6. From Garnet (MIT) / RX4Darwin PR #17 (BSD-3): never READ ODM_MEM_PWR_CTRL2 (DCN seg 2 + 0x1e2f, absolute 0x52ef) - it freezes
+   a Navi 44. Guard in the display census and in the register tool (doRegRead, Navi 44 only).
+Not taken from 981: boot-arg navi48-as-tester (a test hook for a 9070 XT; the user tests on testers only).
+
+Checks done: 8 of 136 objects differ from the installed 0.1.3 build (the 8 edited translation units); inside them only the intended
+functions changed (the rest is label / register-allocation noise from static callees now taking pmfw as a real argument).
+Functions referencing card() / gUnprovenStageCap / gN48TesterDesktop: same set as 0.0.981. All 26 Navi 44 strings of 0.0.981 present
+except the two navi48-as-tester ones. tools/: fncmp.py, fndiff.py, callers.py.
+NOT checked: nothing ran on a card. Post-981 code (0.0.982 .. 0.1.3) never ran on a Navi 44: first tester boots step by step (1,2,3,4).
+
+## Tester package rc4m (24 Nov 2026): ~/rdna4-build/rc4m/RDNA4-9060XT-test-rc4m.zip (sha256 d24f582e...)
+= rc4l's installer + kernel 0.1.4 + RDNA4FB 0.0.32 + Navi48Accel 0.0.17 (installed copy) + Navi48Metal 227 (metal-build/in227, unsigned) +
+Navi48VADriver 511 (video10/out511 WITHOUT its .dSYM: rcodesign refuses a bundle with one) + this Mac's generic service changes
+(startup.py with BootSwitches + distinct registry IDs + the TesterDesktop fix, apps2.py, nb/applist.py, gva-boot.py, gva/vp9_10.plist).
+Not taken from this Mac: apps/allow.txt, exclude.txt, roots.txt (the user's own app lists), local/applist_sync.py, nb/always* (written by the
+installer from defaults/). SHA256SUMS regenerated over ALL installer files (656). Simulated install: N48_ROOT=rc4m/sim/root N48_FAKE=1
+N48_CARD=navi44 N48_EFI=rc4m/sim/efi sh n48-install-root.sh install ... -> exit 0, both bundles signed + verified, manifest 0 mismatches.
+Not sent to anyone yet. Testers must go Step 1 -> 2 -> 3 -> 4 with a report after each.
+
+## Regression test on the user's own RX 9070 XT (prepared 24 Nov, NOT run): navi44/stage104
+install-k104.sh = kernel 0.1.3 -> 0.1.4 on the WD EFI + the one manifest line (same script as browser/stage103/install-k103.sh, new
+hashes; backup in backup/preK104); rollback-k104.sh puts 0.1.3 back. Kernel only: RDNA4FB stays 0.0.31 (0.0.32 differs only in
+probe() accepting 0x7590, and a changed /Library/Extensions kext needs the user's Allow + another restart). Needs the user's yes
+(EFI change + restart). NEVER run RDNA4 Uninstall / rc4m's installer on this Mac: it would remove the hand-made setup.
+
+## RDNA4FB 0.0.33 (24 Nov, late): HiDPI for ANY monitor on ANY card (step 1 of "global monitor modes")
+- src/hidpigen.hpp (new, pure) + tests/hidpigen_test.cpp: drawing sizes for any panel = 2 x "looks like" sizes near 2/3, 3/4, 5/6, 7/8 of
+  the panel width, round numbers (looks-like width /16, even height), exact aspect, strictly larger, <= 2x wide, <= 7680x4320, <= 128 MiB
+  (= the Metal bundle's n48x_dp_scaled_ok rule, so no Metal change). 1920x1080 -> looks like 1280x720 / 1440x810 / 1600x900 / 1696x954;
+  2560x1440 -> 1696x954 / 1920x1080 / 2144x1206 / 2240x1260; 3840x2160 -> 2560x1440 / 2880x1620 / 3200x1800 / 3360x1890.
+- framebuffer.cpp: unqualified monitor (mode level 0) gets the single rate + these sizes; HiDPI default also on 0x7590 (rdna4_hidpi_default);
+  aperture sized for the larger of the fixed / generic table; default flag only on the panel-size mode; selection recording + current mode
+  for "single rate with sizes"; drawSizeOf() replaces the fixed table everywhere the monitor matters. genSizes is the LAST class member.
+- modelist.hpp: size index up to 4 on the level-0 list only. tests/modelist_compat_test.cpp proves the qualified list (levels 1-3, extra 0-3,
+  every id, known_x, set_verdict_x) is IDENTICAL to 0.0.32 -> the user's ASUS XG27UCS is unaffected.
+- Built (UUID in build log), not installed, not in rc4m yet. Patch: rdna4fb-0.0.31-to-0.0.33.patch (includes the 0x7590 probe of 0.0.32).
+- NEXT (step 2): Hz for an unqualified MAIN display = the second display's proven engine (n48dp2m list + dp2e DTO rate change) made
+  pipe-aware (kOtg constexpr 1 -> run-time; ~40 places) and driven from RDNA4FB for level 0. See modes/PLAN.md.
+
+## Kernel 0.1.5 (25 Nov ~00:30): step 2a of "Hz on any main monitor" - the rate plan builder takes the PIPE as a parameter
+- dcn/navi48_dp2_rate_pure.h: twin_p / field_p / owned_p / vtg(pipe), build(..., pipe = 1, lanes = 4), base_ok / top_ok /
+  image_from_model take the pipe clock limit (default = pipe 1's 600 MHz). Every old name is the pipe-1 wrapper.
+- tests/g1/pipe_param_test.cpp (host): 13538 checks: pipe 1 = the 0.1.3 header bit for bit (fields, owned, twins over 0x3000-0x6000,
+  9 fixed-table plans step by step); 9 pipe-0 plans built, none names a pipe-1 OTG / HUBP / VTG register, all 40 model fields
+  moved by one stride. hp3 (69 checks) still passes. Build: clang++ -std=c++17 -Isrc -Isrc/dcn -Isrc/amd -Isrc/vendor/rx4darwin
+  -I../dcn41 -I../dml tests/g1/pipe_param_test.cpp src/vendor/rx4darwin/{modeset,otgtiming,edid}.cpp
+- Kext builds; same 8 objects differ from 0.1.3; in navi48_dcn.o the dp2 functions differ only by inlining (behaviour proven above).
+- Kernel version 0.1.5 (rc4m holds the OLD 0.1.4 build 1F7D3B5A..., without this). Patch: kernel-0.1.3-to-0.1.5.patch.
+- NEXT (2b, kext, needs hardware): pipe-0 instance of the engine for an UNQUALIFIED main display: its mode table from the main
+  EDID (n48dp2m builder + model with pipe 0's clock / DET), 60 Hz image capture of pipe 0, dp2RateSet's flow on OTG0 / HUBP0 /
+  DP DTO0 with the main link's rate + lanes, the 4K transition lock, measure + way back; RDNA4FB level-0 list + setDisplayMode
+  through a new platform function. Test: the user's 1080p165 monitor on the lowest DisplayPort connector (becomes the foreign main).
+
+## Step 2b (25 Nov ~01:30): Hz on an UNQUALIFIED main monitor - written, builds, NOT run on any card (switch NVRAM navi48-mainrates=1, default OFF)
+Kernel 0.1.5 (UUID 4458276B...), RDNA4FB 0.0.33 (UUID 0A3518A5...). Patches: kernel-0.1.3-to-0.1.5.patch, rdna4fb-0.0.31-to-0.0.33.patch.
+- Navi48MainRates.h (new private ABI, identical copy in fb/rdna4fb/src): kext -> RDNA4FB::callPlatformFunction("Navi48MainRatesV1"):
+  OpTable (rows id 1..15: rate, raster), OpWant (rate id macOS selected, changes, changedAt), OpNow (what OTG0 scans, measured).
+  tests/g1/main_rates_abi_test.cpp (11 checks).
+- dcn/navi48_main_rate.inc (new): mainRatesInit(edid) from the native boot after ACTIVE on a FOREIGN main display with the switch:
+  boot mode = EDID preferred timing, must equal OTG0's live size + totals; link = pix * VID_N / VID_M snapped to 162/270/540/810 MHz,
+  lanes = DP_CONFIG & 3; clocks = n48shared snapshot (DFS/DENTIST); table = n48dp2m::build_modes_base(edid, base, link, main_plan)
+  (model: main alone, or beside the second display's current mode; image from stream 0 with the live DPP clock; support run with
+  192 KiB DET); rows the link x lanes carries; handed to RDNA4FB (accepted only before macOS asked for the list).
+  mainRateSet(mode): dp2e's executor / allow-list with n48dp2r::build(..., pipe 0, lanes), dig = virtual connector 1, DTO0 modulo,
+  boot image captured from pipe 0 (field_p(0)), measured on OTG0's frame counter, stream check on the main connector, way back once on
+  failure (then unknown = refused); main scan frame counter rebased, gVbl dropped; vblSample refuses while gMainBusy.
+  mainRatesTick (thread_call, 500 ms): OpWant -> settle 1.5 s -> mainRateSet -> OpNow; 3 tries per request, an undone change is not retried.
+- RDNA4FB: rdna4_nvram_decimal("navi48-mainrates") -> mainSwitch; mainList() (switch, >= 2 rows, mode level 0) = rates x drawing sizes,
+  boot mode default, row's own refresh, no HDR twins / timing answers on this list; setDisplayMode records; dp_provider handles the ABI.
+- Unchanged paths: qualified ASUS (mainList() false; dpMainForeign() false), second display (pipe-1 plans proven identical).
+- TEST PLAN (needs the user's yes: kernel + RDNA4FB install, NVRAM navi48-mainrates=1, restarts): the user's 1080p165 (GB-2717FF) alone
+  on the lowest DisplayPort connector -> it is the foreign main display: expect "main rates: ready: N modes", the list 60/120/144/165 in
+  System Settings, a change measured in the log ("OTG0 scans mode k ... mHz"). Undo: NVRAM navi48-mainrates=0 (or delete) + restart.
+
+## 25 Nov 00:15 tester package rc4n: ~/rdna4-build/rc4n/RDNA4-9060XT-test-rc4n.zip (sha256 c15dcdb5...), NOT sent, NOT installed here
+- LG tester (Sapphire 9060 XT, report 20261124-210408, still rc4k drivers): WindowServer abort = CoreDisplay Display.cpp:3228
+  "Failed to create MetalDevice for accelerator" because dlopen of Navi48Metal was refused: "mapping process is a platform binary,
+  but mapped file is not" = AMFI does not trust the bundle's local chain on that machine (anchor missing / other chain / other EFI).
+  The working tester (report 100217, 2560x1440 monitor) loads the same bundle. Not the monitor, not the kernel.
+- rc4n = rc4m + kernel 0.1.5 + RDNA4FB 0.0.33 + installer: Metal 4 markers, AMDRadeonVADriver2 link (only if absent), anchor rebuilt
+  when its tag != this Mac's Signing root (tested in sim-anchor), defaults navi48.always + always-applist, navi48.nvram + navi48-fan-zero=1
+  (known fan policy -> 160 Hz round + HW video) + navi48-boost=2, allow.txt + VT services / Geekbench / Heaven helpers, roots.txt
+  (+Riot, Downloads/*), local/applist_sync.py + com.navi48.local.applist-sync.plist; report: trust.txt (anchors, bundle authority, VERDICT,
+  receipt EFI, EFI partition count). Sims: sim-navi48 / sim-navi44 exit 0. repo/installer is OLDER than rc4m's installer (not synced).
+- 25 Nov ~00:25 INSTALLED on this Mac (user: "Bende deniyelim"): navi44/stage105/install-105.sh -> kernel 0.1.5 in WD EFI, RDNA4FB 0.0.33,
+  manifest updated (check ok). Backup backup/pre105; undo stage105/rollback-105.sh. RDNA4FB needs Allow in Privacy & Security, then restart.
+  After boot: guard verified, Navi48,BootRates live160, HDR, second display, video, Metal; rc4n carries the same two builds.
+- 25 Nov 00:16 boot on 0.1.5 + 0.0.33: guard verified, live160, BUT no HiDPI on the qualified 4K (only 1920x1080@2x and 3840x2160):
+  0.0.33 computed genSizes / the drawing aperture in start() BEFORE captureConsoleInfo() -> fbWidth 0 -> "drawing sizes up to 0 x 0 ...
+  NOT allocated". Fixed in RDNA4FB 0.0.34 (block moved right after captureConsoleInfo; no allocation for 0 bytes), UUID BA9BD078...,
+  sha d40282c4...; installed ~00:30 via stage106/install-fb34.sh (backup stage106/pre). rc4n re-zipped with 0.0.34 (sha a7d689b8...).
+  Second display came up at 60 Hz (its list still has 165, id 0x4): macOS reset the saved arrangement when the main mode vanished;
+  set back with hdr/tools/setrate2 165 after the next boot.
+- 25 Nov 00:25 boot on 0.1.5 + 0.0.34: HiDPI back (3008x1692 @160, mode 0x22; aperture 6720x3780 allocated; generic sizes logged),
+  live160, monitor 2 back at 165 Hz by itself. Guard NOT verified: desktop service logged "00:25:08 STOP: kernel native boot not active
+  (off)" (same line on 24 Nov 04:16-04:26 with older kernels = pre-existing race, not 0.1.5). Re-armed with r982/rearm-native.sh (NVRAM only).
+
+## 25 Nov ~01:10 LG tester on rc4n (report 20261124-215130): signature OK (trust.txt VERDICT match a70843a8, 2 EFI partitions), kernel 0.1.5 FAILED at SMUInit
+- Log: "smu: Navi 44 tester step 17: SMU boot sequence refused before the mailbox (resources / board identity)" -> smc_hw_setup 0xe00002d8,
+  ladder stopped at stage 9, NativeBoot off = desktop without acceleration ("not smooth"). His earlier working desktop was rc4k + amfi=0x80.
+- Cause: n48captureboot::Board::valid() (Navi48BootCaptureGate.h) accepted only the reference 9070 XT (1002:7550 c0 148c:2435). rc4k's binary
+  (pinBootSmuResources @0x21efd) = that OR (vendor 1002 && device 0x7590). Missed in the 0.1.4 port. Fixed in kernel 0.1.6.
+- Second gap found by comparing callers of gUnprovenStageCap: rc4k runStages forces smuFullSetup when target >= 9 on an unproven card unless
+  navi48-smu-basic; added (matters for Step 2 / stage 9-10). Callers of gUnprovenStageCap / gN48TesterDesktop / card() now equal rc4k's
+  (extra: doRegRead = the 0x52ef guard; n48disp_latched_on difference = otool label artifact, code checked).
+- Kernel 0.1.6 sha a923bdd9...; tester package rc4o = rc4n + 0.1.6: ~/rdna4-build/rc4o/RDNA4-9060XT-test-rc4o.zip (sha 345c4044...), sim navi44 exit 0.
+  This Mac stays on 0.1.5 + 0.0.34 (0.1.6 differs only for 0x7590 / unproven cards). kernel-0.1.3-to-0.1.5.patch is now behind the tree.
+
+## 25 Nov ~01:40 rc4o on the LG tester's Sapphire 9060 XT (report 20261124-221251): WORKS
+Kernel 0.1.6 reached stage 17, SMU tester sequence done, NativeBoot active after 7 s, Navi48Accel 0.0.17 loaded, WindowServer started ONCE
+(no crash report), Navi48Metal 227 loaded in WindowServer ("radv open: OK"), trust VERDICT match, desktop service PASS (1044 presents /
+984 latched), allow-list applied (32 names) at +2 min, vblank period 6.945 ms = the LG's 144 Hz. RDNA4FB 0.0.34 generic HiDPI on a 1080p
+panel: 2560x1440, 2880x1620, 3200x1800, 3392x1908, aperture allocated (first hardware run of hidpigen). 4 VM faults at MES init (kernel
+VMID 0, page 0; also in rc4k). Not known from the report: whether amfi=0x80 was still set; Metal Support line; whether macOS lists the scaled sizes.
+
+## 25 Nov ~02:20 rc4p: permanent desktop + the way out of the 200 MHz cap on the RX 9060 XT (NOT sent yet, never run on a card)
+- Kernel 0.1.7 (sha a222b665...): kernel_smu_704_boot.inc: `if (g704ClampWaive) idleClamp=0; else if (n44) idleClamp=1;` = NVRAM navi48-gfxmax=1
+  (one boot per arming, latched in start() for every confirmed card) waives the 200 MHz SetSoftMaxByFreq on Navi 44 too. Nothing else differs;
+  on Navi 48 the line means what it meant. idlex / gfxcg were never card-gated.
+- nb/nbguard.sh: a card with "unproven profile" in Navi48,CardProfile is not tagged "(foreign main)" and "failed:foreign-" becomes
+  "failed:tester-": its foreign-display native boot is verified by the receipt like the qualified one (active + receipt -> verified, all
+  always-* flags armed; no receipt / failed -> switch stays 0). Simulated with fake ioreg / nvram (scratchpad gsim-run.sh): 7 cases, Navi 48 unchanged.
+- defaults/navi44.always: always, always-applist. RDNA4 Settings: Step 4 stays on; new Step 5 (gfxmax=1 + nb/always-gfxmax) and Step 6
+  (+ gfxcg=1, idlex=680, nb/always-gfxcg, nb/always-idlex=680); every other choice clears the clock switches, the flag files and (steps < 4) nb/state.
+- Report: switches.txt + gfxmax / gfxcg / idlex / gfxmin / fan-zero / boost, guard record + flags, amfi boot-args, csr; driver.txt + GfxClockPolicy,
+  GfxClockGating, GfxClockMinimum, IdleX, BusyBoost, MainDisplay. Uninstall also deletes nativeboot / gfxmax / gfxcg / idlex.
+- Package ~/rdna4-build/rc4p/RDNA4-9060XT-test-rc4p.zip; sims navi44 + navi48 exit 0.
+- KNOWN RISKS: Step 5 without the idle fix = on Navi 48 the desktop sat at 3350 MHz / 130 W (13 Nov); Step 6 = idlex bits never run on Navi 44
+  (GC 12.0.0). A fan choice in RDNA4 Settings on a 9060 XT writes a generic fan request -> OD probe on an unknown board table (could quarantine
+  the SMU): hide the fan choices on unproven cards (follow-up). No GFX clock / temperature reading in the report yet for Navi 44.
+
+## 25 Nov ~03:10 rc4p results on the LG tester's Sapphire 9060 XT (reports 230529 = Step 5, 232204 = Step 6)
+- Permanent desktop works (verified after 37-40 s; restarting sooner = not verified, as designed). Step 5: "idle clamp: WAIVED", Geekbench 7.1.0
+  Metal 89469. Step 6: IdleX "armed 680, applied 680", idle poke stats idle 4999/5000 ticks, guard re-armed gfxcg / gfxmax / idlex / applist, PASS.
+- Step 6 gap: "gfx clock gating: not run" = gfx_clock_gating_boot() required GC 12.0.1. Linux soc24.c (fetched 25 Nov) gives GC 12.0.0 and
+  12.0.1 the SAME cg_flags (pg_flags differ: no JPEG_DPG on 12.0.0), gfx_v12_0 sequence shared -> gate widened in kernel 0.1.8
+  (sha 2e4c3c38...), built, in NO package yet.
+
+## 25 Nov ~03:40 hardware video on Navi 44: NOT a switch (investigation, nothing changed)
+- The VCN power window is admitted only in two display states of the reference machine: (a) base path vcn_runtime_pure.h displayReason():
+  main display 59..61 Hz, DCF DFS divider == 25 before/after ("main-not-60Hz", "DCF-DID-not-25"); (b) vcn50 / vcn55 / vcn60: the qualified
+  live-160 Hz DP state (gDpLiveHz == 160, layout Hdmi165 / Pipe1Dp165 / OneDisplay, DP160 trial lease, DID 0x18 -> 0xa, 750 -> 1800 MHz).
+  A foreign main display (every tester: 1080p144, 1440p60 ...) falls in neither -> gva / vcnrt on Navi 44 would only refuse.
+  = the open roadmap item "hardware video at every monitor / rate / size". Needs: what PMFW does to DCFCLK on PowerUpVcn in a foreign mode
+  (read-only Status snapshot first: dfsF / dfsD / PLL / mainMilliHz), then a general bracket (required DCFCLK of the lit pipes from n48dml vs
+  the divider after power-up, frame-counter continuity). Linux pg_flags: Navi 44 has no JPEG_DPG.
+- Chinese tester (second card, SANC 2560x1440, Ryzen 5900X): rc4p Step 4 persists after the second restart, System Information "Metal: supported",
+  going on to Step 5 (25 Nov).
+
+## 25 Nov ~04:10 rc4q (NOT sent yet): ~/rdna4-build/rc4q/RDNA4-9060XT-test-rc4q.zip (sha d9f3c18e...)
+= rc4p + kernel 0.1.8 (GFX clock gating on GC 12.0.0) + /usr/local/navi48/n48probe (navi44/probe/n48probe.c: read-only, selector 7:
+THM temperature 0x16600, fan tach 0x16615, CLK0 PLL 0x16e37, DFS 0x16e69/6c/6f/72/75, DENTIST 0x124; verified on this Mac as root:
+50-52 C, 1003 rpm, PLL 0x2d, DFS 0x18/0x18/0x19/0x0b/0x19, DENTIST 0x18791818) + report: probe.txt from the same admin dialog
+(N48R_PROBE overrides the path; end-to-end test here OK) + RDNA4 Settings: no fan choices on an unproven card. Sims navi44 / navi48 exit 0,
+660 files verified. Purpose for video: probe.txt of a tester = the clock state on a foreign 1080p144 / 1440p60 display.
+
+## 25 Nov ~05:00 rc4q on the LG tester's Sapphire 9060 XT (report 20261124-235129): Step 6 COMPLETE
+- Kernel 0.1.8: "GfxClockGating applied (safe mode entered, 14 write(s); CGCG_CGLS_CTRL 0x1003c -> 0x363f, MGCG_OVERRIDE 0x7ff -> 0x40)" = the
+  same values as on the 9070 XT. IdleX applied 680, guard verified (41 s) and re-armed gfxcg / gfxmax / idlex / applist, PASS, no WS crash.
+- probe.txt: 42.4 - 43.4 C at the desktop, fan tach 0 (Zero RPM: fans stopped). Display clock at 1920x1080 @ 144 (346.5 MHz), foreign main:
+  CLK0_PLL_REQ 0x2d, DFS 0x16e69 / 6c = 0x2e, 0x16e6f = 0x19, 0x16e72 (DCF DID) = 0x19 = 25, 0x16e75 = 0x19, DENTIST 0x2e192e2e.
+  (Reference 9070 XT at live 160: 0x18 / 0x18 / 0x19 / 0x0b / 0x19, DENTIST 0x18791818.)
+- For video: the base VCN path's divider precondition (dfsD == 25) HOLDS on his card; the only refusing check would be displayReason()'s
+  59..61 Hz window ("main-not-60Hz"). Candidate rule for a foreign main display: any steady rate with dfsD == 25 before, lit set unchanged
+  and frames counting after. Unknown on Navi 44: DAL mailbox response word (vcnrtSend needs OK), VCN discovery / PSP firmware load /
+  ring test, the gva userland service. vcn_5_0_0.bin is shared by both chips.
+
+## 25 Nov ~06:00 hardware video on a foreign main display: kernel 0.1.9 (sha ec02e149...), package rc4r, NOTHING installed / sent yet
+- vcn_runtime_pure.h displayReason(): activity bit 2 (value 4, set in vcn_runtime_dcn.inc when dpMainForeign() and pixel clock <= 533.25 MHz)
+  admits 23..250 Hz instead of 59..61; execute() unchanged (dfsD == 25 before an up / after a down, lit set unchanged, frames counting).
+  tests/vcn_foreign_test.cpp 11 checks; vcn_idle_test 22 ok.
+- vcn_runtime_smu.inc vcnrtSend(): DAL mailbox idle = response OK, or all three words zero (never used since reset: Navi 44 has no early DAL).
+- rc4r (~/rdna4-build/rc4r/RDNA4-9060XT-test-rc4r.zip, sha 75672f81...): Settings Step 7 = Step 6 + navi48-gva=1 + navi48-vcnrt=2 (every
+  other step writes both to 0); report: VCN50 / VCNService / VCNServiceLastReply / VCNRuntime / History in driver.txt, gva / vcnrt / vcnhint in
+  switches.txt, probe + DAL / PPSMC mailbox words; uninstall deletes gva / vcnrt. Sims exit 0.
+- Unknown on Navi 44 (the report will name the refusing step): PSP load of vcn_5_0_0 into the TMR, ring / IB test, decode service, userland gva.
+- This Mac: stage109/install-k109.sh (0.1.5 -> 0.1.9, kernel only; backup/preK109; rollback-k109.sh), NOT run. A real test of the foreign rule
+  here = the GB-2717FF alone on the lowest DisplayPort connector (foreign main), then a video; expect either OK or "DCF-DID-not-25".
+
+## 25 Nov ~08:50 (tester time) HARDWARE VIDEO WORKS on Navi 44, first try: Chinese tester, rc4r / kernel 0.1.9, Step 7 (report 20261125-084814)
+- gva service: "published OK, latched true", vp9_10 / hevc10 / enc published on kernel 0.1.9.
+- "VCNRT up seq=1 result=0(OK) ... main_mHz=59950 activity=4 DFS=19/19->19/a PLL=2d->2d discovery=1050000 fw=1 lit=1->1 OTGdelta=6->6" =
+  the foreign rule (activity bit 2) admitted the window at 2560x1440@60, PowerUpVcn answered, the DCF divider went 0x19 -> 0xa while powered
+  and the display kept counting. "VCNRT idle-down seq=2 result=0(OK) ... DFS=19/17->19/19 ... fw=3" (firmware in the TMR, divider back to 25).
+- "VCNServiceLastReply selector=42 rc=0 flags=483 session=16 (OK)": 16 decode sessions; VTDecoderXPCService admitted 20 times, QuickTime
+  Player, Safari, Microsoft Edge on the allow-list. No quarantine, no ring error, no WS crash, PASS, 38 C, fans stopped.
+- So on Navi 44 the PSP load of vcn_5_0_0, the ring and the decode service all work unchanged; the DAL mailbox relaxation was either
+  not needed or sufficient (not distinguishable from this report). Still to see: the LG tester at 1080p144, 4K60 clips, HEVC 10-bit, encode.

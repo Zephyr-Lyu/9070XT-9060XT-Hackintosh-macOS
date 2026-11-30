@@ -1,0 +1,22 @@
+<!doctype html><html><body><div id=row></div><script>
+const VS=`attribute vec2 p; void main(){gl_Position=vec4(p,0,1);}`, FS=`precision mediump float; uniform vec4 c; void main(){gl_FragColor=c;}`;
+function setup(gl){function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o;}
+ const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(p,0,'p');gl.linkProgram(p);gl.useProgram(p);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, -1,1, 1,1]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ gl.uniform4f(gl.getUniformLocation(p,'c'),0,1,0,1);}
+function t(name,ver,type,off,mode,restart){const d=document.createElement('canvas');d.width=d.height=8;row.append(d);
+ const gl=d.getContext(ver);setup(gl);gl.clearColor(1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+ const A=type===gl.UNSIGNED_BYTE?Uint8Array:type===gl.UNSIGNED_SHORT?Uint16Array:Uint32Array, sz=A.BYTES_PER_ELEMENT;
+ const n=off/sz; let ids=mode==='strip'?[0,1,2,3]:[0,1,2, 2,1,3];
+ if(restart) ids=[0,1,2,(1<<(8*sz))-1>>>0,1,2,3];
+ const arr=new A(n+ids.length+4); arr.set(ids,n);
+ const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,arr,gl.STATIC_DRAW);
+ gl.drawElements(mode==='strip'?gl.TRIANGLE_STRIP:gl.TRIANGLES,ids.length,type,off);
+ const px=new Uint8Array(4);gl.readPixels(6,6,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); const px2=new Uint8Array(4);gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px2);
+ console.log('IDX '+name+' => '+px.join(',')+' | '+px2.join(',')+' err'+gl.getError()+' lost'+gl.isContextLost());}
+const g=WebGL2RenderingContext;
+for (const ver of ['webgl','webgl2']) for (const off of [0,1,2,3,5]) for (const mode of ['tri','strip']) t(ver+' u8 off'+off+' '+mode,ver,g.UNSIGNED_BYTE,off,mode,false);
+for (const off of [0,2,6]) t('webgl2 u16 off'+off,'webgl2',g.UNSIGNED_SHORT,off,'tri',false);
+t('webgl2 u8 strip restart','webgl2',g.UNSIGNED_BYTE,0,'strip',true);
+t('webgl2 u16 strip restart','webgl2',g.UNSIGNED_SHORT,0,'strip',true);
+</script></body></html>

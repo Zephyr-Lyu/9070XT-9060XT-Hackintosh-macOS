@@ -1,0 +1,422 @@
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/dcn41/dcn41_dp_hdr.c k994/kernel/dcn41/dcn41_dp_hdr.c
+--- $HOME/rdna4-build/r993/kernel/dcn41/dcn41_dp_hdr.c	1970-01-01 02:00:00
++++ k994/kernel/dcn41/dcn41_dp_hdr.c	2026-11-24 03:24:35
+@@ -0,0 +1,76 @@
++#include "dcn41_dp_hdr.h"
++#include "dcn41_dp_stream_profile.h"
++/* See dcn41_dp_hdr.h. Every write goes through io->write (the kext's allowlist gate); every state change is read back. */
++#define M(r,f) r##__##f##_MASK
++#define SEC_GSP3 M(DP1_DP_SEC_CNTL,DP_SEC_GSP3_ENABLE)
++#define SEC_MASTER M(DP1_DP_SEC_CNTL,DP_SEC_STREAM_ENABLE)
++/* every DP_SEC_CNTL enable that needs the master bit: audio (ASP ATP AIP ACM), GSP0-7, MPG */
++#define SEC_USERS (M(DP1_DP_SEC_CNTL,DP_SEC_ASP_ENABLE)|M(DP1_DP_SEC_CNTL,DP_SEC_ATP_ENABLE)|M(DP1_DP_SEC_CNTL,DP_SEC_AIP_ENABLE)| \
++                   M(DP1_DP_SEC_CNTL,DP_SEC_ACM_ENABLE)|0x0ff00000u|M(DP1_DP_SEC_CNTL,DP_SEC_MPG_ENABLE))
++static bool rd(const struct dcn41_dp_hdr_io *io, uint32_t a, uint32_t *v) { return io->read(io->ctx, a, v) && *v != 0xffffffffu; }
++static bool wr(const struct dcn41_dp_hdr_io *io, uint32_t a, uint32_t v) { return io->write(io->ctx, a, v); }
++static bool ok_io(const struct dcn41_dp_hdr_io *io) { return io && io->read && io->write && io->wait_us; }
++
++int dcn41_dp_hdr_read(const struct dcn41_dp_hdr_io *io, struct dcn41_dp_hdr_state *out) {
++ uint32_t video = 0;
++ if (!ok_io(io) || !out) return 7;
++ if (!rd(io, regDP1_DP_SEC_CNTL, &out->sec_cntl) || !rd(io, regDP1_DP_GSP11_CNTL, &out->gsp11_cntl) ||
++     !rd(io, regVPG1_VPG_MEM_PWR, &out->mem_pwr) || !rd(io, regDP1_DP_VID_STREAM_CNTL, &video)) return 1;
++ out->gsp3_on = (out->sec_cntl & SEC_GSP3) != 0;
++ out->packet_on = out->gsp3_on && (out->sec_cntl & SEC_MASTER);
++ out->video_on = (video & M(DP1_DP_VID_STREAM_CNTL,DP_VID_STREAM_ENABLE)) != 0;
++ return 0;
++}
++
++int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES]) {
++ uint32_t v = 0, sec = 0;
++ unsigned n, i;
++ if (!ok_io(io) || !sdp || sdp[1] != 0x87u) return 7;
++ if (!rd(io, regDP1_DP_VID_STREAM_CNTL, &v)) return 1;
++ if (!(v & M(DP1_DP_VID_STREAM_CNTL,DP_VID_STREAM_ENABLE))) return 8;
++ /* Linux vpg31_poweron: the generic-packet memory may be forced into light sleep by the pre-OS state; wake it (as the PPS loader). */
++ if (!rd(io, regVPG1_VPG_MEM_PWR, &v)) return 1;
++ if ((v & M(VPG1_VPG_MEM_PWR,VPG_GSP_LIGHT_SLEEP_FORCE)) || !(v & M(VPG1_VPG_MEM_PWR,VPG_GSP_MEM_LIGHT_SLEEP_DIS))) {
++  v = (v & ~M(VPG1_VPG_MEM_PWR,VPG_GSP_LIGHT_SLEEP_FORCE)) | M(VPG1_VPG_MEM_PWR,VPG_GSP_MEM_LIGHT_SLEEP_DIS);
++  if (!wr(io, regVPG1_VPG_MEM_PWR, v)) return 2;
++ }
++ for (n = 0; n < 500; n++) {
++  if (!rd(io, regVPG1_VPG_MEM_PWR, &v)) return 1;
++  if (!(v & M(VPG1_VPG_MEM_PWR,VPG_GSP_MEM_PWR_STATE))) break;
++  if (!io->wait_us(io->ctx, 10)) return 3;
++ }
++ if (n == 500) return 4;
++ /* vpg3_update_generic_info_packet: wait for no conflict, clear, select the slot, header dword, 8 payload dwords, immediate update. */
++ for (n = 0; n <= 50; n++) {
++  if (!rd(io, regVPG1_VPG_GENERIC_STATUS, &v)) return 1;
++  if (!(v & M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_OCCURED))) break;
++  if (n == 50) return 5;
++  if (!io->wait_us(io->ctx, 10)) return 3;
++ }
++ if (!wr(io, regVPG1_VPG_GENERIC_STATUS, v | M(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_CLR))) return 2;
++ if (!rd(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, &v)) return 1;
++ if (!wr(io, regVPG1_VPG_GENERIC_PACKET_ACCESS_CTRL, (v & ~M(VPG1_VPG_GENERIC_PACKET_ACCESS_CTRL,VPG_GENERIC_DATA_INDEX)) | (DCN41_DP_HDR_SLOT * 9u))) return 2;
++ for (i = 0; i < DCN41_DP_HDR_SDP_BYTES; i += 4) {
++  const uint32_t word = (uint32_t)sdp[i] | ((uint32_t)sdp[i + 1] << 8) | ((uint32_t)sdp[i + 2] << 16) | ((uint32_t)sdp[i + 3] << 24);
++  if (!wr(io, regVPG1_VPG_GENERIC_PACKET_DATA, word)) return 2;
++ }
++ if (!rd(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, &v)) return 1;
++ if (!wr(io, regVPG1_VPG_GSP_IMMEDIATE_UPDATE_CTRL, v | (1u << DCN41_DP_HDR_SLOT))) return 2;
++ /* enc3_update_dp_info_packets: the slot's enable, then the master bit; packet transmission begins on the next frame. */
++ if (!rd(io, regDP1_DP_SEC_CNTL, &sec)) return 1;
++ if (!wr(io, regDP1_DP_SEC_CNTL, sec | SEC_GSP3 | SEC_MASTER)) return 2;
++ if (!rd(io, regDP1_DP_SEC_CNTL, &v)) return 1;
++ return ((v & (SEC_GSP3 | SEC_MASTER)) == (SEC_GSP3 | SEC_MASTER)) ? 0 : 6;
++}
++
++int dcn41_dp_hdr_off(const struct dcn41_dp_hdr_io *io) {
++ uint32_t sec = 0, gsp11 = 0, v = 0;
++ if (!ok_io(io)) return 7;
++ if (!rd(io, regDP1_DP_SEC_CNTL, &sec) || !rd(io, regDP1_DP_GSP11_CNTL, &gsp11)) return 1;
++ if (!(sec & SEC_GSP3)) return 0;   /* already off: nothing is written */
++ uint32_t next = sec & ~SEC_GSP3;
++ if (!(next & SEC_USERS) && !(gsp11 & M(DP1_DP_GSP11_CNTL,DP_SEC_GSP11_ENABLE))) next &= ~SEC_MASTER;
++ if (!wr(io, regDP1_DP_SEC_CNTL, next)) return 2;
++ if (!rd(io, regDP1_DP_SEC_CNTL, &v)) return 1;
++ return v == next ? 0 : 6;
++}
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/dcn41/dcn41_dp_hdr.h k994/kernel/dcn41/dcn41_dp_hdr.h
+--- $HOME/rdna4-build/r993/kernel/dcn41/dcn41_dp_hdr.h	1970-01-01 02:00:00
++++ k994/kernel/dcn41/dcn41_dp_hdr.h	2026-11-24 03:24:35
+@@ -0,0 +1,45 @@
++#ifndef DCN41_DP_HDR_H
++#define DCN41_DP_HDR_H
++/* HDR stage 2 (0.0.994): the HDR Static Metadata secondary-data packet (CTA-861.3 Dynamic Range and Mastering InfoFrame, sent as a
++ * DisplayPort SDP) on the main DisplayPort stream (DIG1 / DP1 / VPG1, the qualified monitor on OTG0).
++ *
++ * Linux equivalent (v6.x): amdgpu_dm fill_hdr_info_packet (DP header 00 87 1D 4C, payload version 01 length 1A + the 26 InfoFrame
++ * bytes), vpg3_update_generic_info_packet (conflict wait, DATA_INDEX = slot * 9, header dword, 8 payload dwords, immediate update) and
++ * enc3_update_dp_info_packets (hdr_smd in generic slot 3, DP_SEC_GSP3_ENABLE, the DP_SEC_STREAM_ENABLE master bit).
++ * The DSC PPS loader (dcn41_dp_stream_pps_enable) uses the same VPG; its slots are 11-14, this packet's is 3.
++ *
++ * All MMIO arguments are offsets in DMU segment 2. The caller owns serialization (the display operation lock) and decides when the
++ * link is stable; this layer only writes the packet and the enable bits and reads them back. Pure; host-tested
++ * (hdr/tests/dp_hdr_test.c). */
++#include <stdint.h>
++#include <stdbool.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define DCN41_DP_HDR_SLOT 3u
++#define DCN41_DP_HDR_SDP_BYTES 36u   /* 4 header bytes + 32 payload bytes */
++struct dcn41_dp_hdr_io {
++ void *ctx;
++ bool (*read)(void *, uint32_t, uint32_t *);
++ bool (*write)(void *, uint32_t, uint32_t);
++ bool (*wait_us)(void *, uint32_t);
++};
++/* What the hardware shows now (read only). */
++struct dcn41_dp_hdr_state {
++ uint32_t sec_cntl, gsp11_cntl, mem_pwr;
++ bool gsp3_on;     /* DP_SEC_GSP3_ENABLE (this packet's enable) */
++ bool packet_on;   /* DP_SEC_GSP3_ENABLE and DP_SEC_STREAM_ENABLE */
++ bool video_on;    /* DP_VID_STREAM_ENABLE */
++};
++/* Results: 0 done; otherwise the failing step (1 read, 2 write, 3 wait, 4 VPG memory did not wake, 5 VPG conflict did not clear,
++ * 6 read-back mismatch, 7 bad argument, 8 the DP stream is not sending video). */
++int dcn41_dp_hdr_read(const struct dcn41_dp_hdr_io *io, struct dcn41_dp_hdr_state *out);
++/* Loads `sdp` (header + payload) into VPG1 generic slot 3, latches it, enables GSP3 and the secondary stream. */
++int dcn41_dp_hdr_on(const struct dcn41_dp_hdr_io *io, const uint8_t sdp[DCN41_DP_HDR_SDP_BYTES]);
++/* Stops the packet: GSP3 off; the secondary-stream master bit is cleared only when nothing else uses it (no GSP/audio enable left in
++ * DP_SEC_CNTL and the DSC PPS packet GSP11 off), exactly the state the 60 Hz profile and the stream stop require. */
++int dcn41_dp_hdr_off(const struct dcn41_dp_hdr_io *io);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/Info.plist k994/kernel/navi48-bringup/Info.plist
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/Info.plist	2026-11-24 00:56:02
++++ k994/kernel/navi48-bringup/Info.plist	2026-11-24 03:24:14
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.993</string>
++	<string>0.0.994</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.993</string>
++	<string>0.0.994</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/src/Navi48DpHdr.h k994/kernel/navi48-bringup/src/Navi48DpHdr.h
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/src/Navi48DpHdr.h	1970-01-01 02:00:00
++++ k994/kernel/navi48-bringup/src/Navi48DpHdr.h	2026-11-24 03:22:25
+@@ -0,0 +1,87 @@
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++// HDR stage 2 (kernel 0.0.994 / RDNA4FB 0.0.28): whether macOS wants HDR on the main DisplayPort monitor, and the HDR Static
++// Metadata SDP to send for it. RDNA4FB owns the answer (macOS selected an HDR10 twin mode; the packet is built from the monitor's
++// own EDID); the bring-up kext owns the link and sends / stops the packet (dcn41_dp_hdr.c) from its DP-want tick, never during a
++// rate transition. Private kernel call, read only, like N48_DP_WANT_FUNCTION. The same file is copied into RDNA4FB's source.
++// Pure; host-tested (hdr/tests/dphdr_abi_test.cpp).
++#define N48_DP_HDR_FUNCTION "Navi48MainHdrV1"
++namespace n48dphdr {
++constexpr size_t SdpBytes = 36;
++struct State {
++ uint32_t version = 1, size = sizeof(State);
++ uint32_t wanted = 0;      // 1 = macOS selected an HDR10 mode and the HDR signal switch is on
++ uint32_t changes = 0;     // a new number = a new request (or new metadata)
++ uint8_t  sdp[SdpBytes] = {};   // header 00 87 1D 4C + payload (01 1A + the 26 CTA-861.3 bytes), valid when wanted
++ uint32_t reserved = 0;
++ uint64_t changedAtNs = 0;
++};
++static_assert(sizeof(State) == 64, "private HDR ABI");
++inline bool sdp_ok(const uint8_t *s) {
++ // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
++ // static metadata descriptor 0, and nothing after the 28 bytes.
++ if (s[0] != 0x00 || s[1] != 0x87 || s[2] != 0x1D || s[3] != 0x4C || s[4] != 0x01 || s[5] != 0x1A || s[6] != 0x02 || s[7] != 0x00) return false;
++ for (size_t i = 32; i < SdpBytes; ++i) if (s[i]) return false;
++ return true;
++}
++inline bool valid(const State &s) {
++ return s.version == 1 && s.size == sizeof(State) && !s.reserved && s.wanted <= 1 && (!s.wanted || sdp_ok(s.sdp));
++}
++// ---- the packet, from the monitor's EDID ----------------------------------------------------------------------------------
++struct Meta {
++ uint16_t primary[3][2];   // CTA-861.3 order (SMPTE ST 2086 as in HEVC SEI): green, blue, red; units 0.00002
++ uint16_t white[2];
++ uint16_t maxLum;          // cd/m2
++ uint16_t minLum;          // 0.0001 cd/m2
++ uint16_t maxCll, maxFall; // cd/m2
++};
++// EDID 1.3/1.4 chromaticity (bytes 25..34, 10-bit binary fractions) -> 0.00002 units.
++inline uint16_t chroma(uint32_t v10) { return static_cast<uint16_t>((v10 * 50000u + 512u) / 1024u); }
++// `maxNits` / `avgNits` from the CTA HDR static metadata block (rdna4hdr::max_nits), `minCv` its coded minimum (0 = not given).
++inline bool meta_from_edid(const uint8_t *e, uint32_t maxNits, uint32_t avgNits, uint8_t minCv, Meta *m) {
++ if (!e || !m || e[0] != 0x00 || e[1] != 0xff || e[7] != 0x00) return false;
++ const uint8_t lo1 = e[25], lo2 = e[26];
++ const uint32_t rx = (uint32_t(e[27]) << 2) | ((lo1 >> 6) & 3u), ry = (uint32_t(e[28]) << 2) | ((lo1 >> 4) & 3u);
++ const uint32_t gx = (uint32_t(e[29]) << 2) | ((lo1 >> 2) & 3u), gy = (uint32_t(e[30]) << 2) | (lo1 & 3u);
++ const uint32_t bx = (uint32_t(e[31]) << 2) | ((lo2 >> 6) & 3u), by = (uint32_t(e[32]) << 2) | ((lo2 >> 4) & 3u);
++ const uint32_t wx = (uint32_t(e[33]) << 2) | ((lo2 >> 2) & 3u), wy = (uint32_t(e[34]) << 2) | (lo2 & 3u);
++ if (!rx || !ry || !gx || !gy || !bx || !by || !wx || !wy) return false;
++ *m = Meta{};
++ m->primary[0][0] = chroma(gx); m->primary[0][1] = chroma(gy);
++ m->primary[1][0] = chroma(bx); m->primary[1][1] = chroma(by);
++ m->primary[2][0] = chroma(rx); m->primary[2][1] = chroma(ry);
++ m->white[0] = chroma(wx); m->white[1] = chroma(wy);
++ const uint32_t mx = maxNits ? (maxNits > 10000u ? 10000u : maxNits) : 400u;   // a block without a value: DisplayHDR 400
++ m->maxLum = static_cast<uint16_t>(mx);
++ // CTA-861.3: min = max * (cv / 255)^2 / 100 cd/m2  ->  0.0001 units = max * cv^2 * 100 / 65025
++ m->minLum = static_cast<uint16_t>((uint64_t(mx) * minCv * minCv * 100u) / 65025u);
++ // macOS tone-maps to the display itself: content light levels at the display's own levels keep the monitor from mapping again.
++ m->maxCll = static_cast<uint16_t>(mx);
++ m->maxFall = static_cast<uint16_t>(avgNits && avgNits <= mx ? avgNits : mx);
++ return true;
++}
++inline void put16(uint8_t *p, uint16_t v) { p[0] = uint8_t(v & 0xffu); p[1] = uint8_t(v >> 8); }
++inline void build(const Meta &m, uint8_t out[SdpBytes]) {
++ for (size_t i = 0; i < SdpBytes; ++i) out[i] = 0;
++ out[0] = 0x00; out[1] = 0x87; out[2] = 0x1D; out[3] = 0x4C;   // SDP id 0, type 0x87, payload length - 1, SDP version 0x13 << 2
++ out[4] = 0x01; out[5] = 0x1A;                                  // InfoFrame version 1, length 26
++ uint8_t *d = out + 6;                                          // the 26 data bytes
++ d[0] = 0x02;                                                   // EOTF: SMPTE ST 2084
++ d[1] = 0x00;                                                   // static metadata descriptor 0
++ for (int i = 0; i < 3; ++i) { put16(d + 2 + i * 4, m.primary[i][0]); put16(d + 4 + i * 4, m.primary[i][1]); }
++ put16(d + 14, m.white[0]); put16(d + 16, m.white[1]);
++ put16(d + 18, m.maxLum); put16(d + 20, m.minLum); put16(d + 22, m.maxCll); put16(d + 24, m.maxFall);
++}
++// ---- the kext's decision, per tick -----------------------------------------------------------------------------------------
++// stable = no rate transition running or about to run this tick, and the link is in a state the engines leave alone.
++// holdUntilNs: packets stay off until then after anything turned them off for a transition (a tool's operation may follow).
++enum class Act : uint32_t { None = 0, On = 1, Off = 2, Reload = 3 };
++inline Act decide(bool wanted, bool hwOn, bool sameSdp, bool stable, uint64_t now, uint64_t holdUntilNs) {
++ if (!stable) return hwOn ? Act::Off : Act::None;
++ if (!wanted) return hwOn ? Act::Off : Act::None;
++ if (now < holdUntilNs) return Act::None;
++ if (!hwOn) return Act::On;
++ return sameSdp ? Act::None : Act::Reload;
++}
++}
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp k994/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp	2026-11-22 05:18:47
++++ k994/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp	2026-11-24 03:23:59
+@@ -84,6 +84,8 @@
+ #include "navi48_dp_clock_probe.h" // 699: isolated pre-pause clock-only diagnostic
+ #include "navi48_dp_dsc_preflight.h"
+ #include "dcn41_dp_profile60.h"
++#include "dcn41_dp_hdr.h"          // 0.0.994: HDR static metadata SDP
++#include "Navi48DpHdr.h"           // 0.0.994: RDNA4FB's HDR answer
+ #include "../Navi48UserClientABI.h"
+ #include "../Navi48DmubPsp.h"    // 851 (N3): the boot transition calls D2 / D3 itself
+ #include "../Navi48DmubBoot.h"
+@@ -3827,6 +3829,7 @@
+ #include "navi48_dp_clock_connection.inc"
+ #include "navi48_dp_return_hardware.inc"
+ #include "navi48_dp_linktest.inc"
++#include "navi48_dp_hdr.inc"   // 0.0.994 (HDR stage 2)
+ #include "navi48_dp160_trial.inc"
+ #include "navi48_dp_want_runtime.inc"   // 0.0.834 (A1b)
+ 
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc k994/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc	2026-11-22 05:18:47
++++ k994/kernel/navi48-bringup/src/dcn/navi48_dp160_trial.inc	2026-11-24 03:23:59
+@@ -493,6 +493,7 @@
+  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
+ // DP51-END
+  *out={};out->version=1;out->size=sizeof(*out);out->op=op;
++ if((op>=1u&&op<=7u)||op==9u){char why[40];snprintf(why,sizeof(why),"DP160 operation %u",op);dpHdrSuspend(why);}   // 0.0.994: HDR packet off first
+  // 879: the display on pipe 0 is not the qualified one: nothing of these engines applies to it (status only).
+ // VCN43-BEGIN
+ // VCN48-BEGIN
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc k994/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	1970-01-01 02:00:00
++++ k994/kernel/navi48-bringup/src/dcn/navi48_dp_hdr.inc	2026-11-24 03:24:35
+@@ -0,0 +1,60 @@
++// HDR stage 2 (0.0.994): the HDR Static Metadata SDP on the main DisplayPort stream (../../dcn41/dcn41_dp_hdr.c, rules ../Navi48DpHdr.h).
++// Included inside n48dcn after navi48_dp_linktest.inc (dpOperationAcquire) and before navi48_dp160_trial.inc (whose mutating
++// operations call dpHdrSuspend first). The decision runs from the DP-want tick (navi48_dp_want_runtime.inc, dpHdrTick).
++//
++// Rules: the packet is written and enabled only under the display operation lock (gDpLtBusy, the one every rate transition and link
++// test holds), only while the link is stable, and it is turned OFF before every transition: dcn41_dp_stop refuses a stream with a
++// secondary stream and the 60 Hz profile check requires DP_SEC_STREAM_ENABLE 0. After a suspension it stays off for kHdrHoldNs, so a
++// tool's operation that took the lock right after cannot meet a re-enabled packet. A write the allowlist refuses or a read-back that
++// differs latches the HDR path off for the boot (Navi48,HDR says why); nothing else depends on it.
++namespace {
++constexpr uint64_t kHdrHoldNs = 5000000000ull;
++static uint64_t gHdrHoldUntil = 0;
++static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
++static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
++static bool hdrAbs(uint32_t off, uint32_t &a) {
++ if (!gDcn.dev || !gDcn.armed) return false;
++ a = gDcn.seg[2] + off;
++ return uint64_t(a) < gDcn.dev->rmmioSize / 4;
++}
++static bool hdrRead(void *, uint32_t off, uint32_t *v) { uint32_t a; if (!hdrAbs(off, a)) return false; *v = dcn_rreg(&gDcn, a); return *v != UINT32_MAX; }
++static bool hdrWrite(void *, uint32_t off, uint32_t v) {
++ uint32_t a; if (!hdrAbs(off, a)) return false;
++ const char *saved = gDcn.tag; gDcn.tag = "dphdr";
++ dcn_wreg(&gDcn, a, v);   // a refused write is logged by the gate; the layer's read-back then fails the step
++ gDcn.tag = saved; return true;
++}
++static bool hdrWait(void *, uint32_t us) { IODelay(us); return true; }
++static const dcn41_dp_hdr_io kHdrIo { nullptr, hdrRead, hdrWrite, hdrWait };
++static void dpHdrPublish(const char *text) {
++ if (gDcn.owner) gDcn.owner->setProperty("Navi48,HDR", text);
++ N48LOG("HDR: %s", text);
++}
++static void dpHdrFail(const char *what, int rc) {
++ __atomic_store_n(&gHdrDead, 1u, __ATOMIC_RELEASE);
++ char text[160]; snprintf(text, sizeof(text), "stopped for this boot: %s failed at step %d (1 read, 2 write, 3 wait, 4 VPG asleep, 5 VPG conflict, 6 read-back, 8 no video)", what, rc);
++ dpHdrPublish(text);
++}
++// The lock is held. Off if on; records the hold.
++static void dpHdrOffLocked(const char *why) {
++ dcn41_dp_hdr_state st {};
++ if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0) return;
++ if (!st.gsp3_on) return;
++ const int rc = dcn41_dp_hdr_off(&kHdrIo);
++ if (rc) { dpHdrFail("turning the packet off", rc); return; }
++ ++gHdrOffs;
++ char text[160]; snprintf(text, sizeof(text), "off (%s); on %u / off %u times this boot", why, gHdrOns, gHdrOffs);
++ dpHdrPublish(text);
++}
++// Before every operation that may move the link: the packet off (taking the lock for it), then the hold.
++void dpHdrSuspend(const char *why) {
++ __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
++ if (!gDcn.dev || !gDcn.armed) return;
++ dcn41_dp_hdr_state st {};
++ if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0 || !st.gsp3_on) return;   // the common case: nothing to do, no lock
++ if (!dpOperationAcquire()) return;   // busy: whoever holds it is an operation that already ran this suspension
++ struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); } } unlock;
++ dpHdrOffLocked(why);
++ __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
++}
++}
+diff -ruN -x build* $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc k994/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc
+--- $HOME/rdna4-build/r993/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-22 05:18:47
++++ k994/kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc	2026-11-24 03:24:35
+@@ -135,11 +135,64 @@
+   case n48dpwant::Link::Live120:return "live 120";case n48dpwant::Link::Live144:return "live 144";
+   case n48dpwant::Link::Returned60:return "returned 60";case n48dpwant::Link::Busy:return "busy";default:return "not actionable";}
+ }
++// HDR stage 2 (0.0.994): RDNA4FB's answer (Navi48DpHdr.h) and the per-tick decision (navi48_dp_hdr.inc does the registers).
++static bool dpHdrQuery(n48dphdr::State*out){
++ if(!out||!gDcn.owner)return false;auto*pci=gDcn.owner->getProvider();if(!pci)return false;
++ auto*it=pci->getChildIterator(gIOServicePlane);if(!it)return false;
++ IOService*fb=nullptr;unsigned found=0;
++ while(auto*o=it->getNextObject())if(auto*s=OSDynamicCast(IOService,o))if(s->metaCast("RDNA4FB")){
++  ++found;if(!fb){fb=s;fb->retain();}}
++ it->release();bool ok=false;
++ if(found==1&&fb&&!fb->isInactive()&&fb->getProvider()==pci){
++  const auto*sym=OSSymbol::withCString(N48_DP_HDR_FUNCTION);
++  if(sym){n48dphdr::State q{},r{};
++   ok=fb->callPlatformFunction(sym,false,gDcn.owner,&q,&r,nullptr)==kIOReturnSuccess&&n48dphdr::valid(r)&&
++    !fb->isInactive()&&fb->getProvider()==pci;
++   if(ok)*out=r;sym->release();}
++ }
++ if(fb)fb->release();return ok;   // an RDNA4FB without the function (0.0.27 and older) answers "unsupported": HDR stays off
++}
++// `transition`: this tick started (or may have started) a rate transition, or one is running.
++static void dpHdrTick(bool transition){
++ if(__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||!gDcn.dev||!gDcn.armed)return;
++ if(amdgpu::native_s1b_state().gate!=n48native::kGateOn)return;              // native boots only (the DP stream is ours there)
++ n48dphdr::State s{};const bool have=dpHdrQuery(&s);
++ const bool wanted=have&&s.wanted==1u;
++ dcn41_dp_hdr_state hw{};
++ if(dcn41_dp_hdr_read(&kHdrIo,&hw)!=0)return;
++ const bool hwOn=hw.gsp3_on;
++ const auto link=dpWantLink();
++ const bool linkOk=link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60||link==n48dpwant::Link::Live160||
++                   link==n48dpwant::Link::Live120||link==n48dpwant::Link::Live144;
++ const bool stable=!transition&&linkOk&&__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u&&!__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE)&&
++                   !dpMainForeign()&&hw.video_on;
++ const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0;
++ const auto act=n48dphdr::decide(wanted,hwOn,same,stable,::now_ns(),__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE));
++ if(have&&!__atomic_exchange_n(&gHdrLogged,1u,__ATOMIC_ACQ_REL))
++  dpHdrPublish(wanted?"RDNA4FB answers: macOS wants HDR":"RDNA4FB answers: SDR (no HDR wanted)");
++ if(act==n48dphdr::Act::None){gHdrSeenChanges=s.changes;return;}
++ if(!dpOperationAcquire())return;   // a transition or a link test holds the display: next tick
++ struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
++ if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)==1u)return;          // one started while we waited
++ if(act==n48dphdr::Act::Off){dpHdrOffLocked(wanted?"the link is about to change":"macOS turned HDR off");return;}
++ const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp);
++ if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);(void)dcn41_dp_hdr_off(&kHdrIo);return;}
++ memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrSeenChanges=s.changes;++gHdrOns;
++ char text[200];
++ const uint8_t*d=s.sdp+6;
++ snprintf(text,sizeof(text),"ON: HDR static metadata SDP (PQ, max %u / min %u.%04u cd/m2, MaxCLL %u, MaxFALL %u) on the DisplayPort stream at link %s; on %u / off %u times",
++  unsigned(d[18]|d[19]<<8),unsigned((d[20]|d[21]<<8)/10000),unsigned((d[20]|d[21]<<8)%10000),unsigned(d[22]|d[23]<<8),unsigned(d[24]|d[25]<<8),
++  dpWantLinkName(link),gHdrOns,gHdrOffs);
++ dpHdrPublish(text);
++}
+ static void dpWantTick(thread_call_param_t,thread_call_param_t){
+  if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE))return;
+  n48dpwant::Want w{};uint32_t delayMs=3000;
+  if(dpWantQuery(&w)&&w.active){
+   delayMs=500;
++  {const auto l0=dpWantLink();const bool high=w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u;
++   if(__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&l0==n48dpwant::Link::Boot60&&high)
++    dpHdrSuspend("the first rate transition of this boot may start");}       // 0.0.994: never a secondary stream under a transition
+   dpBootTick(w,dpWantLink());                                       // 851 (N3): the first transition of this boot
+   const auto link=dpWantLink();
+   const auto act=gDpWant.decide(w,link,::now_ns());
+@@ -149,6 +202,7 @@
+    const bool back=act==n48dpwant::Act::Return60;
+    N48LOG("DP want: macOS selected %u mHz (change %u), link %s: starting %s",w.milliHz,w.changes,dpWantLinkName(link),
+     back?"the return to 60 Hz (op 7)":act==n48dpwant::Act::Round120?"a 120 Hz round (op 6)":act==n48dpwant::Act::Round144?"a 144 Hz round (op 6)":"a 160 Hz round (op 6)");
++   dpHdrSuspend(back?"the return to 60 Hz":"a rate round");                // 0.0.994
+    Navi48Dp160TrialReport out{};
+    const uint32_t bad=dp160TrialRate(back?7u:6u,back?NAVI48_DP160_RETURN_MAGIC:NAVI48_DP160_LIVE_MAGIC,back?160u:n48dpwant::round_hz(act),&out);
+    const uint32_t rc=bad?1u:out.rc;
+@@ -161,6 +215,9 @@
+    if(gDcn.owner)gDcn.owner->setProperty("Navi48,DpWant",text);
+   }
+  }
++ {const uint32_t op=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
++  const bool bootPending=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&(w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u);
++  dpHdrTick(op==1u||bootPending);}                                   // 0.0.994: HDR on / off when the link is stable
+  if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE)||gDpWant.ended())return;
+  uint64_t deadline=0;clock_interval_to_deadline(delayMs,kMillisecondScale,&deadline);
+  thread_call_enter_delayed(gDpWantCall,deadline);

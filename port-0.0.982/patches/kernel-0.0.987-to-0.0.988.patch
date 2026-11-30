@@ -1,0 +1,197 @@
+diff -ru --ex r987/kernel/navi48-bringup/src/Navi48Bringup.cpp r988/kernel/navi48-bringup/src/Navi48Bringup.cpp
+--- r987/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-22 05:18:47
++++ r988/kernel/navi48-bringup/src/Navi48Bringup.cpp	2026-11-23 03:38:41
+@@ -8220,6 +8220,23 @@
+ 				if (wide) amdgpu::mes_userq_set_wide();
+ 				setProperty("Navi48,UserQWide", wide ? (uqw == 2u ? "on (NVRAM navi48-uqwide=2)" : "on for this boot (NVRAM navi48-uqwide=1)") : "off");
+ 			}
++			{   // 0.0.988: the busy boost (amd/n48_boost_pure.h). 1 = THIS boot only: the variable is deleted here before it can act, so a boot
++				// that turns out bad is followed by one without it (945's rule). 2 = every boot until the variable is removed.
++				const uint32_t bst = ::navi48_nvram_u32("navi48-boost");
++				bool boost = n48boost::nvram_always(bst);
++				if (n48boost::nvram_once(bst)) {
++					if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
++						const bool del = options->setProperty("IONVRAM-DELETE-PROPERTY", "navi48-boost");
++						const bool syn = options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-boost");
++						boost = del && syn && options->getProperty("navi48-boost") == nullptr;
++						options->release();
++					}
++					N48LOG("boost: NVRAM navi48-boost=1 read and %s for the next boot", boost ? "DELETED" : "NOT deleted (the boost does not run)");
++				}
++				amdgpu::idle_boost_set(boost);
++				setProperty("Navi48,BusyBoost", boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
++				                                                   : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)") : "off");
++			}
+ 			{   // 895: the application allow-list of the last verified boot (NVRAM navi48-applist; the guard clears it now and writes it again
+ 				// after this boot is verified), so a program that opens the driver during login is not refused
+ 				static char listText[n48applist::kMaxText]; static uint64_t listKeys[n48applist::kMaxKeys];
+diff -ru --ex r987/kernel/navi48-bringup/src/amd/amdgpu_init.h r988/kernel/navi48-bringup/src/amd/amdgpu_init.h
+--- r987/kernel/navi48-bringup/src/amd/amdgpu_init.h	2026-11-22 05:18:47
++++ r988/kernel/navi48-bringup/src/amd/amdgpu_init.h	2026-11-23 03:36:28
+@@ -23,6 +23,7 @@
+ #include "amdgpu_sdma.h"
+ #include "n48_gfxcg_pure.h"   // roadmap-4k160 887
+ #include "n48_idlex_pure.h"   // roadmap-4k160 893
++#include "n48_boost_pure.h"   // 0.0.988
+ #include "n48_applist_pure.h"   // roadmap-4k160 895
+ #include "amdgpu_mes.h"
+ #include "amdgpu_pm4.h"
+diff -ru --ex r987/kernel/navi48-bringup/src/amd/amdgpu_mes.h r988/kernel/navi48-bringup/src/amd/amdgpu_mes.h
+--- r987/kernel/navi48-bringup/src/amd/amdgpu_mes.h	2026-11-22 05:18:47
++++ r988/kernel/navi48-bringup/src/amd/amdgpu_mes.h	2026-11-23 03:36:10
+@@ -926,6 +926,12 @@
+ void idle_poke_stop();
+ void idle_poke_kick();      // 902 (bit 9): from the interrupt work loop after an end-of-pipe entry; never blocks
+ void idle_poke_stats(uint64_t *ticks, uint64_t *sent, uint64_t *failed, uint32_t *on);
++// 0.0.988: the busy boost (amd/n48_boost_pure.h). idle_boost_set: the switch of this boot (NVRAM navi48-boost, before any session opens).
++// idle_boost_note: one finished busy period of an application queue (native_userq_sess.inc). The tick and the kick skip their poke while it holds.
++void idle_boost_set(bool on);
++bool idle_boost_on();
++void idle_boost_note(uint64_t startNs, uint64_t nowNs);
++void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips);
+ void idle_trace(const DeviceContext &dev, const char *tag);
+ void idle_window(const DeviceContext &dev, const char *tag, uint32_t samples, uint32_t gapUs);      // 904: reads only
+ kern_return_t mes_kiq_setting(const DeviceContext &dev,
+diff -ru --ex r987/kernel/navi48-bringup/src/amd/mes_v12_1.cpp r988/kernel/navi48-bringup/src/amd/mes_v12_1.cpp
+--- r987/kernel/navi48-bringup/src/amd/mes_v12_1.cpp	2026-11-22 05:18:47
++++ r988/kernel/navi48-bringup/src/amd/mes_v12_1.cpp	2026-11-23 03:36:28
+@@ -108,6 +108,7 @@
+ #include "amdgpu_log.h"
+ #include "../fw/fw_table.h"
+ #include "n48_idlex_pure.h"   // roadmap-4k160 893
++#include "n48_boost_pure.h"   // 0.0.988
+ 
+ namespace amdgpu {
+ 
+@@ -1878,6 +1879,38 @@
+ static volatile uint32_t gKickOn = 0;
+ static uint64_t gKickAsked = 0, gKickRuns = 0, gKickIdle = 0, gKickPoked = 0, gKickGaveUp = 0;
+ 
++// 0.0.988: the busy boost (amd/n48_boost_pure.h). While application queues keep the GPU busy enough, the tick and the kick below skip
++// their poke, so the core reports busy (as in a boot without the idle fix) and the firmware runs it at full clock. Off unless NVRAM
++// navi48-boost armed it for this boot. The state is written under a one-word try-lock (a note that loses the race is dropped: the
++// next one counts); the deadline is read lock-free by the tick and the kick.
++static volatile uint32_t gBoostOn = 0, gBoostLock = 0;
++static n48boost::State gBoost {};
++static uint64_t gBoostNotes = 0, gBoostArmed = 0, gBoostSkips = 0;
++static inline uint64_t boost_now_ns() { uint64_t t = 0, ns = 0; clock_get_uptime(&t); absolutetime_to_nanoseconds(t, &ns); return ns; }
++void idle_boost_set(bool on) { __atomic_store_n(&gBoostOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
++bool idle_boost_on() { return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u; }
++void idle_boost_note(uint64_t startNs, uint64_t nowNs)
++{
++    if (!__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE)) return;
++    uint32_t expect = 0u;
++    if (!__atomic_compare_exchange_n(&gBoostLock, &expect, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
++    n48boost::State st = gBoost;
++    st.untilNs = __atomic_load_n(&gBoost.untilNs, __ATOMIC_RELAXED);
++    const bool armed = n48boost::note(st, startNs, nowNs);
++    gBoost.winStartNs = st.winStartNs; gBoost.busyNs = st.busyNs;
++    if (armed) { __atomic_store_n(&gBoost.untilNs, st.untilNs, __ATOMIC_RELEASE); gBoostArmed++; }
++    gBoostNotes++;
++    __atomic_store_n(&gBoostLock, 0u, __ATOMIC_RELEASE);
++}
++static inline bool idle_boost_active()
++{
++    return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u && n48boost::active(__atomic_load_n(&gBoost.untilNs, __ATOMIC_ACQUIRE), boost_now_ns());
++}
++void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips)
++{
++    if (notes) *notes = gBoostNotes; if (armed) *armed = gBoostArmed; if (skips) *skips = __atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED);
++}
++
+ static bool idle_poke_send(const DeviceContext &dev)
+ {
+     uint32_t pkt[kMES_API_FRAME_DWORDS];
+@@ -1904,6 +1937,7 @@
+     if (!__atomic_load_n(&gPokeOn, __ATOMIC_ACQUIRE) || !__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE) || gPokeDev == nullptr || gPokeMes == nullptr) return;
+     const DeviceContext &dev = *gPokeDev;
+     gKickRuns++;
++    if (idle_boost_active()) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // 0.0.988: applications are working: the core stays "busy"
+     auto rd = [&](uint32_t off) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 0, off)); };
+     for (uint32_t look = 0; look < n48idlex::kKickLooks; look++) {
+         if (look != 0u) IODelay(n48idlex::kKickAgainUs);
+@@ -1947,7 +1981,10 @@
+     if (st == n48idlex::St::Cpf80) { if (++gCpf80Run > gCpf80RunMax) gCpf80RunMax = gCpf80Run; } else { gCpf80Run = 0; gCpf80Pokes = 0; }
+     if (st == n48idlex::St::Idle) { if (++gIdleRun > gIdleRunMax) gIdleRunMax = gIdleRun; } else gIdleRun = 0;
+     gPokePrev = st;
+-    if (st == n48idlex::St::Stuck88) {
++    const bool boost = idle_boost_active();   // 0.0.988: no poke while applications keep the GPU busy
++    if (boost) {
++        if (st == n48idlex::St::Stuck88) (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
++    } else if (st == n48idlex::St::Stuck88) {
+         (void)idle_poke_send(dev);
+     } else if (st == n48idlex::St::Cpf80 && n48idlex::cpf80_poke_now(idlex_bits(), gPokeTicks, gCpf80Run, gCpf80Pokes)) {
+         gCpf80Pokes++;
+@@ -1968,6 +2005,9 @@
+         if (__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE))      // 902: totals since the boot (subtract the line before for an interval)
+             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
+                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);
++        if (__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE))      // 0.0.988: totals since the boot
++            MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s",
++                    (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "");
+         for (uint32_t i = 0; i < (uint32_t)n48idlex::St::Count; i++) gPokeSeen[i] = 0;      // every number but the totals is per interval
+         gPokeSentMark = gPokeSent; gPokeCpf80Sent = 0; gCpf80EndIdle = gCpf80EndWork = gCpf80EndStuck = 0; gCpf80RunMax = 0; gIdleRunMax = 0;
+     }
+Only in r988/kernel/navi48-bringup/src/amd: n48_boost_pure.h
+diff -ru --ex r987/kernel/navi48-bringup/src/amd/native_s1c.cpp r988/kernel/navi48-bringup/src/amd/native_s1c.cpp
+--- r987/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-22 07:20:13
++++ r988/kernel/navi48-bringup/src/amd/native_s1c.cpp	2026-11-23 03:36:10
+@@ -158,6 +158,7 @@
+     uint64_t uqLastRetired, uqProgressNs;   // the stall clock: the last fence value seen and when it changed or the queue became busy (atomics)
+     volatile UInt32 uqStalling;          // CAS: one thread runs uq_stall
+     uint64_t uqCheckNs;                  // 0.0.821 (C5 / K3): when the pipe was last looked at on this queue's behalf (atomics); the stall check counts from max(progress, check)
++    uint64_t uqBusyStartNs;              // 0.0.988 (busy boost): when this queue last went from idle to busy; 0 once that period has been counted (atomics)
+     n48dp_gate dpPause; // session lock -> gCliLock; no hardware traffic
+     IOService *dpProvider; // retained on negotiated attach; never released while scan ownership is unresolved
+     struct {uint32_t state,lease;uint64_t startUs,endUs;} dpAbort; // 0 fresh,1 cancelling,2 resumed; sticky
+diff -ru --ex r987/kernel/navi48-bringup/src/amd/native_userq_sess.inc r988/kernel/navi48-bringup/src/amd/native_userq_sess.inc
+--- r987/kernel/navi48-bringup/src/amd/native_userq_sess.inc	2026-11-22 05:18:47
++++ r988/kernel/navi48-bringup/src/amd/native_userq_sess.inc	2026-11-23 03:36:10
+@@ -171,7 +171,13 @@
+     for (;;) {
+         em = uq_emitted(s); re = uq_retired(s);
+         if (sess_poisoned(s)) return kIOReturnAborted;
+-        if (res == 0ull || re >= res) { out[0] = 0; out[1] = re; out[2] = em; return kIOReturnSuccess; }
++        if (res == 0ull || re >= res) {
++            if (n48uqs::idle(re, em)) {   // 0.0.988 (busy boost): the queue is idle again: its busy period is counted once
++                const uint64_t st = __atomic_exchange_n(&s->uqBusyStartNs, 0ull, __ATOMIC_ACQ_REL);
++                if (st != 0ull) idle_boost_note(st, now_ns());
++            }
++            out[0] = 0; out[1] = re; out[2] = em; return kIOReturnSuccess;
++        }
+         if (hung_now()) return kIOReturnAborted;
+         const uint64_t now = now_ns();
+         uq_note_progress(s, re, now);
+@@ -403,7 +409,11 @@
+     }
+     if (!uq_active(s)) return kAborted;   // a wait of another thread stalled this session meanwhile
+     const uint64_t em0 = uq_emitted(s);
+-    if (n48uqs::idle(uq_retired(s), em0)) __atomic_store_n(&s->uqProgressNs, now_ns(), __ATOMIC_RELEASE);   // an idle queue becomes busy: the stall clock starts here
++    if (n48uqs::idle(uq_retired(s), em0)) {   // an idle queue becomes busy: the stall clock starts here
++        const uint64_t nowBusy = now_ns();
++        __atomic_store_n(&s->uqProgressNs, nowBusy, __ATOMIC_RELEASE);
++        __atomic_store_n(&s->uqBusyStartNs, nowBusy, __ATOMIC_RELEASE);   // 0.0.988: ... and the busy period the boost counts
++    }
+     uint32_t *const ring = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(b.mem.cpu) + (size_t)uq::kPgRing * kPage);
+     uint64_t wc = s->uqWc;
+     for (uint32_t i = 0; i < n; i++) { ring[n48uqs::ring_idx(wc, uq::kRingDwords)] = job[i]; wc++; }
+--- r987/kernel/navi48-bringup/Info.plist	2026-11-22 07:20:13
++++ r988/kernel/navi48-bringup/Info.plist	2026-11-23 03:36:28
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.0.987</string>
++	<string>0.0.988</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.0.987</string>
++	<string>0.0.988</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>

@@ -1,0 +1,56 @@
+<!doctype html><html><body><script>
+const out=[];
+function T(name, internal, fmt, type, Arr, vals, samp, fetch){
+ const c=document.createElement('canvas');c.width=c.height=4;const gl=c.getContext('webgl2');
+ const VS=`#version 300 es
+in vec2 p; void main(){gl_Position=vec4(p,0,1);}`;
+ const FS=`#version 300 es
+precision highp float; precision highp int; precision highp ${samp}; uniform ${samp} s; out vec4 o;
+void main(){ ${samp==='sampler2D'?'vec4':samp==='isampler2D'?'ivec4':'uvec4'} v = ${fetch?'texelFetch(s, ivec2(gl_FragCoord.xy)/2, 0)':'texture(s, gl_FragCoord.xy/4.0)'}; o = vec4(v)/255.0; }`;
+ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o);return o;}
+ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(pr,0,'p');gl.linkProgram(pr);gl.useProgram(pr);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ const nc=vals.length; const data=new Arr(2*2*nc); for(let i=0;i<4;i++) data.set(vals,i*nc);
+ gl.pixelStorei(gl.UNPACK_ALIGNMENT,1); gl.texImage2D(gl.TEXTURE_2D,0,gl[internal],2,2,0,gl[fmt],gl[type],data);
+ gl.clearColor(1,0,1,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3);
+ const px=new Uint8Array(4);gl.readPixels(1,1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+ out.push(name+' => '+px.join(',')+' err'+gl.getError()+' lost'+gl.isContextLost());
+}
+function RT(name, internal, fmt, type, Arr, n){   // render into an integer target, read back
+ const c=document.createElement('canvas');const gl=c.getContext('webgl2');
+ const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,gl[internal],4,4);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+ const st=gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+ const ty=fmt==='RED_INTEGER'?(type==='INT'?'int':'uint'):(type==='INT'?'ivec4':'uvec4');
+ const VS=`#version 300 es
+in vec2 p; void main(){gl_Position=vec4(p,0,1);}`;
+ const FS=`#version 300 es
+precision highp float; precision highp int; out highp ${ty} o; void main(){ o = ${ty}(${ty.includes('u')?'7u':'7'}); }`;
+ function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(o)+s;return o;}
+ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.bindAttribLocation(pr,0,'p');gl.linkProgram(pr);gl.useProgram(pr);
+ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ gl.viewport(0,0,4,4);
+ if(type==='INT') gl.clearBufferiv(gl.COLOR,0,[3,3,3,3]); else gl.clearBufferuiv(gl.COLOR,0,[3,3,3,3]);
+ const rd=type==='INT'?new Int32Array(4):new Uint32Array(4); gl.readPixels(0,0,1,1,gl.RGBA_INTEGER,gl[type],rd); const afterClear=Array.from(rd).join(',');
+ gl.drawArrays(gl.TRIANGLES,0,3); gl.readPixels(0,0,1,1,gl.RGBA_INTEGER,gl[type],rd);
+ out.push('RT '+name+' fb'+st.toString(16)+' clear=> '+afterClear+' draw=> '+Array.from(rd).join(',')+' err'+gl.getError());
+}
+const L=[
+ ['R8UI fetch','R8UI','RED_INTEGER','UNSIGNED_BYTE',Uint8Array,[200],'usampler2D',1],
+ ['R16UI fetch','R16UI','RED_INTEGER','UNSIGNED_SHORT',Uint16Array,[200],'usampler2D',1],
+ ['R32UI fetch','R32UI','RED_INTEGER','UNSIGNED_INT',Uint32Array,[200],'usampler2D',1],
+ ['RG16UI fetch','RG16UI','RG_INTEGER','UNSIGNED_SHORT',Uint16Array,[200,100],'usampler2D',1],
+ ['RGBA8UI fetch','RGBA8UI','RGBA_INTEGER','UNSIGNED_BYTE',Uint8Array,[200,100,50,255],'usampler2D',1],
+ ['RGBA8UI tex','RGBA8UI','RGBA_INTEGER','UNSIGNED_BYTE',Uint8Array,[200,100,50,255],'usampler2D',0],
+ ['RGBA16UI fetch','RGBA16UI','RGBA_INTEGER','UNSIGNED_SHORT',Uint16Array,[200,100,50,255],'usampler2D',1],
+ ['RGBA32UI fetch','RGBA32UI','RGBA_INTEGER','UNSIGNED_INT',Uint32Array,[200,100,50,255],'usampler2D',1],
+ ['R8I fetch','R8I','RED_INTEGER','BYTE',Int8Array,[100],'isampler2D',1],
+ ['R32I fetch','R32I','RED_INTEGER','INT',Int32Array,[100],'isampler2D',1],
+ ['RGBA8I fetch','RGBA8I','RGBA_INTEGER','BYTE',Int8Array,[100,50,25,127],'isampler2D',1],
+ ['RGBA8 control','RGBA8','RGBA','UNSIGNED_BYTE',Uint8Array,[200,100,50,255],'sampler2D',1],
+];
+for (const a of L) { try { T(...a); } catch(e) { out.push(a[0]+' EXC '+e); } }
+for (const a of [['R32UI','R32UI','RED_INTEGER','UNSIGNED_INT'],['RGBA8UI','RGBA8UI','RGBA_INTEGER','UNSIGNED_INT'],['RG16UI','RG16UI','RG_INTEGER','UNSIGNED_INT'],['R16UI','R16UI','RED_INTEGER','UNSIGNED_INT'],['RGBA32UI','RGBA32UI','RGBA_INTEGER','UNSIGNED_INT'],['R32I','R32I','RED_INTEGER','INT'],['RGBA16I','RGBA16I','RGBA_INTEGER','INT']]) { try { RT(...a); } catch(e) { out.push('RT '+a[0]+' EXC '+e); } }
+for (const s of out) console.log('UINT '+s);
+</script></body></html>

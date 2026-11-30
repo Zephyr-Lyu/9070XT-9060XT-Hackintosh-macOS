@@ -1,0 +1,15 @@
+# apps2 roots (rc4n): the built-in defaults + Riot Games (League of Legends keeps its programs in Contents/LoL, Riot Client in
+# /Users/Shared) + one folder level inside Downloads (games unpacked there)
+/Applications
+/Applications/*
+/Users/*/Applications
+/Users/*/Applications/*
+/Users/*/Downloads
+/Users/*/Downloads/*
+/Users/*/Desktop
+/Users/*/Library/Application Support/Steam/steamapps/common/*
+/Volumes/*
+/Applications/*.app/Contents/LoL
+/Applications/*.app/Contents/LoL/Game
+/Users/Shared/Riot Games
+/Users/Shared/Riot Games/*.app/Contents/Frameworks

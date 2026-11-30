@@ -1,0 +1,1416 @@
+diff --git a/kernel/navi48-bringup/Info.plist b/kernel/navi48-bringup/Info.plist
+index 9c477b1..6cb6e3e 100644
+--- a/kernel/navi48-bringup/Info.plist
++++ b/kernel/navi48-bringup/Info.plist
+@@ -24,7 +24,7 @@
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleShortVersionString</key>
+-	<string>0.1.2</string>
++	<string>0.1.9</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleShortVersionString</key>
+@@ -98,7 +98,7 @@ VCN46-BEGIN
+ <!-- VCN57-BEGIN -->
+ <!-- VCN60-BEGIN -->
+ 	<key>CFBundleVersion</key>
+-	<string>0.1.2</string>
++	<string>0.1.9</string>
+ <!-- retained identity
+ VCN60-END
+ 	<key>CFBundleVersion</key>
+diff --git a/kernel/navi48-bringup/src/Navi48BootCaptureGate.h b/kernel/navi48-bringup/src/Navi48BootCaptureGate.h
+index 45ba89c..956db9a 100644
+--- a/kernel/navi48-bringup/src/Navi48BootCaptureGate.h
++++ b/kernel/navi48-bringup/src/Navi48BootCaptureGate.h
+@@ -5,7 +5,9 @@ class Navi48Bringup;
+ namespace n48captureboot {
+ struct Board {
+     uint32_t vendor{},device{},revision{},subvendor{},subdevice{};
+-    bool valid() const { return vendor==0x1002 && device==0x7550 && revision==0xc0 && subvendor==0x148c && subdevice==0x2435; }
++    // 0.1.6: as 0.0.981 (rc4k, read from its binary): the reference RX 9070 XT board, OR any Navi 44 (0x7590: the tester step's own SMU identity,
++    // kernel_smu_704_boot.inc). 0.1.4 / 0.1.5 had only the first half: every RX 9060 XT stopped at SMUInit ("refused before the mailbox").
++    bool valid() const { return vendor==0x1002 && ((device==0x7550 && revision==0xc0 && subvendor==0x148c && subdevice==0x2435) || device==0x7590); }
+ };
+ enum class Phase : uint32_t { New, Starting, Pinned, Published, PinnedPublished, Closing };
+ class Gate {
+diff --git a/kernel/navi48-bringup/src/Navi48Bringup.cpp b/kernel/navi48-bringup/src/Navi48Bringup.cpp
+index 3a73c82..6326d78 100644
+--- a/kernel/navi48-bringup/src/Navi48Bringup.cpp
++++ b/kernel/navi48-bringup/src/Navi48Bringup.cpp
+@@ -461,6 +461,27 @@ bool Navi48Bringup::chooseVramBase() {
+ // Both address VRAM by byte offset; if they agree, BAR0 offset == VRAM offset
+ // and our MC arithmetic (FB_LOCATION_BASE + offset) stands. Touches only the
+ // first 16 bytes of our own region.
++#include "amd/n48_wc.inc"
++// 0.1.3: called once BAR0 is mapped and proven (apertureCheckWindow): times stores into our own first megabyte before and after.
++void Navi48Bringup::writeCombineSetup() {
++	if (!bar0 || bar0Size < vramBase + 65536u) return;
++	static uint64_t save[2048];
++	volatile uint8_t *scratch = bar0 + vramBase + 4096u;
++	const uint64_t before = n48wc::store_ns(scratch, 2048u, save);
++	if (!n48wc::wanted()) {
++		N48LOG("write-combine: OFF (boot-arg navi48-wc=0): a store into VRAM through BAR0 takes %llu ns", (unsigned long long)before);
++		setProperty("Navi48,WriteCombine", "off (boot-arg)");
++		return;
++	}
++	const uint32_t changed = n48wc::apply();
++	const uint64_t after = n48wc::store_ns(scratch, 2048u, save);
++	if (changed + n48wc::gAlready != n48wc::gRuns) N48LOG("write-combine: %u CPU(s) ran the change but %u report entry 6 = WC", n48wc::gRuns, changed + n48wc::gAlready);
++	N48LOG("write-combine: PAT entry 6 set to WC on %u CPU(s) (%u had it; PAT %#llx -> %#llx): a store into VRAM through BAR0 took %llu ns, now %llu ns",
++	       changed, n48wc::gAlready, (unsigned long long)n48wc::gPatBefore, (unsigned long long)(changed ? n48wc::gPatAfter : n48wc::gPatBefore), (unsigned long long)before, (unsigned long long)after);
++	char txt[96]; snprintf(txt, sizeof(txt), "PA6=WC on %u CPUs; store %llu ns -> %llu ns", changed + n48wc::gAlready, (unsigned long long)before, (unsigned long long)after);
++	setProperty("Navi48,WriteCombine", txt);
++	writeCombineOn = true;
++}
+ bool Navi48Bringup::apertureCheck(uint64_t off) {
+ 	const uint32_t pat[4] = { 0x4E343821u, 0xA5C3F00Du, static_cast<uint32_t>(off), static_cast<uint32_t>(~off) };
+ 	uint32_t before[4], mm[4], bar[4];
+@@ -527,6 +548,7 @@ bool Navi48Bringup::probeMemSize() {
+ // read-only. A proven profile (Navi 48) then continues exactly as 0.0.969; an unproven one (Navi 44) continues only up to the
+ // stage the tester allows with boot-arg navi48-n44=<stage> (1..17, the navi48-stage numbering; 5 = PSP SOS).
+ namespace { uint32_t gUnprovenStageCap = ~0u; }   // ~0 = no cap (proven card)
++namespace { bool nb_nvram_on(); }   // 0.0.994: defined with nativeBoot() below (the latched NVRAM navi48-nativeboot)
+ bool Navi48Bringup::cardConfirmed() {
+ 	const amdgpu::CardProfile &c = amdgpu::card();
+ 	IpDiscovery::IpEntry gc = {}, mp0 = {}, mp1 = {}, sd = {};
+@@ -572,6 +594,12 @@ bool Navi48Bringup::cardConfirmed() {
+ 	if (!allow) return false;
+ 	gUnprovenStageCap = allow > 17u ? 17u : allow;
+ 	setProperty("Navi48,UnprovenStageCap", static_cast<uint64_t>(gUnprovenStageCap), 32);
++	// 0.0.994 (981, rc4k): tester step 4 (desktop) = step 17 + the one-boot native-boot switch. Latched here, once, before any switch is read.
++	if (gUnprovenStageCap == 17u && nb_nvram_on()) {
++		__atomic_store_n(&amdgpu::gN48TesterDesktop, 1u, __ATOMIC_RELEASE);
++		N48LOG("card: %s tester step 4 (desktop): NVRAM navi48-nativeboot=1 with navi48-n44=17: the native / Metal switches count as set for THIS boot only", c.chip);
++		setProperty("Navi48,TesterDesktop", "armed for this boot");
++	}
+ 	return true;
+ }
+ 
+@@ -673,6 +701,7 @@ void Navi48Bringup::stagePSP() {
+ 	if (!chooseVramBase())         { dropBar0(); setProperty("PSP,Stage", "no-vram-region"); return; }
+ 	if (!finishVramPlan())         { dropBar0(); N48LOG("psp-stage: BAR0 plan refused with the console located; aborting (BAR0 unmapped: the no-BAR0 state)"); setProperty("PSP,Stage", "no-bar0"); return; }
+ 	if (!apertureCheckWindow())    { dropBar0(); N48LOG("psp-stage: aperture check failed — BAR0 offsets are not VRAM offsets here; refusing (BAR0 unmapped: the no-BAR0 state)"); setProperty("PSP,Stage", "aperture-mismatch"); return; }
++	writeCombineSetup();   // 0.1.3
+ 
+ 	HwBridge hw(this);
+ 	n48::PspLoader psp(hw);
+@@ -721,7 +750,8 @@ void Navi48Bringup::stagePSP() {
+ // a safe boot. Reads only.
+ extern "C" void dcn41_dmub_set_port(uint32_t connector);
+ namespace amdgpu { PortSwapState gPortSwap { 0u, n48port::kHome, 0u, 0u, 0u, 0u, n48port::kHome }; }   // the single definition (see amd/amdgpu_regs.h)
+-namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
++namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }
++namespace amdgpu { volatile uint32_t gN48TesterDesktop = 0u; }   // 0.0.994 (981): see amd/card_profile.h   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
+ 
+ void Navi48Bringup::resolvePortSwap() {
+ 	IpDiscovery::IpEntry e {};
+@@ -1098,6 +1128,10 @@ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 messa
+ 		if (self->finalResetOn >= 2u) self->finalReset("power off");
+ 		else N48LOG("final-reset: not sent at power off (the card loses its power; navi48-final-reset=2 sends it there too)");
+ 	} else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
++	else if (message == kIOMessageSystemHasPoweredOn && self->writeCombineOn) {   // 0.1.3: XNU rewrote the PAT when the CPUs came back
++		const uint32_t changed = n48wc::apply();
++		N48LOG("write-combine: after wake: PAT entry 6 set to WC again on %u CPU(s) (%u still had it)", changed, n48wc::gAlready);
++	}
+ 	return kIOReturnSuccess;
+ }
+ void Navi48Bringup::finalResetTestFire(void *owner, void *) {
+@@ -7629,6 +7663,7 @@ static __attribute__((noinline)) uint32_t nativeS1bGate(IOService *svc) {
+ 	};
+ 	n48native::GateArgs ga {};
+ 	ga.native = bootArgU32("navi48-native");
++	if (amdgpu::tester_desktop()) ga.native = 1u;   // 0.0.994 (981): tester step 4
+ 	if (ga.native == 0u) return (uint32_t)n48native::kGateOff;
+ 	ga.accelExperiment = bootArgU32("navi48-accel-experiment");
+ 	ga.bootChain       = bootArgU32("navi48-boot-chain");
+@@ -7690,6 +7725,9 @@ void Navi48Bringup::runStages(uint32_t target) {
+ 	ctx.smuFullSetup = (PE_parse_boot_argn("navi48-smu-full", &full, sizeof(full)) && full != 0) ||
+ 	                   (target >= (uint32_t)amdgpu::BringupStage::RLCInit &&
+ 	                    !(PE_parse_boot_argn("navi48-smu-basic", &basic, sizeof(basic)) && basic != 0));
++	// 0.1.6 (0.0.981, read from the rc4k binary): a tester step that reaches the SMU (target >= 9 on an unproven card) always runs the FULL
++	// SMU setup unless navi48-smu-basic says otherwise; without this "Step 2: SMU" (stage 9 / 10) ran the basic setup only.
++	if (target >= 9u && gUnprovenStageCap != ~0u && basic == 0u) ctx.smuFullSetup = true;
+ 	uint32_t mnf = 0;
+ 	ctx.mesNonFatal = PE_parse_boot_argn("navi48-mes-nonfatal", &mnf, sizeof(mnf)) && mnf != 0;
+ 	uint32_t legacyRb = 0;
+@@ -8719,6 +8757,25 @@ bool nb_framebuffer_ready(IOService *pci, const char *key) {
+ 	}
+ 	return ready;
+ }
++// 981: the class names of the drivers on the PCI device, for the deferral's log lines (buf holds 240 bytes)
++void nb_children(IOService *pci, char *buf) {
++	const size_t cap = 240;
++	buf[0] = 0;
++	if (!pci) { snprintf(buf, cap, "no PCI device"); return; }
++	size_t at = 0;
++	if (OSIterator *it = pci->getChildIterator(gIOServicePlane)) {
++		while (OSObject *o = it->getNextObject()) {
++			IOService *s = OSDynamicCast(IOService, o);
++			if (!s) continue;
++			const OSMetaClass *mc = s->getMetaClass();
++			const char *name = mc ? mc->getClassName() : "?";
++			if (at < cap - 1) { const int n = snprintf(buf + at, cap - at, "%s%s", at ? ", " : "", name); if (n > 0) at += static_cast<size_t>(n); }
++			if (at >= cap) break;
++		}
++		it->release();
++	}
++	if (!buf[0]) snprintf(buf, cap, "none");
++}
+ // 878: the bytes of that EDID property (at most `cap`); 0 = none
+ uint32_t nb_framebuffer_edid(IOService *pci, const char *key, uint8_t *buf, uint32_t cap) {
+ 	uint32_t n = 0;
+@@ -8752,6 +8809,27 @@ bool nb_marker_create() {
+ // 858: instance 1's GPU-composited scanout latch (amd/native_disp.cpp n48m6flip1_latched_on) is ON for a boot with the switch (the boot-arg is not set).
+ bool navi48_dp2boot_on(void) { return nb_dp2_on(); }
+ 
++// 981 (rc4k): RDNA4FB has matched on OUR PCI device: the deferred activation runs once, on the notification's thread.
++bool Navi48Bringup::nativeBootFbPublished(void *target, void *, IOService *newService, IONotifier *) {
++	Navi48Bringup *self = static_cast<Navi48Bringup *>(target);
++	if (!self || !newService) return true;
++	if (newService->getProvider() != self->getProvider()) return true;
++	if (!OSCompareAndSwap(1, 2, &self->nbFbDefer)) return true;
++	N48LOG("native-boot: RDNA4FB has matched (uptime %llu ms): the deferred activation runs now", (unsigned long long)(n48::hw_hook_uptime_us() / 1000ull));
++	self->nativeBoot();
++	return true;
++}
++// 981 (rc4k): 300 s without RDNA4FB: nothing was changed, the firmware picture stays (no acceleration on this boot).
++void Navi48Bringup::nativeBootFbTimeoutFire(void *p0, void *) {
++	Navi48Bringup *self = static_cast<Navi48Bringup *>(p0);
++	if (!self || !OSCompareAndSwap(1, 3, &self->nbFbDefer)) return;
++	char kids[240];
++	nb_children(self->getProvider(), kids);
++	self->setProperty("Navi48,NativeBootNote", "skipped:framebuffer-timeout");
++	self->setProperty("Navi48,NativeBoot", "off");
++	N48LOG("native-boot: RDNA4FB did not match within 300 s (drivers on the PCI device: %s): skipped, nothing was changed", kids);
++}
++
+ void Navi48Bringup::nativeBoot() {
+ 	uint32_t safe = 0;
+ 	const bool safeBoot = PE_parse_boot_argn("-x", &safe, sizeof(safe));
+@@ -8774,6 +8852,7 @@ void Navi48Bringup::nativeBoot() {
+ 	if (switchOn) {
+ 		setProperty("Navi48,NativeBoot", "running");
+ 		N48LOG("native-boot: NVRAM navi48-nativeboot=1: the activation runs inside start()");
++		if (amdgpu::tester_desktop() && static_cast<uint32_t>(gBringup.reached) != 17u) { fail("ladder", static_cast<uint32_t>(gBringup.reached), 0, 0); return; }   // 981
+ 		if (targetStage < 17) { fail("preconditions", targetStage, 0, 0); return; }   // 845: no accel-experiment requirement (a legacy boot-arg; the native setup does not use it)
+ 	}
+ 
+@@ -8786,11 +8865,45 @@ void Navi48Bringup::nativeBoot() {
+ 		IpDiscovery::IpEntry dmu {};
+ 		if (ipDiscovery.findIp(IpDiscovery::HwDmu, 0, dmu) && dmu.numBases >= 3) hpdY = regRead32((dmu.bases[2] + n48port::kHpdY) * 4u);
+ 	}
++	// 981 (rc4k): tester step 4 only. RDNA4FB not there yet (or boot-arg navi48-test-defer=1) = nothing is asked for and nothing is
++	// changed now; this function runs again from RDNA4FB's matched notification, or gives up after 300 s.
++	if (switchOn && amdgpu::tester_desktop() && pci && nbFbDefer == 0) {
++		bool ready = false;
++		for (unsigned i = 0; i < 10 && !ready; ++i) { if (!(ready = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) IOSleep(100); }
++		uint32_t testDefer = 0;
++		if (!ready || (PE_parse_boot_argn("navi48-test-defer", &testDefer, sizeof(testDefer)) && testDefer == 1u)) {
++			char kids[240];
++			nb_children(pci, kids);
++			nbFbDefer = 1;
++			setProperty("Navi48,NativeBoot", "pending");
++			N48LOG("native-boot: RDNA4FB has not published %s (uptime %llu ms; drivers on the PCI device: %s): the activation is DEFERRED until RDNA4FB has matched (at most 300 s)",
++			       amdgpu::dp_edid_key(), (unsigned long long)(n48::hw_hook_uptime_us() / 1000ull), kids);
++			nbFbTimer = thread_call_allocate(nativeBootFbTimeoutFire, this);
++			if (nbFbTimer) { uint64_t deadline = 0; clock_interval_to_deadline(300, NSEC_PER_SEC, &deadline); thread_call_enter_delayed(nbFbTimer, deadline); }
++			if (OSDictionary *match = IOService::serviceMatching("RDNA4FB")) {
++				nbFbNotifier = IOService::addMatchingNotification(gIOMatchedNotification, match, nativeBootFbPublished, this, nullptr, 100000);
++				match->release();
++			} else nbFbNotifier = nullptr;
++			if (nbFbNotifier) return;
++			if (OSCompareAndSwap(1, 3, &nbFbDefer)) {
++				setProperty("Navi48,NativeBoot", "off");
++				setProperty("Navi48,NativeBootNote", "skipped:no-notification");
++				N48LOG("native-boot: no matched notification for RDNA4FB: skipped, nothing was changed");
++			}
++			return;
++		}
++	}
+ 	const uint32_t dpSinks = n48role::dp_sinks(hpdY);
+ 	const bool hdmiPlug = n48role::hdmi_plug(hpdY);
+ 	// the DisplayPort framebuffer driver must be attached: it publishes the lit display's EDID (with the switch off and no DisplayPort sink there is nothing to wait for)
+ 	bool fb = false;
+ 	for (unsigned i = 0; i < 80 && pci && (switchOn || dpSinks != 0u); ++i) { if ((fb = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) break; IOSleep(100); }
++	if (!fb && (switchOn || dpSinks != 0u)) {   // 981 (rc4k): say which drivers ARE on the PCI device when RDNA4FB is not
++		char kids[240];
++		nb_children(pci, kids);
++		N48LOG("native-boot: no RDNA4FB with %s after %llu ms (uptime %llu ms); drivers on the PCI device: %s", amdgpu::dp_edid_key(), ms(),
++		       (unsigned long long)(n48::hw_hook_uptime_us() / 1000ull), kids);
++	}
+ 	n48role::Info mainInfo { 0u, 0u, 0u, 0u, 0u };
+ 	n48role::Main mainKind = n48role::Main::Unknown;
+ 	if (fb) {
+@@ -9084,7 +9197,16 @@ void Navi48Bringup::nativeBoot() {
+ 	// 859 (C3 M-D): the rate engines know that pipe 1 is the second display (its three "unused pipe" rows are vacuous), so the 4K's rates work
+ 	// in this layout too. For the engines this is the no-HDMI case: armed with 1 (the plan's HDMI rows do not exist).
+ 	n48dcn::dpSetSecondPipe1(dp2);
+-	if (foreign) setProperty("Navi48,BootRates", "unsupported: the main display is not the qualified one (its firmware mode stays)");      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition
++	if (foreign) setProperty("Navi48,BootRates", "unsupported: the main display is not the qualified one (its firmware mode stays)");
++	if (foreign && nb_nvram_u32("navi48-mainrates") == 1u && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
++		uint8_t *ed = (uint8_t *)IOMalloc(512);
++		if (ed) {
++			const uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
++			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
++			N48LOG("native-boot: main display rates (navi48-mainrates=1): %s (rc %u)", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
++			IOFree(ed, 512);
++		}
++	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition
+ 	else if (nb_rates_on()) n48dcn::dpWantBootArm(hdmi ? 2u : 1u);
+ 	else setProperty("Navi48,BootRates", "off");
+ 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
+@@ -10714,6 +10836,7 @@ void Navi48Bringup::stop(IOService *provider) {
+ 		return;
+ 	}
+ 	n48dcn::dpWantClose();   // 0.0.834 (A1b): no reconciler tick may run past this point
++	n48dcn::mainRatesClose();   // 0.1.5
+ 	n48dcn::scanDpHoldClose();
+ 	if (n48dcn::scanDpHoldBlocksStop()) { N48LOG("DP stop refused: transaction buffers and mappings retained"); return; }
+ 	n48dcn::hdmiTrialClose();
+@@ -10861,7 +10984,7 @@ bool dmubIoCopy(void*c,uint32_t off,const void*src,uint32_t n){ auto*io=static_c
+ bool dmubIoZero(void*c,uint32_t off,uint32_t n){ auto*io=static_cast<DmubIo*>(c);
+  if(!gBringup.dev||!gBringup.dev->bar0||io->barBase+off+n>gBringup.dev->bar0Size||(off|n)&3u)return false;
+  volatile uint32_t*d=reinterpret_cast<volatile uint32_t*>(gBringup.dev->bar0+io->barBase+off);
+- for(uint32_t i=0;i<n/4u;i++)d[i]=0;OSSynchronizeIO();amdgpu::amdgpu_hdp_flush(*gBringup.dev);return true;}
++ for(uint32_t i=0;i<n/4u;i++)d[i]=0;OSSynchronizeIO();amdgpu::storeFence();/* 0.1.3 review: OSSynchronizeIO is empty on x86 and the stores are write-combined now */amdgpu::amdgpu_hdp_flush(*gBringup.dev);return true;}
+ // Pre-OS VBIOS window (CW3): MC from OFFSET/OFFSET_HIGH, size TOP-BASE+1. Read through MM_INDEX (top-of-VRAM, not BAR0).
+ bool dmubReadVbios(Navi48DmubBootReport&r,uint8_t*buf,uint32_t cap){
+  auto&d=*gBringup.dev;
+diff --git a/kernel/navi48-bringup/src/Navi48Bringup.hpp b/kernel/navi48-bringup/src/Navi48Bringup.hpp
+index 19b55e7..da53656 100644
+--- a/kernel/navi48-bringup/src/Navi48Bringup.hpp
++++ b/kernel/navi48-bringup/src/Navi48Bringup.hpp
+@@ -120,6 +120,12 @@ private:
+ 	void finalReset(const char *why);
+ 	static IOReturn finalResetPowerNotice(void *,void *,UInt32,IOService *,void *,vm_size_t);
+ 	static void finalResetTestFire(void *, void *);
++	// 0.0.981 (rc4k; re-created from its binary): on a tester card's "Step 4: desktop" the native boot waits until RDNA4FB has MATCHED
++	// (it is in the auxiliary collection, loaded from user space: rc4j asked for the display one moment too early = "failed:foreign-adopt").
++	// nbFbDefer: 0 = not deferred, 1 = waiting, 2 = matched (the activation runs), 3 = given up (timeout / no notification).
++	// (its three members are the LAST ones of the class, so no existing member moves and the Navi 48 code is unchanged)
++	static bool nativeBootFbPublished(void *target, void *refCon, IOService *newService, IONotifier *notifier);
++	static void nativeBootFbTimeoutFire(void *, void *);
+ 	// 0.0.989: at POWER OFF the card is quiesced the way Linux amdgpu does it (amdgpu_pci_shutdown: suspend with mp1_state UNLOAD):
+ 	// wake signalling (PME) off on the card's functions and the ports above it, SMU features off, PrepareMp1ForUnload. Before this a
+ 	// "Shut Down" left the card fully running and the board came straight back on (4 of 4 desktop Shut Downs, 20 - 23 Nov 2026).
+@@ -167,6 +173,8 @@ private:
+ 	uint32_t bar0Read32(uint64_t vramOffset) const;
+ 	bool captureBootFramebuffer();      // where the UEFI/GOP console lives in VRAM
+ 	bool chooseVramBase();              // pick vramBase clear of it
++	void writeCombineSetup();   // 0.1.3: PAT entry 6 = WC on every CPU (amd/n48_wc.inc), with a store timing before and after
++	bool writeCombineOn = false;
+ 	bool apertureCheck(uint64_t off);   // BAR0 write == MM-window read at the same offset? (0.0.663: the original bytes are saved and RESTORED)
+ 	bool finishVramPlan();              // 0.0.663 (ReBAR item 2/3): re-plan with the console located; sets bar0Limit or refuses
+ 	void dropBar0();                    // 0.0.664 (F4): unmap BAR0 and clear every BAR0 field: exactly the 'no BAR0' state
+@@ -248,6 +256,10 @@ private:
+ 	uint32_t           vcnStage { 0 }; // boot-only, 0 off; 1 report; 2 PSP; 3 DPG start + ring test inside the SMU boot sequence (913); 4 = 3 + decoder IB test (914)
+ 	bool               accelExperimentArmed { false };
+ 	bool               accelExperimentFired { false };
++	// 981 (rc4k) deferred native boot, tester step 4 only (see nativeBootFbPublished above). Kept last: nothing before them moves.
++	IONotifier        *nbFbNotifier { nullptr };
++	thread_call_t      nbFbTimer { nullptr };
++	volatile UInt32    nbFbDefer { 0 };
+ };
+ 
+ 
+diff --git a/kernel/navi48-bringup/src/Navi48MainRates.h b/kernel/navi48-bringup/src/Navi48MainRates.h
+new file mode 100644
+index 0000000..cb3cb06
+--- /dev/null
++++ b/kernel/navi48-bringup/src/Navi48MainRates.h
+@@ -0,0 +1,51 @@
++#pragma once
++#include <stdint.h>
++// 0.1.5 / RDNA4FB 0.0.33 (global monitor modes, step 2b): the refresh rates of the MAIN display when its monitor is NOT the qualified one
++// (any monitor, any RDNA4 card). Off unless NVRAM navi48-mainrates=1.
++//
++// The bring-up kext owns the link and the pipe; RDNA4FB owns the list macOS sees. The kext builds the monitor's mode table from ITS OWN EDID
++// (the second display's builder, n48dp2m, run for pipe 0) and hands RDNA4FB the rows (op Table, once, before WindowServer asks for modes).
++// RDNA4FB lists them (with its drawing sizes) and RECORDS macOS's selection; the kext asks for it (op Want) twice a second and, when it
++// differs from what pipe 0 scans, runs the rate change (the second display's proven step list on OTG0 / HUBP0 / DP DTO0), measures it and
++// reports what the pipe really scans (op Now). Same private-call pattern as Navi48DpWant.h: the kext calls RDNA4FB::callPlatformFunction.
++// This header is copied byte for byte into RDNA4FB's src (the static_asserts pin the ABI).
++#define N48_MAIN_RATES_FUNCTION "Navi48MainRatesV1"
++namespace n48mainrates {
++constexpr uint32_t kVersion = 1u;
++constexpr uint32_t kMaxRows = 15u;          // rate ids 1..15 (RDNA4FB keeps a drawing-size index in bits 4..7 of a mode id)
++enum : uint32_t { OpTable = 1u, OpWant = 2u, OpNow = 3u };
++struct Row {
++    uint32_t id;                            // 1..15; id 1 = the mode the pipe scans at boot
++    uint32_t milliHz;                       // the row's refresh rate
++    uint32_t pixKhz, hTotal, vTotal;        // its raster (for RDNA4FB's timing answers)
++    uint32_t width, height;                 // its active size (all rows have the boot mode's size in this version)
++};
++struct Msg {
++    uint32_t version = kVersion, size = sizeof(Msg), op = 0;
++    uint32_t count = 0;                     // OpTable: rows used
++    Row rows[kMaxRows] = {};
++    uint32_t wanted = 0;                    // OpWant answer: the rate id macOS selected last (0 = no list published)
++    uint32_t changes = 0;                   // OpWant answer: a new number = a new request
++    uint32_t pad = 0;                       // keeps changedAtNs 8-byte aligned (explicit: no hidden padding in the ABI)
++    uint64_t changedAtNs = 0;               // OpWant answer: uptime of the last change
++    uint32_t now = 0, nowMilliHz = 0;       // OpNow: the rate id the pipe scans and its MEASURED rate
++    uint32_t reserved = 0, accepted = 0;    // accepted: RDNA4FB's answer to OpTable (1 = the list is published)
++};
++static_assert(sizeof(Row) == 28, "main rates row ABI");
++static_assert(sizeof(Msg) == 16 + 15 * 28 + 4 + 4 + 4 + 8 + 4 + 4 + 4 + 4 && sizeof(Msg) == 472, "main rates ABI");
++inline bool row_ok(const Row &r) {
++    return r.id >= 1u && r.id <= kMaxRows && r.milliHz >= 23000u && r.milliHz <= 500000u && r.pixKhz && r.hTotal > r.width && r.vTotal > r.height &&
++           r.width >= 640u && r.height >= 480u;
++}
++inline bool table_ok(const Msg &m) {
++    if (m.version != kVersion || m.size != sizeof(Msg) || m.op != OpTable || m.count < 1u || m.count > kMaxRows || m.reserved || m.pad) return false;
++    for (uint32_t i = 0; i < m.count; ++i) {
++        if (!row_ok(m.rows[i]) || m.rows[i].width != m.rows[0].width || m.rows[i].height != m.rows[0].height) return false;
++        for (uint32_t j = 0; j < i; ++j) if (m.rows[j].id == m.rows[i].id) return false;
++    }
++    return m.rows[0].id == 1u;
++}
++// Settle time after a selection (WindowServer finishes its own mode change first), retry pacing, as the DP want rules.
++constexpr uint64_t SettleNs = 1500000000ull, RetryNs = 1000000000ull;
++constexpr uint32_t MaxTries = 3u;           // per request; a failed change that was undone is not tried again for the same request
++}  // namespace n48mainrates
+diff --git a/kernel/navi48-bringup/src/Navi48MetalNub.cpp b/kernel/navi48-bringup/src/Navi48MetalNub.cpp
+index 71e9288..a34a0fd 100644
+--- a/kernel/navi48-bringup/src/Navi48MetalNub.cpp
++++ b/kernel/navi48-bringup/src/Navi48MetalNub.cpp
+@@ -5,6 +5,7 @@
+ //  device_open hook), one nub object and its property dictionary. It registers the nub in the IORegistry under Navi48Bringup.
+ //
+ #include "Navi48MetalNub.hpp"
++#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+ #include "Navi48Bringup.hpp"
+ #include "Navi48MetalOps.h"
+ #include "Navi48NativeClient.hpp"   // 0.0.656 (G6): op_native_open creates the client on the accelerator route
+@@ -218,7 +219,7 @@ n48metal::GateIn gate_now(uint64_t flags, bool wantBootArg) {
+ 	g.m6 = n48m6_latched_on();                                                       // 0.0.659 (M6 Stage 1a, R3): boot-arg navi48-m6 == 1 (latched): the display-nub interlock below is lifted
+ 	g.dispNub = n48fb_nub_exists();                                                 // 0.0.652 (M5): a Navi48DisplayNub is published: the Metal nub (and the display machine behind it) is REFUSED (n48metal::publish_verdict)
+ 	uint32_t v = 0;
+-	g.bootarg = wantBootArg && PE_parse_boot_argn("navi48-metal", &v, sizeof(v)) && v == 1u;
++	g.bootarg = wantBootArg && ((PE_parse_boot_argn("navi48-metal", &v, sizeof(v)) && v == 1u) || amdgpu::tester_desktop());   // 0.0.994 (981): tester step 4
+ 	return g;
+ }
+ } // namespace
+@@ -243,7 +244,7 @@ IOReturn Navi48MetalNub::selectorPublish(Navi48Bringup *owner, uint64_t flags, u
+ 	OSDictionary *props = OSDictionary::withCapacity(4);
+ 	IOReturn rc = kIOReturnNoMemory;
+ 	if (nub && props && nub->init(props)) {
+-		OSString *model = OSString::withCString("AMD Radeon RX 9070 XT");
++		OSString *model = OSString::withCString(amdgpu::card().kind == amdgpu::CardKind::Navi44 ? "AMD Radeon RX 9060 XT" : "AMD Radeon RX 9070 XT");   // 981: the card's own name on a Navi 44
+ 		const n48disp::OpsShape shape = n48disp::ops_shape(n48disp_latched_on());   // 0.0.613: OFF reports what 0.0.612 did (ABI 1, 120 bytes)
+ 		OSNumber *abi = OSNumber::withNumber((uint64_t)shape.abi, 32);
+ 		OSNumber *va = OSNumber::withNumber((uint64_t)n48metal::kTaskVaSize, 64);
+diff --git a/kernel/navi48-bringup/src/Navi48NativeClient.cpp b/kernel/navi48-bringup/src/Navi48NativeClient.cpp
+index 6e2c2a3..4953e6b 100644
+--- a/kernel/navi48-bringup/src/Navi48NativeClient.cpp
++++ b/kernel/navi48-bringup/src/Navi48NativeClient.cpp
+@@ -4,6 +4,7 @@
+ // VCN48-BEGIN
+ #include "amd/vcn_service.h"
+ // VCN48-END
++#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+ #include "Navi48NativeClient.hpp"
+ // VCN55-BEGIN
+ #include "amd/vcn50.h"
+@@ -67,7 +68,8 @@ IOReturn IOAccelNavi48NativeClient::create(Navi48Bringup *owner, IOService *atta
+ static volatile UInt32 gMetalWsLatch = n48native::policy::kLatchUnset;
+ void IOAccelNavi48NativeClient::latchBootArgs() {
+ 	uint32_t v = 0;
+-	const bool present = PE_parse_boot_argn("navi48-metal-ws", &v, sizeof(v));
++	bool present = PE_parse_boot_argn("navi48-metal-ws", &v, sizeof(v));
++	if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+ 	(void)OSCompareAndSwap(n48native::policy::kLatchUnset, n48native::policy::latch_value(present, v), &gMetalWsLatch);   // the first writer wins; never re-read
+ }
+ 
+diff --git a/kernel/navi48-bringup/src/Navi48UserClient.cpp b/kernel/navi48-bringup/src/Navi48UserClient.cpp
+index ceadee4..c9f363c 100644
+--- a/kernel/navi48-bringup/src/Navi48UserClient.cpp
++++ b/kernel/navi48-bringup/src/Navi48UserClient.cpp
+@@ -4,6 +4,7 @@
+ // VCN43-BEGIN
+ #include "amd/vcn_runtime.h"
+ // VCN43-END
++#include "amd/card_profile.h"   // Navi 44 read hazard (doRegRead)
+ // HDMI47-BEGIN
+ #include "dcn/navi48_hdmiretime.h"
+ // VTGVA-BEGIN
+@@ -323,6 +324,9 @@ IOReturn Navi48UserClient::doRegRead(IOExternalMethodArguments *args) {
+ 	if (!dev) return kIOReturnNotReady;
+ 	// 841: bit 31 of the address asks for the REAL register (no connector exchange); the census tools use it to see the hardware as it is.
+ 	const uint32_t reg = (uint32_t)args->scalarInput[0];
++	// Navi 44 (RX 9060 XT): a READ of ODM_MEM_PWR_CTRL2 (absolute register 0x52ef) freezes the card (RX4Darwin PR #17, BSD 3-Clause,
++	// (c) 2026 Sunneva N. Mariu; carried by Garnet, MIT). The register tool answers all ones for it instead of touching the card.
++	if (amdgpu::card().kind == amdgpu::CardKind::Navi44 && (reg & 0x7fffffffu) == 0x52efu) { args->scalarOutput[0] = 0xFFFFFFFFu; return kIOReturnSuccess; }
+ 	args->scalarOutput[0] = (reg & 0x80000000u) ? amdgpu::RREG32_raw(*dev, reg & 0x7fffffffu) : amdgpu::RREG32(*dev, reg);
+ 	return kIOReturnSuccess;
+ }
+diff --git a/kernel/navi48-bringup/src/amd/amdgpu_init.cpp b/kernel/navi48-bringup/src/amd/amdgpu_init.cpp
+index bc1f831..408119f 100644
+--- a/kernel/navi48-bringup/src/amd/amdgpu_init.cpp
++++ b/kernel/navi48-bringup/src/amd/amdgpu_init.cpp
+@@ -979,7 +979,8 @@ kern_return_t gfx_clock_gating_boot(BringupContext &ctx, n48gfxcg::Report &rep)
+     rep = n48gfxcg::Report{};
+     DeviceContext *dev = ctx.dev;
+     if (dev == nullptr || ctx.reached != BringupStage::ComputeDispatch || !ctx.computePassed || !ctx.cp.inited || !ctx.rlc.microcode_loaded ||
+-        !dev->ip.isVersion(IPBlock::GC, 12, 0, 1) || !dev->ip.isResolved(IPBlock::GC, 0) || !dev->ip.isResolved(IPBlock::GC, 1) || !dev->rmmio) {
++        // 0.1.8: GC 12.0.0 (Navi 44) too: Linux soc24.c gives 12.0.0 and 12.0.1 the same cg_flags and gfx_v12_0.c the same sequence
++        !(dev->ip.isVersion(IPBlock::GC, 12, 0, 1) || dev->ip.isVersion(IPBlock::GC, 12, 0, 0)) || !dev->ip.isResolved(IPBlock::GC, 0) || !dev->ip.isResolved(IPBlock::GC, 1) || !dev->rmmio) {
+         INIT_LOG("gfx clock gating: not run (stage %u, compute %d, cp %d, rlc microcode %d)", (unsigned)ctx.reached, (int)ctx.computePassed,
+                  (int)ctx.cp.inited, (int)ctx.rlc.microcode_loaded);
+         return kIOReturnNotReady;
+diff --git a/kernel/navi48-bringup/src/amd/card_profile.h b/kernel/navi48-bringup/src/amd/card_profile.h
+index a68812a..8a071bf 100644
+--- a/kernel/navi48-bringup/src/amd/card_profile.h
++++ b/kernel/navi48-bringup/src/amd/card_profile.h
+@@ -42,6 +42,13 @@ bool card_parse_gc_info(const uint8_t *bin, size_t size, CardGcInfo &out);
+ void card_set_gc_info(const CardGcInfo &gi);   // once, from start() after the discovery table validated
+ const CardGcInfo &card_gc_info();
+ 
++// 0.0.994 (re-created from 0.0.981 = rc4k, the build that brought the tester's RX 9060 XT to its desktop): tester step 4. Set ONCE in
++// cardConfirmed() on an unproven card whose step is 17 (engines) AND whose NVRAM navi48-nativeboot=1 (RDNA4 Settings "Step 4: desktop";
++// the boot guard writes it back to 0): for THIS boot the native / Metal switches count as present and =1 (navi48-native, -metal, -metal-ws,
++// -metal-disp, -m6, -m6flip, -multisession, -apps, the DP producer) and the native boot waits until RDNA4FB has matched. Never set on a proven card.
++extern volatile uint32_t gN48TesterDesktop;
++inline bool tester_desktop() { return __atomic_load_n(&gN48TesterDesktop, __ATOMIC_ACQUIRE) != 0u; }
++
+ // Does a discovered version triple match the profile's? (used to confirm the PCI ID in start())
+ inline bool card_ver_is(const CardVer &v, uint8_t ma, uint8_t mi, uint8_t re) { return v.major == ma && v.minor == mi && v.rev == re; }
+ 
+diff --git a/kernel/navi48-bringup/src/amd/kernel_smu_704_boot.inc b/kernel/navi48-bringup/src/amd/kernel_smu_704_boot.inc
+index 3f17514..1129083 100644
+--- a/kernel/navi48-bringup/src/amd/kernel_smu_704_boot.inc
++++ b/kernel/navi48-bringup/src/amd/kernel_smu_704_boot.inc
+@@ -244,8 +244,16 @@ static kern_return_t smu_704_setup(DeviceContext &dev,const SmuScpmPolicy &scpm,
+     const auto &gc=dev.ip.version[(int)IPBlock::GC];
+     // 0x40000000 is an observed opaque SCPM value, NOT a decoded enum.
+     // As in the working 704 trace, any mask setters are omitted entirely.
+-    if (pmfw!=0x00685000u || driverIf!=0x33u || gc.major!=12 || gc.minor!=0 || gc.rev!=1 ||
+-        !scpm.entryRead || scpm.rawStatus!=0x40000000u) return kIOReturnUnsupported;
++    // 979 / 981 (rc4i..rc4k, re-created from the binary): the Navi 44 identity of the tester steps beside the proven Navi 48 one. Same
++    // driver interface (0x33) and the same opaque SCPM value on both; the card profile chosen in probe() must agree with the firmware.
++    const bool n48=pmfw==0x00685000u && card().kind==CardKind::Navi48 && gc.major==12 && gc.minor==0 && gc.rev==1;
++    const bool n44=pmfw==0x00664700u && card().kind==CardKind::Navi44 && gc.major==12 && gc.minor==0 && gc.rev==0;
++    if (driverIf!=0x33u || !(n48 || n44) || !scpm.entryRead || scpm.rawStatus!=0x40000000u) {
++        SMU_LOG("704-compat: identity refused: %s PMFW %#x driver-IF %#x GC %u.%u.%u SCPM read %u raw %#x",card().chip,pmfw,driverIf,
++                gc.major,gc.minor,gc.rev,scpm.entryRead ? 1u : 0u,scpm.rawStatus);
++        return kIOReturnUnsupported;
++    }
++    if (n44) SMU_LOG("704-compat: Navi 44 tester sequence: driver table address, UseDefaultPPTable, RunDcBtc, NotifyPowerSource, EnableAllSmuFeatures, then %s; fans and limits stay with the card's own firmware",g704ClampWaive ? "NO GFX maximum (navi48-gfxmax: the firmware picks the clock by load)" : "the 200 MHz GFX maximum");
+     uint32_t raw=0,ping=0;
+     PE_parse_boot_argn("navi48-smu",&raw,sizeof(raw));
+     PE_parse_boot_argn("rdna4-smuping",&ping,sizeof(ping));
+@@ -305,10 +313,13 @@ static kern_return_t smu_704_setup(DeviceContext &dev,const SmuScpmPolicy &scpm,
+     if (rc!=kIOReturnSuccess) return rc;
+     rc=smu_704_send(dev,PPSMC::GetRunningSmuFeaturesHigh,0,&hi);
+     if (rc!=kIOReturnSuccess) return rc;
++    SMU_LOG("704-compat: features after EnableAllSmuFeatures: low %#x high %#x (required %#x)",lo,hi,(uint32_t)n48dpmem::BootRequiredFeatures);   // 981
+     if ((lo & n48dpmem::BootRequiredFeatures)!=n48dpmem::BootRequiredFeatures) return kIOReturnNotReady;
+     uint32_t idleClamp=1;
+     PE_parse_boot_argn("navi48-idle-clamp",&idleClamp,sizeof(idleClamp));
+-    if (g704ClampWaive) idleClamp=0;   // 891: the GFX maximum request is waived for this boot
++    // 891: the GFX maximum request is waived for this boot (NVRAM navi48-gfxmax=1, one boot per arming). 981: a Navi 44 tester step always
++    // had the 200 MHz maximum. 0.1.7: the same switch waives it on Navi 44 too (RDNA4 Settings "Step 5"); without the switch still 200 MHz.
++    if (g704ClampWaive) idleClamp=0u; else if (n44) idleClamp=1u;
+     // OD import can replace firmware clock policy. Publish the idle-clamp
+     // acknowledgement only after all optional OD writes have completed.
+     // Retain the original preflight before allowing any fan-table upload.
+diff --git a/kernel/navi48-bringup/src/amd/n48_wc.inc b/kernel/navi48-bringup/src/amd/n48_wc.inc
+new file mode 100644
+index 0000000..ef6f185
+--- /dev/null
++++ b/kernel/navi48-bringup/src/amd/n48_wc.inc
+@@ -0,0 +1,64 @@
++// 0.1.3: write-combining that really combines (included by Navi48Bringup.cpp).
++//
++// Card, 25 Nov 2026: a store into VRAM through BAR0 took 0.13 - 0.4 us, i.e. every 8-byte page-table entry was its own bus write: mapping
++// a 63 MiB surface into a client's GPU address space (16 k entries) cost 4 - 6 ms, pointing the decoder's GART window 0.8 ms. The BAR0
++// map asks for kIOMapWriteCombineCache, and XNU gives such a mapping PAT entry 6, which stock XNU sets to WC (pat_init: "Change PA6
++// attribute field to WC"). On this AMD machine OpenCore's "Fix PAT" kernel patch (the Shaneee variant) makes XNU write 06 (WB) into
++// EVERY PAT entry instead; BAR0 lies above TOM2 where the MTRR default type is UC, and WB over UC is UC. So nothing here was ever
++// write-combined.
++//
++// This puts PAT entry 6 back to WC on every CPU, with the sequence XNU's own mtrr_update_action uses (no-fill cache mode, cache and TLB
++// flush, the write, flush again). Only entry 6 changes, so only mappings that ask for write combining change, to what they are on a
++// real Mac. XNU rewrites the PAT (with the patch's value) when the CPUs come back from sleep: apply() runs again at wake.
++// Off: boot-arg navi48-wc=0. mp_rendezvous_no_intrs is exported by com.apple.kpi.unsupported (kmutil libraries, 25.6.0);
++// mtrr_range_add is not, which is why this is the PAT and not an MTRR over BAR0.
++extern "C" void mp_rendezvous_no_intrs(void (*action_func)(void *), void *arg);
++namespace n48wc {
++static uint32_t gChanged = 0, gAlready = 0, gRuns = 0;
++static uint64_t gPatBefore = 0, gPatAfter = 0;
++static inline uint64_t rdmsr_(uint32_t m) { uint32_t lo, hi; __asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(m)); return (static_cast<uint64_t>(hi) << 32) | lo; }
++static inline void wrmsr_(uint32_t m, uint64_t v) { __asm__ __volatile__("wrmsr" : : "c"(m), "a"(static_cast<uint32_t>(v)), "d"(static_cast<uint32_t>(v >> 32))); }
++constexpr uint32_t kMsrPat = 0x277u;
++constexpr uint64_t kPa6Mask = 0xFFull << 48, kPa6Wc = 0x01ull << 48;
++// Runs on every CPU at once with interrupts off (mp_rendezvous_no_intrs).
++static void action(void *) {
++	const uint64_t pat = rdmsr_(kMsrPat);
++	if (!__atomic_fetch_add(&gRuns, 1u, __ATOMIC_RELAXED)) gPatBefore = pat;
++	if ((pat & kPa6Mask) == kPa6Wc) { __atomic_fetch_add(&gAlready, 1u, __ATOMIC_RELAXED); return; }
++	uint64_t cr0, cr4, cr3;
++	__asm__ __volatile__("mov %%cr0, %0" : "=r"(cr0));
++	__asm__ __volatile__("mov %%cr4, %0" : "=r"(cr4));
++	__asm__ __volatile__("mov %0, %%cr0" : : "r"((cr0 | 0x40000000ull) & ~0x20000000ull));   // CD = 1, NW = 0: no-fill cache mode
++	__asm__ __volatile__("wbinvd");
++	if (cr4 & 0x80ull) __asm__ __volatile__("mov %0, %%cr4" : : "r"(cr4 & ~0x80ull));          // PGE off: every TLB entry goes, global ones too
++	else { __asm__ __volatile__("mov %%cr3, %0" : "=r"(cr3)); __asm__ __volatile__("mov %0, %%cr3" : : "r"(cr3)); }
++	wrmsr_(kMsrPat, (pat & ~kPa6Mask) | kPa6Wc);
++	__asm__ __volatile__("wbinvd");
++	if (!(cr4 & 0x80ull)) { __asm__ __volatile__("mov %%cr3, %0" : "=r"(cr3)); __asm__ __volatile__("mov %0, %%cr3" : : "r"(cr3)); }
++	__asm__ __volatile__("mov %0, %%cr0" : : "r"(cr0));
++	if (cr4 & 0x80ull) __asm__ __volatile__("mov %0, %%cr4" : : "r"(cr4));
++	gPatAfter = rdmsr_(kMsrPat);
++	__atomic_fetch_add(&gChanged, 1u, __ATOMIC_RELAXED);
++}
++static bool wanted() { uint32_t v = 1; (void)PE_parse_boot_argn("navi48-wc", &v, sizeof(v)); return v != 0; }
++// CPUs changed this time.
++static uint32_t apply() {
++	__atomic_store_n(&gChanged, 0u, __ATOMIC_RELAXED); __atomic_store_n(&gAlready, 0u, __ATOMIC_RELAXED); __atomic_store_n(&gRuns, 0u, __ATOMIC_RELAXED);
++	mp_rendezvous_no_intrs(action, nullptr);
++	return __atomic_load_n(&gChanged, __ATOMIC_RELAXED);
++}
++// Nanoseconds per 8-byte store into `n` consecutive qwords at p (a BAR0 address this driver owns); the bytes are put back.
++static uint64_t store_ns(volatile uint8_t *p, uint32_t n, uint64_t *save) {
++	volatile uint64_t *q = reinterpret_cast<volatile uint64_t *>(p);
++	for (uint32_t i = 0; i < n; i++) save[i] = q[i];
++	uint64_t t0 = 0, t1 = 0, ns = 0;
++	clock_get_uptime(&t0);
++	for (uint32_t i = 0; i < n; i++) q[i] = 0x4E34385743000000ull | i;
++	__asm__ __volatile__("sfence" ::: "memory");
++	clock_get_uptime(&t1);
++	for (uint32_t i = 0; i < n; i++) q[i] = save[i];
++	__asm__ __volatile__("sfence" ::: "memory");
++	if (t1 >= t0) absolutetime_to_nanoseconds(t1 - t0, &ns);
++	return n ? ns / n : 0;
++}
++}
+diff --git a/kernel/navi48-bringup/src/amd/native_disp.cpp b/kernel/navi48-bringup/src/amd/native_disp.cpp
+index 1e4656a..d5a730d 100644
+--- a/kernel/navi48-bringup/src/amd/native_disp.cpp
++++ b/kernel/navi48-bringup/src/amd/native_disp.cpp
+@@ -8,6 +8,7 @@
+ //  It touches no GPU register and no page table. The decisions are n48disp:: (host-tested with planted breaks); this file supplies the kernel primitives to the tested flows.
+ //
+ #include <string.h>
++#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+ #include <sys/proc.h>
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOLib.h>
+@@ -588,7 +589,8 @@ bool n48disp_latched_on(void) {
+     UInt32 l = gLatch;
+     if (l == n48disp::kLatchUnset) {
+         uint32_t v = 0;
+-        const bool present = PE_parse_boot_argn("navi48-metal-disp", &v, sizeof(v));
++        bool present = PE_parse_boot_argn("navi48-metal-disp", &v, sizeof(v));
++        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+         if (OSCompareAndSwap(n48disp::kLatchUnset, n48disp::latch_value(present, v), &gLatch))
+             DLOG("boot-arg navi48-metal-disp %s: the display pipe is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48disp::latch_is_on(gLatch) ? "ENABLED" : "OFF");
+         l = gLatch;
+@@ -600,7 +602,8 @@ bool n48disp_latched_on(void) {
+ bool n48m6_latched_on(void) {
+     return n48m6::latch_is_on(n48m6::latch_get(&gM6Latch, []() -> uint32_t {
+         uint32_t v = 0;
+-        const bool present = PE_parse_boot_argn("navi48-m6", &v, sizeof(v));
++        bool present = PE_parse_boot_argn("navi48-m6", &v, sizeof(v));
++        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+         DLOG("boot-arg navi48-m6 %s: the multi-display routing (R1-R5 lifted, the routing guard) is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
+         return n48m6::latch_value(present, v);
+     }));
+@@ -610,7 +613,8 @@ bool n48m6_latched_on(void) {
+ bool n48m6flip_latched_on(void) {
+     return n48m6::latch_is_on(n48m6::latch_get(&gM6FlipLatch, []() -> uint32_t {
+         uint32_t v = 0;
+-        const bool present = PE_parse_boot_argn("navi48-m6flip", &v, sizeof(v));
++        bool present = PE_parse_boot_argn("navi48-m6flip", &v, sizeof(v));
++        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+         DLOG("boot-arg navi48-m6flip %s: instance 2's GPU-composited scanout (ABI 1.11 selectors 22..26) is %s for this boot (it also needs navi48-m6=1)", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
+         return n48m6::latch_value(present, v);
+     }));
+diff --git a/kernel/navi48-bringup/src/amd/native_s1c.cpp b/kernel/navi48-bringup/src/amd/native_s1c.cpp
+index 893fd0b..f0fd4ba 100644
+--- a/kernel/navi48-bringup/src/amd/native_s1c.cpp
++++ b/kernel/navi48-bringup/src/amd/native_s1c.cpp
+@@ -22,6 +22,7 @@
+ //  (reset_legacy_gfx) frame and one kernel probe RELEASE_MEM on the ring. Nothing in DCN, PSP or SMU. With the switch OFF the behaviour is 0.0.626's (one session, VMID 8).
+ //
+ #include <string.h>
++#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOService.h>
+ #include <IOKit/IOBufferMemoryDescriptor.h>
+@@ -1187,7 +1188,7 @@ static bool dp_producer_enabled(){
+   const bool legacy=PE_parse_boot_argn("navi48-dp120-linktest",&value,sizeof(value))&&value==1u;
+   value=0;
+   const bool trial160=PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1u;
+-  const uint32_t chosen=legacy||trial160?2u:1u;
++  const uint32_t chosen=legacy||trial160||amdgpu::tester_desktop()?2u:1u; // 0.0.994 (981): tester step 4 opts the DP producer in
+   uint32_t empty=0;
+   __atomic_compare_exchange_n(&gDpProducerMode,&empty,chosen,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+   mode=__atomic_load_n(&gDpProducerMode,__ATOMIC_ACQUIRE);
+@@ -2444,6 +2445,7 @@ static Session *dp_submit_lock(const N1cRef &ref,IOReturn *rc) {
+     }
+ }
+ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_t *seqOut) {
++    storeFence();   // 0.1.3 review: whatever this client wrote into a write-combined mapping (visible-VRAM BOs can be mapped that way) is in memory before its work is queued
+     if (!sess_hello(ref)) return kIOReturnNotReady;
+     CsView v;
+     const uint32_t prc = cs_parse(in, size, &v);
+@@ -3602,7 +3604,8 @@ static bool multi_on() {
+     UInt32 l = gMultiLatch;
+     if (l == n48native::g2::kLatchUnset) {
+         uint32_t v = 0;
+-        const bool present = PE_parse_boot_argn("navi48-multisession", &v, sizeof(v));
++        bool present = PE_parse_boot_argn("navi48-multisession", &v, sizeof(v));
++        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+         if (OSCompareAndSwap(n48native::g2::kLatchUnset, n48native::g2::latch_value(present, v), &gMultiLatch))
+             N1C_LOG("boot-arg navi48-multisession %s: native sessions are %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent",
+                     n48native::g2::latch_is_on(gMultiLatch) ? "MULTIPLE (up to 8: VMID 8 for the first, 9..15 for the others)" : "SINGLE (VMID 8, one open at a time)");
+@@ -3619,7 +3622,8 @@ static bool apps_on() {
+     UInt32 l = gAppsLatch;
+     if (l == n48native::g4::kLatchUnset) {
+         uint32_t v = 0;
+-        const bool present = PE_parse_boot_argn("navi48-apps", &v, sizeof(v));
++        bool present = PE_parse_boot_argn("navi48-apps", &v, sizeof(v));
++        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+         if (OSCompareAndSwap(n48native::g4::kLatchUnset, n48native::g4::latch_value(present, v), &gAppsLatch))
+             N1C_LOG("boot-arg navi48-apps %s: user applications are %s for this boot (they also need navi48-multisession=1, which is %s)", present ? (v == 1u ? "=1" : "present but not 1") : "absent",
+                     n48native::g4::latch_is_on(gAppsLatch) ? "ADMITTED when allow-listed" : "NOT admitted", multi_on() ? "ON" : "OFF");
+diff --git a/kernel/navi48-bringup/src/amd/smu_v14_0.cpp b/kernel/navi48-bringup/src/amd/smu_v14_0.cpp
+index 17537f6..e073307 100644
+--- a/kernel/navi48-bringup/src/amd/smu_v14_0.cpp
++++ b/kernel/navi48-bringup/src/amd/smu_v14_0.cpp
+@@ -1,6 +1,7 @@
+ // VCN50-BEGIN
+ #include "vcn50.h"
+ // VCN50-END
++#include "card_profile.h"   // 981 port: Navi 44 identity (smu_704_setup)
+ // VCN45-BEGIN
+ #include "psp_owner.h"
+ // VCN45-END
+diff --git a/kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc b/kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc
+index a9a63c2..62c471d 100644
+--- a/kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc
++++ b/kernel/navi48-bringup/src/amd/vcn_runtime_dcn.inc
+@@ -41,8 +41,11 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
+  if(scanDpHoldBlocksStop()||gHdmiLease.blocked())s.activity|=2u;
+  uint32_t otg=0,ht=0,vt=0;uint64_t hz=0;
+  // Read the live main raster and DTO, not the menu's requested rate.
+- if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt)
++ if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt){
+   s.mainMilliHz=uint32_t(hz*1000ull/(uint64_t(ht)*vt));
++  // 0.1.9: a foreign main display within the proven pixel clock: displayReason() admits its own steady rate (vcn_runtime_pure.h)
++  if(dpMainForeign()&&hz&&hz<=n48vcnrt::kForeignMaxPixHz)s.activity|=4u;
++ }
+  for(unsigned i=0;i<4;++i){
+   const uint32_t ctl=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_OTG_OTG_CONTROL(i));
+   if(ctl==UINT32_MAX)return Code::Device;
+diff --git a/kernel/navi48-bringup/src/amd/vcn_runtime_pure.h b/kernel/navi48-bringup/src/amd/vcn_runtime_pure.h
+index b8521ce..b10faf9 100644
+--- a/kernel/navi48-bringup/src/amd/vcn_runtime_pure.h
++++ b/kernel/navi48-bringup/src/amd/vcn_runtime_pure.h
+@@ -110,9 +110,20 @@ inline bool idleDue(const State&s,uint64_t now) {
+ }
+ // The idle power-down was due and tried, and the VCN is still powered kIdleLateUs past the due time.
+ inline bool idleOverdue(const State&s,uint64_t now) { return idleDue(s,now)&&now-s.lastUs>kIdleUs+kIdleLateUs; }
++// 0.1.9 (video on monitors other than the qualified one; first for the RX 9060 XT testers): activity bit 2 (value 4) = the main display
++// is a FOREIGN one (the driver runs it in its firmware mode, no rate engine owns it) AND its pixel clock is at most kForeignMaxPixHz.
++// Then any steady refresh rate is admitted, not only 59..61 Hz. Why this is the same case as the proven 60 Hz one: the 60 Hz rule was
++// written for the qualified 3840 x 2160 monitor, whose 120 / 144 / 160 Hz modes need more DCFCLK than the idle divider gives (those
++// modes have their own bracket, vcn50 / 55 / 60). What the power-up really depends on is the DCF divider, and execute() still demands
++// dfsD == 25 before a power-up and after a power-down. Measured 24 Nov 2026 on a tester's RX 9060 XT at 1920 x 1080 @ 144 Hz
++// (346.5 MHz, report 20261124-235129 probe.txt): dfsF 0x19, dfsD 0x19 = 25, the idle divider, exactly as on the reference card at
++// 3840 x 2160 @ 60 (533.25 MHz). The bound is that proven pixel clock: a foreign mode that asks more of the display clocks stays refused.
++constexpr uint64_t kForeignMaxPixHz=533250000ull;
++constexpr uint32_t kForeignMinMilliHz=23000u,kForeignMaxMilliHz=250000u;
+ inline Code displayReason(const Snapshot&s) {
+  if(s.activity&2u)return Code::Held;
+  if(s.activity&1u)return Code::Round;
++ if(s.activity&4u)return s.mainMilliHz>=kForeignMinMilliHz&&s.mainMilliHz<=kForeignMaxMilliHz?Code::Ok:Code::HighRate;
+  return s.mainMilliHz>=59000u&&s.mainMilliHz<=61000u?Code::Ok:Code::HighRate;
+ }
+ inline void flags(const State&s,Report&r) {
+diff --git a/kernel/navi48-bringup/src/amd/vcn_runtime_smu.inc b/kernel/navi48-bringup/src/amd/vcn_runtime_smu.inc
+index 113e7b2..ebbeaf1 100644
+--- a/kernel/navi48-bringup/src/amd/vcn_runtime_smu.inc
++++ b/kernel/navi48-bringup/src/amd/vcn_runtime_smu.inc
+@@ -25,7 +25,11 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
+  uint32_t dal[3],after[3];
+  probe_mailbox_snapshot(dev,dal,n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp);
+  response=RREG32(dev,rr);
+- if(response!=SMUResp::OK||dal[2]!=SMUResp::OK)return Code::Mailbox;
++ // 0.1.9: the display (DAL) mailbox must be idle. "Idle" was "its response word reads OK", which is what it reads after the boot's DAL
++ // messages on Navi 48. A card whose boot never used that mailbox (Navi 44 tester steps: no early DAL) may still show the reset state,
++ // all three words zero: nobody has a request in it, so that counts as idle too. A zero response with a message word set stays refused.
++ const bool dalIdle=dal[2]==SMUResp::OK||(dal[0]==0u&&dal[1]==0u&&dal[2]==0u);
++ if(response!=SMUResp::OK||!dalIdle)return Code::Mailbox;
+  const uint64_t serial=smu_traffic_serial(),begin=probe_now_us();
+  if(serial==UINT64_MAX||begin>UINT64_MAX-1000000ull)return Code::Mailbox;
+  const uint64_t deadline=begin+1000000ull;
+diff --git a/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp b/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp
+index 900e2ca..b00e8b2 100644
+--- a/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp
++++ b/kernel/navi48-bringup/src/dcn/navi48_dcn.cpp
+@@ -32,6 +32,7 @@
+ #include "navi48_hdmiretime.h"
+ // HDMI47-END
+ #include "navi48_dcn.hpp"
++#include "../Navi48MainRates.h"   // 0.1.5
+ // HDMI40-BEGIN
+ #include "navi48_hdmiedid.hpp"
+ #include "navi48_hdmiedid_flow.h"
+@@ -2575,6 +2576,7 @@ uint32_t dpTimingKeys(uint32_t op, uint64_t magic, Navi48DpTimingKeysReport *out
+ bool vblSample(uint64_t *periodNs, uint64_t *delayNs, uint64_t *nowAbs) {
+ 	if (!periodNs || !delayNs || !nowAbs || gLr.state != N48LR_READY) return false;
+ 	if (modeTrialBusy()) return false;                                  // the raster is being reprogrammed: nothing coherent to read
++	if (mainRateBusy()) return false;                                    // 0.1.5: the foreign main display's rate is being changed (navi48_main_rate.inc)
+ 	const uint64_t nowNs = now_ns();
+ 	// During a DP hold do not reuse the pre-transition60Hz cache, or serve a
+ 	// timing sample until the paired scanout is actually active.
+@@ -4419,6 +4421,7 @@ bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yie
+ #include "navi48_mainmove.inc"   // 0.0.877 (H-B): the main display's move to another connector
+ #include "navi48_aux_owner.inc"
+ #include "navi48_dp2_model.inc"   // 0.0.868 (S3a)
++#include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
+ 
+ }  // namespace n48dcn
+ 
+diff --git a/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp b/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp
+index 4cc45fb..a25904d 100644
+--- a/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp
++++ b/kernel/navi48-bringup/src/dcn/navi48_dcn.hpp
+@@ -365,6 +365,10 @@ void dp2SetDrawSizes(bool on);          // 884: list the drawing sizes (before t
+ void dpSetOneDisplay(bool one);           // 852 (H2): no second display, see navi48_dcn.cpp
+ bool dpOneDisplay();
+ void dpWantClose();
++// 0.1.5 (global monitor modes, Navi48MainRates.h): the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
++uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
++void mainRatesClose();
++bool mainRateBusy();
+ // roadmap-4k160 D4 (0.0.780): DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
+ // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
+ // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.
+diff --git a/kernel/navi48-bringup/src/dcn/navi48_dispread_flow.h b/kernel/navi48-bringup/src/dcn/navi48_dispread_flow.h
+index fe1bee0..db6f54b 100644
+--- a/kernel/navi48-bringup/src/dcn/navi48_dispread_flow.h
++++ b/kernel/navi48-bringup/src/dcn/navi48_dispread_flow.h
+@@ -175,6 +175,13 @@ inline void ring_read_cmd(M &m, uint64_t ringVramOff, uint32_t idx, uint32_t *he
+ 
+ // ---- dispcensus ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ // One page of the census (0.0.628: pages 0..9, 0.0.630; every page is READS through E::rd only): 24 registers packed two per scalar into v[1..12]; v[0] = status | page << 8 | count << 16.
++// Navi 44 (RX 9060 XT): reading ODM_MEM_PWR_CTRL2 (DCN segment 2 + 0x1e2f, absolute register 0x52ef) freezes the card at once
++// (bus loss). Source of the fact: RX4Darwin/AMDRadeonRDNA4.kext PR #17, docs/emu-linux.md (BSD 3-Clause, Copyright (c) 2026
++// Sunneva N. Mariu), carried by Garnet (MIT, InSnh-Gd/Garnet, src/garnet/src/dcn/dispread_flow.h is_read_hazard). The census never
++// reads it on any card: the value is reported as all ones. The check costs nothing on the Navi 48 path (one compare per census register).
++constexpr uint32_t kSeg2OdmMemPwrCtrl2 = 0x1e2fu;
++constexpr bool is_read_hazard(uint32_t baseIdx, uint32_t off) { return baseIdx == 2u && off == kSeg2OdmMemPwrCtrl2; }
++
+ template <class E>
+ inline uint32_t census_page(E &e, uint32_t page, uint64_t *v)
+ {
+@@ -182,7 +189,7 @@ inline uint32_t census_page(E &e, uint32_t page, uint64_t *v)
+     if (!n48dr_census_arg_ok(page)) { v[0] = N48DR_BAD_ARG; return N48DR_BAD_ARG; }
+     uint32_t vals[N48DR_CENSUS_PER_PAGE] = {};
+     const uint32_t n = n48dr_census_in_page(page);
+-    for (uint32_t i = 0; i < n; i++) { const struct n48dr_reg *r = n48dr_census_reg(page, i); vals[i] = e.rd(r->base_idx, r->off); }   // 0.0.628: pages 2.. come from the M4a table
++    for (uint32_t i = 0; i < n; i++) { const struct n48dr_reg *r = n48dr_census_reg(page, i); vals[i] = is_read_hazard(r->base_idx, r->off) ? 0xFFFFFFFFu : e.rd(r->base_idx, r->off); }   // 0.0.628: pages 2.. come from the M4a table
+     v[0] = (uint64_t)N48DR_OK | ((uint64_t)page << 8) | ((uint64_t)n << 16);
+     n48dr_pack_regs(v, 1u, vals, n);
+     return N48DR_OK;
+diff --git a/kernel/navi48-bringup/src/dcn/navi48_dp2_rate_pure.h b/kernel/navi48-bringup/src/dcn/navi48_dp2_rate_pure.h
+index c35ee1a..73182bc 100644
+--- a/kernel/navi48-bringup/src/dcn/navi48_dp2_rate_pure.h
++++ b/kernel/navi48-bringup/src/dcn/navi48_dp2_rate_pure.h
+@@ -25,15 +25,25 @@ constexpr uint32_t kVtg1 = 0x39f1u, kVtg2 = 0x39f2u;               // VTG<n>_CON
+ constexpr unsigned kFields = n48hdmiregs::kCount;
+ constexpr unsigned kMaxSteps = 192u;
+ 
+-// The pipe-1 twin of a pipe-2 register of the HDMI field table (absolute dwords); 0 = not a register of that table's three blocks.
+-constexpr uint32_t twin(uint32_t reg2) {
+-    return (reg2 >= 0x3c00u && reg2 < 0x3d00u) ? reg2 - kHubpStride :          // HUBP2 / HUBPREQ2 -> HUBP1 / HUBPREQ1
+-           (reg2 >= 0x50e0u && reg2 < 0x5160u) ? reg2 - kOtgStride :           // OTG2 -> OTG1
+-           reg2 == kVtg2 ? kVtg1 : 0u;
++// 0.1.5 (global monitor modes): the PIPE is a parameter. Pipe 1 (the second display) is what every name without "_p" still means, bit for bit;
++// pipe 0 = the main display when its monitor is not the qualified one (no fixed tables there). DCN 4.1 spacing (dcn41_regs.h): HUBP / HUBPREQ
++// 0xdc (HUBP0_DCHUBP_CNTL 0x5f4, HUBP1 0x6d0, HUBP2 0x7ac), OTG 0x80 (OTG0_OTG_CONTROL 0x1b43, 0x1bc3, 0x1c43), VTG<n>_CONTROL consecutive (0x530 + n).
++constexpr uint32_t kVtg0 = 0x39f0u;
++constexpr uint32_t vtg(uint32_t pipe) { return kVtg0 + pipe; }
++// The pipe-`pipe` twin of a pipe-2 register of the HDMI field table (absolute dwords); 0 = not a register of that table's three blocks (or pipe > 2).
++constexpr uint32_t twin_p(uint32_t pipe, uint32_t reg2) {
++    return pipe > 2u ? 0u :
++           (reg2 >= 0x3c00u && reg2 < 0x3d00u) ? reg2 - (2u - pipe) * kHubpStride :      // HUBP2 / HUBPREQ2 -> HUBP<pipe> / HUBPREQ<pipe>
++           (reg2 >= 0x50e0u && reg2 < 0x5160u) ? reg2 - (2u - pipe) * kOtgStride :       // OTG2 -> OTG<pipe>
++           reg2 == kVtg2 ? vtg(pipe) : 0u;
+ }
++// The pipe-1 twin (the second display: exactly the 0.1.3 function).
++constexpr uint32_t twin(uint32_t reg2) { return twin_p(kPipe, reg2); }
+ struct Field { uint32_t reg, mask, shift, write_zero; };
+-constexpr Field field(unsigned i) { return { twin(n48hdmiregs::kFields[i].reg), n48hdmiregs::kFields[i].mask, n48hdmiregs::kFields[i].shift, n48hdmiregs::kFields[i].write_zero }; }
+-constexpr uint32_t owned(uint32_t reg) { uint32_t m = 0; for (unsigned i = 0; i < kFields; ++i) if (field(i).reg == reg) m |= field(i).mask; return m; }
++constexpr Field field_p(uint32_t pipe, unsigned i) { return { twin_p(pipe, n48hdmiregs::kFields[i].reg), n48hdmiregs::kFields[i].mask, n48hdmiregs::kFields[i].shift, n48hdmiregs::kFields[i].write_zero }; }
++constexpr Field field(unsigned i) { return field_p(kPipe, i); }
++constexpr uint32_t owned_p(uint32_t pipe, uint32_t reg) { uint32_t m = 0; for (unsigned i = 0; i < kFields; ++i) if (field_p(pipe, i).reg == reg) m |= field_p(pipe, i).mask; return m; }
++constexpr uint32_t owned(uint32_t reg) { return owned_p(kPipe, reg); }
+ 
+ // The raster of the boot mode: CEA VIC 16 as `disp2 timing` programs it (both sync pulses positive in the MSA the link came up with).
+ constexpr Edid::DetailedTiming kBootTiming = { 148500u, 1920, 280, 88, 44, 1080, 45, 4, 5, true, true, false };
+@@ -67,9 +77,9 @@ inline bool image_of_plan(const n48modeplans::Plan &p, Image &out) {
+ }
+ // 869 (S3b): the image of a timing from the display model's answer for its stream (n48dml.h). One pipe, and no more pipe clock than pipe 1 really has.
+ constexpr uint32_t kPipe1DppKhz = 600000u;
+-inline bool image_from_model(const n48dml_stream_out &o, const Edid::DetailedTiming &t, Image &out) {
++inline bool image_from_model(const n48dml_stream_out &o, const Edid::DetailedTiming &t, Image &out, uint32_t dppMaxKhz = kPipe1DppKhz) {   // 0.1.5: the pipe's clock limit
+     out = {};
+-    if (o.num_dpps != 1u || o.num_odms != 1u || o.dppclk_khz == 0u || o.dppclk_khz > kPipe1DppKhz) return false;
++    if (o.num_dpps != 1u || o.num_odms != 1u || o.dppclk_khz == 0u || o.dppclk_khz > dppMaxKhz) return false;
+     const n48dml_pipe &q = o.pipe[0];
+     n48modeplans::Plan p{};
+     p.pix_khz = t.pixelClockKHz; p.hactive = t.hActive; p.hfp = t.hSyncOffset; p.hsync = t.hSyncWidth; p.htotal = t.hTotal();
+@@ -82,7 +92,7 @@ inline bool image_from_model(const n48dml_stream_out &o, const Edid::DetailedTim
+     return q.refcyc_per_htotal != 0u && o.vstartup_lines != 0u && image_of_plan(p, out);
+ }
+ // 875: a support-only run (real detile buffers; beside the 4K at 60 Hz and at its highest rate): the second stream still fits one pipe of pipe 1's clock
+-inline bool top_ok(const n48dml_stream_out &o) { return o.num_dpps == 1u && o.num_odms == 1u && o.dppclk_khz != 0u && o.dppclk_khz <= kPipe1DppKhz; }
++inline bool top_ok(const n48dml_stream_out &o, uint32_t dppMaxKhz = kPipe1DppKhz) { return o.num_dpps == 1u && o.num_odms == 1u && o.dppclk_khz != 0u && o.dppclk_khz <= dppMaxKhz; }
+ // The raster fields of an image must describe exactly the mode's timing (a 60 Hz capture taken from a pipe that was NOT at 60 Hz is refused here).
+ inline bool image_matches(const Image &v, const Edid::DetailedTiming &t) {
+     auto f = [&](unsigned i) { return v.bits[i] >> field(i).shift; };
+@@ -157,8 +167,8 @@ inline bool same_timing(const Edid::DetailedTiming &a, const Edid::DetailedTimin
+     return a.pixelClockKHz == b.pixelClockKHz && a.hActive == b.hActive && a.hBlank == b.hBlank && a.hSyncOffset == b.hSyncOffset && a.hSyncWidth == b.hSyncWidth && a.vActive == b.vActive && a.vBlank == b.vBlank &&
+            a.vSyncOffset == b.vSyncOffset && a.vSyncWidth == b.vSyncWidth && a.hSyncPositive == b.hSyncPositive && a.vSyncPositive == b.vSyncPositive && a.interlaced == b.interlaced;
+ }
+-inline bool base_ok(const Edid::DetailedTiming &t, uint32_t linkKhz) {
+-    if (t.interlaced || t.pixelClockKHz == 0u || t.pixelClockKHz % 10u != 0u || t.pixelClockKHz > kPipe1DppKhz || t.pixelClockKHz > link_max_khz(linkKhz, 4u)) return false;
++inline bool base_ok(const Edid::DetailedTiming &t, uint32_t linkKhz, uint32_t dppMaxKhz = kPipe1DppKhz, uint32_t lanes = 4u) {   // 0.1.5: pipe clock and lanes as parameters
++    if (t.interlaced || t.pixelClockKHz == 0u || t.pixelClockKHz % 10u != 0u || t.pixelClockKHz > dppMaxKhz || t.pixelClockKHz > link_max_khz(linkKhz, lanes)) return false;
+     if (t.hBlank <= (uint32_t)t.hSyncOffset + t.hSyncWidth || t.vBlank <= (uint32_t)t.vSyncOffset + t.vSyncWidth || t.hSyncWidth == 0u || t.vSyncWidth == 0u) return false;
+     const uint32_t mhz = t.refreshMilliHz();
+     return mhz >= 23000u && mhz <= 500000u;
+@@ -203,21 +213,22 @@ enum class Why : uint32_t { Ok = 0, Mode = 1, Same = 2, Clock = 3, Reference = 4
+ // boot60: the 60 Hz image (needed whenever 60 Hz is the target).
+ // 919 (resolution change): extra: steps the builder places under the OTG update lock after its own (Target::extra): the plane registers of a new size
+ // the builder does not write itself (size_steps below). nullptr / 0 = a change of rate on the same plane, as before.
++// 0.1.5: pipe (0 = the main display, 1 = the second display: the default, bit for bit the 0.1.3 plan) and the link's lanes (4 = as before).
+ inline Why build(const Table &tb, uint32_t mode, uint32_t from, uint32_t dtoModulo, uint32_t linkKhz, const Image *boot60, uint32_t dig, ModeSet::Plan &scratch, Plan &out,
+-                 const ModeSet::Step *extra = nullptr, size_t nextra = 0u) {
++                 const ModeSet::Step *extra = nullptr, size_t nextra = 0u, uint32_t pipe = kPipe, uint32_t lanes = 4u) {
+     out = {};
+-    if (!find(tb, mode) || !find(tb, from) || dig > 2u) return Why::Mode;      // dig: the encoder / connector number the accessors take (0..2)
++    if (!find(tb, mode) || !find(tb, from) || dig > 2u || pipe > 1u || !lanes || lanes > 4u) return Why::Mode;      // dig: the encoder / connector number the accessors take (0..2)
+     if (mode == from) return Why::Same;
+     ModeSet::Target t{};
+     if (!timing(tb, mode, t.to) || !timing(tb, from, t.from)) return Why::Mode;
+     if (dtoModulo < 600000000u || dtoModulo > 800000000u) return Why::Reference;
+-    if ((uint64_t)t.to.pixelClockKHz * 1000ull >= dtoModulo || t.to.pixelClockKHz > link_max_khz(linkKhz, 4u)) return Why::Clock;
++    if ((uint64_t)t.to.pixelClockKHz * 1000ull >= dtoModulo || t.to.pixelClockKHz > link_max_khz(linkKhz, lanes)) return Why::Clock;
+     Image img{};
+     if (mode == 1u) { if (!boot60 || !image_matches(*boot60, t.to)) return Why::Image; img = *boot60; }
+     else { img = find(tb, mode)->image; if (!image_matches(img, t.to)) return Why::Image; }
+-    t.otg = t.opp = t.hubp = (uint8_t)kPipe; t.dig = t.link = (uint8_t)dig; t.dp = true;
++    t.otg = t.opp = t.hubp = (uint8_t)pipe; t.dig = t.link = (uint8_t)dig; t.dp = true;
+     t.extra = extra; t.nextra = extra ? nextra : 0u;
+-    t.dpMaxKHz = link_max_khz(linkKhz, 4u);
++    t.dpMaxKHz = link_max_khz(linkKhz, lanes);
+     t.dto = { 0u, t.to.pixelClockKHz * 1000u, dtoModulo };
+     t.vidM = ModeSet::dpVidM(t.to.pixelClockKHz, linkKhz);
+     const char *why = nullptr;
+@@ -231,20 +242,20 @@ inline Why build(const Table &tb, uint32_t mode, uint32_t from, uint32_t dtoModu
+         const bool write = s.op == ModeSet::Op::Write || s.op == ModeSet::Op::Update;
+         const uint32_t reg = (s.op == ModeSet::Op::Delay) ? 0u : address(s);
+         // the whole image, while the timing generator is stopped: right before it is switched on again
+-        if (write && reg == kVtg1 && (s.value & 0x80000000u)) {
++        if (write && reg == vtg(pipe) && (s.value & 0x80000000u)) {
+             if (inserted) return Why::Shape;
+             for (unsigned j = 0; j < kFields; ++j) {
+-                const Field f = field(j);
++                const Field f = field_p(pipe, j);
+                 if (!f.reg || !append({ ModeSet::Op::Update, 2, false, f.reg - kSeg2, f.mask, img.bits[j], 0, "model field" }, f.write_zero)) return Why::Length;
+             }
+             inserted = true;
+         }
+         // the builder's own guesses never overwrite a field the image owns
+-        if (write && owned(reg)) {
++        if (write && owned_p(pipe, reg)) {
+             if (s.op == ModeSet::Op::Write) {
+-                if (reg != kVtg1) continue;
++                if (reg != vtg(pipe)) continue;
+                 s.op = ModeSet::Op::Update; s.mask = 0x80000000u;
+-            } else s.mask &= ~owned(reg);
++            } else s.mask &= ~owned_p(pipe, reg);
+             s.value &= s.mask;
+             if (!s.mask) continue;
+         }
+diff --git a/kernel/navi48-bringup/src/dcn/navi48_main_rate.inc b/kernel/navi48-bringup/src/dcn/navi48_main_rate.inc
+new file mode 100644
+index 0000000..ee92857
+--- /dev/null
++++ b/kernel/navi48-bringup/src/dcn/navi48_main_rate.inc
+@@ -0,0 +1,316 @@
++// 0.1.5 (global monitor modes, step 2b): the refresh rate of the MAIN display when its monitor is NOT the qualified one, on any RDNA4 card.
++// Off unless NVRAM navi48-mainrates=1 (read once by the native boot). Included after navi48_dp2_model.inc, inside n48dcn.
++//
++// What it is: the second display's engine (navi48_dp2_rate.inc, proven at 120 / 144 / 165 Hz) run for PIPE 0. The step list is
++// n48dp2r::build(..., pipe 0, lanes) (host test tests/g1: the pipe-1 plans are unchanged, the pipe-0 plans name no pipe-1 register);
++// the writer, the executor and the allow-list are dp2e's; only the pipe's own registers differ: OTG0 (frame counter, control), HUBP0,
++// DP DTO0, and the main connector (virtual connector 1: the register accessors exchange it with the real one, n48_portswap).
++// The mode table is the monitor's own (n48dp2m::build_modes_base on its EDID, boot mode = id 1 = the EDID's preferred timing, which
++// must be exactly what OTG0 scans), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
++// The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
++// Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
++namespace {
++struct MainRates {
++    uint32_t on = 0, ready = 0, rate = 0;           // switch, table published, the id OTG0 is verified to scan (0 = unknown)
++    uint32_t linkKhz = 0, lanes = 0, dppKhz = 0, dispKhz = 0;
++    uint32_t seenChanges = 0, tries = 0; uint64_t nextAtNs = 0;
++    uint32_t changes = 0, failures = 0, gaveUp = 0;
++    n48dp2r::Table tb{};
++    n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
++    Edid::DetailedTiming base{};
++};
++MainRates gMain;
++volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
++thread_call_t gMainCall = nullptr;
++volatile uint32_t gMainClosing = 0;
++constexpr uint32_t kMainConn = 1u;                   // the main display's VIRTUAL connector (n48_portswap exchanges it with the real one)
++constexpr uint32_t kOtg0Control = 0x1b43u, kOtg0Frame = 0x1b4du, kHubp0Cntl = 0x05f4u, kDto0Modulo = 0x82u;
++inline n48dp2::Regs mainRegs() { return n48dp2::regs(kMainConn); }
++bool mRegOwned(void *) { return gDcn.dev && gDcn.armed; }
++bool mRegRead(void *, uint32_t a, uint32_t *w) { if (!gDcn.dev || uint64_t(a) >= gDcn.dev->rmmioSize / 4) return false; *w = dcn_rreg(&gDcn, a); return *w != UINT32_MAX; }
++// The display / DPP clocks the card runs now (DFS / DENTIST readback, the prehold's snapshot). false = not readable or not settled.
++bool mainClocks(uint32_t &dispKhz, uint32_t &dppKhz) {
++    dispKhz = dppKhz = 0u;
++    if (!gDcn.dev) return false;
++    const n48shared::Registers r{nullptr, gDcn.seg[1], gDcn.dev->rmmioSize / 4, mRegOwned, mRegRead, nullptr};
++    n48shared::Snapshot s{};
++    if (!r.snapshot(s) || !s.clock.ok || !s.clock.dentAgree || !s.clock.chgDone) return false;
++    dispKhz = s.clock.dispKhz; dppKhz = s.clock.dppKhz;
++    return dispKhz != 0u && dppKhz != 0u;
++}
++// The model's image for a timing on pipe 0: the main display alone, or beside the second display at the rate it scans now.
++bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
++    n48dml_stream s[2]; n48dml_clocks c{};
++    unsigned n = 1u;
++    s[0] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
++    Edid::DetailedTiming t2{};
++    if (dp2e::gUp && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {
++        s[1] = n48dml_stream{ t2.hActive, t2.vActive, t2.hTotal(), t2.vTotal(), t2.hSyncOffset, t2.vSyncOffset, t2.hSyncWidth, t2.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
++        n = 2u;
++    }
++    c = n48dml_clocks{ gMain.dispKhz, { gMain.dppKhz, n == 2u ? n48dp2r::kPipe1DppKhz : gMain.dppKhz } };
++    n48dml_out *o = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
++    if (!o) return false;
++    const n48dml_mem mem = { dp2e::dml_alloc, dp2e::dml_release };
++    int rc = n48dml_run(s, n, &c, &mem, o);
++    bool ok = rc == N48DML_OK && n48dp2r::image_from_model(o->stream[0], t, img, gMain.dppKhz);
++    if (ok) {      // support with the detile buffer pipe 0 really has at boot (192 KiB, DET0_CTRL 0x303), as the second display's run 2
++        c.det_kb[0] = n48dp2r::kPipe1DetKb; c.det_kb[1] = n48dp2r::kPipe1DetKb;
++        rc = n48dml_run(s, n, &c, &mem, o);
++        ok = rc == N48DML_OK && n48dp2r::top_ok(o->stream[0], gMain.dppKhz);
++    }
++    IOFree(o, sizeof(n48dml_out));
++    return ok;
++}
++// pipe 0's 40 model fields, read twice (they must not move), and they must describe exactly the boot mode
++bool main_capture(n48dp2r::Image &img) {
++    n48dp2r::Image a{}, b{};
++    for (int pass = 0; pass < 2; ++pass) {
++        n48dp2r::Image &v = pass ? b : a;
++        for (unsigned i = 0; i < n48dp2r::kFields; ++i) {
++            const n48dp2r::Field f = n48dp2r::field_p(0u, i);
++            const uint32_t r = dp2e::rd(f.reg);
++            if (r == 0xffffffffu) return false;
++            v.bits[i] = r & f.mask;
++        }
++        v.valid = true;
++    }
++    if (memcmp(a.bits, b.bits, sizeof a.bits) != 0 || !n48dp2r::image_matches(a, gMain.base)) return false;
++    img = a;
++    return true;
++}
++// The main RDNA4FB service (exactly one, on our PCI device), retained; nullptr when none.
++IOService *main_fb() {
++    if (!gDcn.owner) return nullptr;
++    auto *pci = gDcn.owner->getProvider(); if (!pci) return nullptr;
++    auto *it = pci->getChildIterator(gIOServicePlane); if (!it) return nullptr;
++    IOService *fb = nullptr; unsigned found = 0;
++    while (auto *o = it->getNextObject()) if (auto *s = OSDynamicCast(IOService, o)) if (s->metaCast("RDNA4FB")) { ++found; if (!fb) { fb = s; fb->retain(); } }
++    it->release();
++    if (found != 1u || !fb || fb->isInactive() || fb->getProvider() != pci) { if (fb) fb->release(); return nullptr; }
++    return fb;
++}
++bool main_call(n48mainrates::Msg &q, n48mainrates::Msg &r) {
++    IOService *fb = main_fb(); if (!fb) return false;
++    bool ok = false;
++    if (const OSSymbol *sym = OSSymbol::withCString(N48_MAIN_RATES_FUNCTION)) {
++        r = n48mainrates::Msg{};
++        ok = fb->callPlatformFunction(sym, false, gDcn.owner, &q, &r, nullptr) == kIOReturnSuccess && r.version == n48mainrates::kVersion && r.size == sizeof(r);
++        sym->release();
++    }
++    fb->release();
++    return ok;
++}
++void main_publish_now(uint32_t id, uint32_t milliHz) {
++    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
++    if (q && r) { *q = n48mainrates::Msg{}; q->op = n48mainrates::OpNow; q->now = id; q->nowMilliHz = milliHz; (void)main_call(*q, *r); }
++    if (q) IODelete(q, n48mainrates::Msg, 1);
++    if (r) IODelete(r, n48mainrates::Msg, 1);
++}
++}  // namespace
++
++bool mainRateBusy() { return __atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) != 0u; }
++
++// The change. Everything in the report (the second display's report type: its rate_* fields). out->rc 0 = OTG0 scans `mode`.
++void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
++    using namespace dp2e;
++    const uint64_t t0 = us_now();
++    *out = {}; out->version = 1; out->connector = kMainConn;
++    out->rate_want = mode; out->rate_from = gMain.rate; out->rate_now = gMain.rate; out->stage = 50;
++    if (!gMain.ready || !dpMainForeign() || !n48dp2r::find(gMain.tb, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }
++    if (mode == gMain.rate) { out->rc = N48DP2_OK; return; }
++    if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
++    if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
++    struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
++    const n48dp2::Regs R0 = mainRegs();
++    RateRun x{ out, t0 + 6000000ull, false, false, 0u };
++    const uint32_t otg = rd(abs2(kOtg0Control)), vs = rd(abs2(R0.kVidStream));
++    if (gMain.rate == 0u || (otg & 0x10001u) != 0x10001u || (vs & 0x10001u) != 0x10001u) { out->rc = N48DP2_STATE; out->reason = 54; out->reg = abs2(R0.kVidStream); out->value = vs; out->expect = otg; return; }
++    if (!gMain.boot.valid) {
++        if (gMain.rate != 1u || !main_capture(gMain.boot)) { out->rc = N48DP2_STATE; out->reason = 41; N48LOG("main rates: the boot mode's image could not be captured from pipe 0 (is OTG0 at the boot mode?)"); return; }
++        N48LOG("main rates: boot image of pipe 0 captured (%u fields)", n48dp2r::kFields);
++    }
++    const uint32_t modulo = rd(abs1(kDto0Modulo));
++    struct Work { ModeSet::Plan scratch; n48dp2r::Plan plan, back; };
++    Work *w = static_cast<Work *>(IOMalloc(sizeof(Work)));
++    if (!w) { out->rc = N48DP2_STATE; out->reason = 55; return; }
++    const uint32_t from = gMain.rate;
++    out->stage = 52;
++    const n48dp2r::Why why = n48dp2r::build(gMain.tb, mode, from, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->plan, nullptr, 0u, 0u, gMain.lanes);
++    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gMain.tb, from, mode, modulo, gMain.linkKhz, &gMain.boot, kMainConn, w->scratch, w->back, nullptr, 0u, 0u, gMain.lanes) : why;
++    if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) {
++        out->rc = N48DP2_RATE; out->reason = 60u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack); out->reg = abs1(kDto0Modulo); out->value = modulo; out->expect = gMain.linkKhz;
++        N48LOG("main rates: mode %u -> %u: no plan (reason %u; DTO0 modulo %u, link %u kHz x %u lanes)", from, mode, out->reason, modulo, gMain.linkKhz, gMain.lanes);
++        IOFree(w, sizeof(Work)); return;
++    }
++    out->stage = 53;
++    for (int k = 0; k < 2 && !out->rc; ++k) {                                                                       // both directions judged by the allow-list before the first write
++        const n48dp2r::Plan &p = k ? w->back : w->plan;
++        for (unsigned i = 0; i < p.count; ++i) {
++            const ModeSet::Step &s = p.steps[i].op;
++            if (s.op != ModeSet::Op::Write && s.op != ModeSet::Op::Update) continue;
++            const char *whyNot = nullptr;
++            if (dcn41_allow_classify(n48dp2r::address(s), gDcn.allow.mmio_dwords, nullptr, &whyNot) != DCN41_ALLOW_OK) { out->rc = N48DP2_ALLOW; out->reason = 70; out->reg = n48dp2r::address(s); out->rate_step = i; break; }
++        }
++    }
++    if (out->rc) { N48LOG("main rates: mode %u -> %u refused by the write allow-list (step %u, reg 0x%x)", from, mode, out->rate_step, out->reg); IOFree(w, sizeof(Work)); return; }
++    N48LOG("main rates: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO0 reference %u Hz, link %u kHz x %u lanes", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
++           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gMain.linkKhz, gMain.lanes);
++    auto measure = [&](const n48dp2r::Plan &p, uint32_t stage, RateRun &run) -> bool {
++        const uint32_t expect = n48dp2r::milli_hz(p.pix_khz, p.htotal, p.vtotal);
++        IOSleep(30);
++        const uint64_t a = us_now(); const uint32_t f0 = rd(abs2(kOtg0Frame));
++        IOSleep(300);
++        const uint64_t b = us_now(); const uint32_t f1 = rd(abs2(kOtg0Frame));
++        const uint32_t frames = (f1 - f0) & 0xffffffu;
++        run.r->rate_frames = frames; run.r->rate_window_us = (uint32_t)(b - a); run.r->rate_expect_mhz = expect; run.r->rate_mhz = n48dp2r::measured_mhz(frames, b - a);
++        if (f0 == 0xffffffffu || f1 == 0xffffffffu) return rate_stop(run, stage, 20, abs2(kOtg0Frame), f1);
++        return n48dp2r::rate_ok(expect, frames, b - a) || rate_stop(run, stage, 21, abs2(kOtg0Frame), run.r->rate_mhz, expect);
++    };
++    auto check = [&](RateRun &run) -> bool {
++        const uint32_t v = rd(abs2(R0.kVidStream));
++        run.r->rate_stream = v; run.r->rate_fifo = rd(abs2(R0.kFifo0)); run.r->rate_hubp = rd(abs2(kHubp0Cntl));
++        return ((v & 0x10000u) && (v & 1u)) || rate_stop(run, 56, 30, abs2(R0.kVidStream), v, 0x10001);
++    };
++    const uint64_t p0 = us_now();
++    bool ok = rate_execute(x, w->plan, 54);
++    out->rate_plan_us = (uint32_t)(us_now() - p0);
++    ok = ok && measure(w->plan, 55, x) && check(x);
++    if (ok) { gMain.rate = mode; ++gMain.changes; }
++    else {
++        ++gMain.failures;
++        N48LOG("main rates: mode %u -> %u STOPPED at stage %u reason %u step %u of %u (reg 0x%x value 0x%x expect 0x%x); written %u", from, mode, out->stage, out->reason, out->rate_step, out->rate_steps,
++               out->reg, out->value, out->expect, x.mutated ? 1u : 0u);
++        if (x.mutated) {
++            Navi48Dp2Report *br = IONew(Navi48Dp2Report, 1);
++            bool back = false;
++            if (br) {
++                memset(br, 0, sizeof(*br));
++                RateRun y{ br, us_now() + 2500000ull, false, false, 0u };
++                back = rate_execute(y, w->back, 57) && measure(w->back, 58, y) && check(y);
++                N48LOG("main rates: the way back to mode %u %s (stage %u reason %u step %u; measured %u mHz, expected %u)", from, back ? "is verified" : "FAILED", br->stage, br->reason, br->rate_step, br->rate_mhz, br->rate_expect_mhz);
++                IODelete(br, Navi48Dp2Report, 1);
++            }
++            out->rate_restored = back ? 1u : 0u;
++            if (!back) gMain.rate = 0u;      // unknown: every later request is refused
++        }
++    }
++    out->rate_mutated = x.mutated ? 1u : 0u; out->rate_now = gMain.rate;
++    if (x.mutated) {      // the main scanout's frame counter and the main vblank sample start again from the new raster
++        if (IOLock *l = scan_lock()) { IOLockLock(l); uint32_t raw = 0; if (dcn41_otg_get_frame_count(&gDcn.d, 0u, &raw) == DCN41_OK) (void)n48scan::fc_rebase(gScan.fc, raw); IOLockUnlock(l); }
++        gVbl.valid = 0u;
++    }
++    if (ok) out->rc = N48DP2_OK;
++    out->us = us_now() - t0;
++    N48LOG("main rates: rc %u; OTG0 scans mode %u (%u frames in %u us = %u mHz, plan %u mHz); stream 0x%08x FIFO 0x%08x HUBP0 0x%08x; steps took %u us, %u optional wait(s) missed; %llu us",
++           out->rc, out->rate_now, out->rate_frames, out->rate_window_us, out->rate_mhz, out->rate_expect_mhz, out->rate_stream, out->rate_fifo, out->rate_hubp, out->rate_plan_us, out->rate_soft, (unsigned long long)out->us);
++    IOFree(w, sizeof(Work));
++}
++
++namespace {
++void mainRatesTick(thread_call_param_t, thread_call_param_t) {
++    if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
++    uint32_t delayMs = 500u;
++    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
++    if (q && r) {
++        *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
++        if (main_call(*q, *r) && r->wanted >= 1u && r->wanted <= n48mainrates::kMaxRows) {
++            const uint64_t now = ::now_ns();
++            if (r->changes != gMain.seenChanges) { gMain.seenChanges = r->changes; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u; }
++            const bool settled = now >= r->changedAtNs && now - r->changedAtNs >= n48mainrates::SettleNs && now >= gMain.nextAtNs;
++            if (r->wanted != gMain.rate && gMain.rate != 0u && !gMain.gaveUp && settled && n48dp2r::find(gMain.tb, r->wanted)) {
++                Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
++                if (rep) {
++                    N48LOG("main rates: macOS selected mode %u (change %u); OTG0 scans %u: changing", r->wanted, r->changes, gMain.rate);
++                    mainRateSet(r->wanted, rep);
++                    ++gMain.tries;
++                    if (rep->rc == N48DP2_OK) main_publish_now(gMain.rate, rep->rate_mhz);
++                    else {
++                        if (rep->rate_mutated || gMain.tries >= n48mainrates::MaxTries) gMain.gaveUp = 1u;   // undone (or tried enough): not again for this request
++                        gMain.nextAtNs = now + n48mainrates::RetryNs;
++                        main_publish_now(gMain.rate, 0u);                                                     // RDNA4FB reports what really scans
++                    }
++                    char text[120];
++                    snprintf(text, sizeof(text), "wanted %u, scans %u: rc %u reason %u (%u mHz measured); changes %u, failures %u", r->wanted, gMain.rate, rep->rc, rep->reason, rep->rate_mhz, gMain.changes, gMain.failures);
++                    if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", text);
++                    IODelete(rep, Navi48Dp2Report, 1);
++                }
++            }
++        } else delayMs = 2000u;
++    }
++    if (q) IODelete(q, n48mainrates::Msg, 1);
++    if (r) IODelete(r, n48mainrates::Msg, 1);
++    if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || gMain.rate == 0u) return;
++    uint64_t deadline = 0; clock_interval_to_deadline(delayMs, kMillisecondScale, &deadline);
++    thread_call_enter_delayed(gMainCall, deadline);
++}
++}  // namespace
++
++// From the native boot, once, after a FOREIGN main display went ACTIVE. edid = the main display's EDID as RDNA4FB read it.
++// 0 = the table was handed to RDNA4FB and the rate follows macOS; anything else = not started (the reason is logged and in
++// Navi48,MainRates). Nothing is written to the card here.
++uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
++    using namespace dp2e;
++    if (gMain.ready || !dpMainForeign()) return 1u;
++    auto note = [&](uint32_t rc, const char *why) { char t[160]; snprintf(t, sizeof(t), "not started: %s", why); if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t); N48LOG("main rates: %s", t); return rc; };
++    if (!edid || len < 128u) return note(2u, "no EDID of the main display");
++    Edid::DetailedTiming base{};
++    if (!Edid::preferredTiming(edid, len, base) || base.interlaced) return note(3u, "no usable preferred timing in the EDID");
++    // OTG0 must scan exactly that raster (the firmware lit the preferred timing)
++    uint32_t ht1 = 0, vt1 = 0; bool en = false; uint32_t aw = 0, ah = 0;
++    if (dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) != DCN41_OK || !en || aw != base.hActive || ah != base.vActive) return note(4u, "OTG0 does not scan the EDID's preferred size");
++    if (dcn41_otg_get_totals(&gLr.d, 0u, &ht1, &vt1) != DCN41_OK || ht1 + 1u != base.hTotal() || vt1 + 1u != base.vTotal()) return note(5u, "OTG0's totals are not the EDID's preferred timing");
++    // the link the firmware trained: symbol clock from the stream's M / N (M = N x pixel clock / symbol clock), lanes from DP_CONFIG
++    const n48dp2::Regs R0 = mainRegs();
++    const uint32_t m = rd(abs2(R0.kVidM)) & 0xffffffu, n = rd(abs2(R0.kVidN)) & 0xffffffu, cfg = rd(abs2(R0.kConfig));
++    if (!m || !n || m == 0xffffffu || cfg == 0xffffffffu) return note(6u, "the stream's M / N are not readable");
++    const uint32_t linkKhz = (uint32_t)((uint64_t)base.pixelClockKHz * n / m);
++    const uint32_t lanesField = cfg & 3u, lanes = lanesField == 3u ? 4u : lanesField == 1u ? 2u : lanesField == 0u ? 1u : 0u;
++    // the standard symbol clocks (RBR 162, HBR 270, HBR2 540, HBR3 810 MHz), within 1 %
++    static const uint32_t kStd[] = { 162000u, 270000u, 540000u, 810000u };
++    uint32_t link = 0u;
++    for (uint32_t s : kStd) if (linkKhz * 100ull >= s * 99ull && linkKhz * 100ull <= s * 101ull) link = s;
++    if (!link || !lanes) { char t[96]; snprintf(t, sizeof(t), "link not understood (%u kHz from M %u / N %u, lanes field %u)", linkKhz, m, n, lanesField); return note(7u, t); }
++    uint32_t dispKhz = 0, dppKhz = 0;
++    if (!mainClocks(dispKhz, dppKhz)) return note(8u, "the display clocks are not readable / not settled");
++    gMain.linkKhz = link; gMain.lanes = lanes; gMain.dispKhz = dispKhz; gMain.dppKhz = dppKhz; gMain.base = base;
++    // the table: the monitor's own timings of this size that the link carries and the model plans for pipe 0
++    n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
++    if (!tb) return note(9u, "no memory");
++    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u);
++    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
++    uint32_t rc = 0u;
++    if (!q || !r) rc = note(9u, "no memory");
++    else {
++        *q = n48mainrates::Msg{}; q->op = n48mainrates::OpTable;
++        for (uint32_t i = 0; i < tb->n && q->count < n48mainrates::kMaxRows; ++i) {
++            const n48dp2r::Mode &md = tb->m[i];
++            if (md.id > n48mainrates::kMaxRows || md.t.hActive != base.hActive || md.t.vActive != base.vActive) continue;
++            if (md.t.pixelClockKHz > n48dp2r::link_max_khz(link, lanes)) continue;      // what this link carries (the builder assumed 4 lanes)
++            n48mainrates::Row &row = q->rows[q->count++];
++            row.id = md.id; row.milliHz = md.t.refreshMilliHz(); row.pixKhz = md.t.pixelClockKHz; row.hTotal = md.t.hTotal(); row.vTotal = md.t.vTotal();
++            row.width = md.t.hActive; row.height = md.t.vActive;
++        }
++        N48LOG("main rates: link %u kHz x %u lanes, clocks disp %u / dpp %u kHz; %u mode(s) of %ux%u from the EDID (%u in the table)", link, lanes, dispKhz, dppKhz, q->count, base.hActive, base.vActive, tb->n);
++        for (uint32_t i = 0; i < q->count; ++i) N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal);
++        if (q->count < 2u) rc = note(10u, "the monitor offers no other rate this link carries");
++        else if (!n48mainrates::table_ok(*q)) rc = note(11u, "the table is not well formed");
++        else if (!main_call(*q, *r) || !r->accepted) rc = note(12u, "RDNA4FB did not take the list (switch off there, or macOS already asked for its modes)");
++        else {
++            gMain.tb = *tb; gMain.rate = 1u; gMain.ready = 1u;
++            gMainCall = thread_call_allocate_with_options(mainRatesTick, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
++            if (gMainCall) { uint64_t deadline = 0; clock_interval_to_deadline(1000, kMillisecondScale, &deadline); thread_call_enter_delayed(gMainCall, deadline); }
++            char t[96]; snprintf(t, sizeof(t), "ready: %u modes, link %u kHz x %u, scans mode 1", q->count, link, lanes);
++            if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t);
++            N48LOG("main rates: %s", t);
++        }
++    }
++    if (q) IODelete(q, n48mainrates::Msg, 1);
++    if (r) IODelete(r, n48mainrates::Msg, 1);
++    IOFree(tb, sizeof(n48dp2r::Table));
++    return rc;
++}
++void mainRatesClose() {
++    __atomic_store_n(&gMainClosing, 1u, __ATOMIC_RELEASE);
++    if (gMainCall) (void)thread_call_cancel_wait(gMainCall);
++}
+diff --git a/kernel/navi48-bringup/src/service_boot_capture.inc b/kernel/navi48-bringup/src/service_boot_capture.inc
+index 7eb2dd3..a259e5e 100644
+--- a/kernel/navi48-bringup/src/service_boot_capture.inc
++++ b/kernel/navi48-bringup/src/service_boot_capture.inc
+@@ -155,8 +155,14 @@ bool Navi48Bringup::pinBootSmuResources(bool requireBar0) {
+ 
+ bool Navi48Bringup::prepareBootSmuCompatibility() {
+     uint32_t option=0;
+-    if (!PE_parse_boot_argn("navi48-smu-704-compat",&option,sizeof(option)) || option!=1) return false;
++    const bool asked=PE_parse_boot_argn("navi48-smu-704-compat",&option,sizeof(option)) && option==1;
++    // 979 / 981 (rc4i..rc4k, re-created from the binary): an unproven card whose tester step reaches the SMU (navi48-n44 >= 9) runs the
++    // same private boot sequence without the boot-arg; smu_704_setup then takes its own identity (Navi 44: PMFW 0x664700).
++    const bool tester=!amdgpu::card().proven && gUnprovenStageCap>=9u && gUnprovenStageCap!=~0u;
++    if (!asked && !tester) return false;
+     const bool ready=pinBootSmuResources(true);
++    if (tester) N48LOG("smu: %s tester step %u: SMU boot sequence %s",amdgpu::card().chip,gUnprovenStageCap,
++                       ready ? "armed" : "refused before the mailbox (resources / board identity)");
+     setProperty("Navi48,SMU704Compatibility",ready ? "private-start-armed" : "refused-before-mailbox");
+     return ready;
+ }
+diff --git a/kernel/navi48-bringup/tests/g1/main_rates_abi_test.cpp b/kernel/navi48-bringup/tests/g1/main_rates_abi_test.cpp
+new file mode 100644
+index 0000000..00ea653
+--- /dev/null
++++ b/kernel/navi48-bringup/tests/g1/main_rates_abi_test.cpp
+@@ -0,0 +1,27 @@
++// 0.1.5 / RDNA4FB 0.0.33: the private ABI of the main display's own rates (Navi48MainRates.h).
++#include <cstdio>
++#include <initializer_list>
++#include "Navi48MainRates.h"
++using namespace n48mainrates;
++static int bad = 0, checks = 0;
++#define CHECK(x) do { ++checks; if (!(x)) { ++bad; std::printf("FAIL %d %s\n", __LINE__, #x); } } while (0)
++static Msg mk(std::initializer_list<uint32_t> mhz) {
++    Msg m{}; m.op = OpTable; uint32_t id = 1;
++    for (uint32_t r : mhz) { Row &x = m.rows[m.count++]; x.id = id++; x.milliHz = r; x.pixKhz = 148500; x.hTotal = 2200; x.vTotal = 1125; x.width = 1920; x.height = 1080; }
++    return m;
++}
++int main() {
++    CHECK(sizeof(Msg) == 472 && sizeof(Row) == 28);
++    CHECK(table_ok(mk({ 60000u, 120000u, 144000u })));
++    Msg m = mk({ 60000u, 144000u }); m.rows[0].id = 2; m.rows[1].id = 1; CHECK(!table_ok(m));          // row 0 must be id 1 (the boot mode)
++    m = mk({ 60000u, 144000u }); m.rows[1].id = 1; CHECK(!table_ok(m));                                 // duplicate id
++    m = mk({ 60000u, 144000u }); m.rows[1].width = 2560; CHECK(!table_ok(m));                           // all rows the boot size
++    m = mk({ 60000u, 600000u }); CHECK(!table_ok(m));                                                   // rate out of range
++    m = mk({ 60000u, 144000u }); m.pad = 1; CHECK(!table_ok(m));
++    m = mk({ 60000u, 144000u }); m.version = 2; CHECK(!table_ok(m));
++    m = mk({ 60000u, 144000u }); m.op = OpWant; CHECK(!table_ok(m));
++    m = Msg{}; m.op = OpTable; CHECK(!table_ok(m));                                                       // empty
++    Msg big = mk({ 60000u }); big.count = 16; CHECK(!table_ok(big));
++    std::printf("main rates ABI: %d checks, %d failed\n", checks, bad);
++    return bad != 0;
++}
+diff --git a/kernel/navi48-bringup/tests/g1/pipe_param_test.cpp b/kernel/navi48-bringup/tests/g1/pipe_param_test.cpp
+new file mode 100644
+index 0000000..e31f994
+--- /dev/null
++++ b/kernel/navi48-bringup/tests/g1/pipe_param_test.cpp
+@@ -0,0 +1,64 @@
++// 0.1.5 (global monitor modes, step 2a): the DP2 rate plan builder with the PIPE as a parameter (dcn/navi48_dp2_rate_pure.h).
++// Proven: (1) pipe 1 (every name without _p, and build() without the new arguments) is the 0.1.3 header bit for bit: fields, owned masks,
++// twins, and every plan of the fixed table step by step; (2) a pipe-0 plan is built for the same changes and never names a pipe-1 OTG / HUBP /
++// VTG register, and its model fields are exactly the pipe-1 fields moved by one OTG / HUBP stride.
++#include <cstdio>
++#include <cstring>
++#include "/tmp/n44t/rate_pure_old.h"
++#include "navi48_dp2_rate_pure.h"
++static int checks = 0, bad = 0;
++#define CHECK(x) do { ++checks; if (!(x)) { ++bad; if (bad < 40) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); } } while (0)
++static ModeSet::Plan s1, s2; static n48dp2r::Plan a; static n48dp2r_old::Plan b; static n48dp2r::Plan c;
++static bool in_pipe1(uint32_t r) { return (r >= 0x5060u && r < 0x50e0u) || (r >= 0x3c00u - 0xdcu && r < 0x3d00u - 0xdcu) || r == 0x39f1u; }
++int main() {
++    using namespace n48dp2r;
++    for (unsigned i = 0; i < kFields; ++i) {
++        const auto x = field(i); const auto y = n48dp2r_old::field(i);
++        CHECK(x.reg == y.reg && x.mask == y.mask && x.shift == y.shift && x.write_zero == y.write_zero);
++        const auto z = field_p(0, i);
++        CHECK(z.mask == x.mask && z.shift == x.shift && z.write_zero == x.write_zero);
++        CHECK(z.reg != 0u && z.reg != x.reg);
++        CHECK(z.reg == x.reg - kHubpStride || z.reg == x.reg - kOtgStride || (x.reg == kVtg1 && z.reg == vtg(0)));
++        CHECK(!in_pipe1(z.reg));
++    }
++    for (uint32_t r = 0x3000u; r < 0x6000u; ++r) { CHECK(twin(r) == n48dp2r_old::twin(r)); if (owned(r) != n48dp2r_old::owned(r)) CHECK(false); }
++    CHECK(twin_p(3u, 0x3c10u) == 0u);
++    Table tb{}; fixed_table(tb);
++    n48dp2r_old::Table to{}; n48dp2r_old::fixed_table(to);
++    CHECK(tb.n == to.n && tb.n >= 4u);
++    unsigned plans = 0, p0 = 0;
++    for (uint32_t m = 2; m <= 4; ++m) for (uint32_t f = 1; f <= 4; ++f) {
++        if (m == f) continue;
++        const Why w = build(tb, m, f, 720000000u, 540000u, nullptr, 2u, s1, a);
++        const n48dp2r_old::Why wo = n48dp2r_old::build(to, m, f, 720000000u, 540000u, nullptr, 2u, s2, b);
++        CHECK((uint32_t)w == (uint32_t)wo);
++        if (w != Why::Ok) continue;
++        ++plans;
++        CHECK(a.count == b.count && a.mode == b.mode && a.from == b.from && a.pix_khz == b.pix_khz && a.vid_m == b.vid_m && a.dto_phase == b.dto_phase);
++        for (unsigned i = 0; i < a.count && i < b.count; ++i) {
++            const auto &x = a.steps[i]; const auto &y = b.steps[i];
++            if (!(x.op.op == y.op.op && x.op.seg == y.op.seg && x.op.dword == y.op.dword && x.op.mask == y.op.mask && x.op.value == y.op.value &&
++                  x.op.arg == y.op.arg && x.write_zero == y.write_zero)) { CHECK(false); break; }
++        }
++        // pipe 0, same change
++        const Why w0 = build(tb, m, f, 720000000u, 540000u, nullptr, 0u, s1, c, nullptr, 0u, 0u, 4u);
++        CHECK(w0 == Why::Ok);
++        if (w0 != Why::Ok) continue;
++        ++p0;
++        unsigned fieldSteps = 0;
++        for (unsigned i = 0; i < c.count; ++i) {
++            const auto &s = c.steps[i].op;
++            if (s.op == ModeSet::Op::Delay) continue;
++            const uint32_t r = address(s);
++            CHECK(!in_pipe1(r));
++            if (s.what && !std::strcmp(s.what, "model field")) ++fieldSteps;
++        }
++        CHECK(fieldSteps == kFields);
++    }
++    CHECK(plans >= 6u); CHECK(p0 == plans);
++    // lanes: a 2-lane link refuses what 4 lanes carry
++    CHECK(build(tb, 4u, 2u, 720000000u, 270000u, nullptr, 2u, s1, c, nullptr, 0u, 0u, 2u) == Why::Clock);
++    CHECK(build(tb, 4u, 2u, 720000000u, 540000u, nullptr, 2u, s1, c, nullptr, 0u, 2u, 4u) == Why::Mode);   // pipe 2: not a pipe this engine drives
++    std::printf("g1 pipe parameter: %d checks, %d failed (%u pipe-1 plans identical to 0.1.3, %u pipe-0 plans)\n", checks, bad, plans, p0);
++    return bad != 0;
++}
+diff --git a/kernel/navi48-bringup/tests/vcn_foreign_test.cpp b/kernel/navi48-bringup/tests/vcn_foreign_test.cpp
+new file mode 100644
+index 0000000..658ba56
+--- /dev/null
++++ b/kernel/navi48-bringup/tests/vcn_foreign_test.cpp
+@@ -0,0 +1,22 @@
++// 0.1.9: displayReason() with the foreign-main flag (activity bit 2). Host test, no kernel.
++#include "../src/amd/vcn_runtime_pure.h"
++#include <cstdio>
++using namespace n48vcnrt;
++static int bad=0;
++static void expect(const char*what,Code got,Code want){ if(got!=want){ std::printf("FAIL %s: got %s, want %s\n",what,name(got),name(want)); ++bad; } }
++int main(){
++ Snapshot s{};
++ s.mainMilliHz=59996; expect("qualified 60",displayReason(s),Code::Ok);
++ s.mainMilliHz=143981; expect("qualified 144 stays refused",displayReason(s),Code::HighRate);
++ s.mainMilliHz=160000; expect("qualified 160 stays refused",displayReason(s),Code::HighRate);
++ s.activity=4u; s.mainMilliHz=143981; expect("foreign 144",displayReason(s),Code::Ok);
++ s.mainMilliHz=59950; expect("foreign 60",displayReason(s),Code::Ok);
++ s.mainMilliHz=74972; expect("foreign 75",displayReason(s),Code::Ok);
++ s.mainMilliHz=22000; expect("foreign below 23 Hz",displayReason(s),Code::HighRate);
++ s.mainMilliHz=300000; expect("foreign above 250 Hz",displayReason(s),Code::HighRate);
++ s.mainMilliHz=0; expect("foreign, rate unknown",displayReason(s),Code::HighRate);
++ s.activity=4u|1u; s.mainMilliHz=143981; expect("foreign but a display round is active",displayReason(s),Code::Round);
++ s.activity=4u|2u; expect("foreign but a 160 Hz state is held",displayReason(s),Code::Held);
++ if(kForeignMaxPixHz!=533250000ull){ std::printf("FAIL bound\n"); ++bad; }
++ std::printf("vcn foreign rule: %s\n",bad?"FAILED":"all passed (11 checks)"); return bad?1:0;
++}

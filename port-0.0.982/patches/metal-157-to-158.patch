@@ -1,0 +1,134 @@
+--- Navi48Device.m.157	2026-11-20 22:44:08
++++ Navi48Device.m.158	2026-11-20 22:52:09
+@@ -1634,6 +1634,62 @@
+ // the surfaces it touches until its fence (rule F3), so "someone else's work is in flight" is IOSurfaceGetUseCount minus this process's own
+ // counts. The writer waits for that to reach zero, at most 40 ms, polling every 0.2 ms; after 12 waits that all ran out the wait is switched
+ // off for the process (something holds the surface for good: waiting cannot help). Applications only; off: /private/tmp/n48m-nowritewait.
++// Metal 158 (20 Nov 2026): "a GPU write to this surface is pending", visible to every process, and WindowServer waits for it.
++// An application that hands a surface to WindowServer right after -commit (Apple's OpenGL layer swapping its window surface; nothing in it
++// waits for the GPU, on Apple's drivers the kernel orders the reader behind the writer) was composited BEFORE the frame had been drawn into
++// it whenever the GPU was busy, and the picture jumped back to what that surface held some frames ago (Unigine Heaven; waiting inside the
++// application proved it, Metal 156, but cannot be done without stalling the OpenGL layer).
++//  * Writer (applications): -commit of a command buffer that wrote IOSurfaces sets the surface value N48PendingWrite = now (ns, uptime) and
++//    the end of the command buffer (completed, failed, dropped) removes it when no other buffer of the process still writes that surface.
++//  * Reader (WindowServer): before the first use of a surface's contents in a command buffer it reads that value (0.4 us across processes)
++//    and, while it is there and younger than 100 ms (an older one belongs to a writer that died), waits in 0.2 ms steps, at most 10 ms for
++//    the whole command buffer. Off: /private/tmp/n48m-noreadwait (looked at once a second in WindowServer, once per process in a writer).
++#define N48PW_KEY CFSTR("N48PendingWrite")
++static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
++static BOOL n48pw_writer_on(void) {
++    int v = atomic_load(&N48PW.state);
++    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-noreadwait", F_OK) == 0) ? 2 : 1; atomic_store(&N48PW.state, v); if (v == 1) N48LOG("Metal 158: pending GPU writes are marked on their IOSurface for WindowServer (/private/tmp/n48m-noreadwait turns it off)"); }
++    return v == 1;
++}
++static void n48pw_add(IOSurfaceRef s, int d) {   // +1: a committed command buffer writes s; -1: it is finished
++    int n = 0, found = 0, freeI = -1;
++    pthread_mutex_lock(&N48PW.mu);
++    for (int i = 0; i < 64; i++) { if (N48PW.e[i].s == (void *)s) { N48PW.e[i].n += d; n = N48PW.e[i].n; if (n <= 0) { N48PW.e[i].s = NULL; N48PW.e[i].n = 0; n = 0; } found = 1; break; } if (freeI < 0 && !N48PW.e[i].s) freeI = i; }
++    if (!found && d > 0 && freeI >= 0) { N48PW.e[freeI].s = (void *)s; N48PW.e[freeI].n = d; n = d; found = 1; }
++    pthread_mutex_unlock(&N48PW.mu);
++    if (d > 0) { int64_t ts = (int64_t)n48_now(); CFNumberRef v = CFNumberCreate(NULL, kCFNumberSInt64Type, &ts); if (v) { IOSurfaceSetValue(s, N48PW_KEY, v); CFRelease(v); atomic_fetch_add(&N48PW.sets, 1); } }
++    else if (n == 0) IOSurfaceRemoveValue(s, N48PW_KEY);
++}
++static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off; } N48RW;
++// WindowServer: returns the microseconds waited (the caller charges them to its command buffer's budget). leftUs: what the command buffer may still wait.
++static uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
++    if (!s || !leftUs) return 0;
++    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&N48RW.next);
++    if (now >= nx && atomic_compare_exchange_strong(&N48RW.next, &nx, now + 1000000000ull)) atomic_store(&N48RW.off, access("/private/tmp/n48m-noreadwait", F_OK) == 0 ? 1 : 0);
++    if (atomic_load(&N48RW.off)) return 0;
++    atomic_fetch_add(&N48RW.checks, 1);
++    uint64_t t0 = 0; int out = 0;
++    for (;;) {
++        CFTypeRef v = IOSurfaceCopyValue(s, N48PW_KEY);
++        if (!v) break;
++        int64_t ts = 0; if (CFGetTypeID(v) == CFNumberGetTypeID()) (void)CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &ts);
++        CFRelease(v);
++        const uint64_t n = n48_now();
++        if (ts <= 0 || n < (uint64_t)ts || n - (uint64_t)ts > 100000000ull) { atomic_fetch_add(&N48RW.stale, 1); break; }   // not ours, or a writer that never finished
++        // The surface is use-counted for the length of the wait: a writer that asks before it starts (Apple's OpenGL layer waits for
++        // IOSurfaceIsInUse to clear before it commits a draw into its window surface; Metal 154's write wait) then starts nothing new, the
++        // writes already pending drain, and the marker goes. Without it a fast writer keeps the marker up for good.
++        if (!t0) { t0 = n; IOSurfaceIncrementUseCount(s); }
++        if (n - t0 >= (uint64_t)leftUs * 1000ull) { out = 1; break; }
++        usleep(200);
++    }
++    if (!t0) return 0;
++    IOSurfaceDecrementUseCount(s);
++    const uint32_t us = (uint32_t)((n48_now() - t0) / 1000ull); const uint64_t k = atomic_fetch_add(&N48RW.waits, 1) + 1; atomic_fetch_add(&N48RW.waitedUs, us); if (out) atomic_fetch_add(&N48RW.ranOut, 1);
++    if (k <= 10 || k % 2000 == 0) N48LOG("Metal 158: read wait #%llu on surface %u: %u us%s (total %llu ms, %llu ran out, %llu stale markers, %llu checks)", (unsigned long long)k, (unsigned)IOSurfaceGetID(s), us, out ? " RAN OUT" : "",
++        (unsigned long long)(atomic_load(&N48RW.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48RW.ranOut), (unsigned long long)atomic_load(&N48RW.stale), (unsigned long long)atomic_load(&N48RW.checks));
++    return us ? us : 1;
++}
+ static struct { _Atomic int state; _Atomic uint64_t waits, timeouts, waitedUs, clean; _Atomic int streak; } N48WW;
+ static void n48ww_wait(IOSurfaceRef s) {
+     int st = atomic_load(&N48WW.state);
+@@ -6878,6 +6934,7 @@
+     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
+     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
+     NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
++    IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Metal 158: surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
+     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
+     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
+     int _dslot;   // S5.2a: the scanout slot this command buffer's appended copy targets (-1 = none)
+@@ -6901,6 +6958,7 @@
+ - (BOOL)n48M77CPUIndirect;
+ - (void)n48PdFire;   // Metal 152
+ - (BOOL)n48LateSchedule;   // Metal 157
++- (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;   // Metal 158
+ - (void)n48PoolDone;
+ - (BOOL)n48DpUncertain:(VkResult)r;
+ - (void)n48DpRetainUnknown:(VkResult)r;
+@@ -7269,6 +7327,7 @@
+ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
+ static BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
+     if (write && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // Metal 153: the first write of this command buffer to the surface
++    if (!write && need && n48_is_ws() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // Metal 158: WindowServer reads a surface only when no write to it is pending
+     struct n48sh_e *se_ = [t n48Shadow];
+     if (se_) return n48sh_touch(cb, t, se_, need, write, endPass);   // Metal 132
+     const BOOL first = [cb n48IOFirstTouch:t];
+@@ -7416,7 +7475,11 @@
+ - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d afterMinimumDuration:t]; return; } [self n48PdAdd:d kind:2 time:t]; }
+ // Presents what was recorded. Called once per command buffer on every path that ends it (completed, failed to submit, timed out): a drawable
+ // that is never presented would never come back to its layer.
++- (uint32_t)n48RwLeft { return _rwUsedUs >= 10000u ? 0u : 10000u - _rwUsedUs; }
++- (void)n48RwCharge:(uint32_t)us { _rwUsedUs += us; }
++- (void)n48PwClear { int n; IOSurfaceRef l[6]; @synchronized (self) { n = _nPw; memcpy(l, _pwS, sizeof l); _nPw = 0; } for (int i = 0; i < n; i++) { n48pw_add(l[i], -1); CFRelease(l[i]); } }
+ - (void)n48PdFire {
++    [self n48PwClear];   // Metal 158: the GPU is finished with (or never got) this buffer's writes
+     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
+     for (NSArray *e in a) {
+         id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
+@@ -7536,6 +7599,14 @@
+         n48cb_commit(&N48CB.trk, _cbid, (uint64_t)(uintptr_t)(__bridge void *)_nq, _tcommit, _cbw, _ncbw, _cbr, _ncbr);
+         n48cbl_line_locked("C t=%llu cb=%llu q=%#llx tid=%llu w=%s r=%s", (unsigned long long)_tcommit, (unsigned long long)_cbid, (unsigned long long)(uintptr_t)(__bridge void *)_nq, (unsigned long long)tid, w, r);
+         pthread_mutex_unlock(&N48CB.mu);
++    }
++    if (_iow.count && ![self n48Error] && n48pw_writer_on()) {   // Metal 158: from here until the end of this buffer its IOSurfaces carry "write pending"
++        for (N48Texture *t in _iow) {
++            IOSurfaceRef s = [t n48UCSurface]; if (!s) continue;
++            BOOL have = NO, add = NO;
++            @synchronized (self) { for (int i = 0; i < _nPw; i++) if (_pwS[i] == s) have = YES; if (!have && _nPw < 6) { _pwS[_nPw++] = (IOSurfaceRef)CFRetain(s); add = YES; } }
++            if (add) n48pw_add(s, 1);
++        }
+     }
+     [super commit];
+ }
+@@ -7548,7 +7619,8 @@
+ // has returned, so every wait ran into its 60 ms limit (smooth, but a few frames a second). Off: /private/tmp/n48m-earlyschedule.
+ - (BOOL)n48LateSchedule {
+     static _Atomic int st; int v = atomic_load(&st);
+-    if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-earlyschedule", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 157: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (/private/tmp/n48m-earlyschedule turns it off)"); }
++    // Metal 158: OFF unless /private/tmp/n48m-lateschedule exists. Card: Heaven was fast again with it but still jumped back (the OpenGL layer does not wait for "scheduled"); the reader-side wait of Metal 158 replaces it.
++    if (!v) { v = (!n48_is_ws() && access("/private/tmp/n48m-lateschedule", F_OK) == 0) ? 1 : 2; atomic_store(&st, v); if (v == 1) N48LOG("Metal 157: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (switch file present)"); }
+     if (v != 1 || !_iow.count) return NO;
+     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
+     return r;
+@@ -7637,6 +7709,7 @@
+     // Metal 51 END dealloc_lock
+     [self n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // native retention precedes releasing any command-buffer source/reference
+     if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Metal 132: never completed (or never submitted): record nothing, release the retained surfaces
++    if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // Metal 158: a committed buffer that never reached its end
+     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
+     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
+     if (N48R.ok) {

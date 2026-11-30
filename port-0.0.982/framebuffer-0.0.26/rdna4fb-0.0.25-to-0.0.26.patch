@@ -1,0 +1,67 @@
+--- src/framebuffer.cpp.025	2026-11-24 00:35:48
++++ src/framebuffer.cpp	2026-11-24 00:35:59
+@@ -2222,6 +2222,24 @@
+ // ---------------------------------------------------------------------------
+ // IOService
+ // ---------------------------------------------------------------------------
++
++// 0.0.26: the boot-args of the RX 9070 XT's proven set that this driver reads are built in, like the kernel driver's (0.0.991):
++// an absent rdna4-vbl / rdna4-hwcursor / rdna4-curmode takes the proven value when the card is a Navi 48 (1002:7550 / 7551) and
++// boot-arg navi48-nodefaults is not set. A boot-arg that is present always wins. (rdna4-off's proven value is 0 = absent.)
++static bool rdna4_navi48_defaults(IOService *provider) {
++	uint32_t off = 0;
++	if (PE_parse_boot_argn("navi48-nodefaults", &off, sizeof(off)) && off != 0) return false;
++	IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
++	if (!pci) return false;
++	const uint32_t id = pci->configRead32(kIOPCIConfigVendorID);
++	return (id & 0xFFFFu) == 0x1002u && ((id >> 16) == 0x7550u || (id >> 16) == 0x7551u);
++}
++static bool rdna4_arg(IOService *provider, const char *name, uint32_t *value, uint32_t proven) {
++	if (PE_parse_boot_argn(name, value, sizeof(*value))) return true;
++	if (!rdna4_navi48_defaults(provider)) return false;
++	*value = proven;
++	return true;
++}
+ 
+ IOService *RDNA4FB::probe(IOService *provider, SInt32 *score) {
+ 	// Kill switch: boot-arg "rdna4-off=1" (no leading dash) disables the
+@@ -2287,7 +2305,7 @@
+ 	}
+ 
+ 	uint32_t vbl = 0;
+-	if (PE_parse_boot_argn("rdna4-vbl", &vbl, sizeof(vbl)) && vbl != 0)
++	if (rdna4_arg(provider, "rdna4-vbl", &vbl, 1u) && vbl != 0)   // 0.0.26: built-in default
+ 		vblRequested = true;
+ 
+ 	// 0.0.5 (roadmap-4k160): the refresh label. macOS reads the mode information once, when WindowServer opens the
+@@ -2363,7 +2381,7 @@
+ 				options->release();
+ 			}
+ 		}
+-		if (!modesSet) modes = 3u;
++		if (!modesSet && rdna4_navi48_defaults(provider)) modes = 3u;   // 0.0.26: the default only on the proven Navi 48
+ 		dpModesRequested = (modes >= 1 && modes <= 3) ? modes : 0;   // 0.0.12: 2 = with the 120 Hz mode; 0.0.13: 3 = with 120 and 144
+ 		FBLOG("start: mode list: %s", dpModesRequested == 3 ? "four modes requested (rdna4-modes=3); decided when macOS first asks" :
+ 		      dpModesRequested == 2 ? "three modes requested (rdna4-modes=2); decided when macOS first asks" :
+@@ -2391,7 +2409,7 @@
+ 				options->release();
+ 			}
+ 		}
+-		if (!hidpiSet) hidpi = 2u;
++		if (!hidpiSet && rdna4_navi48_defaults(provider)) hidpi = 2u;   // 0.0.26: the default only on the proven Navi 48
+ 		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 0.0.17: 1 = 5120 x 2880 only, 2 = all three sizes
+ 		if (dpHiDpiRequested) {
+ 			const rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // 0.0.17: one aperture, sized for the largest PUBLISHED drawing size
+@@ -2404,10 +2422,10 @@
+ 	}
+ 
+ 	uint32_t hwcur = 0;
+-	if (PE_parse_boot_argn("rdna4-hwcursor", &hwcur, sizeof(hwcur)) && hwcur != 0) {
++	if (rdna4_arg(provider, "rdna4-hwcursor", &hwcur, 1u) && hwcur != 0) {   // 0.0.26: built-in default
+ 		hwCursorRequested = true;
+ 		uint32_t cmode = 0;
+-		if (PE_parse_boot_argn("rdna4-curmode", &cmode, sizeof(cmode)) &&
++		if (rdna4_arg(provider, "rdna4-curmode", &cmode, 2u) &&
+ 		    (cmode == 2 || cmode == 3))   // 2 premult, 3 straight alpha
+ 			hwCursorMode = cmode;
+ 	}

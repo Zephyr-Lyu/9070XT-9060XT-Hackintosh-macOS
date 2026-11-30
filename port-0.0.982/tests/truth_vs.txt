@@ -1,0 +1,22 @@
+PerDraw type0 index4 access0 used1 arg1 | arg: type0 active1 arrayLength1 | buffer size512 align256 dt1 struct1 ptr1 (ptr el dt1 access0 align256 size512 argbuf0)
+  .a @0 dt5 idx0
+  .m @16 dt15 idx0
+  .k @80 dt5 idx0
+  .s @92 dt3 idx0
+  .u @96 dt33 idx0
+  .i2 @104 dt30 idx0
+  .f2 @112 dt4 idx0
+  .fa @128 dt2 idx0 array[8] el dt6 stride 16 argStride 0
+  .in1 @256 dt1 idx0
+    .f @0 dt3 idx0
+    .pv @4 dt5 idx0
+    .arr @16 dt2 idx0 array[3] el dt6 stride 16 argStride 0
+  .ins @320 dt2 idx0 array[2] el dt1 stride 64 argStride 0
+    .f @0 dt3 idx0
+    .pv @4 dt5 idx0
+    .arr @16 dt2 idx0 array[3] el dt6 stride 16 argStride 0
+  .m3 @448 dt11 idx0
+  .h @496 dt19 idx0
+  .b @504 dt53 idx0
+Structured type0 index28 access0 used1 arg1 | arg: type0 active1 arrayLength1 | buffer size16 align16 dt1 struct1 ptr1 (ptr el dt1 access0 align16 size16 argbuf0)
+  .v @0 dt6 idx0

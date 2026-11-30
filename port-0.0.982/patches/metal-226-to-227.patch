@@ -1,0 +1,78 @@
+--- src/Navi48Device.m.226	2026-11-24 05:37:48
++++ src/Navi48Device.m	2026-11-24 05:37:49
+@@ -2004,7 +2004,30 @@
+ // when it is presented (n48s_fmt_note, Metal 226): the kernel (0.0.997) switches the DP plane(s) to the slot's format right before the flip.
+ // The kill file /private/tmp/n48m-no10bit: 10-bit display surfaces are not classified (only for a kernel that does not advertise them).
+ static _Atomic uint8_t n48s_slotfmt[N48N_SCAN_MAX_SLOTS];
+-static int n48s_10bit_on(void) { static _Atomic int v; int x = atomic_load(&v); if (!x) { x = access("/private/tmp/n48m-no10bit", F_OK) == 0 ? 2 : 1; atomic_store(&v, x); } return x == 1; }
++// Metal 227: RDNA4FB's registry strings (WindowServer only). "RDNA4,HDRSwitch" bit 128 = the 10-bit desktop is enabled (the kernel lists
++// 'l10r'); "RDNA4,HDRWanted" = "on" while macOS has an HDR10 mode selected on the main DisplayPort monitor.
++static int n48s_fb_string(CFStringRef key, char *out, size_t n) {
++    static io_service_t fb; static _Atomic int tried;
++    if (!fb && atomic_fetch_add(&tried, 1) < 50) fb = IOServiceGetMatchingService(0, IOServiceMatching("RDNA4FB"));
++    if (!fb) return 0;
++    int ok = 0; CFTypeRef p = IORegistryEntryCreateCFProperty(fb, key, kCFAllocatorDefault, 0);
++    if (p) { if (CFGetTypeID(p) == CFStringGetTypeID()) ok = CFStringGetCString((CFStringRef)p, out, (CFIndex)n, kCFStringEncodingUTF8) ? 1 : 0; CFRelease(p); }
++    return ok;
++}
++// Metal 227: 'l10r' display surfaces are classified only when the 10-bit desktop is switched on (bit 128). Without it CoreDisplay still makes
++// 'l10r' DisplaySurfaces in HDR mode (its working surface before the final pass): Metal 224 never looked at them, and neither does this.
++static int n48s_10bit_on(void) {
++    static _Atomic int v; int x = atomic_load(&v);
++    if (!x) { char b[16] = ""; x = (access("/private/tmp/n48m-no10bit", F_OK) != 0 && n48s_fb_string(CFSTR("RDNA4,HDRSwitch"), b, sizeof b) && (atoi(b) & 128)) ? 1 : 2; atomic_store(&v, x); }
++    return x == 1;
++}
++// Metal 227: is macOS in HDR mode on the main monitor (asked at most every 300 ms; no lock held).
++static int n48s_hdr_wanted(void) {
++    static _Atomic uint64_t next; static _Atomic int val;
++    uint64_t now = n48_now(), nx = atomic_load(&next);
++    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 300000000ull)) { char b[8] = ""; atomic_store(&val, n48s_fb_string(CFSTR("RDNA4,HDRWanted"), b, sizeof b) && !strcmp(b, "on")); }
++    return atomic_load(&val);
++}
+ 
+ typedef int (*n48s_query_t)(VkDevice, struct n48n_scan_query *);
+ typedef int (*n48s_acquire_t)(VkDevice, uint64_t *, uint64_t *);
+@@ -2032,6 +2055,7 @@
+     struct { uint32_t sid, w, h, bpr; } sg[64]; unsigned sgi;   // bundle 15: the geometry of every classified display surface (written by the classifier, read by the size gate); under mu
+     // Metal 44 (B2 HiDPI, route G): a DP display surface LARGER than the plane is downsized into the slot (n48_m6x.h n48x_dp_scaled_ok). scaleOn: decided once at bind (kill file absent); read without the lock afterwards.
+     // simg[]: the plane-size intermediate images (one per source VkFormat, at most 2: UNORM and sRGB), created on first use under smu and never destroyed (a recorded command buffer may still name one).
++    int hdrWas;   // Metal 227: HDR mode was on at the last display write of the main monitor (N48S.mu)
+     int scaleOn; pthread_mutex_t smu; struct { VkFormat fmt; VkImage img; VkDeviceMemory mem; uint32_t w, h; } simg[6]; int sbad;   // Metal 50: one per (format, plane size): the DP's and the HDMI-class instances'
+ } N48S = { .mu = PTHREAD_MUTEX_INITIALIZER, .smu = PTHREAD_MUTEX_INITIALIZER };
+ // ---- bundle 13 (M6 Stage 1b) + bundle 15 (M6 Stage 2): the HDMI instances (1 = the monitor A, 2 = the monitor B) beside the DP's N48S, as an ARRAY indexed by the kernel instance number ([0] is never used: the DP is N48S). Same locking (N48S.mu protects everything
+@@ -2544,6 +2568,7 @@
+                    sid, w, h, bpr, size, pitch, bt, test ? " (N48M_TEST_DISPFLIP: backtrace signal waived)" : "");
+             ok = size && pitch && (bt || test);
+             if (ok) n48cc_put(&N48S.cc, sid, (uint64_t)(uintptr_t)base, w, h, bpr, alloc, 1);
++            if (ok && N48S.hdrWas) { n48df_t *m_ = &N48S.sm; for (int i_ = 0; i_ < m_->nscan; i_++) if (m_->scan_id[i_] == sid) { memmove(&m_->scan_id[i_], &m_->scan_id[i_ + 1], sizeof m_->scan_id[0] * (size_t)(m_->nscan - i_ - 1)); m_->nscan--; break; } }   // Metal 227: a new surface under an old id: its role is learnt again
+             if (ok) { N48S.ndisp++; N48LOG("scanout: display surface #%d identified: IOSurface id %u (expect 3 per WindowServer; counted once per surface id, later textures of the same surface hit the classify cache)", N48S.ndisp, sid); }
+         }
+     }
+@@ -2602,6 +2627,7 @@
+ // native #12 P1/P2 + D1: called from -n48Finish for the command buffer's chosen display write. Counts its class and its extents, logs the first 20 with the pipeline names and the
+ // first 30 extent samples, and returns whether it may take a slot.
+ static BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cbno, const n48df_wr_t *wr, int *pinst, int *ptent, uint32_t *pgen) {
++    const int hdr_ = n48s_hdr_wanted();   // Metal 227: read before the lock
+     pthread_mutex_lock(&N48S.mu);
+     if (pgen) *pgen = N48XG.gen;   // Metal 49: the table generation this frame's size gate is judged under (n48s_plan refuses the slot if it moved)
+     int pi = N48X_PLAN_DP, tent = 0;
+@@ -2627,7 +2653,18 @@
+     const int apx = n48x_desc((uint32_t)pi) != NULL;
+     n48df_t *const am = apx ? &N48XI(pi).sm : &N48S.sm;   // the machine of the planned instance accounts the frame (an HDMI machine is a full-copy machine)
+     if (apx) am->presentall = N48S.sm.presentall;
+-    int nf0 = am->nflag_log, ok = n48df_account_sid(am, mask, sid, N48S.m6.latch && !tent), c = n48df_class(mask);   // bundle 20 (F1): latch on + planned NON-tentatively = the kernel's table maps the surface to this pipe: a scanout surface (no table entry needed)
++    // Metal 227 (HDR): in HDR mode every picture for the main monitor comes out of CoreDisplay's final pass (the PQ encoding); the composite
++    // before it goes into a WORKING display surface. The kernel's surface table and the old flags know surfaces by IOSurface id only, and
++    // the ids are reused when the surfaces are made again at the HDR switch: a working surface with the id of a former scanout surface was
++    // presented (un-encoded picture between the encoded ones = the brightness pumping). So in HDR mode a composite presents only into a
++    // surface a final pass has targeted SINCE HDR came on (and since that id was last identified, n48s_classify); the table says nothing.
++    int known_ = N48S.m6.latch && !tent;
++    if (!apx && hdr_) {
++        if (!N48S.hdrWas) { N48S.hdrWas = 1; am->nscan = 0; N48LOG("scanout: HDR mode ON: composite frames now present only into surfaces a final pass has targeted since (the scanout flags start empty)"); }
++        if ((mask & N48DF_W_DRAW_FINAL) && sid && !n48df_is_scan(am, sid) && am->nscan >= N48DF_MAX_SURF) { memmove(&am->scan_id[0], &am->scan_id[1], sizeof am->scan_id[0] * (N48DF_MAX_SURF - 1)); am->nscan = N48DF_MAX_SURF - 1; }   // the oldest id leaves: the table never refuses a final target
++        known_ = 0;
++    } else if (!apx && N48S.hdrWas) { N48S.hdrWas = 0; N48LOG("scanout: HDR mode OFF: the kernel's surface table decides again"); }
++    int nf0 = am->nflag_log, ok = n48df_account_sid(am, mask, sid, known_), c = n48df_class(mask);   // bundle 20 (F1): latch on + planned NON-tentatively = the kernel's table maps the surface to this pipe: a scanout surface (no table entry needed)
+     if (am->nflag_log > nf0) N48LOG("scanout: scanout-surface flag set #%d: surface %u (a final-GPUPass draw targeted it)", am->nflag_log, sid);
+     uint32_t W = N48S.pw, H = N48S.ph;
+     if (wr && !apx) n48df_dmg_account(&N48S.sm, c, wr, W, H);

@@ -1,0 +1,1 @@
+# apps2: names the automatic discovery must not add (one per line; RDNA4 Settings / apps2.py --deny writes here).

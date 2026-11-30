@@ -1,0 +1,8 @@
+{
+ "version": 1,
+ "stage": "release",
+ "release": true,
+ "boot_args_added": "navi48-apps=1 navi48-multisession=1",
+ "note": "RELEASE: the installer (n48-install-root.sh) owns OpenCore's config.plist; this service never writes it. A boot that went down before the desktop was confirmed disables the allow-list service until RDNA4 Install runs again. rc4k: n48appallow_sha256 added (kernel_list / kernel_max read it; without it every add failed with KeyError and no application got the GPU).",
+ "n48appallow_sha256": "5685fbb6ddd4bde09f387fc3cc4699b115530be4ae92078e30a061f5b130f631"
+}

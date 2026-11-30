@@ -1,0 +1,76 @@
+/* M104 storage-only tensors. Tensor shader and ML bindings remain separate. */
+#include "n48_m4tensor104.h"
+API_AVAILABLE(macos(26.0))
+@interface N48M104Tensor : NSObject {
+@public N48Buffer *backing,*record;NSUInteger offset;BOOL view;MTLTensorDescriptor *descriptor;n48m104_tensor_layout layout;NSString *name;
+}
+@end
+API_AVAILABLE(macos(26.0))
+static BOOL n48_m104_extents(MTLTensorExtents *e,unsigned rank,uint64_t values[16]) {
+    if(!e || e.rank!=rank)return NO;for(unsigned i=0;i<rank;i++){NSInteger n=[e extentAtDimensionIndex:i];if(n<0)return NO;values[i]=(uint64_t)n;}return YES;
+}
+API_AVAILABLE(macos(26.0))
+static BOOL n48_m104_tensor_layout(MTLTensorDescriptor *d,BOOL view,n48m104_tensor_layout *p) {
+    if(![d isKindOfClass:[MTLTensorDescriptor class]] || !d.dimensions || d.dimensions.rank>16 || (!view&&d.strides) || (d.usage&~7u))return NO;
+    unsigned bytes=0;switch(d.dataType){case MTLTensorDataTypeFloat32:case MTLTensorDataTypeInt32:case MTLTensorDataTypeUInt32:bytes=4;break;case MTLTensorDataTypeFloat16:case MTLTensorDataTypeBFloat16:case MTLTensorDataTypeInt16:case MTLTensorDataTypeUInt16:bytes=2;break;case MTLTensorDataTypeInt8:case MTLTensorDataTypeUInt8:bytes=1;break;default:return NO;}
+    uint64_t dims[16]={0},strides[16]={0};unsigned rank=(unsigned)d.dimensions.rank;
+    if(!n48_m104_extents(d.dimensions,rank,dims) || (d.strides&&!n48_m104_extents(d.strides,rank,strides)))return NO;
+    return n48m104_tensor_layout_make(p,rank,bytes,dims,d.strides?strides:NULL,(d.usage&MTLTensorUsageMachineLearning)!=0);
+}
+API_AVAILABLE(macos(26.0))
+static MTLTensorExtents *n48_m104_tensor_extents(unsigned rank,const uint64_t values[16]) {
+    NSInteger v[16];for(unsigned i=0;i<rank;i++){if(values[i]>NSIntegerMax)return nil;v[i]=(NSInteger)values[i];}return [[MTLTensorExtents alloc]initWithRank:rank values:v];
+}
+API_AVAILABLE(macos(26.0))
+static id n48_m104_tensor_create(id device,MTLTensorDescriptor *input,N48Buffer *buffer,NSUInteger offset,NSError **error) {
+    if(n48_m4_status()!=N48M4_ENABLED)return nil;
+    MTLTensorDescriptor *d=[input copy];n48m104_tensor_layout p;
+    if(!n48_m104_tensor_layout(d,buffer!=nil,&p) || p.span>NSUIntegerMax || (buffer && ((d.usage&MTLTensorUsageMachineLearning && offset) || offset%p.bytes || offset>buffer.length || p.span>buffer.length-offset))){if(error)*error=n48_err(104,@"M104 invalid tensor layout/type/stride/buffer extent (sub-byte types remain unsupported)");return nil;}
+    N48Buffer *storage=buffer ?: [[N48Buffer alloc]initWithDevice:device length:p.span options:d.resourceOptions error:error];if(!storage)return nil;
+    N48M104Tensor *t=[N48M104Tensor new];t->backing=storage;t->offset=offset;t->view=buffer!=nil;t->descriptor=d;t->layout=p;if(error)*error=nil;return t;
+}
+API_AVAILABLE(macos(26.0))
+static MTLSizeAndAlign n48_m104_tensor_size(MTLTensorDescriptor *d) {
+    n48m104_tensor_layout p;return n48_m104_tensor_layout(d,YES,&p)?(MTLSizeAndAlign){p.span,p.bytes}:(MTLSizeAndAlign){0,0};
+}
+@implementation N48M104Tensor
+- (BOOL)conformsToProtocol:(Protocol *)p {return p==@protocol(MTLTensor)||p==@protocol(MTLResource)||[super conformsToProtocol:p];}
+- (id)device{return backing.device;}
+- (NSString *)label{return name;}
+- (void)setLabel:(NSString *)label{name=[label copy];}
+- (id)buffer{return view?backing:nil;}
+- (NSUInteger)bufferOffset{return view?offset:0;}
+- (MTLTensorExtents *)strides{return view?n48_m104_tensor_extents(layout.rank,layout.strides):nil;}
+- (MTLTensorExtents *)dimensions{return n48_m104_tensor_extents(layout.rank,layout.dimensions);}
+- (MTLTensorDataType)dataType{return descriptor.dataType;}
+- (MTLTensorUsage)usage{return descriptor.usage;}
+- (NSUInteger)allocatedSize{return backing.allocatedSize;}
+- (MTLStorageMode)storageMode{return backing.storageMode;}
+- (MTLCPUCacheMode)cpuCacheMode{return backing.cpuCacheMode;}
+- (MTLHazardTrackingMode)hazardTrackingMode{return backing.hazardTrackingMode;}
+- (MTLResourceOptions)resourceOptions{return backing.resourceOptions;}
+- (id)heap{return backing.heap;}
+- (NSUInteger)heapOffset{return backing.heapOffset+offset;}
+- (BOOL)isAliasable{return backing.isAliasable;}
+- (void)makeAliasable{[backing makeAliasable];}
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s{return [backing setPurgeableState:s];}
+- (MTLResourceID)gpuResourceID {
+    @synchronized(self){if(!record){record=[[N48Buffer alloc]initWithDevice:backing.device length:sizeof(layout)+16 options:0 error:NULL];if(!record)return (MTLResourceID){0};uint64_t header[2]={[backing n48M3Address]+offset,(uint64_t)descriptor.dataType};memcpy(record.contents,header,16);memcpy((uint8_t *)record.contents+16,&layout,sizeof layout);}return (MTLResourceID){[record n48M3Address]};}
+}
+- (void)n48Transfer:(void *)bytes strides:(MTLTensorExtents *)strides origin:(MTLTensorExtents *)origin dimensions:(MTLTensorExtents *)dimensions write:(BOOL)write {
+    uint64_t o[16]={0},d[16]={0},s[16]={0},start=0,count=0;n48m104_tensor_layout host;
+    BOOL valid=backing.storageMode!=MTLStorageModePrivate && backing.contents && bytes && n48_m104_extents(origin,layout.rank,o) && n48_m104_extents(dimensions,layout.rank,d) && n48_m104_extents(strides,layout.rank,s) && n48m104_tensor_slice(&layout,o,d,&start,&count);
+    if(valid && !count)return;
+    valid=valid && n48m104_tensor_layout_make(&host,layout.rank,layout.bytes,d,s,2);
+    if(valid)for(unsigned i=1;i<layout.rank;i++)if(s[i]<s[i-1]*d[i-1])valid=NO;
+    if(!valid){[NSException raise:NSInvalidArgumentException format:@"M104 invalid tensor CPU slice/strides or private storage"];return;}
+    for(uint64_t i=0;i<count;i++){void *gpu=(uint8_t *)backing.contents+offset+start+n48m104_tensor_element(&layout,d,i);void *cpu=(uint8_t *)bytes+n48m104_tensor_element(&host,d,i);if(write)memcpy(gpu,cpu,layout.bytes);else memcpy(cpu,gpu,layout.bytes);}
+}
+- (void)replaceSliceOrigin:(MTLTensorExtents *)o sliceDimensions:(MTLTensorExtents *)d withBytes:(const void *)bytes strides:(MTLTensorExtents *)s {[self n48Transfer:(void *)bytes strides:s origin:o dimensions:d write:YES];}
+- (void)getBytes:(void *)bytes strides:(MTLTensorExtents *)s fromSliceOrigin:(MTLTensorExtents *)o sliceDimensions:(MTLTensorExtents *)d {[self n48Transfer:bytes strides:s origin:o dimensions:d write:NO];}
+@end
+@implementation N48Buffer (M104Tensor)
+- (id<MTLTensor>)newTensorWithDescriptor:(MTLTensorDescriptor *)d offset:(NSUInteger)o error:(NSError **)error API_AVAILABLE(macos(26.0)) {
+    N48_M4_GUARD(nil);return n48_m104_tensor_create(self.device,d,self,o,error);
+}
+@end
