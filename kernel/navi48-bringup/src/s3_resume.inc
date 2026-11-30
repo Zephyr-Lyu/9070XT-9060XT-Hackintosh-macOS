@@ -596,7 +596,20 @@ void Navi48Bringup::s3Resume() {
 	// 0.1.81: ONE system sleep per boot for now. After a SECOND resume in one boot the 160 Hz round comes up without the main display's
 	// cursor and the next return to 60 Hz fails at AUX (DMUB inbox wrapped; 30 Nov 11:20, kernel 0.1.80). Until that is fixed this driver
 	// vetoes every further system sleep of this boot: Apple menu > Sleep then only turns the displays off. The next boot sleeps again.
-	s3VetoSleep("resumed once: further system sleeps of this boot are vetoed (one sleep per boot for now; the displays still turn off)");
+	// 0.1.84: every resume allows the next sleep (0.1.83: three sleeps in one boot + a 60 -> 160 Hz switch verified, 30 Nov 14:30).
+	// The one-sleep-per-boot veto of 0.1.81 stays as an OPT-IN: NVRAM navi48-s3one=1.
+	{
+		static uint32_t resumes = 0;
+		++resumes;
+		if (nb_nvram_u32("navi48-s3one") == 1u)
+			s3VetoSleep("resumed once: further system sleeps of this boot are vetoed (NVRAM navi48-s3one=1; the displays still turn off)");
+		else {
+			static char mnote[120];
+			snprintf(mnote, sizeof mnote, "%u resume(s) in this boot; the next sleep is allowed", resumes);
+			setProperty("Navi48,S3Multi", mnote);
+			N48LOG("s3resume: %s", mnote);
+		}
+	}
 	// 0.1.44: the first minute of the desktop after the resume, in numbers (this thread has nothing else to do)
 	{
 		static const struct { uint32_t waitMs; const char *when; } kTrace[] = { { 0u, "at the end of the resume" }, { 2000u, "+2 s" }, { 3000u, "+5 s" }, { 5000u, "+10 s" }, { 10000u, "+20 s" }, { 20000u, "+40 s" } };
@@ -612,6 +625,11 @@ void Navi48Bringup::s3Resume() {
 // 0.1.39: called once by the boot, right after its ladder completed, in a boot armed for the S3 resume
 void n48_s3_reg_boot_snapshot(const amdgpu::DeviceContext &dev) {
 	if (gS3RegHave) return;
+	// 0.1.85: OFF unless NVRAM navi48-s3regdiff=1. This read of 16384 graphics-core registers right after the ladder leaves the core in a
+	// state the idle fix never sees as idle (GRBM GUI_ACTIVE with none of its patterns: "other" 4900 of 5000 ticks instead of idle
+	// 4400, first seen with 0.1.39 on 27 Nov): the firmware reads 100 % GFX activity and holds the full clock at the desktop (3364 MHz,
+	// 112 W, hot spot 62 C at rest instead of ~46 C). It only ran in boots armed for the sleep, which is every boot since navi48-s3=2.
+	if (nb_nvram_u32("navi48-s3regdiff") != 1u) return;
 	const uint64_t us = s3_reg_snapshot(dev, gS3RegBoot);
 	gS3RegHave = us != 0;
 	N48LOG("s3resume: registers: boot snapshot of %u graphics-core registers in %llu us%s", kS3RegN, (unsigned long long)us, gS3RegHave ? "" : " (NOT taken: register window too small)");

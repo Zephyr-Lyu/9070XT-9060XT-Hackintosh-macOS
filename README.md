@@ -5,7 +5,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc5b.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc5c.dmg`).
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
 > Metal and two monitors work on a tester's card; open issues below). Read `READ FIRST.txt` in the DMG before you install, and
 > **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a
@@ -43,11 +43,10 @@ AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot
 
 Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
 
-**3. Sleep (RX 9070 / 9070 XT, new in rc5b): wake with the POWER BUTTON.** Apple menu > Sleep now really puts the Mac to sleep.
-**Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz come back after
-about 11 seconds. **One real sleep per boot for now:** a second Sleep in the same boot only turns the displays off (the Mac stays
-on; mouse or keyboard brings them back). After a restart the first Sleep is a real sleep again. If a wake ever ends with black
-screens, hold the power button to restart: that one next boot keeps the Mac awake, the boot after it sleeps again. Turn sleep off
+**3. Sleep (RX 9070 / 9070 XT): wake with the POWER BUTTON.** Apple menu > Sleep really puts the Mac to sleep, as often as you
+like (rc5c). **Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz
+come back after about 10 seconds. If a wake ever ends with black screens, hold the power button to restart: that one next boot
+keeps the Mac awake, the boot after it sleeps again. Only one real sleep per boot: `sudo nvram navi48-s3one=1`. Turn sleep off
 with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: no sleep yet (never tested there).
 
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
@@ -72,12 +71,11 @@ kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
 
 Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
 
-**3. Uyku (RX 9070 / 9070 XT, rc5b ile geldi): GÜÇ TUŞUYLA uyandırın.** Apple menüsü > Uyut artık Mac'i gerçekten uyutur.
-**Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 11 saniyede geri gelir.
-**Şimdilik açılış başına bir gerçek uyku:** aynı açılışta ikinci Uyut yalnızca ekranları kapatır (Mac açık kalır; fare ya da klavye
-ekranları geri getirir). Yeniden başlattıktan sonra ilk Uyut yine gerçek uykudur. Bir uyanma kara ekranla biterse güç tuşuna basılı
-tutup yeniden başlatın: sonraki tek açılış Mac'i uyutmaz, ondan sonraki yine uyutur. Uykuyu kapatmak: `sudo nvram navi48-s3=0`
-(yeniden başlatın), açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç denenmedi).
+**3. Uyku (RX 9070 / 9070 XT): GÜÇ TUŞUYLA uyandırın.** Apple menüsü > Uyut Mac'i gerçekten uyutur, istediğiniz kadar (rc5c).
+**Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 10 saniyede geri gelir.
+Bir uyanma kara ekranla biterse güç tuşuna basılı tutup yeniden başlatın: sonraki tek açılış Mac'i uyutmaz, ondan sonraki yine
+uyutur. Açılış başına tek gerçek uyku: `sudo nvram navi48-s3one=1`. Uykuyu kapatmak: `sudo nvram navi48-s3=0` (yeniden başlatın),
+açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç denenmedi).
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
 
@@ -160,7 +158,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   180 Hz monitor: the rate list for monitors the driver was not tuned on is written but not yet tested), and single frames where
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
   while its shader is translated (the public package ships no ready-made shader cache).
-- Sleep: one real sleep per boot, power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet.
+- Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
+  wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari does not use the card.
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
 - Releases so far are development builds (no project signature yet).

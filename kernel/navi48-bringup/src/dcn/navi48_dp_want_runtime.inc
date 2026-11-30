@@ -200,6 +200,17 @@ static void dpHdrTick(bool transition){
   vscWanted?" + VSC SDP (RGB, BT.2020, 10 bpc)":" (no VSC SDP: the sink does not list it)",dpWantLinkName(link),gHdrOns,gHdrOffs);
  dpHdrPublish(text);
 }
+// 0.1.82 (second sleep of a boot): the cursor engine, and the DMUB inbox pointers of the hardware beside the driver's copies. Log only.
+static void dpCursorDmubTrace(const char*when){
+ gDpCursor.trace(when);
+ if(!gDcn.dev)return;
+ const uint32_t hw=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_DMCUB_INBOX1_WPTR),hr=dcn_rreg(&gDcn,gDcn.seg[2]+DCN41_DMCUB_INBOX1_RPTR);
+ const auto&f=gDpTransport.ring;const auto&b=gDp160ReturnHardware.transport.ring;
+ N48LOG("DMUB trace [%s]: hardware inbox write %u read %u; forward transport copy write %u read %u of %u (submitted %u reported %u, active %u faulted %u); return transport copy write %u read %u of %u (submitted %u reported %u, active %u faulted %u); mode %u, command flag %u",
+  when,hw,hr,f.wptr,f.rptr,f.capacity,f.submitted,f.reported,(unsigned)gDpTransport.active,(unsigned)gDpTransport.faulted,
+  b.wptr,b.rptr,b.capacity,b.submitted,b.reported,(unsigned)gDp160ReturnHardware.transport.active,(unsigned)gDp160ReturnHardware.transport.faulted,
+  dmubMode(),__atomic_load_n(&gDmBusy,__ATOMIC_ACQUIRE));
+}
 static uint32_t gDpWantS3Hold=0;   // 0.1.31 (S3 resume): the system sleeps or resumes: no look at RDNA4FB, the link or the HDR registers
 static void dpWantTick(thread_call_param_t,thread_call_param_t){
  if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE))return;
@@ -235,7 +246,16 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
      back?"return to 60 Hz":"rate round");
    }
    Navi48Dp160TrialReport out{};
+   // 0.1.82: the hot-plug grace of the S3 return (0.1.43) also for the return macOS asks for. The monitor pulls its hot-plug line low for
+   // ~0.85 ms a few ms after the 160 Hz link stops (waited out in BOTH returns before a sleep, 30 Nov); without the grace one guard read
+   // sees it and the return ends there with the 4K dark ("first refusal reason 17 address 0x28f7", 30 Nov 11:20).
+   const uint32_t graceHits=gDpHpdGraceHits,graceMisses=gDpHpdGraceMisses;
+   if(back)__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // 0.1.83: no cursor / DMUB register trace here (0.1.82 froze the 4K after a wake)
    const uint32_t bad=dp160TrialRate(back?7u:6u,back?NAVI48_DP160_RETURN_MAGIC:NAVI48_DP160_LIVE_MAGIC,back?160u:n48dpwant::round_hz(act),&out);
+   if(back){
+    __atomic_fetch_sub(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);
+    N48LOG("DP want: hot-plug grace in the return: %u low reading(s) waited out (longest so far %u us), %u stayed low for 10 ms",gDpHpdGraceHits-graceHits,gDpHpdGraceMaxUs,gDpHpdGraceMisses-graceMisses);
+   }
    if(yielded)vcnDisplayYield(false);   // the VCN also expires a forgotten request by itself after 15 s
    const uint32_t rc=bad?1u:out.rc;
    gDpWant.result(act,rc,::now_ns());
@@ -292,13 +312,13 @@ uint32_t dpS3Return60(char*note,size_t cap){
   return link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60?0u:900u;}
  dpHdrSuspend("the system sleep");
  {static char wnote[260];(void)coldSinkWake(wnote,sizeof wnote);}   // 0.1.41: the monitor out of D3 first (macOS put the displays to sleep before the sleep notice)
- gDpHpdGraceHits=gDpHpdGraceMisses=gDpHpdGraceMaxUs=0;__atomic_store_n(&gDpHpdGrace,1u,__ATOMIC_RELEASE);   // 0.1.43
+ gDpHpdGraceHits=gDpHpdGraceMisses=gDpHpdGraceMaxUs=0;__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // 0.1.43
  uint32_t rc=2u;Navi48Dp160TrialReport out{};
  for(unsigned i=0;i<20u&&rc==2u;++i){
   out=Navi48Dp160TrialReport{};
   const uint32_t bad=dp160TrialRate(7u,NAVI48_DP160_RETURN_MAGIC,160u,&out);rc=bad?1000u+bad:out.rc;
   if(rc==2u)IOSleep(100);}
- __atomic_store_n(&gDpHpdGrace,0u,__ATOMIC_RELEASE);
+ __atomic_fetch_sub(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);
  N48LOG("s3resume: before the sleep: hot-plug grace in the return: %u low reading(s) waited out (longest %u us), %u stayed low for 10 ms",gDpHpdGraceHits,gDpHpdGraceMaxUs,gDpHpdGraceMisses);
  if(rc!=0u&&gDcn.dev){   // 0.1.43: how long is the monitor's hot-plug line low after a return that failed? (1 ms samples, 3 s)
   uint32_t low=0,first=0,last=0,edges=0;bool was=false;
@@ -315,6 +335,7 @@ uint32_t dpS3Return60(char*note,size_t cap){
  N48LOG("s3resume: before the sleep: return to 60 Hz rc %u (result %u), link \"%s\" -> \"%s\", %llu ms",rc,out.result,dpWantLinkName(link),dpWantLinkName(after),(unsigned long long)((::now_ns()-t0)/1000000ull));
  return rc;
 }
+void s3CursorTrace(const char*when){dpCursorDmubTrace(when);}   // 0.1.82
 // The kext's stop path: no new tick, and a running one is joined. (After a successful op 6 stop is refused anyway.)
 void dpWantClose(){
  __atomic_store_n(&gDpWantClosing,1u,__ATOMIC_RELEASE);

@@ -21,6 +21,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <execinfo.h>   // Metal 236: backtrace() for n48s_bt_signal
 #include <mach-o/loader.h>
 #include <os/lock.h>   // Metal 179
 #include <sys/stat.h>
@@ -2537,15 +2538,39 @@ static void n48s_bind_locked(void) {
 
 // Caller backtrace test (once per texture creation): any frame resolving (dladdr) to a symbol with both "DisplaySurface" and "GetMTLTexture" (CoreDisplay's
 // DisplaySurface::GetMTLTexture). The first few candidates log their frames so a miss can be diagnosed.
+// Metal 236: the verdict of each RETURN ADDRESS ("is this frame inside CoreDisplay's DisplaySurface::GetMTLTexture?") is remembered, so dladdr
+// (a symbol search through the whole image: ~15 % of a WindowServer thread while Photoshop 2027 opened its windows, 30 Nov) runs once per
+// address instead of once per frame of every new display-sized texture. Callers hold N48S.mu, which also guards this table. Open addressing,
+// 1024 slots; when it is full the frame is resolved again (old behaviour). Kill file /private/tmp/n48m-nobtcache236 = no cache (checked per call).
+#define N48BT_SLOTS 1024u
+static uintptr_t n48bt_addr[N48BT_SLOTS];   // 0 = empty
+static uint8_t   n48bt_hit[N48BT_SLOTS];    // 1 = the frame resolves to DisplaySurface::GetMTLTexture
+static int n48bt_lookup(uintptr_t a, BOOL *hit) {   // 1 = known (verdict in *hit), 0 = not known, -1 = table full
+    for (unsigned k = 0, i = (unsigned)((a >> 4) * 2654435761u) % N48BT_SLOTS; k < N48BT_SLOTS; k++, i = (i + 1u) % N48BT_SLOTS) {
+        if (n48bt_addr[i] == a) { *hit = n48bt_hit[i] != 0; return 1; }
+        if (n48bt_addr[i] == 0) return 0;
+    }
+    return -1;
+}
+static void n48bt_store(uintptr_t a, BOOL hit) {
+    for (unsigned k = 0, i = (unsigned)((a >> 4) * 2654435761u) % N48BT_SLOTS; k < N48BT_SLOTS; k++, i = (i + 1u) % N48BT_SLOTS)
+        if (n48bt_addr[i] == 0 || n48bt_addr[i] == a) { n48bt_addr[i] = a; n48bt_hit[i] = hit ? 1 : 0; return; }
+}
 static BOOL n48s_bt_signal(BOOL logframes) {
-    NSArray<NSNumber *> *a = [NSThread callStackReturnAddresses];
+    void *fr[64]; const int n = backtrace(fr, 64);
+    const BOOL cache = access("/private/tmp/n48m-nobtcache236", F_OK) != 0;
     BOOL hit = NO; char line[1600]; size_t o = 0; line[0] = 0;
-    for (NSUInteger i = 0; i < a.count; i++) {
-        Dl_info di; void *p = (void *)(uintptr_t)a[i].unsignedLongLongValue;
-        if (!dladdr(p, &di)) continue;
+    for (int i = 0; i < n; i++) {
+        const uintptr_t a = (uintptr_t)fr[i];
+        BOOL h = NO;
+        if (!logframes && cache && n48bt_lookup(a, &h) == 1) { if (h) hit = YES; continue; }
+        Dl_info di;
+        if (!dladdr(fr[i], &di)) { if (cache) n48bt_store(a, NO); continue; }
         const char *sn = di.dli_sname ? di.dli_sname : "";
-        if (strstr(sn, "DisplaySurface") && strstr(sn, "GetMTLTexture")) hit = YES;
-        if (logframes && i < 16 && o + 200 < sizeof line) { const char *im = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL; o += (size_t)snprintf(line + o, sizeof line - o, " [%lu]%s:%.70s", (unsigned long)i, im ? im + 1 : "?", sn); }
+        h = strstr(sn, "DisplaySurface") && strstr(sn, "GetMTLTexture");
+        if (h) hit = YES;
+        if (cache) n48bt_store(a, h);
+        if (logframes && i < 16 && o + 200 < sizeof line) { const char *im = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL; o += (size_t)snprintf(line + o, sizeof line - o, " [%d]%s:%.70s", i, im ? im + 1 : "?", sn); }
     }
     if (logframes) N48LOG("scanout: caller backtrace:%s", line);
     return hit;
@@ -3325,8 +3350,25 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
             // cache can never send a DP frame to the monitor B. A mismatch is dropped and counted (inst_mismatch); a tentative instance-0 frame whose surface is the monitor B's also notes the surface for a re-copy (R3).
             const uint32_t xon = n48x_onmask_locked();
             int stale = 0; for (int xi = 1; xi <= 2; xi++) if (N48XI(xi).sm.state == N48DF_ACTIVE && n48m6_table_stale(&N48S.m6, N48XI(xi).gen_known ? N48XI(xi).gen : 0u)) stale = 1;   // any ACTIVE HDMI instance has seen a newer table than the cache
-            const int plan = n48x_complete_plan(&N48S.m6, sid, inst, tries, stale, xon);
+            int plan = n48x_complete_plan(&N48S.m6, sid, inst, tries, stale, xon);
             const n48m6_ent_t *const fe = n48m6_find(&N48S.m6, sid);                  // the final entry (if any): which HDMI instance a mismatch / re-copy concerns
+            // Metal 237: a FINAL frame for the main monitor whose surface the kernel's table does not know YET is presented when no other active
+            // display has the main monitor's size. After a system wake WindowServer sometimes makes new display surfaces (ids 65 / 53 on 30 Nov
+            // 2026) and the kernel never learns them (its table is fed by the display pipe's transactions): every frame of the 4K was retried
+            // 8 x 3 ms and DROPPED ("why=m6"), the monitor kept its last picture - no pointer, no app switcher, "frozen" - until a restart. The
+            // table exists so that a frame of the other monitor never reaches this one: with different sizes the plan's geometry gate already
+            // rules that out (this frame was planned for the main monitor by its size). Kill file /private/tmp/n48m-nounknowndp237.
+            if ((plan == N48X_C_RETRY || plan == N48X_C_DROP) && !xinst && !fe && !stale && cls == N48DF_C_FINAL && N48S.pw && N48S.ph) {
+                int same = 0;
+                for (int xi = 1; xi <= 2; xi++) { const n48x_desc_t *d = n48x_desc((uint32_t)xi); if (d && N48XI(xi).sm.state == N48DF_ACTIVE && d->w == N48S.pw && d->h == N48S.ph) same = 1; }
+                static _Atomic uint64_t next237; static _Atomic int on237 = 1; static _Atomic uint64_t n237;
+                { uint64_t now = n48_now(), nx = atomic_load(&next237); if (now >= nx && atomic_compare_exchange_strong(&next237, &nx, now + 1000000000ull)) atomic_store(&on237, access("/private/tmp/n48m-nounknowndp237", F_OK) != 0); }
+                if (!same && atomic_load(&on237)) {
+                    const uint64_t k = atomic_fetch_add(&n237, 1) + 1;
+                    if (k <= 5 || (k & 0x3fffull) == 0) N48LOG("Metal 237: final frame #%llu for the main monitor into surface %u that the kernel's table does not know: presented (no other active display is %ux%u)", (unsigned long long)k, sid, N48S.pw, N48S.ph);
+                    plan = N48X_C_PRESENT;
+                }
+            }
             n48xi_t *const cx = xinst ? &N48XI(inst) : (fe && n48x_desc(fe->inst) ? &N48XI(fe->inst) : &N48XI(2));   // the counters go to the frame's instance, else to the display the surface turned out to belong to
             if (plan == N48X_C_RETRY) {
                 if (stale) cx->xs.stale_retry++;

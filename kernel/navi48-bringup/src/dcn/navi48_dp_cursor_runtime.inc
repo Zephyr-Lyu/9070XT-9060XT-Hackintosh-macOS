@@ -15,6 +15,8 @@ struct DpCursorRuntime {
  uint32_t generation=0,lease=0,source=n48cursor::SourceNone;
  uint64_t loadedImageSequence=0;n48cursor::Clip loadedClip[2]{};
  bool prepared=false,active=false,failed=false;
+ // 0.1.82 (second sleep of a boot): what the engine did, for the log only
+ uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
   auto&s=*static_cast<DpCursorRuntime*>(v);
   const bool owner=hdmiLeaseReady(s.lease)||((gScan.dpPair.live||gScan.dpOriginal.returning)&&gHdmiLease.presentation_owner(s.lease));
@@ -38,7 +40,12 @@ struct DpCursorRuntime {
   s.hw.mutation_attempted=true;amdgpu::WREG32(*gDcn.dev,a,value);return guard(v);
  }
  static void delay(void*,uint32_t us){IODelay(us);}
- bool fault(){
+ // why: 1 provider / producer 2 hardware state 3 pull or ownership 4 split 5 upload 6 move or submit 7 generation 8 disable 9 retire 10 activate
+ bool fault(uint32_t why=0){
+  if(!faults){faultWhy=why;faultState=hw.state;faultError=hw.first_error;}
+  ++faults;
+  N48LOG("DP cursor: FAULT why %u (1 provider 2 hw state 3 pull/ownership 4 split 5 upload 6 move/submit 7 generation 8 disable 9 retire 10 activate); hw state %u first error %u active set %u sequence %llu; snapshot source %u ownership %u",
+   why,hw.state,hw.first_error,hw.active_set,(unsigned long long)hw.sequence,snapshot.source,snapshot.ownership);
   failed=true;active=false;hw.state=5;
   if(gScan.lock){IOLockLock(gScan.lock);scan_pair_fault_locked(n48dppair::Fault::Readback);IOLockUnlock(gScan.lock);}
   n48dp_msg q=token,out{};q.fault=N48DP_F_GPU_UNKNOWN;
@@ -115,7 +122,7 @@ struct DpCursorRuntime {
   for(unsigned i=0;ok&&hw.state!=3&&i<251;i++){
    IOSleep(1);IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);ok=hw.state!=5;
   }
-  ok=ok&&hw.old_retired&&hw.state==3;if(!ok)fault();IOLockUnlock(lock);return ok;
+  ok=ok&&hw.old_retired&&hw.state==3;if(!ok)fault(8);IOLockUnlock(lock);return ok;
  }
  bool retireForReturn(uint64_t endUs){
   if(!lock||!prepared||failed)return false;IOLockLock(lock);
@@ -136,14 +143,15 @@ struct DpCursorRuntime {
    if(ok){IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);ok=hw.state!=5;}
   }
   ok=ok&&hw.state==7&&::now_ns()/1000u<endUs;
-  if(!ok)fault();IOLockUnlock(lock);return ok;
+  if(!ok)fault(9);IOLockUnlock(lock);return ok;
  }
  bool step(){ // caller holds cursor lock, no native/scan lock
-  if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault();
+  ++steps;
+  if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault(1);
   IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);
-  if(hw.state==5)return fault();if(hw.state!=3)return true;
-  if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware)return fault();if(snapshot.frame.sequence==hw.sequence)return true;
-  n48cursor::Clip clip[2]{};if(!n48cursor::split(snapshot.frame,clip))return fault();
+  if(hw.state==5)return fault(2);if(hw.state!=3)return true;
+  if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}if(snapshot.frame.sequence==hw.sequence)return true;
+  n48cursor::Clip clip[2]{};if(!n48cursor::split(snapshot.frame,clip))return fault(4);
   bool moveOnly=hw.active_set<2u&&loadedImageSequence==snapshot.frame.imageSequence;
   for(unsigned i=0;i<2;i++)moveOnly=moveOnly&&clip[i].sourceX==loadedClip[i].sourceX&&
    clip[i].sourceY==loadedClip[i].sourceY&&clip[i].width==loadedClip[i].width&&clip[i].height==loadedClip[i].height;
@@ -155,13 +163,14 @@ struct DpCursorRuntime {
      dst[y*n48cursor::Side+x]=snapshot.frame.pixels[(y+c.sourceY)*n48cursor::Side+x+c.sourceX];}
    image[i]={storage.range.mc+(uint64_t)(set*2u+i)*65536u,c.x,c.y,c.visible?c.width:1u,c.visible?c.height:1u,c.visible};
   }
-  if(!moveOnly&&!amdgpu::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault();
+  if(!moveOnly&&!amdgpu::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault(5);
+  if(moveOnly)++moves;else ++submits;
   IOLockLock(gScan.lock);
   const bool ok=scan_pair_geometry_locked()&&(moveOnly?
    dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,::now_ns()/1000u):
    dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,::now_ns()/1000u));
   if(ok&&!moveOnly){loadedImageSequence=snapshot.frame.imageSequence;loadedClip[0]=clip[0];loadedClip[1]=clip[1];}
-  IOLockUnlock(gScan.lock);return ok?true:fault();
+  IOLockUnlock(gScan.lock);return ok?true:fault(6);
  }
  bool activate(){
   if(!lock||!prepared||failed||!hw.old_retired)return false;IOLockLock(lock);
@@ -170,13 +179,45 @@ struct DpCursorRuntime {
    IOSleep(1);IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);ok=hw.state!=5;
   }
   ok=ok&&hw.state==3&&hw.sequence&&hw.active_set<2u;active=ok;
-  if(!ok)fault();IOLockUnlock(lock);return ok;
+  if(!ok)fault(10);IOLockUnlock(lock);return ok;
  }
  bool tick(uint32_t gen){
   if(!lock)return true;
-  IOLockLock(lock);bool ok=!failed;
-  if(ok&&active)ok=gen==generation?step():fault();
+  IOLockLock(lock);bool ok=!failed;++ticks;
+  if(ok&&active)ok=gen==generation?step():fault(7);
   IOLockUnlock(lock);return ok;
+ }
+ // 0.1.82: log only. The registers read are the cursor engine's own (HUBP0 / HUBP3 CURSOR0 0x679.. / 0x90d.., CM0 / CM3 cursor, OTG0 lock and
+ // frame count), single reads inside the display ranges the S3 snapshot already reads; no write, no state change.
+ void trace(const char*when){
+  if(!lock){N48LOG("DP cursor trace [%s]: no engine yet (no round prepared a cursor in this boot)",when);return;}
+  IOLockLock(lock);
+  uint32_t r[2][10]{},c[2][4]{},o[4]{};bool have=false;
+  if(gDcn.dev&&gScan.lock){
+   static const uint32_t b[2]={0x679u,0x90du},m[2]={0xcf1u,0x1132u};
+   IOLockLock(gScan.lock);
+   for(unsigned i=0;i<2;i++){
+    for(unsigned j=0;j<10;j++)r[i][j]=dcn_rreg(&gDcn,gDcn.seg[2]+b[i]+j);
+    c[i][0]=dcn_rreg(&gDcn,gDcn.seg[2]+m[i]);c[i][1]=dcn_rreg(&gDcn,gDcn.seg[2]+m[i]+3u);
+    c[i][2]=dcn_rreg(&gDcn,gDcn.seg[2]+m[i]+4u);c[i][3]=dcn_rreg(&gDcn,gDcn.seg[2]+m[i]+5u);
+   }
+   o[0]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b89u);o[1]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b9eu);o[2]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b4du);o[3]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b90u);
+   IOLockUnlock(gScan.lock);have=true;
+  }
+  N48LOG("DP cursor trace [%s]: engine prepared %u active %u failed %u; hw state %u (3 idle 4 image pending 5 fault 7 retired) first error %u active set %u pending %u sequence %llu old retired %u captured-disabled %u cm %#x; ticks %llu steps %llu moves %llu submits %llu pull fails %llu; faults %u (first why %u hw state %u error %u)",
+   when,(unsigned)prepared,(unsigned)active,(unsigned)failed,hw.state,hw.first_error,hw.active_set,hw.pending_set,(unsigned long long)hw.sequence,
+   (unsigned)hw.old_retired,(unsigned)hw.captured_disabled,hw.cm_control,(unsigned long long)ticks,(unsigned long long)steps,(unsigned long long)moves,
+   (unsigned long long)submits,(unsigned long long)pullFails,faults,faultWhy,faultState,faultError);
+  N48LOG("DP cursor trace [%s]: snapshot source %u (1 legacy hardware 2 software) ownership %u (2 private hardware) hw-ready %u mode %u old %ux%u at %#llx; frame sequence %llu image %llu size %ux%u at %d,%d visible %u valid %u; loaded image %llu; storage %#llx; submitted L %#llx %u,%u %ux%u vis %u / R %#llx %u,%u %ux%u vis %u",
+   when,snapshot.source,snapshot.ownership,snapshot.hardwareReady,snapshot.hardwareMode,snapshot.oldWidth,snapshot.oldHeight,(unsigned long long)snapshot.oldMc,
+   (unsigned long long)snapshot.frame.sequence,(unsigned long long)snapshot.frame.imageSequence,snapshot.frame.width,snapshot.frame.height,(int)snapshot.frame.x,(int)snapshot.frame.y,
+   snapshot.frame.visible,snapshot.frame.valid,(unsigned long long)loadedImageSequence,(unsigned long long)storage.range.mc,
+   (unsigned long long)hw.submitted[0].mc,hw.submitted[0].x,hw.submitted[0].y,hw.submitted[0].width,hw.submitted[0].height,(unsigned)hw.submitted[0].visible,
+   (unsigned long long)hw.submitted[1].mc,hw.submitted[1].x,hw.submitted[1].y,hw.submitted[1].width,hw.submitted[1].height,(unsigned)hw.submitted[1].visible);
+  if(have)for(unsigned i=0;i<2;i++)
+   N48LOG("DP cursor trace [%s]: pipe %u registers: control %08x address %08x:%08x size %08x position %08x hot %08x +6 %08x dst %08x +8 %08x +9 %08x; CM control %08x fp %08x %08x matrix %08x; OTG0 lock %08x +1b9e %08x frame %08x sel %08x",
+    when,i?3u:0u,r[i][0],r[i][2],r[i][1],r[i][3],r[i][4],r[i][5],r[i][6],r[i][7],r[i][8],r[i][9],c[i][0],c[i][1],c[i][2],c[i][3],o[0],o[1],o[2],o[3]);
+  IOLockUnlock(lock);
  }
 };
 static DpCursorRuntime gDpCursor;

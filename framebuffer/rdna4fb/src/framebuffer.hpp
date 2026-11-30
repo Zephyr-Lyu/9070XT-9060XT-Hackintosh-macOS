@@ -390,6 +390,10 @@ class RDNA4FB : public IOFramebuffer {
 	uint8_t   cursorImgLogs { 0 };
 	uint8_t   cursorPosLogs { 0 };
 	uint32_t  cursorPosCalls { 0 };
+	// 0.0.44: verify-and-repair of the cursor registers + a debug property (IOLog does not reach any log on this system)
+	uint32_t  curLastW { 0 }, curLastH { 0 };     // the image size last written to the cursor registers
+	uint32_t  curRepairs { 0 }, curBusy { 0 }, curNotReady { 0 }, curHeldCalls { 0 };
+	uint64_t  curRepairAbs { 0 }, curDbgAbs { 0 };
 
 	// Emulated vertical-blank "interrupt" (rdna4-vbl=1). IOFramebuffer
 	// only engages its frame-pacing machinery (CVDisplayLink timestamps,

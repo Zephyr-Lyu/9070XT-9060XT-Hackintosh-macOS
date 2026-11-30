@@ -2869,9 +2869,25 @@ uint32_t scanRegister(bool boVis, uint64_t boMc, uint64_t boSize, uint64_t offse
 	return rc;
 }
 
+// 0.1.87: the refusals of scanPresent that count nowhere (30 Nov: after a wake WindowServer keeps calling, presents stand still, "refused 0").
+// why: 1 topology busy, 2 private table, 3 pair not ready, 4 hold blocks, 5 not acquired, 6 restoring, 7 geometry, 8 slot unused, 9 flip target, 10 flip layer
+static uint64_t gScanWhy[11]; static uint64_t gScanWhyLogNs;
+static uint64_t gScanPresentCalls;   // every scanPresent entry
+static void scanPresentWhy(uint32_t why, uint32_t rc) {
+	if (why < 11u) gScanWhy[why]++;
+	const uint64_t now = ::now_ns();
+	if (now - gScanWhyLogNs < 2000000000ull) return;
+	gScanWhyLogNs = now;
+	N48LOG("n48scan: Present NOT taken: why %u rc %u (1 topology 2 private-table 3 pair 4 hold 5 not-acquired 6 restoring 7 geometry 8 slot 9 target 10 flip); totals %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu; hold held %u faulted %u reserved %u returned %u touched %u gen %u first %u; acquired %u restoring %u wantRestore %u pair live %u private %u",
+	       why, rc, (unsigned long long)gScanWhy[1], (unsigned long long)gScanWhy[2], (unsigned long long)gScanWhy[3], (unsigned long long)gScanWhy[4], (unsigned long long)gScanWhy[5],
+	       (unsigned long long)gScanWhy[6], (unsigned long long)gScanWhy[7], (unsigned long long)gScanWhy[8], (unsigned long long)gScanWhy[9], (unsigned long long)gScanWhy[10],
+	       (unsigned)gScan.dpHold.held, (unsigned)gScan.dpHold.faulted, (unsigned)gScan.dpHold.reserved, (unsigned)gScan.dpHold.returned, (unsigned)gScan.dpHold.touched, gScan.dpHold.generation, (unsigned)gScan.dpHold.first,
+	       (unsigned)gScan.acquired, (unsigned)gScan.restoring, (unsigned)gScan.wantRestore, (unsigned)gScan.dpPair.live, (unsigned)gScan.dpPrivateTable);
+}
 uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
+    gScanPresentCalls++;
     n48topology::Admission topologyAdmission(gDisplayTopology);
-    if(!topologyAdmission){return n48scan::kBusy;}
+    if(!topologyAdmission){scanPresentWhy(1u,n48scan::kBusy);return n48scan::kBusy;}
 
  firstFaultSample(n48firstfault::BeforePresent,0,slotIn,0,0);
 	using namespace n48scan;
@@ -2885,10 +2901,10 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 	const uint32_t reqFmt = scan_slot_fmt_locked((uint32_t)slotIn, (flags & 1ull) != 0ull);   // 0.0.997: the slot's noted format
 	const uint32_t wantFmt = scan_fmt_effective_locked(reqFmt);
 	do {
-        if(gScan.dpPrivateTable){rc=kNotReady;break;} // typed final-copy is the only private Present authority
+        if(gScan.dpPrivateTable){rc=kNotReady;scanPresentWhy(2u,rc);break;} // typed final-copy is the only private Present authority
         if(gScan.dpPair.live) {
             n48hdmilease::Admission presentAdmission(gHdmiLease,true,true);
-            if(!presentAdmission || gScan.dpHold.faulted || !gScan.acquired || gScan.wantRestore){rc=kNotReady;break;}
+            if(!presentAdmission || gScan.dpHold.faulted || !gScan.acquired || gScan.wantRestore){rc=kNotReady;scanPresentWhy(3u,rc);break;}
             (void)scan_pair_poll_locked(false);
             if(gScan.dpHold.faulted){rc=kNotReady;break;}
             uint64_t target=0;const uint64_t id=gScan.presentSeq+1;
@@ -2900,8 +2916,8 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
             else{++gScan.refused;if(wantFmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"pair present not submitted",true);}   // 0.0.997
             break;
         }
-		if (n48dpscan::blocks(gScan.dpHold) || !gScan.acquired) { rc = kNotReady; break; }
-		if (gScan.restoring || gScan.wantRestore) { gScan.refused++; rc = kNotReady; break; }
+		if (n48dpscan::blocks(gScan.dpHold) || !gScan.acquired) { rc = kNotReady; scanPresentWhy(n48dpscan::blocks(gScan.dpHold) ? 4u : 5u, rc); break; }
+		if (gScan.restoring || gScan.wantRestore) { gScan.refused++; rc = kNotReady; scanPresentWhy(6u, rc); break; }
 		gScan.lastActivityNs = now_ns();
 		ScanGeom g {};
 		scan_read_geom(&g);
@@ -2911,7 +2927,7 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 			rc = kNotReady; break;
 		}
 		(void)scan_poll_locked(false);                      // resolve the previous Present first: a latch that the IRQ has not delivered yet is not "replaced"
-		if (!gScan.tbl.s[slotIn].used) { rc = kNotFound; break; }
+		if (!gScan.tbl.s[slotIn].used) { rc = kNotFound; scanPresentWhy(8u, rc); break; }
 		const Table saved = gScan.tbl;
 		uint32_t raw = 0;
 		const uint64_t fcNow = dcn41_otg_get_frame_count(&gDcn.d, 0u, &raw) == DCN41_OK ? fc_extend(gScan.fc, raw) : gScan.fc.v;
@@ -3341,7 +3357,12 @@ uint32_t s3DcnRestoreCursor0(char *note, size_t cap) {
 				if (!want) continue;
 				const bool isCtl = a == ctl[0] || a == ctl[1];
 				if ((pass == 0u) == isCtl) continue;   // pass 0: data words, pass 1: the two controls
-				const uint32_t now = dcn_rreg(&gDcn, a), before = gS3DcnSnap[0][i];
+				// 0.1.86: the two controls come back ENABLED (bit 0: CURSOR0_CONTROL.CURSOR_ENABLE, CNVC_CUR0_CONTROL.CUR0_ENABLE). The working
+				// state before the sleep is taken right after the return to 60 Hz, with the cursor off (03010204 / a4), but RDNA4FB's cached
+				// visibility (hwCursorVisible) is not updated while the 160 Hz engine holds its writers, so after the wake it still believes
+				// the cursor is shown and never writes the enable again: no pointer on the 4K until macOS hides and shows it (30 Nov 15:10,
+				// also at 60 Hz). macOS hiding it later still works: RDNA4FB writes the disable on the next visibility change.
+				const uint32_t now = dcn_rreg(&gDcn, a), before = gS3DcnSnap[0][i] | (isCtl ? 1u : 0u);
 				if (now == before) continue;
 				dcn_wreg(&gDcn, a, before);
 				written++;
@@ -3374,6 +3395,10 @@ void s3ScanTrace(const char *when) {
 	       when, px[0], px[1], px[2], (unsigned)gScanFmtLast, (unsigned)gScanSlotFmt[0], (unsigned)gScanSlotFmt[1], (unsigned)gScanSlotFmt[2]);
 	N48LOG("s3resume: scan trace [%s]: CNVC_CFG0_FORMAT_CONTROL %08x, HUBP0_DCHUBP_CNTL %08x, HUBP1_DCHUBP_CNTL %08x, DOMAIN16_PG_STATUS %08x",
 	       when, dcn_rreg(&gDcn, gDcn.seg[2] + 0xcd0u), dcn_rreg(&gDcn, gDcn.seg[2] + 0x5f4u), dcn_rreg(&gDcn, gDcn.seg[2] + 0x6d0u), dcn_rreg(&gDcn, gDcn.seg[2] + 0x8au));
+	N48LOG("s3resume: scan trace [%s]: present calls %llu, not taken by reason 1..10: %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu; hold held %u faulted %u reserved %u returned %u",
+	       when, (unsigned long long)gScanPresentCalls, (unsigned long long)gScanWhy[1], (unsigned long long)gScanWhy[2], (unsigned long long)gScanWhy[3], (unsigned long long)gScanWhy[4], (unsigned long long)gScanWhy[5],
+	       (unsigned long long)gScanWhy[6], (unsigned long long)gScanWhy[7], (unsigned long long)gScanWhy[8], (unsigned long long)gScanWhy[9], (unsigned long long)gScanWhy[10],
+	       (unsigned)gScan.dpHold.held, (unsigned)gScan.dpHold.faulted, (unsigned)gScan.dpHold.reserved, (unsigned)gScan.dpHold.returned);
 	N48LOG("s3resume: scan trace [%s]: acquired %u pair %u; presents %llu vupdates %llu latches irq %llu poll %llu refused %llu; last scanout call %llu ms ago; interrupt entries %llu; pipe 0 at %#llx, OTG0 frame %u",
 	       when, gScan.acquired ? 1u : 0u, gScan.dpPair.live ? 1u : 0u, (unsigned long long)gScan.presentSeq, (unsigned long long)gScan.vupdates,
 	       (unsigned long long)gScan.latchIrq, (unsigned long long)gScan.latchPoll, (unsigned long long)gScan.refused,

@@ -361,6 +361,7 @@ void dpWantS3Hold(bool on);              // 0.1.31 (S3 resume): the rate reconci
 uint32_t dpS3Return60(char *note, size_t cap);   // 0.1.31: a live high-rate pair back to 60 Hz before the sleep (op 7)
 uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast = true);
 void s3ScanTrace(const char *when);
+void s3CursorTrace(const char *when);      // 0.1.82: the 160 Hz cursor engine + the DMUB inbox pointers (log only)
 void s3DcnSnapshot(uint32_t which);         // 0.1.45: all display registers, 0 = before the sleep (returned 60 Hz), 1 = after the resume
 void s3DcnDiff();
 uint32_t s3DcnRestorePipe0();

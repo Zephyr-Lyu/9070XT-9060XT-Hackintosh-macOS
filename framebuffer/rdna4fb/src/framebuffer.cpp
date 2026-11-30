@@ -2012,6 +2012,7 @@ IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
 	regWriteDmu(2, kCurAddrHigh, static_cast<uint32_t>(spriteAddr >> 32) & 0xffff);
 	regWriteDmu(2, kCurAddr, static_cast<uint32_t>(spriteAddr));
 	regWriteDmu(2, kCurSize, h | (w << 16));
+	curLastW = w; curLastH = h;   // 0.0.44
 	// setCursorState receives hotspot-adjusted top-left coords, so the
 	// hardware hotspot stays zero.
 	regWriteDmu(2, kCurHotSpot, 0);
@@ -2072,9 +2073,9 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
 	n48fbw::Admission admission(dpWriters);
-	if ((!admission && !dpWriters.held()) || !dpCursorIngress()) return kIOReturnBusy;
-	if (!hwCursorReady)
-		return kIOReturnUnsupported;
+	if ((!admission && !dpWriters.held()) || !dpCursorIngress()) { curBusy++; return kIOReturnBusy; }
+	if (!hwCursorReady) { curNotReady++;
+		return kIOReturnUnsupported; }
 
 	// 0.0.15: the position arrives in drawing pixels; everything below works in panel pixels (cursorscale.hpp)
 	{
@@ -2086,7 +2087,54 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	}
 
 	if (!dpCursorStore->position(x, y, visible)) return kIOReturnError;
-	if (dpWriters.held()) return kIOReturnSuccess; // immutable image copied by sibling
+	// 0.0.43: the visibility macOS asked for is remembered also while the sibling's 160 Hz engine holds the writers. Until 0.0.42 it was
+	// not, so after a handback or a system wake this driver believed an old value, never wrote the enable again (visibility "unchanged")
+	// and wrote a stale enable bit with each new cursor image: no pointer on the 4K after a wake (30 Nov 2026).
+	if (dpWriters.held()) { hwCursorVisible = visible; curHeldCalls++; return kIOReturnSuccess; } // immutable image copied by sibling
+
+	// 0.0.44: VERIFY AND REPAIR. After a system wake the kernel driver puts back only part of this plane (address, size, the two
+	// controls); twice the pointer was gone on the second wake of a boot although those read as written (30 Nov 2026). Whatever this
+	// driver programmed with the last image is compared with the hardware, at most twice a second, and written again when it differs.
+	{
+		uint64_t nowAbs = 0; clock_get_uptime(&nowAbs);
+		uint64_t nowNs = 0; absolutetime_to_nanoseconds(nowAbs, &nowNs);
+		if (cursorCtlBase && curLastW && curLastH && nowNs - curRepairAbs > 500000000ull) {
+			const uint64_t spriteAddr = hwCursorTest ? scanoutMcAddr : cursorMcAddr;
+			const uint32_t aLo = regReadDmu(2, kCurAddr), aHi = regReadDmu(2, kCurAddrHigh), sz = regReadDmu(2, kCurSize);
+			const uint32_t st = regReadDmu(2, kCurSettings), fpG = regReadDmu(2, kCmCur0FpScaleBiasGY), fpR = regReadDmu(2, kCmCur0FpScaleBiasRB);
+			const uint32_t ctl = regReadDmu(2, kCurControl);
+			const bool bad = aLo != static_cast<uint32_t>(spriteAddr) || (aHi & 0xffffu) != (static_cast<uint32_t>(spriteAddr >> 32) & 0xffffu) ||
+			                 sz != (curLastH | (curLastW << 16)) || (st & (3u << 8)) != kCurChunkHdlAdjust ||
+			                 (fpG & 0xffffu) != kCurFpScaleOne || (fpR & 0xffffu) != kCurFpScaleOne || (ctl & ~1u) != cursorCtlBase;
+			if (bad) {
+				curRepairAbs = nowNs; curRepairs++;
+				regWriteDmu(2, kCurAddrHigh, static_cast<uint32_t>(spriteAddr >> 32) & 0xffff);
+				regWriteDmu(2, kCurAddr, static_cast<uint32_t>(spriteAddr));
+				regWriteDmu(2, kCurSize, curLastH | (curLastW << 16));
+				regWriteDmu(2, kCurHotSpot, 0);
+				regWriteDmu(2, kCurSettings, kCurChunkHdlAdjust);
+				regWriteDmu(2, kCurControl, cursorCtlBase | (visible ? 1u : 0u));
+				regWriteDmu(2, kCmCur0FpScaleBiasGY, kCurFpScaleOne);
+				regWriteDmu(2, kCmCur0FpScaleBiasRB, kCurFpScaleOne);
+				regWriteDmu(2, kCmCur0MatrixMode, 0);
+				regWriteDmu(2, kCmCur0Control, (hwCursorMode << kCur0ModeShift) | kCur0WorkingBits | (visible ? 1u : 0u));
+				hwCursorVisible = visible;
+				char why[200];
+				snprintf(why, sizeof why, "repair %u: addr %x:%08x size %08x settings %08x fp %08x/%08x ctl %08x (want addr %llx size %08x ctl %08x)",
+				         curRepairs, aHi, aLo, sz, st, fpG, fpR, ctl, (unsigned long long)spriteAddr, curLastH | (curLastW << 16), cursorCtlBase);
+				setProperty("RDNA4,CursorRepair", why);
+			}
+		}
+		if (nowNs - curDbgAbs > 1000000000ull) {
+			curDbgAbs = nowNs;
+			char dbg[320];
+			snprintf(dbg, sizeof dbg, "calls %u held %u busy %u notready %u repairs %u; want visible %u at %d,%d; ctl %08x cm %08x addr %x:%08x size %08x settings %08x pos %08x; otg lock %08x vupdate %08x sync %08x",
+			         cursorPosCalls, curHeldCalls, curBusy, curNotReady, curRepairs, visible ? 1u : 0u, (int)x, (int)y,
+			         regReadDmu(2, kCurControl), regReadDmu(2, kCmCur0Control), regReadDmu(2, kCurAddrHigh), regReadDmu(2, kCurAddr), regReadDmu(2, kCurSize),
+			         regReadDmu(2, kCurSettings), regReadDmu(2, kCurPosition), regReadDmu(2, kOtgMasterUpdateLock), regReadDmu(2, kOtgVUpdateParam), regReadDmu(2, kOtgGlobalSyncStatus));
+			setProperty("RDNA4,Cursor", dbg);
+		}
+	}
 
 	// Signed coords can go negative when the pointer overlaps the top/left
 	// edge; clamp (v1 accepts the sprite pinning at the edge there).
@@ -2103,7 +2151,10 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	// Only touch the double-buffered control registers on visibility
 	// changes — rewriting them every move re-arms UPDATE_PENDING and hides
 	// whether latching ever completes.
-	if (visible != hwCursorVisible) {
+	// 0.0.43: also when the hardware disagrees with the request (a wake restores the registers of the working state before the sleep,
+	// a 160 Hz handback leaves the old engine's state): one read of each enable bit per call.
+	const bool hwOn = ((regReadDmu(2, kCurControl) & 1u) != 0u) && ((regReadDmu(2, kCmCur0Control) & 1u) != 0u);
+	if (visible != hwCursorVisible || visible != hwOn) {
 		if (cursorCtlBase)   // 0 until the first setCursorImage
 			regWriteDmu(2, kCurControl, cursorCtlBase | (visible ? 1u : 0u));
 		regWriteDmu(2, kCmCur0Control,
