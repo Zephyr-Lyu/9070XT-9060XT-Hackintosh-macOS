@@ -1,3 +1,11 @@
+> ### Destek / Support
+> Bu proje işinize yaradıysa küçük bir bağışla destek olabilirsiniz: yılbaşında ailemle vakit geçirmek için uçak bileti alabilmek istiyorum. Teşekkürler 🙂
+> *If this project helps you, a small donation would mean a lot: I'd like to buy a plane ticket to spend New Year's with my family. Thank you!*
+>
+> **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`
+>
+> Yalnızca **TRC20 (Tron)** ağından USDT gönderin; başka ağdan gönderilen para kaybolabilir. / Send USDT on the **TRC20 (Tron)** network only; funds sent on another network can be lost.
+
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc4z.dmg`).
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
 > Metal and two monitors work on a tester's card; open issues below). Read `READ FIRST.txt` in the DMG before you install, and
