@@ -17,6 +17,7 @@
 
 ### Special thanks / 特别感谢
 **Roigo**: thank you for testing and for your help.
+**Lockwood**: thank you for your help.
 特别感谢 **moka6483** 的测试与帮助。
 
 ## Good to know before you start
