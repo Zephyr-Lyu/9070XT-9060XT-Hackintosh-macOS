@@ -132,6 +132,12 @@ static void latchPciBars(IOPCIDevice *pci) {
 	uint32_t n = 0;
 	uint64_t io0Base = 0, io0Len = 0;
 	for (uint32_t i = 0; i < 7u; i++) {
+		// 0.1.77: an I/O-space BAR (config-space bit 0 = 1, e.g. Navi 44's BAR4 at port 0xe000) is a PORT range, not physical memory.
+		// Latching it refused every host import that held the RAM page at the same number (tester: 4781 refusals of pa 0xe000).
+		if (kRegs[i] != kIOPCIConfigExpansionROMBase && (pci->configRead32(kRegs[i]) & 1u)) {
+			N48LOG("pci bars: register %#x is an I/O-port BAR: not a memory range, skipped", kRegs[i]);
+			continue;
+		}
 		IODeviceMemory *m = pci->getDeviceMemoryWithRegister(kRegs[i]);
 		if (!m) continue;
 		const uint64_t len = m->getLength();
@@ -962,6 +968,40 @@ static unsigned n48_pme_off(IOPCIDevice *pci) {
 	}
 	return changed;
 }
+// 0.1.69: at power off / restart the SMU unload (DisableAllSmuFeatures + PrepareMp1ForUnload) or the final reset ran while the
+// displays still scanned out video memory: memory refresh / clocks went away under a live scanout and the monitor showed decaying
+// garbage (white with dots, blue blocks) until the power went. Now every pipe's pattern generator shows solid black first (the
+// same DPG writes the cold light uses: colours 0, DPG_CONTROL DPG_EN=1 + DPG_MODE 4), waited for at most 50 ms (DPG_STATUS pending
+// clears at the next frame). Nothing else of the display is changed. navi48-offblank=0 turns it off.
+void Navi48Bringup::shutdownBlank(const char *why) {
+	uint32_t expected = 0u;
+	if (!__atomic_compare_exchange_n(&shutdownBlankDone, &expected, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
+	uint32_t on = 1u; PE_parse_boot_argn("navi48-offblank", &on, sizeof on);
+	if (!on) { N48LOG("shutdown-blank (%s): off (navi48-offblank=0)", why); return; }
+	if (!dev.rmmio || amdgpu::gN48NoHwAccess || static_cast<size_t>(0x34c0u + 0x1854u + 0x5au * 3u + 7u) * 4u + 4u > dev.rmmioSize) {
+		N48LOG("shutdown-blank (%s): skipped (registers not mapped or fenced)", why);
+		return;
+	}
+	constexpr uint32_t kSeg2 = 0x34c0u, kDpg0 = 0x1854u, kDpgStride = 0x5au;   // DPGn_DPG_CONTROL; COLOUR_R/G/B +3/+4/+5, STATUS +7
+	uint32_t ctlBefore[4] = {}, live = 0u;
+	for (uint32_t n = 0; n < 4u; n++) {
+		const uint32_t b = kSeg2 + kDpg0 + kDpgStride * n;
+		ctlBefore[n] = amdgpu::RREG32(dev, b);
+		if (ctlBefore[n] == 0xFFFFFFFFu) continue;
+		amdgpu::WREG32(dev, b + 5u, 0u); amdgpu::WREG32(dev, b + 4u, 0u); amdgpu::WREG32(dev, b + 3u, 0u);
+		amdgpu::WREG32(dev, b, (ctlBefore[n] & ~0x71u) | 0x41u);
+		if (amdgpu::RREG32(dev, kSeg2 + 0x1b43u + 0x80u * n) & 0x1u) live |= 1u << n;   // OTGn running (information only)
+	}
+	unsigned waited = 0u;
+	for (; waited < 50u; waited++) {
+		bool pending = false;
+		for (uint32_t n = 0; n < 4u; n++) if (amdgpu::RREG32(dev, kSeg2 + kDpg0 + kDpgStride * n + 7u) & 0x1u) pending = true;
+		if (!pending) break;
+		IODelay(1000);
+	}
+	N48LOG("shutdown-blank (%s): pattern generators 0-3 solid black (DPG_CONTROL before %#x %#x %#x %#x; OTG running mask %#x), %u ms",
+	       why, ctlBefore[0], ctlBefore[1], ctlBefore[2], ctlBefore[3], live, waited);
+}
 void Navi48Bringup::powerOffQuiesce() {
 	uint32_t expected = 0u;
 	if (!__atomic_compare_exchange_n(&powerOffDone, &expected, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
@@ -1124,6 +1164,7 @@ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 messa
 	// next start finds it in its power-on state anyway; and on the RX 9070 XT of 20 Nov 2026 a "Shut Down" from the desktop ended in
 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
+	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart) self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart");
 	if (message == kIOMessageSystemWillPowerOff) {
 		self->powerOffQuiesce();   // 0.0.989
 		if (self->finalResetOn >= 2u) self->finalReset("power off");
@@ -8327,10 +8368,47 @@ static uint32_t n48_s3probe_latched() {      // 0 = normal boot, 1 = identify-on
 // RDNA4FB (>= 0.0.38) and Navi48Framebuffer (Navi48Accel >= 0.0.18) drop their system-sleep veto in this boot only.
 static uint32_t gS3Resume;      // 1 = armed for this boot
 bool n48_s3_armed() { return gS3Resume != 0u; }   // 0.1.39
+// 0.1.80: PERMANENT sleep. NVRAM navi48-s3=2 = every boot allows the system sleep (not written back). Safety net: the save writes 3
+// ("asleep"), a finished resume writes 2 again. A boot that reads 3 = the last boot ended inside a sleep or a resume (black screen,
+// forced restart): this boot keeps the sleep veto (safe), and 2 is written again so the next boot sleeps.
+static uint32_t gS3Permanent;   // 1 = navi48-s3=2 in this boot
+static bool n48_s3_nvram_put(const char *v) {
+	bool ok = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSData *d = OSData::withBytes(v, (unsigned)strlen(v))) {
+			ok = options->setProperty("navi48-s3", d);
+			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-s3");
+			d->release();
+		}
+		options->release();
+	}
+	return ok;
+}
+void n48_s3_mark(bool asleep) {
+	if (!gS3Permanent) return;
+	const bool ok = n48_s3_nvram_put(asleep ? "3" : "2");
+	N48LOG("s3resume: permanent mode: navi48-s3=%s %s (%s)", asleep ? "3" : "2", ok ? "written" : "NOT written",
+	       asleep ? "a forced restart before the resume ends gives one boot without sleep" : "the resume ended: every boot sleeps again");
+}
 static bool n48_s3resume_latched() {
 	static uint32_t latched = 0;
 	if (latched == 0) {
-		bool want = nb_nvram_u32("navi48-s3") == 1u, disarmed = false;
+		const uint32_t sv = nb_nvram_u32("navi48-s3");
+		if (sv == 2u) {
+			gS3Permanent = 1u; latched = 2u;
+			N48LOG("s3resume: NVRAM navi48-s3=2 (permanent): this boot allows the system sleep and resumes the card itself");
+			gS3Resume = 1u;
+			return true;
+		}
+		if (sv == 3u) {
+			const bool ok = n48_s3_nvram_put("2");
+			latched = 1u;
+			N48LOG("s3resume: NVRAM navi48-s3=3: the last boot ended inside a sleep or a resume: THIS boot keeps the sleep veto; navi48-s3=2 %s for the next boot",
+			       ok ? "written" : "NOT written");
+			gS3Resume = 0u;
+			return false;
+		}
+		bool want = sv == 1u, disarmed = false;
 		if (want) if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 			if (OSData *zero = OSData::withBytes("0", 1)) {
 				disarmed = options->setProperty("navi48-s3", zero) && nb_nvram_u32("navi48-s3") == 0u;
@@ -8346,11 +8424,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.68 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.68 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.68 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.68 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.68 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.81 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.81 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.81 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.81 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.81 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
@@ -8359,7 +8437,7 @@ IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (!PE_parse_boot_argn("navi48bringup", &on, sizeof(on)) || on == 0) return nullptr;
 	if (!super::probe(provider, score)) return nullptr;
 	if (n48_s3resume_latched() && provider)
-		provider->setProperty("Navi48,S3Resume", "the kernel driver brings the card back after a system sleep in this boot (NVRAM navi48-s3=1, one boot)");
+		provider->setProperty("Navi48,S3Resume", gS3Permanent ? "the kernel driver brings the card back after a system sleep (NVRAM navi48-s3=2, every boot)" : "the kernel driver brings the card back after a system sleep in this boot (NVRAM navi48-s3=1, one boot)");
 	auto *pci = OSDynamicCast(IOPCIDevice, provider);
 	if (!pci) return nullptr;
 	uint32_t vendorDevice = pci->configRead32(kIOPCIConfigVendorID);
@@ -8568,7 +8646,8 @@ bool Navi48Bringup::start(IOService *provider) {
 			amdgpu::idlex_set(n48idlex::bits_from_nvram(::navi48_nvram_u32("navi48-idlex")));
 			// 903: ... and the user-queue off switch (one boot per arming): application sessions stay on the shared kernel ring
 			if (::navi48_nvram_u32("navi48-nouserq") == 1u) amdgpu::mes_userq_force_off();
-			setProperty("Navi48,UserQ", amdgpu::mes_userq_forced_off() ? "off for this boot (NVRAM navi48-nouserq=1): the boot-arg navi48-userq is ignored" : "as the boot-arg navi48-userq says");
+			setProperty("Navi48,UserQ", amdgpu::mes_userq_forced_off() ? "off for this boot (NVRAM navi48-nouserq=1): the boot-arg navi48-userq is ignored" :
+			            amdgpu::tester_desktop() ? "tester desktop step: every application session on its own queue (mode 3) unless the boot-arg navi48-userq says otherwise" : "as the boot-arg navi48-userq says");
 			{   // 945: the "wide" user-queue experiment. 1 = THIS boot only: the variable is deleted here, before anything it selects can run
 				// (916's rule: a one-shot switch that cannot be disarmed is not run). 2 = every boot, until the variable is removed.
 				const uint32_t uqw = ::navi48_nvram_u32("navi48-uqwide");
@@ -9172,7 +9251,8 @@ void Navi48Bringup::nativeBoot() {
 	// other second display was chosen, never when the main display is on that link; 1920x1080@60 (the instance's typed timing).
 	bool hdmic = false;
 	{
-		const bool want = nb_nvram_u32("navi48-hdmic") == 1u;
+		// 0.1.73: ON by default on the RX 9060 XT desktop step (tester report 28 Nov: the HDMI monitor on PHY C stayed dark); NVRAM navi48-nohdmic=1 turns it off
+		const bool want = nb_nvram_u32("navi48-hdmic") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nohdmic") != 1u);
 		const n48ports::Port *c = nullptr;
 		for (unsigned i = 0; portTable.ok && i < portTable.count; ++i) {
 			const auto &q = portTable.port[i];
@@ -9186,7 +9266,7 @@ void Navi48Bringup::nativeBoot() {
 		hdmic = want && c && plug && edid && !hdmi && !dp2 && !mainOnC;
 		const char *why = !c ? "no HDMI connector on PHY C / ddc 2 / hpd 3 in the route table" : !plug ? "the connector is empty" :
 		                  mainOnC ? "the main display is on that link" : (hdmi || dp2) ? "another second display was chosen" :
-		                  !want ? "off (NVRAM navi48-hdmic=1 turns it on)" : !edid ? "plugged, but no EDID read over DDC2" : "the second display";
+		                  !want ? "off (NVRAM navi48-hdmic=1 turns it on; on by default with the RX 9060 XT desktop step unless navi48-nohdmic=1)" : !edid ? "plugged, but no EDID read over DDC2" : "the second display";
 		setProperty("Navi48,HdmiC", why);
 		if (c) N48LOG("native-boot: HDMI on PHY C (ddc 2, hpd 3): %s", why);
 	}
@@ -9209,7 +9289,7 @@ void Navi48Bringup::nativeBoot() {
 	if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32("navi48-dp2hdmi") == 1u);
 	if (dp2 && !n48dcn::dp2SetConnector(dp2Conn)) { N48LOG("native-boot: connector %u cannot carry the second DisplayPort link (the main display's, or a link exists already)", dp2Conn); dp2 = false; }
 	if (dp2) setProperty("Navi48,NativeBootSecondConnector", (uint64_t)dp2Conn, 32);
-	const uint64_t displays = (hdmi || dp2 || hdmic) ? 2u : 1u;
+	uint64_t displays = (hdmi || dp2 || hdmic) ? 2u : 1u;   // 0.1.73: not const (the HDMI-C fallback below)
 	setProperty("Navi48,NativeBootDisplays", displays, 32);
 	setProperty("Navi48,NativeBootSecond", hdmi ? "hdmi" : dp2 ? "dp2" : hdmic ? "hdmic" : "none");
 	N48LOG("native-boot: hot-plug pins %#x: HDMI connector %s, HDMI EDID %s -> %llu display(s)", hpdY, hdmiPlug ? "plugged" : "empty", hdmi ? "read" : "none", (unsigned long long)displays);
@@ -9242,6 +9322,23 @@ void Navi48Bringup::nativeBoot() {
 		setProperty("Navi48,NativeBoot", "failed:coldlight-no-dp2-path");
 		N48LOG("coldlight: NOT run (second display: %s): stopped before any change", hdmi ? "hdmi" : "none");
 		return;
+	}
+	// 0.1.73: the HDMI monitor on PHY C is optional. Its three status pages are read first (reads only); a refusal there means nothing
+	// was changed, so the boot goes on with ONE display instead of stopping (a stopped native boot leaves the tester without the
+	// accelerator: no Metal, no hardware video - RX 9060 XT reports of 28 Nov).
+	if (hdmic) {
+		static const uint64_t pagesC[3] = { 0x104ull, 0x105ull, 0x106ull };
+		for (uint64_t page : pagesC) {
+			const IOReturn kr = accelExperiment(98, nullptr, nullptr, nullptr, x, page);
+			if (kr != kIOReturnSuccess || !verb_ok(98)) {
+				N48LOG("native-boot: HDMI on PHY C: status page %#llx refused (%#x %#llx), nothing changed: the boot goes on with ONE display", (unsigned long long)page, (unsigned)kr, (unsigned long long)x[0]);
+				hdmic = false; displays = 1u;
+				setProperty("Navi48,NativeBootDisplays", displays, 32);
+				setProperty("Navi48,NativeBootSecond", "none");
+				setProperty("Navi48,HdmiC", "refused at its status read: the boot went on with one display");
+				break;
+			}
+		}
 	}
 	if (hdmi || hdmic) {   // 850: steps 2 and 3 exist only with a second display (0.1.66: or the HDMI monitor on PHY C, instance 1)
 	// the service reads the second display's three status pages first (reads only); a refusal here changes nothing

@@ -27,6 +27,7 @@
 //
 // VCN43-BEGIN
 #include "../amd/vcn_runtime.h"
+#include "../amd/card_profile.h"   // 0.1.73: amdgpu::tester_desktop()
 // VCN43-END
 // HDMI47-BEGIN
 #include "navi48_hdmiretime.h"
@@ -317,7 +318,8 @@ bool dm_latched_on() {
 	uint32_t l = __atomic_load_n(&gDmLatch, __ATOMIC_ACQUIRE);
 	if (l == N48DM_LATCH_UNSET) {
 		uint32_t v = 0;
-		const bool present = PE_parse_boot_argn("navi48-dmubcmd", &v, sizeof(v));
+		bool present = PE_parse_boot_argn("navi48-dmubcmd", &v, sizeof(v));
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step (its HDMI second display needs the firmware commands)
 		uint32_t unset = N48DM_LATCH_UNSET;
 		__atomic_compare_exchange_n(&gDmLatch, &unset, n48dm_latch_value(present ? 1 : 0, v), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 		l = __atomic_load_n(&gDmLatch, __ATOMIC_ACQUIRE);
@@ -332,7 +334,8 @@ bool d2_latched_on() {
 	uint32_t l = __atomic_load_n(&gD2Latch, __ATOMIC_ACQUIRE);
 	if (l == N48D2_LATCH_UNSET) {
 		uint32_t v = 0;
-		const bool present = PE_parse_boot_argn("navi48-disp2", &v, sizeof(v));
+		bool present = PE_parse_boot_argn("navi48-disp2", &v, sizeof(v));
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step (verb 98 brings its HDMI second display up)
 		uint32_t unset = N48D2_LATCH_UNSET;
 		__atomic_compare_exchange_n(&gD2Latch, &unset, n48d2_latch_value(present ? 1 : 0, v), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 		l = __atomic_load_n(&gD2Latch, __ATOMIC_ACQUIRE);

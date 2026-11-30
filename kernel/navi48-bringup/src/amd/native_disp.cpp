@@ -626,7 +626,8 @@ bool n48m6flip1_latched_on(void) {
     return n48m6::latch_is_on(n48m6::latch_get(&gM6Flip1Latch, []() -> uint32_t {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-m6flip1", &v, sizeof(v));
-        if (!(present && v == 1u) && navi48_dp2boot_on()) { present = true; v = 1u; }   // 0.0.858 (C3 M-B2): the second-DisplayPort-display boot switch (NVRAM navi48-dp2boot) needs instance 1's scanout
+        if (!(present && v == 1u) && navi48_dp2boot_on()) { present = true; v = 1u; }
+        if (!(present && v == 1u) && amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.74: the RX 9060 XT's HDMI monitor on PHY C is instance 1 (tester 28 Nov: lit, colour bars, no desktop)   // 0.0.858 (C3 M-B2): the second-DisplayPort-display boot switch (NVRAM navi48-dp2boot) needs instance 1's scanout
         DLOG("boot-arg navi48-m6flip1 %s: instance 1's (the monitor A's) GPU-composited scanout (ABI 1.12) is %s for this boot (it also needs navi48-m6=1 and navi48-m6flip=1)", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
         return n48m6::latch_value(present, v);
     }));

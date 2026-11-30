@@ -8,7 +8,7 @@ namespace amdgpu {struct VRAMAllocation;struct N1cRef;}
 namespace n48vcn48 {
 // 0.0.944: the native session slots a service owner can come from (owner = slot << 32 | session id). native_s1c.cpp asserts it is
 // n48native::g2::kMaxSessions.
-constexpr unsigned kNativeSlots=24;
+constexpr unsigned kNativeSlots=64;   // 0.1.70: = n48native::g2::kMaxSessions
 // Native adapter retains the session lock for these CPU transfers only. The
 // service never caches them and firmware cannot address either caller BO.
 // Aligned scalar aperture reads; no SIMD/FPU, no new mapping. Callers prove bounds.

@@ -91,6 +91,14 @@ bool IOAccelNavi48NativeClient::initWithTask(task_t owningTask, void *securityID
 		proc_name(proc_selfpid(), comm, (int)sizeof comm);   // the p_comm of the opening process (IOServiceOpen runs on its thread); the same pair Navi48Bringup.cpp already uses
 		comm[N48A_COMM_MAX] = 0;
 		onAllow = amdgpu::n1c_app_allowed(comm, &struckOut);   // 0.0.641: also false for a listed name with 3 strikes (struckOut)
+		// 0.1.72: macOS's own video services are admitted by name even when the allow-list service has not filled the table (a boot without a
+		// confirmed Metal desktop: RX 9060 XT tester with two DisplayPort monitors, 28 Nov 2026 - every browser video fell back to the CPU with
+		// VTDecompressionSessionCreate -12907 because "VTDecoderXPCServ" was refused). p_comm is cut at 16 characters.
+		if (!onAllow && !struckOut && (strncmp(comm, "VTDecoderXPCServ", 16) == 0 || strncmp(comm, "VTEncoderXPCServ", 16) == 0)) {
+			onAllow = true;
+			static volatile UInt32 gVtBuiltinLogged = 0;
+			if (gVtBuiltinLogged < 4u && OSIncrementAtomic((volatile SInt32 *)&gVtBuiltinLogged) < 4) NCLOG("app open: \"%s\" admitted by the built-in video service list (0.1.72)", comm);
+		}
 		appKey = n48a_comm_key(comm);
 		static volatile UInt32 gAppOpenLogged = 0;   // the first 64 lines: every Metal-enumerating process probes the bundle's gate once, so a refusal must not flood the log
 		if (gAppOpenLogged < 64u && OSIncrementAtomic((volatile SInt32 *)&gAppOpenLogged) < 64) NCLOG("app open: uid %u process \"%s\" key %#llx: %s", uid, comm, (unsigned long long)n48a_comm_key(comm), onAllow ? "on the allow-list" : struckOut ? "REFUSED: 3 strikes (automatic recoveries blamed on this name this boot)" : "NOT on the allow-list (add it with: navi48test accel appallow add <name>)");

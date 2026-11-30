@@ -14,6 +14,7 @@
 #include "Navi48DisplayOps.h"
 #include "amd/native_fb_pure.h"
 #include "amd/native_disp.h"          // n48disp_pipe_adopted
+#include "amd/card_profile.h"         // 0.1.73: amdgpu::tester_desktop()
 #include "amd/native_s1c.h"           // n1c_ws_is_open
 #include "amd/amdgpu_log.h"
 #include "dcn/navi48_dcn.hpp"         // fbView / fbLive / fbEdid
@@ -75,7 +76,8 @@ bool fb2_latched_on() {
 	UInt32 l = gFb2Latch;
 	if (l == 0u) {
 		uint32_t v = 0;
-		const bool present = PE_parse_boot_argn("navi48-fb2", &v, sizeof(v));
+		bool present = PE_parse_boot_argn("navi48-fb2", &v, sizeof(v));
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step publishes its second display
 		OSCompareAndSwap(0u, n48fb::fb2_on(present, v) ? 2u : 1u, &gFb2Latch);
 		l = gFb2Latch;
 		FBLOG("boot-arg navi48-fb2 %s: fbpublish is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", l == 2u ? "ENABLED" : "OFF");

@@ -18,7 +18,7 @@ static OpenPick old_pick(bool multi, const uint8_t *state, uint32_t openCount, b
     return OpenPick{ kExclusive, kNoSlot };
 }
 int main() {
-    CHECK(kStaticSlots == 8u && kMaxSessions == 24u);
+    CHECK(kStaticSlots == 8u && kMaxSessions == 64u);
     // 1. Exhaustive over the static slots' states (3^8) x every flag: without queueApp the pick is the old pick, whatever the extended slots hold.
     unsigned long cases = 0;
     for (uint32_t code = 0; code < 6561u; code++) {
@@ -78,7 +78,7 @@ int main() {
     for (uint32_t s = 0; s < kMaxSessions; s++) { const uint64_t p = stat_page_of_slot(s); CHECK(stat_page_is_slot(p) && stat_slot_of_page(p) == s && p != kStatGlobal && p != 5u); }
     { uint32_t n = 0; for (uint64_t p = 0; p < 256u; p++) if (stat_page_is_slot(p)) n++; CHECK(n == kMaxSessions); }
     CHECK(stat_page_of_slot(3) == 3u && stat_page_of_slot(4) == 6u && stat_page_of_slot(7) == 9u);
-    CHECK(args_ok(kActSessStat, 16u) && args_ok(kActSessStat, 31u) && !args_ok(kActSessStat, 32u) && !args_ok(kActSessStat, 10u));
+    CHECK(args_ok(kActSessStat, 16u) && args_ok(kActSessStat, 71u) && !args_ok(kActSessStat, 72u) && !args_ok(kActSessStat, 10u));
     // 6. doorbells: distinct, inside (gfx_ring0, gfx_userqueue_end], never the K1 probe's, slots 1..7 as before.
     {
         const uint32_t r0 = 0x8bu, end = 0xffu; uint32_t seen[kMaxSessions] = {};
@@ -95,7 +95,7 @@ int main() {
     // 7. 0.0.945: the queue budget (a model of the kernel's take / give around opens, queue creation and closes).
     {
         using namespace n48uqs;
-        CHECK(queue_budget(false) == 7u && queue_budget(true) == kLastQueueSlot);
+        CHECK(queue_budget(false) == 7u && queue_budget(true) == 23u);
         for (int wide = 0; wide < 2; wide++) {
             const uint32_t budget = queue_budget(wide != 0); uint32_t used = 0, granted = 0;
             for (uint32_t i = 0; i < 40u; i++) { const uint32_t n = budget_take(used, budget); if (n != 0u) { CHECK(n == used + 1u); used = n; granted++; } else CHECK(used == budget); }

@@ -112,7 +112,7 @@ static enum dcn41_aux1_result attempt(const struct dcn41_aux1_io *io,struct dcn4
 }
 enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *io,
  struct dcn41_aux1_state *s,bool qualified,bool writing,uint32_t address,uint8_t *data,unsigned size){
- uint32_t control;unsigned n,timeouts=0,invalids=0,partials=0;uint8_t result[16];
+ uint32_t control;unsigned n,timeouts=0,invalids=0,partials=0,hpds=0;uint8_t result[16];
  if(!s)return DCN41_AUX_REFUSED;
  if(s->poisoned)return DCN41_AUX_FAULT;
  if(!io||!qualified||!io->read||!io->write||!io->guard||!io->delay_us||
@@ -139,6 +139,9 @@ enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *io,
    if(++timeouts>=DCN41_AUX_MAX_TIMEOUT)return fault(s,r);break;
   case DCN41_AUX_INVALID:s->invalids++;wait_us=400;
    if(++invalids>=DCN41_AUX_MAX_INVALID)return fault(s,r);break;
+  /* 0.1.43: the engine saw hot-plug low during the transaction. A sink that has just lost its link pulses the line (IRQ_HPD, about
+   * 1 ms); a disconnect stays low and fails the next two tries too. */
+  case DCN41_AUX_HPD:wait_us=2000;if(++hpds>=3)return fault(s,r);break;
   default:return fault(s,r);
   }
   if(n>=DCN41_AUX_MAX_ATTEMPTS)return fault(s,r);

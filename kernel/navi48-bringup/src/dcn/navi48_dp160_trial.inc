@@ -284,7 +284,9 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  bool t1=false,t2=false;unsigned tries=0;
  // 0.1.56: log WHY a sample was refused (reason + the values it judged), and try again for up to ~8 s: right after the wake the
  // clocks / fan / metrics table may still be settling. Every try starts a fresh baseline (two samples MinSeparationUs apart).
- for(;a&&!t2&&tries<8u&&::now_ns()/1000ull<end;++tries){
+ // 0.1.79: up to 18 tries (still bounded by the 20 s deadline): after a SECOND sleep in one boot the card stayed at 127-133 W for 8 s
+ // (first sleep: 114 W at try 5), the policy was not held and every 160 Hz round after it was refused (desktop stuck, 30 Nov 10:47).
+ for(;a&&!t2&&tries<18u&&::now_ns()/1000ull<end;++tries){
   if(tries){amdgpu::smu_s3_dp_thermal_reset();th={};IOSleep(1000);}
   (void)amdgpu::dal_dp_thermal_observe(*gDcn.dev,token,&th,end);
   t1=th.samples==1u&&!th.stopped;

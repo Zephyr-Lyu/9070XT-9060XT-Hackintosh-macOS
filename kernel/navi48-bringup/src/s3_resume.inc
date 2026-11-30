@@ -219,6 +219,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			N48LOG("s3resume: a new sleep during the resume: waited for it (phase now %u)", self->s3Phase);
 		}
 		if (self->s3Phase == 0u || self->s3Phase == 3u) {
+			n48_s3_mark(true);      // 0.1.80
 			const bool ok = self->s3Save();
 			if (!ok) { n48dcn::scanS3Hold(false); (void)amdgpu::n1c_s3_redirect(false); (void)amdgpu::n1c_s3_hold(false, 0u); }      // 0.1.40: a failed save leaves nobody waiting
 			self->s3Phase = ok ? 1u : 9u;
@@ -237,6 +238,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			(void)amdgpu::n1c_s3_redirect(false);
 			(void)amdgpu::n1c_s3_hold(false, 0u);
 			self->s3Phase = 3u;
+			n48_s3_mark(false);      // 0.1.80
 			N48LOG("s3resume: the sleep was called off: fence opened, interrupts and the idle poke back");
 		}
 		break;
@@ -590,6 +592,11 @@ void Navi48Bringup::s3Resume() {
 	snprintf(why, sizeof why, "resumed after %llu ms: card, memory and both displays back (return before the sleep rc %u); the main display's rate follows macOS again", (unsigned long long)s3_ms(t0), gS3Return60Rc);
 	setProperty("Navi48,S3ResumeState", why);
 	N48LOG("s3resume: %s", why);
+	n48_s3_mark(false);      // 0.1.80
+	// 0.1.81: ONE system sleep per boot for now. After a SECOND resume in one boot the 160 Hz round comes up without the main display's
+	// cursor and the next return to 60 Hz fails at AUX (DMUB inbox wrapped; 30 Nov 11:20, kernel 0.1.80). Until that is fixed this driver
+	// vetoes every further system sleep of this boot: Apple menu > Sleep then only turns the displays off. The next boot sleeps again.
+	s3VetoSleep("resumed once: further system sleeps of this boot are vetoed (one sleep per boot for now; the displays still turn off)");
 	// 0.1.44: the first minute of the desktop after the resume, in numbers (this thread has nothing else to do)
 	{
 		static const struct { uint32_t waitMs; const char *when; } kTrace[] = { { 0u, "at the end of the resume" }, { 2000u, "+2 s" }, { 3000u, "+5 s" }, { 5000u, "+10 s" }, { 10000u, "+20 s" }, { 20000u, "+40 s" } };

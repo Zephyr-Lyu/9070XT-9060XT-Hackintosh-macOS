@@ -69,12 +69,12 @@ constexpr bool map_refused(uint32_t mode, bool ws, uint64_t va, uint64_t size) {
 // One 64-bit doorbell per slot in the GFX user-queue range (gfx_ring0 < index <= gfx_userqueue_end), as a DWORD index. Slot 0 is
 // WindowServer's (never a queue): its index (gfx_ring0 + 5) is the K1 probe's.
 // 0.0.944: slots 1..kLastQueueSlot (the extended slots 8.. included; native_g2_pure.h asserts kLastQueueSlot == kMaxSessions - 1).
-constexpr uint32_t kLastQueueSlot = 23u;
+constexpr uint32_t kLastQueueSlot = 63u;   // 0.1.70 (was 23): gfx_ring0 0x8b + 5 + 63 = 0xcf, inside the user-queue range up to 0xff
 constexpr uint32_t doorbell_dw(uint32_t gfxRing0, uint32_t gfxUqEnd, uint32_t slot) {
     return slot >= 1u && slot <= kLastQueueSlot && gfxRing0 + 5u + slot <= gfxUqEnd ? (gfxRing0 + 5u + slot) << 1 : 0u;
 }
 static_assert(doorbell_dw(0x8b, 0xff, 1) == 0x122u && doorbell_dw(0x8b, 0xff, 7) == 0x12eu && doorbell_dw(0x8b, 0xff, 0) == 0u, "per-slot doorbells (as before 944 for slots 1..7)");
-static_assert(doorbell_dw(0x8b, 0xff, 8) == 0x130u && doorbell_dw(0x8b, 0xff, 23) == 0x14eu && doorbell_dw(0x8b, 0xff, 24) == 0u && doorbell_dw(0x8b, 0x98, 14) == 0u, "extended slots' doorbells stay inside the user-queue range");
+static_assert(doorbell_dw(0x8b, 0xff, 8) == 0x130u && doorbell_dw(0x8b, 0xff, 23) == 0x14eu && doorbell_dw(0x8b, 0xff, 63) == 0x19eu && doorbell_dw(0x8b, 0xff, 64) == 0u && doorbell_dw(0x8b, 0x98, 14) == 0u, "extended slots' doorbells stay inside the user-queue range");
 // ---- 0.0.945: the queue budget, and the "wide" experiment ---------------------------------------------------------------------------
 // Card, 16 Nov 2026 (0.0.944): with more than 7 application queues in the MES (it owns 7 GFX hardware queues and VMIDs 1..7) GPU page
 // faults "VMID 0, page 0, write" appeared, one queue's second job never ran and the MES did not answer the RESET for it. Up to 7
@@ -87,7 +87,8 @@ static_assert(doorbell_dw(0x8b, 0xff, 8) == 0x130u && doorbell_dw(0x8b, 0xff, 23
 // doorbell page per user queue; CP_UNMAPPED_DOORBELL.PROC_LSB = 0xd groups doorbells by 8 KiB), instead of neighbours in the kernel's
 // doorbell page, and the budget is lifted to every slot: the test of whether the shared page is what breaks the 8th queue.
 constexpr uint32_t kQueueBudget = 7u;
-constexpr uint32_t queue_budget(bool wide) { return wide ? kLastQueueSlot : kQueueBudget; }
+constexpr uint32_t kWideBudget = 23u;   // 0.1.70: the wide experiment keeps its tested budget (it was every slot = 23 before the slots went to 64)
+constexpr uint32_t queue_budget(bool wide) { return wide ? kWideBudget : kQueueBudget; }
 // One compare-and-swap step of a reservation: the new count, or 0 when the budget is used up.
 constexpr uint32_t budget_take(uint32_t used, uint32_t budget) { return used < budget ? used + 1u : 0u; }
 constexpr uint32_t budget_give(uint32_t used) { return used != 0u ? used - 1u : 0u; }
@@ -96,8 +97,8 @@ constexpr bool budget_returns(uint32_t st, bool blockStuck) { return st != (uint
 constexpr uint32_t kWideStepDw = 0x800u, kWideIndexDw = 8u;   // 8 KiB per queue; the 64-bit doorbell number 4 of its page (Mesa's AMDGPU_USERQ_DOORBELL_INDEX)
 constexpr uint32_t doorbell_dw_wide(uint32_t slot) { return slot >= 1u && slot <= kLastQueueSlot ? kWideStepDw * (slot + 1u) + kWideIndexDw : 0u; }
 constexpr uint32_t doorbell_dw_for(bool wide, uint32_t gfxRing0, uint32_t gfxUqEnd, uint32_t slot) { return wide ? doorbell_dw_wide(slot) : doorbell_dw(gfxRing0, gfxUqEnd, slot); }
-static_assert(doorbell_dw_wide(1) == 0x1008u && doorbell_dw_wide(23) == 0xC008u && doorbell_dw_wide(0) == 0u && doorbell_dw_wide(24) == 0u, "wide doorbells");
-static_assert((doorbell_dw_wide(1) * 4u) >> 13 == 2u && (doorbell_dw_wide(23) * 4u) >> 13 == 24u && doorbell_dw_wide(23) * 4u + 8u <= 0x200000u, "one 8 KiB group per queue, inside 2 MiB of doorbells");
+static_assert(doorbell_dw_wide(1) == 0x1008u && doorbell_dw_wide(23) == 0xC008u && doorbell_dw_wide(0) == 0u && doorbell_dw_wide(64) == 0u, "wide doorbells");
+static_assert((doorbell_dw_wide(1) * 4u) >> 13 == 2u && (doorbell_dw_wide(23) * 4u) >> 13 == 24u && doorbell_dw_wide(63) * 4u + 8u <= 0x200000u, "one 8 KiB group per queue, inside 2 MiB of doorbells");
 static_assert(budget_take(6, 7) == 7u && budget_take(7, 7) == 0u && budget_give(1) == 0u && budget_give(0) == 0u && queue_budget(false) == 7u && queue_budget(true) == 23u, "budget");
 static_assert(doorbell_dw(0x8b, 0xff, 1) != n48userq::doorbell_dw(0x8b, 0xff), "never the probe's doorbell");
 constexpr uint32_t pasid_of(uint32_t sessionId) { return 0x100u + (sessionId % 0xFE00u); }   // 0x100..0xFEFF: never 0, never the probe's 0x7001 for small ids

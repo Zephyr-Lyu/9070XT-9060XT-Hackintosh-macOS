@@ -462,7 +462,7 @@ static const struct dcn41_dp_ms_check dcn41_dp_ms_checks[] = {
  {2u,0x607u,0xffffffffu,0x00000effu,1u}, /* HUBPREQ0_DCSURF_SURFACE_PITCH */
  {2u,0x612u,0xffffffffu,0x00000000u,1u}, /* HUBPREQ0_DCSURF_SURFACE_CONTROL */
  {2u,0xccfu,0xffffffffu,0x00000008u,1u}, /* CNVC_CFG0_CNVC_SURFACE_PIXEL_FORMAT */
- {2u,0xcd0u,0xffffffffu,0x24000000u,1u}, /* CNVC_CFG0_FORMAT_CONTROL */
+ {2u,0xcd0u,0xffefffffu,0x24000000u,1u}, /* CNVC_CFG0_FORMAT_CONTROL (0.1.53: bit 20 not compared - set by the hardware after an S3 resume, never written by the plan, whose own writes use mask 0x3f033111) */
  {2u,0xcdfu,0xffffffffu,0x00000000u,1u}, /* CNVC_CFG0_PRE_CSC_MODE */
  {2u,0xd67u,0xffffffffu,0x00000001u,1u}, /* CM0_CM_CONTROL */
  {2u,0xcc5u,0xffffffffu,0x70000010u,1u}, /* DPP_TOP0_DPP_CONTROL */

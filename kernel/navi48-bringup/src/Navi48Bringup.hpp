@@ -132,6 +132,8 @@ private:
 	// Boot-arg navi48-poweroff: 0 = nothing, 1 = PME + SMU (default), 2 = PME only.
 	volatile uint32_t powerOffDone = 0;
 	void powerOffQuiesce();
+	void shutdownBlank(const char *why);   // 0.1.69: displays to solid black before the SMU unload / the final reset
+	uint32_t shutdownBlankDone = 0u;
 	// 0.0.990: the AM5 CPU's own xHCI controllers (1022:15b6 / 15b7 / 15b8) wake the board right after S5 when macOS drove them (test of
 	// 23 Nov 2026: hidden from macOS -> Shut Down stays off). At the very end of a power off (platform halt action, i.e. AFTER every
 	// driver's systemWillShutdown, AppleUSBXHCIPCI included) their port wake bits are cleared, they are halted, and PME is switched off

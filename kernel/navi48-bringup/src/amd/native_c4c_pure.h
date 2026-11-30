@@ -42,13 +42,22 @@ constexpr uint64_t kNoSpillFlags = (uint64_t)N48N_GEM_VRAM_CONTIGUOUS | (uint64_
 // a refusal or the spill line is written instead.)
 constexpr bool can_spill(bool multi, bool isWs, uint64_t gemFlags) { return multi && !isWs && (gemFlags & kNoSpillFlags) == 0ull; }
 // The decision after the VRAM placement failed with `why`.
+// 0.1.75: WindowServer spills too, but ONLY when the pools themselves are full (kWhyPools), never at its own ceiling. A card whose
+// BAR0 is 256 MiB (RX 9060 XT tester, 28 Nov 2026: no Resizable BAR) has a 224 MiB CPU-visible pool; WindowServer filled it with two
+// monitors ("both VRAM pools are full ... 241 MiB held, 80 KiB asked") and every further CPU-visible buffer was refused: garbage on
+// the second monitor. Linux does the same (allowed_domains |= GTT). On a 1 GiB BAR the visible pool (968 MiB) was never full.
+constexpr bool ws_spill_ok(bool multi, bool isWs, uint32_t why, uint64_t gemFlags) {
+    return multi && isWs && why == (uint32_t)kWhyPools && (gemFlags & kNoSpillFlags) == 0ull;
+}
 constexpr bool spill_ok(bool multi, bool isWs, uint32_t why, uint64_t gemFlags) {
-    return can_spill(multi, isWs, gemFlags) && (why == (uint32_t)kWhyGroup || why == (uint32_t)kWhyOwnShare || why == (uint32_t)kWhyAppVis || why == (uint32_t)kWhyPools);
+    return ws_spill_ok(multi, isWs, why, gemFlags) ||
+           (can_spill(multi, isWs, gemFlags) && (why == (uint32_t)kWhyGroup || why == (uint32_t)kWhyOwnShare || why == (uint32_t)kWhyAppVis || why == (uint32_t)kWhyPools));
 }
 static_assert(spill_ok(true, false, kWhyGroup, 0) && spill_ok(true, false, kWhyOwnShare, N48N_GEM_NO_CPU_ACCESS) && spill_ok(true, false, kWhyAppVis, 0) &&
               spill_ok(true, false, kWhyPools, N48N_GEM_VRAM_CLEARED), "an application's refused VRAM request spills");
-static_assert(!spill_ok(true, true, kWhyPools, 0) && !spill_ok(true, true, kWhyWsCeiling, 0) && !spill_ok(true, false, kWhyWsCeiling, 0) &&
-              !spill_ok(false, false, kWhyGroup, 0) && !spill_ok(true, false, kWhyNone, 0), "never WindowServer, never with the switch off, never without a refusal");
+static_assert(spill_ok(true, true, kWhyPools, 0) && !spill_ok(true, true, kWhyWsCeiling, 0) && !spill_ok(true, false, kWhyWsCeiling, 0) && !spill_ok(false, true, kWhyPools, 0) &&
+              !spill_ok(true, true, kWhyPools, N48N_GEM_VRAM_CONTIGUOUS) && !spill_ok(true, true, kWhyGroup, 0) &&
+              !spill_ok(false, false, kWhyGroup, 0) && !spill_ok(true, false, kWhyNone, 0), "WindowServer only when the pools are full (0.1.75), never at its ceiling, never with the switch off, never without a refusal");
 static_assert(!spill_ok(true, false, kWhyGroup, N48N_GEM_VRAM_CONTIGUOUS) && !spill_ok(true, false, kWhyPools, N48N_GEM_DISCARDABLE), "contiguous / discardable requests keep their refusal");
 
 }  // namespace c4c

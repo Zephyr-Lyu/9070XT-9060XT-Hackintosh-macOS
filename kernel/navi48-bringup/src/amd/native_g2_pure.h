@@ -46,7 +46,7 @@ constexpr bool latch_is_on(uint32_t latch) { return latch == kLatchOn; }
 // queue's process one of its VMIDs 1..7 and shares those between the processes. The queue is made with the open itself, and the
 // open is refused when it cannot be made (the caller is told "no device", exactly as with every slot taken before 0.0.944).
 constexpr uint32_t kStaticSlots = 8u;
-constexpr uint32_t kMaxSessions = 24u;
+constexpr uint32_t kMaxSessions = 64u;   // 0.1.70: 24 -> 64 (all 24 were taken by ordinary desktop apps + their video services: a game got no Metal device)
 constexpr uint32_t kNoVmid = 0u;   // an extended slot's "VMID": never programmed, never put into a kernel-ring job (0 is the kernel's own context)
 constexpr bool slot_static(uint32_t slot) { return slot < kStaticSlots; }
 constexpr uint32_t vmid_of_slot(uint32_t slot) { return slot < kStaticSlots ? kNativeVmid + slot : kNoVmid; }
@@ -232,12 +232,12 @@ constexpr uint32_t kStatSlotHiBase = 6u;   // page of slot 4
 constexpr uint32_t kStatLastPage = kStatSlotHiBase + (kStaticSlots - 4u) - 1u;   // 9
 // 0.0.944: the extended slots 8..kMaxSessions-1 are pages 16.. (pages 0..9 keep their meaning).
 constexpr uint32_t kStatExtBase = 16u;
-constexpr uint32_t kStatExtLast = kStatExtBase + (kMaxSessions - kStaticSlots) - 1u;   // 31
+constexpr uint32_t kStatExtLast = kStatExtBase + (kMaxSessions - kStaticSlots) - 1u;   // 71 (0.1.70; was 31)
 constexpr bool stat_page_is_slot(uint64_t p) { return p < 4u || (p >= kStatSlotHiBase && p <= kStatLastPage) || (p >= kStatExtBase && p <= kStatExtLast); }
 constexpr uint32_t stat_slot_of_page(uint64_t p) { return p < 4u ? (uint32_t)p : p >= kStatExtBase ? (uint32_t)(p - kStatExtBase + kStaticSlots) : (uint32_t)(p - kStatSlotHiBase + 4u); }
 constexpr uint64_t stat_page_of_slot(uint32_t slot) { return slot < 4u ? slot : slot < kStaticSlots ? (uint64_t)(slot - 4u + kStatSlotHiBase) : (uint64_t)(slot - kStaticSlots + kStatExtBase); }
-static_assert(kStatLastPage == 9u && kStatExtLast == 31u && stat_slot_of_page(9) == 7u && stat_slot_of_page(16) == 8u && stat_slot_of_page(31) == 23u &&
-              stat_page_of_slot(7) == 9u && stat_page_of_slot(8) == 16u && stat_page_of_slot(23) == 31u && !stat_page_is_slot(5) && !stat_page_is_slot(10) && !stat_page_is_slot(32), "sessstat pages");
+static_assert(kStatLastPage == 9u && kStatExtLast == 71u && stat_slot_of_page(9) == 7u && stat_slot_of_page(16) == 8u && stat_slot_of_page(71) == 63u &&
+              stat_page_of_slot(7) == 9u && stat_page_of_slot(8) == 16u && stat_page_of_slot(63) == 71u && !stat_page_is_slot(5) && !stat_page_is_slot(10) && !stat_page_is_slot(72), "sessstat pages");
 // 0.0.813 (M2): page n48retain::kStatDpFaultTest is the root test hook that retains WindowServer's live DP producer once (not a report).
 // 0.0.819 (C5 / K1): page n48userq::kStatProbe runs the MES user-queue experiment (root; refused by itself without the boot-arg navi48-userq=1).
 constexpr bool args_ok(uint32_t a, uint64_t arg) { return a == kActSessStat && (arg == (uint64_t)kStatGlobal || stat_page_is_slot(arg) || arg == n48retain::kStatDpFaultTest || arg == n48userq::kStatProbe); }

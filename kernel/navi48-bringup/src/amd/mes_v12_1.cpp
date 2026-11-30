@@ -109,6 +109,7 @@
 #include "../fw/fw_table.h"
 #include "n48_idlex_pure.h"   // roadmap-4k160 893
 #include "n48_boost_pure.h"   // 0.0.988
+#include "card_profile.h"     // 0.1.78: amdgpu::tester_desktop()
 
 namespace amdgpu {
 
@@ -1293,7 +1294,10 @@ uint32_t mes_userq_mode()
     if (v == 0u) {
         uint32_t a = 0;
         const bool present = PE_parse_boot_argn("navi48-userq", &a, sizeof(a));
-        v = 1u + (present && a >= 1u && a <= 3u ? a : 0u);
+        // 0.1.78: on the RX 9060 XT's desktop step the built-in defaults are off, so navi48-userq was absent = mode 0 = only the 8 static
+        // slots (tester report 203351: 18 opens refused at "8 session(s) open"). There an ABSENT boot-arg now means mode 3, as on the
+        // RX 9070 XT. A boot-arg that is present (also =0) still decides; NVRAM navi48-nouserq=1 still forces mode 0 before this read.
+        v = 1u + (present ? (a >= 1u && a <= 3u ? a : 0u) : tester_desktop() ? 3u : 0u);
         __atomic_store_n(&gUserqLatch, v, __ATOMIC_RELEASE);
     }
     return v - 1u;

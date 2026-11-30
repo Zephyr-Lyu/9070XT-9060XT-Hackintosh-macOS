@@ -223,8 +223,20 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    N48LOG("DP want: macOS selected %u mHz (change %u), link %s: starting %s",w.milliHz,w.changes,dpWantLinkName(link),
     back?"the return to 60 Hz (op 7)":act==n48dpwant::Act::Round120?"a 120 Hz round (op 6)":act==n48dpwant::Act::Round144?"a 144 Hz round (op 6)":"a 160 Hz round (op 6)");
    dpHdrSuspend(back?"the return to 60 Hz":"a rate round");                // 0.0.994
+   // 0.1.70: a powered video engine refused every rate change ("DP160 refused: VCN powered"): a game that switched the display to a
+   // 60 Hz mode while the launcher still held a video session got a black picture (macOS at 60, the link left at 160, request dropped).
+   // Ask the engine to yield the display (the 0.1.68 sleep path: it ends its bracket through its ordinary power-down, sessions stay open,
+   // it powers up again at its next job) for this change only, wait up to 3 s, then run the change and release the request.
+   bool yielded=false;
+   if(n48vcnrt::powerReserved()){
+    vcnDisplayYield(true);yielded=true;
+    unsigned waited=0u;while(n48vcnrt::powerReserved()&&waited<3000u){IOSleep(10);waited+=10u;}
+    N48LOG("DP want: video engine %s after %u ms (display yield requested for the %s)",n48vcnrt::powerReserved()?"STILL POWERED":"down",waited,
+     back?"return to 60 Hz":"rate round");
+   }
    Navi48Dp160TrialReport out{};
    const uint32_t bad=dp160TrialRate(back?7u:6u,back?NAVI48_DP160_RETURN_MAGIC:NAVI48_DP160_LIVE_MAGIC,back?160u:n48dpwant::round_hz(act),&out);
+   if(yielded)vcnDisplayYield(false);   // the VCN also expires a forgotten request by itself after 15 s
    const uint32_t rc=bad?1u:out.rc;
    gDpWant.result(act,rc,::now_ns());
    N48LOG("DP want: %s rc %u (0 done, 2 busy, 4 not ready: repeated; 3 failed: ended for this boot; other: request dropped); attempts %u, refusals in a row %u%s%s",

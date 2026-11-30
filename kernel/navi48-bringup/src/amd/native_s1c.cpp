@@ -139,7 +139,9 @@ using n48native::g2::kMaxSessions;
 static_assert(n48vcn48::kNativeSlots == kMaxSessions, "0.0.944: the decoder service tracks a closed owner per native slot");
 constexpr uint32_t kArenaBlocks = (uint32_t)(kPtCap / 16384ull);   // 2048 blocks of 16 KiB (the pool's minimum allocation): one session's page-table cap
 constexpr uint32_t kArenaBlockBytes = 16384u;
-constexpr uint32_t kArenaReserve = kArenaBlocks * kMaxSessions;    // 0.0.627 (G2): the per-boot reserve can hold every session's cap (with the switch OFF only kArenaBlocks are ever used)
+// 0.1.70: with 64 sessions every session's cap no longer fits the uint16_t lists: the reserve is capped at 0xFFFF blocks (~1 GiB of
+// page tables for all sessions together; each session keeps its own 32 MiB cap). Blocks are allocated lazily as before.
+constexpr uint32_t kArenaReserve = (kArenaBlocks * kMaxSessions) < 0xFFFFu ? kArenaBlocks * kMaxSessions : 0xFFFFu;    // 0.0.627 (G2): the per-boot reserve can hold every session's cap (with the switch OFF only kArenaBlocks are ever used)
 static_assert(kArenaReserve <= 0xFFFFu, "page-table block indices fit the uint16_t lists");
 struct Session {
     bool dpClosing; // one-way for this session; excludes ATTACH before legacy close/disarm
@@ -1875,7 +1877,13 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
             } else if (hiDone || (p.hiOk && gCtx->gmc.vram_alloc_hi.is_inited() && gCtx->gmc.vram_alloc_hi.alloc(p.size, p.align, &a))) {
                 b.kind = kBoHi; b.a = a; b.mc = a.gpu_va;
                 placed = N48N_GEM_DOMAIN_VRAM; bits = N48N_PLACED_HI_POOL;
-            } else { if (!canSpill) mem_refusal_log(kRefVramPools, s, s->vramBytes, vram_total(), p.size); why = n48native::c4c::kWhyPools; break; }
+            } else {
+                if (n48native::c4c::ws_spill_ok(multi, s->ws, n48native::c4c::kWhyPools, in->domain_flags)) {   // 0.1.75
+                    static uint64_t gWsSpills; const uint64_t n_ = __atomic_fetch_add(&gWsSpills, 1ull, __ATOMIC_RELAXED);
+                    if (n48native::g4::wsvram_log(n_)) N1C_LOG("BoCreate: WindowServer's CPU-visible request of %llu KiB goes to system memory: the visible VRAM pool is full (%llu KiB held; spill %llu)",
+                            (unsigned long long)(p.size >> 10), (unsigned long long)(s->vramBytes >> 10), (unsigned long long)(n_ + 1ull));
+                } else if (!canSpill) mem_refusal_log(kRefVramPools, s, s->vramBytes, vram_total(), p.size);
+                why = n48native::c4c::kWhyPools; break; }
             if (multi && !s->ws) { b.budgeted = 1u; gVramOthers += p.size; }
         } while (false);
         if (why != n48native::c4c::kWhyNone && !n48native::c4c::spill_ok(multi, s->ws, why, in->domain_flags)) { rc = kIOReturnNoMemory; break; }
@@ -3003,6 +3011,10 @@ static void scanx_reserve_release_locked(uint32_t inst) {
 static void dp_reserve_fill_locked() {
     if (gDpReserve.tried || !gCtx || !gCtx->dev || !gCtx->gmc.vram_alloc.is_inited() || !dp_producer_enabled()) return;
     gDpReserve.tried = true;
+    // 0.1.76: a FOREIGN main display has no rate engines, so no 60 -> 160 transaction ever takes these three 4K-sized frames (95 MiB).
+    // On a card whose visible pool is 224 MiB (BAR0 256 MiB: RX 9060 XT tester, 28 Nov 2026) they left 112 MiB, the second display's
+    // slot reserve was "NOT taken", the bundle's acquire failed closed and WindowServer ran out: garbage on the HDMI monitor.
+    if (n48dcn::dpMainForeign()) { dp_pool_stats_log("boot reserve skipped: foreign main display, no rate rounds"); return; }
     for (unsigned i = 0; i < 3u; ++i) {
         VRAMAllocation a {};
         if (!gCtx->gmc.vram_alloc.alloc(kDpReserveBytes, 65536u, &a)) break;
