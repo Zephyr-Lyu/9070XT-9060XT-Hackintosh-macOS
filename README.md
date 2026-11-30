@@ -15,6 +15,45 @@
 > sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
 > RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
 
+## Good to know before you start
+
+**1. The first boot after installing: wait about 3 minutes before you open apps.**
+The driver gives the GPU only to applications on its allow-list. On the very first boot after the install that list reaches the driver
+about 2-3 minutes after the desktop appears. An app opened before that (a login item, or an app macOS reopens by itself, such as
+Premiere Pro, Steam or a browser) starts **without the GPU**: white or empty windows, a "GPU not supported" warning, or the app closes.
+**Fix: quit it (Cmd+Q) and open it again.** From the second boot on, the apps already installed get the GPU from the first second, and
+an app you install later is added within about 30 seconds. The same one-time wait happens once after a boot that did not finish
+cleanly (power cut, forced restart).
+
+**2. Block AV1 video in Chrome / Edge / Brave / Opera (YouTube).**
+The card decodes **H.264, HEVC and VP9** in hardware. **AV1 has no hardware path on macOS for Intel/AMD Macs**, so when YouTube sends
+AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot and loud Mac. Make YouTube send VP9 instead:
+- **Chrome, Edge, Brave, Opera:** install the **enhanced-h264ify** extension (Chrome Web Store) and in its options tick **only
+  "Block AV1"**. Leave H.264, VP8 and VP9 allowed: VP9 is what gives you 4K / 1440p in hardware.
+- **Firefox:** open `about:config` and set `media.av1.enabled` to `false`.
+- **Safari:** nothing to do; Safari decodes through macOS's VideoToolbox, which offers no AV1 here, so YouTube does not send it AV1.
+
+Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
+
+### Türkçe: Başlamadan önce bilinmesi gerekenler
+
+**1. Kurulumdan sonraki ilk açılışta uygulamaları açmadan önce yaklaşık 3 dakika bekleyin.** Sürücü GPU'yu yalnızca izin listesindeki
+uygulamalara verir. Kurulumdan sonraki ilk açılışta bu liste, masaüstü geldikten 2-3 dakika sonra sürücüye ulaşır. Bundan önce açılan
+bir uygulama (oturumla açılanlar ya da macOS'un kendiliğinden yeniden açtığı Premiere Pro, Steam, tarayıcı gibi) **GPU'suz** başlar:
+beyaz/boş pencere, "GPU desteklenmiyor" uyarısı ya da kapanma. **Çözüm: uygulamayı kapatıp (Cmd+Q) yeniden açın.** İkinci açılıştan
+itibaren kurulu uygulamalar ilk saniyeden GPU alır; sonradan kurduğunuz bir uygulama da yaklaşık 30 saniye içinde listeye eklenir.
+Düzgün kapanmayan bir açılıştan sonra (elektrik kesintisi, zorla yeniden başlatma) bu bekleme bir kez daha olur.
+
+**2. Chrome / Edge / Brave / Opera'da AV1 videoyu engelleyin (YouTube).** Kart **H.264, HEVC ve VP9**'u donanımda çözer. **AV1'in
+Intel/AMD Mac'lerde macOS'ta donanım yolu yok**; YouTube AV1 gönderdiğinde Chromium tarayıcılar işlemciyle çözer: yüksek işlemci
+kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
+- **Chrome, Edge, Brave, Opera:** Chrome Web Mağazası'ndan **enhanced-h264ify** eklentisini kurun ve ayarlarında **sadece "Block AV1"**
+  kutusunu işaretleyin. H.264, VP8 ve VP9'u engellemeyin: 4K / 1440p'yi donanımda veren VP9'dur.
+- **Firefox:** `about:config` sayfasında `media.av1.enabled` değerini `false` yapın.
+- **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
+
+Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
+
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
 
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
