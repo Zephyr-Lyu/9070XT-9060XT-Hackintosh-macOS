@@ -28,7 +28,7 @@ cleanly (power cut, forced restart).
 **2. Block AV1 video in Chrome / Edge / Brave / Opera (YouTube).**
 The card decodes **H.264, HEVC and VP9** in hardware. **AV1 has no hardware path on macOS for Intel/AMD Macs**, so when YouTube sends
 AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot and loud Mac. Make YouTube send VP9 instead:
-- **Chrome, Edge, Brave, Opera:** install the **enhanced-h264ify** extension (Chrome Web Store) and in its options tick **only
+- **Chrome, Edge, Brave, Opera:** install the **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** extension (Chrome Web Store; Edge, Brave and Opera install Chrome Web Store extensions too) and in its options tick **only
   "Block AV1"**. Leave H.264, VP8 and VP9 allowed: VP9 is what gives you 4K / 1440p in hardware.
 - **Firefox:** open `about:config` and set `media.av1.enabled` to `false`.
 - **Safari:** nothing to do; Safari decodes through macOS's VideoToolbox, which offers no AV1 here, so YouTube does not send it AV1.
@@ -47,7 +47,7 @@ Düzgün kapanmayan bir açılıştan sonra (elektrik kesintisi, zorla yeniden b
 **2. Chrome / Edge / Brave / Opera'da AV1 videoyu engelleyin (YouTube).** Kart **H.264, HEVC ve VP9**'u donanımda çözer. **AV1'in
 Intel/AMD Mac'lerde macOS'ta donanım yolu yok**; YouTube AV1 gönderdiğinde Chromium tarayıcılar işlemciyle çözer: yüksek işlemci
 kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
-- **Chrome, Edge, Brave, Opera:** Chrome Web Mağazası'ndan **enhanced-h264ify** eklentisini kurun ve ayarlarında **sadece "Block AV1"**
+- **Chrome, Edge, Brave, Opera:** Chrome Web Mağazası'ndan **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** eklentisini kurun (Edge, Brave ve Opera da Chrome Web Mağazası eklentilerini kurabilir) ve ayarlarında **sadece "Block AV1"**
   kutusunu işaretleyin. H.264, VP8 ve VP9'u engellemeyin: 4K / 1440p'yi donanımda veren VP9'dur.
 - **Firefox:** `about:config` sayfasında `media.av1.enabled` değerini `false` yapın.
 - **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
