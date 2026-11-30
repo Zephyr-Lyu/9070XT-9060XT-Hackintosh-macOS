@@ -16,12 +16,13 @@ Safety:
 
 Usage (root for --apply / --restore):  mklpatch.py --check | --apply | --restore
 """
-import json, mmap, os, shutil, struct, subprocess, sys, tempfile, time
+import fcntl, json, mmap, os, shutil, struct, subprocess, sys, tempfile, time
 
 ROOTS = ['/Applications', '/Library/Application Support/Adobe']
 STATE = '/Library/Application Support/RDNA4/adobe-amd'
 BACKUP = STATE + '/backup'
 INDEX = STATE + '/patched.json'
+LOCK = STATE + '/.lock'
 SYMBOL = b'_mkl_serv_intel_cpu_true'
 PATCH = b'\xb8\x01\x00\x00\x00\xc3'          # mov eax, 1 ; ret
 CPU_X86_64 = 0x01000007
@@ -132,8 +133,8 @@ def load_index():
 
 def save_index(idx):
     os.makedirs(STATE, exist_ok=True)
-    tmp = INDEX + '.tmp'
-    with open(tmp, 'w') as f:
+    fd, tmp = tempfile.mkstemp(prefix='.patched-', dir=STATE)
+    with os.fdopen(fd, 'w') as f:
         json.dump(idx, f, indent=1, sort_keys=True)
     os.replace(tmp, INDEX)
 
@@ -146,7 +147,15 @@ def patch_file(path, offsets, idx):
     st = os.stat(path)
     os.makedirs(BACKUP, exist_ok=True)
     bak = backup_name(path)
-    shutil.copy2(path, bak + '.tmp'); os.replace(bak + '.tmp', bak)          # the newest original of this path
+    btmp = bak + '.tmp'
+    shutil.copy2(path, btmp)
+    with open(btmp, 'rb') as f:                                          # the copy must really be the unpatched original
+        for fo in offsets:
+            f.seek(fo)
+            if f.read(len(PATCH)) == PATCH:
+                os.unlink(btmp)
+                raise RuntimeError('changed while being read (already patched by someone else); left alone')
+    os.replace(btmp, bak)                                                 # the newest original of this path
     fd, tmp = tempfile.mkstemp(prefix='.mklpatch-', dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, 'wb') as out, open(path, 'rb') as src:
@@ -171,6 +180,10 @@ def main():
         print(__doc__); return 2
     if mode != '--check' and os.geteuid() != 0:
         print('needs root'); return 1
+    if mode != '--check':                       # one patcher at a time (launchd's run and the installer's run can overlap)
+        os.makedirs(STATE, exist_ok=True)
+        lock = open(LOCK, 'w')
+        fcntl.flock(lock, fcntl.LOCK_EX)
     idx = load_index()
     if mode == '--restore':
         idx.pop('_seen', None)
