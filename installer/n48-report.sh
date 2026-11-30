@@ -57,6 +57,8 @@ ls -t /Library/Logs/RDNA4/n48-log-*.txt 2>/dev/null | head -4 | while IFS= read 
   ba=$(nvram boot-args 2>/dev/null | cut -f2-)
   echo "boot-args amfi: $(printf '%s' "$ba" | tr ' ' '\n' | grep -i -E '^(amfi|amfi_get_out_of_my_way|-amfipassbeta)' | tr '\n' ' ')"
   echo "csr-active-config: $(nvram csr-active-config 2>/dev/null | cut -f2-)"
+  # rc5e: the whole boot-args line (driver switches and OpenCore options, nothing personal): shows a switch that never reached the kernel
+  echo "boot-args: $ba"
 } > "$out/switches.txt"
 tail -60 /var/log/navi48-nbguard.log 2>/dev/null | scrub > "$out/boot-guard.txt"
 # rc4k: when did each part of this start come up? (RDNA4FB is in the auxiliary kext collection, which macOS loads from user space)

@@ -1068,7 +1068,10 @@ void N48ShutdownTail::systemWillShutdown(IOOptionBits specifier) {
 }
 static bool n48_is_cpu_xhci(IOPCIDevice *d) {
 	const uint32_t id = d->configRead32(0);
-	return (id & 0xFFFFu) == 0x1022u && ((id >> 16) == 0x15b6u || (id >> 16) == 0x15b7u || (id >> 16) == 0x15b8u);
+	// 0.1.88: + the chipset's controller 1022:43ef (XH00, the front panel ports). Since the system sleep is on, macOS arms it as a wake source
+	// for every sleep (the S3 wakes report "DriverReason:XH00"); after a sleep its port wake bits stayed armed into a Shut Down and the
+	// board powered straight back on (30 Nov 2026 16:37 -> OpenCore 16:38). The same neutral stop as the CPU controllers'.
+	return (id & 0xFFFFu) == 0x1022u && ((id >> 16) == 0x15b6u || (id >> 16) == 0x15b7u || (id >> 16) == 0x15b8u || (id >> 16) == 0x43efu);
 }
 static unsigned n48_pme_clear_one(IOPCIDevice *d) {
 	UInt8 off = 0;
@@ -8424,11 +8427,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.87 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.87 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.87 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.87 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.87 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
