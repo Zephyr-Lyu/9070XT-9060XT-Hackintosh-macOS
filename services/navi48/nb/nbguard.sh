@@ -70,6 +70,106 @@ ixstrike() {      # a failed boot that ran with the PERMANENT value ($1 = what t
     echo "$(now) guard: the idle fix failed this boot (strike $sn of 2)" >> "$LOG"
   fi
 }
+# rc5g: the CARD switches (clock, clock gating, idle fix, surface alignment, VCN hint, ...), written back after a boot whose desktop
+# was verified by the success receipt. Shared by the qualified native boot and, since rc5g, by a foreign main display's native boot:
+# these switches are about the GPU, not the monitor, and without them a card on a 1440p monitor stayed at the 200 MHz boot maximum
+# for good (Geekbench Metal 52k instead of ~150k on an XFX RX 9070 XT, 1 Dec 2026).
+card_switches() {
+  # 887: GFX clock gating, the same rule (only after a verified boot, only while its flag file exists)
+  if [ -f "$NB/always-gfxcg" ]; then
+    $NVRAM navi48-gfxcg=1 2>/dev/null; nsync
+    echo "$(now) guard: GFX clock gating switch written back to 1" >> "$LOG"
+  fi
+  # 890: the IOSurface row alignment, the same rule
+  if [ -f "$NB/always-surfalign" ]; then
+    $NVRAM navi48-surfalign=1 2>/dev/null; nsync
+    echo "$(now) guard: IOSurface row alignment switch written back to 1" >> "$LOG"
+  fi
+  # 891: the GFX clock switch, the same rule
+  if [ -f "$NB/always-gfxmax" ]; then
+    $NVRAM navi48-gfxmax=1 2>/dev/null; nsync
+    echo "$(now) guard: GFX clock switch written back to 1" >> "$LOG"
+  fi
+  # 895: the early application allow-list, the same rule: the keys of the list the service applied last (nb/applist.py)
+  if [ -f "$NB/always-applist" ]; then
+    al=$($APPLIST 2>/dev/null | /usr/bin/head -1)
+    case "$al" in
+      ""|*[!0-9a-f,]*) echo "$(now) guard: early application allow-list NOT written (no usable list from the service yet)" >> "$LOG";;
+      *) $NVRAM navi48-applist="$al" 2>/dev/null; nsync
+         echo "$(now) guard: early application allow-list written for the next boot (${#al} characters)" >> "$LOG";;
+    esac
+  fi
+  # 908: the media power-down, the same rule
+  if [ -f "$NB/always-mmoff" ]; then
+    $NVRAM navi48-mmoff=1 2>/dev/null; nsync
+    echo "$(now) guard: media power-down switch written back to 1" >> "$LOG"
+  fi
+  # 906: the GFX soft minimum, the same rule (the file holds MHz; only a usable value is written)
+  if [ -f "$NB/always-gfxmin" ]; then
+    gm=$(/usr/bin/head -1 "$NB/always-gfxmin" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
+    case "$gm" in ""|0*|*[!0-9]*|?????*) gm="";; esac
+    if [ -n "$gm" ] && [ "$gm" -ge 300 ] && [ "$gm" -le 2000 ]; then
+      $NVRAM navi48-gfxmin="$gm" 2>/dev/null; nsync
+      echo "$(now) guard: GFX soft minimum written for the next boot (navi48-gfxmin=$gm)" >> "$LOG"
+    else
+      echo "$(now) guard: GFX soft minimum NOT written (nb/always-gfxmin holds no usable value)" >> "$LOG"
+    fi
+  fi
+  # 958: the FCLK soft minimum, the same rule (the file holds MHz; only a usable value is written)
+  if [ -f "$NB/always-fclkmin" ]; then
+    fm=$(/usr/bin/head -1 "$NB/always-fclkmin" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
+    case "$fm" in ""|0*|*[!0-9]*|?????*) fm="";; esac
+    if [ -n "$fm" ] && [ "$fm" -ge 300 ] && [ "$fm" -le 2400 ]; then
+      $NVRAM navi48-fclkmin="$fm" 2>/dev/null; nsync
+      echo "$(now) guard: FCLK soft minimum written for the next boot (navi48-fclkmin=$fm)" >> "$LOG"
+    else
+      echo "$(now) guard: FCLK soft minimum NOT written (nb/always-fclkmin holds no usable value)" >> "$LOG"
+    fi
+  fi
+  # 959: the PCIe ASPM-off switch, the same rule
+  if [ -f "$NB/always-noaspm" ]; then
+    $NVRAM navi48-noaspm=1 2>/dev/null; nsync
+    echo "$(now) guard: PCIe ASPM-off switch written back to 1" >> "$LOG"
+  fi
+  # 960: the VCN power hint, the same rule. 961: the file holds up to four "0x" + hexadecimal words separated by commas (the
+  # kernel checks each entry itself); only a text of that alphabet, at most 43 characters, starting with 0x, is written.
+  if [ -f "$NB/always-vcnhint" ]; then
+    vh=$(/usr/bin/head -1 "$NB/always-vcnhint" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
+    case "$vh" in 0x*) ;; *) vh="";; esac
+    case "$vh" in *[!0-9a-fA-Fx,]*|????????????????????????????????????????????*) vh="";; esac
+    if [ -n "$vh" ]; then
+      $NVRAM navi48-vcnhint="$vh" 2>/dev/null; nsync
+      echo "$(now) guard: VCN power hint written for the next boot (navi48-vcnhint=$vh)" >> "$LOG"
+    else
+      echo "$(now) guard: VCN power hint NOT written (nb/always-vcnhint holds no usable value)" >> "$LOG"
+    fi
+  fi
+  # 903: the user-queue off switch, the same rule
+  if [ -f "$NB/always-nouserq" ]; then
+    $NVRAM navi48-nouserq=1 2>/dev/null; nsync
+    echo "$(now) guard: user-queue off switch written back to 1" >> "$LOG"
+  fi
+  # 902: the idle fix, the same rule (only after a verified boot, only while its file exists and holds a usable value)
+  ixv=$(echo "$wasix" | /usr/bin/awk '{print $NF}')
+  case "$ixv" in ""|0) ;; *) /bin/rm -f "$NB/idlex-strikes";; esac      # this boot ran with idle bits and is verified
+  if [ -f "$NB/always-idlex" ]; then
+    ixp=$(ixperm)
+    if [ -n "$ixp" ]; then
+      $NVRAM navi48-idlex="$ixp" 2>/dev/null; nsync
+      echo "$(now) guard: idle fix written for the next boot (navi48-idlex=$ixp)" >> "$LOG"
+    else
+      echo "$(now) guard: idle fix NOT written (nb/always-idlex holds no usable value)" >> "$LOG"
+    fi
+  fi
+}
+receipt_wait() {      # good=1 when the desktop service wrote its success receipt for THIS boot within W2 seconds
+  boot=$($SYSCTL -n kern.bootsessionuuid | /usr/bin/tr a-z A-Z)
+  j=0; good=""
+  while [ $j -lt $W2 ]; do
+    if [ -n "$boot" ] && /usr/bin/grep -q "$boot" "$R" 2>/dev/null; then good=1; break; fi
+    j=$((j+1)); $SLEEP 1
+  done
+}
 prev=$(/usr/bin/head -1 "$NB/state" 2>/dev/null)
 i=0; s=""; cleared=""; was=""; wasr=""; wasd=""; wasix=""
 while [ $i -lt $W1 ]; do
@@ -147,14 +247,21 @@ case "$s" in
     else
       $NVRAM navi48-nativeboot=$(val "$was") 2>/dev/null; $NVRAM navi48-bootrates=$(val "$wasr") 2>/dev/null; $NVRAM navi48-dp2boot=$(val "$wasd") 2>/dev/null; nsync
       echo "$(now) guard: the lit display is not the qualified one [$s]; this boot does not count. Switches put back as they were [$(val "$was")] [$(val "$wasr")] [$(val "$wasd")] (record: ${prev:-none})" >> "$LOG"
-    fi;;
+    fi
+    # rc5g: the display record is left alone (above), but when the foreign display's own native boot came up and the desktop service
+    # verified it (receipt for this boot), the card switches are written back like after a qualified verified boot.
+    case "$s" in
+      *'= "active"'*)
+        receipt_wait
+        if [ -n "$good" ]; then
+          echo "$(now) guard: foreign main display verified (receipt for $boot after ${j}s): card switches written back" >> "$LOG"
+          card_switches
+        else
+          echo "$(now) guard: foreign main display: no success receipt for $boot within ${j}s; card switches stay 0" >> "$LOG"
+        fi;;
+    esac;;
   *active*)
-    boot=$($SYSCTL -n kern.bootsessionuuid | /usr/bin/tr a-z A-Z)
-    j=0; good=""
-    while [ $j -lt $W2 ]; do
-      if [ -n "$boot" ] && /usr/bin/grep -q "$boot" "$R" 2>/dev/null; then good=1; break; fi
-      j=$((j+1)); $SLEEP 1
-    done
+    receipt_wait
     if [ -n "$good" ]; then
       $NVRAM navi48-nativeboot=1 2>/dev/null; nsync
       echo verified > "$NB/state"
@@ -177,92 +284,7 @@ case "$s" in
         $NVRAM navi48-dp2boot=1 2>/dev/null; nsync
         echo "$(now) guard: second-DisplayPort-display switch written back to 1" >> "$LOG"
       fi
-      # 887: GFX clock gating, the same rule (only after a verified boot, only while its flag file exists)
-      if [ -f "$NB/always-gfxcg" ]; then
-        $NVRAM navi48-gfxcg=1 2>/dev/null; nsync
-        echo "$(now) guard: GFX clock gating switch written back to 1" >> "$LOG"
-      fi
-      # 890: the IOSurface row alignment, the same rule
-      if [ -f "$NB/always-surfalign" ]; then
-        $NVRAM navi48-surfalign=1 2>/dev/null; nsync
-        echo "$(now) guard: IOSurface row alignment switch written back to 1" >> "$LOG"
-      fi
-      # 891: the GFX clock switch, the same rule
-      if [ -f "$NB/always-gfxmax" ]; then
-        $NVRAM navi48-gfxmax=1 2>/dev/null; nsync
-        echo "$(now) guard: GFX clock switch written back to 1" >> "$LOG"
-      fi
-      # 895: the early application allow-list, the same rule: the keys of the list the service applied last (nb/applist.py)
-      if [ -f "$NB/always-applist" ]; then
-        al=$($APPLIST 2>/dev/null | /usr/bin/head -1)
-        case "$al" in
-          ""|*[!0-9a-f,]*) echo "$(now) guard: early application allow-list NOT written (no usable list from the service yet)" >> "$LOG";;
-          *) $NVRAM navi48-applist="$al" 2>/dev/null; nsync
-             echo "$(now) guard: early application allow-list written for the next boot (${#al} characters)" >> "$LOG";;
-        esac
-      fi
-      # 908: the media power-down, the same rule
-      if [ -f "$NB/always-mmoff" ]; then
-        $NVRAM navi48-mmoff=1 2>/dev/null; nsync
-        echo "$(now) guard: media power-down switch written back to 1" >> "$LOG"
-      fi
-      # 906: the GFX soft minimum, the same rule (the file holds MHz; only a usable value is written)
-      if [ -f "$NB/always-gfxmin" ]; then
-        gm=$(/usr/bin/head -1 "$NB/always-gfxmin" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
-        case "$gm" in ""|0*|*[!0-9]*|?????*) gm="";; esac
-        if [ -n "$gm" ] && [ "$gm" -ge 300 ] && [ "$gm" -le 2000 ]; then
-          $NVRAM navi48-gfxmin="$gm" 2>/dev/null; nsync
-          echo "$(now) guard: GFX soft minimum written for the next boot (navi48-gfxmin=$gm)" >> "$LOG"
-        else
-          echo "$(now) guard: GFX soft minimum NOT written (nb/always-gfxmin holds no usable value)" >> "$LOG"
-        fi
-      fi
-      # 958: the FCLK soft minimum, the same rule (the file holds MHz; only a usable value is written)
-      if [ -f "$NB/always-fclkmin" ]; then
-        fm=$(/usr/bin/head -1 "$NB/always-fclkmin" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
-        case "$fm" in ""|0*|*[!0-9]*|?????*) fm="";; esac
-        if [ -n "$fm" ] && [ "$fm" -ge 300 ] && [ "$fm" -le 2400 ]; then
-          $NVRAM navi48-fclkmin="$fm" 2>/dev/null; nsync
-          echo "$(now) guard: FCLK soft minimum written for the next boot (navi48-fclkmin=$fm)" >> "$LOG"
-        else
-          echo "$(now) guard: FCLK soft minimum NOT written (nb/always-fclkmin holds no usable value)" >> "$LOG"
-        fi
-      fi
-      # 959: the PCIe ASPM-off switch, the same rule
-      if [ -f "$NB/always-noaspm" ]; then
-        $NVRAM navi48-noaspm=1 2>/dev/null; nsync
-        echo "$(now) guard: PCIe ASPM-off switch written back to 1" >> "$LOG"
-      fi
-      # 960: the VCN power hint, the same rule. 961: the file holds up to four "0x" + hexadecimal words separated by commas (the
-      # kernel checks each entry itself); only a text of that alphabet, at most 43 characters, starting with 0x, is written.
-      if [ -f "$NB/always-vcnhint" ]; then
-        vh=$(/usr/bin/head -1 "$NB/always-vcnhint" 2>/dev/null | /usr/bin/tr -d ' \t\r\n')
-        case "$vh" in 0x*) ;; *) vh="";; esac
-        case "$vh" in *[!0-9a-fA-Fx,]*|????????????????????????????????????????????*) vh="";; esac
-        if [ -n "$vh" ]; then
-          $NVRAM navi48-vcnhint="$vh" 2>/dev/null; nsync
-          echo "$(now) guard: VCN power hint written for the next boot (navi48-vcnhint=$vh)" >> "$LOG"
-        else
-          echo "$(now) guard: VCN power hint NOT written (nb/always-vcnhint holds no usable value)" >> "$LOG"
-        fi
-      fi
-      # 903: the user-queue off switch, the same rule
-      if [ -f "$NB/always-nouserq" ]; then
-        $NVRAM navi48-nouserq=1 2>/dev/null; nsync
-        echo "$(now) guard: user-queue off switch written back to 1" >> "$LOG"
-      fi
-      # 902: the idle fix, the same rule (only after a verified boot, only while its file exists and holds a usable value)
-      ixv=$(echo "$wasix" | /usr/bin/awk '{print $NF}')
-      case "$ixv" in ""|0) ;; *) /bin/rm -f "$NB/idlex-strikes";; esac      # this boot ran with idle bits and is verified
-      if [ -f "$NB/always-idlex" ]; then
-        ixp=$(ixperm)
-        if [ -n "$ixp" ]; then
-          $NVRAM navi48-idlex="$ixp" 2>/dev/null; nsync
-          echo "$(now) guard: idle fix written for the next boot (navi48-idlex=$ixp)" >> "$LOG"
-        else
-          echo "$(now) guard: idle fix NOT written (nb/always-idlex holds no usable value)" >> "$LOG"
-        fi
-      fi
+      card_switches
     else
       # 899: an EXPERIMENT boot (navi48-idlex was not 0) that came up with a picture but was not verified (13 Nov 2026 10:09: its rate round
       # was refused, "thermal: too soon") is not a failed configuration either: the experiment is already cleared, so the switches of the
