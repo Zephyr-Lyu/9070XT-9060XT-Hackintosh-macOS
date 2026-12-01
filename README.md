@@ -123,6 +123,31 @@ your EFI.
 > [installer/README-INSTALL.md -> Manual install](installer/README-INSTALL.md#manual-install-for-experts) bölümünde yazıyor
 > (EFI'ye hangi kext'ler, `config.plist`'e hangi girdiler, `/Library`'ye hangi dosyalar, nasıl geri alınır).
 
+### Busy boost: speed or a cooler card (your choice)
+
+The installer turns **busy boost** ON. While any application keeps the GPU busy (at least 12 ms in every 100 ms), the card does
+not drop into its rest state and the graphics clock stays at the top. Choose what you prefer:
+
+| | Busy boost ON (default) | Busy boost OFF |
+|---|---|---|
+| Geekbench Metal / game FPS | highest | a little lower in heavy games |
+| Browser video, window drawing (RX 9070 XT, 4K 160 Hz) | ~120-135 W, ~3300 MHz, hot spot 64-68 C | ~55 W, hot spot ~50-57 C, fan at its minimum |
+| Truly idle desktop | ~50-60 W | ~50-60 W (the same) |
+
+Switch it in **RDNA4 Control** (Performance -> Busy boost, version 1.1 or newer) or in Terminal, then restart:
+
+```bash
+sudo nvram navi48-boost=0   # OFF: cooler and quieter
+sudo nvram navi48-boost=2   # ON: highest performance (installer default)
+```
+
+Use `0` to turn it off, not `nvram -d`: on some machines a deleted key comes back after a restart.
+
+> **Türkçe:** Kurulum "busy boost"u **açık** bırakır: bir uygulama kartı kullandığı sürece saat en yüksekte kalır. En yüksek puan ve
+> FPS'i verir, ama tarayıcıda video izlerken bile kart ~120-135 W çeker ve ısınır. Kapalıyken aynı işlerde ~55 W ve ~50-57 °C,
+> fan sessiz; ağır oyunlarda FPS biraz düşebilir. RDNA4 Control'dan (Performans -> Busy boost) ya da yukarıdaki komutla
+> değiştirip yeniden başlatın: `0` = kapalı, `2` = açık.
+
 ## Repository layout
 
 | Folder | What | Licence |

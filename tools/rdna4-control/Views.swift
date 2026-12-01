@@ -224,7 +224,7 @@ struct PerformanceView: View {
                     Toggle(isOn: Binding(get: { m.boostSaved }, set: { m.saveBoost($0) })) {
                         Text("Busy boost").font(.headline)
                     }.toggleStyle(.switch).disabled(m.busy)
-                    Text("Uygulamalar GPU'yu yoğun kullanırken (100 ms'de en az 12 ms) kartın dinlenmeye geçmesini 250 ms erteler; saat yüksek kalır. Masaüstünde etkisi yok. Geekbench'te ~140 bin → ~154 bin. Oyunda kart biraz daha ısınabilir.")
+                    Text("Açık: uygulamalar GPU'yu kullanırken (100 ms'de en az 12 ms) kart dinlenmeye geçmez, saat en yüksekte kalır. En yüksek puan ve FPS, ama tarayıcıda video ya da pencere çizimi bile kartı ~120-135 W'a ve 64-68 °C'ye çıkarır. Kapalı: kart yüke göre yavaşlar, aynı işlerde ~55 W / ~50-57 °C, fan sessiz; ağır oyunlarda FPS biraz düşebilir. Kart gerçekten boştayken iki durumda da ~50-60 W.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text("Şu an: \(m.boostInForce ? "açık" : "kapalı") · kaydedilen: \(m.boostSaved ? "açık" : "kapalı")").font(.caption)
                 }.padding(6)

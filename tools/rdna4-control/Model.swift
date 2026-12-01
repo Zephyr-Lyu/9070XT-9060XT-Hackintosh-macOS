@@ -107,7 +107,7 @@ final class Model: ObservableObject {
     }
     func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Otomatik fan") }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan durma ayarı") }
-    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram -d navi48-boost"], what: on ? "Busy boost (açık)" : "Busy boost (kapalı)") }
+    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram navi48-boost=0"], what: on ? "Busy boost (açık)" : "Busy boost (kapalı)") }
     func saveGfxMin(_ mhz: Int?) {
         if let mhz {
             guard (300...2000).contains(mhz) else { return }
