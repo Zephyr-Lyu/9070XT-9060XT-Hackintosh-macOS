@@ -68,7 +68,7 @@ bool model_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img);      // nav
 n48dp2r::Table gModes{};     // 869 (S3b): the display's modes, built from its EDID with the display model when the link comes up (modes_build)
 uint32_t gModelRuns = 0, gModelFails = 0;
 inline uint32_t conn_virt(uint32_t real) { return virt_of(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }
-inline bool conn_allowed(uint32_t real) { return conn_ok(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }
+inline bool conn_allowed(uint32_t real) { return !amdgpu::gPortsIrregular && conn_ok(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }      // 0.1.90: this engine addresses AUX by connector number
 void set_connector(uint32_t real) { gConnReal = real; R = regs(conn_virt(real)); }
 
 struct Ctx {

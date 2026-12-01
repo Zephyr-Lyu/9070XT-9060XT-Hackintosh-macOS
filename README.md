@@ -163,6 +163,9 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 ## Known issues
 
 - Tested on one RX 9070 XT machine with two monitors (a 4K DisplayPort monitor and a 1080p DP / HDMI monitor).
+- Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
+  from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
+  ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
 - RX 9060 XT (Navi 44, experimental, one tester's card): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
   every app on its own GPU queue. Open: the main monitor stays at the refresh rate the firmware set (for example 120 Hz on a
   180 Hz monitor: the rate list for monitors the driver was not tuned on is written but not yet tested), and single frames where

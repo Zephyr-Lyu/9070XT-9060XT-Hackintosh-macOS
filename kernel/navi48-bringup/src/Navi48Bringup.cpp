@@ -756,7 +756,8 @@ void Navi48Bringup::stagePSP() {
 // Off as well with boot-arg navi48-port=1 (any other value is ignored: the connector is measured, never taken from an argument) and in
 // a safe boot. Reads only.
 extern "C" void dcn41_dmub_set_port(uint32_t connector);
-namespace amdgpu { PortSwapState gPortSwap { 0u, n48port::kHome, 0u, 0u, 0u, 0u, n48port::kHome }; }   // the single definition (see amd/amdgpu_regs.h)
+namespace amdgpu { PortSwapState gPortSwap { 0u, n48port::kHome, 0u, 0u, 0u, 0u, n48port::kHome, n48port::kHome }; uint32_t gPortsIrregular = 0u; }
+static bool gPortExchangeForcedOff = false;      // 0.1.90: boot-arg navi48-port=1 or a safe boot: no exchange of any kind   // the single definition (see amd/amdgpu_regs.h)
 namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }
 namespace amdgpu { volatile uint32_t gN48TesterDesktop = 0u; }   // 0.0.994 (981): see amd/card_profile.h   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
 
@@ -780,9 +781,10 @@ void Navi48Bringup::resolvePortSwap() {
 	       on ? "ON" : "off", forcedHome ? " (boot-arg navi48-port=1)" : "", safeBoot ? " (safe boot)" : "");
 	setProperty("Navi48,DpConnector", static_cast<uint64_t>(found), 32);
 	setProperty("Navi48,DpConnectorExchange", on ? kOSBooleanTrue : kOSBooleanFalse);
+	gPortExchangeForcedOff = forcedHome || safeBoot;
 	// 878: as in 876 again - nothing of the exchange is set while it is off (877 set the segments here for its live move, which is withdrawn).
 	if (!on) return;
-	amdgpu::gPortSwap.port = found; amdgpu::gPortSwap.edidPort = found; amdgpu::gPortSwap.seg1 = seg1; amdgpu::gPortSwap.seg2 = seg2;
+	amdgpu::gPortSwap.port = found; amdgpu::gPortSwap.edidPort = found; amdgpu::gPortSwap.aux = found; amdgpu::gPortSwap.seg1 = seg1; amdgpu::gPortSwap.seg2 = seg2;
 	amdgpu::gPortSwap.lo = seg1 + n48port::kWindowLo1; amdgpu::gPortSwap.hi = seg2 + n48port::kWindowHi2;
 	dcn41_dmub_set_port(found);
 	__atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE);
@@ -8427,11 +8429,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.89 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.90 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.90 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.90 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.90 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.90 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
@@ -9080,11 +9082,52 @@ void Navi48Bringup::nativeBoot() {
 		IpDiscovery::IpEntry dmu {};
 		if (ipDiscovery.findIp(IpDiscovery::HwDmu, 0, dmu) && dmu.numBases >= 3) hpdY = regRead32((dmu.bases[2] + n48port::kHpdY) * 4u);
 	}
+	// 0.1.90: the AUX line of the main display from the card's own route table (RDNA4FB "AtomBIOS,ConnectorRoutes", published before it
+	// reads any EDID). On the reference board the DisplayPort connector on transmitter i uses AUX line i; an XFX RX 9070 XT (1 Dec 2026)
+	// has line 0 on transmitter C and line 2 on transmitter A: RDNA4FB read the monitor's EDID over AUX0 ("EDID,AUX0") while this driver
+	// waited for "EDID,AUX2" and would have addressed AUX2 for every transfer. Resolved ONCE, before the EDID is looked for and before
+	// any engine of the native boot runs; a regular table changes nothing.
+	bool auxResolved = false;
+	auto resolveAux = [&]() {
+		if (auxResolved || !pci) return;
+		char routes[256];
+		if (!nb_framebuffer_string(pci, "AtomBIOS,ConnectorRoutes", routes, sizeof(routes))) return;
+		auxResolved = true;
+		const n48ports::Table t = n48ports::parse(routes);
+		if (!t.ok) return;
+		uint32_t ddc[n48port::kDpConnectors] = { 0u, 1u, 2u }; bool seen[n48port::kDpConnectors] = { false, false, false }, odd = false;
+		for (unsigned i = 0; i < t.count; ++i) {
+			const auto &q = t.port[i];
+			if (q.kind != n48ports::Kind::DP || q.link < 0 || q.link >= (int)n48port::kDpConnectors) continue;
+			if (q.ddc >= n48port::kDpConnectors) { odd = true; continue; }      // a line the exchange does not know: leave everything as it is
+			ddc[q.link] = q.ddc; seen[q.link] = true;
+			if (q.ddc != (uint32_t)q.link) amdgpu::gPortsIrregular = 1u;
+		}
+		if (!amdgpu::gPortsIrregular) return;
+		const uint32_t real = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome, aux = ddc[real];
+		if (odd || !seen[real] || gPortExchangeForcedOff) {
+			N48LOG("port: irregular route table (\"%s\") but the AUX line of transmitter %u is not taken from it (%s): nothing changed", routes, real,
+			       gPortExchangeForcedOff ? "the exchange is switched off for this boot" : odd ? "a DisplayPort route names a line above 2" : "no DisplayPort route on that transmitter");
+			return;
+		}
+		if (!amdgpu::gPortSwap.on) {      // the monitor sits on the home transmitter: only the AUX / DDC blocks are exchanged
+			IpDiscovery::IpEntry e {};
+			if (aux == n48port::kHome || !ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) || e.numBases < 3) { amdgpu::gPortSwap.edidPort = aux; return; }
+			amdgpu::gPortSwap.port = n48port::kHome; amdgpu::gPortSwap.seg1 = e.bases[1]; amdgpu::gPortSwap.seg2 = e.bases[2];
+			amdgpu::gPortSwap.lo = e.bases[1] + n48port::kWindowLo1; amdgpu::gPortSwap.hi = e.bases[2] + n48port::kWindowHi2;
+		}
+		amdgpu::gPortSwap.aux = aux; amdgpu::gPortSwap.edidPort = aux;
+		__atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE);
+		setProperty("Navi48,DpAuxLine", static_cast<uint64_t>(aux), 32);
+		N48LOG("port: this board's AUX lines differ from its transmitters (lines %u/%u/%u for PHY A/B/C): the monitor on transmitter %u uses AUX line %u; "
+		       "AUX / DDC registers exchanged 1<->%u, EDID looked for under %s; second DisplayPort display and main-display move are refused on this board",
+		       ddc[0], ddc[1], ddc[2], real, aux, aux, amdgpu::dp_edid_key());
+	};
 	// 981 (rc4k): tester step 4 only. RDNA4FB not there yet (or boot-arg navi48-test-defer=1) = nothing is asked for and nothing is
 	// changed now; this function runs again from RDNA4FB's matched notification, or gives up after 300 s.
 	if (switchOn && amdgpu::tester_desktop() && pci && nbFbDefer == 0) {
 		bool ready = false;
-		for (unsigned i = 0; i < 10 && !ready; ++i) { if (!(ready = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) IOSleep(100); }
+		for (unsigned i = 0; i < 10 && !ready; ++i) { resolveAux(); if (!(ready = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) IOSleep(100); }
 		uint32_t testDefer = 0;
 		if (!ready || (PE_parse_boot_argn("navi48-test-defer", &testDefer, sizeof(testDefer)) && testDefer == 1u)) {
 			char kids[240];
@@ -9112,7 +9155,7 @@ void Navi48Bringup::nativeBoot() {
 	const bool hdmiPlug = n48role::hdmi_plug(hpdY);
 	// the DisplayPort framebuffer driver must be attached: it publishes the lit display's EDID (with the switch off and no DisplayPort sink there is nothing to wait for)
 	bool fb = false;
-	for (unsigned i = 0; i < 80 && pci && (switchOn || dpSinks != 0u); ++i) { if ((fb = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) break; IOSleep(100); }
+	for (unsigned i = 0; i < 80 && pci && (switchOn || dpSinks != 0u); ++i) { resolveAux(); if ((fb = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) break; IOSleep(100); }
 	if (!fb && (switchOn || dpSinks != 0u)) {   // 981 (rc4k): say which drivers ARE on the PCI device when RDNA4FB is not
 		char kids[240];
 		nb_children(pci, kids);
@@ -9220,7 +9263,8 @@ void Navi48Bringup::nativeBoot() {
 	// 866: the second sink may be on ANY DisplayPort connector that is not the main display's: the first one whose EDID the framebuffer driver read.
 	static const char *const kAuxKey[3] = { "EDID,AUX0", "EDID,AUX1", "EDID,AUX2" };
 	uint32_t dp2Conn = 2u;
-	const bool dp2Allowed = nb_dp2_on() && (!foreign || foreignSecond);
+	const bool dp2Allowed = nb_dp2_on() && (!foreign || foreignSecond) && !amdgpu::gPortsIrregular;
+	if (amdgpu::gPortsIrregular && nb_dp2_on()) N48LOG("native-boot: a second DisplayPort display is not brought up on this board yet (its AUX lines differ from its transmitters, 0.1.90)");
 	auto findDp2 = [&]() {
 		for (unsigned i = 0; i < 30 && !dp2; ++i) {
 			for (uint32_t k = 0; k < 3u && !dp2; ++k)
@@ -9262,7 +9306,7 @@ void Navi48Bringup::nativeBoot() {
 			if (q.kind == n48ports::Kind::HDMI && q.link == 2 && q.hpdPin == 3u && q.ddc == 2u) c = &portTable.port[i];
 		}
 		const bool plug = c && hpdY != 0xffffffffu && n48ports::plugged(*c, hpdY);
-		const bool mainOnC = strcmp(amdgpu::dp_edid_key(), "EDID,AUX2") == 0;
+		const bool mainOnC = (amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome) == 2u;      // 0.1.90: by transmitter, not by the EDID key (the AUX line)
 		bool edid = false;
 		if (want && c && plug && !hdmi && !dp2 && !mainOnC)
 			for (unsigned i = 0; i < 30 && !edid; ++i) { if ((edid = nb_framebuffer_ready(pci, "EDID,DDC2"))) break; IOSleep(100); }

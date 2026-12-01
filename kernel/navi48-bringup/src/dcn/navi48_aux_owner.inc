@@ -74,7 +74,7 @@ struct AuxOwnerPhase {
     !f.stream.faulted&&!f.pipeline.faulted&&!f.modes.faulted&&!gHdmiDmState.poisoned,
    !f.link.aux.engine_held&&!aux.engine_held,
    !(hw&n48auxlive::Hpd),f.stream.enabled&&!(hw&n48auxlive::Stream),
-   q.aux==(amdgpu::gPortSwap.on?amdgpu::gPortSwap.port:1u),
+   q.aux==amdgpu::main_aux_real(),
    provider(cleanup),
    !__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&gMtHoldAlive,__ATOMIC_ACQUIRE)&&
     !__atomic_load_n(&gMtWdAlive,__ATOMIC_ACQUIRE)

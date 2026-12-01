@@ -83,11 +83,16 @@ static inline uint32_t SOC15_REG_OFFSET_BIDX(const DeviceContext &ctx, IPBlock b
 // start, before any display register is read; Navi48Bringup::resolvePortSwap), the two instances are exchanged here. `on` is 0 in
 // the qualified layout (monitor on connector 1): then both accessors are exactly the two lines they always were.
 struct PortSwapState { uint32_t on, port, seg1, seg2, lo, hi;
-                       uint32_t edidPort; };      // 877 (H-B): the connector the monitor was on at BOOT: the name RDNA4FB published its EDID under (it does not follow a later move)
+                       uint32_t edidPort;
+                       uint32_t aux; };      // 0.1.90: the REAL AUX / DDC line of the main display (== port on a regular board; n48_portswap_pure.h)      // 877 (H-B): the connector the monitor was on at BOOT: the name RDNA4FB published its EDID under (it does not follow a later move)
 // ONE object for the whole driver, defined in Navi48Bringup.cpp. NOT an inline variable: in Apple kext mode (-fapple-kext) vague-linkage
 // definitions get internal linkage, so every source file would have its own copy and the files that only read it would have the
 // exchange optimised away (841 first build: exactly that happened; tests/port_swap_glue_test.py and the build check guard it).
 extern PortSwapState gPortSwap;
+// 0.1.90: 1 = the card's VBIOS route table gives a DisplayPort transmitter an AUX line of another number (set once in the native boot).
+// The second DisplayPort display and the main display's move to another connector address AUX by connector number: refused on such a board.
+extern uint32_t gPortsIrregular;
+static inline uint32_t main_aux_real() { return gPortSwap.on ? gPortSwap.aux : 1u; }
 // RDNA4FB (a separate driver with its own register mapping, so with the REAL view) publishes the monitor's EDID under the real
 // AUX channel's name; the engines that read that property must ask for the real connector's key.
 static inline const char *dp_edid_key() {
@@ -112,13 +117,13 @@ static inline void WREG32_raw(const DeviceContext &ctx, uint32_t reg, uint32_t v
 static inline uint32_t RREG32(const DeviceContext &ctx, uint32_t reg) {
     const PortSwapState &s = gPortSwap;
     if (__builtin_expect(s.on != 0u, 0) && reg >= s.lo && reg <= s.hi)   // only the DCN window can hold a per-port register
-        return n48port::value(s.port, s.seg1, s.seg2, reg, RREG32_raw(ctx, n48port::addr(s.port, s.seg1, s.seg2, reg)));
+        return n48port::value(s.port, s.aux, s.seg1, s.seg2, reg, RREG32_raw(ctx, n48port::addr(s.port, s.aux, s.seg1, s.seg2, reg)));
     return RREG32_raw(ctx, reg);
 }
 static inline void WREG32(const DeviceContext &ctx, uint32_t reg, uint32_t value) {
     const PortSwapState &s = gPortSwap;
     if (__builtin_expect(s.on != 0u, 0) && reg >= s.lo && reg <= s.hi) {
-        WREG32_raw(ctx, n48port::addr(s.port, s.seg1, s.seg2, reg), n48port::value(s.port, s.seg1, s.seg2, reg, value));
+        WREG32_raw(ctx, n48port::addr(s.port, s.aux, s.seg1, s.seg2, reg), n48port::value(s.port, s.aux, s.seg1, s.seg2, reg, value));
         return;
     }
     WREG32_raw(ctx, reg, value);

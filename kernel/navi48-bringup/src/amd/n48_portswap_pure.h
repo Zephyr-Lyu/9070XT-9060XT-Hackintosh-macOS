@@ -49,17 +49,27 @@ constexpr bool active(uint32_t p) { return valid_port(p) && p != kHome; }
 
 constexpr uint32_t instance_base(const Block &b, uint32_t i) { return b.base + b.stride * i; }
 
-// The absolute address `a` as the hardware must be addressed when the monitor is on connector p.
-constexpr uint32_t addr(uint32_t p, uint32_t seg1, uint32_t seg2, uint32_t a) {
-    if (!active(p)) return a;
+// 0.1.90: boards whose AUX / DDC line is NOT the transmitter's number (XFX RX 9070 XT, VBIOS route table: connector on PHY C / hot-plug 3
+// uses DDC line 0, the one on PHY A line 2; the reference board is regular). `x` = the REAL AUX line that serves the monitor: the
+// DP_AUXi block and the DDC pad block are exchanged 1 <-> x, every other per-port block 1 <-> p as before. x == p is the regular board:
+// exactly the exchange above. Found 1 Dec 2026: the monitor's EDID came over AUX0 while the engines addressed AUX2.
+constexpr bool aux_block(const Block &b) { return b.base == 0x16b2u || b.base == 0x28d0u; }
+constexpr bool active2(uint32_t p, uint32_t x) { return valid_port(p) && valid_port(x) && (p != kHome || x != kHome); }
+
+// The absolute address `a` as the hardware must be addressed when the monitor is on connector p and its AUX line is x.
+constexpr uint32_t addr(uint32_t p, uint32_t x, uint32_t seg1, uint32_t seg2, uint32_t a) {
+    if (!active2(p, x)) return a;
     for (const Block &b : kBlocks) {
+        const uint32_t inst = aux_block(b) ? x : p;
+        if (inst == kHome) continue;
         const uint32_t seg = b.seg == 1u ? seg1 : seg2;
-        const uint32_t home = seg + instance_base(b, kHome), other = seg + instance_base(b, p);
+        const uint32_t home = seg + instance_base(b, kHome), other = seg + instance_base(b, inst);
         if (a >= home && a - home < b.span) return other + (a - home);
         if (a >= other && a - other < b.span) return home + (a - other);
     }
     return a;
 }
+constexpr uint32_t addr(uint32_t p, uint32_t seg1, uint32_t seg2, uint32_t a) { return active(p) ? addr(p, p, seg1, seg2, a) : a; }
 
 // ---- values that name an instance ---------------------------------------------------------------------------
 constexpr uint32_t swap_field(uint32_t v, uint32_t shift, uint32_t width, uint32_t p) {   // field value kHome <-> p
@@ -88,23 +98,28 @@ constexpr uint32_t kAuxControl0 = 0x16b2u, kAuxStride = 0x1cu;      // DP_AUXi_A
 // the hardware into the value the driver expects: every transform below is its own inverse.
 constexpr bool pair(uint32_t i, uint32_t p) { return i == kHome || i == p; }   // only the two exchanged instances carry exchanged values:
                                                                                // the HDMI encoder (instance 3) and its clocks are never touched
-constexpr uint32_t value(uint32_t p, uint32_t seg1, uint32_t seg2, uint32_t a, uint32_t v) {
-    if (!active(p) || v == 0xffffffffu) return v;   // all-ones = "no device" from the accessor, never a real value here
+// p = the transmitter / hot-plug instance, x = the AUX / DDC line (0.1.90; x == p on a regular board).
+constexpr uint32_t value(uint32_t p, uint32_t x, uint32_t seg1, uint32_t seg2, uint32_t a, uint32_t v) {
+    if (!active2(p, x) || v == 0xffffffffu) return v;   // all-ones = "no device" from the accessor, never a real value here
+    const bool pe = p != kHome, xe = x != kHome;
     if (a >= seg2) {
         const uint32_t o = a - seg2;
         if (o >= kDigBeCntl0 && (o - kDigBeCntl0) % kEncStride == 0u && pair((o - kDigBeCntl0) / kEncStride, p)) {
+            if (!pe) return v;
             v = swap_bits(v, 8u + kHome, 8u + p);     // DIG_FE_SOURCE_SELECT: one bit per front end
             return swap_field(v, 28u, 3u, p);         // DIG_HPD_SELECT
         }
-        if (o >= kMapper0 && pair(o - kMapper0, p)) return swap_field(v, 0u, 3u, p);   // which back end this front end feeds
-        if (o >= kAuxControl0 && (o - kAuxControl0) % kAuxStride == 0u && pair((o - kAuxControl0) / kAuxStride, p)) return swap_field(v, 20u, 3u, p);
-        if (o == kAuxCtrl5) return swap_bits(v, 12u + kHome, 12u + p);
-        if (o == kHpdY) return swap_bytes(v, kHome, p);
+        if (o >= kMapper0 && pair(o - kMapper0, p)) return pe ? swap_field(v, 0u, 3u, p) : v;   // which back end this front end feeds
+        // the AUX engine instance is an AUX line (x); the field inside names a hot-plug line (p)
+        if (o >= kAuxControl0 && (o - kAuxControl0) % kAuxStride == 0u && pair((o - kAuxControl0) / kAuxStride, x)) return pe ? swap_field(v, 20u, 3u, p) : v;
+        if (o == kAuxCtrl5) return xe ? swap_bits(v, 12u + kHome, 12u + x) : v;      // one bit per DDC pad = per AUX line
+        if (o == kHpdY) return pe ? swap_bytes(v, kHome, p) : v;
     }
-    if (a >= seg1 && a - seg1 >= kSymclkA && pair(a - seg1 - kSymclkA, p))
+    if (pe && a >= seg1 && a - seg1 >= kSymclkA && pair(a - seg1 - kSymclkA, p))
         return (v & 0x10u) ? swap_field(v, 8u, 3u, p) : v;   // SYMCLKx_FE_SRC_SEL, meaningful only while SYMCLKx_FE_EN is set
     return v;
 }
+constexpr uint32_t value(uint32_t p, uint32_t seg1, uint32_t seg2, uint32_t a, uint32_t v) { return active(p) ? value(p, p, seg1, seg2, a, v) : v; }
 
 // ---- which connector carries the DisplayPort monitor ----------------------------------------------------------
 // From the firmware's boot state: the DisplayPort back ends (DIG0..2) that are enabled. Exactly one enabled back

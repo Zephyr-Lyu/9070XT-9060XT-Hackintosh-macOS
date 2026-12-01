@@ -20,8 +20,9 @@ struct MmEnv {
         return send(c, cmd, on ? 250u : 251u);
     }
     void flip(uint32_t newReal) {
-        if (n48mm::exchange_on(newReal)) { amdgpu::gPortSwap.port = newReal; __atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE); }
-        else { __atomic_store_n(&amdgpu::gPortSwap.on, 0u, __ATOMIC_RELEASE); amdgpu::gPortSwap.port = n48port::kHome; }
+        // 0.1.90: the AUX line follows the transmitter (a regular board: the move is refused on any other, run_main_move)
+        if (n48mm::exchange_on(newReal)) { amdgpu::gPortSwap.aux = newReal; amdgpu::gPortSwap.port = newReal; __atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE); }
+        else { __atomic_store_n(&amdgpu::gPortSwap.on, 0u, __ATOMIC_RELEASE); amdgpu::gPortSwap.port = n48port::kHome; amdgpu::gPortSwap.aux = n48port::kHome; }
         dcn41_dmub_set_port(newReal);
         if (gUp) set_connector(gConnReal);
         ++gMainMoves;
@@ -32,7 +33,7 @@ bool run_main_move(Ctx &c, uint32_t newReal) {
     c.r->stage = 75;
     const bool on = amdgpu::gPortSwap.on != 0u;
     const uint32_t oldReal = main_real(on, amdgpu::gPortSwap.port), seg1 = gDcn.seg[1], seg2 = gDcn.seg[2];
-    const bool movable = !gMainMoveDead && seg2 != 0u && amdgpu::gPortSwap.seg2 == seg2 && amdgpu::gPortSwap.seg1 == seg1 && amdgpu::gPortSwap.hi != 0u;
+    const bool movable = !gMainMoveDead && !amdgpu::gPortsIrregular && seg2 != 0u && amdgpu::gPortSwap.seg2 == seg2 && amdgpu::gPortSwap.seg1 == seg1 && amdgpu::gPortSwap.hi != 0u;
     const n48dpwant::Link link = dpWantLink();
     const bool live = link == n48dpwant::Link::Live160 || link == n48dpwant::Link::Live144 || link == n48dpwant::Link::Live120;
     const bool sOld = oldReal < n48port::kDpConnectors && hp_sense(oldReal), sNew = newReal < n48port::kDpConnectors && hp_sense(newReal);
