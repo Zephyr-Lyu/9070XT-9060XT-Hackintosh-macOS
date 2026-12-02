@@ -7,8 +7,11 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6a.dmg`).
-> **New in rc6a:** hardware **AV1** decoding, and **Safari on the card** (drawing + AV1 / VP9 / YouTube live / H.264 / HEVC): Safari's
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6b.dmg`).
+> **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
+> alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
+> (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
+> **Since rc6a:** hardware **AV1** decoding, and **Safari on the card** (drawing + AV1 / VP9 / YouTube live / H.264 / HEVC): Safari's
 > load on YouTube drops from about 100 % of a core to 2-4 %. Needs `authenticated-root` disabled, see
 > [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge).
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
@@ -19,7 +22,9 @@
 > **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest)
 > sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
 > RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
-> **rc6a'da yeni:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
+> **rc6b'de yeni:** uygulama izin listesi 128 yerine **1024** uygulama alır ve önceliğe göre dolar; allow / exclude listeleri
+> kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
+> **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
 
 ### Special thanks / 特别感谢
