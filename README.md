@@ -1,6 +1,8 @@
 > ### Support
 > **If this project helps you, a small donation would mean a lot: I'd like to buy a plane ticket to spend New Year's with my family. Thank you! 🙂**
 >
+> **PayPal:** [paypal.me/EdenEko](https://paypal.me/EdenEko)
+>
 > **USDT (TRC20 / Tron): `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`**
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
