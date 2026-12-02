@@ -8429,11 +8429,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.91 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.91 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.91 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.91 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.91 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
@@ -9712,7 +9712,7 @@ IOReturn Navi48Bringup::accelExperiment(uint32_t action, uint64_t *outInstalled,
 		return kr;
 	}
 	// action 104 (0.0.640, GPU-apps G4; boot-args navi48-apps=1 AND navi48-multisession=1 only): `appallow add|remove <name>` / `appallow list [page]`, the kernel's APP allow-list
-	// (max 32 entries, empty at every boot). Reachable only through the admin-only legacy user client. It touches no hardware and no register: a 32-slot table in the kext's
+	// (n48native::g4::kMaxEntries = 1024 entries since 0.1.92, empty at every boot). Reachable only through the admin-only legacy user client. It touches no hardware and no register: a table in the kext's
 	// data. Like G1 / G2, dispatched before the native-boot refusal as its own exemption (n48native::g4::native_exempt); with the role disabled (the default) 104 is BadArgument here
 	// and in the user client, as before 0.0.640. o[0] is the code (n48native::g4::AllowCode).
 	if (n48native::g4::is_g4_action(action)) {

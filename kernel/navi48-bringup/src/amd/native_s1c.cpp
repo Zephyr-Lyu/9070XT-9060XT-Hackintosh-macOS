@@ -3634,7 +3634,7 @@ static bool multi_on() {
 bool n1c_multi_latched_on() { return multi_on(); }
 
 // ==== 0.0.640: GPU-apps stage G4, ordinary user applications (boot-arg navi48-apps=1 AND navi48-multisession=1; default OFF) ====================================
-// The pure half is native_g4_pure.h (host-tested by tests/native_g4_test.cpp). The latch, the allow-list, the role mark and the verb (accel action 104 `appallow`).
+// The pure half is native_g4_pure.h (the allow-list part host-tested by tests/appallow_test.cpp). The latch, the allow-list, the role mark and the verb (accel action 104 `appallow`).
 static volatile UInt32 gAppsLatch = n48native::g4::kLatchUnset;
 static bool apps_on() {
     UInt32 l = gAppsLatch;

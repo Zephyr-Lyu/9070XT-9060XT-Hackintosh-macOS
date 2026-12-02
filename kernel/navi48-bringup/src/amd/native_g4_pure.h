@@ -1,6 +1,6 @@
 //
 //  native_g4_pure.h - the PURE half of GPU-apps stage G4 (kext 0.0.640): ordinary user applications as a third client role, APP (an internal design note section 4, G4,
-//  and the G1 / G2 reviews). No kernel header is included: tests/native_g4_test.cpp compiles this file and drives the very functions the kext calls
+//  and the G1 / G2 reviews). No kernel header is included: tests/appallow_test.cpp (0.1.92: the allow-list part) compiles this file and drives the very functions the kext calls
 //  (amd/native_s1c.cpp, Navi48NativeClient.cpp, Navi48Bringup.cpp, Navi48UserClient.cpp).
 //
 //  DEFAULT OFF. Two boot-args, both latched once: navi48-multisession=1 (G2, the session array) AND navi48-apps=1 (this file). With either absent nothing here is reachable:
@@ -10,7 +10,7 @@
 //  (log_gate_step): it only drops repeated lines of that one message.
 //
 //  With both ON:
-//    * a process with uid >= 501 that is not root (euid != 0: kIOClientPrivilegeAdministrator is "root") is admitted as an APP when its name is on the kernel allow-list (default deny; max 32 entries; empty at every boot;
+//    * a process with uid >= 501 that is not root (euid != 0: kIOClientPrivilegeAdministrator is "root") is admitted as an APP when its name is on the kernel allow-list (default deny; kMaxEntries = 1024 entries since 0.1.92; empty at every boot;
 //      managed only by accel 104 `appallow`, which the root-only legacy user client carries). See Navi48AppKey.h for what the name is worth.
 //    * an APP session is an ordinary non-WindowServer session: the 25 % VRAM budget (G2), the system-memory cap (R4), poisoning and recovery (R2/R3) all apply unchanged. Besides
 //      that it never reaches ReadRegs, the scanout set or selectors 15..20 (native_open_policy_pure.h selector_allowed_for_app), and the engine refuses them again by itself
@@ -43,10 +43,13 @@ constexpr bool apps_enabled(bool appsLatchOn, bool multiLatchOn) { return appsLa
 // ---- the allow-list (accel action 104 `appallow`) -------------------------------------------------------------------------------------------------------
 // kMaxEntries slots of 60-bit keys (Navi48AppKey.h); 0 = an empty slot. The kernel's list is a static array (zero at every boot, never persisted). Lock-free: add claims an
 // empty slot with a compare-and-swap, remove clears every slot holding the key (a racing double add is harmless), contains / list only load.
-constexpr uint32_t kMaxEntries = 128u;   // 15 Nov 2026: 32 -> 128 (apps2's automatic discovery found 36 names; the early NVRAM list stays 32: n48applist::kMaxKeys)
+constexpr uint32_t kMaxEntries = 1024u;  // 15 Nov 2026: 32 -> 128 (apps2's automatic discovery found 36 names); 0.1.92 (2 Dec 2026): 128 -> 1024 = 8 KiB of kext data (a tester
+                                         // Mac with 250+ applications filled 128 slots alphabetically and left browsers' GPU helpers out). contains() is a linear scan of
+                                         // 1024 loads per IOServiceOpen (microseconds). The early NVRAM list stays 128 keys (n48applist::kMaxKeys: NVRAM space)
 constexpr uint32_t kListPerPage = 9u;    // outputs o[4..12]
-constexpr uint32_t kListPages = (kMaxEntries + kListPerPage - 1u) / kListPerPage;   // 15
-static_assert(kListPages == 15u && kListPages * kListPerPage >= kMaxEntries, "fifteen pages of nine hold the 128 entries");
+constexpr uint32_t kListPages = (kMaxEntries + kListPerPage - 1u) / kListPerPage;   // 114 (0.1.92; 15 for 128 entries)
+static_assert(kListPages == 114u && kListPages * kListPerPage >= kMaxEntries && (kListPages - 1u) * kListPerPage < kMaxEntries,
+              "114 pages of nine hold the 1024 entries, and the last page is not empty");
 
 inline bool al_contains(const uint64_t *l, uint64_t key) {
     if (key == 0ull) return false;
@@ -138,7 +141,7 @@ constexpr bool args_ok(uint32_t a, uint64_t arg) {
 }
 constexpr bool native_exempt(bool appsEnabled, uint32_t a, uint64_t arg) { return action_admitted(appsEnabled, a) && args_ok(a, arg); }
 // roadmap-4k160 803: the legacy user client admits every selector through one writer gate (LegacyWriterAdmission, n48dcn::hdmiWriterEnter), and that gate
-// stays closed while a display owner is retained (live 4K160 after op 6). `appallow` (104: a 128-slot table in the kext's data) and `sessstat` (103: read-only)
+// stays closed while a display owner is retained (live 4K160 after op 6). `appallow` (104: a 1024-slot table in the kext's data, 128 before 0.1.92) and `sessstat` (103: read-only)
 // touch no scanout, no register and no firmware, so the gate has nothing to protect there; without this exemption the allow-list could only be filled
 // at 60 Hz (live 2026-11-10: `appallow add` returned kIOReturnBusy on a boot that was live at 160). The FULL 64-bit scalar must equal the action: a value
 // whose low 32 bits alone are 103 / 104 keeps the gate (the dispatcher truncates to 32 bits, and a truncated match must never widen the exemption).
@@ -146,7 +149,7 @@ constexpr bool writer_gate_exempt(bool accelSelector, bool hasAction, uint64_t a
     return accelSelector && hasAction && (action == (uint64_t)kActAppAllow || action == (uint64_t)g2::kActSessStat);
 }
 constexpr uint32_t kOutN = 13u;
-// Runs one `appallow` call against list l and fills o[0..12]: o[0] = AllowCode, o[1] = entries after the call, o[2] = the operation, o[3] = max entries (128).
+// Runs one `appallow` call against list l and fills o[0..12]: o[0] = AllowCode, o[1] = entries after the call, o[2] = the operation, o[3] = max entries (kMaxEntries: 1024 since 0.1.92; apps2.py reads its limit from here).
 // add / remove: o[4] = the key. list: o[4..12] = the entries of that page (the slot order; 0 = empty slot). strikes (0.0.641): o[4 + 2i] / o[5 + 2i] = key / strikes of table slot i, o[12] = the limit.
 inline uint32_t verb_run(bool appsEnabled, uint64_t *l, uint64_t arg, uint64_t *o, const StrikeTab *st = nullptr) {
     for (uint32_t i = 0; i < kOutN; i++) o[i] = 0ull;

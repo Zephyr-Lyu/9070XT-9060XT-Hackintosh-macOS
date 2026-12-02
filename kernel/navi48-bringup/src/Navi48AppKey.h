@@ -19,7 +19,7 @@
 #define N48A_OP_SHIFT   60u
 #define N48A_OP_ADD     1u       /* accel 104: arg = (1 << 60) | key */
 #define N48A_OP_REMOVE  2u       /* arg = (2 << 60) | key */
-#define N48A_OP_LIST    3u       /* arg = (3 << 60) | page (0..3); nine entries per page */
+#define N48A_OP_LIST    3u       /* arg = (3 << 60) | page (0..kListPages-1: 0..113 since 0.1.92, 0..14 before); nine entries per page */
 #define N48A_OP_STRIKES 4u       /* 0.0.641: arg = (4 << 60) | 0; the per-name strike table (automatic recoveries blamed on an APP session), four (key, count) pairs */
 
 static inline uint64_t n48a_comm_key(const char *comm) {
