@@ -16,6 +16,28 @@ Open work, newest decision first. Each item says what exists today, what "done" 
 - **Next:** real S3 (display bring-up from a reset DCN, a re-runnable boot ladder, the suspend order); Chromium browsers decode
   4K60 VP9 in software on the tester's RX 9060 XT; the sleep fixes and the BO table into a tester package.
 
+## RX 9060 XT: install, restart, every monitor works (owner, 2 Dec 2026)
+
+*Wanted:* on an RX 9060 XT the user runs RDNA4 Install, restarts once and gets the accelerated desktop with **every connected
+monitor** (DisplayPort and HDMI, any port, any board make), at its own resolution and refresh rate, without choosing a test step.
+
+*Today (rc6c):* after the install an RX 9060 XT stays in "identify only" (`Navi48,CardProfile` = unproven, read-only) until the user
+picks RDNA4 Settings -> "RX 9060 XT test step" -> Step 4..7. A tester who misses that step gets the firmware picture only: one monitor,
+no Metal, "14 MB" VRAM, lag (report 2 Dec, XFX 1eae:6801, Dell 1440p on DP + second monitor on HDMI: `navi48-n44` empty). Step 7 has
+run on two machines with the same Sapphire board (1da2:a493); the HDMI second monitor works since kernel 0.1.76 (rc4x), only on the
+test-step path.
+
+*Done means:*
+1. **No test step:** Navi 44 gets the Step 7 set (desktop, full clock, idle fix, clock gating, hardware video) as its built-in default,
+   like the RX 9070 XT; RDNA4 Settings keeps the steps only as a way back. Needs a run on a second board make (XFX tester) first.
+2. **Every monitor at boot:** all connectors from the card's VBIOS object table (RDNA4FB already reads it: e.g. 2 DP + 1 HDMI on the
+   XFX), DP + DP, DP + HDMI and HDMI alone; the second display brought up by default, not by a switch.
+3. **Each monitor's own modes and rates:** the main display's EDID rates on any panel (`navi48-mainrates`, written 25 Nov, never run on
+   a card), HiDPI sizes (done), the 180 Hz-class panels within the trained DP link.
+4. **Open faults on Navi 44 first:** flicker in the top strip on the DP monitor (frame content, cause not found), Chromium 4K VP9 in
+   software, sleep never tested on this card.
+5. **Proof:** reports from at least two board makes (Sapphire, XFX) with two monitors, no step chosen, after a plain install.
+
 ## One install, nothing to set up: "like a native card" (owner, 25 Nov 2026)
 
 *Wanted:* the user runs one installer, restarts once and never touches a setting; macOS treats the card like one of its own (as the
