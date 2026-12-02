@@ -1,6 +1,6 @@
 #!/bin/bash
 # vulkan_game_test.sh: rdna4-vk-game.sh on fake games (no real driver, no real game): Steam layout + data next to the .app,
-# a game without the Vulkan loader, a copy of a copy, remove, list. Nothing outside a temp folder is touched.
+# a game without the Vulkan loader, a copy of a copy, remove, list, replace/restore in place. Nothing outside a temp folder is touched.
 set -u
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 TOOL="$(cd "$(dirname "$0")/../navi48/vulkan" && pwd)/rdna4-vk-game.sh"
@@ -30,12 +30,44 @@ ok "executable unchanged (process name kept)" '[ "$(/usr/libexec/PlistBuddy -c "
 ok "bundle id changed" '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$I")" = com.test.1.rdna4vulkan ]'
 ok "steam_appid.txt" '[ "$(cat "$C/Contents/MacOS/steam_appid.txt")" = 424242 ]'
 ok "game files unchanged" '[ "$(find "$S" -type f -exec md5 -q {} \; | sort | md5 -q)" = "$orig_sum" ]'
-ok "list shows it" '"$TOOL" list | grep -q "^Fake Truck: "'
+ok "list shows it" '"$TOOL" list | grep -q "^copy: Fake Truck: "'
 ok "copy of a copy refused" '! "$TOOL" make "$C" >/dev/null 2>&1'
 ok "make again replaces" '"$TOOL" make "$S/common/Fake Truck/Fake Truck.app" >/dev/null 2>&1 && [ -d "$C" ]'
 mkgame "$T/apps" "NoLoader" 0
 ok "game without the Vulkan loader refused" '! "$TOOL" make "$T/apps/NoLoader.app" >/dev/null 2>&1 && [ ! -d "$T/out/NoLoader" ]'
 ok "remove" '"$TOOL" remove "$S/common/Fake Truck/Fake Truck.app" >/dev/null 2>&1 && [ ! -e "$T/out/Fake Truck" ]'
+# replace / restore: the game's own .app becomes the RDNA4 Vulkan one, the original goes to the backup folder
+G="$S/common/Fake Truck/Fake Truck.app"; BK="$T/out/Original apps (backup)/Fake Truck.app"
+app_sum=$(find "$G" -type f -exec md5 -q {} \; | sort | md5 -q)
+data_sum=$(md5 -q "$S/common/Fake Truck/base.scs")
+out=$("$TOOL" replace "$G" 2>&1); rc=$?
+ok "replace succeeds" '[ $rc = 0 ]'
+ok "replace: marker in the game's .app" '[ -f "$G/Contents/Resources/rdna4-vulkan.txt" ]'
+ok "replace: icd json -> our driver" 'cmp -s "$G/Contents/Resources/vulkan/icd.d/MoltenVK_icd.json" "$T/vk/rdna4_radv_icd.json"'
+ok "replace: bundle id kept" '[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$G/Contents/Info.plist")" = com.test.1 ]'
+ok "replace: original in backup, unchanged" '[ "$(find "$BK" -type f -exec md5 -q {} \; | sort | md5 -q)" = "$app_sum" ]'
+ok "replace: data untouched" '[ "$(md5 -q "$S/common/Fake Truck/base.scs")" = "$data_sum" ]'
+ok "replace: no temp app left" '[ -z "$(ls -a "$S/common/Fake Truck" | grep rdna4)" ]'
+ok "replace twice is a no-op" '"$TOOL" replace "$G" 2>&1 | grep -q already'
+ok "list shows replaced" '"$TOOL" list | grep -q "^replaced: $G"'
+ok "restore succeeds" '"$TOOL" restore "$G" >/dev/null 2>&1'
+ok "restore: original back, identical" '[ "$(find "$G" -type f -exec md5 -q {} \; | sort | md5 -q)" = "$app_sum" ] && [ ! -e "$BK" ]'
+ok "restore on the original refused" '! "$TOOL" restore "$G" >/dev/null 2>&1'
+"$TOOL" replace "$G" >/dev/null 2>&1; rm -rf "$BK"
+ok "restore without backup refused, app kept" '! "$TOOL" restore "$G" >/dev/null 2>&1 && [ -f "$G/Contents/Resources/rdna4-vulkan.txt" ]'
+mkgame "$T/apps2" "LoaderOnly" 0; echo lib > "$T/apps2/LoaderOnly.app/Contents/Frameworks/libvulkan.1.dylib"
+ok "replace: loader-only game gets an icd.d" '"$TOOL" replace "$T/apps2/LoaderOnly.app" >/dev/null 2>&1 && [ -f "$T/apps2/LoaderOnly.app/Contents/Resources/vulkan/icd.d/rdna4_radv_icd.json" ]'
+ok "replace: game without the loader refused" '! "$TOOL" replace "$T/apps/NoLoader.app" >/dev/null 2>&1'
+# scan / replace-all over a fake Steam (default library + a second one from libraryfolders.vdf)
+export RDNA4_STEAM_DIR="$T/steam"
+L2="$T/lib2"; mkdir -p "$L2/steamapps/common/Game B/sub" "$L2/steamapps/common/Plain"
+printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' "$T/steam" "$L2" > "$S/libraryfolders.vdf"
+mkgame "$L2/steamapps/common/Game B/sub" "Game B" 1; mkgame "$L2/steamapps/common/Plain" "Plain" 0
+sc="$("$TOOL" scan)"
+ok "scan finds games in both libraries" 'echo "$sc" | grep -qx "$G" && echo "$sc" | grep -qx "$L2/steamapps/common/Game B/sub/Game B.app"'
+ok "scan skips games without the loader" '! echo "$sc" | grep -q Plain'
+ok "replace-all" '"$TOOL" replace-all >/dev/null 2>&1 && [ -f "$L2/steamapps/common/Game B/sub/Game B.app/Contents/Resources/rdna4-vulkan.txt" ] && [ ! -e "$L2/steamapps/common/Plain/Plain.app/Contents/Resources/rdna4-vulkan.txt" ]'
+ok "replace-all twice is fine" '"$TOOL" replace-all >/dev/null 2>&1'
 rm -f "$T/vk/libvulkan_radeon.dylib"
 ok "no driver installed refused" '! "$TOOL" make "$S/common/Fake Truck/Fake Truck.app" >/dev/null 2>&1'
 echo "vulkan_game_test: $pass passed, $fail failed"; [ $fail = 0 ]
