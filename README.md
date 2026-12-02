@@ -41,7 +41,7 @@ Since rc6a the card decodes **AV1** in hardware (with `authenticated-root` disab
 - **Safari:** nothing to do. It plays YouTube's AV1 (and VP9, live streams included) on the card by itself.
 - **Edge, Chrome, Brave, Opera:** these browsers get VP9 from YouTube (also on the card). To have YouTube send them **AV1**, add our
   small user script:
-  1. install the **Tampermonkey** extension (Edge Add-ons or Chrome Web Store);
+  1. install the **Tampermonkey** extension: [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave and Opera use the Chrome one);
   2. open the browser's extension page (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Details** -> turn on
      **Allow user scripts**;
   3. open **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** and click **Install** in Tampermonkey (RDNA4 Control 1.2 -> **Video** has a
@@ -72,7 +72,7 @@ her durumda kartta çözülür.
 - **Safari:** hiçbir şey gerekmez; YouTube'un AV1'ini (ve canlı yayınlar dahil VP9'u) kendiliğinden kartta oynatır.
 - **Edge, Chrome, Brave, Opera:** bu tarayıcılara YouTube VP9 gönderir (o da kartta çözülür). **AV1** göndermesi için küçük
   kullanıcı betiğimizi ekleyin:
-  1. **Tampermonkey** eklentisini kurun (Edge Eklentileri ya da Chrome Web Mağazası);
+  1. **Tampermonkey** eklentisini kurun: [Edge Eklentileri](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Mağazası](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave ve Opera Chrome'dakini kullanır);
   2. tarayıcının eklenti sayfasında (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Ayrıntılar** ->
      **"Kullanıcı betiklerine izin ver"** (Allow user scripts) anahtarını açın;
   3. **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** bağlantısını açıp Tampermonkey'de **Yükle**'ye basın (RDNA4 Control 1.2 -> **Video**
@@ -192,7 +192,7 @@ VP9 / H.264 / HEVC in software; everything else works as before.
 - **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
 - **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
   these browsers **AV1** instead of VP9:
-  1. install the **Tampermonkey** extension;
+  1. install the **Tampermonkey** extension ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo));
   2. Edge: `edge://extensions` -> Tampermonkey -> **Details** -> turn on **Allow user scripts**;
   3. open [youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)
      and click **Install** in Tampermonkey (RDNA4 Control 1.2 has a button for this under **Video**).
@@ -213,7 +213,7 @@ Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 de
 > %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
 > (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür, Safari
 > yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da VP9 zaten kartta çözülür; kullanıcı betiği yalnızca
-> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun, Edge'de `edge://extensions` -> Tampermonkey ->
+> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), Edge'de `edge://extensions` -> Tampermonkey ->
 > Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
 > yayınlarında AV1 yoktur, VP9 kalır (o da kartta). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
 > 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.
