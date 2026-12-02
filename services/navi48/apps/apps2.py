@@ -32,7 +32,14 @@ apps6 (17 Nov, asked for: detect the graphics card and the codec support automat
     the full scan still runs every SCAN_PERIOD_S as a fallback
   - hardware video codecs need nothing extra: VideoToolbox picks its hardware encoder / decoder IN the application's process from the Metal
     device; a process the kernel refuses has no device, so VT reports no hardware codec (-12908). Allow-listed -> GPU and codecs together.
-  - the config pair follows the user's AMFI change (plan.json, stage apps6)."""
+  - the config pair follows the user's AMFI change (plan.json, stage apps6).
+apps7 (2 Dec 2026, kernel 0.1.92; a tester Mac with 250+ applications filled the 128-entry table alphabetically at "NewFileMenuLite", so
+browsers' GPU helpers, Safari, RDNA4Control, After Effects ... were refused and drew in software):
+  - the kernel table holds 1024 names (0.1.92); the limit is still the size the driver reports (`n48appallow list`: "... of N")
+  - what goes to the kernel is ordered by PRIORITY, not by the alphabet (see effective): (a) allow.txt in its own order (--allow puts a
+    new name first), (b) discovered GPU helpers / browsers / video services / RDNA4 apps, (c) the other discovered names; (b) and (c)
+    alphabetical. The service logs the names in that order, and the boot guard's early NVRAM list (nb/applist.py, 128 keys) is its head
+  - automatic discovery skips obvious non-GPU utilities by name (NON_GPU); a name in allow.txt is never skipped"""
 from pathlib import Path
 import hashlib, json, os, plistlib, re, select, signal, stat, struct, subprocess, sys, tempfile, time
 
@@ -50,8 +57,11 @@ INSTALLED = {'apps2.py': 0o644, 'plan.json': 0o644, 'n48appallow': 0o755, 'confi
 BOOT_SERVICES = ('com.navi48.desktop-startup', 'com.navi48.hdmi165', 'com.navi48.dp160')
 NAME_RE = r'[^\x00-\x1f\x7f/#]{1,64}'
 HEALTH_WAIT_S, CONFIRM_S, QUIET_WAIT_S = 300, 60, 6 * 3600
-KERNEL_MAX = 32               # the driver's allow-list size when it cannot be asked (native_g4_pure.h kMaxEntries: 32 up to 0.0.920, 128 from 0.0.921)
-KERNEL_ASK_MAX = 1024         # apps5 (15 Nov): the size the driver reports (`n48appallow list`: "... of N") is used, bounded by this
+KERNEL_MAX = 128              # the driver's allow-list size when it cannot be asked (native_g4_pure.h kMaxEntries: 32 up to 0.0.920, 128 from 0.0.921,
+                              # 1024 from 0.1.92; every public release has at least 128)
+KERNEL_ASK_MAX = 4096         # apps5 (15 Nov): the size the driver reports (`n48appallow list`: "... of N") is used, bounded by this (0.1.92 reports 1024).
+                              # The tool prints only the first pages of the list, but its header line carries the kernel's own count and size of the
+                              # WHOLE table (verb outputs o[1] / o[3]), which is all this service needs.
 KEY_CHARS = 16                # the driver keys on the first 16 characters of the process name (MAXCOMLEN)
 DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/Users/*/Applications/*', '/Users/*/Downloads', '/Users/*/Desktop',
                  # apps5 (15 Nov): games outside /Applications: Steam's game folders (RELEASE: no machine-specific volume names)
@@ -64,6 +74,30 @@ HELPER_DIRS = ('Contents/Frameworks', 'Contents/Helpers', 'Contents/Library/Logi
 # and indexing helpers never open a Metal device of their own and would only use up the kernel's entries.
 def gpu_helper(name):
     return 'GPU' in name or name.endswith(' Helper')
+
+
+# apps7 (0.1.92): priority tier (b), see effective(). Case-insensitive. A "GPU" word anywhere: Chromium / Electron GPU helpers ("Google Chrome
+# Helper (GPU)", "Google Chrome Helper (Aperitif GPU)", "Discord Helper (GPU)", "Spotify Helper (GPU)"), Safari's com.apple.WebKit.GPU.
+# Names starting with RDNA4 (RDNA4Control, RDNA4 Settings ...). Browsers' and video services' own executable names, exactly.
+PRIORITY_RE = re.compile(r'(?i)(?:^|[^a-z])gpu(?:[^a-z]|$)|^rdna4')
+PRIORITY_NAMES = frozenset(n.casefold() for n in (
+    'Safari', 'Google Chrome', 'Google Chrome Canary', 'Chromium', 'Microsoft Edge', 'firefox', 'Brave Browser', 'Opera', 'Vivaldi', 'Arc',
+    'Orion', 'zen', 'Thorium', 'com.apple.WebKit.GPU', 'com.apple.WebKit.WebContent', 'VTDecoderXPCService', 'VTEncoderXPCService'))
+
+
+def priority(name):
+    return name.casefold() in PRIORITY_NAMES or PRIORITY_RE.search(name) is not None
+
+
+# apps7 (0.1.92): names the AUTOMATIC discovery never adds (case-insensitive; a name in allow.txt is always kept). Conservative: only tools
+# that never draw with the GPU and only took table entries on the tester's Mac (uninstallers, licence managers / cleaners, updaters) and the
+# two generic executables macOS gives script applets ("applet") and Automator applications ("Automator Application Stub"), which would key
+# every such applet as one name anyway. Anything else stays discovered; exclude.txt (--deny) covers the rest.
+NON_GPU = re.compile(r'(?i)uninstall|cleaner|license|licence|updater|^applet$|^automator application stub$')
+
+
+def non_gpu(name):
+    return NON_GPU.search(name) is not None
 SCAN_PERIOD_S = 10            # apps6: fallback full scan (was 30); the folders are also watched with kqueue
 BURST_S, BURST_STEP_S = 60, 1 # after a change in a watched folder: scan every second for a minute (a copy lands in pieces) ...
 BURST_FAST_S, BURST_FAST_STEP_S = 3, 0.1  # ... and every 0.1 s for the first 3 s (the folder event comes before Info.plist is written)
@@ -99,11 +133,14 @@ def key16(name):
 
 
 def effective(manual, found, excluded, limit=KERNEL_MAX):
-    """What goes to the kernel: the hand-kept list first, then the discovered names, minus the excluded ones; one entry per
-    16-character key; at most `limit`. Returns (names, left_out)."""
+    """What goes to the kernel, in priority order (apps7): (a) the hand-kept list, in its own order; (b) discovered names that do GPU work
+    for others or are known GPU-heavy (priority(): GPU helpers, browsers, video services, RDNA4 apps); (c) the other discovered names.
+    (b) and (c) are alphabetical (case-insensitive), minus the excluded names and the NON_GPU utilities (never a hand-kept name); one entry
+    per 16-character key; at most `limit`. Returns (names, left_out). The order is also the early NVRAM list's (nb/applist.py: its head)."""
     out, seen, left = [], set(), []
     blocked = {key16(n) for n in excluded}
-    for n in list(manual) + [f for f in found if key16(f) not in blocked]:
+    auto = sorted((f for f in found if key16(f) not in blocked and not non_gpu(f)), key=lambda n: (not priority(n), n.casefold(), n))
+    for n in list(manual) + auto:
         k = key16(n)
         if k in seen:
             continue
@@ -348,8 +385,8 @@ def edit(host, plan, name, add):
     require(valid_name(name), 'not a usable application name')
     names = host.names()
     changed = (name not in names) if add else (name in names)
-    if changed:
-        host.save_names(names + [name] if add else [n for n in names if n != name])
+    if changed:                                           # apps7: a name the user adds goes FIRST (the list is the kernel's priority order)
+        host.save_names([name] + names if add else [n for n in names if n != name])
     excluded = host.excluded()                            # a denied name must not come back through the discovery
     if add and name in excluded:
         host.save_excluded([n for n in excluded if n != name])
@@ -396,11 +433,15 @@ def run(host, plan, before, after):
             return dict(status='allow_list_applied', count=len(names), names=list(names), left_out=left, attempts=attempt + 1,
                         kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
         host.pause(20)
-    return dict(status='allow_list_FAILED', names=results, left_out=left, attempts=3)
+    # apps7: the names stay in priority order (a dict keeps it; nb/applist.py takes the early list from this line too, so a failed boot
+    # no longer leaves the early list of an older one in place for good)
+    return dict(status='allow_list_FAILED', names=results, left_out=left, attempts=3,
+                kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
 
 
 def wanted(host):
-    """(names for the kernel, names that did not fit). apps5: the limit is the size the driver reports (32 before 0.0.921, 128 after)."""
+    """(names for the kernel, names that did not fit). apps5: the limit is the size the driver reports (32 before 0.0.921, 128 after,
+    1024 from 0.1.92)."""
     found = host.discover() if host.auto() else []
     limit = host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX
     return effective(host.names(), found, host.excluded(), limit)
@@ -904,6 +945,7 @@ def status(host):
                installed=host.installed(), disabled=host.disabled(), boot_id=host.boot(), allow_list=host.names(), marks=marks[-12:],
                automatic=host.auto(), roots=host.roots(), excluded=host.excluded(),
                discovered=host.discover() if host.auto() else [], goes_to_kernel=wanted(host)[0], left_out=wanted(host)[1],
+               kernel_max=host.kernel_max(),
                kernel_bootargs_have_apps='navi48-apps=1' in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split(),
                kernel_bootargs_userq=[w for w in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split() if w.startswith('navi48-userq=')],
                trial_guards_armed=host.trial_armed())
