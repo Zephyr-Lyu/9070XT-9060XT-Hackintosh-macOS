@@ -1,0 +1,36 @@
+# YouTube: prefer AV1 (Edge / Chrome)
+
+With kernel 0.1.91+ and the VideoToolbox plug-in (`video/vtav1`), AV1 video is decoded by the card's VCN.
+YouTube in Chromium browsers still picks VP9 first. VP9 is decoded on the card there too, so this script is optional: it only
+makes YouTube send these browsers AV1 (smaller streams at the same quality) when a video has it.
+YouTube live streams have no AV1: they stay VP9 whatever the script says.
+
+`youtube-prefer-av1.user.js` does two things on youtube.com before the player starts:
+
+- it answers Media Capabilities queries for VP9 with `smooth: false, powerEfficient: false` (VP9 stays *supported*, so
+  videos without an AV1 version still play VP9), so YouTube picks AV1 when a video has it;
+- it sets YouTube's own "AV1 settings: Always prefer AV1" choice (`localStorage yt-player-av1-pref = 8192`), which the
+  settings page does not show on every account.
+
+## Safari
+
+Nothing to do, and the script is not needed there: Safari picks AV1 by itself, and with the installer's system-volume step
+(`authenticated-root` disabled) it decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card.
+Version 2.2-n48 hid VP9 from Safari on live streams (so YouTube sent H.264); 2.3-n48 drops that again, because Safari now decodes
+VP9 on the card (plug-in 0.2.1).
+
+## Edge / Chrome
+
+1. Install the Tampermonkey extension.
+2. Extension settings (edge://extensions or chrome://extensions) -> Tampermonkey -> Details -> turn on **Allow user scripts**
+   (newer Chromium versions run no user script without it).
+3. Tampermonkey -> Create a new script -> replace the text with `youtube-prefer-av1.user.js` -> Save.
+4. Reload YouTube. Check with right-click on the video -> "Stats for nerds": the codec line shows `av01`.
+
+To undo: disable or delete the script in Tampermonkey (and pick "Auto" again in YouTube's Settings -> Playback -> AV1 settings).
+
+## Credit
+
+Written by DrogaBox and Izzy, MIT License, from [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders)
+(`userscript/youtube-prefer-av1.user.js`); this copy adds the YouTube AV1 setting. Licence text:
+`LICENSES/vcn-video-decoders-MIT-LICENSE.txt`.

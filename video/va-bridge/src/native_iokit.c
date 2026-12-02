@@ -91,9 +91,14 @@ static int open_native_once(uint32_t *connection) {
     int enabled = 0;
     if (prop && CFGetTypeID(prop) == CFNumberGetTypeID())
         CFNumberGetValue((CFNumberRef)prop, kCFNumberIntType, &enabled);
+    /* 0.2.1 (2 Dec 2026, Safari): com.apple.WebKit.GPU decodes VP9 in-process and its sandbox denies iokit-get-properties on
+     * Navi48Bringup ("deny(1) iokit-get-properties ... property:Navi48,VCNService"), so the property cannot be read there. An
+     * unreadable property is "unknown", not "off": the accelerator open below is still tried, and the service's own STATUS /
+     * CREATE answer decides (a kernel with the service off refuses there). A property that reads as anything but 1 still refuses. */
+    const int unknown = !prop;
     if (prop) CFRelease(prop);
     IOReturn rc = kIOReturnUnsupported;
-    if (enabled == 1) {
+    if (enabled == 1 || unknown) {
         /* Reviewer (16 Nov, card run x1): a sandboxed process (VTDecoderXPCService) may open user clients
          * only on IOAccelerator services ("deny iokit-open-user-client IOAccelNavi48NativeClient" on
          * Navi48Bringup). The accelerator route creates the same native client as an application session,

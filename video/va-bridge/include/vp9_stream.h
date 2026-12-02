@@ -30,3 +30,13 @@ void n48_vp9_commit(struct n48_vp9 *);
 void n48_vp9_cancel(struct n48_vp9 *);
 /* Superframe index: number of frames (1..8) with their offsets and sizes; a plain frame is one entry. 0 = corrupt. */
 unsigned n48_vp9_split(const uint8_t *data, size_t bytes, uint32_t offset[8], uint32_t size[8]);
+/* Session slots the reference map names now (bit i = slot i): pictures of other slots can never be shown again. */
+uint32_t n48_vp9_named_slots(const struct n48_vp9 *);
+/* What a frame's uncompressed header says before it is decoded (no state needed): the size of key and intra-only frames
+ * (0 for inter frames: theirs comes from the references), the profile and bit depth, and whether the service can decode
+ * such a frame at all (profiles 1 / 3, 12-bit and RGB: unsupported = 1). Returns 0 for a header that is not VP9. */
+struct n48_vp9_peek {
+    uint32_t width, height;
+    uint8_t profile, ten, show_existing, existing_idx, key, intra_only, show_frame, unsupported, full_range;
+};
+int n48_vp9_peek(const uint8_t *frame, size_t bytes, struct n48_vp9_peek *out);

@@ -7,6 +7,11 @@ int n48_create_valid(const struct n48v_create *c) {
     if (c && c->codec == N48V_CODEC_VP9)
         return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
             c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 0 || c->profile == 2 /* 10-bit: kernel 0.0.998 */) && !c->level && c->max_dpb == N48V_VP9_SLOTS;
+    /* Kernel 0.1.91: AV1 Main, 8-bit (profile 0) or 10-bit (profile 2), fixed size. */
+    if (c && c->codec == N48V_CODEC_AV1)
+        return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
+            c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 0 || c->profile == 2) && !c->level &&
+            c->max_dpb == N48V_AV1_SLOTS;
     /* Kernel 0.0.941: HEVC Main. */
     if (c && c->codec == N48V_CODEC_HEVC)
         return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&

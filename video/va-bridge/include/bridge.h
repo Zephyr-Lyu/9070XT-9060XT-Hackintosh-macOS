@@ -2,6 +2,7 @@
 #include "h264_stream.h"
 #include "vp9_stream.h"
 #include "hevc_stream.h"
+#include "av1_stream.h"
 
 /* SDK-neutral transport. A host test cannot reach IOKit: it links fake_io.c,
  * never native_iokit.c. These are internal interfaces, not AVD structures. */
@@ -77,6 +78,23 @@ int n48_bridge_decode_vp9(struct n48_bridge *, const uint8_t *frame, size_t byte
 struct n48_hevc_result { uint64_t fence; uint32_t slot, missing; int32_t poc; };
 int n48_bridge_decode_hevc(struct n48_bridge *, const struct n48_hevc_in *in, const uint8_t *au, size_t bytes,
                            const uint8_t *lists, const struct n48_nv12_view *dst, struct n48_hevc_result *);
+/* AV1 (kernel 0.1.91+, N48V_CODEC_AV1). The session is made at decoder creation (n48_bridge_start_av1: codec 4, profile 0 / 2
+ * for 8 / 10-bit, fixed size); a kernel without N48V_FLAG_AV1, or a session without the writable view, is N48_UNSUPPORTED and
+ * leaves nothing behind (VideoToolbox then takes its software decoder). Per temporal unit: n48_bridge_av1_next until N48_AV1_END;
+ * N48_AV1_DECODE -> n48_bridge_decode_av1 (tile data into the view's input area, the message and seg/fg buffer into the AV1 side
+ * area, one DECODE; the picture into dst: the caller's surface when the kernel can write it, else copied from the view; the
+ * stream state advances only when the decode succeeded); N48_AV1_SHOW -> nothing is decoded: show the picture stored for
+ * info.slot (a shown key frame has already refreshed the reference names). A frame of another size or bit depth than the
+ * session is N48_AV1_UNSUPPORTED. */
+struct n48_av1_result { uint64_t fence; uint32_t slot, width, height; uint8_t decoded, show, key, grain; };
+int n48_bridge_start_av1(struct n48_bridge *, uint32_t width, uint32_t height, int ten);
+int n48_bridge_av1_config(struct n48_bridge *, const uint8_t *av1c, size_t bytes); /* N48_AV1_END / BAD / UNSUPPORTED */
+int n48_bridge_av1_next(struct n48_bridge *, const uint8_t *tu, size_t bytes, size_t *pos, struct n48_av1_info *info);
+int n48_bridge_decode_av1(struct n48_bridge *, const struct n48_nv12_view *dst, struct n48_av1_result *);
+/* the stream parser of this bridge (sequence info, sign-bias switch); NULL before the first AV1 call */
+struct n48_av1 *n48_bridge_av1(struct n48_bridge *);
+/* the VP9 stream state of this bridge (reference map: n48_vp9_named_slots); made on first use */
+struct n48_vp9 *n48_bridge_vp9(struct n48_bridge *);
 /* After n48_bridge_connect: reply flags of the service (N48V_FLAG_HEVC = the kernel decodes HEVC). */
 uint32_t n48_bridge_service_flags(const struct n48_bridge *);
 /* Creates the VP9 kernel session NOW (decoder creation time): a kernel without VP9, a size outside the service or no

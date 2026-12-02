@@ -64,6 +64,50 @@ unsigned n48_vp9_split(const uint8_t *data, size_t bytes, uint32_t offset[8], ui
     return 1;
 }
 
+uint32_t n48_vp9_named_slots(const struct n48_vp9 *v) {
+    uint32_t named = 0;
+    if (v) for (unsigned i = 0; i < 8; ++i) if (v->cur.map_slot[i] >= 0) named |= 1u << v->cur.map_slot[i];
+    return named;
+}
+
+int n48_vp9_peek(const uint8_t *data, size_t bytes, struct n48_vp9_peek *o) {
+    if (!o) return 0;
+    memset(o, 0, sizeof *o);
+    if (!data || !bytes) return 0;
+    struct rb r = {data, bytes * 8, 0, 0};
+    if (f(&r, 2) != 2) return 0;
+    unsigned profile = f(&r, 1);
+    profile |= f(&r, 1) << 1;
+    if (profile == 3 && f(&r, 1)) return 0;   /* reserved_zero */
+    o->profile = (uint8_t)profile;
+    o->ten = profile >= 2;
+    o->unsupported = profile == 1 || profile == 3;
+    if (f(&r, 1)) { o->show_existing = o->show_frame = 1; o->existing_idx = (uint8_t)f(&r, 3); return !r.bad; }
+    const unsigned type = f(&r, 1), show = f(&r, 1), err = f(&r, 1);
+    o->show_frame = (uint8_t)show;
+    o->key = !type;
+    unsigned color = !type;
+    if (type) {
+        if (!show) o->intra_only = (uint8_t)f(&r, 1);
+        if (!err) f(&r, 2);
+        if (!o->intra_only) return !r.bad;    /* an inter frame: size from its references */
+        color = profile > 0;                  /* intra_only: profile 0 has no color_config (8-bit 4:2:0) */
+    }
+    if (f(&r, 24) != 0x498342) return 0;
+    if (color) {
+        if (profile >= 2 && f(&r, 1)) o->unsupported = 1;           /* 12-bit */
+        if (f(&r, 3) == 7) o->unsupported = 1;                      /* RGB */
+        else {
+            o->full_range = (uint8_t)f(&r, 1);
+            if (profile == 1 || profile == 3) f(&r, 3);             /* subsampling_x / _y / reserved */
+        }
+    }
+    if (o->intra_only) f(&r, 8);                                    /* refresh_frame_flags */
+    o->width = f(&r, 16) + 1;
+    o->height = f(&r, 16) + 1;
+    return !r.bad;
+}
+
 static int clamp63(int v) { return v < 0 ? 0 : v > 63 ? 63 : v; }
 
 int n48_vp9_prepare(struct n48_vp9 *v, const uint8_t *data, size_t bytes, struct n48_vp9_info *info,

@@ -23,6 +23,8 @@ struct n48_bridge {
     struct n48_h264 *parser;
     struct n48_vp9 *vp9;
     struct n48_hevc *hevc;
+    struct n48_av1 *av1;   /* AV1 stream state (kernel 0.1.91+) */
+    int av1_pending;       /* n48_bridge_av1_next gave DECODE: n48_bridge_decode_av1 decodes it */
     uint32_t service_flags; /* STATUS reply flags at connect */
     atomic_flag busy;
     uint32_t connection, session;
@@ -171,7 +173,7 @@ static int create_session(struct n48_bridge *b, const struct n48v_create *config
     b->session = r.handle;
     if (!r.handle || r.width != config->width || r.height != config->height ||
         !(r.flags & 1) || (r.flags & 4) || !r.pitch || r.pitch > 16384 ||
-        (r.pitch & 255) || r.pitch < config->width * ((config->codec == N48V_CODEC_HEVC || config->codec == N48V_CODEC_VP9) && config->profile == 2 ? 2u : 1u) || (r.chroma_offset & 4095) ||
+        (r.pitch & 255) || r.pitch < config->width * ((config->codec == N48V_CODEC_HEVC || config->codec == N48V_CODEC_VP9 || config->codec == N48V_CODEC_AV1) && config->profile == 2 ? 2u : 1u) || (r.chroma_offset & 4095) ||
         r.chroma_offset < (uint64_t)r.pitch * config->height ||
         !r.output_bytes || r.output_bytes > MAX_BO_BYTES ||
         (uint64_t)r.chroma_offset + (uint64_t)r.pitch * (config->height / 2) > r.output_bytes) {
@@ -609,6 +611,7 @@ int n48_bridge_free(struct n48_bridge *b) {
     n48_h264_free(b->parser);
     n48_vp9_free(b->vp9);
     n48_hevc_free(b->hevc);
+    n48_av1_free(b->av1);
     free(b);
     return ok ? N48_OK : N48_ERROR;
 }
@@ -632,6 +635,174 @@ int n48_bridge_connect(struct n48_bridge *b) {
         b->connection = 0;
         rc = N48_ERROR;
     }
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+/* ---------------------------------------------------------------- AV1 (kernel 0.1.91+, N48V_CODEC_AV1) */
+/* Gives back a session (and its two BOs) that is not usable for AV1; the connection stays. */
+static void drop_session(struct n48_bridge *b) {
+    if (b->session) {
+        struct n48v_reply gone;
+        if (!service(b, N48V_DESTROY, NULL, 0, b->session, &gone)) b->dead = 1;
+        b->session = 0;
+    }
+    if (!free_bo(b, &b->output) || !free_bo(b, &b->input)) b->dead = 1;
+    memset(&b->config, 0, sizeof b->config);
+    memset(&b->layout, 0, sizeof b->layout);
+    b->view = NULL; b->in = NULL; b->small_bos = 0;
+}
+static int av1_session(struct n48_bridge *b, uint32_t width, uint32_t height, int ten) {
+    const struct n48v_create config = {N48V_VERSION, N48V_CODEC_AV1, width, height, ten ? 2u : 0u, 0, N48V_AV1_SLOTS, 0};
+    if (!n48_create_valid(&config)) return N48_UNSUPPORTED;
+    if (!b->connection && !connect_service(b)) {
+        if (b->connection) b->io.close(b->io.opaque, b->connection);
+        b->connection = 0;
+        return N48_ERROR;
+    }
+    if (!(b->service_flags & N48V_FLAG_AV1)) { event(b, "AV1: the kernel has no AV1", N48_UNSUPPORTED, UINT32_MAX); return N48_UNSUPPORTED; }
+    /* A refused CREATE (no session left in view slots 0..3: Resources) is a refusal of the decoder, not a broken bridge. */
+    if (!create_session(b, &config)) { drop_session(b); return b->dead ? N48_ERROR : N48_UNSUPPORTED; }
+    const uint32_t need = N48V_FLAG_SYSTEM_INPUT | N48V_FLAG_AV1;
+    if ((b->layout.flags & need) != need || !b->in || !b->view) {
+        event(b, "AV1: session without the writable view", N48_UNSUPPORTED, b->layout.reason);
+        drop_session(b);
+        return b->dead ? N48_ERROR : N48_UNSUPPORTED;
+    }
+    return N48_OK;
+}
+
+int n48_bridge_start_av1(struct n48_bridge *b, uint32_t width, uint32_t height, int ten) {
+    if (!b) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_OK;
+    if (b->dead) rc = N48_DEAD;
+    else if (!b->av1 && !(b->av1 = n48_av1_new())) rc = N48_ERROR;
+    else if (b->session) {
+        if (b->config.codec != N48V_CODEC_AV1 || b->config.width != width || b->config.height != height ||
+            b->config.profile != (ten ? 2u : 0u)) rc = N48_UNSUPPORTED;
+    } else rc = av1_session(b, width, height, ten);
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+struct n48_av1 *n48_bridge_av1(struct n48_bridge *b) {
+    if (b && !b->av1) b->av1 = n48_av1_new();
+    return b ? b->av1 : NULL;
+}
+
+struct n48_vp9 *n48_bridge_vp9(struct n48_bridge *b) {
+    if (b && !b->vp9) b->vp9 = n48_vp9_new();
+    return b ? b->vp9 : NULL;
+}
+
+int n48_bridge_av1_config(struct n48_bridge *b, const uint8_t *av1c, size_t bytes) {
+    if (!b || !av1c) return N48_AV1_BAD;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_AV1_BAD;
+    int rc = N48_AV1_BAD;
+    if (b->av1 || (b->av1 = n48_av1_new())) rc = n48_av1_config(b->av1, av1c, bytes);
+    atomic_flag_clear(&b->busy);
+    return rc;
+}
+
+int n48_bridge_av1_next(struct n48_bridge *b, const uint8_t *tu, size_t bytes, size_t *pos, struct n48_av1_info *info) {
+    if (!b || !info) return N48_AV1_BAD;
+    if (atomic_flag_test_and_set(&b->busy)) { memset(info, 0, sizeof *info); info->why = "busy"; return N48_AV1_BAD; }
+    int kind = N48_AV1_BAD;
+    if (b->av1_pending) { n48_av1_cancel(b->av1); b->av1_pending = 0; } /* a DECODE that was never submitted */
+    if (!b->av1 && !(b->av1 = n48_av1_new())) { memset(info, 0, sizeof *info); info->why = "out of memory"; goto done; }
+    kind = n48_av1_next(b->av1, tu, bytes, pos, info);
+    if (kind == N48_AV1_SHOW) n48_av1_commit(b->av1);
+    else if (kind == N48_AV1_DECODE) {
+        const uint32_t ten = info->bit_depth > 8 ? 2u : 0u;
+        /* the session is fixed: every frame has its size and bit depth (none yet: made at the first frame) */
+        if (b->session && (b->config.codec != N48V_CODEC_AV1 || info->width != b->config.width ||
+                           info->height != b->config.height || ten != b->config.profile)) {
+            n48_av1_cancel(b->av1);
+            info->why = "frame size or bit depth is not the session's";
+            kind = N48_AV1_UNSUPPORTED;
+        } else b->av1_pending = 1;
+    }
+done:
+    atomic_flag_clear(&b->busy);
+    return kind;
+}
+
+int n48_bridge_decode_av1(struct n48_bridge *b, const struct n48_nv12_view *dst, struct n48_av1_result *result) {
+    if (result) memset(result, 0, sizeof *result);
+    if (!b || !result) return N48_ARGUMENT;
+    if (atomic_flag_test_and_set(&b->busy)) return N48_BUSY;
+    int rc = N48_ERROR;
+    if (!b->av1_pending || !b->av1) { rc = N48_ARGUMENT; goto done; }
+    b->av1_pending = 0;
+    if (b->dead) { rc = N48_DEAD; goto cancel; }
+    const struct n48v_decode *req = n48_av1_request(b->av1);
+    const struct n48v_av1 *pic = (const struct n48v_av1 *)(const void *)&req->pic;
+    const rvcn_dec_message_av1_t *msg = n48_av1_message(b->av1);
+    const uint32_t width = msg->width, height = msg->height, ten = msg->bit_depth_luma_minus8 ? 1u : 0u;
+    const uint32_t sample = ten ? 2u : 1u;
+    if (!n48_nv12_valid(dst) || width * sample != dst->width || height != dst->height) { rc = N48_ARGUMENT; goto cancel; }
+    if (!b->session) {
+        rc = av1_session(b, width, height, (int)ten);
+        if (rc != N48_OK) { if (rc == N48_ERROR) b->dead = 1; goto cancel; }
+        rc = N48_ERROR;
+    }
+    size_t tiles = 0;
+    const uint8_t *tile_data = n48_av1_tiles(b->av1, &tiles);
+    /* Mesa hands the firmware a bitstream size aligned to 128; the padding is zero */
+    const size_t padded = (tiles + 127u) & ~(size_t)127u;
+    if (!b->in || !tiles || padded > N48V_AV1_SIDE_OFFSET) { rc = N48_UNSUPPORTED; goto cancel; }
+    struct n48v_decode d = *req;
+    d.handle = b->session;
+    d.bitstream_bo = b->input.handle;
+    d.output_bo = b->output.handle;
+    d.output_pitch = b->layout.pitch;
+    d.output_chroma_offset = b->layout.chroma_offset;
+    d.bitstream_offset = 0;
+    d.bitstream_bytes = (uint32_t)padded;
+    d.reserved = N48V_OUT_SYSTEM | N48V_IN_SYSTEM;
+    const int surf = surface_target(b, dst, height, sample, &d);
+    struct n48_nv12_view src = {(uint8_t *)(uintptr_t)b->view, b->layout.output_bytes, 0, b->layout.chroma_offset, b->layout.pitch,
+        b->layout.pitch, width * sample, height};
+    if (!n48_nv12_valid(&src)) { rc = N48_ARGUMENT; goto cancel; }
+    memcpy(b->in, tile_data, tiles);
+    memset(b->in + tiles, 0, padded - tiles);
+    memcpy(b->in + N48V_AV1_SIDE_OFFSET, msg, N48V_AV1_MSG_BYTES);
+    memcpy(b->in + N48V_AV1_SIDE_OFFSET + N48V_AV1_FG_OFFSET, n48_av1_segfg(b->av1), N48V_AV1_FG_BYTES);
+    struct n48v_reply reply;
+    const uint64_t t0 = now_ns();
+    if (!service(b, N48V_DECODE, &d, sizeof d, 0, &reply)) goto poison;
+    const uint64_t t1 = now_ns();
+    if (reply.handle != b->session || reply.fence != d.fence || (reply.flags & 4)) {
+        event(b, "DECODE-fence", N48_ERROR, reply.reason);
+        goto poison;
+    }
+    surface_count(b, surf, (reply.flags & N48V_FLAG_SURFACE) != 0);
+    if (!(surf && (reply.flags & N48V_FLAG_SURFACE))) {
+        if (!(reply.flags & N48V_FLAG_SYSTEM_OUTPUT)) goto poison; /* an AV1 session always has the view */
+        if (!n48_nv12_copy(dst, &src)) goto poison;
+    }
+    picture_hash(b, dst, surf && (reply.flags & N48V_FLAG_SURFACE));
+    b->t_call = t1 - t0;
+    b->t_copy = now_ns() - t1;
+    b->kernel_us = reply.elapsed_us;
+    b->wait_us = reply.wait_us;
+    n48_av1_commit(b->av1);
+    result->decoded = 1;
+    result->fence = d.fence;
+    result->slot = pic->slot;
+    result->width = width;
+    result->height = height;
+    result->show = (msg->frame_header_flags & RDECODE_FRAME_HDR_INFO_AV1_SHOW_FRAME_MASK) != 0;
+    result->key = msg->frame_type == 0;
+    result->grain = msg->film_grain.apply_grain;
+    rc = N48_OK;
+    goto done;
+poison:
+    b->dead = 1; /* the firmware may have seen the frame: never resubmit, never advance the references */
+cancel:
+    n48_av1_cancel(b->av1);
+done:
     atomic_flag_clear(&b->busy);
     return rc;
 }

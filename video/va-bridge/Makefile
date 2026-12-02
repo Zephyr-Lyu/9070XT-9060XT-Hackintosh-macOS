@@ -2,10 +2,12 @@ SHELL := /bin/sh
 export TMPDIR := $(CURDIR)/.tmp
 export CLANG_MODULE_CACHE_PATH := $(TMPDIR)/clang-module-cache
 CC := xcrun clang
-BASE := -arch x86_64 -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -Iinclude -Iref/kernel
+# kernel ABI headers (vcn_service_abi.h): ref/kernel in the review tree, else the kernel source in this repo (AV1: 0.1.91+)
+KAMD ?= $(CURDIR)/../../kernel/navi48-bringup/src/amd
+BASE := -arch x86_64 -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -Iinclude -Iref/kernel -I$(KAMD)
 CFLAGS := $(BASE) -O2 -g -fvisibility=hidden
 SAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
-CORE := h264_stream vp9_stream hevc_stream validate nv12 bridge
+CORE := h264_stream vp9_stream hevc_stream av1_stream av1_grain validate nv12 bridge
 CORE_OBJS := $(addprefix build/,$(addsuffix .o,$(CORE)))
 TEST_OBJS := $(addprefix build/test_,$(addsuffix .o,$(CORE)))
 BUNDLE := build/Navi48VADriver.bundle
@@ -17,7 +19,7 @@ all: bundle build/libn48bridge.a build/test-host build/test-record build/test-cr
 build .tmp:
 	mkdir -p $@
 
-build/%.o: src/%.c $(wildcard include/*.h) ref/kernel/vcn_service_abi.h | build .tmp
+build/%.o: src/%.c $(wildcard include/*.h) | build .tmp
 	$(CC) $(CFLAGS) -c $< -o $@
 
 build/test_%.o: src/%.c $(wildcard include/*.h) tests/fail_alloc.h | build .tmp
@@ -78,7 +80,7 @@ clean:
 
 # ---- reviewer-written driver (16 Nov): build/n48/Navi48VADriver.bundle
 N48B := build/n48/Navi48VADriver.bundle
-N48SRC := src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/validate.c src/nv12.c src/bridge.c src/native_iokit.c src/surface_iokit.c src/n48enc_bits.c src/n48enc_kernel.c src/n48keep.c
+N48SRC := src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/av1_stream.c src/av1_grain.c src/validate.c src/nv12.c src/bridge.c src/native_iokit.c src/surface_iokit.c src/n48enc_bits.c src/n48enc_kernel.c src/n48keep.c
 n48: $(N48B)/Contents/MacOS/Navi48VADriver build/n48-fake
 $(N48B)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
 	mkdir -p $(N48B)/Contents/MacOS
@@ -95,8 +97,13 @@ N48R := build/rel/Navi48VADriver.bundle
 n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
 $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
 	mkdir -p $(N48R)/Contents/MacOS
-	sed -e 's|<string>0.0.1</string>|<string>0.5.11</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>511</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+	sed -e 's|<string>0.0.1</string>|<string>0.5.12</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>512</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
 	rm -rf $@.dSYM
 	codesign --force --sign - $(N48R)
 	codesign --verify --strict $(N48R)
+
+# ---- AV1 (kernel 0.1.91+): host tests + the VideoToolbox plug-in (../vtav1); no install target
+.PHONY: av1
+av1:
+	sh ../run-av1-tests.sh
