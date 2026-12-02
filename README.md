@@ -276,6 +276,12 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
 - Live-streaming sites with busy pages (Twitch, Kick: chat, emotes, their own players) still cost a lot of CPU in the browser and
   in WindowServer, although the video itself is decoded on the card: these pages draw into many new surfaces every second.
+- Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
+  your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
+  licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still
+  draws without the GPU (white windows, very slow UI) can be added by its process name (as in Activity Monitor):
+  `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "UAD Console"`
+  (`--deny "Name"` removes one, `--status` shows what reached the driver and what was left out).
 - Releases so far are development builds (no project signature yet).
 
 ## Contributing
