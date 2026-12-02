@@ -243,6 +243,28 @@ mark_apps_installed() {
 # user denied (exclude.txt). The copies stay, so a second install finds them too; the next uninstall replaces them.
 USER_APPS="$STATE/user-apps"
 APPS_DIR="$R/usr/local/navi48/apps"
+# rc6c: games switched by RDNA4 Vulkan Games (rdna4-vk-game.sh replace) point at /usr/local/navi48/vulkan; once that is gone they would
+# not start. Uninstall puts every user's original .app back from ~/Applications/RDNA4 Vulkan/Original apps (backup) (the tool's own
+# "restore": only the game's .app moves; data, saves untouched). Separate copies made with "make" are left; they stop working.
+vulkan_games_restore() {
+  tool="$R/usr/local/navi48/vulkan/rdna4-vk-game.sh"
+  [ -f "$tool" ] || return 0
+  for pf in "$R"/Users/*/"Applications/RDNA4 Vulkan/Original apps (backup)"/*.path; do
+    [ -f "$pf" ] || continue
+    out_root=$(dirname "$(dirname "$pf")"); game=$(cat "$pf")
+    case "$game" in /*.app) ;; *) continue ;; esac
+    [ -n "$R" ] && case "$game" in "$R"/*) ;; *) game="$R$game" ;; esac   # fake root (tests)
+    if [ -f "$game/Contents/Resources/rdna4-vulkan.txt" ]; then
+      if RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore "$game" >/dev/null 2>&1; then log "Vulkan game put back to its original: $game"
+      else log "WARNING: could not put back the original of $game (Steam: Verify integrity of game files brings it back)"; fi
+    fi
+  done
+  for d in "$R"/Users/*/"Applications/RDNA4 Vulkan"/*/.rdna4-vk-source; do
+    [ -f "$d" ] && log "note: the separate RDNA4 Vulkan copy in $(dirname "$d") no longer starts without the driver (remove it in Finder)"
+  done
+  return 0
+}
+
 apps_lists_save() {
   for f in allow.txt exclude.txt; do
     [ -f "$APPS_DIR/$f" ] && [ ! -L "$APPS_DIR/$f" ] || continue
@@ -371,7 +393,7 @@ do_plan() {
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
   [ -d "$P/navi48/apps" ] && { [ -f "$USER_APPS/allow.txt" ] || [ -f "$USER_APPS/exclude.txt" ]; } && echo "  your application lists from the last uninstall (allow.txt / exclude.txt in $USER_APPS) are merged back"
   echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall$([ -d "$REL/apps/RDNA4 Vulkan Games.app" ] && echo ", RDNA4 Vulkan Games")"
-  [ -f "$P/navi48/vulkan/libvulkan_radeon.dylib" ] && echo "  /usr/local/navi48/vulkan: RDNA4's own Vulkan driver (RADV) for games copied with RDNA4 Vulkan Games (no game is changed)"
+  [ -f "$P/navi48/vulkan/libvulkan_radeon.dylib" ] && echo "  /usr/local/navi48/vulkan: RDNA4's own Vulkan driver (RADV) for the Vulkan games you switch in RDNA4 Vulkan Games (only the game's .app is swapped; the original is kept)"
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
   sysvideo_check "$P"
@@ -786,6 +808,7 @@ do_uninstall() {
   fi
 
   apps_lists_save   # 0.1.92: before /usr/local/navi48 goes
+  vulkan_games_restore   # rc6c: before /usr/local/navi48/vulkan goes
   awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
     f=$(map_efi_path "$f")
     case "$f" in */EFI/OC/Kexts/*|*/EFI/OC/Tools/RDNA4|*/EFI/OC/config.plist.rdna4-pre|*/EFI/OC/rdna4-restore.txt|"$R"/Library/*|"$R"/usr/local/navi48*|"$R"/Applications/RDNA4/*) rm -rf "$f"; log "removed $f" ;; *) log "kept unexpected path $f" ;; esac

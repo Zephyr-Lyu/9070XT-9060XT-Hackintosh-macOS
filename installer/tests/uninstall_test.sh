@@ -115,6 +115,25 @@ mv "$root/Library/Application Support/RDNA4/receipt.txt.uninstalled-$(date +%Y%m
   fail "normal uninstall did not archive its receipt"
 assert_success_restore
 
+# rc6c: a Vulkan game switched by RDNA4 Vulkan Games gets its original .app back before /usr/local/navi48 goes.
+fixture vulkan "$AUDIT/vulkan/efi" "$AUDIT/vulkan/efi"
+mkdir -p "$root/usr/local/navi48/vulkan"
+cp "$ROOT/services/navi48/vulkan/rdna4-vk-game.sh" "$root/usr/local/navi48/vulkan/"
+game="$root/Users/tester/Library/Application Support/Steam/steamapps/common/Fake Game/Fake Game.app"
+bk="$root/Users/tester/Applications/RDNA4 Vulkan/Original apps (backup)"
+mkdir -p "$game/Contents/MacOS" "$game/Contents/Resources" "$bk/Fake Game.app/Contents/MacOS"
+printf 'radv\n' > "$game/Contents/Resources/rdna4-vulkan.txt"; printf 'switched\n' > "$game/Contents/MacOS/game"
+printf 'original\n' > "$bk/Fake Game.app/Contents/MacOS/game"
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string game" "$game/Contents/Info.plist" >/dev/null
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string game" "$bk/Fake Game.app/Contents/Info.plist" >/dev/null
+printf '%s\n' "/Users/tester/Library/Application Support/Steam/steamapps/common/Fake Game/Fake Game.app" > "$bk/Fake Game.path"
+run_uninstall
+expect_eq "$(cat "$game/Contents/MacOS/game")" 'original' 'switched Vulkan game was not put back'
+expect_absent "$game/Contents/Resources/rdna4-vulkan.txt"
+expect_absent "$bk/Fake Game.app"
+expect_absent "$root/usr/local/navi48"
+TESTS=$((TESTS + 1))
+
 # If the EFI had no previous driver, the installer-added driver must disappear.
 fixture added_only "$AUDIT/added_only/efi" "$AUDIT/added_only/efi"
 rm "$actual_mount/EFI/OC/Kexts/Navi48Bringup.kext.rdna4-old-test"
