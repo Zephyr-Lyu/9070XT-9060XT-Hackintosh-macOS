@@ -78,6 +78,10 @@ cmd_make() {
   if [ -n "$APPID" ]; then $PB -c "Add :LSEnvironment:SteamAppId string $APPID" -c "Add :LSEnvironment:SteamGameId string $APPID" "$I"; fi
   id="$($PB -c 'Print :CFBundleIdentifier' "$I" 2>/dev/null)"
   $PB -c "Set :CFBundleIdentifier ${id:-game}.rdna4vulkan" "$I" 2>/dev/null || $PB -c "Add :CFBundleIdentifier string game.rdna4vulkan" "$I"
+  # the Metal performance HUD (FPS) is a per-application preference: carry the original's over to the copy's new identifier
+  if [ -n "$id" ] && [ "$(defaults read "$id" MetalForceHudEnabled 2>/dev/null)" = 1 ]; then
+    defaults write "$id.rdna4vulkan" MetalForceHudEnabled -bool true 2>/dev/null && say "FPS display (Metal HUD) carried over from the original"
+  fi
   $PB -c "Delete :CFBundleDisplayName" "$I" 2>/dev/null || true
   $PB -c "Set :CFBundleName $NAME (RDNA4 Vulkan)" "$I" 2>/dev/null || true
   xattr -dr com.apple.quarantine "$COPY" 2>/dev/null || true
