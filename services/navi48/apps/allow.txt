@@ -18,3 +18,6 @@ heaven_x64.macos
 browser_x64.macos
 # PhoneCam (github.com/ekremx25/phonecam): phone camera / microphone / speaker; on the list it decodes the phone video on the card
 PhoneCam
+# Safari's GPU process: draws Safari's pages with Metal and decodes its video (AV1, VP9, H.264, HEVC) on the card. The driver keys on
+# the first 16 characters of the process name, so this one entry also covers Safari's other WebKit helpers ("com.apple.WebKit").
+com.apple.WebKit.GPU
