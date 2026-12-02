@@ -193,7 +193,8 @@ VP9 / H.264 / HEVC in software; everything else works as before.
 - **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
   these browsers **AV1** instead of VP9:
   1. install the **Tampermonkey** extension ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo));
-  2. Edge: `edge://extensions` -> Tampermonkey -> **Details** -> turn on **Allow user scripts**;
+  2. open the extension page (Edge: `edge://extensions`, Chrome / Brave / Opera: `chrome://extensions`) -> Tampermonkey ->
+     **Details** -> turn on **Allow user scripts**;
   3. open [youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)
      and click **Install** in Tampermonkey (RDNA4 Control 1.2 has a button for this under **Video**).
 - **YouTube live streams have no AV1**: they stay VP9 in every browser (on the card, as above).
@@ -213,8 +214,8 @@ Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 de
 > %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
 > (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür, Safari
 > yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da VP9 zaten kartta çözülür; kullanıcı betiği yalnızca
-> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), Edge'de `edge://extensions` -> Tampermonkey ->
-> Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
+> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), eklenti sayfasında (Edge: `edge://extensions`, Chrome:
+> `chrome://extensions`) Tampermonkey -> Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
 > yayınlarında AV1 yoktur, VP9 kalır (o da kartta). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
 > 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.
 

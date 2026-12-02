@@ -290,7 +290,7 @@ struct VideoView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("YouTube'da AV1").font(.headline)
-                    Text("Safari: hiçbir şey gerekmez. YouTube AV1'i (ya da VP9'u) kendisi gönderir; AV1, VP9 ve H.264 / HEVC kartta çözülür.\nEdge / Chrome: YouTube VP9 gönderir (o da kartta donanımla çözülür). Kullanıcı betiği yalnızca YouTube'un AV1 göndermesi içindir: Tampermonkey eklentisini kur, Edge'de edge://extensions -> Tampermonkey -> Ayrıntılar -> \"Allow user scripts\" (Kullanıcı betiklerine izin ver) aç, sonra aşağıdaki düğmeye bas ve Tampermonkey'nin açtığı sayfada Yükle'ye bas.\nYouTube canlı yayınlarında AV1 yoktur, VP9 kalır (o da kartta).\nKontrol: videoya sağ tık -> Stats for nerds -> Codecs satırında av01 (ya da vp09).")
+                    Text("Safari: hiçbir şey gerekmez. YouTube AV1'i (ya da VP9'u) kendisi gönderir; AV1, VP9 ve H.264 / HEVC kartta çözülür.\nEdge / Chrome: YouTube VP9 gönderir (o da kartta donanımla çözülür). Kullanıcı betiği yalnızca YouTube'un AV1 göndermesi içindir: Tampermonkey eklentisini kur, eklenti sayfasında (Edge: edge://extensions, Chrome: chrome://extensions) -> Tampermonkey -> Ayrıntılar -> \"Allow user scripts\" (Kullanıcı betiklerine izin ver) aç, sonra aşağıdaki düğmeye bas ve Tampermonkey'nin açtığı sayfada Yükle'ye bas.\nYouTube canlı yayınlarında AV1 yoktur, VP9 kalır (o da kartta).\nKontrol: videoya sağ tık -> Stats for nerds -> Codecs satırında av01 (ya da vp09).")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button("Edge/Chrome için YouTube AV1 yardımcısını kur") { m.openYouTubeAV1Helper() }
