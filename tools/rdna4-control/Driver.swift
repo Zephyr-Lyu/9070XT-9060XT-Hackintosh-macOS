@@ -5,11 +5,16 @@
 //     from the thermal controller registers; reading them costs the GPU nothing).
 //   - Navi48Bringup's registry properties: the fan setting in force, busy boost, idle fix, GFX clock minimum.
 //   - NVRAM (IODeviceTree:/options): the settings saved for the next boot.
+//   - Video: VideoToolbox's answer for hardware AV1 decode, the AV1 plug-in's Info.plist in /System/Library/Video/Plug-Ins,
+//     the /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle symlinks that let Safari's GPU process load Metal and the
+//     video driver, `csrutil authenticated-root status`.
 // Writes (through macOS's own administrator dialog; this app never sees the password): only the driver's own NVRAM keys
 //   navi48-fan-curve, navi48-fan-zero, navi48-boost, and the boot guard's file nb/always-gfxmin + navi48-gfxmin.
 // Everything written takes effect at the next restart: the kernel driver applies fan and clock settings only at boot.
 import Foundation
 import IOKit
+import CoreMedia
+import VideoToolbox
 
 struct LiveSample: Identifiable, Equatable {
     let id = UUID()
@@ -87,6 +92,76 @@ enum Driver {
         var err: NSDictionary?
         NSAppleScript(source: "tell application \"System Events\" to restart")?.executeAndReturnError(&err)
     }
+
+    // ---- video (read only) ----
+    static let av1PluginPath = "/System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle"
+    static let metalLinkPath = "/Library/GPUBundles/Navi48Metal.bundle"
+    static let metalRealPath = "/Library/GPUBundles/.Navi48Metal.bundle.real"   // the installer keeps the real folder here
+    static let vaDriverLinkPath = "/Library/GPUBundles/Navi48VADriver.bundle"
+    static let vaDriverRealPath = "/Library/GPUBundles/.Navi48VADriver.bundle.real"
+    static let systemExtensionsDir = "/System/Library/Extensions/"
+    static let youtubeAV1ScriptURL = URL(string: "https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js")!
+
+    private static func bundleVersion(_ bundle: String) -> String? {
+        guard let p = NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist") else { return nil }
+        return p["CFBundleVersion"] as? String
+    }
+
+    static func videoStatus() -> VideoStatus {
+        var s = VideoStatus()
+        s.hardwareAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+
+        if let p = NSDictionary(contentsOfFile: av1PluginPath + "/Contents/Info.plist") {
+            let short = p["CFBundleShortVersionString"] as? String, build = p["CFBundleVersion"] as? String
+            s.av1Plugin = [short, build.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+            if s.av1Plugin?.isEmpty ?? true { s.av1Plugin = "sürümü okunamadı" }
+        }
+
+        let out = run("/usr/bin/csrutil", ["authenticated-root", "status"]).lowercased()
+        s.authRootDisabled = out.contains("disabled") ? true : out.contains("enabled") ? false : nil
+
+        (s.safariMetal, s.safariReason) = safariLink(name: "Navi48Metal", link: metalLinkPath, real: metalRealPath,
+                                                     what: "Metal sürücüsü", without: "Safari yazılımla çizer")
+        (s.safariVideo, s.safariVideoReason) = safariLink(name: "Navi48VADriver", link: vaDriverLinkPath, real: vaDriverRealPath,
+                                                          what: "Video sürücüsü", without: "Safari H.264 / HEVC'yi yazılımla çözer")
+        return s
+    }
+
+    // Safari's GPU process maps code only from /System/Library/Extensions: the GPUBundles entry must be a symlink to a copy there, and
+    // that copy must be the same build as the real folder (otherwise Safari runs an old driver). Same rule for Metal and the video driver.
+    private static func safariLink(name: String, link: String, real: String, what: String, without: String) -> (Bool, String) {
+        let fm = FileManager.default
+        if let dest = try? fm.destinationOfSymbolicLink(atPath: link) {
+            if !dest.hasPrefix(systemExtensionsDir) { return (false, "bağlantı /System/Library/Extensions dışını gösteriyor (\(dest))") }
+            guard let sysV = bundleVersion(dest) else { return (false, "bağlantının gösterdiği \(dest) yok") }
+            guard let realV = bundleVersion(real) else { return (false, "asıl klasör \(real) yok") }
+            if sysV == realV { return (true, "\(name) \(sysV), sistem kopyası güncel") }
+            return (false, "sistem kopyası \(sysV), sürücü \(realV): kopya eski (yeniden kurulum gerekiyor)")
+        }
+        if fm.fileExists(atPath: link) {
+            return (false, "\(name).bundle normal klasör, Safari'nin GPU işlemi onu yükleyemiyor (\(without))")
+        }
+        return (false, "\(what) (\(link)) bulunamadı")
+    }
+
+    private static func run(_ tool: String, _ args: [String]) -> String {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = args
+        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+        guard (try? p.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+struct VideoStatus: Equatable {
+    var hardwareAV1 = false
+    var av1Plugin: String? = nil          // version text; nil = not installed
+    var authRootDisabled: Bool? = nil     // nil = csrutil gave no answer
+    var safariMetal = false
+    var safariReason = ""
+    var safariVideo = false               // Navi48VADriver link for Safari (H.264 / HEVC in Safari's GPU process)
+    var safariVideoReason = ""
 }
 
 // ---- the fan curve and the kernel's rules for it (n48_fan_pure.h) ----

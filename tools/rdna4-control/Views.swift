@@ -1,4 +1,4 @@
-// Views.swift - the window (Monitor / Fan / Performance) and the menu bar item.
+// Views.swift - the window (Monitor / Fan / Performance / Video) and the menu bar item.
 import SwiftUI
 import Charts
 
@@ -40,6 +40,7 @@ struct MainView: View {
                 MonitorView().tabItem { Label("İzleme", systemImage: "thermometer.medium") }
                 FanView().tabItem { Label("Fan", systemImage: "fanblades") }
                 PerformanceView().tabItem { Label("Performans", systemImage: "speedometer") }
+                VideoView().tabItem { Label("Video", systemImage: "play.rectangle") }
             }
             .padding()
             FooterView()
@@ -251,5 +252,69 @@ struct PerformanceView: View {
             Spacer()
         }
         .onAppear { if let g = m.gfxMinSaved { gfxMin = Double(g); gfxMinOn = true } else { gfxMinOn = false } }
+    }
+}
+
+// ---------------- Video (read only) ----------------
+struct VideoView: View {
+    @EnvironmentObject var m: Model
+    var body: some View {
+        let v = m.video
+        VStack(alignment: .leading, spacing: 16) {
+            GroupBox("AV1 / VP9 donanım çözme") {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Donanımla AV1 (VideoToolbox)").foregroundStyle(.secondary)
+                        StatusText(ok: v.hardwareAV1, text: v.hardwareAV1 ? "var" : "yok (AV1 videolar işlemcide çözülür)")
+                    }
+                    GridRow {
+                        Text("AV1 eklentisi").foregroundStyle(.secondary)
+                        StatusText(ok: v.av1Plugin != nil, text: v.av1Plugin.map { "kurulu, sürüm \($0)" } ?? "kurulu değil (\(Driver.av1PluginPath))")
+                    }
+                    GridRow {
+                        Text("Metal for Safari").foregroundStyle(.secondary)
+                        StatusText(ok: v.safariMetal, text: (v.safariMetal ? "açık: " : "kapalı: ") + v.safariReason)
+                    }
+                    GridRow {
+                        Text("Video sürücüsü Safari için").foregroundStyle(.secondary)
+                        StatusText(ok: v.safariVideo, text: (v.safariVideo ? "açık: " : "kapalı: ") + v.safariVideoReason)
+                    }
+                    GridRow {
+                        Text("authenticated-root").foregroundStyle(.secondary)
+                        Text(v.authRootDisabled.map { $0 ? "kapalı (eklenti ve Safari düzeltmesi kurulabilir)" : "açık (sistem birimine yazılamaz: eklenti ve Safari düzeltmesi kurulamaz)" } ?? "?")
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            }
+            Text("Eklenti ve Safari düzeltmesi sistem biriminde durur; kurulum programı bunları yalnızca authenticated-root kapalıyken (isteğe bağlı) kurar. O zaman Safari AV1, VP9 (YouTube canlı yayınları dahil) ve H.264 / HEVC'yi kartta çözer. Yoksa AV1 işlemcide çözülür, Safari yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("YouTube'da AV1").font(.headline)
+                    Text("Safari: hiçbir şey gerekmez. YouTube AV1'i (ya da VP9'u) kendisi gönderir; AV1, VP9 ve H.264 / HEVC kartta çözülür.\nEdge / Chrome: YouTube VP9 gönderir (o da kartta donanımla çözülür). Kullanıcı betiği yalnızca YouTube'un AV1 göndermesi içindir: Tampermonkey eklentisini kur, Edge'de edge://extensions -> Tampermonkey -> Ayrıntılar -> \"Allow user scripts\" (Kullanıcı betiklerine izin ver) aç, sonra aşağıdaki düğmeye bas ve Tampermonkey'nin açtığı sayfada Yükle'ye bas.\nYouTube canlı yayınlarında AV1 yoktur, VP9 kalır (o da kartta).\nKontrol: videoya sağ tık -> Stats for nerds -> Codecs satırında av01 (ya da vp09).")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Edge/Chrome için YouTube AV1 yardımcısını kur") { m.openYouTubeAV1Helper() }
+                        Spacer()
+                    }
+                    Text("Betiği varsayılan tarayıcıda açar (GitHub, tools/youtube-av1). Betik, AV1 ayrıştırıcısı ve eklenti yapısı github.com/wh0ami7/vcn-video-decoders'tan (MIT, DrogaBox & Izzy).")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(6)
+            }
+            HStack {
+                Text("Sınırlar: en fazla 4096x2304; AV1'de 12-bit, 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Yenile") { m.refreshVideo() }
+            }
+            Spacer()
+        }
+        .onAppear { m.refreshVideo() }
+    }
+}
+
+struct StatusText: View {
+    let ok: Bool; let text: String
+    var body: some View {
+        Label(text, systemImage: ok ? "checkmark.circle.fill" : "xmark.circle")
+            .foregroundStyle(ok ? Color.green : Color.orange).lineLimit(2).textSelection(.enabled)
     }
 }

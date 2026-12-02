@@ -41,6 +41,9 @@ AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot
 - **Firefox:** open `about:config` and set `media.av1.enabled` to `false`.
 - **Safari:** nothing to do; Safari decodes through macOS's VideoToolbox, which offers no AV1 here, so YouTube does not send it AV1.
 
+**Exception:** with `authenticated-root` disabled the driver decodes AV1 on the card too, and Safari uses the card for AV1, VP9 and
+H.264 / HEVC: then skip this step (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)).
+
 Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
 
 **3. Sleep (RX 9070 / 9070 XT): wake with the POWER BUTTON.** Apple menu > Sleep really puts the Mac to sleep, as often as you
@@ -69,6 +72,9 @@ kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
 - **Firefox:** `about:config` sayfasında `media.av1.enabled` değerini `false` yapın.
 - **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
 
+**İstisna:** `authenticated-root` kapalıysa sürücü AV1'i de kartta çözer ve Safari AV1, VP9 ve H.264 / HEVC için kartı kullanır: o
+zaman bu adımı atlayın (bkz. [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)).
+
 Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
 
 **3. Uyku (RX 9070 / 9070 XT): GÜÇ TUŞUYLA uyandırın.** Apple menüsü > Uyut Mac'i gerçekten uyutur, istediğiniz kadar (rc5c).
@@ -95,7 +101,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 | Metal | Metal 3 for apps (Metal 4 layer for applications), OpenGL through Apple's GL-on-Metal renderer |
 | WebGL | Google Maps (vector map) in Edge: 3D textures and their mipmaps, MSAA, integer vertex attributes (Navi48Metal 231-234) |
 | Scaled HiDPI | 4K in a scaled mode (e.g. 3008x1692): only finished frames reach the screen (glass sidebars no longer flicker; Navi48Metal 235) |
-| Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime |
+| Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime. AV1 (8/10-bit, up to 4096x2304) in Safari and Edge; Safari also VP9 (YouTube live) and H.264 / HEVC on the card, see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge) |
 | Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
 | Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
 | Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
@@ -148,6 +154,65 @@ Use `0` to turn it off, not `nvram -d`: on some machines a deleted key comes bac
 > fan sessiz; ağır oyunlarda FPS biraz düşebilir. RDNA4 Control'dan (Performans -> Busy boost) ya da yukarıdaki komutla
 > değiştirip yeniden başlatın: `0` = kapalı, `2` = açık.
 
+### AV1 hardware decoding (YouTube, Safari, Edge)
+
+Kernel driver 0.1.91 decodes AV1 on the RX 9070 XT's video engine (VCN 5.0): 8-bit and 10-bit, film grain, up to 4096x2304.
+macOS sees it through our VideoToolbox plug-in `Navi48AV1Decoder.bundle` (0.2.1) in `/System/Library/Video/Plug-Ins`, so every
+app that asks VideoToolbox for AV1 gets the card. The same plug-in carries a second decoder for **VP9** (profile 0 / 2, 8- and
+10-bit): Safari decodes VP9 inside its GPU process, where Apple's own VP9 path does not reach our card.
+
+**Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra** when `authenticated-root`
+is disabled (see the requirement below).
+
+Measured on the developers' RX 9070 XT:
+
+| | |
+|---|---|
+| Correctness | AV1: 17 test streams bit-exact against dav1d; VP9: 11 streams, every picture bit-exact against FFmpeg |
+| Speed | one 4K picture in 2.6 ms (AV1 8-bit) / 3.8 ms (AV1 10-bit) / 2.4 ms (VP9 8-bit) |
+| YouTube in Safari (AV1) | Safari's GPU process ~100 % -> 2.6 % CPU, WindowServer 30-46 % -> 11 %, AV1 plug-in ~0.6-1.5 % |
+| YouTube live in Safari (VP9) | Safari's GPU process 62-100 % -> ~4 % CPU |
+| 4K60 H.264 in Safari | ~4 % CPU, decoded on the card (no software decoder in Safari's GPU process) |
+
+**Requirement: `authenticated-root` disabled.** The plug-in and the Safari fixes live on the system volume: the plug-in in
+`/System/Library/Video/Plug-Ins`, and copies of `Navi48Metal.bundle` and of the video driver `Navi48VADriver.bundle` in
+`/System/Library/Extensions`, with `/Library/GPUBundles/Navi48Metal.bundle` and `/Library/GPUBundles/Navi48VADriver.bundle`
+turned into symlinks to them (Safari's GPU process loads drivers only from there; the boot guard checks both links at every start).
+macOS lets anything be written there only while `authenticated-root` is disabled. The installer never changes this setting: it
+adds the plug-in and the Safari copies only when it finds `authenticated-root` already disabled (and says so in its plan
+otherwise). To disable it: in OpenCore add bit `0x800` (`CSR_ALLOW_UNAUTHENTICATED_ROOT`) to `csr-active-config` (the installer's
+`03000000` becomes `03080000`) and restart. Without it AV1 videos are decoded in software, and Safari keeps drawing and decoding
+VP9 / H.264 / HEVC in software; everything else works as before.
+
+- **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
+- **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
+  these browsers **AV1** instead of VP9:
+  1. install the **Tampermonkey** extension;
+  2. Edge: `edge://extensions` -> Tampermonkey -> **Details** -> turn on **Allow user scripts**;
+  3. open [youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)
+     and click **Install** in Tampermonkey (RDNA4 Control 1.2 has a button for this under **Video**).
+- **YouTube live streams have no AV1**: they stay VP9 in every browser (on the card, as above).
+- **Check:** right-click the video -> **Stats for nerds**: the codec line shows `av01` (or `vp09`). RDNA4 Control -> Video shows
+  whether hardware AV1, the plug-in, Metal for Safari and the video driver for Safari are on.
+- **Limits:** at most 4096x2304; AV1 12-bit, 4:4:4 and superres streams, VP9 profile 1 / 3 (4:2:2, 4:4:4) and 12-bit go to software
+  decoding.
+- **Undo:** Applications -> RDNA4 -> **RDNA4 Uninstall** removes the plug-in and the Safari copies along with the rest of the driver.
+
+Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 decoder's) and the user script come from
+[wh0ami7/vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) (MIT, DrogaBox & Izzy).
+
+> **Türkçe:** Çekirdek sürücüsü 0.1.91 ile RX 9070 XT, AV1'i (8/10-bit, film grain, en fazla 4096x2304) kartta çözer; aynı eklenti
+> (`Navi48AV1Decoder.bundle` 0.2.1) VP9'u da (profil 0 / 2, 8/10-bit) Safari'nin GPU işleminde kartta çözer. `authenticated-root`
+> kapalıysa **Safari AV1, VP9 (YouTube canlı yayınları dahil) ve H.264 / HEVC'yi hiçbir ek şey gerekmeden kartta çözer.** Ölçümler:
+> YouTube'da (AV1) Safari'nin GPU işlemi ~%100'den %2,6 CPU'ya, WindowServer %30-46'dan %11'e; YouTube canlı yayında (VP9) GPU işlemi
+> %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
+> (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür, Safari
+> yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da VP9 zaten kartta çözülür; kullanıcı betiği yalnızca
+> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun, Edge'de `edge://extensions` -> Tampermonkey ->
+> Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
+> yayınlarında AV1 yoktur, VP9 kalır (o da kartta). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
+> 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.
+
 ## Repository layout
 
 | Folder | What | Licence |
@@ -165,7 +230,8 @@ Use `0` to turn it off, not `nvram -d`: on some machines a deleted key comes bac
 | `services` | boot-time services (boot guard, desktop start, video capabilities, application allow-list) | MIT |
 | `installer` | the one-click installer, settings, report and uninstall apps, release builder | MIT |
 | `tools/navi4xprobe` | a read-only identification kext for testers with new cards | MIT |
-| `tools/rdna4-control` | `RDNA4 Control.app`: fan curve editor, live hot spot / fan graph and menu-bar readout, busy boost, GPU clock floor (DMG in Releases) | MIT |
+| `tools/rdna4-control` | `RDNA4 Control.app`: fan curve editor, live hot spot / fan graph and menu-bar readout, busy boost, GPU clock floor, AV1 / Safari video status (DMG in Releases) | MIT |
+| `tools/youtube-av1` | `youtube-prefer-av1.user.js`: Tampermonkey script that makes YouTube send AV1 to Edge / Chrome (from wh0ami7/vcn-video-decoders) | MIT |
 | `tools/adobe-amd` | Adobe AMD Fix: automatic MKL patch so Photoshop / Premiere / Media Encoder run on AMD Ryzen, re-applied after every Adobe update; optional AdobeWatch (DMG in Releases) | MIT |
 | `tools/smcnavi48gpu` | `SMCNavi48GPU.kext` (VirtualSMC plugin: GPU temperatures as SMC keys) and the `n48smu` service that feeds it | MIT |
 | `docs` | design notes (RX 9060 XT plan, fan code review) | MIT |
@@ -198,7 +264,7 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   while its shader is translated (the public package ships no ready-made shader cache).
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
-- Safari does not use the card.
+- Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
 - Releases so far are development builds (no project signature yet).
 

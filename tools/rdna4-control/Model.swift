@@ -1,6 +1,7 @@
 // Model.swift - the app state: live samples every second, driver state every 5 s, the edited settings.
 import Foundation
 import SwiftUI
+import AppKit
 
 @MainActor
 final class Model: ObservableObject {
@@ -18,6 +19,7 @@ final class Model: ObservableObject {
     @Published var gfxMinInForce = ""
     @Published var kernelVersion = "?"
     @Published var metalVersion = "?"
+    @Published var video = VideoStatus()     // read when the Video tab opens and on its Refresh button
 
     // saved for the next boot (NVRAM / guard file)
     @Published var curveSaved: FanCurve? = nil
@@ -43,6 +45,10 @@ final class Model: ObservableObject {
             Task { @MainActor in self?.sample() }
         }
     }
+
+    func refreshVideo() { video = Driver.videoStatus() }
+
+    func openYouTubeAV1Helper() { NSWorkspace.shared.open(Driver.youtubeAV1ScriptURL) }
 
     func sample() {
         if let r = Driver.readLive() {
