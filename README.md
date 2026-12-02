@@ -46,7 +46,7 @@ Since rc6a the card decodes **AV1** in hardware (with `authenticated-root` disab
   1. install the **Tampermonkey** extension: [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave and Opera use the Chrome one);
   2. open the browser's extension page (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Details** -> turn on
      **Allow user scripts**;
-  3. open **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** and click **Install** in Tampermonkey (RDNA4 Control 1.2 -> **Video** has a
+  3. open **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** and click **Install** in Tampermonkey (RDNA4 Control 1.2.1 -> **Video** has a
      button for this).
 - **Firefox:** decodes AV1 on the CPU; set `media.av1.enabled` to `false` in `about:config` so YouTube sends it VP9.
 
@@ -77,7 +77,7 @@ her durumda kartta çözülür.
   1. **Tampermonkey** eklentisini kurun: [Edge Eklentileri](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Mağazası](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave ve Opera Chrome'dakini kullanır);
   2. tarayıcının eklenti sayfasında (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Ayrıntılar** ->
      **"Kullanıcı betiklerine izin ver"** (Allow user scripts) anahtarını açın;
-  3. **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** bağlantısını açıp Tampermonkey'de **Yükle**'ye basın (RDNA4 Control 1.2 -> **Video**
+  3. **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** bağlantısını açıp Tampermonkey'de **Yükle**'ye basın (RDNA4 Control 1.2.1 -> **Video**
      sekmesindeki düğme de açar).
 - **Firefox:** AV1'i işlemcide çözer; `about:config` sayfasında `media.av1.enabled` değerini `false` yapın, YouTube VP9 göndersin.
 

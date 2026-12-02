@@ -76,7 +76,7 @@ final class Model: ObservableObject {
         }
         boostInForce = (Driver.bringupProperty("Navi48,BusyBoost") ?? "").hasPrefix("on")
         let ix = Driver.bringupProperty("Navi48,IdleX") ?? ""
-        idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "kapalı (kart masaüstünde de tam saatte)" : "açık (kart boşta dinleniyor)"
+        idleFix = ix.hasPrefix("armed 0") || ix.isEmpty ? "off (the card stays at full clock on the desktop too)" : "on (the card rests when idle)"
         gfxMinInForce = Driver.bringupProperty("Navi48,GfxClockMinimum") ?? "?"
 
         curveSaved = Driver.nvram("navi48-fan-curve").flatMap { FanCurve($0) }
@@ -88,38 +88,38 @@ final class Model: ObservableObject {
     /// Settings saved but not in force yet (they need a restart).
     var pendingChanges: [String] {
         var out: [String] = []
-        if curveSaved != curveInForce { out.append("Fan eğrisi") }
-        if let z = zeroSaved, z != zeroInForce { out.append("Fanların durması") }
+        if curveSaved != curveInForce { out.append("Fan curve") }
+        if let z = zeroSaved, z != zeroInForce { out.append("Fan stop") }
         if boostSaved != boostInForce { out.append("Busy boost") }
         if let g = gfxMinSaved {
-            if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU saat alt sınırı") }
-        } else if gfxMinInForce.contains("MHz") { out.append("GPU saat alt sınırı") }
+            if !gfxMinInForce.hasPrefix("\(g) MHz") { out.append("GPU clock floor") }
+        } else if gfxMinInForce.contains("MHz") { out.append("GPU clock floor") }
         return out
     }
 
     // ---- saving ----
     private func save(_ commands: [String], what: String) {
         busy = true; message = nil
-        let err = Driver.runAsAdmin(commands, prompt: "RDNA4 Control: \(what) kaydedilecek (yeniden başlatınca geçerli olur).")
+        let err = Driver.runAsAdmin(commands, prompt: "RDNA4 Control will save: \(what) (takes effect after a restart).")
         busy = false
         refreshState()
-        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Vazgeçildi, hiçbir şey değişmedi." : "Kaydedilemedi: \(err)" }
-        else { message = "\(what) kaydedildi. Yeniden başlatınca geçerli olur." }
+        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not save: \(err)" }
+        else { message = "\(what) saved. It takes effect after a restart." }
     }
 
     func saveCurve() {
         guard editCurve.problem(limits) == nil else { return }
-        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan eğrisi")
+        save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan curve")
     }
-    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Otomatik fan") }
-    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan durma ayarı") }
-    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram navi48-boost=0"], what: on ? "Busy boost (açık)" : "Busy boost (kapalı)") }
+    func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan") }
+    func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan stop setting") }
+    func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram navi48-boost=0"], what: on ? "Busy boost (on)" : "Busy boost (off)") }
     func saveGfxMin(_ mhz: Int?) {
         if let mhz {
             guard (300...2000).contains(mhz) else { return }
-            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: "GPU saat alt sınırı (\(mhz) MHz)")
+            save(["/bin/echo \(mhz) > /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=\(mhz)"], what: "GPU clock floor (\(mhz) MHz)")
         } else {
-            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: "GPU saat alt sınırı (kapalı)")
+            save(["/bin/rm -f /usr/local/navi48/nb/always-gfxmin", "/usr/sbin/nvram navi48-gfxmin=0"], what: "GPU clock floor (off)")
         }
     }
 }

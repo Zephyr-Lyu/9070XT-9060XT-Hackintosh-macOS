@@ -82,7 +82,7 @@ enum Driver {
         let p = prompt.replacingOccurrences(of: "\"", with: "'")
         let source = "do shell script \"\(escaped)\" with administrator privileges with prompt \"\(p)\""
         var err: NSDictionary?
-        guard let s = NSAppleScript(source: source) else { return "AppleScript oluşturulamadı" }
+        guard let s = NSAppleScript(source: source) else { return "Could not create the AppleScript" }
         _ = s.executeAndReturnError(&err)
         if let err { return (err[NSAppleScript.errorMessage] as? String) ?? "\(err)" }
         return nil
@@ -114,16 +114,16 @@ enum Driver {
         if let p = NSDictionary(contentsOfFile: av1PluginPath + "/Contents/Info.plist") {
             let short = p["CFBundleShortVersionString"] as? String, build = p["CFBundleVersion"] as? String
             s.av1Plugin = [short, build.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
-            if s.av1Plugin?.isEmpty ?? true { s.av1Plugin = "sürümü okunamadı" }
+            if s.av1Plugin?.isEmpty ?? true { s.av1Plugin = L("sürümü okunamadı", "version unreadable") }
         }
 
         let out = run("/usr/bin/csrutil", ["authenticated-root", "status"]).lowercased()
         s.authRootDisabled = out.contains("disabled") ? true : out.contains("enabled") ? false : nil
 
         (s.safariMetal, s.safariReason) = safariLink(name: "Navi48Metal", link: metalLinkPath, real: metalRealPath,
-                                                     what: "Metal sürücüsü", without: "Safari yazılımla çizer")
+                                                     what: L("Metal sürücüsü", "Metal driver"), without: L("Safari yazılımla çizer", "Safari draws in software"))
         (s.safariVideo, s.safariVideoReason) = safariLink(name: "Navi48VADriver", link: vaDriverLinkPath, real: vaDriverRealPath,
-                                                          what: "Video sürücüsü", without: "Safari H.264 / HEVC'yi yazılımla çözer")
+                                                          what: L("Video sürücüsü", "Video driver"), without: L("Safari H.264 / HEVC'yi yazılımla çözer", "Safari decodes H.264 / HEVC in software"))
         return s
     }
 
@@ -132,16 +132,16 @@ enum Driver {
     private static func safariLink(name: String, link: String, real: String, what: String, without: String) -> (Bool, String) {
         let fm = FileManager.default
         if let dest = try? fm.destinationOfSymbolicLink(atPath: link) {
-            if !dest.hasPrefix(systemExtensionsDir) { return (false, "bağlantı /System/Library/Extensions dışını gösteriyor (\(dest))") }
-            guard let sysV = bundleVersion(dest) else { return (false, "bağlantının gösterdiği \(dest) yok") }
-            guard let realV = bundleVersion(real) else { return (false, "asıl klasör \(real) yok") }
-            if sysV == realV { return (true, "\(name) \(sysV), sistem kopyası güncel") }
-            return (false, "sistem kopyası \(sysV), sürücü \(realV): kopya eski (yeniden kurulum gerekiyor)")
+            if !dest.hasPrefix(systemExtensionsDir) { return (false, L("bağlantı /System/Library/Extensions dışını gösteriyor (\(dest))", "the link points outside /System/Library/Extensions (\(dest))")) }
+            guard let sysV = bundleVersion(dest) else { return (false, L("bağlantının gösterdiği \(dest) yok", "\(dest) (the link target) is missing")) }
+            guard let realV = bundleVersion(real) else { return (false, L("asıl klasör \(real) yok", "the real folder \(real) is missing")) }
+            if sysV == realV { return (true, L("\(name) \(sysV), sistem kopyası güncel", "\(name) \(sysV), system copy up to date")) }
+            return (false, L("sistem kopyası \(sysV), sürücü \(realV): kopya eski (yeniden kurulum gerekiyor)", "system copy \(sysV), driver \(realV): the copy is old (reinstall needed)"))
         }
         if fm.fileExists(atPath: link) {
-            return (false, "\(name).bundle normal klasör, Safari'nin GPU işlemi onu yükleyemiyor (\(without))")
+            return (false, L("\(name).bundle normal klasör, Safari'nin GPU işlemi onu yükleyemiyor (\(without))", "\(name).bundle is a plain folder, Safari's GPU process cannot load it (\(without))"))
         }
-        return (false, "\(what) (\(link)) bulunamadı")
+        return (false, L("\(what) (\(link)) bulunamadı", "\(what) (\(link)) not found"))
     }
 
     private static func run(_ tool: String, _ args: [String]) -> String {
@@ -189,15 +189,15 @@ struct FanCurve: Equatable {
 
     /// The same checks the kernel makes before it uploads a curve (it checks again at boot against the board's own limits).
     func problem(_ l: Limits) -> String? {
-        guard points.count == Self.pointCount else { return "Eğride tam 5 nokta olmalı." }
+        guard points.count == Self.pointCount else { return "The curve must have exactly 5 points." }
         for (i, p) in points.enumerated() {
-            if p.temp < l.tempMin || p.temp > l.tempMax { return "Nokta \(i + 1): sıcaklık \(l.tempMin)–\(l.tempMax) °C arasında olmalı." }
-            if p.pwm < l.pwmMin || p.pwm > l.pwmMax { return "Nokta \(i + 1): fan %\(l.pwmMin)–%\(l.pwmMax) arasında olmalı." }
-            if i > 0 && p.temp <= points[i - 1].temp { return "Nokta \(i + 1): sıcaklık bir öncekinden yüksek olmalı." }
-            if i > 0 && p.pwm < points[i - 1].pwm { return "Nokta \(i + 1): fan bir öncekinden düşük olamaz." }
+            if p.temp < l.tempMin || p.temp > l.tempMax { return "Point \(i + 1): temperature must be between \(l.tempMin) and \(l.tempMax) °C." }
+            if p.pwm < l.pwmMin || p.pwm > l.pwmMax { return "Point \(i + 1): fan must be between \(l.pwmMin) and \(l.pwmMax) %." }
+            if i > 0 && p.temp <= points[i - 1].temp { return "Point \(i + 1): temperature must be higher than the previous point." }
+            if i > 0 && p.pwm < points[i - 1].pwm { return "Point \(i + 1): fan cannot be lower than the previous point." }
         }
-        if points[4].pwm < 50 { return "Son nokta en az %50 olmalı (sürücünün güvenlik kuralı)." }
-        if points[4].temp > 95 { return "Son nokta en fazla 95 °C olabilir (sürücünün güvenlik kuralı)." }
+        if points[4].pwm < 50 { return "The last point must be at least 50 % (driver safety rule)." }
+        if points[4].temp > 95 { return "The last point can be at most 95 °C (driver safety rule)." }
         return nil
     }
 
@@ -214,9 +214,9 @@ struct FanCurve: Equatable {
     }
 
     static let presets: [(name: String, curve: FanCurve?, note: String)] = [
-        ("Sessiz", FanCurve("56:30,66:37,76:46,82:54,86:60"), "Eski sessiz eğri: fan en fazla %60 (~2400 rpm). Oyunda 90 °C üstüne çıkabilir."),
-        ("Dengeli", FanCurve("56:30,66:37,76:46,84:62,90:85"), "Masaüstünde sessiz, 84 °C üstünde fan hızlanır. Önerilen."),
-        ("Serin", FanCurve("40:35,55:50,65:65,75:80,85:100"), "Kart serin kalır, fan sesi daha çok."),
-        ("Otomatik", nil, "Kartın kendi eğrisi (sürücü hiçbir eğri yüklemez)."),
+        ("Quiet", FanCurve("56:30,66:37,76:46,82:54,86:60"), "Old quiet curve: fan at most 60 % (~2400 rpm). Can go above 90 °C in games."),
+        ("Balanced", FanCurve("56:30,66:37,76:46,84:62,90:85"), "Quiet on the desktop, the fan speeds up above 84 °C. Recommended."),
+        ("Cool", FanCurve("40:35,55:50,65:65,75:80,85:100"), "The card stays cool, more fan noise."),
+        ("Automatic", nil, "The card's own curve (the driver loads no curve)."),
     ]
 }
