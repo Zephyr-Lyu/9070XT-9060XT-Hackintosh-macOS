@@ -13,7 +13,8 @@
 #
 # Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
 # entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
-# the driver's own NVRAM keys. Never: SIP, other kexts, other config.plist sections, the user's own anchors, a restart.
+# the driver's own NVRAM keys, Booter -> Quirks -> ResizeAppleGpuBars = 10 (rc6b). Never: SIP, other kexts, other config.plist
+# sections, the user's own anchors, a restart.
 # Uninstall records the EFI device in the receipt for new installs; for older receipts it finds the EFI by the unique backup name.
 # It validates the backup and restores config.plist before removing any driver file. If the receipt cannot be resolved, nothing is removed.
 # Testing: N48_ROOT=<dir> puts every system path under <dir>; N48_FAKE=1 replaces diskutil / nvram / kmutil / launchctl by log lines.
@@ -326,6 +327,18 @@ edit_config() {   # every config.plist change; CFG may be a copy (plan)
   ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
   # shellcheck disable=SC2046
   bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
+  # rc6b (2 Dec 2026): macOS's size of the card's BAR0. ResizeAppleGpuBars 0 gives the card a 256 MiB CPU window: a 9060 XT tester's
+  # AV1 / VP9 video sessions then found no CPU-visible memory and every browser decoded in software; 10 (BAR0 at most 1 GiB, the size
+  # this driver is tested with) fixed it. A firmware that offers less keeps less; UEFI -> Quirks -> ResizeGpuBars is not touched.
+  # Uninstall puts the whole pre-install config back, this value included.
+  rb=$(pbq "Print :Booter:Quirks:ResizeAppleGpuBars" || true)
+  if [ "$rb" != 10 ]; then
+    if [ -n "$rb" ]; then pb "Set :Booter:Quirks:ResizeAppleGpuBars 10" || true
+    elif pbq "Print :Booter:Quirks" >/dev/null; then pb "Add :Booter:Quirks:ResizeAppleGpuBars integer 10" || true; fi   # never invents a Booter section
+    if [ "$(pbq "Print :Booter:Quirks:ResizeAppleGpuBars" || true)" = 10 ]; then
+      note config-rebar-before "${rb:-absent}"; log "config: ResizeAppleGpuBars ${rb:-absent} -> 10"
+    else log "config: ResizeAppleGpuBars could not be set (no Booter -> Quirks?): left as it was"; fi
+  fi
   if [ -f "$P/EFI-Tools/OpenShell.efi" ]; then   # the boot-picker way back (OpenCore's own shell + our startup.nsh, its own folder)
     pbq "Print :Misc:Tools" >/dev/null || pb "Add :Misc:Tools array"
     n=$(pbq "Print :Misc:Tools" | grep -c "^ *Path = " || true); t=":Misc:Tools:$n"   # "^ *": RealPath = must not count
@@ -346,6 +359,7 @@ do_plan() {
   echo "OpenCore config.plist (backed up first):"
   sed -n 's/^rdna4: config: added \(.*\) at .*/  + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/  = kext \1 (already there, gets enabled)/p' "$work/log"
   grep -q "boot-picker entry" "$work/log" && echo "  + boot-menu entry: $RECOVERY_NAME"
+  sed -n 's/^rdna4: config: ResizeAppleGpuBars \(.*\) -> 10$/  Booter -> Quirks -> ResizeAppleGpuBars: \1 -> 10 (the card gets up to 1 GiB of CPU-visible memory; AV1 \/ VP9 video needs it)/p' "$work/log"
   echo "  boot-args before: $(awk -F'\t' '$1=="config-bootargs-before" {print $2}' "$RECEIPT")"
   echo "  boot-args after:  $(pbq "Print :NVRAM:Add:$GUID:boot-args")"
   grep -q "^config-delete" "$RECEIPT" && echo "  + NVRAM -> Delete: boot-args"
@@ -366,10 +380,10 @@ do_plan() {
     echo "  + $SYS_METAL (a copy of Navi48Metal, so Safari's GPU process can use the card)"
     echo "  + $SYS_VAD (a copy of Navi48VADriver, so Safari's GPU process decodes H.264 / HEVC on the card)"
     echo "  at the next start: /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle become links to those copies (checked at every start)"
-    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist, other files of the system volume."
+    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the line above), other files of the system volume."
   else
     echo "macOS system volume: not changed ($SV_WHY). AV1 hardware decode and Safari's GPU drawing are left out; the rest works."
-    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist."
+    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the lines above)."
   fi
 }
 do_install() {

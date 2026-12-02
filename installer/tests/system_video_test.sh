@@ -393,4 +393,38 @@ run install "$efi" "$rel" || fail "install without the apps service failed"
 expect_absent "$A"; expect_grep "UAD Console" "$UA/allow.txt"
 ok
 
+# ---------- 12. rc6b: Booter -> Quirks -> ResizeAppleGpuBars 0 -> 10, back to 0 on uninstall; 10 and a missing Booter left alone ----------
+fixture rebar_zero
+c="$efi/EFI/OC/config.plist"
+$PB -c "Add :Booter dict" "$c"; $PB -c "Add :Booter:Quirks dict" "$c"; $PB -c "Add :Booter:Quirks:ResizeAppleGpuBars integer 0" "$c"
+plan || fail "plan failed"
+expect_grep "ResizeAppleGpuBars: 0 -> 10" "$case_dir/plan"
+expect_eq "$($PB -c "Print :Booter:Quirks:ResizeAppleGpuBars" "$c")" 0 "plan changes nothing"
+run install "$efi" "$rel" || fail "install failed"
+expect_eq "$($PB -c "Print :Booter:Quirks:ResizeAppleGpuBars" "$c")" 10 "installed value"
+expect_grep "^config-rebar-before	0" "$root/$receipt"
+run uninstall || fail "uninstall failed"
+expect_eq "$($PB -c "Print :Booter:Quirks:ResizeAppleGpuBars" "$c")" 0 "uninstall puts 0 back"
+ok
+fixture rebar_ten
+c="$efi/EFI/OC/config.plist"
+$PB -c "Add :Booter dict" "$c"; $PB -c "Add :Booter:Quirks dict" "$c"; $PB -c "Add :Booter:Quirks:ResizeAppleGpuBars integer 10" "$c"
+plan || fail "plan failed"
+expect_nogrep "ResizeAppleGpuBars" "$case_dir/plan"
+run install "$efi" "$rel" || fail "install failed"
+expect_nogrep "^config-rebar-before" "$root/$receipt"
+expect_eq "$($PB -c "Print :Booter:Quirks:ResizeAppleGpuBars" "$c")" 10 "10 stays"
+run uninstall || fail "uninstall failed"
+ok
+fixture rebar_nobooter
+c="$efi/EFI/OC/config.plist"
+plan || fail "plan failed"
+expect_nogrep "ResizeAppleGpuBars:" "$case_dir/plan"
+run install "$efi" "$rel" || fail "install failed"
+expect_grep "^done	ok" "$root/$receipt"
+expect_grep "ResizeAppleGpuBars could not be set" "$case_dir/out"
+$PB -c "Print :Booter" "$c" >/dev/null 2>&1 && fail "a Booter section was invented"
+run uninstall || fail "uninstall failed"
+ok
+
 echo "system video tests: $TESTS passed"

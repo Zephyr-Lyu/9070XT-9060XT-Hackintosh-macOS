@@ -282,6 +282,10 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   draws without the GPU (white windows, very slow UI) can be added by its process name (as in Activity Monitor):
   `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "UAD Console"`
   (`--deny "Name"` removes one, `--status` shows what reached the driver and what was left out).
+- Video decoding needs the card's CPU window (BAR0) at 1 GiB: OpenCore `Booter -> Quirks -> ResizeAppleGpuBars = 10`. With `0`
+  macOS gives the card only 256 MiB and AV1 / VP9 / 4K video falls back to software in every browser (a 9060 XT tester: fixed by
+  0 -> 10). From rc6b RDNA4 Install sets it to 10 (shown in its plan; RDNA4 Uninstall puts the old value back). Keep
+  `UEFI -> Quirks -> ResizeGpuBars = -1` and Above 4G Decoding / Resizable BAR on (or Auto) in the firmware.
 - Releases so far are development builds (no project signature yet).
 
 ## Contributing
