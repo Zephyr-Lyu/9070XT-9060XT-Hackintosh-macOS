@@ -1,0 +1,109 @@
+From 012ef9ded29f98647ccecc0723dad6a87759e217 Mon Sep 17 00:00:00 2001
+From: ekremx25 <73498822+ekremx25@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 15:59:25 +0300
+Subject: [PATCH] darwin: no compute queue (the kernel refuses compute IBs);
+ wsi FPS print; CS refusal log
+
+ETS2 sent its async uploads to the compute queue: -EINVAL from the kernel,
+the game exited. RADV_DARWIN_COMPUTE_QUEUE=1 offers it again.
+MESA_WSI_METAL_FPS=1 prints presents per second.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/amd/common/darwin/ac_darwin_drm.c | 33 ++++++++++++++++++++++++---
+ src/vulkan/wsi/wsi_common_metal.c     | 20 ++++++++++++++++
+ 2 files changed, 50 insertions(+), 3 deletions(-)
+
+diff --git a/src/amd/common/darwin/ac_darwin_drm.c b/src/amd/common/darwin/ac_darwin_drm.c
+index 43856f7..a772bea 100644
+--- a/src/amd/common/darwin/ac_darwin_drm.c
++++ b/src/amd/common/darwin/ac_darwin_drm.c
+@@ -515,8 +515,15 @@ acd_info(struct acd_device *dev, const struct drm_amdgpu_info *info)
+    case AMDGPU_INFO_HW_IP_INFO:
+       if (info->query_hw_ip.type == AMDGPU_HW_IP_GFX)
+          *(struct drm_amdgpu_info_hw_ip *)out = d->hw_ip_gfx;
+-      else if (info->query_hw_ip.type == AMDGPU_HW_IP_COMPUTE)
+-         *(struct drm_amdgpu_info_hw_ip *)out = d->hw_ip_compute;
++      else if (info->query_hw_ip.type == AMDGPU_HW_IP_COMPUTE) {
++         /* The kernel runs IBs on the GFX ring only and refuses compute IBs
++          * (-EINVAL): offer no compute queue, so RADV exposes one family (an app
++          * like ETS2 otherwise sends its async uploads to the compute queue). */
++         struct drm_amdgpu_info_hw_ip c = d->hw_ip_compute;
++         if (dev->core->kext && !getenv("RADV_DARWIN_COMPUTE_QUEUE"))
++            c.available_rings = 0;
++         *(struct drm_amdgpu_info_hw_ip *)out = c;
++      }
+       return 0;
+    case AMDGPU_INFO_HW_IP_COUNT:
+       *(uint32_t *)out = 1;
+@@ -615,8 +622,18 @@ acd_cmd_cs(struct acd_device *dev, union drm_amdgpu_cs *cs)
+ 
+    struct acd_cs_plan plan;
+    int r = acd_cs_plan_init(&plan, ctx_id, bo_list, num_chunks, chunks);
+-   if (r)
++   if (r) {
++      static int lg;
++      if (lg++ < 8) {
++         fprintf(stderr, "radv-darwin: CS refused in plan (%d): bo_list %u, %u chunks:", r, bo_list, num_chunks);
++         for (uint32_t i = 0; i < num_chunks; i++) {
++            const struct drm_amdgpu_cs_chunk *c = (const struct drm_amdgpu_cs_chunk *)(uintptr_t)chunks[i];
++            fprintf(stderr, " id%u/len%u", c->chunk_id, c->length_dw);
++         }
++         fputc('\n', stderr);
++      }
+       return r;
++   }
+ 
+    /* SYNCOBJ_IN / TIMELINE_WAIT: a point backed by a seqno of this client is already ordered on
+     * the one ring; a CPU-signalled one is done; one not yet submitted is waited for on the CPU. */
+@@ -630,6 +647,16 @@ acd_cmd_cs(struct acd_device *dev, union drm_amdgpu_cs *cs)
+    for (uint32_t i = 0; i < plan.n_signals && !r; i++)
+       r = acd_sync_cs_attach(dev->sync, plan.signals[i].handle, plan.signals[i].point, seq);
+ 
++   if (r) {
++      static int lg2;
++      if (lg2++ < 8) {
++         fprintf(stderr, "radv-darwin: CS refused (%d) after the plan: %u IBs, %u waits, %u signals:", r, plan.n_ibs, plan.n_waits, plan.n_signals);
++         for (uint32_t i = 0; i < plan.n_ibs; i++)
++            fprintf(stderr, " [ip %u inst %u ring %u flags 0x%x bytes %u va 0x%llx]", plan.ibs[i].ip_type, plan.ibs[i].ip_instance,
++                    plan.ibs[i].ring, plan.ibs[i].flags, plan.ibs[i].ib_bytes, (unsigned long long)plan.ibs[i].va_start);
++         fputc('\n', stderr);
++      }
++   }
+    acd_cs_plan_fini(&plan);
+    if (r)
+       return r;
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index 7aa1110..53c51ba 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -1117,6 +1117,26 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+ 
+    struct wsi_metal_image *image = &chain->images[image_index];
+ 
++   /* MESA_WSI_METAL_FPS=1: presents per second on stderr, every 2 s. */
++   static int fps_on = -1;
++   static uint64_t fps_t0, fps_n;
++   if (fps_on < 0)
++      fps_on = getenv("MESA_WSI_METAL_FPS") != NULL;
++   if (fps_on) {
++      struct timespec ts;
++      clock_gettime(CLOCK_MONOTONIC, &ts);
++      const uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
++      if (!fps_t0)
++         fps_t0 = now;
++      fps_n++;
++      if (now - fps_t0 >= 2000000000ull) {
++         fprintf(stderr, "wsi-metal fps: %.1f (%ux%u, %s)\n", fps_n * 1e9 / (double)(now - fps_t0),
++                 chain->extent.width, chain->extent.height, image->zc_cur ? "zero-copy" : "cpu path");
++         fps_t0 = now;
++         fps_n = 0;
++      }
++   }
++
+    if (present_id && wsi_chain->present_wait_enabled) {
+       wsi_metal_retain_present_info(chain->present_info);
+       wsi_metal_layer_add_presented_handler(
+-- 
+2.50.1 (Apple Git-155)
+

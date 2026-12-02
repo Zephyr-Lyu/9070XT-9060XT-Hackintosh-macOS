@@ -1,0 +1,303 @@
+From 0be84f1a66cfd2c974dec3a3099ad423492a0ac8 Mon Sep 17 00:00:00 2001
+From: ekremx25 <73498822+ekremx25@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 15:35:18 +0300
+Subject: [PATCH] darwin wsi: CPU-image present imports each buffer once and
+ waits on a worker thread
+
+MESA_WSI_METAL_SYNC=1 old path, =2 cached import + wait in present.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/wsi/wsi_common_metal.c       |  30 ++++-
+ src/vulkan/wsi/wsi_common_metal_layer.h |  25 ++++-
+ src/vulkan/wsi/wsi_common_metal_layer.m | 142 +++++++++++++++++++++++-
+ 3 files changed, 193 insertions(+), 4 deletions(-)
+
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b28d668..b4e756b 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -614,6 +614,8 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+       if (drawable) {
+          uint32_t i = (chain->current_image_index++) % chain->base.image_count;
+          struct wsi_metal_image *image = &chain->images[i];
++         if (chain->blit_context)
++            wsi_metal_layer_blit_wait_image(chain->blit_context, i);
+          *image_index = i;
+          image->drawable = drawable;
+          if (!wsi_metal_cpu(wsi_chain->wsi)) {
+@@ -691,6 +693,17 @@ wsi_metal_present_complete(void *present_info_ptr, uint64_t present_id)
+    wsi_metal_release_present_info(present_info);
+ }
+ 
++/* Worker-thread side of the CPU-image present: wait for the render + copy
++ * into the linear buffer. The fence is not touched by the app thread until
++ * the image is acquired again, and acquire waits for this job first. */
++static void
++wsi_metal_wait_render(void *chain_ptr, uint64_t fence)
++{
++   struct wsi_metal_swapchain *chain = chain_ptr;
++   VkFence f = (VkFence)fence;
++   chain->base.wsi->WaitForFences(chain->base.device, 1, &f, true, ~0ull);
++}
++
+ static VkResult
+ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+                                      uint32_t image_index,
+@@ -711,7 +724,17 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+          present_id);
+    }
+ 
+-   if (wsi_metal_cpu(wsi_chain->wsi)) {
++   if (wsi_metal_cpu(wsi_chain->wsi) && chain->blit_context &&
++       wsi_metal_layer_blit_mode(chain->blit_context) != 1) {
++      /* Buffer imported once per image; in mode 0 the render wait and the
++       * Metal blit run on a worker thread so the app records the next frame. */
++      wsi_metal_layer_blit_and_present_async(chain->blit_context, image_index,
++         &image->drawable, image->base.cpu_map,
++         chain->extent.width, chain->extent.height,
++         image->base.row_pitches[0],
++         wsi_chain->wsi->sw ? NULL : wsi_metal_wait_render, chain,
++         (uint64_t)wsi_chain->fences[image_index]);
++   } else if (wsi_metal_cpu(wsi_chain->wsi)) {
+       if (!wsi_chain->wsi->sw)
+          wsi_chain->wsi->WaitForFences(wsi_chain->device, 1, &wsi_chain->fences[image_index], true, ~0ull);
+       wsi_metal_layer_blit_and_present(chain->blit_context,
+@@ -853,6 +876,9 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+    struct wsi_metal_swapchain *chain =
+       (struct wsi_metal_swapchain *)wsi_chain;
+ 
++   if (chain->blit_context)
++      wsi_metal_layer_blit_drain(chain->blit_context);
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+       struct wsi_metal_image *image = &chain->images[i];
+       if (image->drawable) {
+@@ -983,7 +1009,7 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    }
+ 
+    if (is_sw_driver)
+-      chain->blit_context = wsi_create_metal_layer_blit_context();
++      chain->blit_context = wsi_create_metal_layer_blit_context(chain->base.image_count);
+ 
+    *swapchain_out = &chain->base;
+ 
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index f98fd1a..e646a02 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -47,7 +47,30 @@ wsi_metal_layer_add_presented_handler(CAMetalDrawable *drawable_ptr,
+ struct wsi_metal_layer_blit_context;
+ 
+ struct wsi_metal_layer_blit_context *
+-wsi_create_metal_layer_blit_context();
++wsi_create_metal_layer_blit_context(uint32_t image_count);
++
++/* Asynchronous CPU-image present (default; MESA_WSI_METAL_SYNC=1 = old
++ * per-frame wait + per-frame buffer import, =2 = cached buffers but wait). */
++int
++wsi_metal_layer_blit_mode(const struct wsi_metal_layer_blit_context *context);
++
++/* Called at acquire: returns once the last Metal blit that read image
++ * image_index's buffer has finished on the GPU. */
++void
++wsi_metal_layer_blit_wait_image(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index);
++
++/* Waits for every queued blit (before the images are freed). */
++void
++wsi_metal_layer_blit_drain(struct wsi_metal_layer_blit_context *context);
++
++/* Queues "wait for the render (wait_render), then blit the buffer into the
++ * drawable and present it" on a worker thread; takes the drawable. */
++void
++wsi_metal_layer_blit_and_present_async(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index, CAMetalDrawable **drawable_ptr, void *buffer,
++   uint32_t width, uint32_t height, uint32_t row_pitch,
++   void (*wait_render)(void *, uint64_t), void *wait_data, uint64_t wait_arg);
+ 
+ void
+ wsi_destroy_metal_layer_blit_context(struct wsi_metal_layer_blit_context *context);
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 6308d70..31e0cec 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -295,13 +295,24 @@
+    }
+ }
+ 
++#define WSI_METAL_BLIT_MAX_IMAGES 16
++
+ struct wsi_metal_layer_blit_context {
+    id<MTLDevice> device;
+    id<MTLCommandQueue> commandQueue;
++   /* 0 = async (default), 1 = old sync path, 2 = cached buffers + sync */
++   int mode;
++   uint32_t image_count;
++   dispatch_queue_t queue;
++   dispatch_group_t busy[WSI_METAL_BLIT_MAX_IMAGES];
++   /* MTLBuffer imported once per swapchain image (host memory, no copy) */
++   void *buffer_ptr[WSI_METAL_BLIT_MAX_IMAGES];
++   NSUInteger buffer_len[WSI_METAL_BLIT_MAX_IMAGES];
++   id<MTLBuffer> buffer[WSI_METAL_BLIT_MAX_IMAGES];
+ };
+ 
+ struct wsi_metal_layer_blit_context *
+-wsi_create_metal_layer_blit_context()
++wsi_create_metal_layer_blit_context(uint32_t image_count)
+ {
+    @autoreleasepool {
+       struct wsi_metal_layer_blit_context *context = malloc(sizeof(struct wsi_metal_layer_blit_context));
+@@ -310,13 +321,56 @@
+       context->device = MTLCreateSystemDefaultDevice();
+       context->commandQueue = [context->device newCommandQueue];
+ 
++      const char *m = getenv("MESA_WSI_METAL_SYNC");
++      context->mode = m ? atoi(m) : 0;
++      if (image_count > WSI_METAL_BLIT_MAX_IMAGES)
++         context->mode = 1;
++      context->image_count = image_count;
++      if (context->mode == 0) {
++         context->queue = dispatch_queue_create("mesa.wsi.metal.present", DISPATCH_QUEUE_SERIAL);
++         for (uint32_t i = 0; i < image_count; i++)
++            context->busy[i] = dispatch_group_create();
++      }
++
+       return context;
+    }
+ }
+ 
++int
++wsi_metal_layer_blit_mode(const struct wsi_metal_layer_blit_context *context)
++{
++   return context->mode;
++}
++
++void
++wsi_metal_layer_blit_wait_image(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index)
++{
++   if (context->mode == 0 && image_index < context->image_count)
++      dispatch_group_wait(context->busy[image_index], DISPATCH_TIME_FOREVER);
++}
++
++void
++wsi_metal_layer_blit_drain(struct wsi_metal_layer_blit_context *context)
++{
++   if (context->mode != 0)
++      return;
++   for (uint32_t i = 0; i < context->image_count; i++)
++      dispatch_group_wait(context->busy[i], DISPATCH_TIME_FOREVER);
++}
++
+ void
+ wsi_destroy_metal_layer_blit_context(struct wsi_metal_layer_blit_context *context)
+ {
++   wsi_metal_layer_blit_drain(context);
++   for (uint32_t i = 0; i < WSI_METAL_BLIT_MAX_IMAGES; i++) {
++      [context->buffer[i] release];
++      context->buffer[i] = nil;
++      if (context->busy[i])
++         dispatch_release(context->busy[i]);
++   }
++   if (context->queue)
++      dispatch_release(context->queue);
+    [context->commandQueue release];
+    [context->device release];
+    context->device = nil;
+@@ -324,6 +378,92 @@
+    free(context);
+ }
+ 
++/* The buffer for image_index, imported once; re-imported only if the
++ * swapchain image's mapping changed. */
++static id<MTLBuffer>
++wsi_metal_layer_cached_buffer(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index, void *buffer, NSUInteger len)
++{
++   if (context->buffer[image_index] &&
++       context->buffer_ptr[image_index] == buffer &&
++       context->buffer_len[image_index] == len)
++      return context->buffer[image_index];
++
++   [context->buffer[image_index] release];
++   context->buffer[image_index] = [context->device newBufferWithBytesNoCopy:buffer
++      length:len
++      options:MTLResourceStorageModeShared
++      deallocator:nil];
++   context->buffer_ptr[image_index] = buffer;
++   context->buffer_len[image_index] = len;
++   return context->buffer[image_index];
++}
++
++static void
++wsi_metal_layer_encode_copy(id<MTLCommandBuffer> commandBuffer, id<MTLBuffer> image_buffer,
++   id<CAMetalDrawable> drawable, uint32_t width, uint32_t height, uint32_t row_pitch)
++{
++   NSUInteger image_size = height * row_pitch;
++   id<MTLBlitCommandEncoder> commandEncoder = [commandBuffer blitCommandEncoder];
++   [commandEncoder copyFromBuffer:image_buffer
++      sourceOffset:0
++      sourceBytesPerRow:row_pitch
++      sourceBytesPerImage:image_size
++      sourceSize:MTLSizeMake(width, height, 1)
++      toTexture:drawable.texture
++      destinationSlice:0
++      destinationLevel:0
++      destinationOrigin:MTLOriginMake(0, 0, 0)];
++   [commandEncoder endEncoding];
++   [commandBuffer presentDrawable:drawable];
++}
++
++void
++wsi_metal_layer_blit_and_present_async(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index, CAMetalDrawable **drawable_ptr, void *buffer,
++   uint32_t width, uint32_t height, uint32_t row_pitch,
++   void (*wait_render)(void *, uint64_t), void *wait_data, uint64_t wait_arg)
++{
++   @autoreleasepool {
++      /* The drawable came retained from acquire: the block now owns it. */
++      id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)*drawable_ptr;
++      *drawable_ptr = nil;
++
++      NSUInteger image_size = height * row_pitch;
++      id<MTLBuffer> image_buffer =
++         [wsi_metal_layer_cached_buffer(context, image_index, buffer, image_size) retain];
++
++      if (context->mode != 0) {
++         if (wait_render)
++            wait_render(wait_data, wait_arg);
++         id<MTLCommandBuffer> commandBuffer = [context->commandQueue commandBuffer];
++         wsi_metal_layer_encode_copy(commandBuffer, image_buffer, drawable, width, height, row_pitch);
++         [commandBuffer commit];
++         [image_buffer release];
++         [drawable release];
++         return;
++      }
++
++      dispatch_group_t group = context->busy[image_index];
++      id<MTLCommandQueue> queue = context->commandQueue;
++      dispatch_group_enter(group);
++      dispatch_async(context->queue, ^{
++         @autoreleasepool {
++            if (wait_render)
++               wait_render(wait_data, wait_arg);
++            id<MTLCommandBuffer> commandBuffer = [queue commandBuffer];
++            wsi_metal_layer_encode_copy(commandBuffer, image_buffer, drawable, width, height, row_pitch);
++            [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
++               dispatch_group_leave(group);
++            }];
++            [commandBuffer commit];
++            [image_buffer release];
++            [drawable release];
++         }
++      });
++   }
++}
++
+ void
+ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+    CAMetalDrawable **drawable_ptr, void *buffer,
+-- 
+2.50.1 (Apple Git-155)
+

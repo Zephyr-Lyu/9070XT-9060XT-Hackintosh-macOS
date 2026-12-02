@@ -1,0 +1,631 @@
+From 00c27fe9fd95be11d3da4ce80c6a55c899787edc Mon Sep 17 00:00:00 2001
+From: ekremx25 <73498822+ekremx25@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 15:48:01 +0300
+Subject: [PATCH] darwin wsi: zero-copy present into the drawable's IOSurface
+
+Big surfaces (>= 16 MiB): bind a VkBuffer to the surface's shared VRAM shadow
+(Navi48 selector 48), copy the swapchain image into it on the GPU, mark the
+record valid for the surface's seed (selector 49), present on the worker.
+Smaller surfaces: copy straight into the surface's pages (host import) and
+bump the seed. MESA_WSI_METAL_ZC=0 = step 1 path, MESA_WSI_METAL_SYNC=1 = old.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/wsi/wsi_common_metal.c       | 412 +++++++++++++++++++++++-
+ src/vulkan/wsi/wsi_common_metal_layer.h |  22 ++
+ src/vulkan/wsi/wsi_common_metal_layer.m |  85 +++++
+ 3 files changed, 517 insertions(+), 2 deletions(-)
+
+diff --git a/src/vulkan/wsi/wsi_common_metal.c b/src/vulkan/wsi/wsi_common_metal.c
+index b4e756b..7aa1110 100644
+--- a/src/vulkan/wsi/wsi_common_metal.c
++++ b/src/vulkan/wsi/wsi_common_metal.c
+@@ -7,6 +7,7 @@
+ #include "vk_instance.h"
+ #include "vk_physical_device.h"
+ #include "vk_util.h"
++#include "vk_format.h"
+ 
+ #include "util/cnd_monotonic.h"
+ #include "util/timespec.h"
+@@ -340,9 +341,43 @@ wsi_metal_surface_get_present_rectangles(VkIcdSurfaceBase *surface,
+    return vk_outarray_status(&out);
+ }
+ 
++struct wsi_metal_zc_shadow;
++
+ struct wsi_metal_image {
+    struct wsi_image base;
+    CAMetalDrawable *drawable;
++   /* Zero-copy present: the CPU path's copy command buffers, ours (copy into
++    * the drawable's VRAM shadow, re-recorded at acquire) and the shadow the
++    * current frame goes to (NULL = CPU path for this frame). */
++   VkCommandBuffer *cpu_cmds;
++   VkCommandBuffer *zc_cmds;
++   struct wsi_metal_zc_shadow *zc_cur;
++};
++
++/* ---- Zero-copy present (Navi48 kernel selectors 48 / 49, the shared VRAM
++ * shadows of big IOSurfaces). The drawable's IOSurface gets a VRAM shadow that
++ * every process maps (WindowServer composites from it while its seed record is
++ * valid); we bind a VkBuffer of this device to it and copy the swapchain image
++ * into it on the GPU, then mark the record valid for the surface's seed. ---- */
++extern int radv_darwin_n48n_call(VkDevice dev, uint32_t sel, const uint64_t *sin, uint32_t nsin,
++                                 const void *stin, size_t stinsz, uint64_t *sout, uint32_t *nsout,
++                                 void *stout, size_t *stoutsz) __attribute__((weak));
++extern int radv_darwin_n48n_bo_handle(VkDevice dev, VkDeviceMemory mem, uint32_t *handle) __attribute__((weak));
++
++#define WSI_METAL_ZC_MAX 8
++#define WSI_METAL_ZC_MIN_BYTES (16ull << 20)
++
++struct wsi_metal_zc_shadow {
++   int state;              /* 0 empty, 1 ready, -1 refused (do not retry) */
++   bool pages;             /* true: a buffer over the surface's own pages (host
++                            * memory; surfaces below the shadow size) */
++   uint32_t sid, w, h, bpr, pf;
++   uint64_t alloc;
++   void *ios;              /* retained IOSurfaceRef (keeps the id from being reused) */
++   VkDeviceMemory mem;
++   VkBuffer buf;
++   uint32_t bo;
++   uint64_t used;
+ };
+ 
+ struct wsi_metal_present_info {
+@@ -372,11 +407,375 @@ struct wsi_metal_swapchain {
+    /* VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR */
+    bool opaque_composition;
+ 
++   /* zero-copy present */
++   bool zc;
++   int zc_memtype;
++   uint32_t zc_cmd_count;
++   uint64_t zc_frame;
++   uint32_t zc_logs;
++   uint64_t zc_frames, zc_cpu_frames;
++   struct wsi_metal_zc_shadow zc_sh[WSI_METAL_ZC_MAX];
++
+    struct wsi_metal_image images[0];
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(wsi_metal_swapchain, base.base, VkSwapchainKHR,
+                                VK_OBJECT_TYPE_SWAPCHAIN_KHR)
+ 
++
++static int
++wsi_metal_zc_kcall(struct wsi_metal_swapchain *chain, uint32_t sel,
++                   const uint64_t *in, uint32_t nin, uint64_t out[4])
++{
++   uint32_t nout = 4;
++   memset(out, 0, 4 * sizeof(uint64_t));
++   return radv_darwin_n48n_call(chain->base.device, sel, in, nin, NULL, 0, out, &nout, NULL, NULL);
++}
++
++#define ZC_LOG(chain, ...) do { if ((chain)->zc_logs < 24) { (chain)->zc_logs++; \
++   fprintf(stderr, "wsi-metal zero-copy: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
++
++static void
++wsi_metal_zc_free(struct wsi_metal_swapchain *chain, struct wsi_metal_zc_shadow *sh)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   if (sh->buf)
++      wsi->DestroyBuffer(chain->base.device, sh->buf, &chain->base.alloc);
++   if (sh->mem)
++      wsi->FreeMemory(chain->base.device, sh->mem, &chain->base.alloc);
++   if (sh->ios)
++      wsi_metal_iosurface_release(sh->ios);
++   memset(sh, 0, sizeof(*sh));
++}
++
++/* A surface below the kernel's shadow size (16 MiB): nobody keeps it in VRAM,
++ * readers use its pages. Copy straight into them (one trip over PCIe, as a
++ * Metal app's write-back), then bump the seed. */
++static bool
++wsi_metal_zc_pages(struct wsi_metal_swapchain *chain, struct wsi_metal_zc_shadow *sh)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   void *base = wsi_metal_iosurface_base(sh->ios);
++   if (!base || ((uintptr_t)base & 4095)) {
++      ZC_LOG(chain, "IOSurface %u: no page-aligned CPU address (%p)", sh->sid, base);
++      return false;
++   }
++   const VkExternalMemoryBufferCreateInfo ext = {
++      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
++      .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++   };
++   const VkBufferCreateInfo bi = {
++      .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++      .pNext = &ext,
++      .size = sh->alloc,
++      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++   };
++   if (wsi->CreateBuffer(chain->base.device, &bi, &chain->base.alloc, &sh->buf) != VK_SUCCESS) {
++      sh->buf = VK_NULL_HANDLE;
++      return false;
++   }
++   VkMemoryRequirements req;
++   wsi->GetBufferMemoryRequirements(chain->base.device, sh->buf, &req);
++   int type = -1;
++   for (uint32_t i = 0; i < wsi->memory_props.memoryTypeCount; i++) {
++      const VkMemoryPropertyFlags f = wsi->memory_props.memoryTypes[i].propertyFlags;
++      if ((req.memoryTypeBits & (1u << i)) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
++          !(f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
++         type = (int)i;
++         if (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
++            break;
++      }
++   }
++   const VkImportMemoryHostPointerInfoEXT imp = {
++      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++      .pHostPointer = base,
++   };
++   const VkMemoryAllocateInfo ma = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .pNext = &imp,
++      .allocationSize = sh->alloc,
++      .memoryTypeIndex = (uint32_t)type,
++   };
++   VkResult r = type < 0 ? VK_ERROR_FEATURE_NOT_PRESENT :
++      wsi->AllocateMemory(chain->base.device, &ma, &chain->base.alloc, &sh->mem);
++   if (r != VK_SUCCESS) {
++      sh->mem = VK_NULL_HANDLE;
++      ZC_LOG(chain, "IOSurface %u: import of its pages failed (%d, type %d)", sh->sid, r, type);
++      return false;
++   }
++   if (wsi->BindBufferMemory(chain->base.device, sh->buf, sh->mem, 0) != VK_SUCCESS)
++      return false;
++   sh->pages = true;
++   sh->state = 1;
++   ZC_LOG(chain, "IOSurface %u %ux%u bpr %u (%llu KiB): copies go straight into its pages", sh->sid,
++          sh->w, sh->h, sh->bpr, (unsigned long long)(sh->alloc >> 10));
++   return true;
++}
++
++static struct wsi_metal_zc_shadow *
++wsi_metal_zc_get(struct wsi_metal_swapchain *chain, void *ios, uint32_t sid,
++                 uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   struct wsi_metal_zc_shadow *free_ = NULL, *lru = NULL;
++   for (uint32_t i = 0; i < WSI_METAL_ZC_MAX; i++) {
++      struct wsi_metal_zc_shadow *sh = &chain->zc_sh[i];
++      if (sh->state != 0 && sh->sid == sid && sh->w == w && sh->h == h &&
++          sh->bpr == bpr && sh->pf == pf && sh->alloc == alloc) {
++         sh->used = chain->zc_frame;
++         return sh->state == 1 ? sh : NULL;
++      }
++      if (sh->state == 0 && !free_)
++         free_ = sh;
++      if (sh->state != 0 && (!lru || sh->used < lru->used))
++         lru = sh;
++   }
++   if (!free_) {
++      /* Every copy that might use the old one must be done first. */
++      wsi_metal_layer_blit_drain(chain->blit_context);
++      wsi_metal_zc_free(chain, lru);
++      free_ = lru;
++   }
++   struct wsi_metal_zc_shadow *sh = free_;
++   sh->state = -1;
++   sh->sid = sid; sh->w = w; sh->h = h; sh->bpr = bpr; sh->pf = pf; sh->alloc = alloc;
++   sh->used = chain->zc_frame;
++   sh->ios = ios;
++   wsi_metal_iosurface_retain(ios);
++
++   if (alloc < WSI_METAL_ZC_MIN_BYTES)
++      return wsi_metal_zc_pages(chain, sh) ? sh : NULL;
++
++   const VkMemoryAllocateInfo ma = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .allocationSize = alloc,
++      .memoryTypeIndex = (uint32_t)chain->zc_memtype,
++   };
++   if (wsi->AllocateMemory(chain->base.device, &ma, &chain->base.alloc, &sh->mem) != VK_SUCCESS) {
++      sh->mem = VK_NULL_HANDLE;
++      ZC_LOG(chain, "IOSurface %u: VRAM allocation of %llu bytes failed", sid, (unsigned long long)alloc);
++      return NULL;
++   }
++   if (radv_darwin_n48n_bo_handle(chain->base.device, sh->mem, &sh->bo) != 0 || !sh->bo) {
++      ZC_LOG(chain, "IOSurface %u: no kernel BO handle", sid);
++      return NULL;
++   }
++   const uint64_t in[7] = { sh->bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1 };
++   uint64_t out[4];
++   int r = wsi_metal_zc_kcall(chain, 48u, in, 7, out);
++   if (r != 0 || out[0] > 1) {
++      ZC_LOG(chain, "IOSurface %u %ux%u: shadow %s (call %d, status %llu)", sid, w, h,
++             r ? "call failed" : out[0] == 2 ? "not allowed to be created yet" : "refused",
++             r, (unsigned long long)out[0]);
++      /* the BO was not changed: free it, keep the refused entry */
++      wsi->FreeMemory(chain->base.device, sh->mem, &chain->base.alloc);
++      sh->mem = VK_NULL_HANDLE;
++      return NULL;
++   }
++   const VkBufferCreateInfo bi = {
++      .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++      .size = alloc,
++      .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++   };
++   if (wsi->CreateBuffer(chain->base.device, &bi, &chain->base.alloc, &sh->buf) != VK_SUCCESS ||
++       wsi->BindBufferMemory(chain->base.device, sh->buf, sh->mem, 0) != VK_SUCCESS) {
++      ZC_LOG(chain, "IOSurface %u: buffer over the shadow failed", sid);
++      return NULL;
++   }
++   sh->state = 1;
++   ZC_LOG(chain, "IOSurface %u %ux%u bpr %u (%llu KiB): %s shadow record %llu (seed %llu %s)", sid, w, h, bpr,
++          (unsigned long long)(alloc >> 10), out[0] == 1 ? "CREATED" : "ATTACHED to",
++          (unsigned long long)out[1], (unsigned long long)out[2], out[3] ? "valid" : "not valid yet");
++   return sh;
++}
++
++/* Records image -> shadow buffer copies into the image's zero-copy command
++ * buffers (one per queue family, like the CPU path's). */
++static bool
++wsi_metal_zc_record(struct wsi_metal_swapchain *chain, struct wsi_metal_image *image,
++                    struct wsi_metal_zc_shadow *sh)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   for (uint32_t q = 0; q < chain->zc_cmd_count; q++) {
++      VkCommandBuffer cmd = image->zc_cmds[q];
++      if (!cmd)
++         continue;
++      const VkCommandBufferBeginInfo begin_info = {
++         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++      };
++      if (wsi->BeginCommandBuffer(cmd, &begin_info) != VK_SUCCESS)
++         return false;
++      VkImageMemoryBarrier ib = {
++         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++         .srcAccessMask = 0,
++         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++         .oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
++         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .image = image->base.image,
++         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
++      };
++      wsi->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              0, 0, NULL, 0, NULL, 1, &ib);
++      const VkBufferImageCopy region = {
++         .bufferOffset = 0,
++         .bufferRowLength = sh->bpr / 4,
++         .bufferImageHeight = 0,
++         .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
++         .imageOffset = { 0, 0, 0 },
++         .imageExtent = { chain->extent.width, chain->extent.height, 1 },
++      };
++      wsi->CmdCopyImageToBuffer(cmd, image->base.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                                sh->buf, 1, &region);
++      ib.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
++      ib.dstAccessMask = 0;
++      ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++      ib.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
++      /* Another process' session reads the shadow after our fence: write it
++       * all back out of the caches (HOST_READ makes RADV flush L2). */
++      const VkBufferMemoryBarrier bb = {
++         .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++         .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++         .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT,
++         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++         .buffer = sh->buf,
++         .offset = 0,
++         .size = VK_WHOLE_SIZE,
++      };
++      wsi->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                              VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
++                              0, 0, NULL, 1, &bb, 1, &ib);
++      if (wsi->EndCommandBuffer(cmd) != VK_SUCCESS)
++         return false;
++   }
++   return true;
++}
++
++/* At acquire: route this frame to the drawable's shadow, or to the CPU path. */
++static void
++wsi_metal_zc_prepare(struct wsi_metal_swapchain *chain, struct wsi_metal_image *image)
++{
++   image->zc_cur = NULL;
++   if (!chain->zc)
++      return;
++   image->base.blit.cmd_buffers = image->cpu_cmds;
++   if (!image->drawable)
++      return;
++   chain->zc_frame++;
++   void *ios = NULL;
++   uint32_t sid, w, h, bpr, pf, planes;
++   uint64_t alloc;
++   if (!wsi_metal_drawable_iosurface(image->drawable, &ios, &sid, &w, &h, &bpr, &pf, &alloc, &planes))
++      return;
++   const uint64_t ialloc = (alloc + 4095) & ~4095ull;   /* the bundle's page-granular import size */
++   if (planes > 1 || w != chain->extent.width || h != chain->extent.height ||
++       bpr < w * 4 || (bpr & 3) || (uint64_t)bpr * h > ialloc) {
++      if (chain->zc_cpu_frames++ == 0)
++         ZC_LOG(chain, "IOSurface %u %ux%u bpr %u alloc %llu planes %u: not eligible, CPU path", sid, w, h, bpr,
++                (unsigned long long)alloc, planes);
++      return;
++   }
++   struct wsi_metal_zc_shadow *sh = wsi_metal_zc_get(chain, ios, sid, w, h, bpr, pf, ialloc);
++   if (!sh || !wsi_metal_zc_record(chain, image, sh)) {
++      chain->zc_cpu_frames++;
++      return;
++   }
++   image->zc_cur = sh;
++   image->base.blit.cmd_buffers = image->zc_cmds;
++   chain->zc_frames++;
++}
++
++/* Worker thread, before [drawable present]: the copy is done; the shadow now
++ * holds the surface's contents for its current seed. */
++static void
++wsi_metal_zc_done(void *chain_ptr, uint64_t image_index)
++{
++   struct wsi_metal_swapchain *chain = chain_ptr;
++   struct wsi_metal_image *image = &chain->images[image_index];
++   VkFence f = chain->base.fences[image_index];
++   chain->base.wsi->WaitForFences(chain->base.device, 1, &f, true, ~0ull);
++   struct wsi_metal_zc_shadow *sh = image->zc_cur;
++   if (sh->pages) {
++      wsi_metal_iosurface_bump(sh->ios);
++      return;
++   }
++   const uint64_t in[3] = { 1, sh->bo, wsi_metal_iosurface_seed(sh->ios) };
++   uint64_t out[4];
++   wsi_metal_zc_kcall(chain, 49u, in, 3, out);
++}
++
++static void
++wsi_metal_zc_setup(struct wsi_metal_swapchain *chain)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   const char *e = getenv("MESA_WSI_METAL_ZC");
++   if ((e && e[0] == '0') || wsi->sw || !radv_darwin_n48n_call || !radv_darwin_n48n_bo_handle ||
++       !chain->blit_context || wsi_metal_layer_blit_mode(chain->blit_context) != 0 ||
++       vk_format_get_blocksize(chain->vk_format) != 4)
++      return;
++   chain->zc_memtype = -1;
++   for (uint32_t i = 0; i < wsi->memory_props.memoryTypeCount; i++) {
++      const VkMemoryPropertyFlags f = wsi->memory_props.memoryTypes[i].propertyFlags;
++      if ((f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && !(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
++         chain->zc_memtype = (int)i;
++         break;
++      }
++   }
++   if (chain->zc_memtype < 0)
++      return;
++   chain->zc_cmd_count = chain->base.blit.queue != NULL ? 1 : wsi->queue_family_count;
++   for (uint32_t i = 0; i < chain->base.image_count; i++) {
++      struct wsi_metal_image *image = &chain->images[i];
++      image->cpu_cmds = image->base.blit.cmd_buffers;
++      image->zc_cmds = vk_zalloc(&chain->base.alloc, sizeof(VkCommandBuffer) * chain->zc_cmd_count, 8,
++                                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++      if (!image->zc_cmds)
++         return;
++      for (uint32_t q = 0; q < chain->zc_cmd_count; q++) {
++         if (!chain->base.cmd_pools[q])
++            continue;
++         const VkCommandBufferAllocateInfo ai = {
++            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
++            .commandPool = chain->base.cmd_pools[q],
++            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
++            .commandBufferCount = 1,
++         };
++         if (wsi->AllocateCommandBuffers(chain->base.device, &ai, &image->zc_cmds[q]) != VK_SUCCESS)
++            return;
++      }
++   }
++   chain->zc = true;
++}
++
++static void
++wsi_metal_zc_teardown(struct wsi_metal_swapchain *chain)
++{
++   const struct wsi_device *wsi = chain->base.wsi;
++   if (chain->zc_frames || chain->zc_cpu_frames)
++      ZC_LOG(chain, "swapchain done: %llu frames zero-copy, %llu through the CPU path",
++             (unsigned long long)chain->zc_frames, (unsigned long long)chain->zc_cpu_frames);
++   for (uint32_t i = 0; i < WSI_METAL_ZC_MAX; i++)
++      if (chain->zc_sh[i].state != 0)
++         wsi_metal_zc_free(chain, &chain->zc_sh[i]);
++   for (uint32_t i = 0; i < chain->base.image_count; i++) {
++      struct wsi_metal_image *image = &chain->images[i];
++      if (image->cpu_cmds)
++         image->base.blit.cmd_buffers = image->cpu_cmds;
++      if (image->zc_cmds) {
++         for (uint32_t q = 0; q < chain->zc_cmd_count; q++)
++            if (image->zc_cmds[q])
++               wsi->FreeCommandBuffers(chain->base.device, chain->base.cmd_pools[q], 1, &image->zc_cmds[q]);
++         vk_free(&chain->base.alloc, image->zc_cmds);
++         image->zc_cmds = NULL;
++      }
++   }
++   chain->zc = false;
++}
++
+ static struct wsi_metal_present_info *
+ wsi_metal_create_present_info()
+ {
+@@ -618,6 +1017,7 @@ wsi_metal_swapchain_acquire_next_image(struct wsi_swapchain *wsi_chain,
+             wsi_metal_layer_blit_wait_image(chain->blit_context, i);
+          *image_index = i;
+          image->drawable = drawable;
++         wsi_metal_zc_prepare(chain, image);
+          if (!wsi_metal_cpu(wsi_chain->wsi)) {
+             chain->base.wsi->metal.bind_drawable_to_vkimage(image->base.blit.image,
+                                                             image->drawable);
+@@ -724,7 +1124,12 @@ wsi_metal_swapchain_queue_present(struct wsi_swapchain *wsi_chain,
+          present_id);
+    }
+ 
+-   if (wsi_metal_cpu(wsi_chain->wsi) && chain->blit_context &&
++   if (image->zc_cur) {
++      /* The copy into the drawable's VRAM shadow was submitted with the frame:
++       * wait for it, mark the shadow current and present, on the worker. */
++      wsi_metal_layer_present_async(chain->blit_context, image_index, &image->drawable,
++                                    wsi_metal_zc_done, chain, image_index);
++   } else if (wsi_metal_cpu(wsi_chain->wsi) && chain->blit_context &&
+        wsi_metal_layer_blit_mode(chain->blit_context) != 1) {
+       /* Buffer imported once per image; in mode 0 the render wait and the
+        * Metal blit run on a worker thread so the app records the next frame. */
+@@ -878,6 +1283,7 @@ wsi_metal_swapchain_destroy(struct wsi_swapchain *wsi_chain,
+ 
+    if (chain->blit_context)
+       wsi_metal_layer_blit_drain(chain->blit_context);
++   wsi_metal_zc_teardown(chain);
+ 
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+       struct wsi_metal_image *image = &chain->images[i];
+@@ -1008,8 +1414,10 @@ wsi_metal_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+       created_image_count++;
+    }
+ 
+-   if (is_sw_driver)
++   if (is_sw_driver) {
+       chain->blit_context = wsi_create_metal_layer_blit_context(chain->base.image_count);
++      wsi_metal_zc_setup(chain);
++   }
+ 
+    *swapchain_out = &chain->base;
+ 
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.h b/src/vulkan/wsi/wsi_common_metal_layer.h
+index e646a02..03de360 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.h
++++ b/src/vulkan/wsi/wsi_common_metal_layer.h
+@@ -82,6 +82,28 @@ wsi_metal_layer_blit_and_present(struct wsi_metal_layer_blit_context *context,
+ void
+ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr);
+ 
++/* Zero-copy present (Navi48): the drawable's IOSurface. Returns false when the
++ * drawable has none. *ios is not retained (the drawable holds it). */
++bool
++wsi_metal_drawable_iosurface(CAMetalDrawable *drawable_ptr, void **ios,
++   uint32_t *sid, uint32_t *width, uint32_t *height, uint32_t *bpr,
++   uint32_t *pixel_format, uint64_t *alloc, uint32_t *planes);
++uint32_t wsi_metal_iosurface_seed(void *ios);
++/* The surface's CPU address (read-only lock/unlock: the seed is not bumped). */
++void *wsi_metal_iosurface_base(void *ios);
++/* A read-write lock/unlock: bumps the seed, so readers that cache the
++ * surface's pages know they changed (the bundle's n48sh_bump). */
++void wsi_metal_iosurface_bump(void *ios);
++void wsi_metal_iosurface_retain(void *ios);
++void wsi_metal_iosurface_release(void *ios);
++
++/* Queues "before_present(data, arg), then [drawable present]" on the worker
++ * thread (async mode); the image is busy until it ran. Takes the drawable. */
++void
++wsi_metal_layer_present_async(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index, CAMetalDrawable **drawable_ptr,
++   void (*before_present)(void *, uint64_t), void *data, uint64_t arg);
++
+ void
+ wsi_metal_layer_make_queue_resident(const CAMetalLayer *metal_layer,
+    void *mtl4_command_queue);
+diff --git a/src/vulkan/wsi/wsi_common_metal_layer.m b/src/vulkan/wsi/wsi_common_metal_layer.m
+index 31e0cec..d29a7e8 100644
+--- a/src/vulkan/wsi/wsi_common_metal_layer.m
++++ b/src/vulkan/wsi/wsi_common_metal_layer.m
+@@ -10,6 +10,7 @@
+ 
+ #import <QuartzCore/CAMetalLayer.h>
+ #import <Metal/Metal.h>
++#import <IOSurface/IOSurface.h>
+ 
+ void
+ wsi_metal_layer_size(const CAMetalLayer *metal_layer,
+@@ -498,6 +499,90 @@
+    }
+ }
+ 
++bool
++wsi_metal_drawable_iosurface(CAMetalDrawable *drawable_ptr, void **ios,
++   uint32_t *sid, uint32_t *width, uint32_t *height, uint32_t *bpr,
++   uint32_t *pixel_format, uint64_t *alloc, uint32_t *planes)
++{
++   @autoreleasepool {
++      id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)drawable_ptr;
++      IOSurfaceRef s = (IOSurfaceRef)drawable.texture.iosurface;
++      if (!s)
++         return false;
++      *ios = (void *)s;
++      *sid = IOSurfaceGetID(s);
++      *width = (uint32_t)IOSurfaceGetWidth(s);
++      *height = (uint32_t)IOSurfaceGetHeight(s);
++      *bpr = (uint32_t)IOSurfaceGetBytesPerRow(s);
++      *pixel_format = (uint32_t)IOSurfaceGetPixelFormat(s);
++      *alloc = (uint64_t)IOSurfaceGetAllocSize(s);
++      *planes = (uint32_t)IOSurfaceGetPlaneCount(s);
++      return true;
++   }
++}
++
++uint32_t
++wsi_metal_iosurface_seed(void *ios)
++{
++   return IOSurfaceGetSeed((IOSurfaceRef)ios);
++}
++
++void *
++wsi_metal_iosurface_base(void *ios)
++{
++   IOSurfaceRef s = (IOSurfaceRef)ios;
++   if (IOSurfaceLock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL) != kIOReturnSuccess)
++      return NULL;
++   void *base = IOSurfaceGetBaseAddress(s);
++   IOSurfaceUnlock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL);
++   return base;
++}
++
++void
++wsi_metal_iosurface_bump(void *ios)
++{
++   IOSurfaceRef s = (IOSurfaceRef)ios;
++   if (IOSurfaceLock(s, kIOSurfaceLockAvoidSync, NULL) == kIOReturnSuccess)
++      IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL);
++}
++
++void
++wsi_metal_iosurface_retain(void *ios)
++{
++   CFRetain((CFTypeRef)ios);
++}
++
++void
++wsi_metal_iosurface_release(void *ios)
++{
++   CFRelease((CFTypeRef)ios);
++}
++
++void
++wsi_metal_layer_present_async(struct wsi_metal_layer_blit_context *context,
++   uint32_t image_index, CAMetalDrawable **drawable_ptr,
++   void (*before_present)(void *, uint64_t), void *data, uint64_t arg)
++{
++   id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)*drawable_ptr;
++   *drawable_ptr = nil;
++   if (context->mode != 0) {
++      before_present(data, arg);
++      @autoreleasepool { [drawable present]; }
++      [drawable release];
++      return;
++   }
++   dispatch_group_t group = context->busy[image_index];
++   dispatch_group_enter(group);
++   dispatch_async(context->queue, ^{
++      @autoreleasepool {
++         before_present(data, arg);
++         [drawable present];
++         [drawable release];
++      }
++      dispatch_group_leave(group);
++   });
++}
++
+ void
+ wsi_metal_layer_present(CAMetalDrawable **drawable_ptr)
+ {
+-- 
+2.50.1 (Apple Git-155)
+

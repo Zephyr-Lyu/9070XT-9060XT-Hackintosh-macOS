@@ -370,7 +370,8 @@ do_plan() {
   echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
   [ -d "$P/navi48/apps" ] && { [ -f "$USER_APPS/allow.txt" ] || [ -f "$USER_APPS/exclude.txt" ]; } && echo "  your application lists from the last uninstall (allow.txt / exclude.txt in $USER_APPS) are merged back"
-  echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall"
+  echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall$([ -d "$REL/apps/RDNA4 Vulkan Games.app" ] && echo ", RDNA4 Vulkan Games")"
+  [ -f "$P/navi48/vulkan/libvulkan_radeon.dylib" ] && echo "  /usr/local/navi48/vulkan: RDNA4's own Vulkan driver (RADV) for games copied with RDNA4 Vulkan Games (no game is changed)"
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
   sysvideo_check "$P"

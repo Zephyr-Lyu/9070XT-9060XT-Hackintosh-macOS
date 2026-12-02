@@ -11,6 +11,7 @@
 | Mesa RADV (Vulkan driver) with the project's Darwin patches | Navi48Metal.bundle/Contents/Resources/libvulkan_radeon.dylib | MIT (+ per-file licences listed by Mesa) | Mesa-license.rst, Mesa-licenses/ |
 | metal2vulkan (Anees Iqbal) fork, with NullMoth Systems' and this project's modifications (all LGPL) | libn48xlate.dylib (Metal bundle and /usr/local/navi48) | LGPL-3.0-or-later | metal2vulkan-LGPL-3.0-LICENSE.txt, GPL-3.0-text.txt; complete source in `translator/metal2vulkan/` |
 | SPIRV-Tools spirv-val (Khronos) | /usr/local/navi48/spirv-val | Apache-2.0 | SPIRV-Tools-Apache-2.0-LICENSE.txt |
+| Mesa RADV with VK_EXT_metal_surface windows: RX4Darwin's Mesa patches 0008-0010 (Sunneva N. Mariu, AMDRadeonRDNA4.kext v0.4.0) and this project's changes (`mesa/vulkan-window/`) | /usr/local/navi48/vulkan/libvulkan_radeon.dylib | MIT (Mesa) / BSD-3-Clause (RX4Darwin patches) | Mesa-license.rst, RDNA4FB-BSD-3-LICENSE.txt (same author and licence) |
 | RDNA4FB (Sunneva N. Mariu), with this project's changes | /Library/Extensions/RDNA4FB.kext | BSD-3-Clause | RDNA4FB-BSD-3-LICENSE.txt |
 | Navi48 bring-up kext base (the Navi48 project / Cobalt64) and Navi48-MacOS user-space base | Navi48Bringup.kext, Navi48Accel.kext, Navi48Metal.bundle, tools | BSD-3-Clause / MIT | Navi48-bringup-BSD-3-LICENSE.txt, Navi48-MacOS-MIT-LICENSE.txt |
 | Linux amdgpu-derived register headers and code | Navi48Bringup.kext | MIT (per file; GPL-2.0 alternatives where noted in the source) | in the source files |
