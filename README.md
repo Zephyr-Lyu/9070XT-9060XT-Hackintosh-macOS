@@ -35,20 +35,21 @@ Premiere Pro, Steam or a browser) starts **without the GPU**: white or empty win
 an app you install later is added within about 30 seconds. The same one-time wait happens once after a boot that did not finish
 cleanly (power cut, forced restart).
 
-**2. AV1 video (YouTube): only if `authenticated-root` is ON.**
-Since rc6a the card decodes **AV1** too, when `authenticated-root` is disabled (see
-[AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)): then **skip this step**. With `authenticated-root` on, macOS
-gets no AV1 decoder and Chromium browsers decode YouTube's AV1 on the CPU (high CPU use, dropped frames, a hot and loud Mac).
-In that case make YouTube send VP9 instead (the card decodes **H.264, HEVC and VP9** in hardware either way):
-- **Chrome, Edge, Brave, Opera:** install the **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** extension (Chrome Web Store; Edge, Brave and Opera install Chrome Web Store extensions too) and in its options tick **only
-  "Block AV1"**. Leave H.264, VP8 and VP9 allowed: VP9 is what gives you 4K / 1440p in hardware.
+**2. YouTube in AV1 on the card (Edge / Chrome / Brave / Opera).**
+Since rc6a the card decodes **AV1** in hardware (with `authenticated-root` disabled, see
+[AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); **H.264, HEVC and VP9** are decoded on the card either way.
+- **Safari:** nothing to do. It plays YouTube's AV1 (and VP9, live streams included) on the card by itself.
+- **Edge, Chrome, Brave, Opera:** these browsers get VP9 from YouTube (also on the card). To have YouTube send them **AV1**, add our
+  small user script:
+  1. install the **Tampermonkey** extension (Edge Add-ons or Chrome Web Store);
+  2. open the browser's extension page (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Details** -> turn on
+     **Allow user scripts**;
+  3. open **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** and click **Install** in Tampermonkey (RDNA4 Control 1.2 -> **Video** has a
+     button for this).
+- **Firefox:** decodes AV1 on the CPU; set `media.av1.enabled` to `false` in `about:config` so YouTube sends it VP9.
 
-  <img src="docs/images/enhanced-h264ify-block-av1.png" alt="enhanced-h264ify options: only Block AV1 ticked" width="300">
-
-- **Firefox:** open `about:config` and set `media.av1.enabled` to `false`.
-- **Safari:** nothing to do; Safari decodes through macOS's VideoToolbox, which offers no AV1 here, so YouTube does not send it AV1.
-
-Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
+Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) shows `av01` (Safari, and Chromium browsers with the
+script) or `vp09`. YouTube live streams have no AV1 version, they always come as VP9 (on the card too).
 
 **3. Sleep (RX 9070 / 9070 XT): wake with the POWER BUTTON.** Apple menu > Sleep really puts the Mac to sleep, as often as you
 like (rc5c). **Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz
@@ -65,20 +66,21 @@ beyaz/boş pencere, "GPU desteklenmiyor" uyarısı ya da kapanma. **Çözüm: uy
 itibaren kurulu uygulamalar ilk saniyeden GPU alır; sonradan kurduğunuz bir uygulama da yaklaşık 30 saniye içinde listeye eklenir.
 Düzgün kapanmayan bir açılıştan sonra (elektrik kesintisi, zorla yeniden başlatma) bu bekleme bir kez daha olur.
 
-**2. AV1 video (YouTube): yalnızca `authenticated-root` AÇIKSA.** rc6a'dan beri kart **AV1**'i de çözer, `authenticated-root`
-kapalıysa (bkz. [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)): o zaman **bu adımı atlayın**. Açıksa aşağıdakini
-yapın. Kart **H.264, HEVC ve VP9**'u donanımda çözer. **AV1'in
-Intel/AMD Mac'lerde macOS'ta donanım yolu yok**; YouTube AV1 gönderdiğinde Chromium tarayıcılar işlemciyle çözer: yüksek işlemci
-kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
-- **Chrome, Edge, Brave, Opera:** Chrome Web Mağazası'ndan **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** eklentisini kurun (Edge, Brave ve Opera da Chrome Web Mağazası eklentilerini kurabilir) ve ayarlarında **sadece "Block AV1"**
-  kutusunu işaretleyin. H.264, VP8 ve VP9'u engellemeyin: 4K / 1440p'yi donanımda veren VP9'dur.
+**2. YouTube'da AV1, ekran kartında (Edge / Chrome / Brave / Opera).** rc6a'dan beri kart **AV1**'i donanımda çözer
+(`authenticated-root` kapalıyken, bkz. [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); **H.264, HEVC ve VP9**
+her durumda kartta çözülür.
+- **Safari:** hiçbir şey gerekmez; YouTube'un AV1'ini (ve canlı yayınlar dahil VP9'u) kendiliğinden kartta oynatır.
+- **Edge, Chrome, Brave, Opera:** bu tarayıcılara YouTube VP9 gönderir (o da kartta çözülür). **AV1** göndermesi için küçük
+  kullanıcı betiğimizi ekleyin:
+  1. **Tampermonkey** eklentisini kurun (Edge Eklentileri ya da Chrome Web Mağazası);
+  2. tarayıcının eklenti sayfasında (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Ayrıntılar** ->
+     **"Kullanıcı betiklerine izin ver"** (Allow user scripts) anahtarını açın;
+  3. **[youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)** bağlantısını açıp Tampermonkey'de **Yükle**'ye basın (RDNA4 Control 1.2 -> **Video**
+     sekmesindeki düğme de açar).
+- **Firefox:** AV1'i işlemcide çözer; `about:config` sayfasında `media.av1.enabled` değerini `false` yapın, YouTube VP9 göndersin.
 
-  <img src="docs/images/enhanced-h264ify-block-av1.png" alt="enhanced-h264ify ayarları: sadece Block AV1 işaretli" width="300">
-
-- **Firefox:** `about:config` sayfasında `media.av1.enabled` değerini `false` yapın.
-- **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
-
-Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
+Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` (Safari'de ve betikli Chromium tarayıcılarda) ya
+da `vp09` görürsünüz. YouTube canlı yayınlarının AV1 sürümü yoktur, her zaman VP9 gelir (o da kartta).
 
 **3. Uyku (RX 9070 / 9070 XT): GÜÇ TUŞUYLA uyandırın.** Apple menüsü > Uyut Mac'i gerçekten uyutur, istediğiniz kadar (rc5c).
 **Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 10 saniyede geri gelir.
