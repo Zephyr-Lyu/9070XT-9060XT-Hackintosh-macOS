@@ -575,6 +575,14 @@ static n48vcnrt::Code ringRestart(amdgpu::BringupContext&ctx,const uint8_t*disc,
  return running?Code::Ok:Code::RingFailed;
 }
 // VCNYIELD-END
+// 0.1.92 (2 Dec 2026): a refused CREATE says why (first 24 of a boot); before, only "resources-retained-failure" reached the log.
+static void refusedSay(const char*why,const n48v_create&c,const Layout&l,unsigned idx){
+ static uint32_t said=0;if(said++>=24)return;
+ AMDGPU_LOG("vcnrt","create refused (%s): codec %u %ux%u, needs %llu KiB (%llu KiB CPU-visible); live sessions %u, allocated %llu KiB (%llu KiB visible); slot %d window %s tried %s",
+  why,unsigned(c.codec),unsigned(c.width),unsigned(c.height),(unsigned long long)(bytes(l)>>10),(unsigned long long)(visibleBytes(l)>>10),active(),
+  (unsigned long long)(allocatedBytes>>10),(unsigned long long)(allocatedVisible>>10),idx==~0u?-1:int(idx),
+  idx<kDecodeSlots&&sysMc[idx]?"bound":"none",idx<kDecodeSlots&&sysTried[idx]?"yes":"no");
+}
 n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t discBytes,uint64_t owner,uint32_t op,const void*in,uint64_t handle,const Transfer&t,n48v_reply&o){
  using namespace n48vcnrt;Report r{};Session*s=nullptr;
  if(op==N48V_STATUS){s=handle?sessions.find(owner,uint32_t(handle)):nullptr;if(handle&&!s)return Code::Argument;fill(s,o);return Code::Ok;}
@@ -583,23 +591,23 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(op==N48V_CREATE){
   const auto&c=*static_cast<const n48v_create*>(in);const auto l=layout(c);
   if(!createValid(c))return Code::Argument;
-  if(!admits(active(),allocatedBytes,allocatedVisible,l))return Code::Resources;   // 0.0.950: two budgets (vcn_service_pure.h)
-  s=sessions.claim(owner,c);if(!s)return Code::Resources;const unsigned idx=unsigned(s-sessions.s);
+  if(!admits(active(),allocatedBytes,allocatedVisible,l)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // 0.0.950: two budgets (vcn_service_pure.h)
+  s=sessions.claim(owner,c);if(!s){refusedSay("no free session slot",c,l,~0u);return Code::Resources;}const unsigned idx=unsigned(s-sessions.s);
   auto rc=allocate(ctx,l,arena[idx]);
   if(rc!=Code::Ok){release(ctx,arena[idx]);*s={};return rc;}
   // 0.0.950: what this session really took from the CPU-visible pool (the references too when the device-only pool had no
   // room); over the visible budget = refused, nothing kept.
   {uint64_t vis=0;for(unsigned a=0;a<6;++a){const auto&m=arena[idx][a];
     if(m.size&&m.gpu_va>=ctx.dev->vramMcBase&&span(m.gpu_va-ctx.dev->vramMcBase,m.size,ctx.dev->bar0Size))vis+=m.size;}
-   if(vis>VisibleBudget||allocatedVisible>VisibleBudget-vis){release(ctx,arena[idx]);*s={};return Code::Resources;}
+   if(vis>VisibleBudget||allocatedVisible>VisibleBudget-vis){refusedSay("visible budget after allocation",c,l,idx);release(ctx,arena[idx]);*s={};return Code::Resources;}
    visibleOf[idx]=vis;allocatedVisible+=vis;}
   allocatedBytes+=bytes(l);
   sysOpen(ctx,idx,l);   // REVIEW 936: optional; without it the caller keeps the BO output
   if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // 0.1.2: once; needs the slot's own windows bound first (they come out of the same bump GART)
   // REVIEW 955: an encoder has no other path: the picture comes from the view and the frame goes to the GART bitstream buffer.
-  if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){freeSession(ctx,idx);return Code::Resources;}
+  if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("encoder: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   // 0.1.91: AV1 has no other path either: its frame record and tile data come through the writable view.
-  if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){freeSession(ctx,idx);return Code::Resources;}
+  if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){refusedSay("AV1: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   rc=resources(ctx,r);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
   if(!n48psp::acquire(true)){freeSession(ctx,idx);return Code::PspBusy;}

@@ -273,6 +273,14 @@ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAl
    ok=ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]);
   }
  }
+ // 0.1.92 (2 Dec 2026, a 9060 XT with a 256 MiB BAR: every AV1 CREATE came back "resources-retained-failure" and nothing said
+ // which arena): name the arena that did not fit and both pools' state. First 24 refusals of a boot.
+ if(!ok){static uint32_t said=0;if(said++<24){unsigned bad=0;while(bad<5&&a[bad].size)++bad;
+  const auto&v=ctx.gmc.vram_alloc;const auto&h=ctx.gmc.vram_alloc_hi;
+  N1C_LOG("vcn: create refused: arena %u (%llu KiB) did not fit: visible pool free %llu KiB (largest %llu KiB of %llu), device-only pool %s free %llu KiB (largest %llu KiB), BAR0 %llu MiB; arenas KiB %llu/%llu/%llu/%llu/%llu",
+   bad,(unsigned long long)(bad<6?sizes[bad]>>10:0),(unsigned long long)(v.bytes_free()>>10),(unsigned long long)(v.largest_free()>>10),(unsigned long long)(v.size()>>10),
+   h.is_inited()?"on":"off",(unsigned long long)(h.is_inited()?h.bytes_free()>>10:0),(unsigned long long)(h.is_inited()?h.largest_free()>>10:0),(unsigned long long)(ctx.dev->bar0Size>>20),
+   (unsigned long long)(sizes[0]>>10),(unsigned long long)(sizes[1]>>10),(unsigned long long)(sizes[2]>>10),(unsigned long long)(sizes[3]>>10),(unsigned long long)(sizes[4]>>10));}}
  IOLockUnlock(gCliLock);return ok?Code::Ok:Code::Resources;
 }
 void release(amdgpu::BringupContext&ctx,amdgpu::VRAMAllocation*a){
