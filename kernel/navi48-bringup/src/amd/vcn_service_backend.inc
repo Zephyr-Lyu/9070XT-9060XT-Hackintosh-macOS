@@ -9,6 +9,11 @@ static uint64_t closedOwner[kNativeSlots]={};
 static uint64_t allocatedBytes=0;
 static uint64_t allocatedVisible=0,visibleOf[kDecodeSlots]={};   // 0.0.950: CPU-visible pool bytes, all sessions / per session slot
 static uint32_t scratch[1024]={},wptr=0,sequence=0;
+// 0.1.91 AV1: the kernel's copy of the caller's AV1 frame record and of its segment / film-grain buffer (also the staging buffer of
+// the default frame contexts at CREATE). Every service call is serialized, so one of each.
+static n48vcn46::rvcn_dec_message_av1_t av1Msg={};
+static uint8_t av1Buf[N48V_AV1_FG_BYTES]={};
+static_assert(sizeof av1Buf>=Av1Frame&&!(Av1Frame&4095u),"AV1 staging buffer");
 static bool running=false,uncertain=false;
 static bool replay[kDecodeSlots]={};   // VCNYIELD: decoder sessions whose firmware CREATE must be replayed (the ring was stopped under them)
 // VCNYIELD v3: sessions that can never run again (an encoder the ring was stopped under; a kept decoder whose VCN could not be
@@ -271,6 +276,15 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
  }
  HevcAnnexB annexHevc;
  // REVIEW 941-END
+ // 0.1.91 AV1: the kernel's own copy of the caller's side area (rvcn_dec_message_av1_t + segment / film-grain buffer), taken before
+ // anything in it is looked at; only the copy is checked (av1SideValid) and only the copy reaches the firmware.
+ const bool av1Pic=kind==1&&d&&av1(s.config);
+ if(av1Pic){
+  if(!inSys){o.reason=uint32_t(Code::Argument);return false;}
+  const uint8_t*side=static_cast<const uint8_t*>(sysMem[idx].cpu)+inOffset(l)+N48V_AV1_SIDE_OFFSET;
+  memcpy(&av1Msg,side,sizeof av1Msg);memcpy(av1Buf,side+N48V_AV1_FG_OFFSET,N48V_AV1_FG_BYTES);
+  if(!av1SideValid(*d,av1Msg)){o.reason=uint32_t(Code::Argument);return false;}
+ }
  if(kind==1){
   AnnexB annex;
   // Copy before publishing. Tail is zero; caller can race its mapping but can
@@ -287,6 +301,7 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
     if(!off){const unsigned b0=*reinterpret_cast<const uint8_t*>(scratch),f=reinterpret_cast<const n48v_vp9*>(&d->pic)->flags;
      if((b0&0xf8u)!=(vp9_10(s.config)?0x90u:0x80u)/* 0.0.998: profile 2 = 10 0 1 0 */||((b0>>2)&1u)!=((f>>1)&1u)||(b0&1u)!=((f>>2)&1u)){o.reason=uint32_t(Code::Argument);return false;}}
    }else if(hevc(s.config))annexHevc.feed(reinterpret_cast<const uint8_t*>(scratch),n);   // REVIEW 941
+   else if(av1(s.config)){}   // 0.1.91: AV1 tile data (no start codes): each tile is located by the checked tile_info alone
    else
    // REVIEW 939-END
    annex.feed(reinterpret_cast<const uint8_t*>(scratch),n,d->pic.flags);
@@ -295,8 +310,8 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
    if(!put(dev,idx,1,off,scratch,4096))return false;
   }
   if(hevc(s.config)&&!annexHevc.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 941
-  if(!vp9(s.config)&&!hevc(s.config)&&!annex.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: H.264 only
-  message(s,*d,scratch,arena[idx][3].gpu_va);   // REVIEW 939: VP9 names its reference areas in the message
+  if(!vp9(s.config)&&!hevc(s.config)&&!av1(s.config)/* 0.1.91 */&&!annex.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: H.264 only
+  if(!message(s,*d,scratch,arena[idx][3].gpu_va,av1Pic?&av1Msg:nullptr)){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: VP9 names its reference areas in the message; 0.1.91: AV1 from the kernel's copy
   // 0.0.999: N48V_OUT_SURFACE: the pages native() wired, for exactly this request's layout, take the window; the message names them.
   if(surfWanted&&t.surf&&t.surf->pages&&t.surf->pitch==d->output_pitch&&t.surf->chroma==d->output_chroma_offset&&t.surf->address==d->output_offset&&
      t.surf->bytes==surfaceBytes(s.config,*d)&&uint64_t(t.surf->n)*4096ull==t.surf->bytes&&surfaceValid(s.config,*d)){
@@ -333,6 +348,11 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
   if(lists)memcpy(reinterpret_cast<uint8_t*>(scratch)+HevcIts,&hevcIts,sizeof hevcIts);   // REVIEW 941
  }else sessionMessage(s,kind==2,scratch);
  if(!put(dev,idx,0,0,scratch,kind==1?4096:56))return false;
+ // 0.1.91 AV1: the segment / film-grain buffer (the kernel's copy) after the message page: the probability table the IB names.
+ if(av1Pic)for(uint32_t at=0;at<N48V_AV1_FG_BYTES;at+=4096){
+  const uint32_t n=N48V_AV1_FG_BYTES-at<4096u?N48V_AV1_FG_BYTES-at:4096u;
+  if(!put(dev,idx,0,Av1Probs+at,av1Buf+at,n))return false;
+ }
  n48vcn46::Resources rr{arena[idx][0].gpu_va,arena[idx][1].gpu_va,arena[idx][2].gpu_va,arena[idx][3].gpu_va,arena[idx][4].gpu_va,arena[idx][5].gpu_va,resource.ring};
  // REVIEW 927 (card 15 Nov: firmware ~0.7 ms per 1080p picture, the CPU copy over BAR ~334 ms): when the caller's output BO holds exactly the
  // canonical target layout this session's message already describes (pitch, chroma offset, full coded-height storage, page alignment), the
@@ -349,7 +369,7 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
  if(sys)rr.output=(surf&&surfMc)?surfMc+surfAddr/* 0.1.2: its own range */:sysMc[idx]+(surf?surfAddr:0u);   // 0.1.0
  else if(direct)rr.output=t.outputMc+d->output_offset;
  lastOutputFlags=(sys?48u:direct?16u:0u)|(surf&&sys?N48V_FLAG_SURFACE:0u);   // 0.0.999
- const unsigned len=n48vcn46::ib(rr,kind==1,scratch,kind==1&&vp9(s.config)?Vp9Probs:0u,kind==1&&hevc(s.config)?HevcIts:0u);uint32_t value=0;   // REVIEW 939, 941
+ const unsigned len=n48vcn46::ib(rr,kind==1,scratch,kind==1&&vp9(s.config)?Vp9Probs:kind==1&&av1(s.config)?Av1Probs/* 0.1.91 */:0u,kind==1&&hevc(s.config)?HevcIts:0u);uint32_t value=0;   // REVIEW 939, 941
  if(!put(dev,idx,5,0,scratch,256)||!put(dev,idx,5,0x800,&value,4)||!flush(&b))return false;
  value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);if(value)return false;
  const uint32_t seq=++sequence;
@@ -578,6 +598,8 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // 0.1.2: once; needs the slot's own windows bound first (they come out of the same bump GART)
   // REVIEW 955: an encoder has no other path: the picture comes from the view and the frame goes to the GART bitstream buffer.
   if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){freeSession(ctx,idx);return Code::Resources;}
+  // 0.1.91: AV1 has no other path either: its frame record and tile data come through the writable view.
+  if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){freeSession(ctx,idx);return Code::Resources;}
   rc=resources(ctx,r);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
   if(!n48psp::acquire(true)){freeSession(ctx,idx);return Code::PspBusy;}
@@ -608,6 +630,12 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   }   // REVIEW 940
   // REVIEW 939: a VP9 hardware context starts with the default probability table (Mesa vcn_init_session_buf).
   if(rc==Code::Ok&&vp9(c)){vp9Defaults(scratch);if(!put(*ctx.dev,idx,2,n48vcn46::SwContext,scratch,4096))rc=Code::Resources;}
+  // 0.1.91: an AV1 hardware context starts with Mesa's four default frame contexts (ac_vcn_av1_init_probs, VER_2), one per
+  // coefficient q-context, Av1Frame bytes apart; written in 4 KiB pieces.
+  if(rc==Code::Ok&&av1(c))for(unsigned i=0;i<4u&&rc==Code::Ok;++i){
+   av1Defaults(i,av1Buf);
+   for(uint32_t at=0;at<Av1Frame;at+=4096)if(!put(*ctx.dev,idx,2,n48vcn46::SwContext+i*Av1Frame+at,av1Buf+at,4096)){rc=Code::Resources;break;}
+  }
   if(rc==Code::Ok&&!(l.enc?encJob(ctx,*s,idx,0,nullptr,o,r)/* REVIEW 955 */:job(ctx,*s,idx,0,nullptr,t,o,r)))rc=Code::DecodeFailed;
   if(rc==Code::Ok&&l.enc)s->encBytes=N48V_ENC_MAX_OUTPUT;   // REVIEW 955: CREATE reply: the largest frame
   // REVIEW 956: an encoder session start that failed while it is the ONLY session, and a ring stop that is PROVEN afterwards

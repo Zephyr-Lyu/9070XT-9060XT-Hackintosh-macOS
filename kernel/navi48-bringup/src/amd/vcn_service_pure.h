@@ -15,7 +15,7 @@ constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=4u;
 static_assert(kDecodeSlots>=kSysSlots&&kDecodeSlots<=16u,"decoder session slots");
 constexpr uint32_t align(uint32_t n,uint32_t a){return (n+a-1)&~(a-1);}
 inline bool span(uint64_t at,uint64_t n,uint64_t cap){return at<=cap&&n<=cap-at;}
-struct Layout {uint32_t codedW,codedH,pitch,chroma,output,dpbPitch,dpbUV,dpbH,dpb,hw,context,enc/* REVIEW 955: an encoder session */;};
+struct Layout {uint32_t codedW,codedH,pitch,chroma,output,dpbPitch,dpbUV,dpbH,dpb,hw,context,enc/* REVIEW 955: an encoder session */,msg/* 0.1.91: message arena bytes, 0 = 4096 */;};
 // REVIEW 955: encoder sessions (vcn_service_enc_pure.h).
 inline bool enc264(const n48v_create&c){return c.codec==N48V_CODEC_H264_ENC;}
 inline bool encHevc(const n48v_create&c){return c.codec==N48V_CODEC_HEVC_ENC;}
@@ -44,13 +44,33 @@ inline bool hevc(const n48v_create&c){return c.codec==N48V_CODEC_HEVC;}
 // REVIEW 942: HEVC Main10 (profile 2): 10-bit samples in 16-bit words (P010: the value in the upper bits), so a picture row is
 // twice as many bytes as it has samples; reference pictures take two bytes per sample too (Mesa's P010 reference surfaces).
 inline bool hevc10(const n48v_create&c){return c.codec==N48V_CODEC_HEVC&&c.profile==2;}
-inline uint32_t rowBytes(const n48v_create&c){return (hevc10(c)||vp9_10(c))?c.width*2u:c.width;}
 // REVIEW 941-END
+// 0.1.91 AV1-BEGIN: AV1 (VCN 5.0 = Mesa av1 VER_2, decode tier 2 with the session's 9 slots as picture ids). Hardware context =
+// Mesa ac_vcn_dec_calc_ctx_size_av1(VER_2): 13 frame contexts F = align(sizeof(rvcn_av1_vcn4_frame_context_t), 2048) and the
+// firmware's per-picture / line buffers sized for 8K (independent of the stream). Message arena: the 4 KiB message page (header +
+// decode + dynamic reference table + rvcn_dec_message_av1_t), then at Av1Probs the per-frame segment / film-grain buffer
+// (rvcn_dec_av1_segment_fg_t) the IB names as the probability table; 28 KiB in all (with the 4 KiB control arena: bytes()'s 32 KiB).
+constexpr uint32_t Av1Frame=(uint32_t(sizeof(n48vcn46::rvcn_av1_vcn4_frame_context_t))+2047u)&~2047u;
+constexpr uint32_t Av1Sdb64=((32u*68u+255u)&~255u)*2u*(((1728u+63u)&~63u)/64u),Av1Sdb128=((32u*34u+255u)&~255u)*2u*(((3008u+63u)&~63u)/64u);
+constexpr uint32_t Av1Context=(9u+4u)*Av1Frame+9u*64u*34u*512u+9u*64u*34u*256u*5u+
+ ((Av1Sdb64>Av1Sdb128?Av1Sdb64:Av1Sdb128)+(((4352u+63u)&~63u)/64u)*(((78u+2u)*3u*32u+255u)&~255u))*2u+68u*512u;
+static_assert(Av1Frame==20480u&&Av1Context==13u*20480u+36422656u,"AV1 hardware context (Mesa VER_2)");
+constexpr uint32_t Av1Probs=4096u,Av1MessageArena=28672u;
+static_assert(72u+sizeof(n48vcn46::rvcn_dec_message_decode_t)+sizeof(n48vcn46::rvcn_dec_message_dynamic_dpb_t2_t)+sizeof(n48vcn46::rvcn_dec_message_av1_t)<=Av1Probs&&
+ Av1Probs+sizeof(n48vcn46::rvcn_dec_av1_segment_fg_t)<=Av1MessageArena&&!(Av1MessageArena&4095u)&&Av1MessageArena+4096u<=32768u,"AV1 message arena");
+static_assert(N48V_AV1_MSG_BYTES==sizeof(n48vcn46::rvcn_dec_message_av1_t)&&N48V_AV1_FG_BYTES==sizeof(n48vcn46::rvcn_dec_av1_segment_fg_t),"AV1 side area = Mesa structs");
+inline bool av1(const n48v_create&c){return c.codec==N48V_CODEC_AV1;}
+inline bool av1_10(const n48v_create&c){return c.codec==N48V_CODEC_AV1&&c.profile==2;}
+// 0.1.91 AV1-END
+inline uint32_t rowBytes(const n48v_create&c){return (hevc10(c)||vp9_10(c)||av1_10(c)/* 0.1.91 */)?c.width*2u:c.width;}
 inline bool createValid(const n48v_create&c){
  if(enc(c))return encCreateValid(c);   // REVIEW 955
  // REVIEW 939
  if(c.codec==N48V_CODEC_VP9)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2/* 0.0.998: 10-bit */)&&!c.level&&c.max_dpb==N48V_VP9_SLOTS;
+ // 0.1.91: AV1 Main, 8-bit (profile 0) or 10-bit (profile 2), as VP9
+ if(c.codec==N48V_CODEC_AV1)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+    (c.profile==0||c.profile==2)&&!c.level&&c.max_dpb==N48V_AV1_SLOTS;
  // REVIEW 941
  if(c.codec==N48V_CODEC_HEVC)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==1||c.profile==2/* REVIEW 942: Main10 */)&&!c.level&&c.max_dpb>=2&&c.max_dpb<=17;
@@ -77,6 +97,15 @@ inline Layout layout(const n48v_create&c){
   l.hw=Vp9Context;l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
  }
  // REVIEW 939-END
+ // 0.1.91: AV1 as VP9 (reference areas whole pages, 64-aligned; P010 twice the bytes), its own context and a 28 KiB message arena.
+ if(av1(c)){
+  const bool ten=av1_10(c);
+  l.codedW=align(c.width,8);l.codedH=align(c.height,8);l.pitch=(ten?2u:1u)*align(c.width,256);
+  l.chroma=l.pitch*align(c.height,64);l.output=align(l.chroma*3/2,4096);
+  l.dpbPitch=align(c.width,64);l.dpbUV=l.dpbPitch/2;l.dpbH=align(c.height,64);
+  l.dpb=align(ten?l.dpbPitch*l.dpbH*3u:l.dpbPitch*l.dpbH*3u/2u,4096)*c.max_dpb;
+  l.hw=Av1Context;l.context=align(n48vcn46::SwContext+l.hw,4096);l.msg=Av1MessageArena;return l;
+ }
  // REVIEW 941-BEGIN: the coded picture may be up to 63 samples larger than the visible one; every size here covers that.
  // Hardware context = Mesa calc_ctx_size_hevc (8 bit).
  // REVIEW 942-BEGIN: Main10. Output = linear P010: pitch in bytes (a multiple of 256, i.e. 128 samples). Hardware context = Mesa
@@ -105,6 +134,7 @@ inline Layout layout(const n48v_create&c){
  l.hw=c.max_dpb*align((l.codedW/16)*align(l.codedH/16,2)*192,256);
  l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
 }
+// 0.1.91: the 32 KiB covers the message arena (4 KiB; AV1 28 KiB) and the control arena (4 KiB).
 inline uint64_t bytes(const Layout&l){
  if(l.enc)return 32768ull+align(l.context,16384)+align(l.dpb,16384);   // REVIEW 955: no bitstream arena, no private picture
  return 32768ull+N48V_MAX_BITSTREAM+align(l.context,16384)+align(l.dpb,16384)+align(l.output,16384);
@@ -185,7 +215,7 @@ inline bool surfaceValid(const n48v_create&c,const n48v_decode&d){
 }
 inline bool outputOrSurfaceValid(const n48v_create&c,const n48v_decode&d,uint64_t cap);
 inline bool outputValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){
- if(d.output_pitch<(hevc10(c)?2u*align(c.width,128):vp9_10(c)?2u*align(c.width,256):align(c.width,256))/* REVIEW 942, 0.0.998 */||d.output_pitch>16384||(d.output_pitch&255)||
+ if(d.output_pitch<(hevc10(c)?2u*align(c.width,128):(vp9_10(c)||av1_10(c))?2u*align(c.width,256):align(c.width,256))/* REVIEW 942, 0.0.998, 0.1.91 */||d.output_pitch>16384||(d.output_pitch&255)||
     (d.output_offset&4095)||(d.output_chroma_offset&4095)||d.output_chroma_offset<uint64_t(d.output_pitch)*c.height)return false;
  return span(d.output_offset,uint64_t(d.output_chroma_offset)+uint64_t(d.output_pitch)*(c.height/2),cap);
 }
@@ -256,9 +286,51 @@ inline bool hevcValid(const Session&s,const n48v_decode&d,uint64_t inputBytes,ui
  return true;
 }
 // REVIEW 941-END
+// 0.1.91 AV1-BEGIN: the DECODE record (struct n48v_av1). The frame itself (rvcn_dec_message_av1_t + segment / film-grain buffer)
+// is in the caller's view and is checked on the kernel's own copy (av1SideValid) before anything is built from it.
+inline bool av1Valid(const Session&s,const n48v_decode&d,uint64_t inputBytes,uint64_t outputBytes){
+ const auto&c=s.config;
+ if(!s.live||s.uncertain||!createValid(c)||!av1(c)||d.version!=1||d.handle!=s.handle||!d.fence||d.fence<=s.lastFence||
+    !reservedValid(d.reserved)||!(d.reserved&N48V_IN_SYSTEM)||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||
+    d.bitstream_bytes>N48V_AV1_SIDE_OFFSET||!span(d.bitstream_offset,d.bitstream_bytes,N48V_AV1_SIDE_OFFSET)||
+    !span(d.bitstream_offset,d.bitstream_bytes,inputBytes)||!outputOrSurfaceValid(c,d,outputBytes))return false;
+ const auto*raw=reinterpret_cast<const uint8_t*>(&d.pic);
+ for(unsigned i=sizeof(n48v_av1);i<sizeof d.pic;++i)if(raw[i])return false;
+ const auto&p=*reinterpret_cast<const n48v_av1*>(raw);
+ if(p.slot>=N48V_AV1_SLOTS||p.flags)return false;
+ for(auto v:p.pad)if(v)return false;
+ for(unsigned j=0;j<8;++j){
+  if(p.ref_slot[j]==N48V_AV1_NONE){if(p.ref_fence[j])return false;continue;}
+  if(p.ref_slot[j]>=N48V_AV1_SLOTS||p.ref_slot[j]==p.slot)return false;
+  const auto&q=s.slots[p.ref_slot[j]];if(!q.valid||q.fence!=p.ref_fence[j])return false;
+ }
+ for(auto v:p.frame_refs)if(v!=N48V_AV1_NONE&&(v>=8u||p.ref_slot[v]==N48V_AV1_NONE))return false;
+ return true;
+}
+// The kernel's copy of the caller's rvcn_dec_message_av1_t (n48v_decode already passed av1Valid). Refused unless chroma_format is 1,
+// 1 <= tile_cols, tile_rows <= 64, tile_cols * tile_rows <= 256, every tile lies inside the bitstream range with size > 0 and
+// tile_info past the tile count is zero (vcn_service_abi.h). Also refused, as no AV1 stream has them: frame_type > 3,
+// primary_ref_frame > 7, context_update_tile_id outside the tiles, an intra frame (key / intra-only) with a reference
+// (frame_refs) or a primary_ref_frame other than 7 (none), an inter frame without all seven references.
+inline bool av1SideValid(const n48v_decode&d,const n48vcn46::rvcn_dec_message_av1_t&m){
+ const auto&p=*reinterpret_cast<const n48v_av1*>(&d.pic);
+ if(m.chroma_format!=1||m.tile_cols<1||m.tile_cols>64||m.tile_rows<1||m.tile_rows>64||m.frame_type>3||m.primary_ref_frame>7)return false;
+ const uint32_t n=uint32_t(m.tile_cols)*m.tile_rows;
+ if(n>256||m.context_update_tile_id>=n)return false;
+ for(uint32_t i=0;i<256;++i){const auto&t=m.tile_info[i];
+  if(i>=n){if(t.offset||t.size)return false;continue;}
+  if(!t.size||uint64_t(t.offset)+t.size>d.bitstream_bytes)return false;
+ }
+ const bool intra=m.frame_type==0||m.frame_type==2;
+ for(auto v:p.frame_refs)if(intra?v!=N48V_AV1_NONE:v==N48V_AV1_NONE)return false;
+ if(intra&&m.primary_ref_frame!=7)return false;
+ return true;
+}
+// 0.1.91 AV1-END
 inline bool pictureValid(const Session&s,const n48v_decode&d,uint64_t inputBytes,uint64_t outputBytes){
  if(vp9(s.config))return vp9Valid(s,d,inputBytes,outputBytes);   // REVIEW 939
  if(hevc(s.config))return hevcValid(s,d,inputBytes,outputBytes);   // REVIEW 941
+ if(av1(s.config))return av1Valid(s,d,inputBytes,outputBytes);   // 0.1.91
  const auto&c=s.config;const auto&p=d.pic;
  if(!s.live||s.uncertain||!createValid(c)||d.version!=1||d.handle!=s.handle||!d.fence||d.fence<=s.lastFence||
     !reservedValid(d.reserved)/* REVIEW 936: 1 = system-memory output */||!d.bitstream_bo||!d.output_bo||d.bitstream_bo==d.output_bo||!d.bitstream_bytes||d.bitstream_bytes>N48V_MAX_BITSTREAM||
@@ -293,6 +365,8 @@ inline bool pictureValid(const Session&s,const n48v_decode&d,uint64_t inputBytes
 inline void completed(Session&s,const n48v_decode&d){
  // REVIEW 939: a VP9 picture only (re)writes its own slot; the others stay what they were.
  if(vp9(s.config)){s.slots[reinterpret_cast<const n48v_vp9*>(&d.pic)->slot]={d.fence,0,{0,0},true};s.lastFence=d.fence;return;}
+ // 0.1.91: AV1 as VP9 (the caller keeps the reference names; a slot holds its picture until the caller writes it again).
+ if(av1(s.config)){s.slots[reinterpret_cast<const n48v_av1*>(&d.pic)->slot]={d.fence,0,{0,0},true};s.lastFence=d.fence;return;}
  // REVIEW 941: HEVC keeps the pictures of its reference picture set and the new one; every other slot is free again.
  if(hevc(s.config)){
   const auto&p=*reinterpret_cast<const n48v_hevc*>(&d.pic);bool keep[17]={};
@@ -312,14 +386,19 @@ struct Sessions {
  Session*claim(uint64_t owner,const n48v_create&c){
   if(!owner||!createValid(c)||generation==UINT32_MAX)return nullptr;
   // 0.0.986: an encoder needs a slot with the system-memory view (0..kSysSlots-1); a decoder takes any free slot.
-  const unsigned lim=enc(c)?kSysSlots:kDecodeSlots;
+  // 0.1.91: so does AV1 (its frame record and tile data come through the view).
+  const unsigned lim=(enc(c)||av1(c))?kSysSlots:kDecodeSlots;
   for(unsigned i=0;i<lim;++i){auto&v=s[i];if(!v.live&&!v.uncertain){v={};v.config=c;v.owner=owner;v.handle=++generation;v.live=true;return &v;}}return nullptr;
  }
 };
-unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0);
+unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0,const n48vcn46::rvcn_dec_message_av1_t*av1Side=nullptr);   // 0.1.91: av1Side = the kernel's checked copy of the caller's AV1 record
 void messageSurface(const Session&,uint32_t out[1024],uint32_t pitch,uint32_t chroma,uint32_t bytes,uint32_t lumaOff);   // 0.0.999, 0.1.0   // REVIEW 939: dpb = reference storage address (VP9 only)
 void sessionMessage(const Session&,bool destroy,uint32_t out[14]);
 void vp9Defaults(uint32_t out[1024]);   // REVIEW 939: first page of a new VP9 hardware context (default probabilities)
+// 0.1.91: AV1 default frame context `index` (0..3, Mesa ac_vcn_av1_init_probs VER_2), Av1Frame bytes (zero after the struct); a new
+// AV1 hardware context starts with the four of them, index i at SwContext + i * Av1Frame.
+void av1Defaults(unsigned index,uint8_t out[Av1Frame]);
+unsigned messageAv1(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb,const n48vcn46::rvcn_dec_message_av1_t&side);
 #include "vcn_service_enc_pure.h"
 }
 // VCN48-END

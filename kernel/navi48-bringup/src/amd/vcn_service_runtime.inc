@@ -163,7 +163,7 @@ static IOReturn serviceCall(IOService&s,amdgpu::BringupContext&ctx,const uint8_t
 // VCN50-END
   if(c==Code::Ok&&op!=N48V_STATUS)state.lastUs=nowUs();
  }
- o.flags=N48V_FLAG_HEVC/* REVIEW 941: this kernel decodes HEVC */|N48V_FLAG_ENCODER/* REVIEW 955: and encodes */|(enabled()?1u:0u)|(state.powered?2u:0u)|(state.quarantined?4u:0u)|(c==Code::Ok&&(op==N48V_DECODE||op==N48V_CREATE)?n48vcn48::outputFlags():0u)   /* REVIEW 940: CREATE reports N48V_FLAG_SYSTEM_INPUT */;o.reason=uint32_t(c);   // REVIEW 927: 16 = directo.active_sessions=n48vcn48::active();
+ o.flags=N48V_FLAG_HEVC/* REVIEW 941: this kernel decodes HEVC */|N48V_FLAG_AV1/* 0.1.91: and AV1 */|N48V_FLAG_ENCODER/* REVIEW 955: and encodes */|(enabled()?1u:0u)|(state.powered?2u:0u)|(state.quarantined?4u:0u)|(c==Code::Ok&&(op==N48V_DECODE||op==N48V_CREATE)?n48vcn48::outputFlags():0u)   /* REVIEW 940: CREATE reports N48V_FLAG_SYSTEM_INPUT */;o.reason=uint32_t(c);   // REVIEW 927: 16 = directo.active_sessions=n48vcn48::active();
  __atomic_store_n(&observedFlags,o.flags|(state.reserved?8u:0u),__ATOMIC_RELEASE);
  if(state.powered&&!state.quarantined)armTimer();
  if(c==Code::Ok)return kIOReturnSuccess;

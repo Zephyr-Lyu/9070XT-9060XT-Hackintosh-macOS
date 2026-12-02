@@ -416,5 +416,273 @@ typedef struct rvcn_dec_hevc_its_s {
 } rvcn_dec_hevc_its_t;
 static_assert(sizeof(rvcn_dec_message_hevc_t)==0x128&&sizeof(rvcn_dec_hevc_its_t)==992,"Mesa HEVC wire layout");
 // REVIEW 941-END
+// 0.1.91 AV1-BEGIN: AV1 (VCN 5.0 = Mesa av1 VER_2), from Mesa 26.2.5 (969dd91c) src/amd/common/ac_vcn_dec.h
+// (Copyright 2017 Advanced Micro Devices, Inc., SPDX-License-Identifier: MIT) and, for the frame context, ac_vcn_av1_default.h
+// (Copyright 2020 Advanced Micro Devices, Inc., SPDX-License-Identifier: MIT; its array bounds written out as numbers). The
+// unions of rvcn_dec_av1_segment_fg_t are written out flat. Every field offset is checked against Mesa's own header on the
+// host (tests/av1/av1_test.sh).
+typedef enum {
+   RVCN_DEC_AV1_IDENTITY = 0,
+   RVCN_DEC_AV1_TRANSLATION = 1,
+   RVCN_DEC_AV1_ROTZOOM = 2,
+   RVCN_DEC_AV1_AFFINE = 3,
+   RVCN_DEC_AV1_HORTRAPEZOID = 4,
+   RVCN_DEC_AV1_VERTRAPEZOID = 5,
+   RVCN_DEC_AV1_HOMOGRAPHY = 6,
+   RVCN_DEC_AV1_TRANS_TYPES = 7,
+} rvcn_dec_transformation_type_e;
+
+typedef struct {
+   rvcn_dec_transformation_type_e wmtype;
+   int wmmat[8];
+   short alpha, beta, gamma, delta;
+} rvcn_dec_warped_motion_params_t;
+
+typedef struct {
+   unsigned char apply_grain;
+   unsigned char scaling_points_y[14][2];
+   unsigned char num_y_points;
+   unsigned char scaling_points_cb[10][2];
+   unsigned char num_cb_points;
+   unsigned char scaling_points_cr[10][2];
+   unsigned char num_cr_points;
+   unsigned char scaling_shift;
+   unsigned char ar_coeff_lag;
+   signed char ar_coeffs_y[24];
+   signed char ar_coeffs_cb[25];
+   signed char ar_coeffs_cr[25];
+   unsigned char ar_coeff_shift;
+   unsigned char cb_mult;
+   unsigned char cb_luma_mult;
+   unsigned short cb_offset;
+   unsigned char cr_mult;
+   unsigned char cr_luma_mult;
+   unsigned short cr_offset;
+   unsigned char overlap_flag;
+   unsigned char clip_to_restricted_range;
+   unsigned char bit_depth_minus_8;
+   unsigned char chroma_scaling_from_luma;
+   unsigned char grain_scale_shift;
+   unsigned short random_seed;
+} rvcn_dec_film_grain_params_t;
+
+typedef struct rvcn_dec_av1_tile_info_s {
+   unsigned int offset;
+   unsigned int size;
+} rvcn_dec_av1_tile_info_t;
+
+typedef struct rvcn_dec_message_av1_s {
+   unsigned int frame_header_flags;
+   unsigned int current_frame_id;
+   unsigned int frame_offset;
+
+   unsigned char profile;
+   unsigned char is_annexb;
+   unsigned char frame_type;
+   unsigned char primary_ref_frame;
+   unsigned char curr_pic_idx;
+
+   unsigned char sb_size;
+   unsigned char interp_filter;
+   unsigned char filter_level[2];
+   unsigned char filter_level_u;
+   unsigned char filter_level_v;
+   unsigned char sharpness_level;
+   signed char ref_deltas[8];
+   signed char mode_deltas[2];
+   unsigned char base_qindex;
+   signed char y_dc_delta_q;
+   signed char u_dc_delta_q;
+   signed char v_dc_delta_q;
+   signed char u_ac_delta_q;
+   signed char v_ac_delta_q;
+   signed char qm_y;
+   signed char qm_u;
+   signed char qm_v;
+   signed char delta_q_res;
+   signed char delta_lf_res;
+
+   unsigned char tile_cols;
+   unsigned char tile_rows;
+   unsigned char tx_mode;
+   unsigned char reference_mode;
+   unsigned char chroma_format;
+   unsigned int tile_size_bytes;
+   unsigned int context_update_tile_id;
+   unsigned int tile_col_start_sb[65];
+   unsigned int tile_row_start_sb[65];
+   unsigned int max_width;
+   unsigned int max_height;
+   unsigned int width;
+   unsigned int height;
+   unsigned int superres_upscaled_width;
+   unsigned char superres_scale_denominator;
+   unsigned char order_hint_bits;
+
+   unsigned char ref_frame_map[8];
+   unsigned int ref_frame_offset[8];
+   unsigned char frame_refs[7];
+   unsigned char ref_frame_sign_bias[7];
+
+   unsigned char bit_depth_luma_minus8;
+   unsigned char bit_depth_chroma_minus8;
+
+   int feature_data[8][8];
+   unsigned char feature_mask[8];
+
+   unsigned char cdef_damping;
+   unsigned char cdef_bits;
+   unsigned short cdef_strengths[16];
+   unsigned short cdef_uv_strengths[16];
+   unsigned char frame_restoration_type[3];
+   unsigned char log2_restoration_unit_size_minus5[3];
+
+   unsigned char p010_mode;
+   unsigned char msb_mode;
+   unsigned char luma_10to8;
+   unsigned char chroma_10to8;
+   unsigned char preskip_segid;
+   unsigned char last_active_segid;
+   unsigned char seg_lossless_flag;
+   unsigned char coded_lossless;
+   rvcn_dec_film_grain_params_t film_grain;
+   unsigned int uncompressed_header_size;
+   rvcn_dec_warped_motion_params_t global_motion[8];
+   rvcn_dec_av1_tile_info_t tile_info[256];
+   unsigned char reserved[3];
+   unsigned int av1_intrabc_workaround;
+} rvcn_dec_message_av1_t;
+
+typedef struct rvcn_dec_av1_fg_init_buf_s {
+   short luma_grain_block[64][96];
+   short cb_grain_block[32][48];
+   short cr_grain_block[32][48];
+   short scaling_lut_y[256];
+   short scaling_lut_cb[256];
+   short scaling_lut_cr[256];
+   unsigned short temp_tile_left_seed[256];
+} rvcn_dec_av1_fg_init_buf_t;
+
+typedef struct rvcn_dec_av1_segment_fg_s {
+   unsigned char feature_data[128];     /* seg.feature_data (union segment_data[256]) */
+   unsigned char feature_mask[8];       /* seg.feature_mask */
+   unsigned char segment_unused[120];   /* rest of segment_data[256] */
+   rvcn_dec_av1_fg_init_buf_t fg_buf;
+} rvcn_dec_av1_segment_fg_t;
+
+/* ac_vcn_av1_default.h rvcn_av1_vcn4_frame_context_t (the frame-context layout of av1 VER_1 / VER_2). */
+typedef struct rvcn_av1_vcn4_frame_contexts {
+   uint16_t txb_skip_cdf[5][13][3];
+   uint16_t eob_extra_cdf[5][2][9][3];
+   uint16_t dc_sign_cdf[2][3][3];
+   uint16_t newmv_cdf[6][3];
+   uint16_t zeromv_cdf[2][3];
+   uint16_t refmv_cdf[6][3];
+   uint16_t drl_cdf[3][3];
+   uint16_t compound_type_cdf[22][3];
+   uint16_t interintra_cdf[4][3];
+   uint16_t wedge_interintra_cdf[22][3];
+   uint16_t obmc_cdf[22][3];
+   uint16_t comp_inter_cdf[5][3];
+   uint16_t single_ref_cdf[3][6][3];
+   uint16_t comp_ref_type_cdf[5][3];
+   uint16_t uni_comp_ref_cdf[3][3][3];
+   uint16_t comp_ref_cdf[3][3][3];
+   uint16_t comp_bwdref_cdf[3][2][3];
+   uint16_t txfm_partition_cdf[21][3];
+   uint16_t skip_mode_cdfs[3][3];
+   uint16_t skip_cdfs[3][3];
+   uint16_t intra_inter_cdf[4][3];
+   uint16_t palette_y_mode_cdf[9][3][3];
+   uint16_t palette_uv_mode_cdf[2][3];
+   uint16_t filter_intra_cdfs[22][3];
+   uint16_t wiener_restore_cdf[3];
+   uint16_t sgrproj_restore_cdf[3];
+   uint16_t intrabc_cdf[3];
+   uint16_t nmvc_0_sign_cdf[3];
+   uint16_t nmvc_0_class0_hp_cdf[3];
+   uint16_t nmvc_0_hp_cdf[3];
+   uint16_t nmvc_0_class0_cdf[3];
+   uint16_t nmvc_0_bits_cdf[10][3];
+   uint16_t nmvc_1_sign_cdf[3];
+   uint16_t nmvc_1_class0_hp_cdf[3];
+   uint16_t nmvc_1_hp_cdf[3];
+   uint16_t nmvc_1_class0_cdf[3];
+   uint16_t nmvc_1_bits_cdf[10][3];
+   uint16_t ndvc_0_sign_cdf[3];
+   uint16_t ndvc_0_class0_hp_cdf[3];
+   uint16_t ndvc_0_hp_cdf[3];
+   uint16_t ndvc_0_class0_cdf[3];
+   uint16_t ndvc_0_bits_cdf[10][3];
+   uint16_t ndvc_1_sign_cdf[3];
+   uint16_t ndvc_1_class0_hp_cdf[3];
+   uint16_t ndvc_1_hp_cdf[3];
+   uint16_t ndvc_1_class0_cdf[3];
+   uint16_t ndvc_1_bits_cdf[10][3];
+   uint16_t pred_cdf[3][3];
+   uint16_t compound_index_cdf[6][3];
+   uint16_t comp_group_idx_cdf[6][3];
+   uint16_t reserve0[8];
+   uint16_t coeff_base_eob_cdf[5][2][4][4];
+   uint16_t motion_mode_cdf[22][4];
+   uint16_t switchable_restore_cdf[4];
+   uint16_t switchable_interp_cdf[16][4];
+   uint16_t tx_size_cdf[4][3][4];
+   uint16_t reserve1[4];
+   uint16_t coeff_base_cdf[5][2][42][5];
+   uint16_t coeff_br_cdf[5][2][21][5];
+   uint16_t interintra_mode_cdf[4][5];
+   uint16_t delta_q_cdf[5];
+   uint16_t delta_lf_multi_cdf[4][5];
+   uint16_t delta_lf_cdf[5];
+   uint16_t nmvc_joints_cdf[5];
+   uint16_t nmvc_0_class0_fp_cdf[2][5];
+   uint16_t nmvc_0_fp_cdf[5];
+   uint16_t nmvc_1_class0_fp_cdf[2][5];
+   uint16_t nmvc_1_fp_cdf[5];
+   uint16_t ndvc_joints_cdf[5];
+   uint16_t ndvc_0_class0_fp_cdf[2][5];
+   uint16_t ndvc_0_fp_cdf[5];
+   uint16_t ndvc_1_class0_fp_cdf[2][5];
+   uint16_t ndvc_1_fp_cdf[5];
+   uint16_t reserve2[10];
+   uint16_t eob_flag_cdf16[2][2][6];
+   uint16_t filter_intra_mode_cdf[6];
+   uint16_t eob_flag_cdf32[2][2][7];
+   uint16_t eob_flag_cdf64[2][2][8];
+   uint16_t palette_y_size_cdf[9][8];
+   uint16_t palette_uv_size_cdf[9][8];
+   uint16_t angle_delta_cdf[8][8];
+   uint16_t reserve3[6];
+   uint16_t eob_flag_cdf128[2][2][9];
+   uint16_t inter_compound_mode_cdf[8][9];
+   uint16_t palette_y_color_index_cdf[7][5][9];
+   uint16_t palette_uv_color_index_cdf[7][5][9];
+   uint16_t cfl_sign_cdf[9];
+   uint16_t tree_cdf[9];
+   uint16_t spatial_pred_seg_cdf[3][9];
+   uint16_t reserve4[1];
+   uint16_t eob_flag_cdf256[2][2][10];
+   uint16_t eob_flag_cdf512[2][2][11];
+   uint16_t partition_cdf[20][11];
+   uint16_t eob_flag_cdf1024[2][2][12];
+   uint16_t nmvc_0_classes_cdf[12];
+   uint16_t nmvc_1_classes_cdf[12];
+   uint16_t ndvc_0_classes_cdf[12];
+   uint16_t ndvc_1_classes_cdf[12];
+   uint16_t y_mode_cdf[4][14];
+   uint16_t kf_y_cdf[5][5][14];
+   uint16_t reserve5[10];
+   uint16_t uv_mode_cdf[2][13][15];
+   uint16_t reserve6[10];
+   uint16_t wedge_idx_cdf[22][17];
+   uint16_t intra_ext_tx_cdf[2][4][13][17];
+   uint16_t inter_ext_tx_cdf[3][4][17];
+   uint16_t cfl_alpha_cdf[6][17];
+} rvcn_av1_vcn4_frame_context_t;
+static_assert(sizeof(rvcn_dec_warped_motion_params_t)==44&&sizeof(rvcn_dec_film_grain_params_t)==166&&sizeof(rvcn_dec_av1_tile_info_t)==8,"Mesa AV1 wire layout (parts)");
+static_assert(sizeof(rvcn_dec_message_av1_t)==3584&&sizeof(rvcn_dec_av1_fg_init_buf_t)==20480&&sizeof(rvcn_dec_av1_segment_fg_t)==20736&&
+ sizeof(rvcn_av1_vcn4_frame_context_t)==19552,"Mesa AV1 wire layout");
+// 0.1.91 AV1-END
 }
 // VCN46-END

@@ -11,6 +11,7 @@ void sessionMessage(const Session&s,bool destroy,uint32_t out[14]){
  n48vcn::decoderMessage(destroy,s.handle,out);
  if(!destroy){out[12]=align(s.config.width,16);out[13]=align(s.config.height,16);}
  if(!destroy&&vp9(s.config)){out[10]=0x11;out[12]=s.config.width;out[13]=s.config.height;}   // REVIEW 939: RDECODE_CODEC_VP9, frame size as it is
+ if(!destroy&&av1(s.config)){out[10]=0x13;out[12]=s.config.width;out[13]=s.config.height;}   // 0.1.91: RDECODE_CODEC_AV1, frame size as it is (Mesa: the session's max size)
  if(!destroy&&hevc(s.config)){out[10]=0x10;out[12]=align(s.config.width,64);out[13]=align(s.config.height,64);}   // REVIEW 941: RDECODE_CODEC_H265, the largest coded size of the session
 }
 // REVIEW 939-BEGIN
@@ -89,13 +90,13 @@ static unsigned messageVp9(const Session&s,const n48v_decode&in,uint32_t out[102
 // REVIEW 939-END
 // 0.0.999: N48V_OUT_SURFACE: the decode target is the caller's surface (pitch / chroma offset / size of THAT memory), after the
 // codec's builder wrote the canonical layout. The decode message struct sits after the header and its index entries: 56 bytes in the
-// H.264 message (two buffers), 72 in the VP9 and HEVC ones (three).
+// H.264 message (two buffers), 72 in the VP9, HEVC and AV1 ones (three).
 // 0.1.0: lumaOff = where the luma plane starts after the target address (N48V_SURFACE_PLANES: the in-page part of the caller's luma
 // address; otherwise 0 and the target address itself carries it). The second plane is named from the target address too.
 void messageSurface(const Session&s,uint32_t out[1024],uint32_t pitch,uint32_t chroma,uint32_t bytes,uint32_t lumaOff){
  using namespace n48vcn46;
- auto*d=reinterpret_cast<rvcn_dec_message_decode_t*>(reinterpret_cast<uint8_t*>(out)+((vp9(s.config)||hevc(s.config))?72u:56u));
- const bool ten=hevc10(s.config)||vp9_10(s.config);
+ auto*d=reinterpret_cast<rvcn_dec_message_decode_t*>(reinterpret_cast<uint8_t*>(out)+((vp9(s.config)||hevc(s.config)||av1(s.config)/* 0.1.91 */)?72u:56u));
+ const bool ten=hevc10(s.config)||vp9_10(s.config)||av1_10(s.config);
  d->dt_pitch=ten?pitch/2u:pitch;d->dt_uv_pitch=ten?pitch/4u:pitch/2u;d->dt_luma_top_offset=lumaOff;d->dt_chroma_top_offset=lumaOff+chroma;d->dt_size=bytes;
  if(lumaOff){d->dt_luma_bottom_offset=lumaOff;d->dt_chroma_bottom_offset=lumaOff+chroma;}   // review 0.1.0 L3: Mesa names bottom = top for frame pictures
 }
@@ -170,9 +171,10 @@ static unsigned messageHevc(const Session&s,const n48v_decode&in,uint32_t out[10
  return h->total_size;
 }
 // REVIEW 941-END
-unsigned message(const Session&s,const n48v_decode&in,uint32_t out[1024],uint64_t dpb){
+unsigned message(const Session&s,const n48v_decode&in,uint32_t out[1024],uint64_t dpb,const n48vcn46::rvcn_dec_message_av1_t*av1Side){
  using namespace n48vcn46;
  for(unsigned i=0;i<1024;++i)out[i]=0;
+ if(av1(s.config))return av1Side?messageAv1(s,in,out,dpb,*av1Side):0u;   // 0.1.91 (vcn_service_av1.cpp)
  if(vp9(s.config))return messageVp9(s,in,out,dpb);   // REVIEW 939
  if(hevc(s.config))return messageHevc(s,in,out,dpb);   // REVIEW 941
  const auto l=layout(s.config);const auto&p=in.pic;

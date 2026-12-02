@@ -221,7 +221,48 @@ struct n48v_encode {
  uint32_t inst[16][2];
  uint32_t reserved[4];
 };
+/* 0.1.91: AV1 Main (4:2:0; 8-bit NV12 or 10-bit P010). CREATE: codec N48V_CODEC_AV1, profile 0 (8-bit) or 2 (10-bit, P010
+ * output with the pitch rules of VP9 profile 2), level 0, max_dpb N48V_AV1_SLOTS, even width / height 16..4096 x 16..2304; every
+ * frame of the session has this size (no superres, no reference scaling, no intrabc: the caller leaves such streams to software).
+ * The session must get the writable view (CREATE reply flags N48V_FLAG_SYSTEM_INPUT and N48V_FLAG_AV1); a kernel without
+ * N48V_FLAG_AV1 refuses codec 4.
+ * DECODE: reserved has N48V_IN_SYSTEM (and the output bits as for VP9); `pic` starts with struct n48v_av1 and is zero after it.
+ * The bitstream (view + input offset + bitstream_offset, bitstream_bytes long) holds the frame's TILE DATA: the tile group OBU
+ * payloads after their tile group headers, with or without the tile_size fields (each tile is located by tile_info alone);
+ * bitstream_offset + bitstream_bytes <= N48V_AV1_SIDE_OFFSET.
+ * The AV1 side area at view + input offset + N48V_AV1_SIDE_OFFSET holds, written by the caller before the DECODE:
+ *   +0                  Mesa's rvcn_dec_message_av1_t (N48V_AV1_MSG_BYTES), filled as Mesa's build_av1_msg fills it for VCN 5.0
+ *                       (av1 VER_2), tile_info[i].offset relative to the start of the bitstream range;
+ *   +N48V_AV1_FG_OFFSET Mesa's rvcn_dec_av1_segment_fg_t (N48V_AV1_FG_BYTES): segment feature data / mask and, when
+ *                       film_grain.apply_grain is set, the grain template from ac_vcn_av1_init_film_grain_buffer (VER_2 layout).
+ * The kernel copies both before it looks at them, then OVERWRITES curr_pic_idx, ref_frame_map[8], frame_refs[7] (session slot ids
+ * from struct n48v_av1), max_width / max_height / width / height / superres_upscaled_width (session size),
+ * superres_scale_denominator (8), bit_depth_*_minus8, p010_mode, msb_mode, luma_10to8, chroma_10to8 (session bit depth),
+ * tile_size_bytes (0xff), is_annexb, current_frame_id, uncompressed_header_size, av1_intrabc_workaround (0), and REFUSES the
+ * picture unless chroma_format is 1, 1 <= tile_cols, tile_rows <= 64, tile_cols * tile_rows <= 256, every tile_info[i]
+ * (i < tile_cols * tile_rows) lies inside the bitstream range with size > 0, and tile_info past that count is zero.
+ * struct n48v_av1: slot = the session slot that receives the picture (0..N48V_AV1_SLOTS-1, not one of ref_slot); ref_slot[8] /
+ * ref_fence[8] = the slot and fence of the picture each of the 8 AV1 reference names holds (N48V_AV1_NONE when the name holds
+ * nothing decoded in this session); frame_refs[7] = the reference NAME (0..7) of LAST..ALTREF (ref_frame_idx[]), N48V_AV1_NONE for
+ * intra frames. Every named slot must hold the picture of that fence (as VP9). The firmware keeps each reference's CDFs and motion
+ * vectors in the context by slot id. */
+#define N48V_CODEC_AV1 4u
+#define N48V_AV1_SLOTS 9u
+#define N48V_AV1_NONE 0x7fu
+#define N48V_FLAG_AV1 16384u
+#define N48V_AV1_SIDE_OFFSET (N48V_MAX_BITSTREAM-32768u)
+#define N48V_AV1_MSG_BYTES 3584u
+#define N48V_AV1_FG_OFFSET 4096u
+#define N48V_AV1_FG_BYTES 20736u
+struct n48v_av1 {
+ uint32_t slot,flags; /* flags: 0 (reserved) */
+ uint32_t ref_slot[8];
+ uint64_t ref_fence[8];
+ uint8_t frame_refs[7],pad[9];
+};
 #ifdef __cplusplus
+static_assert(sizeof(n48v_av1)==120,"VCN48 ABI AV1");
+static_assert(N48V_AV1_FG_OFFSET>=N48V_AV1_MSG_BYTES && N48V_AV1_FG_OFFSET+N48V_AV1_FG_BYTES<=32768u,"VCN48 AV1 side area");
 static_assert(sizeof(n48v_create)==32 && sizeof(n48v_ref)==32,"VCN48 ABI create/ref");
 static_assert(sizeof(n48v_picture)==888 && sizeof(n48v_decode)==944 && sizeof(n48v_reply)==88,"VCN48 ABI sizes");
 static_assert(sizeof(n48v_vp9)==192,"VCN48 ABI VP9");

@@ -256,7 +256,7 @@ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAl
 // REVIEW 935-END
  // REVIEW 955: an encoder session: arena 0 = its IB (16 KiB), no VRAM bitstream arena and no private picture (one page each),
  // arena 2 = the firmware session buffer, arena 3 = two reconstructed pictures.
- const uint64_t sizes[]={l.enc?uint64_t(EncIbBytes):4096ull,l.enc?4096ull:uint64_t(N48V_MAX_BITSTREAM),l.context,align(l.dpb,4096),l.enc?4096ull:uint64_t(l.output),4096};bool ok=true;
+ const uint64_t sizes[]={l.enc?uint64_t(EncIbBytes):l.msg?uint64_t(l.msg)/* 0.1.91: AV1 message + segment / film-grain buffer */:4096ull,l.enc?4096ull:uint64_t(N48V_MAX_BITSTREAM),l.context,align(l.dpb,4096),l.enc?4096ull:uint64_t(l.output),4096};bool ok=true;
  // REVIEW 940 (card 16 Nov: a 3840x2160 VP9 session needs 113 MB of reference storage in one piece and the CPU-visible pool did
  // not have it): the reference storage (arena 3) is written and read by the decoder only, so it comes from the device-only pool
  // when that has room; the CPU-visible pool stays the fall-back. The other arenas are written through BAR0 and stay visible.
