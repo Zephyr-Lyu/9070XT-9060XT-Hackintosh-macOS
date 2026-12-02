@@ -236,6 +236,49 @@ mark_apps_installed() {
   printf '{"boot_id": "release-install", "time": "%s"}\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$st/installed.json"; note file "$R/Library/Application Support/Navi48"
 }
 
+# 0.1.92: the user's application lists (allow.txt / exclude.txt of the allow-list service, apps2.py) survive RDNA4 Uninstall -> Install.
+# Uninstall copies them to $USER_APPS (next to the signing chain: that folder is never removed); install merges them into the new payload's
+# lists: exclude.txt as it was, allow.txt = the user's own names first (those not in the new list), then the new list minus every name the
+# user denied (exclude.txt). The copies stay, so a second install finds them too; the next uninstall replaces them.
+USER_APPS="$STATE/user-apps"
+APPS_DIR="$R/usr/local/navi48/apps"
+apps_lists_save() {
+  for f in allow.txt exclude.txt; do
+    [ -f "$APPS_DIR/$f" ] && [ ! -L "$APPS_DIR/$f" ] || continue
+    mkdir -p "$USER_APPS"; chmod 755 "$USER_APPS"
+    cp "$APPS_DIR/$f" "$USER_APPS/.$f.tmp" && mv -f "$USER_APPS/.$f.tmp" "$USER_APPS/$f" && chmod 644 "$USER_APPS/$f" \
+      && log "kept your application list $f in $USER_APPS (merged back by the next install)"
+  done
+  return 0
+}
+apps_names() { [ -f "$1" ] && sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" | grep -v -e '^#' -e '^$' || true; }   # apps2.py parse_names
+apps_lists_merge() {   # $1 the new allow.txt, $2 the user's saved allow.txt, $3 the user's saved exclude.txt (may be missing); prints the merged list
+  apps_names "$3" > "$work/apps-excluded"; apps_names "$1" > "$work/apps-shipped"
+  apps_names "$2" | awk -v shipped="$work/apps-shipped" 'BEGIN { while ((getline l < shipped) > 0) have[l]=1 }
+    !($0 in have) && !($0 in seen) { seen[$0]=1; print }' > "$work/apps-own"
+  awk -v own="$work/apps-own" -v ex="$work/apps-excluded" '
+    BEGIN { while ((getline l < ex) > 0) denied[l]=1; n=0; while ((getline l < own) > 0) mine[++n]=l }
+    function flush() { if (done) return; done=1; if (n) { print "# your own names (kept from the previous install by RDNA4 Uninstall / Install):"; for (i=1; i<=n; i++) print mine[i] } }
+    /^[[:space:]]*#/ && !done { print; next }
+    { flush(); t=$0; sub(/^[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); if (t != "" && (t in denied)) next; print }
+    END { flush() }' "$1"
+}
+apps_lists_restore() {
+  [ -d "$APPS_DIR" ] && [ -d "$USER_APPS" ] || return 0
+  if [ -f "$USER_APPS/exclude.txt" ]; then
+    cp "$USER_APPS/exclude.txt" "$APPS_DIR/exclude.txt"; chown 0:0 "$APPS_DIR/exclude.txt" 2>/dev/null || true; chmod 644 "$APPS_DIR/exclude.txt"
+    log "application list: your exclude.txt restored ($(apps_names "$APPS_DIR/exclude.txt" | wc -l | tr -d ' ') name(s))"
+  fi
+  if [ -f "$USER_APPS/allow.txt" ]; then
+    : > "$APPS_DIR/allow.txt.rdna4-new"; [ -f "$APPS_DIR/allow.txt" ] && cp "$APPS_DIR/allow.txt" "$APPS_DIR/allow.txt.rdna4-new"
+    apps_lists_merge "$APPS_DIR/allow.txt.rdna4-new" "$USER_APPS/allow.txt" "$USER_APPS/exclude.txt" > "$APPS_DIR/allow.txt.rdna4-merge"
+    rm -f "$APPS_DIR/allow.txt.rdna4-new"; mv -f "$APPS_DIR/allow.txt.rdna4-merge" "$APPS_DIR/allow.txt"
+    chown 0:0 "$APPS_DIR/allow.txt" 2>/dev/null || true; chmod 644 "$APPS_DIR/allow.txt"
+    log "application list: $(wc -l < "$work/apps-own" | tr -d ' ') of your own name(s) merged back into allow.txt"
+  fi
+  note user-apps "$USER_APPS"
+}
+
 # ---------- install ----------
 copy_tree() {   # $1 source, $2 destination (replaced), receipt "file"
   mkdir -p "$(dirname "$2")"
@@ -312,6 +355,7 @@ do_plan() {
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && echo "  /Library/Extensions/$(basename "$k")"; done
   echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
+  [ -d "$P/navi48/apps" ] && { [ -f "$USER_APPS/allow.txt" ] || [ -f "$USER_APPS/exclude.txt" ]; } && echo "  your application lists from the last uninstall (allow.txt / exclude.txt in $USER_APPS) are merged back"
   echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall"
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
@@ -459,6 +503,7 @@ N48LINKS
   fi
   [ -d "$R/usr/local/navi48/desktop" ] && gen_desktop_manifest "$K"
   [ -d "$R/usr/local/navi48/apps" ] && mark_apps_installed
+  apps_lists_restore
   # the small apps (RDNA4 Settings / Report / Uninstall) + a copy of these tools, so uninstall works even if the download is deleted
   for a in "$REL"/apps/*.app; do [ -e "$a" ] && copy_tree "$a" "$R/Applications/RDNA4/$(basename "$a")"; done
   [ -d "$R/Applications/RDNA4" ] && xattr -dr com.apple.quarantine "$R/Applications/RDNA4" 2>/dev/null || true
@@ -725,6 +770,7 @@ do_uninstall() {
     fi
   fi
 
+  apps_lists_save   # 0.1.92: before /usr/local/navi48 goes
   awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
     f=$(map_efi_path "$f")
     case "$f" in */EFI/OC/Kexts/*|*/EFI/OC/Tools/RDNA4|*/EFI/OC/config.plist.rdna4-pre|*/EFI/OC/rdna4-restore.txt|"$R"/Library/*|"$R"/usr/local/navi48*|"$R"/Applications/RDNA4/*) rm -rf "$f"; log "removed $f" ;; *) log "kept unexpected path $f" ;; esac
@@ -737,7 +783,7 @@ do_uninstall() {
   for k in navi48-s3 navi48-s3one navi48-s3multi navi48-s3regdiff navi48-n44 navi48-fan-curve navi48-fan-zero navi48-nativeboot navi48-gfxmax navi48-gfxcg navi48-idlex navi48-gva navi48-vcnrt; do sys nvram -d "$k" 2>/dev/null || true; done   # the settings the RDNA4 Settings app may have written (rc4p: and its RX 9060 XT step switches)
   rmdir "$R/Applications/RDNA4" 2>/dev/null || true
   mv "$RECEIPT" "$RECEIPT.uninstalled-$(date +%Y%m%d-%H%M%S)"
-  log "uninstalled; restart to finish (the signing chain stays in $STATE/Signing; delete it to withdraw its trust)"
+  log "uninstalled; restart to finish (the signing chain stays in $STATE/Signing; delete it to withdraw its trust; your application lists stay in $USER_APPS for the next install)"
 }
 
 case "${1:-}" in

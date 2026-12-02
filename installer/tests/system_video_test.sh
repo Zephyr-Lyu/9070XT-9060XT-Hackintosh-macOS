@@ -343,4 +343,54 @@ N48G_WAIT1=0 N48G_NVRAM=/usr/bin/true N48G_IOREG=/usr/bin/true N48G_SLEEP=/usr/b
 expect_link "$G"; expect_link "$V"
 ok
 
+# ---------- 11. (0.1.92, not system video: this file has the fake install) the user's application lists survive uninstall -> install ----------
+fixture user_apps
+A="$root/usr/local/navi48/apps"; UA="$root/Library/Application Support/RDNA4/user-apps"
+mkdir -p "$P/navi48/apps"
+printf '# apps2: shipped list\nChess\nMaps\n  Preview  \ncom.apple.WebKit.GPU\n' > "$P/navi48/apps/allow.txt"
+printf '# apps2: names the automatic discovery must not add\n' > "$P/navi48/apps/exclude.txt"
+run install "$efi" "$rel" || fail "first install failed"
+expect_absent "$UA"; expect_nogrep "^user-apps" "$root/$receipt"
+cmp -s "$A/allow.txt" "$P/navi48/apps/allow.txt" || fail "first install changed the shipped allow.txt"
+# what apps2.py --allow / --deny leave behind: own names first, a shipped name denied, a discovered one denied
+printf '# apps2: edited\nUAD Console\nUA Mixer Helper\nChess\nPreview\ncom.apple.WebKit.GPU\n' > "$A/allow.txt"
+printf '# apps2: denied\nMaps\nDoYourCloneLoader\n' > "$A/exclude.txt"
+run uninstall || fail "uninstall failed"
+expect_absent "$root/usr/local/navi48"; expect_absent "$root/$receipt"
+expect_grep "UAD Console" "$UA/allow.txt"; expect_grep "DoYourCloneLoader" "$UA/exclude.txt"
+expect_grep "kept your application list allow.txt" "$case_dir/out"
+ok
+# a new release adds a name; the plan says the lists come back; install merges them
+printf 'Photo Booth\n' >> "$P/navi48/apps/allow.txt"
+plan || fail "plan failed"
+expect_grep "your application lists from the last uninstall" "$case_dir/plan"
+run install "$efi" "$rel" || fail "second install failed"
+expect_eq "$(grep -v '^#' "$A/allow.txt" | tr '\n' '|')" "UAD Console|UA Mixer Helper|Chess|  Preview  |com.apple.WebKit.GPU|Photo Booth|" \
+  "merged allow.txt: own names first, the denied shipped name (Maps) left out, the new shipped name kept"
+expect_eq "$(head -1 "$A/allow.txt")" "# apps2: shipped list" "the new list's header stays on top"
+cmp -s "$A/exclude.txt" "$UA/exclude.txt" || fail "exclude.txt not restored"
+expect_grep "^user-apps	" "$root/$receipt"
+expect_grep "2 of your own name(s) merged back" "$case_dir/out"
+ok
+# the saved copies stay for another round, and a second uninstall -> install gives the same lists (no duplicates)
+cp "$A/allow.txt" "$case_dir/allow.1"
+run uninstall || fail "second uninstall failed"
+expect_grep "UAD Console" "$UA/allow.txt"
+run install "$efi" "$rel" || fail "third install failed"
+cmp -s "$A/allow.txt" "$case_dir/allow.1" || fail "a second round changed allow.txt: $(cat "$A/allow.txt" | tr '\n' '|')"
+ok
+# saved lists without an exclude.txt: the shipped exclude.txt stays, nothing is left out of allow.txt
+run uninstall || fail "third uninstall failed"
+rm -f "$UA/exclude.txt"
+run install "$efi" "$rel" || fail "install without a saved exclude.txt failed"
+cmp -s "$A/exclude.txt" "$P/navi48/apps/exclude.txt" || fail "shipped exclude.txt replaced"
+expect_eq "$(grep -v '^#' "$A/allow.txt" | tr '\n' '|')" "UAD Console|UA Mixer Helper|Chess|Maps|  Preview  |com.apple.WebKit.GPU|Photo Booth|" "merge without exclude.txt"
+ok
+# a payload without the apps service: the saved lists wait, nothing breaks
+run uninstall || fail "fourth uninstall failed"
+rm -rf "$P/navi48/apps"
+run install "$efi" "$rel" || fail "install without the apps service failed"
+expect_absent "$A"; expect_grep "UAD Console" "$UA/allow.txt"
+ok
+
 echo "system video tests: $TESTS passed"
