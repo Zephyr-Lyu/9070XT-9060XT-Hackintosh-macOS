@@ -286,4 +286,11 @@ This work stands on: the Navi48 / Cobalt64 bring-up bases, RDNA4FB (Sunneva N. M
 (Anees Iqbal) with NullMoth Systems' changes, AMD's open Linux amdgpu driver and firmware, Lilu, OpenCore and AMFIAnchor
 (acidanthera, b00t0x), rcodesign (Gregory Szorc). See [THIRD-PARTY.md](THIRD-PARTY.md).
 
+AV1 / VP9 hardware decoding: the AV1 parser, the VideoToolbox plug-in structure (AV1 and VP9) and the YouTube user script are based
+on **[wh0ami7/vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders)** by **DrogaBox** and **Izzy** (MIT licence,
+[LICENSES/vcn-video-decoders-MIT-LICENSE.txt](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)). Thank you!
+
+> **Türkçe:** AV1 / VP9 donanım çözme için AV1 ayrıştırıcısı, VideoToolbox eklentisinin yapısı ve YouTube betiği
+> [wh0ami7/vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) projesinden (DrogaBox ve Izzy, MIT lisansı) alınmıştır. Teşekkürler!
+
 No Apple software is included in this repository.
