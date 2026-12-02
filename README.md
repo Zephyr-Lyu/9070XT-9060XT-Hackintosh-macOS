@@ -5,7 +5,10 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc5c.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6a.dmg`).
+> **New in rc6a:** hardware **AV1** decoding, and **Safari on the card** (drawing + AV1 / VP9 / YouTube live / H.264 / HEVC): Safari's
+> load on YouTube drops from about 100 % of a core to 2-4 %. Needs `authenticated-root` disabled, see
+> [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge).
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
 > Metal and two monitors work on a tester's card; open issues below). Read `READ FIRST.txt` in the DMG before you install, and
 > **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a
@@ -14,6 +17,8 @@
 > **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest)
 > sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
 > RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
+> **rc6a'da yeni:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
+> YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
 
 ### Special thanks / 特别感谢
 - **Roigo**: thank you for testing and for your help.
@@ -30,9 +35,11 @@ Premiere Pro, Steam or a browser) starts **without the GPU**: white or empty win
 an app you install later is added within about 30 seconds. The same one-time wait happens once after a boot that did not finish
 cleanly (power cut, forced restart).
 
-**2. Block AV1 video in Chrome / Edge / Brave / Opera (YouTube).**
-The card decodes **H.264, HEVC and VP9** in hardware. **AV1 has no hardware path on macOS for Intel/AMD Macs**, so when YouTube sends
-AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot and loud Mac. Make YouTube send VP9 instead:
+**2. AV1 video (YouTube): only if `authenticated-root` is ON.**
+Since rc6a the card decodes **AV1** too, when `authenticated-root` is disabled (see
+[AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)): then **skip this step**. With `authenticated-root` on, macOS
+gets no AV1 decoder and Chromium browsers decode YouTube's AV1 on the CPU (high CPU use, dropped frames, a hot and loud Mac).
+In that case make YouTube send VP9 instead (the card decodes **H.264, HEVC and VP9** in hardware either way):
 - **Chrome, Edge, Brave, Opera:** install the **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** extension (Chrome Web Store; Edge, Brave and Opera install Chrome Web Store extensions too) and in its options tick **only
   "Block AV1"**. Leave H.264, VP8 and VP9 allowed: VP9 is what gives you 4K / 1440p in hardware.
 
@@ -40,9 +47,6 @@ AV1, Chromium browsers decode it on the CPU: high CPU use, dropped frames, a hot
 
 - **Firefox:** open `about:config` and set `media.av1.enabled` to `false`.
 - **Safari:** nothing to do; Safari decodes through macOS's VideoToolbox, which offers no AV1 here, so YouTube does not send it AV1.
-
-**Exception:** with `authenticated-root` disabled the driver decodes AV1 on the card too, and Safari uses the card for AV1, VP9 and
-H.264 / HEVC: then skip this step (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)).
 
 Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) should show `vp09` instead of `av01`.
 
@@ -61,7 +65,9 @@ beyaz/boş pencere, "GPU desteklenmiyor" uyarısı ya da kapanma. **Çözüm: uy
 itibaren kurulu uygulamalar ilk saniyeden GPU alır; sonradan kurduğunuz bir uygulama da yaklaşık 30 saniye içinde listeye eklenir.
 Düzgün kapanmayan bir açılıştan sonra (elektrik kesintisi, zorla yeniden başlatma) bu bekleme bir kez daha olur.
 
-**2. Chrome / Edge / Brave / Opera'da AV1 videoyu engelleyin (YouTube).** Kart **H.264, HEVC ve VP9**'u donanımda çözer. **AV1'in
+**2. AV1 video (YouTube): yalnızca `authenticated-root` AÇIKSA.** rc6a'dan beri kart **AV1**'i de çözer, `authenticated-root`
+kapalıysa (bkz. [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)): o zaman **bu adımı atlayın**. Açıksa aşağıdakini
+yapın. Kart **H.264, HEVC ve VP9**'u donanımda çözer. **AV1'in
 Intel/AMD Mac'lerde macOS'ta donanım yolu yok**; YouTube AV1 gönderdiğinde Chromium tarayıcılar işlemciyle çözer: yüksek işlemci
 kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
 - **Chrome, Edge, Brave, Opera:** Chrome Web Mağazası'ndan **[enhanced-h264ify](https://chromewebstore.google.com/detail/enhanced-h264ify/omkfmpieigblcllmkgbflkikinpkodlk)** eklentisini kurun (Edge, Brave ve Opera da Chrome Web Mağazası eklentilerini kurabilir) ve ayarlarında **sadece "Block AV1"**
@@ -71,9 +77,6 @@ kullanımı, kare atlama, ısınan ve fanı bağıran Mac. Çözüm:
 
 - **Firefox:** `about:config` sayfasında `media.av1.enabled` değerini `false` yapın.
 - **Safari:** bir şey gerekmez; Safari macOS'un VideoToolbox'ını kullanır, o da burada AV1 sunmadığı için YouTube Safari'ye AV1 göndermez.
-
-**İstisna:** `authenticated-root` kapalıysa sürücü AV1'i de kartta çözer ve Safari AV1, VP9 ve H.264 / HEVC için kartı kullanır: o
-zaman bu adımı atlayın (bkz. [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)).
 
 Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` yerine `vp09` görmelisiniz.
 
@@ -266,6 +269,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
 - Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
+- Live-streaming sites with busy pages (Twitch, Kick: chat, emotes, their own players) still cost a lot of CPU in the browser and
+  in WindowServer, although the video itself is decoded on the card: these pages draw into many new surfaces every second.
 - Releases so far are development builds (no project signature yet).
 
 ## Contributing
