@@ -142,3 +142,45 @@ paravirtual Metal, so a user only copies one kext and adds one Kernel -> Add ent
 hardware video need our own bundle in every app (hence the per-Mac CA, done by the installer) and RDNA4FB / Navi48Accel link
 IOGraphicsFamily, which OpenCore cannot inject (hence the one Allow). Adopted from them: published SHA-256 per release asset,
 documented kill switch (navi48bringup=0 / -liluoff), "keep a copy of your EFI on a USB stick", a manual-install section for experts.
+
+## Added 2 Dec 2026: the optional system-volume step ("system video")
+
+Why: three features work only from the sealed system volume. (1) The AV1 decoder `Navi48AV1Decoder.bundle` (VideoToolbox plug-in):
+CoreMedia loads `/Library/Video/Plug-Ins` only when Apple signed the plug-in; `/System/Library/Video/Plug-Ins` has no such check.
+(2) Safari's GPU process (`com.apple.WebKit.GPU`) may map code from `/System/Library/Extensions` but not from `/Library/GPUBundles`,
+while Metal looks its plug-in up only at `/Library/GPUBundles/Navi48Metal.bundle`; so an identical copy in `/System/Library/Extensions`
+plus a link at the GPUBundles path. Measured by hand on the reference machine (2 Dec): Safari YouTube GPU process ~100 % -> 2.6 % CPU,
+WindowServer 30-46 % -> 11 %; Edge's GPU process loads through the link too. (3) The same for the video decode driver
+`Navi48VADriver.bundle`: without a system copy + link at `/Library/GPUBundles/Navi48VADriver.bundle` Safari's GPU process decodes
+H.264 / HEVC with AppleH264SW; with it (hand-made, 2 Dec) 4K60 H.264 plays on the card at ~4 % CPU. (VP9 in Safari is the AV1
+plug-in's second decoder, `vp09`, which runs inside the GPU process: YouTube live (VP9) GPU process 62-100 % -> ~4 %.)
+
+| Decision | Why |
+|---|---|
+| Only when `csrutil authenticated-root status` already says disabled; otherwise skipped with one plan line, the rest installs | the installer never lowers a protection itself; with authenticated root on the volume cannot be changed anyway |
+| Its own process (`n48-install-root.sh system-video <release-dir>`), called by `install` | a refusal there exits that process only (set -e stays meaningful); the main install neither stops nor rolls back; the same command re-applies the step after a macOS update |
+| ONE mount (`mount -o nobrowse -t apfs` of the volume under the booted snapshot), ONE `bless --folder <mnt>/System/Library/CoreServices --bootefi --create-snapshot` | one restart; the live volume keeps other root patches; never `--last-sealed-snapshot` (it would drop the user's other patches) |
+| Sanity before writing: SystemVersion.plist ProductVersion = `sw_vers -productVersion`, a separate writable mount, both target folders exist | never write into the wrong volume or the running read-only snapshot |
+| Each copy: the previous copy is kept outside the volume, the new one compared byte for byte with its source (`diff -rq`) and `codesign --verify --strict` | any failure (copy, compare, verify, bless) puts the live volume back as it was and makes no snapshot: the next boot is unchanged |
+| Only three system paths can ever be written or removed (`sv_ours`): `/System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle`, `/System/Library/Extensions/Navi48Metal.bundle`, `/System/Library/Extensions/Navi48VADriver.bundle` | a damaged receipt cannot point the script anywhere else |
+| The AV1 decoder is signed with this Mac's key (n48-sign.sh, like Navi48VADriver); the Metal and video driver copies are the installed, already signed folders (both must exist and verify, or the step changes nothing) | the system copy is byte-identical to `/Library/GPUBundles`, so the boot guard can compare them |
+| Payload: `payload/VideoPlugIns/Navi48AV1Decoder.bundle` (unsigned / ad-hoc, like the GPU bundles). Missing: only the Metal and video driver copies | AV1 and Safari's GPU drawing / H.264 decode are independent |
+| The links are NOT made by the installer but by the boot guard (`services/navi48/nb/gpubundle-links.sh`, called first thing by `nbguard.sh`) at the next start, each one when its flag (`/usr/local/navi48/nb/metal-system-link`, `.../vadriver-system-link`) exists and its system copy has the same code | the new snapshot runs only after a restart: a link made at install time would point at nothing until then |
+| The guard, every start, for each of the two bundles on its own (same rules): link + target gone (macOS update) or other code (driver updated, system copy not) -> link replaced by the real folder (`.<name>.bundle.real`); a hand-made link (no flag) is only checked, never made; one log line per change (`nb/metal-link.last`, `nb/vadriver-link.last`) | worst case Safari draws / decodes H.264 in software again; nothing else breaks. "Same code" = CFBundleVersion + sha256 of the executable + sha256 of `_CodeSignature/CodeResources` (the seal covers every resource): two files hashed per copy, cheap |
+| Receipt: `sysvol-file <system path>` (written before the volume is touched; uninstall removes only what exists), `sysvol-snapshot <date>`, `gpubundle-link <path>` per link (written after success) | uninstall needs no guessing; lines are never repeated by a re-run |
+| Uninstall: both links removed first (real folders back), then `system-video-remove` (one mount, one snapshot, nothing if all copies are gone), then the usual files | if the system volume cannot be changed (authenticated root on again), everything else is still removed and the copies are listed in `system-leftovers.txt` for a later `system-video-remove` |
+| Anything that replaces `Navi48Metal.bundle` or `Navi48VADriver.bundle` later must remove the link first (`gpub_links_undo`; install and system-video do) | writing through the link hits the read-only system; a plain `rm` + copy leaves `.real` behind, and the guard then refuses to link ("stale-real") until it is cleaned up |
+
+The app: there is no per-component consent screen; the plan ("Changes that will be made") lists the system-volume lines or the
+reason the step is skipped, before the Install button. `N48_SYSTEM_VIDEO=0` in the environment turns the step off (manual runs).
+
+Tests (`installer/tests/system_video_test.sh`, fake mode: `N48_SYSVOL` = a folder standing for the mounted volume, `N48_AUTHROOT`,
+`N48_FAKE_BLESS_FAIL`, `N48_SIGN_TOOL` = stub signer), 20 checks: authenticated root on (plan line, skipped, nothing touched); full
+install (one mount, one snapshot, three copies identical, receipt), guard links both once and stays silent, re-run while linked
+(idempotent, receipt lines not repeated), Metal update and video driver update each (only that link back to the real folder, waiting
+state logged once), macOS update (targets gone), uninstall while linked; no AV1 in the payload; bless failure (older copies put back,
+no flags); signing failure (no mount); installed video driver missing (refused before the mount); wrong macOS on the volume;
+mount failure; uninstall with a partial receipt / missing copies / both gone (no snapshot); authenticated root turned on before
+uninstall (leftovers, later removal); `system-video` without a receipt; guard alone (hand-made links kept, targets gone one by one,
+half-made links recovered, no flag = never linked, one flag links only its bundle, called by nbguard.sh). NOT tested here: a real mount / bless / codesign (the hand-made steps of 2 Dec are the only
+real-system evidence).

@@ -38,6 +38,9 @@ val() { v=$(echo "$1" | /usr/bin/awk '{print $NF}'); case "$v" in 1) echo 1;; *)
 RESTART=${N48G_RESTART:-/sbin/shutdown -r now}
 nsync() { $NVRAM -s 2>/dev/null; /bin/sync; }
 APPLIST=${N48G_APPLIST:-/usr/local/navi48/python/bin/python3 -I -B $NB/applist.py}      # 895
+# rc5h: Safari's links to the system copies of the Metal bundle and the video driver (installer's optional system-video step): made
+# or taken back first, at every start, before anything waits (nb/gpubundle-links.sh; silent while all is in order, one log line per change)
+[ -f "$NB/gpubundle-links.sh" ] && N48G_DIR="$NB" N48G_LOG="$LOG" /bin/sh "$NB/gpubundle-links.sh" >/dev/null 2>&1
 arm() {      # the switches to 1, each only while its flag file exists (the layout is decided by what is connected at each boot)
   $NVRAM navi48-nativeboot=1 2>/dev/null
   [ -f "$NB/always-rates" ] && $NVRAM navi48-bootrates=1 2>/dev/null

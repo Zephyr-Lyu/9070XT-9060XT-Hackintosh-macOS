@@ -7,6 +7,9 @@
 #   n48-install-root.sh uninstall
 #   n48-install-root.sh manifest <efi-mount> write only the desktop service's manifest (for a manual install, see README-INSTALL.md;
 #                                            run again after replacing a driver file or updating macOS)
+#   n48-install-root.sh system-video <release-dir>   the optional system-volume step on its own (install runs it too): needs an
+#                                            installer receipt and authenticated root off; run again after a macOS update
+#   n48-install-root.sh system-video-remove  remove the system-volume copies again (uninstall runs it too)
 #
 # Changes ONLY what the receipt lists: our kexts in EFI/OC/Kexts (+ Lilu / AMFIAnchor if the EFI has none), their Kernel -> Add
 # entries and our boot-args in config.plist (after a dated backup next to it), our files under /Library and /usr/local/navi48,
@@ -14,6 +17,9 @@
 # Uninstall records the EFI device in the receipt for new installs; for older receipts it finds the EFI by the unique backup name.
 # It validates the backup and restores config.plist before removing any driver file. If the receipt cannot be resolved, nothing is removed.
 # Testing: N48_ROOT=<dir> puts every system path under <dir>; N48_FAKE=1 replaces diskutil / nvram / kmutil / launchctl by log lines.
+# Fake mode only: N48_SYSVOL=<dir> stands for the mounted system volume, N48_AUTHROOT=disabled|enabled for csrutil's answer (default
+# enabled), N48_FAKE_BLESS_FAIL=1 makes the snapshot fail, N48_SIGN_TOOL=<script> replaces n48-sign.sh (installer/tests).
+# The system volume is changed only by the optional "system video" step (see sysvideo_* below); never with --last-sealed-snapshot.
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -26,6 +32,9 @@ log() { echo "rdna4: $*"; }
 die() { echo "rdna4: ERROR: $*" >&2; exit 1; }
 sys() { if [ "${N48_FAKE:-0}" = 1 ]; then log "(fake) $*"; else "$@"; fi; }
 note() { echo "$1	$2" >> "$RECEIPT"; }     # receipt line: <kind>\t<value>
+note_once() { awk -F'\t' -v k="$1" -v v="$2" '$1==k && $2==v {f=1} END {exit !f}' "$RECEIPT" 2>/dev/null || note "$1" "$2"; }
+SIGN="$HERE/n48-sign.sh"
+[ "${N48_FAKE:-0}" = 1 ] && [ -n "${N48_SIGN_TOOL:-}" ] && SIGN=$N48_SIGN_TOOL
 
 [ "$(id -u)" = 0 ] || [ "${N48_FAKE:-0}" = 1 ] || die "must run as administrator (through the installer)"
 
@@ -306,7 +315,18 @@ do_plan() {
   echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall"
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
-  echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist."
+  sysvideo_check "$P"
+  if [ -z "$SV_WHY" ]; then
+    echo "macOS system volume (optional, because authenticated root is off on this Mac; one new boot snapshot):"
+    [ -n "$SV_AV1" ] && echo "  + $SYS_AV1 (AV1 hardware decode, signed on this Mac)"
+    echo "  + $SYS_METAL (a copy of Navi48Metal, so Safari's GPU process can use the card)"
+    echo "  + $SYS_VAD (a copy of Navi48VADriver, so Safari's GPU process decodes H.264 / HEVC on the card)"
+    echo "  at the next start: /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle become links to those copies (checked at every start)"
+    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist, other files of the system volume."
+  else
+    echo "macOS system volume: not changed ($SV_WHY). AV1 hardware decode and Safari's GPU drawing are left out; the rest works."
+    echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist."
+  fi
 }
 do_install() {
   preconditions "$1" "$2"
@@ -344,7 +364,7 @@ do_install() {
   done
   # 2. this Mac's own signing chain + anchor kext + signed GPU bundles (AMFI stays on)
   export N48_KEYS="$STATE/Signing" N48_RCODESIGN="$P/tools/rcodesign"
-  [ -d "$N48_KEYS" ] || { "$HERE/n48-sign.sh" init; note signing "$N48_KEYS"; }
+  [ -d "$N48_KEYS" ] || { "$SIGN" init; note signing "$N48_KEYS"; }
   # rc4n: an anchor left in the EFI by an earlier install may carry ANOTHER chain's root (the chain was made again): then the bundles
   # signed now are refused inside WindowServer ("platform binary, but mapped file is not") and the desktop never comes. Rebuild it.
   if [ -e "$K/Navi48LocalAnchor.kext" ]; then
@@ -355,10 +375,11 @@ do_install() {
       log "the EFI's anchor ($have) did not match this Mac's signing chain ($want): made again"
     fi
   fi
-  [ -e "$K/Navi48LocalAnchor.kext" ] || { "$HERE/n48-sign.sh" anchor "$K/Navi48LocalAnchor.kext"; note efi-file "$K/Navi48LocalAnchor.kext"; }
+  [ -e "$K/Navi48LocalAnchor.kext" ] || { "$SIGN" anchor "$K/Navi48LocalAnchor.kext"; note efi-file "$K/Navi48LocalAnchor.kext"; }
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  gpub_links_undo   # links left behind by an earlier install: the real folders go back first (copy_tree must never follow a link)
   for b in Navi48Metal Navi48VADriver; do
-    "$HERE/n48-sign.sh" sign "$P/GPUBundles/$b.bundle" "$work/$b.bundle"
+    "$SIGN" sign "$P/GPUBundles/$b.bundle" "$work/$b.bundle"
     copy_tree "$work/$b.bundle" "$R/Library/GPUBundles/$b.bundle"
   done
   # rc4n: what the reference machine has beside the bundles (added by hand there on 20 Nov 2026, now part of the install):
@@ -442,10 +463,221 @@ N48LINKS
   for a in "$REL"/apps/*.app; do [ -e "$a" ] && copy_tree "$a" "$R/Applications/RDNA4/$(basename "$a")"; done
   [ -d "$R/Applications/RDNA4" ] && xattr -dr com.apple.quarantine "$R/Applications/RDNA4" 2>/dev/null || true
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && sys kmutil load -p "$R/Library/Extensions/$(basename "$k")" >/dev/null 2>&1 || true; done
+  # 6. optional: the system-volume copies (AV1 decoder, Safari's GPU process). Its own process, so that a refusal there (it leaves the
+  # system volume as it was) never stops or undoes the rest of the install.
+  sysvideo_check "$P"
+  if [ -n "$SV_WHY" ]; then log "system volume: not changed ($SV_WHY); AV1 hardware decode and Safari's GPU drawing are left out"
+  elif ! N48_PAYLOAD_VERIFIED=1 /bin/sh "$HERE/n48-install-root.sh" system-video "$REL"; then
+    log "system volume: step refused (see above); the system volume was left as it was, everything else is installed"
+  fi
   note done ok
   log "installed for $card; restart to start the driver"
 }
 
+# ---------- the optional system-volume step ("system video", rc5h, 2 Dec 2026) ----------
+# Three things work only from the SYSTEM volume, which stays sealed unless the user turned authenticated root off (csrutil, in Recovery):
+#  - Navi48AV1Decoder.bundle (VideoToolbox AV1 decoder): CoreMedia takes plug-ins from /Library/Video/Plug-Ins only when Apple signed
+#    them; /System/Library/Video/Plug-Ins has no such check.
+#  - Safari's GPU process (com.apple.WebKit.GPU) may map code from /System/Library/Extensions but not from /Library/GPUBundles, while
+#    Metal looks the plug-in up only at /Library/GPUBundles/Navi48Metal.bundle. An identical copy in /System/Library/Extensions plus a
+#    link at the GPUBundles path lets Safari draw on the card (reference machine, YouTube: Safari's GPU process ~100 % -> 2.6 % CPU,
+#    WindowServer 30-46 % -> 11 %). Edge loads through the link too.
+#  - The same holds for the video decode driver (/Library/GPUBundles/Navi48VADriver.bundle): without its system copy + link Safari's GPU
+#    process decodes H.264 / HEVC with AppleH264SW (reference machine, Safari 4K60 H.264: on the card with the link, ~4 % CPU).
+# ONE mount of the live system volume, every copy compared with its source and verified, ONE new snapshot (bless --create-snapshot of
+# the live volume, so other root patches stay; never --last-sealed-snapshot). A refusal restores the live volume and makes no snapshot.
+# The links are NOT made here: the new snapshot runs only after a restart, so the boot guard (nb/gpubundle-links.sh) makes each one at
+# the next start once its system copy is there with the same code, and takes it back whenever that stops being true (driver update,
+# macOS update).
+SYS_AV1=/System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle
+SYS_METAL=/System/Library/Extensions/Navi48Metal.bundle
+SYS_VAD=/System/Library/Extensions/Navi48VADriver.bundle
+GPUB_METAL="$R/Library/GPUBundles/Navi48Metal.bundle"
+GPUB_VAD="$R/Library/GPUBundles/Navi48VADriver.bundle"
+LINK_FLAG="$R/usr/local/navi48/nb/metal-system-link"       # the boot guard's handshake, one flag per bundle (nb/gpubundle-links.sh)
+VAD_LINK_FLAG="$R/usr/local/navi48/nb/vadriver-system-link"
+SV_MNT=; SV_TOUCHED=
+authroot() {   # disabled | enabled | unknown (csrutil's own answer; reads only)
+  if [ "${N48_FAKE:-0}" = 1 ]; then echo "${N48_AUTHROOT:-enabled}"; return; fi
+  s=$(csrutil authenticated-root status 2>/dev/null || true)
+  case "$s" in *disabled*) echo disabled ;; *enabled*) echo enabled ;; *) echo unknown ;; esac
+}
+sysvol_device() {   # the APFS volume under the booted system snapshot (/dev/diskNsMsK -> /dev/diskNsM), or nothing
+  if [ "${N48_FAKE:-0}" = 1 ]; then echo fake-sysvol; return; fi
+  d=$(disk_info / DeviceNode || true)
+  case "$d" in /dev/disk[0-9]*s[0-9]*s[0-9]*) ;; *) return 0 ;; esac
+  v=${d%s[0-9]*}
+  case "$v" in /dev/disk*s*s*|*[!0-9a-z/]*) return 0 ;; esac
+  echo "$v"
+}
+sysvideo_check() {   # $1 payload dir; SV_WHY = why the step is left out (empty: it can run), SV_AV1 = the payload's AV1 decoder or empty
+  SV_WHY=; SV_AV1=
+  [ -d "$1/VideoPlugIns/Navi48AV1Decoder.bundle" ] && SV_AV1="$1/VideoPlugIns/Navi48AV1Decoder.bundle"
+  if [ "${N48_SYSTEM_VIDEO:-1}" = 0 ]; then SV_WHY="turned off with N48_SYSTEM_VIDEO=0"
+  elif [ "$(authroot)" = enabled ]; then SV_WHY="authenticated root is on, so the system volume stays sealed"
+  elif [ "$(authroot)" != disabled ]; then SV_WHY="csrutil does not say that authenticated root is off"
+  elif [ -z "$(sysvol_device)" ]; then SV_WHY="macOS does not run from a system snapshot here"
+  fi
+  return 0
+}
+code_ok() {   # a bundle whose signature verifies (fake mode: only that it is a bundle)
+  [ -f "$1/Contents/Info.plist" ] || return 1
+  [ "${N48_FAKE:-0}" = 1 ] && return 0
+  codesign --verify --strict "$1" >/dev/null 2>&1
+}
+sv_ours() { case "$1" in "$SYS_AV1"|"$SYS_METAL"|"$SYS_VAD") return 0 ;; *) return 1 ;; esac; }   # the only system paths this script ever writes
+sysvol_mount() {   # $1 device; sets SV_MNT
+  if [ "${N48_FAKE:-0}" = 1 ]; then
+    [ -n "${N48_SYSVOL:-}" ] && [ -d "$N48_SYSVOL" ] || return 1
+    SV_MNT=$N48_SYSVOL; log "(fake) mount -o nobrowse -t apfs $1 $SV_MNT"; return 0
+  fi
+  m=$(mktemp -d /private/var/tmp/rdna4-sysvol.XXXXXX) || return 1
+  if mount -o nobrowse -t apfs "$1" "$m"; then SV_MNT=$m; else rmdir "$m" 2>/dev/null; return 1; fi
+}
+sysvol_umount() {   # never deletes anything below the mount point: only rmdir, and only after the unmount
+  [ -n "$SV_MNT" ] || return 0
+  if [ "${N48_FAKE:-0}" != 1 ]; then
+    if umount "$SV_MNT" 2>/dev/null || diskutil unmount force "$SV_MNT" >/dev/null 2>&1; then rmdir "$SV_MNT" 2>/dev/null || true
+    else log "WARNING: the system volume is still mounted at $SV_MNT (it goes away at the next restart)"; fi
+  fi
+  SV_MNT=
+}
+sysvol_sane() {   # the mounted volume is the running macOS's system volume, mounted on its own and writable
+  [ -n "$SV_MNT" ] && [ "$SV_MNT" != / ] || return 1
+  [ -d "$SV_MNT/System/Library/Extensions" ] && [ -d "$SV_MNT/System/Library/CoreServices" ] || return 1
+  v=$($PB -c "Print :ProductVersion" "$SV_MNT/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null || true)
+  [ -n "$v" ] && [ "$v" = "$(sw_vers -productVersion)" ] || { log "system volume: it holds macOS '${v:-?}', this Mac runs $(sw_vers -productVersion)"; return 1; }
+  if [ "${N48_FAKE:-0}" != 1 ]; then
+    [ "$(stat -f %d "$SV_MNT")" != "$(stat -f %d "$(dirname "$SV_MNT")")" ] || return 1   # really mounted there
+    [ "$(stat -f %d "$SV_MNT")" != "$(stat -f %d /)" ] || return 1                     # not the running (read-only) snapshot
+  fi
+  ( : > "$SV_MNT/.rdna4-probe" ) 2>/dev/null || return 1
+  rm -f "$SV_MNT/.rdna4-probe"
+}
+sv_backup() {   # $1 system path: keep what is there now (outside the system volume), then remember the path for sv_restore
+  [ -n "$SV_MNT" ] && sv_ours "$1" || return 1
+  b="$work/prev$1"
+  if [ -e "$SV_MNT$1" ]; then
+    mkdir -p "$(dirname "$b")" && cp -R "$SV_MNT$1" "$b.part" && mv "$b.part" "$b" || return 1
+  fi
+  SV_TOUCHED="$SV_TOUCHED $1"
+}
+sv_restore() {   # every touched path back to what it held before (a refusal leaves the live system volume as it was)
+  [ -n "$SV_MNT" ] || return 0
+  ok=1
+  for p in $SV_TOUCHED; do
+    sv_ours "$p" || continue
+    rm -rf "${SV_MNT:?}$p"
+    if [ -e "$work/prev$p" ]; then cp -R "$work/prev$p" "$SV_MNT$p" || ok=0; fi
+  done
+  SV_TOUCHED=
+  if [ $ok = 1 ]; then log "system volume: put back as it was"
+  else log "WARNING: the system volume could not be put back completely; no new snapshot was made, so the next start still uses the unchanged one"; fi
+}
+sv_put() {   # $1 source bundle, $2 system path: replace the copy there; it must equal the source byte for byte and verify
+  sv_backup "$2" || return 1
+  t="$SV_MNT$2"
+  rm -rf "$t" && cp -R "$1" "$t" || return 1
+  chown -R 0:0 "$t" 2>/dev/null || true; chmod -R go-w "$t"; chmod -R a+rX "$t"
+  diff -rq "$1" "$t" >/dev/null 2>&1 || { log "system volume: the copy of $(basename "$2") differs from its source"; return 1; }
+  code_ok "$t" || { log "system volume: the copy of $(basename "$2") does not verify"; return 1; }
+  log "system volume: $2 ($($PB -c 'Print :CFBundleVersion' "$t/Contents/Info.plist" 2>/dev/null))"
+}
+sv_drop() {   # $1 system path: remove it (kept aside for sv_restore)
+  sv_backup "$1" || return 1
+  rm -rf "${SV_MNT:?}$1"; [ ! -e "$SV_MNT$1" ]
+}
+sv_snapshot() {   # the new boot snapshot of the live system volume (keeps every other change on it)
+  if [ "${N48_FAKE:-0}" = 1 ]; then
+    log "(fake) bless --folder $SV_MNT/System/Library/CoreServices --bootefi --create-snapshot"
+    [ "${N48_FAKE_BLESS_FAIL:-0}" != 1 ]; return
+  fi
+  bless --folder "$SV_MNT/System/Library/CoreServices" --bootefi --create-snapshot
+}
+gpub_real() { echo "$(dirname "$1")/.$(basename "$1").real"; }   # where the boot guard keeps the real folder while linked
+gpub_link_undo() {   # $1 GPUBundles path: the real folder back at its own path; safe when there is no link
+  [ -L "$1" ] || return 0
+  r=$(gpub_real "$1")
+  if [ -d "$r" ] && [ ! -L "$r" ]; then
+    rm -f "$1" && mv "$r" "$1" && log "link removed: $1 is the real folder again"
+  else
+    rm -f "$1"; log "link removed: $1 ($r was missing)"
+  fi
+}
+gpub_links_undo() { gpub_link_undo "$GPUB_METAL"; gpub_link_undo "$GPUB_VAD"; }
+do_system_video() {   # $1 release dir
+  REL=$1; P="$REL/payload"
+  [ -f "$RECEIPT" ] || die "the driver was not installed by this installer (no receipt): nothing changed"
+  [ "$(awk -F'\t' -v p="$GPUB_METAL" '$1=="file" && $2==p {print "y"; exit}' "$RECEIPT")" = y ] || die "the receipt lists no installed Navi48Metal.bundle: nothing changed"
+  [ -d "$P" ] || die "release payload missing"
+  [ "${N48_PAYLOAD_VERIFIED:-0}" = 1 ] || verify_payload "$REL"
+  sysvideo_check "$P"
+  [ -z "$SV_WHY" ] || { log "system volume: not changed ($SV_WHY)"; return 0; }
+  work=$(mktemp -d); trap 'sysvol_umount; rm -rf "$work"' EXIT; trap 'exit 1' HUP INT TERM
+  gpub_links_undo
+  for g in "$GPUB_METAL" "$GPUB_VAD"; do
+    [ -d "$g" ] || die "$g is missing: system volume not changed"
+    code_ok "$g" || die "the installed $(basename "$g") does not verify: system volume not changed"
+  done
+  if [ -n "$SV_AV1" ]; then
+    export N48_KEYS="${N48_KEYS:-$STATE/Signing}" N48_RCODESIGN="${N48_RCODESIGN:-$P/tools/rcodesign}"
+    "$SIGN" sign "$SV_AV1" "$work/Navi48AV1Decoder.bundle" >/dev/null || die "the AV1 decoder could not be signed: system volume not changed"
+    code_ok "$work/Navi48AV1Decoder.bundle" || die "the signed AV1 decoder does not verify: system volume not changed"
+  else
+    log "system volume: this release has no AV1 decoder (payload/VideoPlugIns): the Metal copy only"
+  fi
+  dev=$(sysvol_device)
+  # the receipt first: uninstall removes only what it finds, so a line for a copy that never arrived does no harm
+  note_once sysvol-file "$SYS_METAL"; note_once sysvol-file "$SYS_VAD"; [ -z "$SV_AV1" ] || note_once sysvol-file "$SYS_AV1"
+  sysvol_mount "$dev" || die "the system volume ($dev) could not be mounted: nothing changed"
+  sysvol_sane || die "the mounted volume is not this Mac's writable macOS system volume: nothing changed"
+  if [ -n "$SV_AV1" ] && [ ! -d "$SV_MNT/System/Library/Video/Plug-Ins" ]; then
+    log "system volume: no /System/Library/Video/Plug-Ins folder: AV1 decoder left out"; SV_AV1=
+  fi
+  sv_put "$GPUB_METAL" "$SYS_METAL" || { sv_restore; die "the system copy of Navi48Metal was refused: system volume as before, no new snapshot"; }
+  sv_put "$GPUB_VAD" "$SYS_VAD" || { sv_restore; die "the system copy of Navi48VADriver was refused: system volume as before, no new snapshot"; }
+  if [ -n "$SV_AV1" ]; then
+    sv_put "$work/Navi48AV1Decoder.bundle" "$SYS_AV1" || { sv_restore; die "the system copy of the AV1 decoder was refused: system volume as before, no new snapshot"; }
+  fi
+  sv_snapshot || { sv_restore; die "bless could not make the new boot snapshot: system volume as before, nothing changed"; }
+  SV_TOUCHED=
+  sysvol_umount
+  note sysvol-snapshot "$(date '+%Y-%m-%d %H:%M:%S')"
+  mkdir -p "$(dirname "$LINK_FLAG")"
+  echo "$SYS_METAL" > "$LINK_FLAG"; chmod 644 "$LINK_FLAG"
+  echo "$SYS_VAD" > "$VAD_LINK_FLAG"; chmod 644 "$VAD_LINK_FLAG"
+  note_once gpubundle-link "$GPUB_METAL"; note_once gpubundle-link "$GPUB_VAD"
+  rm -f "$STATE/system-leftovers.txt"
+  log "system volume: done, new boot snapshot made; at the next start the boot guard links $GPUB_METAL to $SYS_METAL and $GPUB_VAD to $SYS_VAD"
+}
+do_system_video_remove() {   # the system copies listed in the receipt (or, after an uninstall that could not remove them, in system-leftovers.txt)
+  list=
+  [ -f "$RECEIPT" ] && list=$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$RECEIPT")
+  if [ -z "$list" ] && [ -f "$STATE/system-leftovers.txt" ]; then list=$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$STATE/system-leftovers.txt"); fi
+  gpub_links_undo
+  [ -n "$list" ] || { log "system volume: nothing of the driver's is recorded there"; return 0; }
+  [ "$(authroot)" = disabled ] || die "authenticated root is not off, so the system volume cannot be changed now: the copies stay"
+  dev=$(sysvol_device); [ -n "$dev" ] || die "macOS does not run from a system snapshot here: the copies stay"
+  work=$(mktemp -d); trap 'sysvol_umount; rm -rf "$work"' EXIT; trap 'exit 1' HUP INT TERM
+  sysvol_mount "$dev" || die "the system volume ($dev) could not be mounted: the copies stay"
+  sysvol_sane || die "the mounted volume is not this Mac's writable macOS system volume: the copies stay"
+  n=0
+  for p in $list; do
+    sv_ours "$p" || { log "kept unexpected system path $p"; continue; }
+    [ -e "$SV_MNT$p" ] || { log "system volume: $p is already gone"; continue; }
+    sv_drop "$p" || { sv_restore; die "could not remove $p: system volume as before, no new snapshot"; }
+    log "system volume: removed $p"; n=$((n + 1))
+  done
+  if [ "$n" -gt 0 ]; then
+    sv_snapshot || { sv_restore; die "bless could not make the new boot snapshot: system volume as before, the copies stay"; }
+    SV_TOUCHED=
+    log "system volume: new boot snapshot made without the driver's copies; restart to use it"
+  else
+    log "system volume: nothing to remove (a macOS update replaces it): no new snapshot"
+  fi
+  sysvol_umount
+  rm -f "$STATE/system-leftovers.txt"
+}
 
 # ---------- uninstall ----------
 do_uninstall() {
@@ -479,6 +711,20 @@ do_uninstall() {
   sync
   log "config.plist restored from $BAK"
 
+  # the optional system-volume step: the links first (the real Metal / video driver folders back in place), then the system copies in
+  # their own process (one mount, one snapshot). A failure there does not stop the uninstall: what is left is written to system-leftovers.txt.
+  gpub_links_undo
+  awk -F'\t' '$1=="gpubundle-link" {print $2}' "$RECEIPT" | while IFS= read -r g; do
+    case "$g" in "$GPUB_METAL"|"$GPUB_VAD") ;; *) continue ;; esac
+    r=$(gpub_real "$g"); if [ -d "$r" ] && [ ! -L "$r" ]; then rm -rf "$r"; log "removed $r"; fi
+  done
+  if [ -n "$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$RECEIPT")" ]; then
+    if ! /bin/sh "$HERE/n48-install-root.sh" system-video-remove; then
+      awk -F'\t' '$1=="sysvol-file"' "$RECEIPT" > "$STATE/system-leftovers.txt"
+      log "WARNING: the system-volume copies could not be removed now (see above). They are listed in $STATE/system-leftovers.txt and stay until 'n48-install-root.sh system-video-remove' runs or a macOS update replaces the system volume (the Metal copy is no longer linked)."
+    fi
+  fi
+
   awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
     f=$(map_efi_path "$f")
     case "$f" in */EFI/OC/Kexts/*|*/EFI/OC/Tools/RDNA4|*/EFI/OC/config.plist.rdna4-pre|*/EFI/OC/rdna4-restore.txt|"$R"/Library/*|"$R"/usr/local/navi48*|"$R"/Applications/RDNA4/*) rm -rf "$f"; log "removed $f" ;; *) log "kept unexpected path $f" ;; esac
@@ -499,9 +745,11 @@ case "${1:-}" in
   plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
   install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
   uninstall) do_uninstall ;;
+  system-video) [ $# -eq 2 ] || die "usage: system-video <release-dir>"; do_system_video "$2" ;;
+  system-video-remove) [ $# -eq 1 ] || die "usage: system-video-remove"; do_system_video_remove ;;
   manifest) [ $# -eq 2 ] || die "usage: manifest <efi-mount>"
             [ -f "$2/EFI/OC/Kexts/Navi48Bringup.kext/Contents/Info.plist" ] || die "no Navi48Bringup.kext in $2/EFI/OC/Kexts"
             [ -d "$R/usr/local/navi48/desktop" ] || die "/usr/local/navi48/desktop is missing: copy the services first"
             gen_desktop_manifest "$2/EFI/OC/Kexts" ;;
-  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | uninstall | manifest <efi-mount>" ;;
+  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | uninstall | manifest <efi-mount> | system-video <release-dir> | system-video-remove" ;;
 esac

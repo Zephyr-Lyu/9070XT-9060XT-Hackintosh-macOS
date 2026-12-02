@@ -5,6 +5,7 @@ Copied from the reference machine's /usr/local/navi48 and made machine-independe
 | Service | Release | What changed |
 |---|---|---|
 | nbguard (`nb/nbguard.sh`, sh) | yes | none (already generic); its `always-*` flags come from `installer/defaults/<card>.always` |
+| gpubundle-links (`nb/gpubundle-links.sh`, sh, run by nbguard at every start) | yes | new 2 Dec 2026: makes / takes back the `/Library/GPUBundles/Navi48Metal.bundle` and `Navi48VADriver.bundle` links to the system copies of the installer's optional system-video step (see `installer/INSTALLER_DESIGN.md`) |
 | desktop-startup (`desktop/startup.py`) | yes | driver versions + UUIDs, the aux kext path + hash and the macOS build come from `manifest.json`, which the installer writes from the files IT installed (`gen_desktop_manifest`, Mach-O UUIDs read in shell); release = native boot only (the old user-space activation for one machine's monitors never runs: no receipt, so the guard re-arms nothing) |
 | desktop-watch (`desktop/watcher.py`) | yes | none (checks the manifest by hash) |
 | gva (`gva/`) | yes | none |

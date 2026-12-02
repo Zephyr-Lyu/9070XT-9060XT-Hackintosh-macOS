@@ -37,6 +37,56 @@ The installer:
 
 It refuses to run (and changes nothing) on a Mac where the driver was installed by hand, or where OpenCore Vault is on.
 
+## Optional: AV1 hardware decode and Safari on the GPU (system volume)
+
+Three features only work from macOS's **system volume**, which is sealed by default:
+
+- **AV1 and VP9 hardware decode** (`Navi48AV1Decoder.bundle`, VideoToolbox decoders for AV1 and VP9): macOS only loads video
+  decoders from `/Library/Video/Plug-Ins` when Apple signed them, so it must sit in `/System/Library/Video/Plug-Ins`.
+- **Safari's GPU drawing**: Safari's GPU process may only load code from system folders, so it cannot use the Metal driver in
+  `/Library/GPUBundles` and draws in software (YouTube in Safari: its GPU process ~100 % CPU instead of ~3 %, WindowServer
+  ~30-46 % instead of ~11 % on the reference machine). An identical copy of the Metal driver in `/System/Library/Extensions`,
+  plus a link from `/Library/GPUBundles/Navi48Metal.bundle` to it, fixes that. Edge and other apps load it through the link too.
+- **Safari's H.264 / HEVC decoding**: for the same reason Safari's GPU process cannot load the video driver
+  `/Library/GPUBundles/Navi48VADriver.bundle` and decodes H.264 / HEVC in software. A copy in `/System/Library/Extensions` plus a
+  link fixes it the same way (Safari 4K60 H.264: on the card, ~4 % CPU on the reference machine).
+
+The installer does this step **only if authenticated root is already off** on your Mac (`csrutil authenticated-root status` says
+`disabled`). Otherwise the list of changes says "macOS system volume: not changed", the step is skipped, and everything else
+installs and works as before. The installer never turns authenticated root off for you.
+
+To allow it (your decision: it means macOS no longer verifies its own system volume at start, as with any other root patch):
+FileVault must be off; on an OpenCore Mac add the bit `0x800` to `csr-active-config` (e.g. `03000000` -> `03080000`, under
+`NVRAM -> Add -> 7C436110-AB2A-4BBB-A880-FE41995C9F82`, listed under `NVRAM -> Delete` as well), restart, then run **RDNA4 Install**.
+
+What the step does, in one go:
+1. signs the AV1 decoder with this Mac's own key (like the other GPU bundles) and checks the signatures of the installed Metal and video drivers;
+2. mounts the system volume once, copies `Navi48AV1Decoder.bundle` to `/System/Library/Video/Plug-Ins` and exact copies of the
+   installed `Navi48Metal.bundle` and `Navi48VADriver.bundle` to `/System/Library/Extensions`, compares each copy with its source
+   and verifies it;
+3. makes **one** new boot snapshot of the system volume (`bless --create-snapshot`). Other root patches you have stay in it: the
+   installer never goes back to Apple's sealed snapshot. If anything does not check out, the system volume is put back as it was,
+   no snapshot is made, and the rest of the install continues;
+4. at the next start the boot guard makes `/Library/GPUBundles/Navi48Metal.bundle` and `/Library/GPUBundles/Navi48VADriver.bundle`
+   links to the system copies (the real folders are kept as `/Library/GPUBundles/.Navi48Metal.bundle.real` and
+   `.Navi48VADriver.bundle.real`).
+
+At every start the boot guard checks both links, each on its own. If a system copy is gone (a **macOS update** replaces the system
+volume) or has different code than the installed driver, it puts that real folder back and writes one line to
+`/var/log/navi48-nbguard.log`: Safari then draws (Metal) or decodes H.264 / HEVC (video driver) in software again, nothing else
+changes. To get the feature back after a macOS update, run the step again from the
+release folder (the files of `RDNA4 Install.app/Contents/Resources/Installer`) and restart:
+
+```
+sudo sh n48-install-root.sh system-video .
+```
+
+**Undo:** **RDNA4 Uninstall** removes the links (the real folders come back first), the three system copies (one mount, one new
+snapshot) and everything else. To remove only this step: `sudo sh n48-install-root.sh system-video-remove`, then restart. If
+authenticated root was turned on again in the meantime, the uninstall still removes everything else and lists the three system
+copies in `/Library/Application Support/RDNA4/system-leftovers.txt`; they go with `system-video-remove` (once authenticated root is
+off) or with the next macOS update.
+
 ## If the Mac does not start
 
 1. In the OpenCore boot menu choose **RDNA4: Remove the driver (restore the pre-install config)**. It restores your previous OpenCore settings and restarts.
@@ -212,6 +262,29 @@ sudo xattr -dr com.apple.quarantine /Applications/RDNA4
 
 (Leave out RDNA4 Uninstall: it only undoes what the installer did.)
 
+### 7b. Optional: AV1 / VP9 decode and Safari on the GPU (authenticated root off only)
+
+See [the section above](#optional-av1-hardware-decode-and-safari-on-the-gpu-system-volume) for what this means. The installer's
+`system-video` command needs its receipt, so a manual install does it by hand (the device is the one under `diskutil info /`'s
+`Device Node` without its last `sN`, e.g. `/dev/disk3s4s1` -> `/dev/disk3s4`):
+
+```
+sudo ./n48-sign.sh sign $P/VideoPlugIns/Navi48AV1Decoder.bundle /tmp/rdna4-signed/Navi48AV1Decoder.bundle
+sudo mkdir /private/var/tmp/sysvol && sudo mount -o nobrowse -t apfs /dev/diskXsY /private/var/tmp/sysvol
+sudo cp -R /tmp/rdna4-signed/Navi48AV1Decoder.bundle /private/var/tmp/sysvol/System/Library/Video/Plug-Ins/
+sudo cp -R /Library/GPUBundles/Navi48Metal.bundle /Library/GPUBundles/Navi48VADriver.bundle /private/var/tmp/sysvol/System/Library/Extensions/
+sudo chown -R root:wheel /private/var/tmp/sysvol/System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle \
+  /private/var/tmp/sysvol/System/Library/Extensions/Navi48Metal.bundle /private/var/tmp/sysvol/System/Library/Extensions/Navi48VADriver.bundle
+sudo bless --folder /private/var/tmp/sysvol/System/Library/CoreServices --bootefi --create-snapshot
+sudo umount /private/var/tmp/sysvol
+sudo touch /usr/local/navi48/nb/metal-system-link /usr/local/navi48/nb/vadriver-system-link   # the boot guard makes the links at the next start
+```
+
+Undo: `sudo rm /usr/local/navi48/nb/metal-system-link /usr/local/navi48/nb/vadriver-system-link`; for each of `Navi48Metal` and
+`Navi48VADriver`: if `/Library/GPUBundles/<name>.bundle` is a link,
+`sudo rm /Library/GPUBundles/<name>.bundle && sudo mv /Library/GPUBundles/.<name>.bundle.real /Library/GPUBundles/<name>.bundle`;
+then mount the system volume as above, delete the three bundles there, `bless ... --create-snapshot` again and restart.
+
 ### 8. Allow and restart
 
 ```
@@ -226,6 +299,7 @@ takes 1-2 minutes before the desktop comes; wait.
 
 1. Put back your `config.plist` backup (or remove the four `Kernel -> Add` entries you added and the driver's boot-args), and
    delete `Navi48Bringup.kext` and `Navi48LocalAnchor.kext` from `EFI/OC/Kexts` (Lilu / AMFIAnchor only if nothing else uses them).
+   If you did step 7b, undo it first (see there).
 2. Delete the files of steps 4, 5 and 7:
 
 ```
