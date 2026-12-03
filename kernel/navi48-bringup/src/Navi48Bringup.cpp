@@ -8429,11 +8429,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.92 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
@@ -8880,7 +8880,12 @@ bool nb_nvram_on() {
 	static uint32_t latched = 0;      // 0 = not read yet, 1 = off, 2 = on (start() is single-threaded for these two callers)
 	if (latched == 0) {
 		const uint32_t lateMode = __atomic_load_n(&gS3LateStart, __ATOMIC_ACQUIRE);   // 0.1.17: 1 = the late start after S3 never takes the desktop; 0.1.19: 2 = it tries to
-		latched = (lateMode != 1u && nb_nvram_read("navi48-nativeboot")) ? 2u : 1u;
+		// 0.1.93: boot-arg navi48-n44=18 = the RX 9060 XT desktop step from the boot-args alone (a board whose NVRAM loses what macOS
+		// writes: XFX tester 2 Dec). The boot guard cannot switch a boot-arg off: the way back is removing it from config.plist.
+		uint32_t n44 = 0;
+		const bool n44Desk = PE_parse_boot_argn("navi48-n44", &n44, sizeof(n44)) && n44 == 18u;
+		latched = (lateMode != 1u && (n44Desk || nb_nvram_read("navi48-nativeboot"))) ? 2u : 1u;
+		if (n44Desk && lateMode != 1u) N48LOG("native-boot: boot-arg navi48-n44=18: the desktop step is on from the boot-args (NVRAM navi48-nativeboot not needed)");
 		if (lateMode == 1u) N48LOG("s3-late: this start is the late start after a wake from S3: the native desktop is off whatever NVRAM says");
 		if (lateMode >= 2u) N48LOG("s3-late: this start is the late start after a wake from S3 WITH the native desktop activation (navi48-s3probe=%u, cold light level %u): NVRAM navi48-nativeboot reads %u; no firmware lit a display",
 		                           lateMode == 3u ? 5u : 4u, gS3LightLevel, latched == 2u ? 1u : 0u);
@@ -9581,12 +9586,15 @@ void Navi48Bringup::nativeBoot() {
 	// in this layout too. For the engines this is the no-HDMI case: armed with 1 (the plan's HDMI rows do not exist).
 	n48dcn::dpSetSecondPipe1(dp2 || hdmic);   // 0.1.66: the HDMI monitor on PHY C also sits on pipe 1
 	if (foreign) setProperty("Navi48,BootRates", "unsupported: the main display is not the qualified one (its firmware mode stays)");
-	if (foreign && nb_nvram_u32("navi48-mainrates") == 1u && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
+	// 0.1.93: on the RX 9060 XT desktop step the main monitor's own rates are on by default (NVRAM navi48-nomainrates=1 = off, the
+	// firmware's mode stays): the step list only runs when macOS selects another rate, nothing changes at boot.
+	const bool mainRates = nb_nvram_u32("navi48-mainrates") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nomainrates") != 1u);
+	if (foreign && mainRates && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
 		uint8_t *ed = (uint8_t *)IOMalloc(512);
 		if (ed) {
 			const uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
 			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
-			N48LOG("native-boot: main display rates (navi48-mainrates=1): %s (rc %u)", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			N48LOG("native-boot: main display rates (%s): %s (rc %u)", nb_nvram_u32("navi48-mainrates") == 1u ? "navi48-mainrates=1" : "RX 9060 XT desktop step default", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
 			IOFree(ed, 512);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition

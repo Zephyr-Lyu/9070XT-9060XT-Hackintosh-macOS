@@ -205,3 +205,13 @@ THM temperature 0x16600, fan tach 0x16615, CLK0 PLL 0x16e37, DFS 0x16e69/6c/6f/7
   Player, Safari, Microsoft Edge on the allow-list. No quarantine, no ring error, no WS crash, PASS, 38 C, fans stopped.
 - So on Navi 44 the PSP load of vcn_5_0_0, the ring and the decode service all work unchanged; the DAL mailbox relaxation was either
   not needed or sufficient (not distinguishable from this report). Still to see: the LG tester at 1080p144, 4K60 clips, HEVC 10-bit, encode.
+
+## Kernel 0.1.93 (3 Dec 2026): desktop step from the boot-args, the main monitor's own rates
+- Boot-arg `navi48-n44=18` = the desktop step (Step 4) without NVRAM: `nb_nvram_on()` also reads it. For boards whose NVRAM loses
+  what macOS writes at the restart (XFX RX 9060 XT tester, 2 Dec: `navi48-n44` and `navi48-nativeboot` gone after every restart;
+  with the boot-arg `navi48-n44=17` the card came up: PMFW 0x664700 accepted, stage 17, 16 GB VRAM). The boot guard cannot switch
+  a boot-arg off: the way back is removing it from config.plist (keep a USB copy of the EFI).
+- The main monitor's own refresh rates (`Navi48MainRates.h`, written for 0.1.5, never run on a card) are on by default on the
+  desktop step; NVRAM `navi48-nomainrates=1` = off. Nothing changes at boot: a rate changes only when macOS selects it, within the
+  link the firmware trained, and a failed change is undone. The model now counts the HDMI monitor on PHY C (pipe 1, 1080p60).
+- No effect on the RX 9070 XT (proven profile, tester step never latched); verified on one here (guard receipt, 160 Hz, 2 displays).

@@ -47,6 +47,9 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     if (dp2e::gUp && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {
         s[1] = n48dml_stream{ t2.hActive, t2.vActive, t2.hTotal(), t2.vTotal(), t2.hSyncOffset, t2.vSyncOffset, t2.hSyncWidth, t2.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
         n = 2u;
+    } else if (dpSecondPipe1()) {      // 0.1.93: pipe 1 holds the HDMI monitor on PHY C (RX 9060 XT), always the 1080p60 raster (VIC 16)
+        s[1] = n48dml_stream{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 1u, 0u, 0u, 8u, 2u };
+        n = 2u;
     }
     c = n48dml_clocks{ gMain.dispKhz, { gMain.dppKhz, n == 2u ? n48dp2r::kPipe1DppKhz : gMain.dppKhz } };
     n48dml_out *o = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
