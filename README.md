@@ -7,9 +7,6 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **RX 9060 XT testers:** test build [v0.1.0-rc6d-test](../../releases/tag/v0.1.0-rc6d-test) (kernel 0.1.93): desktop step without NVRAM
-> (boot-arg `navi48-n44=18`) and the main monitor's own refresh rates. RX 9070 / 9070 XT: use the latest release below.
->
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6c.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
