@@ -158,7 +158,7 @@ struct Env {
   if(s.dfsF==UINT32_MAX||s.dfsD==UINT32_MAX||s.pll==UINT32_MAX)return Code::Device;
   return n48dcn::vcnrtDisplaySample(s,measure);
  }
- Code send(bool up,uint32_t&response,uint32_t&sent){return amdgpu::vcnrtSend(*ctx.dev,up,response,sent);}
+ Code send(bool up,uint32_t&response,uint32_t&sent){const uint32_t t=n48dcn::vcnrtPstateBegin();const Code c=amdgpu::vcnrtSend(*ctx.dev,up,response,sent);n48dcn::vcnrtPstateEnd(t);return c;}   // 0.1.104: see vcnrtPstateBegin
 // VCN45-BEGIN
  Code resources(){return n48vcnrt::resources(ctx,report);}
  Code pspAcquire(){return n48psp::acquire(true)?Code::Ok:n48psp::poisoned()?Code::PspUncertain:Code::PspBusy;}

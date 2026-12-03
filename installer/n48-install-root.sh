@@ -154,6 +154,9 @@ bootargs_merge() {   # replace / append tokens key=value; keep everything else t
   [ -n "$(pbq "Print :NVRAM:Add:$GUID" || true)" ] || pb "Add :NVRAM:Add:$GUID dict" || die "config: no NVRAM -> Add"
   # this driver's own earlier switches (navi48*, rdna4-*) are replaced by the card's default set; every other boot-arg stays
   new=" $(printf '%s' "$cur" | tr ' ' '\n' | grep -v -E '^(navi48|rdna4-)' | tr '\n' ' ') "
+  # rc6q: the RX 9060 XT desktop step from the boot-args (navi48-n44=18, READ FIRST) is the user's own line, not one of the card's
+  # defaults: an install must not take it away (a tester's report, 3 Dec 2026: gone after every reinstall)
+  if [ "${card:-}" = navi44 ] && printf ' %s ' "$cur" | grep -q ' navi48-n44=18 '; then new="${new}navi48-n44=18 "; fi
   for t in "$@"; do
     k=${t%%=*}
     new=$(printf '%s' "$new" | sed -E "s/ $k(=[^ ]*)? / /g")

@@ -349,6 +349,7 @@ bool d2_latched_on() {
 
 uint32_t dcn_rreg(void *cookie, uint32_t abs_dword) {
 	auto *s = static_cast<DcnState *>(cookie);
+	if (!s || !s->dev || !s->dev->rmmio) return 0xFFFFFFFFu;   // 0.1.94: the display layer is not bound (bind() never ran): no register, never a fault
 	dcn41_allow_note_read(&s->allow);
 	return amdgpu::RREG32(*s->dev, abs_dword);
 }
@@ -389,6 +390,7 @@ void pstateWatch(const char *tag, uint64_t arg) {
 
 void dcn_wreg(void *cookie, uint32_t abs_dword, uint32_t value) {
 	auto *s = static_cast<DcnState *>(cookie);
+	if (!s || !s->dev || !s->dev->rmmio) return;   // 0.1.94: not bound: nothing is written
 	if (!dcn41_allow_write(&s->allow, abs_dword, value, s->tag)) {
 		const char *why = nullptr;
 		const int reason = dcn41_allow_classify(abs_dword, s->allow.mmio_dwords, nullptr, &why);

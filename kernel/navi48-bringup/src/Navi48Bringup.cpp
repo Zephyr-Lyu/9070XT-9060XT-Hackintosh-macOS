@@ -7948,6 +7948,26 @@ void Navi48Bringup::runStages(uint32_t target) {
 			else if (fak != 0u) snprintf(gm, sizeof(gm), "%u MHz acknowledged", fak);
 			else snprintf(gm, sizeof(gm), "%u MHz requested, NOT acknowledged (response %#x)", frq, amdgpu::smu_boot_fclk_min_response());
 			setProperty("Navi48,FclkMinimum", gm);
+			if (amdgpu::smu_boot_n44_mem_floor_requested()) {   // 0.1.95: the RX 9060 XT memory floor of this boot (NVRAM navi48-n44mem)
+				char mf[160];
+				snprintf(mf, sizeof(mf), "requested %u: UCLK max %u MHz, held %u MHz (response %#x); FCLK max %u MHz, held %u MHz (response %#x)",
+				         amdgpu::smu_boot_n44_mem_floor_requested(),
+				         amdgpu::smu_boot_n44_mem_floor_max(0u), amdgpu::smu_boot_n44_mem_floor_mhz(0u), amdgpu::smu_boot_n44_mem_floor_response(0u),
+				         amdgpu::smu_boot_n44_mem_floor_max(1u), amdgpu::smu_boot_n44_mem_floor_mhz(1u), amdgpu::smu_boot_n44_mem_floor_response(1u));
+				setProperty("Navi48,N44MemoryFloor", mf);
+			}
+			if (amdgpu::smu_boot_n44_disp_trial_requested()) {   // 0.1.97: the RX 9060 XT display clock trial of this boot (NVRAM navi48-n44disp)
+				char df[200];
+				snprintf(df, sizeof(df), "trial %u: DISPCLK %u .. %u MHz, held %u MHz (response %#x); DPPCLK %u .. %u MHz, held %u MHz (response %#x)",
+				         amdgpu::smu_boot_n44_disp_trial_requested(),
+				         amdgpu::smu_boot_n44_disp_min(0u), amdgpu::smu_boot_n44_disp_max(0u), amdgpu::smu_boot_n44_disp_held(0u), amdgpu::smu_boot_n44_disp_response(0u),
+				         amdgpu::smu_boot_n44_disp_min(1u), amdgpu::smu_boot_n44_disp_max(1u), amdgpu::smu_boot_n44_disp_held(1u), amdgpu::smu_boot_n44_disp_response(1u));
+				setProperty("Navi48,N44DisplayClock", df);
+				if (amdgpu::smu_boot_n44_disp_trial_requested() == 2u) {   // 0.1.99: the DAL mailbox half
+					char dl[720]; amdgpu::smu_boot_n44_dal_report(dl, sizeof(dl));
+					setProperty("Navi48,N44DisplayClockDAL", dl);
+				}
+			}
 		}
 		// 908: the media blocks
 		const uint32_t mm = amdgpu::smu_boot_mm_off_acked();
@@ -8429,11 +8449,11 @@ static bool n48_s3resume_latched() {
 }
 IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 	if (const uint32_t s3probe = n48_s3probe_latched()) {
-		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=5, one boot)"
-		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=4, one boot)"
-		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=3, one boot)"
-		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=2, one boot)"
-		                                                                    : "identify-only: Navi48Bringup 0.1.93 did not attach (NVRAM navi48-s3probe=1, one boot)");
+		if (provider) provider->setProperty("Navi48,S3Probe", s3probe == 5u ? "identify-only + S3 witness + boot capture + late start with the COLD LIGHT after the wake: Navi48Bringup 0.1.104 did not attach (NVRAM navi48-s3probe=5, one boot)"
+		                                                    : s3probe == 4u ? "identify-only + S3 witness + late start WITH the native desktop after the wake: Navi48Bringup 0.1.104 did not attach (NVRAM navi48-s3probe=4, one boot)"
+		                                                    : s3probe == 3u ? "identify-only + S3 witness + late start after the wake: Navi48Bringup 0.1.104 did not attach (NVRAM navi48-s3probe=3, one boot)"
+		                                                    : s3probe == 2u ? "identify-only + S3 witness: Navi48Bringup 0.1.104 did not attach (NVRAM navi48-s3probe=2, one boot)"
+		                                                                    : "identify-only: Navi48Bringup 0.1.104 did not attach (NVRAM navi48-s3probe=1, one boot)");
 		N48LOG("probe: identify-only boot (navi48-s3probe=%u): not attaching", s3probe);
 		if (s3probe >= 2u) n48_s3_witness_start(provider, s3probe >= 3u, s3probe >= 4u, s3probe == 5u);
 		return nullptr;
@@ -8610,6 +8630,44 @@ bool Navi48Bringup::start(IOService *provider) {
 			amdgpu::smu_boot_gfx_min(gGfxMaxSwitch == 2u ? n48idlex::gfx_min_mhz(::navi48_nvram_u32("navi48-gfxmin")) : 0u);
 			// REVIEW 958: ... and the FCLK soft minimum (NVRAM navi48-fclkmin in MHz; absent = no request, the firmware scales FCLK by activity)
 			amdgpu::smu_boot_fclk_min(n48idlex::fclk_min_mhz(::navi48_nvram_u32("navi48-fclkmin")));
+			// 0.1.95: ... and the RX 9060 XT memory floor (NVRAM navi48-n44mem: bit 0 UCLK, bit 1 FCLK). The SMU setup sends it only on a
+			// Navi 44 card. 0.1.96: absent / 0 = UCLK (the default: 3 Dec 2026 the tester's card acknowledged the 1258 MHz hard minimum and
+			// the top-of-screen flicker was gone); 1..3 as before; 4 = no request (the firmware switches the memory clock by load again).
+			{ const uint32_t nm = ::navi48_nvram_u32("navi48-n44mem"); amdgpu::smu_boot_n44_mem_floor(nm == 0u ? 1u : nm <= 3u ? nm : 0u); }
+			// 0.1.104: ... and the RX 9060 XT p-state trial for VCN power requests (NVRAM navi48-n44vcn: 1 = allow forced for the request,
+			// 3 = and kept; absent = nothing). amd/vcn_runtime_dcn.inc.
+			n48dcn::vcnrtPstateTrial(::navi48_nvram_u32("navi48-n44vcn"));
+			{   // 0.1.97: ... and the RX 9060 XT display clock trial (NVRAM navi48-n44disp: 1 = ranges asked, 2 = and the 600 MHz floors).
+				// Value 2 changes a clock under a lit display and nothing in this driver has seen that on this card: like navi48-vcn (916)
+				// it DISARMS ITSELF here, before anything it selects runs, and is not run when it cannot be deleted.
+				uint32_t nd = ::navi48_nvram_u32("navi48-n44disp");
+				// 0.1.101: value 3 = the same request on EVERY boot (no disarm). The request ran on a tester's RX 9060 XT with value 2 (3 Dec 2026, kernel
+				// 0.1.99 / 0.1.100: DAL hard minimum 600 MHz acknowledged for both clocks, 272727 -> 620689 kHz, 75 Hz selected and measured).
+				const bool everyBoot = nd == 3u;
+				if (everyBoot) { nd = 2u; setProperty("Navi48,N44DisplayClockDisarmed", "not asked (navi48-n44disp=3: every boot)"); N48LOG("display clock: NVRAM navi48-n44disp=3: the 600 MHz floors are asked on every boot"); }
+				if (nd > 2u) nd = 0u;
+				if (nd == 2u && !everyBoot) {
+					// 0.1.98: written back to 0 and judged by the read-back, as navi48-s3probe is since 0.1.13. 0.1.97 deleted it and wanted the
+					// forced sync to succeed too: this early the sync answers false, so on the tester's card (3 Dec 2026) the trial was
+					// taken for not disarmed and only the ranges were asked (DISPCLK / DPPCLK 147 .. 2000 MHz, answered).
+					bool wr = false, syn = false;
+					if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+						if (OSData *zero = OSData::withBytes("0", 1)) {
+							wr = options->setProperty("navi48-n44disp", zero);
+							syn = options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-n44disp");
+							zero->release();
+						}
+						options->release();
+					}
+					const bool gone = wr && ::navi48_nvram_u32("navi48-n44disp") == 0u;
+					N48LOG("display clock trial: NVRAM navi48-n44disp=2 read; disarm write %s, read back %s, force-sync %s: %s", wr ? "taken" : "REFUSED",
+					       gone ? "0" : "STILL SET", syn ? "done" : "refused (this early; the guard's sync or a clean shutdown commits it)",
+					       gone ? "the floors are asked in this boot only" : "NOT disarmed: only the ranges are asked");
+					setProperty("Navi48,N44DisplayClockDisarmed", gone ? (syn ? "yes (synced)" : "yes (sync later)") : "no");
+					if (!gone) nd = 1u;
+				}
+				amdgpu::smu_boot_n44_disp_trial(nd);
+			}
 			// 908: ... and the media power-down (one boot per arming)
 			amdgpu::smu_boot_mm_off(::navi48_nvram_u32("navi48-mmoff") == 1u);
 			{   // REVIEW 959: the PCIe links' ASPM state as found, and NVRAM navi48-noaspm=1 (one boot per arming) switches it off
@@ -9586,15 +9644,17 @@ void Navi48Bringup::nativeBoot() {
 	// in this layout too. For the engines this is the no-HDMI case: armed with 1 (the plan's HDMI rows do not exist).
 	n48dcn::dpSetSecondPipe1(dp2 || hdmic);   // 0.1.66: the HDMI monitor on PHY C also sits on pipe 1
 	if (foreign) setProperty("Navi48,BootRates", "unsupported: the main display is not the qualified one (its firmware mode stays)");
-	// 0.1.93: on the RX 9060 XT desktop step the main monitor's own rates are on by default (NVRAM navi48-nomainrates=1 = off, the
-	// firmware's mode stays): the step list only runs when macOS selects another rate, nothing changes at boot.
-	const bool mainRates = nb_nvram_u32("navi48-mainrates") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nomainrates") != 1u);
+	// 0.1.94: the main monitor's own rates are a trial switch again, NVRAM navi48-mainrates=1 (the same switch RDNA4FB reads: without it
+	// the framebuffer driver refuses the list anyway). 0.1.93 turned the kernel half on by default on the RX 9060 XT desktop step and
+	// panicked there with one monitor (register read before the display layer was bound, 3 Dec 2026).
+	const bool mainRates = nb_nvram_u32("navi48-mainrates") == 1u;
 	if (foreign && mainRates && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
 		uint8_t *ed = (uint8_t *)IOMalloc(512);
 		if (ed) {
 			const uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
+			(void)n48dcn::bind(this);   // 0.1.94: the display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
 			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
-			N48LOG("native-boot: main display rates (%s): %s (rc %u)", nb_nvram_u32("navi48-mainrates") == 1u ? "navi48-mainrates=1" : "RX 9060 XT desktop step default", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "navi48-mainrates=1", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
 			IOFree(ed, 512);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition

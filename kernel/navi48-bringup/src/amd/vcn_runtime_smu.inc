@@ -1,5 +1,7 @@
 // Included inside amdgpu after probe_response_rc / probe_mailbox_snapshot.
 // Dedicated owner transport: never extends the generic PPSMC allowlist.
+static uint32_t gVcnrtSendMsg,gVcnrtSendResp,gVcnrtSendUs;   // 0.1.102: the last power request: message, answer, how long it took
+void vcnrtSendLast(uint32_t&msg,uint32_t&resp,uint32_t&us){msg=gVcnrtSendMsg;resp=gVcnrtSendResp;us=gVcnrtSendUs;}
 n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint32_t&sent) {
  using n48vcnrt::Code;
  response=0;sent=0;
@@ -31,12 +33,19 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
  const bool dalIdle=dal[2]==SMUResp::OK||(dal[0]==0u&&dal[1]==0u&&dal[2]==0u);
  if(response!=SMUResp::OK||!dalIdle)return Code::Mailbox;
  const uint64_t serial=smu_traffic_serial(),begin=probe_now_us();
- if(serial==UINT64_MAX||begin>UINT64_MAX-1000000ull)return Code::Mailbox;
- const uint64_t deadline=begin+1000000ull;
+ // 0.1.102: the bound is kVcnrtSendUs (was 1 s). On a tester's RX 9060 XT with the display clocks held at 620 MHz and the main display at
+ // 75 Hz (3 Dec 2026, kernel 0.1.101) the firmware answered PowerUpVcn OK, but later than 1 s: the driver had already taken the request
+ // for unanswered (SMU-uncertain, quarantined for the boot, all video in software) while the report made afterwards shows the message
+ // answered (PPSMC_MSG 0x2a, PPSMC_RESP 1) and the video clock divider moved (DFS 0x16e72 0x19 -> 0xa), exactly as after a normal power-up.
+ // Still one request and no retry; an answer inside the old second is taken at once, as before.
+ constexpr uint64_t kVcnrtSendUs=6000000ull;
+ if(serial==UINT64_MAX||begin>UINT64_MAX-kVcnrtSendUs)return Code::Mailbox;
+ const uint64_t deadline=begin+kVcnrtSendUs;
  sent=1;smu_note_traffic();
  WREG32(dev,rr,0);WREG32(dev,ar,0);WREG32(dev,mr,msg);
  // One request, no retry, hard poll-count and wall-clock bounds.
- for(unsigned i=0;i<1000;++i){response=RREG32(dev,rr);if(response||probe_now_us()>=deadline)break;IOSleep(1);}
+ for(unsigned i=0;i<6000;++i){response=RREG32(dev,rr);if(response||probe_now_us()>=deadline)break;IOSleep(1);}
+ gVcnrtSendMsg=msg;gVcnrtSendResp=response;{const uint64_t el=probe_now_us()-begin;gVcnrtSendUs=el>0xffffffffull?0xffffffffu:uint32_t(el);}
  probe_mailbox_snapshot(dev,after,n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp);
  bool ok=response==SMUResp::OK&&probe_now_us()<deadline&&smu_traffic_serial()==serial+1&&
          RREG32(dev,mr)==msg&&RREG32(dev,rr)==response;

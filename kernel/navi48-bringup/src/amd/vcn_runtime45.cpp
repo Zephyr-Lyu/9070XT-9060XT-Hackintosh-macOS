@@ -269,7 +269,10 @@ void publish(IOService&s,const Evidence&e){
    e.strictPredicate60,e.strictRaw60,e.rechecks60,e.outcome60);
  }
 // VCN60-END
+ {uint32_t m=0,rp=0,us=0;amdgpu::vcnrtSendLast(m,rp,us);const auto used=strlen(line);   // 0.1.102
+  if(used<sizeof line)snprintf(line+used,sizeof line-used," smu_msg=%x smu_resp=%x smu_us=%u",m,rp,us);}
  s.setProperty(key,line);s.setProperty("Navi48,VCNRuntime",line);AMDGPU_LOG("vcnrt","%s",line);
+ {char ps[260];n48dcn::vcnrtPstateReport(ps,sizeof ps);if(ps[0]){s.setProperty("Navi48,N44VcnPstate",ps);AMDGPU_LOG("vcnrt","p-state trial: %s",ps);}}   // 0.1.104
 }
 }
 // VCN50-END

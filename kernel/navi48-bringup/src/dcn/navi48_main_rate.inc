@@ -65,22 +65,60 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     IOFree(o, sizeof(n48dml_out));
     return ok;
 }
-// pipe 0's 40 model fields, read twice (they must not move), and they must describe exactly the boot mode
+// pipe 0's 40 model fields, read twice (they must not move). They describe the boot mode as the card's FIRMWARE programmed it.
+// 0.1.100: on an RX 9060 XT the first change ever asked for stopped here (rc 19 reason 41, nothing written): the firmware's raster fields are not
+// all what this driver would write for the EDID's preferred timing. What decides now:
+//   the totals (H_TOTAL, V_TOTAL) must be the boot mode's: anything else is refused as before (how 12);
+//   every raster field as the driver writes it: the captured image is the boot image (how 1);
+//   only V_TOTAL_MIN / V_TOTAL_MAX differ (the firmware does not use a variable refresh range): those two are set to V_TOTAL (how 2);
+//   anything else: the boot image is the display model's image of the boot timing, as for every other row of the table (how 3). The way back
+//   to the boot rate is then the driver's own programming of that timing, measured and checked like every change.
+// Property Navi48,MainRatesBoot carries what was read, for the next card.
+struct MainBoot { uint32_t how, where, mask, raw[16], want[12], dtoPhase, dtoModulo; };
+MainBoot gMainBoot;
 bool main_capture(n48dp2r::Image &img) {
     n48dp2r::Image a{}, b{};
+    gMainBoot = MainBoot{};
+    auto done = [&](uint32_t how, bool ok) {
+        MainBoot &m = gMainBoot; m.how = how;
+        char t[460];
+        snprintf(t, sizeof(t), "how %u (where %#x), differing fields %#x; read: H_TOTAL %u V_TOTAL %u V_MIN %u V_MAX %u HSYNC %u-%u VSYNC %u-%u HBLANK %u-%u VBLANK %u-%u, "
+                 "polarity %u/%u, VTG %u/%u; expected: %u %u %u %u %u-%u %u-%u %u-%u %u-%u; DP DTO0 phase %u modulo %u",
+                 m.how, m.where, m.mask, m.raw[0], m.raw[1], m.raw[2], m.raw[3], m.raw[4], m.raw[5], m.raw[6], m.raw[7], m.raw[8], m.raw[9], m.raw[10], m.raw[11],
+                 m.raw[12], m.raw[13], m.raw[14], m.raw[15], m.want[0], m.want[1], m.want[2], m.want[3], m.want[4], m.want[5], m.want[6], m.want[7], m.want[8], m.want[9],
+                 m.want[10], m.want[11], m.dtoPhase, m.dtoModulo);
+        if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRatesBoot", t);
+        N48LOG("main rates: boot image of pipe 0: %s", t);
+        return ok;
+    };
     for (int pass = 0; pass < 2; ++pass) {
         n48dp2r::Image &v = pass ? b : a;
         for (unsigned i = 0; i < n48dp2r::kFields; ++i) {
             const n48dp2r::Field f = n48dp2r::field_p(0u, i);
             const uint32_t r = dp2e::rd(f.reg);
-            if (r == 0xffffffffu) return false;
+            if (r == 0xffffffffu) { gMainBoot.where = ((uint32_t)pass << 8) | i; return done(10u, false); }
             v.bits[i] = r & f.mask;
         }
         v.valid = true;
     }
-    if (memcmp(a.bits, b.bits, sizeof a.bits) != 0 || !n48dp2r::image_matches(a, gMain.base)) return false;
-    img = a;
-    return true;
+    for (unsigned i = 0; i < n48dp2r::kFields; ++i) if (a.bits[i] != b.bits[i]) { gMainBoot.where = i; return done(11u, false); }
+    const Edid::DetailedTiming &t = gMain.base;
+    auto f = [&](unsigned i) { return a.bits[i] >> n48dp2r::field(i).shift; };
+    const uint32_t ht = t.hTotal(), vt = t.vTotal();
+    const uint32_t want[12] = { ht - 1u, vt - 1u, vt - 1u, vt - 1u, 0u, (uint32_t)t.hSyncWidth, 0u, (uint32_t)t.vSyncWidth,
+                                ht - t.hSyncOffset, ht - t.hSyncOffset - t.hActive, vt - t.vSyncOffset, vt - t.vSyncOffset - t.vActive };
+    for (unsigned i = 0; i < 12u; ++i) { gMainBoot.raw[i] = f(24u + i); gMainBoot.want[i] = want[i]; if (gMainBoot.raw[i] != want[i]) gMainBoot.mask |= 1u << i; }
+    for (unsigned i = 12u; i < 16u; ++i) gMainBoot.raw[i] = f(24u + i);
+    gMainBoot.dtoPhase = dp2e::rd(dp2e::abs1(kDto0Modulo - 1u)); gMainBoot.dtoModulo = dp2e::rd(dp2e::abs1(kDto0Modulo));
+    if (gMainBoot.mask & 3u) return done(12u, false);                                     // OTG0 is not at the boot mode's totals
+    if (!gMainBoot.mask && n48dp2r::image_matches(a, t)) { img = a; return done(1u, true); }
+    if (!(gMainBoot.mask & ~0xcu)) {                                                       // V_TOTAL_MIN / V_TOTAL_MAX alone
+        a.bits[26] = (vt - 1u) << n48dp2r::field(26).shift; a.bits[27] = (vt - 1u) << n48dp2r::field(27).shift;
+        if (n48dp2r::image_matches(a, t)) { img = a; return done(2u, true); }
+    }
+    n48dp2r::Image m{};
+    if (main_plan(t, m) && n48dp2r::image_matches(m, t)) { img = m; return done(3u, true); }
+    return done(13u, false);
 }
 // The main RDNA4FB service (exactly one, on our PCI device), retained; nullptr when none.
 IOService *main_fb() {
@@ -233,8 +271,10 @@ void mainRatesTick(thread_call_param_t, thread_call_param_t) {
                         gMain.nextAtNs = now + n48mainrates::RetryNs;
                         main_publish_now(gMain.rate, 0u);                                                     // RDNA4FB reports what really scans
                     }
-                    char text[120];
-                    snprintf(text, sizeof(text), "wanted %u, scans %u: rc %u reason %u (%u mHz measured); changes %u, failures %u", r->wanted, gMain.rate, rep->rc, rep->reason, rep->rate_mhz, gMain.changes, gMain.failures);
+                    char text[300];
+                    snprintf(text, sizeof(text), "wanted %u, scans %u: rc %u reason %u (%u mHz measured, %u expected); changes %u, failures %u; stage %u step %u of %u, reg 0x%x value 0x%x expect 0x%x, "
+                             "written %u, undone %u; stream 0x%08x", r->wanted, gMain.rate, rep->rc, rep->reason, rep->rate_mhz, rep->rate_expect_mhz, gMain.changes, gMain.failures,
+                             rep->stage, rep->rate_step, rep->rate_steps, rep->reg, rep->value, rep->expect, rep->rate_mutated, rep->rate_restored, rep->rate_stream);
                     if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", text);
                     IODelete(rep, Navi48Dp2Report, 1);
                 }
@@ -256,6 +296,9 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     using namespace dp2e;
     if (gMain.ready || !dpMainForeign()) return 1u;
     auto note = [&](uint32_t rc, const char *why) { char t[160]; snprintf(t, sizeof(t), "not started: %s", why); if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t); N48LOG("main rates: %s", t); return rc; };
+    // 0.1.94: every register below goes through the display layer's device context. With ONE monitor nothing had bound it at this point
+    // (bind() ran only for a second display): the first read faulted on a null pointer = panic at boot on an RX 9060 XT (0.1.93, 3 Dec 2026).
+    if (!gDcn.dev || !gDcn.dev->rmmio || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return note(13u, "the display layer is not bound");
     if (!edid || len < 128u) return note(2u, "no EDID of the main display");
     Edid::DetailedTiming base{};
     if (!Edid::preferredTiming(edid, len, base) || base.interlaced) return note(3u, "no usable preferred timing in the EDID");

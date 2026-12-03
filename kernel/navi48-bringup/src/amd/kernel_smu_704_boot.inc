@@ -39,6 +39,60 @@ void smu_boot_fclk_min(uint32_t mhz) { g704FclkMinMHz=mhz; }
 uint32_t smu_boot_fclk_min_requested() { return g704FclkMinMHz; }
 uint32_t smu_boot_fclk_min_acked() { return g704FclkMinAcked; }
 uint32_t smu_boot_fclk_min_response() { return g704FclkMinResponse; }
+// 0.1.95: RX 9060 XT (Navi 44) only, NVRAM navi48-n44mem (bit 0 = UCLK, bit 1 = FCLK; absent / 0 = no request): that clock is pinned at
+// the top of its table with ONE hard minimum, in the place and shape of the FCLK soft minimum above. WHY (3 Dec 2026, tester's card,
+// DP 2560x1440 60 Hz): the tester sequence enables every SMU feature and asks for no memory floor, so the firmware switches UCLK by
+// load inside the vertical blank (462 us of blank against the 404 us p-state watermark the card's firmware left in the hub). The top
+// rows of the picture (menu bar, tab strip) go dark for one refresh, the more often the more the page changes, while every frame the
+// Metal bundle presents is intact (cblog L lines, 3021 frames). The RX 9070 XT ladder has held UCLK at its table maximum since 690.
+// 0.1.95: off unless the switch is set. 0.1.96: UCLK is the default on Navi 44 (acknowledged on the tester's card, flicker gone);
+// NVRAM navi48-n44mem=4 sends nothing.
+static uint32_t g704MemFloorBits;
+static bool g704MemFloorSending;
+static uint32_t g704MemFloorParam;                          // the one SetHardMinByFreq parameter admitted while sending (0 = none)
+static uint32_t g704MemFloorMHz[2], g704MemFloorMax[2], g704MemFloorResp[2];   // [0] UCLK [1] FCLK: acknowledged MHz, table maximum read, last response
+void smu_boot_n44_mem_floor(uint32_t bits) { g704MemFloorBits=bits<=3u?bits:0u; }
+uint32_t smu_boot_n44_mem_floor_requested() { return g704MemFloorBits; }
+uint32_t smu_boot_n44_mem_floor_mhz(uint32_t i) { return i<2u?g704MemFloorMHz[i]:0u; }
+uint32_t smu_boot_n44_mem_floor_max(uint32_t i) { return i<2u?g704MemFloorMax[i]:0u; }
+uint32_t smu_boot_n44_mem_floor_response(uint32_t i) { return i<2u?g704MemFloorResp[i]:0u; }
+// 0.1.97: RX 9060 XT (Navi 44) only, NVRAM navi48-n44disp, a TRIAL (never run on a card): 1 = ask the firmware for the range of the
+// display clocks (DISPCLK 6, DPPCLK 7: GetMinDpmFreq / GetMaxDpmFreq, nothing changes); 2 = that, then one hard minimum of 600 MHz
+// for each (one boot per arming: the value is deleted when it is read). WHY: the card's firmware leaves DISPCLK = DPPCLK = 272.7 MHz
+// for the tester's 2560x1440 60 Hz (241.5 MHz) and the monitor's 75 Hz timing needs 302.13 MHz, so the main-rate list holds one mode
+// ("the monitor offers no other rate"). The RX 9070 XT's floor chain (navi48-foreign-clk) is bound to PMFW 0x685000 and never runs
+// here. 600 MHz is one of the two shapes that chain holds on the RX 9070 XT. Sent on the mailbox this sequence owns, where the UCLK
+// hard minimum was acknowledged on the tester's card (3 Dec 2026); whether this firmware takes a display clock there is not known.
+static uint32_t g704DispTrial;                              // 0 none, 1 queries, 2 queries + floors
+static bool g704DispSending;
+static uint32_t g704DispParam;                              // the one SetHardMinByFreq parameter admitted while sending (0 = none)
+static uint32_t g704DispMin[2], g704DispMax[2], g704DispHeld[2], g704DispResp[2];   // [0] DISPCLK [1] DPPCLK
+void smu_boot_n44_disp_trial(uint32_t v) { g704DispTrial=v<=2u?v:0u; }
+uint32_t smu_boot_n44_disp_trial_requested() { return g704DispTrial; }
+uint32_t smu_boot_n44_disp_min(uint32_t i) { return i<2u?g704DispMin[i]:0u; }
+uint32_t smu_boot_n44_disp_max(uint32_t i) { return i<2u?g704DispMax[i]:0u; }
+uint32_t smu_boot_n44_disp_held(uint32_t i) { return i<2u?g704DispHeld[i]:0u; }
+uint32_t smu_boot_n44_disp_response(uint32_t i) { return i<2u?g704DispResp[i]:0u; }
+// 0.1.99: the same trial over the DAL mailbox (C2PMSG_52 / 51 / 74), the one Linux DCN401 asks DISPCLK / DPPCLK on (dcn401_smu_send_msg_with_param,
+// dcn401_smu_set_hard_min_by_freq + dcn401_smu_wait_hard_min_status). The PPSMC mailbox answered the ranges and REFUSED the DISPCLK hard minimum on the
+// tester's RX 9060 XT (response 0xff, kernel 0.1.98). Sent last in the boot sequence: nothing of the 704 chain follows it.
+// flags: 1 started, 2 the mailbox did not answer in 2 s, 4 a message was answered not-OK, 8 a closing version query was sent to leave RESP = OK,
+// 16 RESP is OK at the end, 32 the clock registers were readable before, 64 after.
+struct N44Dal { uint32_t flags, msgs, lastResp, version, driverIf, header, desc, want, pstateResp, pstateSent; uint32_t max[2], maxResp[2], setResp[2], setReply[2], done[2], pollMs[2], khz[2][2]; };
+static N44Dal g704Dal;
+void smu_boot_n44_dal_report(char *out,size_t size) {
+    if (!out || !size) return;
+    const N44Dal &d=g704Dal;
+    if (!(d.flags & 1u)) { snprintf(out,size,"not sent"); return; }
+    snprintf(out,size,"flags %#x, %u message(s), last response %#x; firmware %#x, interface %#x, header %#x, DISPCLK table word %#x; "
+             "DISPCLK: maximum %u MHz (response %#x), %u MHz asked: response %#x, reply %u, done %u after %u ms; "
+             "DPPCLK: maximum %u MHz (response %#x), response %#x, reply %u, done %u after %u ms; "
+             "clocks before %u / %u kHz, after %u / %u kHz; UCLK p-state allow 0: %s (response %#x)",
+             d.flags,d.msgs,d.lastResp,d.version,d.driverIf,d.header,d.desc,
+             d.max[0],d.maxResp[0],d.want,d.setResp[0],d.setReply[0],d.done[0],d.pollMs[0],
+             d.max[1],d.maxResp[1],d.setResp[1],d.setReply[1],d.done[1],d.pollMs[1],
+             d.khz[0][0],d.khz[0][1],d.khz[1][0],d.khz[1][1],d.pstateSent?"sent":"not sent",d.pstateResp);
+}
 // 908: power the media blocks down at boot (NVRAM navi48-mmoff=1, set before the ladder): PowerDownJpeg, then PowerDownVcn, parameter 0,
 // as Linux does on this card. This driver has no user of either block. Acked: bit 0 JPEG, bit 1 VCN.
 static bool g704MmOff, g704MmOffSending;
@@ -165,6 +219,14 @@ static kern_return_t smu_704_send(const DeviceContext &dev,uint32_t msg,
     // REVIEW 958: the one FCLK soft minimum of this boot (clock id 3)
     if (g704PolicyAdmitted && g704FclkMinSending && g704FclkMinMHz && !(g704FclkMinMHz>>16) &&
         msg==PPSMC::SetSoftMinByFreq && param==((3u<<16)|g704FclkMinMHz)) allowed=true;
+    // 0.1.95: the Navi 44 memory floor: the table maximum of UCLK (2) / FCLK (3) is asked, then the one hard minimum built from the answer
+    if (g704PolicyAdmitted && g704MemFloorSending &&
+        ((msg==PPSMC::GetMaxDpmFreq && (param==(2u<<16) || param==(3u<<16))) ||
+         (msg==PPSMC::SetHardMinByFreq && g704MemFloorParam && param==g704MemFloorParam))) allowed=true;
+    // 0.1.97: the Navi 44 display clock trial: the range of DISPCLK (6) / DPPCLK (7), then the one 600 MHz hard minimum of each
+    if (g704PolicyAdmitted && g704DispSending &&
+        (((msg==PPSMC::GetMinDpmFreq || msg==PPSMC::GetMaxDpmFreq) && (param==(6u<<16) || param==(7u<<16))) ||
+         (msg==PPSMC::SetHardMinByFreq && g704DispParam && param==g704DispParam))) allowed=true;
     if (g704PolicyAdmitted && g704ToolsAttempted && g704ToolsMC &&
         ((g704ToolsSendingPhase==1u && msg==PPSMC::SetToolsDramAddrHigh &&
           param==uint32_t(g704ToolsMC>>32)) ||
@@ -194,6 +256,100 @@ static kern_return_t smu_704_send(const DeviceContext &dev,uint32_t msg,
         (reply && RREG32(dev,n48dal::kPpsmcArg)!=*reply) ||
         after[0]!=dal[0] || after[1]!=dal[1] || after[2]!=dal[2]) return smu_704_quarantine();
     return rc;
+}
+
+// 0.1.99: one DAL message, as Linux dcn401_smu_send_msg_with_param: clear RESP, write the argument, write the message, wait for RESP (2 s at most).
+// Returns RESP (0 = no answer). Used by smu_704_n44_dal_trial only.
+static uint32_t smu_704_dal_raw(const DeviceContext &dev,uint32_t msg,uint32_t param,uint32_t *arg) {
+    WREG32(dev,n48dal::kRegResp,0); WREG32(dev,n48dal::kRegArg,param); WREG32(dev,n48dal::kRegMsg,msg);
+    smu_note_traffic(); g704Dal.msgs++;
+    uint32_t resp=0;
+    for (uint32_t i=0;i<3000u;i++) {                             // 1000 x 10 us, then 2000 x 1 ms
+        resp=RREG32(dev,n48dal::kRegResp);
+        if (resp) break;
+        if (i<1000u) IODelay(10); else IOSleep(1);
+    }
+    if (arg) *arg=resp && resp!=0xFFFFFFFFu?RREG32(dev,n48dal::kRegArg):0u;
+    g704Dal.lastResp=resp;
+    if (!resp || resp==0xFFFFFFFFu) g704Dal.flags|=2u; else if (resp!=n48dal::kRespOk) g704Dal.flags|=4u;
+    return resp;
+}
+static void smu_704_n44_dal_trial(const DeviceContext &dev) {
+    N44Dal &d=g704Dal;
+    const uint32_t regs[]={n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp,n48dal::kRegPllReq,n48dal::kRegDfs0,n48dal::kRegDfs1,n48dal::kRegDentist};
+    for (auto reg:regs) if (!dev.rmmio || uint64_t(reg)*4+4>dev.rmmioSize) { SMU_LOG("704-compat Navi 44 DAL trial: not sent (a register is outside the mapping)"); return; }
+    if (RREG32(dev,n48dal::kRegResp)!=n48dal::kRespOk || !smu_704_terminal(RREG32(dev,n48dal::kPpsmcResp))) {
+        SMU_LOG("704-compat Navi 44 DAL trial: not sent (DAL response register %#x, PPSMC %#x)", RREG32(dev,n48dal::kRegResp), RREG32(dev,n48dal::kPpsmcResp));
+        return;
+    }
+    auto clocks=[&](uint32_t i) {
+        const auto c=n48dal::decode_clocks(RREG32(dev,n48dal::kRegPllReq),RREG32(dev,n48dal::kRegDfs0),RREG32(dev,n48dal::kRegDfs1),RREG32(dev,n48dal::kRegDentist));
+        d.khz[i][0]=c.dispKhz; d.khz[i][1]=c.dppKhz;
+        if (c.ok) d.flags|=i?64u:32u;
+        SMU_LOG("704-compat Navi 44 DAL trial: clocks %s: DISPCLK %u kHz (divider word %#x), DPPCLK %u kHz (%#x), VCO %u kHz, DENTIST agrees %u, change done %u",
+                i?"after":"before", c.dispKhz, c.dispDid, c.dppKhz, c.dppDid, c.vcoKhz, c.dentAgree?1u:0u, c.chgDone?1u:0u);
+    };
+    d.flags=1u;
+    clocks(0u);
+    auto alive=[&]() { return !(d.flags & 2u); };
+    // the three version queries and the DISPCLK table word: nothing changes
+    uint32_t r=smu_704_dal_raw(dev,n48dal::kMsgGetSmuVersion,0u,&d.version);
+    bool ok=r==n48dal::kRespOk;
+    if (alive()) smu_704_dal_raw(dev,n48dal::kMsgGetDriverIfVersion,0u,&d.driverIf);
+    if (alive()) smu_704_dal_raw(dev,n48dal::kMsgGetMsgHeaderVersion,0u,&d.header);
+    if (alive()) smu_704_dal_raw(dev,n48dal::kMsgGetDpmFreqByIndex,(n48dal::kClkDispclk<<16)|n48dal::kIndexAll,&d.desc);
+    for (uint32_t i=0;i<2u && alive();i++) {
+        uint32_t v=0;
+        d.maxResp[i]=smu_704_dal_raw(dev,n48dal::kMsgGetDcModeMaxDpmFreq,(n48dal::kClkDispclk+i)<<16,&v);
+        if (d.maxResp[i]==n48dal::kRespOk) d.max[i]=n48dal::norm_mhz(v);
+    }
+    SMU_LOG("704-compat Navi 44 DAL trial: firmware %#x (response %#x), interface %#x, header %#x, DISPCLK table word %#x; maximum DISPCLK %u MHz (response %#x), DPPCLK %u MHz (response %#x)",
+            d.version, r, d.driverIf, d.header, d.desc, d.max[0], d.maxResp[0], d.max[1], d.maxResp[1]);
+    // the request: 600 MHz, or the maximum this mailbox names when that is lower (never below 320 MHz: 75 Hz needs 302.13 MHz)
+    uint32_t want=600u;
+    for (uint32_t i=0;i<2u;i++) if (d.max[i] && d.max[i]<want) want=d.max[i];
+    if (!ok || !alive() || want<320u) {
+        SMU_LOG("704-compat Navi 44 DAL trial: no hard minimum asked (%s)", !alive()?"the mailbox stopped answering":!ok?"the version query was not answered OK":"the maximum is below 320 MHz");
+    } else {
+        d.want=want;
+        for (uint32_t i=0;i<2u && alive();i++) {                    // DISPCLK first, then DPPCLK; a refusal ends it
+            const uint32_t clk=n48dal::kClkDispclk+i;
+            d.setResp[i]=smu_704_dal_raw(dev,n48dal::kMsgSetHardMinByFreq,n48dal::param_hardmin(clk,want),&d.setReply[i]);
+            if (d.setResp[i]!=n48dal::kRespOk) {
+                SMU_LOG("704-compat Navi 44 DAL trial: %s hard minimum %u MHz NOT acknowledged (response %#x); nothing more is asked", i?"DPPCLK":"DISPCLK", want, d.setResp[i]);
+                break;
+            }
+            uint32_t ms=0; bool done=false;
+            for (;ms<1000u && alive();ms++) {                       // ReturnHardMinStatus: bit clk = done (1 s at most, every 1 ms)
+                uint32_t st=0;
+                if (smu_704_dal_raw(dev,n48dal::kMsgReturnHardMinStatus,0u,&st)!=n48dal::kRespOk) break;
+                if (st & (1u<<clk)) { done=true; break; }
+                IOSleep(1);
+            }
+            d.done[i]=done?1u:0u; d.pollMs[i]=ms;
+            SMU_LOG("704-compat Navi 44 DAL trial: %s hard minimum %u MHz acknowledged (reply %u); reported done: %s after %u ms", i?"DPPCLK":"DISPCLK", want, d.setReply[i],
+                    done?"yes":"NO", ms);
+            if (done) g704DispHeld[i]=want; else break;
+        }
+    }
+    // 0.1.103: DALSMC_MSG_SetUclkPstateAllow (0x1A) = 0, as Linux dcn401_update_clocks does when the display cannot hide a UCLK switch
+    // (p_state_change_support false): first the UCLK hard minimum at its maximum (here the 704 memory floor, PPSMC), then "not allowed".
+    // Why: at 75 Hz on the tester's 2560 x 1440 monitor (3 Dec 2026) the vertical blank is 41 lines x 9.0 us = 369 us, shorter than the
+    // 404 us UCLK p-state watermark; PowerUpVcn was then not answered within 6 s (SMU-uncertain, all video in software), while at 60 Hz
+    // (462 us) on the same boot settings it was. Sent only when the UCLK floor was acknowledged on this boot.
+    if (alive() && g704MemFloorMHz[0] && d.setResp[0]==n48dal::kRespOk) {
+        constexpr uint32_t kMsgSetUclkPstateAllow=0x1Au;
+        d.pstateSent=1u;
+        d.pstateResp=smu_704_dal_raw(dev,kMsgSetUclkPstateAllow,0u,nullptr);
+        SMU_LOG("704-compat Navi 44 DAL trial: UCLK p-state switching NOT allowed (SetUclkPstateAllow 0): response %#x (UCLK floor %u MHz)",
+                d.pstateResp, g704MemFloorMHz[0]);
+    } else SMU_LOG("704-compat Navi 44 DAL trial: SetUclkPstateAllow not sent (UCLK floor %u MHz, DISPCLK response %#x)", g704MemFloorMHz[0], d.setResp[0]);
+    IOSleep(20);
+    clocks(1u);
+    // every later sender of this driver requires RESP = OK on this mailbox: after a not-OK answer one version query brings it back
+    if (alive() && RREG32(dev,n48dal::kRegResp)!=n48dal::kRespOk) { uint32_t v=0; smu_704_dal_raw(dev,n48dal::kMsgGetSmuVersion,0u,&v); d.flags|=8u; }
+    if (RREG32(dev,n48dal::kRegResp)==n48dal::kRespOk) d.flags|=16u;
+    SMU_LOG("704-compat Navi 44 DAL trial: finished, flags %#x, %u message(s), response register now %#x", d.flags, d.msgs, RREG32(dev,n48dal::kRegResp));
 }
 
 #include "kernel_smu_board_probe.inc"
@@ -390,6 +546,74 @@ static kern_return_t smu_704_setup(DeviceContext &dev,const SmuScpmPolicy &scpm,
         SMU_LOG("704-compat FCLK soft minimum: %u MHz %s (response %#x); a rejected request leaves the firmware's own minimum",
                 g704FclkMinMHz, acked?"acknowledged":"NOT acknowledged", g704FclkMinResponse);
     }
+    if (!n44) g704MemFloorBits=0u;                              // 0.1.96: the default request exists on a Navi 44 card only
+    if (n44 && g704MemFloorBits && smu_704_current(dev)) {      // 0.1.95: see g704MemFloorBits
+        for (uint32_t i=0;i<2u;i++) {
+            if (!(g704MemFloorBits & (1u<<i))) continue;
+            const uint32_t clk=2u+i;                              // PPCLK_UCLK 2, PPCLK_FCLK 3 (smu14_driver_if_v14_0.h)
+            if (!(lo & (1u<<(3u+i)))) {                           // FEATURE_DPM_UCLK 3, FEATURE_DPM_FCLK 4
+                SMU_LOG("704-compat Navi 44 memory floor: %s is not switched by this firmware (feature off); nothing to pin", i?"FCLK":"UCLK");
+                continue;
+            }
+            uint32_t maxMHz=0; bool acked=false;
+            g704MemFloorSending=true; g704MemFloorParam=0u;
+            rc=smu_704_send(dev,PPSMC::GetMaxDpmFreq,clk<<16,&maxMHz);
+            g704MemFloorResp[i]=g704LastResponse;
+            if (rc==kIOReturnSuccess && !__atomic_load_n(&g704Blocked,__ATOMIC_ACQUIRE)) {
+                g704MemFloorMax[i]=maxMHz;
+                if (maxMHz>=300u && maxMHz<=4000u && smu_704_current(dev)) {
+                    g704MemFloorParam=(clk<<16)|maxMHz;
+                    rc=smu_704_send(dev,PPSMC::SetHardMinByFreq,g704MemFloorParam,nullptr);
+                    g704MemFloorResp[i]=g704LastResponse;
+                    acked=rc==kIOReturnSuccess;
+                }
+            }
+            g704MemFloorSending=false; g704MemFloorParam=0u;
+            if (__atomic_load_n(&g704Blocked,__ATOMIC_ACQUIRE)) return rc==kIOReturnSuccess?kIOReturnNotReady:rc;      // the sender quarantined itself
+            if (acked) g704MemFloorMHz[i]=maxMHz;
+            SMU_LOG("704-compat Navi 44 memory floor: %s table maximum %u MHz, hard minimum %s (response %#x); a rejected request leaves the firmware's own switching",
+                    i?"FCLK":"UCLK", maxMHz, acked?"acknowledged":"NOT acknowledged", g704MemFloorResp[i]);
+        }
+        // as after the FCLK minimum: the next stage requires feature-high as its immediate predecessor
+        rc=smu_704_send(dev,PPSMC::GetRunningSmuFeaturesLow,0,&lo);
+        if (rc!=kIOReturnSuccess) return rc;
+        rc=smu_704_send(dev,PPSMC::GetRunningSmuFeaturesHigh,0,&hi);
+        if (rc!=kIOReturnSuccess) return rc;
+        if ((lo & n48dpmem::BootRequiredFeatures)!=n48dpmem::BootRequiredFeatures || !smu_704_current(dev)) { SMU_LOG("704-compat: NOT READY at kernel_smu_704_boot.inc:%d", __LINE__); return kIOReturnNotReady; }
+    }
+    if (!n44) g704DispTrial=0u;
+    if (n44 && g704DispTrial && smu_704_current(dev)) {      // 0.1.97: see g704DispTrial
+        const uint32_t kFloorMHz=600u;
+        bool usable=true;
+        for (uint32_t i=0;i<2u && usable;i++) {                // the range first, for both clocks: nothing changes
+            const uint32_t clk=6u+i;                              // PPCLK_DISPCLK 6, PPCLK_DPPCLK 7 (smu14_driver_if_v14_0.h)
+            uint32_t lowMHz=0,highMHz=0;
+            g704DispSending=true; g704DispParam=0u;
+            rc=smu_704_send(dev,PPSMC::GetMinDpmFreq,clk<<16,&lowMHz);
+            g704DispResp[i]=g704LastResponse;
+            const bool lowOk=rc==kIOReturnSuccess;
+            bool highOk=false;
+            if (!__atomic_load_n(&g704Blocked,__ATOMIC_ACQUIRE) && smu_704_current(dev)) {
+                rc=smu_704_send(dev,PPSMC::GetMaxDpmFreq,clk<<16,&highMHz);
+                g704DispResp[i]=g704LastResponse;
+                highOk=rc==kIOReturnSuccess;
+            }
+            g704DispSending=false;
+            if (__atomic_load_n(&g704Blocked,__ATOMIC_ACQUIRE)) return rc==kIOReturnSuccess?kIOReturnNotReady:rc;      // the sender quarantined itself
+            if (lowOk) g704DispMin[i]=lowMHz;
+            if (highOk) g704DispMax[i]=highMHz;
+            SMU_LOG("704-compat Navi 44 display clock trial: %s range %u .. %u MHz (%s, last response %#x)", i?"DPPCLK":"DISPCLK", lowMHz, highMHz,
+                    lowOk&&highOk?"answered":"NOT answered", g704DispResp[i]);
+            if (!highOk || highMHz<kFloorMHz || highMHz>=65535u) usable=false;
+        }
+        // 0.1.99: no hard minimum on this mailbox any more (DISPCLK was answered 0xff on the card): the request goes over the DAL mailbox at the end
+        // as after the FCLK minimum: the next stage requires feature-high as its immediate predecessor
+        rc=smu_704_send(dev,PPSMC::GetRunningSmuFeaturesLow,0,&lo);
+        if (rc!=kIOReturnSuccess) return rc;
+        rc=smu_704_send(dev,PPSMC::GetRunningSmuFeaturesHigh,0,&hi);
+        if (rc!=kIOReturnSuccess) return rc;
+        if ((lo & n48dpmem::BootRequiredFeatures)!=n48dpmem::BootRequiredFeatures || !smu_704_current(dev)) { SMU_LOG("704-compat: NOT READY at kernel_smu_704_boot.inc:%d", __LINE__); return kIOReturnNotReady; }
+    }
     if (g704MmOff && smu_704_current(dev)) {      // 908: before the board probe, i.e. before any snapshot the later stages keep
         g704MmOffSending=true;
         rc=smu_704_send(dev,PPSMC::PowerDownJpeg,0,nullptr);
@@ -463,6 +687,7 @@ static kern_return_t smu_704_setup(DeviceContext &dev,const SmuScpmPolicy &scpm,
     }
     dev.smuOnline=false;
     if (!healthy()) return smu_704_quarantine();
+    if (n44 && g704DispTrial==2u && smu_704_current(dev)) smu_704_n44_dal_trial(dev);      // 0.1.99: see g704Dal
     SMU_LOG("704-compat: IF33 boot sequence completed; firmware policy retained; telemetry layout and thermal readiness unverified");
     return kIOReturnSuccess;
 }

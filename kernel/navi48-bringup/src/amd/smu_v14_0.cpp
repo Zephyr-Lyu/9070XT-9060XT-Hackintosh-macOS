@@ -188,6 +188,9 @@ static const char *smu_msg_name(uint32_t msgId)
     case PPSMC::UseDefaultPPTable:          return "UseDefaultPPTable";
     case PPSMC::SetSoftMinByFreq:           return "SetSoftMinByFreq";
     case PPSMC::SetSoftMaxByFreq:           return "SetSoftMaxByFreq";
+    case PPSMC::SetHardMinByFreq:           return "SetHardMinByFreq";
+    case PPSMC::GetMaxDpmFreq:              return "GetMaxDpmFreq";
+    case PPSMC::GetMinDpmFreq:              return "GetMinDpmFreq";
     case PPSMC::NotifyPowerSource:          return "NotifyPowerSource";
     case PPSMC::RunDcBtc:                   return "RunDcBtc";
     default:                                return "?";

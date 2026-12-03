@@ -215,3 +215,30 @@ THM temperature 0x16600, fan tach 0x16615, CLK0 PLL 0x16e37, DFS 0x16e69/6c/6f/7
   desktop step; NVRAM `navi48-nomainrates=1` = off. Nothing changes at boot: a rate changes only when macOS selects it, within the
   link the firmware trained, and a failed change is undone. The model now counts the HDMI monitor on PHY C (pipe 1, 1080p60).
 - No effect on the RX 9070 XT (proven profile, tester step never latched); verified on one here (guard receipt, 160 Hz, 2 displays).
+
+## Kernels 0.1.94 .. 0.1.104 (3 Dec 2026): top-of-screen flicker fixed, 75 Hz on the main monitor, hardware video at 75 Hz
+All on one tester's RX 9060 XT (PMFW 0x664700, interface 0x33; 2560 x 1440 DisplayPort main + 1080p HDMI). Nothing changes on
+the RX 9070 / 9070 XT (0.1.104 verified on one: guard receipt, 4K 160 Hz + 165 Hz, Metal, H.264 and AV1 on the card).
+- **Flicker in the top strip of the DisplayPort monitor: FIXED.** The frames were intact; the firmware switched the memory clock
+  (UCLK) by load, inside the vertical blank. A hard minimum at the table maximum (PPSMC SetHardMinByFreq, 1258 MHz acknowledged)
+  ends it. NVRAM `navi48-n44mem` (0.1.95): bit 0 UCLK, bit 1 FCLK; since 0.1.96 absent = UCLK floor on (4 = no request).
+- **Display clocks.** The boot leaves DISPCLK / DPPCLK at 272 MHz, too low for 2560 x 1440 @ 75 Hz (302 MHz). PPSMC answers the
+  range queries (147 .. 2000 MHz) but refuses a DISPCLK hard minimum (0xff). The DAL mailbox (C2PMSG_52/51/74) accepts it:
+  SetHardMinByFreq 600 MHz for clocks 6 and 7, acknowledged, clocks 272727 -> 620689 kHz (0.1.99, `Navi48,N44DisplayClockDAL`).
+  NVRAM `navi48-n44disp`: 2 = one boot, 3 = every boot (0.1.101).
+- **75 Hz.** With `navi48-mainrates=1` the monitor's own rates are listed. The first switch on a card (0.1.100): the firmware's
+  pipe-0 image differs from the model only in V_TOTAL_MIN / V_TOTAL_MAX (both 0), so the capture accepts that and fills them in
+  (`Navi48,MainRatesBoot`). 75 Hz selected, measured (TestUFO 75 fps), kept across restarts, no flicker.
+- **Hardware video at 75 Hz.** At 60 Hz with the raised clocks the card decodes (4K60 AV1). At 75 Hz the firmware did not answer
+  PowerUpVcn (session quarantined, everything in software). The vertical blank at 75 Hz is 369 us, the UCLK p-state watermark the
+  firmware left is 404 us (ARB_UCLK_PSTATE_WM_A 0x4ee8): the hardware never reports "memory clock change allowed".
+  Tried: a 6 s bound (0.1.102) and the FCLK floor (`navi48-n44mem=3`): no; DAL SetUclkPstateAllow 0 (0.1.103): acknowledged, not
+  enough alone. 0.1.104, NVRAM `navi48-n44vcn`: 1 = DCHUBBUB_ARB_DRAM_STATE_CNTL bits 5|4 (p-state change forced "allowed", as
+  Linux dcn401_hardware_release does when p-state is unsupported) for the power request only: PowerUpVcn answered, session
+  quarantined afterwards; **3 = kept forced: 4K60 AV1 decoded by the card at 75 Hz** (Chrome ~13 % CPU, was ~296 %). Only with
+  the UCLK floor held, so the firmware has no switch to make in the forced window.
+- **Tested so far: one extra rate (75 Hz) on one monitor.** Other rates, other monitors and the HDMI monitor's own rates: not tried.
+  Open: which of the two power paths ran on that card (`vcnrtSend`, hooked, or `vcn50Transport`, not hooked) is not proven;
+  `vbl_raster` reports 59.95 Hz at 75 Hz (the EDID row is matched by its totals); the trial is not automatic yet.
+- Installer: keeps the boot-arg `navi48-n44=18` on an RX 9060 XT (it removed every `navi48*` boot-arg at each install).
+- Settings to reproduce: `sudo nvram navi48-mainrates=1 navi48-n44disp=3 navi48-n44vcn=3`, restart, pick 75 Hz.

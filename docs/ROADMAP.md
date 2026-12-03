@@ -34,8 +34,10 @@ test-step path.
    XFX), DP + DP, DP + HDMI and HDMI alone; the second display brought up by default, not by a switch.
 3. **Each monitor's own modes and rates:** the main display's EDID rates on any panel (`navi48-mainrates`, written 25 Nov, never run on
    a card), HiDPI sizes (done), the 180 Hz-class panels within the trained DP link.
-4. **Open faults on Navi 44 first:** flicker in the top strip on the DP monitor (frame content, cause not found), Chromium 4K VP9 in
-   software, sleep never tested on this card.
+4. **Open faults on Navi 44 first:** sleep never tested on this card. (Flicker in the top strip on the DP monitor: DONE 3 Dec,
+   kernel 0.1.96, memory clock held at its maximum, confirmed on the tester's RX 9060 XT. Chromium 4K VP9 in software: DONE 2 Dec,
+   rc6b `ResizeAppleGpuBars=10`. 75 Hz on the main monitor with hardware video: works on the tester's card behind NVRAM switches,
+   rc6q-test; to be made automatic. See docs/NAVI44_NOTES.md.)
 5. **Proof:** reports from at least two board makes (Sapphire, XFX) with two monitors, no step chosen, after a plain install.
 
 ## One install, nothing to set up: "like a native card" (owner, 25 Nov 2026)
