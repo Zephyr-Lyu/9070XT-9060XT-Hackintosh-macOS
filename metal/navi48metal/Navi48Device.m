@@ -1343,6 +1343,12 @@ static void n48_drawopt_report(unsigned tick) {
 //  * The cache holds its own CFRetain on the IOSurface for as long as it keeps the import (NOT IOSurfaceIncrementUseCount: that stays per texture).
 //  * An import given up is vkFreeMemory'd only once the P1 fence has cleared the serial taken when it was given up (stamp 0 / completed 0 when the pool is OFF = as today).
 // ---------------------------------------------------------------------------------------------------------------
+static int n48s_noquick246(void) {   // Metal 246: 1 = the kill file /private/tmp/n48m-noquick246 is there (looked at once a second)
+    static _Atomic uint64_t next; static _Atomic int val;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-noquick246", F_OK) == 0);
+    return atomic_load(&val);
+}
 #define N48_IMPCACHE_KILL_FILE "/private/tmp/n48m-noimpcache"   // build 16 (F2): the cache is ON by default; this file switches it OFF (latched once per process). The old presence file n48m-impcache is no longer read.
 static struct { BOOL on; pthread_mutex_t mu; n48ic_cache c; _Atomic uint64_t baseless; uint64_t lastSig; } N48IC = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static void n48_imp_latch(void) {
@@ -1460,7 +1466,14 @@ static VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkM
         }
     }
     if (r != VK_SUCCESS) { *out = VK_NULL_HANDLE; return r; }
-    pthread_mutex_lock(&N48IC.mu); n48ic_add(&N48IC.c, id, (uint64_t)(uintptr_t)base, ialloc, (void *)mem, (void *)CFRetain(s)); pthread_mutex_unlock(&N48IC.mu);
+    // Metal 246 (3 Dec 2026): in WindowServer a single-plane surface's import is "quick": until it is taken again after being unused it is
+    // kept 1 s and inside the unproven budget (N48IC_LOW_IDLE_NS / N48IC_LOW_CAP) instead of 5 s inside 2 GiB. Edge playing a video
+    // (OpenAnime, 3 Dec) made a new 3776x1984 window surface ~15 times a second; WindowServer kept ~2 GiB of those it would never see
+    // again, each held its VRAM shadow, the kernel's 64-entry shadow table stayed full and every new surface was drawn and composited
+    // through system memory (GPU busy ~95 %). Surfaces that come round (display surfaces, swap chains) are proven at their first reuse
+    // and keep the old rule; planar surfaces (decoder pictures) are never quick. Off: /private/tmp/n48m-noquick246 (looked at once a second).
+    const int quick246 = n48_is_ws() && IOSurfaceGetPlaneCount(s) == 0 && !n48s_noquick246();
+    pthread_mutex_lock(&N48IC.mu); n48ic_add(&N48IC.c, id, (uint64_t)(uintptr_t)base, ialloc, (void *)mem, (void *)CFRetain(s)); if (quick246 && N48IC.c.n) N48IC.c.e[N48IC.c.n - 1].quick = 1; pthread_mutex_unlock(&N48IC.mu);
     *out = mem; return VK_SUCCESS;
 }
 static void n48_imp_put(VkDeviceMemory mem) {
@@ -2032,6 +2045,38 @@ static int n48s_finalrule235(void) {
     if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nofinalrule235", F_OK) != 0);
     return atomic_load(&val);
 }
+// Metal 238: the two rules against an UNFINISHED frame on the screen (CoreDisplay's GPUPass image shown without the composite that follows it in
+// the next command buffer ~0.25 ms later: glass strips dark for one refresh). Each has a kill file, looked at once a second:
+//   /private/tmp/n48m-nodropsup238  a later frame of the same surface that got NO slot no longer supersedes the earlier one in flight
+//   /private/tmp/n48m-nohold238     a FINAL frame of the main monitor (ordinary present path) is no longer held until its commit + 1 ms
+// Metal 245 (3 Dec 2026, diagnosis of the browser video cost): the in-flight use count can be switched off WHILE the process runs.
+// WindowServer: /private/tmp/n48m-nouc245-ws. Applications: /private/tmp/n48m-nouc245 or <their temporary folder>/n48m-nouc245 (a sandboxed
+// Chromium GPU process may not see /private/tmp). Looked at once a second. Lead: Chromium reuses a window surface only when IOSurfaceIsInUse
+// says no; with Edge playing a video its ring was ~19 surfaces of 29 MiB, every frame a new surface for WindowServer to import.
+static int n48uc245_off(void) {
+    static _Atomic uint64_t next; static _Atomic int val;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) {
+        int v;
+        if (n48_is_ws()) v = access("/private/tmp/n48m-nouc245-ws", F_OK) == 0;
+        else {
+            v = access("/private/tmp/n48m-nouc245", F_OK) == 0;
+            if (!v) { char td[300], p[400]; td[0] = 0; if (confstr(_CS_DARWIN_USER_TEMP_DIR, td, sizeof td) && td[0]) { snprintf(p, sizeof p, "%sn48m-nouc245", td); v = access(p, F_OK) == 0; } }
+        }
+        if (atomic_exchange(&val, v) != v) N48LOG("Metal 245: in-flight IOSurface use count %s", v ? "OFF (switch file present)" : "back ON");
+    }
+    return atomic_load(&val);
+}
+static int n48s_file238(const char *path, _Atomic uint64_t *next, _Atomic int *val) {
+    uint64_t now = n48_now(), nx = atomic_load(next);
+    if (now >= nx && atomic_compare_exchange_strong(next, &nx, now + 1000000000ull)) atomic_store(val, access(path, F_OK) != 0);
+    return atomic_load(val);
+}
+static int n48s_dropsup238(void) { static _Atomic uint64_t next; static _Atomic int val = 1; return n48s_file238("/private/tmp/n48m-nodropsup238", &next, &val); }
+static int n48s_hold238(void) { static _Atomic uint64_t next; static _Atomic int val = 1; return n48s_file238("/private/tmp/n48m-nohold238", &next, &val); }
+static _Atomic uint64_t n48s_dropsup_n, n48s_dropsup_frames, n48s_hold238_n, n48s_hold238_sup;   // Metal 238 counters (10 s line)
+static int n48s_head239(void) { static _Atomic uint64_t next; static _Atomic int val = 1; return n48s_file238("/private/tmp/n48m-nohead239", &next, &val); }
+static _Atomic uint64_t n48s_head239_n;   // Metal 239: WindowServer command buffers begun with the full barrier
 // Metal 227: is macOS in HDR mode on the main monitor (asked at most every 300 ms; no lock held).
 static int n48s_hdr_wanted(void) {
     static _Atomic uint64_t next; static _Atomic int val;
@@ -2644,6 +2689,12 @@ static BOOL n48s_status_locked(struct n48n_scan_status *st) {
 static _Atomic uint64_t n48s_imgcopies;   // P6: display copies recorded from an image source (a display surface with no CPU mapping)
 static void n48pe_log_locked(void);       // Metal 125 (defined with the early-plan state, before n48s_plan)
 static void n48s_log_counters_locked(const struct n48n_scan_status *st) {
+    {   // Metal 238
+        const uint64_t a = atomic_load(&n48s_dropsup_n), b = atomic_load(&n48s_dropsup_frames), c = atomic_load(&n48s_hold238_n), d = atomic_load(&n48s_hold238_sup);
+        { const int on239 = n48s_head239(); { N48LOG("scanout: Metal 239 command-buffer head barrier %s (%llu WindowServer command buffers begun with it) [off: /private/tmp/n48m-nohead239]", on239 ? "ON" : "OFF", (unsigned long long)atomic_load(&n48s_head239_n)); } }
+        if (a || c) N48LOG("scanout: unfinished-frame rules (238): later frame without a slot superseded an earlier one %llu times (%llu frames kept off the screen, shown again by a forced catch-up); final frames held until commit + 1 ms %llu, of those superseded by the composite that followed %llu [off: /private/tmp/n48m-nodropsup238, /private/tmp/n48m-nohold238]",
+                           (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, (unsigned long long)d);
+    }
     N48LOG("scanout: counters: presents %llu (kernel presents %llu) latched %llu replaced %llu repeats %llu refused %llu watchdog_restores %llu drops %llu gpu_fail %llu stale_skipped %llu superseded_skipped %llu multi_disp_cbs %llu inflight %d display_surfaces %d hold %s H %d held %llu held_superseded %llu held_presented %llu hold_total_ms %.1f hold_mean_ms %.3f image_source_copies %llu",
            (unsigned long long)N48S.sm.presents, (unsigned long long)st->presents, (unsigned long long)st->latched, (unsigned long long)st->replaced, (unsigned long long)st->repeats,
            (unsigned long long)st->refused, (unsigned long long)st->watchdog_restores, (unsigned long long)N48S.sm.drops, (unsigned long long)N48S.sm.gpu_fail, (unsigned long long)N48S.sm.stale, (unsigned long long)N48S.sm.superseded, (unsigned long long)atomic_load(&N48S.multi), n48df_inflight_count(&N48S.sm), N48S.ndisp,
@@ -3202,6 +3253,7 @@ static void n48s_crc_present(const n48crc_rec_t *r) {
 }
 static void n48s_crc_free(n48crc_rec_t *r) { if (!r) return; if (r->ios) CFRelease(r->ios); free(r); }
 
+
 // The command buffer that carried the copy into `slot` ended (fence result r) or never ran: present on VK_SUCCESS only. `rec` (nil unless the CRC diagnostic runs) is consumed.
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -3279,6 +3331,62 @@ static void n48cbl_start(void) {
     });
 }
 static inline int n48cbl_on(void) { return atomic_load_explicit(&N48CB.on, memory_order_relaxed); }
+// Metal 240/241 (diagnostic, only while /private/tmp/n48m-cblog exists): the brightness of what the main monitor is about to show. Metal 240 read
+// the scanout slot (BAR memory) with the CPU: black screen on the RX 9060 XT (3 Dec 2026). Metal 241: the command buffer that fills a DP slot
+// also copies nine of its rows into a small SYSTEM-memory buffer of that slot (GPU copy, then a host barrier); the CPU reads only that buffer.
+// Bands of a 2560x1440 desktop: a = rows 4..22 (menu bar), b = rows 40..88 (tab strip / toolbar), c = rows 400, 700 (reference).
+static const uint32_t n48lum_rows[9] = { 4u, 13u, 22u, 40u, 56u, 72u, 88u, 400u, 700u };
+static struct { pthread_mutex_t mu; int tried, ok; VkBuffer buf[N48DF_MAX_SLOTS]; VkDeviceMemory mem[N48DF_MAX_SLOTS]; void *map[N48DF_MAX_SLOTS]; uint32_t pitch; _Atomic int armed[N48DF_MAX_SLOTS]; } N48LP = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static int n48lum_sysmem_type(uint32_t bits) {   // host-visible + coherent, NOT device-local (system memory); cached preferred
+    int best = -1;
+    for (uint32_t i = 0; i < N48R.mp.memoryTypeCount; i++) {
+        const VkMemoryPropertyFlags f = N48R.mp.memoryTypes[i].propertyFlags;
+        if (!(bits & (1u << i)) || (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) != (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) continue;
+        if (best < 0 || (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) best = (int)i;
+    }
+    return best;
+}
+static BOOL n48lum_ready(uint32_t pitch) {
+    pthread_mutex_lock(&N48LP.mu);
+    if (!N48LP.tried) {
+        N48LP.tried = 1; N48LP.pitch = pitch; int ok = pitch > 0;
+        for (int s = 0; ok && s < N48DF_MAX_SLOTS; s++) {
+            VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)pitch * 9u, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+            if (vkCreateBuffer(N48R.dev, &bc, NULL, &N48LP.buf[s]) != VK_SUCCESS) { ok = 0; break; }
+            VkMemoryRequirements mr; vkGetBufferMemoryRequirements(N48R.dev, N48LP.buf[s], &mr);
+            const int mt = n48lum_sysmem_type(mr.memoryTypeBits); if (mt < 0) { ok = 0; break; }
+            VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
+            if (vkAllocateMemory(N48R.dev, &ma, NULL, &N48LP.mem[s]) != VK_SUCCESS || vkBindBufferMemory(N48R.dev, N48LP.buf[s], N48LP.mem[s], 0) != VK_SUCCESS
+                || vkMapMemory(N48R.dev, N48LP.mem[s], 0, VK_WHOLE_SIZE, 0, &N48LP.map[s]) != VK_SUCCESS || !N48LP.map[s]) { ok = 0; break; }
+        }
+        N48LP.ok = ok;
+        N48LOG("scanout: Metal 241 brightness probe: %s (system-memory copies of 9 rows per DP slot, pitch %u)", ok ? "ready" : "NOT available (no system-memory type / allocation failed): no L lines", pitch);
+    }
+    const BOOL r = N48LP.ok && N48LP.pitch == pitch;
+    pthread_mutex_unlock(&N48LP.mu);
+    return r;
+}
+// Recorded right after the copy into DP slot `sl` (inside that command buffer).
+static void n48lum_record(VkCommandBuffer cmd, int sl) {
+    if (sl < 0 || sl >= N48DF_MAX_SLOTS || !N48S.buf[sl] || N48S.ph < 720u || !n48lum_ready(N48S.pitch)) return;
+    VkBufferCopy rg[9];
+    for (unsigned i = 0; i < 9u; i++) rg[i] = (VkBufferCopy){ .srcOffset = (VkDeviceSize)n48lum_rows[i] * N48S.pitch, .dstOffset = (VkDeviceSize)i * N48S.pitch, .size = N48S.pitch };
+    vkCmdCopyBuffer(cmd, N48S.buf[sl], N48LP.buf[sl], 9, rg);
+    VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    atomic_store(&N48LP.armed[sl], 1);
+}
+static void n48s_lum_probe(int slot, uint32_t sid, uint64_t seq) {
+    if (slot < 0 || slot >= N48DF_MAX_SLOTS || !atomic_exchange(&N48LP.armed[slot], 0) || !N48LP.ok || !N48LP.map[slot]) return;
+    const uint8_t *base = (const uint8_t *)N48LP.map[slot]; const uint32_t pitch = N48LP.pitch, w = pitch / 4u, step = 16u;
+    unsigned v[3] = { 0, 0, 0 }; static const unsigned band[9] = { 0, 0, 0, 1, 1, 1, 1, 2, 2 }; uint64_t s[3] = { 0, 0, 0 }, n[3] = { 0, 0, 0 };
+    for (unsigned i = 0; i < 9u; i++) { const uint8_t *row = base + (size_t)i * pitch;
+        for (uint32_t x = step / 2u; x < w; x += step) { uint32_t px; memcpy(&px, row + (size_t)x * 4u, 4); s[band[i]] += (px & 0xffu) + ((px >> 8) & 0xffu) + ((px >> 16) & 0xffu); n[band[i]] += 3u; } }
+    for (int k = 0; k < 3; k++) v[k] = n[k] ? (unsigned)((s[k] * 10u) / n[k]) : 0u;
+    pthread_mutex_lock(&N48CB.mu);
+    n48cbl_line_locked("L seq=%llu sid=%u slot=%d a=%u b=%u c=%u us=0", (unsigned long long)seq, sid, slot, v[0], v[1], v[2]);
+    pthread_mutex_unlock(&N48CB.mu);
+}
 static void n48cbl_present(uint64_t t0, uint64_t t1, uint32_t sid, uint64_t seq, int slot, int rc) {   // caller: the present queue, around scanout_present
     if (!n48cbl_on()) return;
     pthread_mutex_lock(&N48CB.mu);
@@ -3399,8 +3507,13 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
         }
         uint64_t stale0 = sm->stale, sup0 = sm->superseded, inv0 = sm->chain_invalid;
         n48h_ctx hc = { 0 }; uint64_t hw = 0;
-        int hok = n48df_complete_held(sm, slot, r == VK_SUCCESS ? 0 : 1, seq, sid, (!xinst && N48S.dpPause.enabled) ? 0 : atomic_load_explicit(&N48H.on, memory_order_relaxed), atomic_load_explicit(&N48H.ms, memory_order_relaxed), tcommit, n48_now(), n48h_wait, &hc, &hw);   // P3: switch OFF = exactly n48df_complete_surf
+        int hon_ = (!xinst && N48S.dpPause.enabled) ? 0 : atomic_load_explicit(&N48H.on, memory_order_relaxed), hms_ = atomic_load_explicit(&N48H.ms, memory_order_relaxed), h238 = 0;
+        // Metal 238: without the switch file, a FINAL frame of the main monitor on the ordinary present path waits until its commit + 1 ms: the composite
+        // that CoreDisplay commits ~0.25 ms after its GPUPass (same surface) is then submitted before the decision and supersedes it by the existing rule.
+        if (!hon_ && !xinst && !N48S.dpPause.enabled && cls == N48DF_C_FINAL && n48s_hold238()) { hon_ = 1; hms_ = 1; h238 = 1; }
+        int hok = n48df_complete_held(sm, slot, r == VK_SUCCESS ? 0 : 1, seq, sid, hon_, hms_, tcommit, n48_now(), n48h_wait, &hc, &hw);   // P3: switch OFF = exactly n48df_complete_surf
         if (hw) { N48H.held++; N48H.hold_ns += hc.slept; if (sm->superseded != sup0) N48H.held_sup++; else if (hok) N48H.held_pres++; }
+        if (hw && h238) { atomic_fetch_add(&n48s_hold238_n, 1); if (sm->superseded != sup0) atomic_fetch_add(&n48s_hold238_sup, 1); }
         if (hok && N48S.m6.latch) (void)n48m6_final_count(&N48S.m6, sid, N48M6_PRESENT);   // bundle 12: the verdict was decided above (a presented frame is counted once, at its present)
         if (hok) {
             uint64_t o[3] = { 0, 0, 0 };
@@ -3440,6 +3553,7 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
                         (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)N48DL.streak);
                     n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
             }else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);
+            if (!xinst && n48cbl_on()) n48s_lum_probe(slot, sid, seq);   // Metal 240 diagnostic: after the present call (the slot is the one now queued for the screen)
             n48cbl_present(tp0_, n48_now(), sid, seq, slot, rc);   // Stage 0b (no-op unless /private/tmp/n48m-cblog exists)
             if (rc == 0) n48df_count_present_cls(sm, cls);
             if (xinst && rc == 0) { N48XI(inst).presents_seen++; N48XI(inst).xs.recopy_pending = 0; }   // a present of an HDMI display repaints the whole surface: a pending re-copy is moot
@@ -3903,8 +4017,28 @@ static uint64_t n48_m3_buffer_address(id resource) {
     if (_m3bda) ma.pNext = &n48_m3_bda_flags;
     // Metal 52 END buffer_memory
     _asz = (NSUInteger)mr.size;
+    // Metal 242 (3 Dec 2026): a Shared / Managed buffer lives in the CPU-visible part of video memory (the BAR window, ~2 GiB). When that is
+    // full, vkAllocateMemory answers OUT_OF_DEVICE_MEMORY and the application gets nil, although Metal on a real Mac keeps Shared buffers in
+    // system memory with no such limit (Chrome WebGPU: "Buffer allocation failed ... OutOfMemory" with a 4K upscaler; a test page here
+    // stopped at 1792 MiB of MAP_WRITE buffers). On that answer the allocation is tried once more in a host-memory type (host visible +
+    // coherent, NOT device local). The GPU reads such a buffer over PCIe, which is still better than no buffer. Kill file: /private/tmp/n48m-nohostfb242.
+    int mtHost = -1;
+    if (sm != 2) {
+        for (uint32_t i = 0; i < N48R.mp.memoryTypeCount; i++) {
+            const VkMemoryPropertyFlags f = N48R.mp.memoryTypes[i].propertyFlags;
+            if ((mr.memoryTypeBits & (1u << i)) && (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) == (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+                && !(f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (int)i != mt) { mtHost = (int)i; break; }
+        }
+        if (mtHost >= 0 && access("/private/tmp/n48m-nohostfb242", F_OK) == 0) mtHost = -1;
+    }
     if (N48P.on) {   // P1: slab range / recycled allocation; the host-visible memory is mapped once by the pool (zeroed here unless the caller said it will overwrite it)
         r = n48_mem_alloc((uint32_t)mt, mr, sm != 2, sm != 2 && !nozero, _vkbuf, VK_NULL_HANDLE, &_pm);
+        if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && mtHost >= 0) {
+            const VkResult r1 = r; r = n48_mem_alloc((uint32_t)mtHost, mr, YES, !nozero, _vkbuf, VK_NULL_HANDLE, &_pm);
+            static _Atomic uint64_t nfb; const uint64_t k = atomic_fetch_add(&nfb, 1) + 1;
+            if (k <= 4 || (k & (k - 1)) == 0) N48LOG("Metal 242: CPU-visible video memory full (%d) for a %lu-byte buffer: system-memory type %d -> %d (fallback #%llu)", r1, (unsigned long)len, mtHost, r, (unsigned long long)k);
+            if (r == VK_SUCCESS) mt = mtHost;
+        }
         if (r != VK_SUCCESS) { if (err) *err = n48_err(22, [NSString stringWithFormat:@"vkAllocateMemory = %d (pool)", r]); return nil; }
         _pooled = YES; atomic_fetch_add(&n48_alloc_total, (uint64_t)_asz);
         r = vkBindBufferMemory(N48R.dev, _vkbuf, _pm.mem, _pm.off);
@@ -3912,6 +4046,11 @@ static uint64_t n48_m3_buffer_address(id resource) {
         if (sm != 2) _ptr = _pm.map;
     } else {
     r = vkAllocateMemory(N48R.dev, &ma, NULL, &_vkmem);
+    if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && mtHost >= 0) {   // Metal 242: as above, without the pool
+        const VkResult r1 = r; ma.memoryTypeIndex = (uint32_t)mtHost; r = vkAllocateMemory(N48R.dev, &ma, NULL, &_vkmem);
+        N48LOG("Metal 242: CPU-visible video memory full (%d) for a %lu-byte buffer (no pool): system-memory type %d -> %d", r1, (unsigned long)len, mtHost, r);
+        if (r == VK_SUCCESS) mt = mtHost;
+    }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(22, [NSString stringWithFormat:@"vkAllocateMemory = %d", r]); return nil; }
     atomic_fetch_add(&n48_alloc_total, (uint64_t)_asz);
     r = vkBindBufferMemory(N48R.dev, _vkbuf, _vkmem, 0);
@@ -7912,6 +8051,7 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
     struct n48dw { __unsafe_unretained N48Texture *t; uint32_t mask; const void *lastpso; char fns[128]; n48df_wr_t wr; } _dw[4]; int _ndw;   // native #12 P1: per display surface written, how it was written
     // Metal 54 BEGIN catchup_ivar: this command buffer is a display catch-up (n48_catchup.h): it only presents a surface an earlier frame wrote.
     BOOL _cuIs, _cuPlanned; int _cuInst; uint64_t _cuSeq, _cuT0; uint32_t _cuMask, _cuTries; N48Texture *_cuTex;
+    uint32_t _dropSid, _dropMask; int _dropInst; N48Texture *_dropTex;   // Metal 238: this frame wanted a slot for that surface and got none (n48DispSeq)
     // Metal 54 END catchup_ivar
     uint64_t _tBeg; BOOL _frame;   // native #12 T1: creation time; wrote a display surface (a "frame")
     uint64_t _cbid, _tcommit; uint32_t _cbw[N48CB_MAXW], _cbr[N48CB_MAXR], _ncbw, _ncbr; int _cbcls; uint32_t _cbdsid;   // Stage 0b: log id, commit time, IOSurface ids written / read (sampled or loaded), display write class+1 and sid
@@ -7971,6 +8111,7 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 - (void)n48DispDraw:(N48Texture *)t bits:(uint32_t)bits rect:(n48df_rect_t)r w:(uint32_t)w h:(uint32_t)h clear:(BOOL)clr src:(N48Texture *)src vp:(MTLViewport)vp sc:(MTLScissorRect)sc;   // native #12 D1: the extent of one draw
 - (void)n48DispNote:(N48Texture *)t bits:(uint32_t)bits pso:(N48RenderPipelineState *)p;   // native #12 P1: a write of kind `bits` to t (ignored unless t is a display surface)
 - (VkCommandBuffer)vk;
+- (void)n48Ser243;   // Metal 243: takes the fence serial at the first use
 - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb;
 - (BOOL)n48Finish:(NSError **)err;      // vkEndCommandBuffer
 - (BOOL)n48DispSeq;
@@ -8542,7 +8683,7 @@ static void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, 
 // OFF (13 Nov: the user's complaint was frame RATE, not stale frames, and the attempts only added work to an overloaded present path);
 // the file /private/tmp/n48m-catchup turns it on while the process runs (looked at once a second).
 #include "n48_catchup.h"
-static struct { pthread_mutex_t mu; n48cu c; dispatch_queue_t dq; uint64_t offAt, logAt; int off; } N48CU = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static struct { pthread_mutex_t mu; n48cu c; dispatch_queue_t dq; uint64_t offAt, logAt; int off; uint64_t forceUntil[N48CU_INST]; } N48CU = { .mu = PTHREAD_MUTEX_INITIALIZER };   // Metal 238: forceUntil = a catch-up that must run although the switch is off
 static N48Texture *n48cu_tex[N48CU_INST];          // the surface of each remembered frame (under N48CU.mu)
 static N48CommandQueue *n48cu_q[N48CU_INST];       // ... and the queue its frame was committed on
 static void n48cu_b_run(int inst);
@@ -8563,7 +8704,8 @@ static void n48cu_b_log_locked(uint64_t now) {
            (unsigned long long)c->noslot, (unsigned long long)c->gaveup, (unsigned long long)c->expired);
 }
 // A presentable frame of display `inst` that wrote surface t got no slot.
-static void n48cu_b_note(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q) {
+#define N48CU_FORCE_NS 100000000ull   /* Metal 238: how long a forced catch-up may keep trying (the switch stays off for everything else) */
+static void n48cu_b_note_f(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q, BOOL force) {
     if (!n48cu_inst_ok(inst) || !t || !q) return;
     {   // only a display whose machine is running can free a slot later: nothing is remembered for one that is off or not bound yet
         pthread_mutex_lock(&N48S.mu); const int active = (n48x_desc((uint32_t)inst) ? N48XI(inst).sm.state : N48S.sm.state) == N48DF_ACTIVE; pthread_mutex_unlock(&N48S.mu);
@@ -8572,11 +8714,13 @@ static void n48cu_b_note(int inst, N48Texture *t, uint32_t mask, N48CommandQueue
     const uint64_t now = n48_now(), seq = atomic_fetch_add(&N48S.seq, 1) + 1;   // its place in the frame order: every frame submitted from now on is newer
     BOOL kick = NO;
     pthread_mutex_lock(&N48CU.mu);
-    if (n48cu_b_on_locked(now) && n48cu_note(&N48CU.c, inst, seq, now, mask, [t n48DispSid])) { n48cu_tex[inst] = t; n48cu_q[inst] = q; kick = YES; }
+    if (force) N48CU.forceUntil[inst] = now + N48CU_FORCE_NS;
+    if ((n48cu_b_on_locked(now) || force) && n48cu_note(&N48CU.c, inst, seq, now, mask, [t n48DispSid])) { n48cu_tex[inst] = t; n48cu_q[inst] = q; kick = YES; }
     n48cu_b_log_locked(now);
     pthread_mutex_unlock(&N48CU.mu);
-    if (kick) n48cu_b_kick(inst, N48CU_RETRY_NS);
+    if (kick) n48cu_b_kick(inst, force ? N48CU_RETRY_NS / 2 : N48CU_RETRY_NS);   // forced: the superseded frame frees its slot within ~1 ms
 }
+static void n48cu_b_note(int inst, N48Texture *t, uint32_t mask, N48CommandQueue *q) { n48cu_b_note_f(inst, t, mask, q, NO); }
 // A frame of `inst` that is not a catch-up took a slot.
 static void n48cu_b_taken(int inst) {
     if (!n48cu_inst_ok(inst)) return;
@@ -8608,7 +8752,8 @@ static void n48cu_b_run(int inst) {
     n48cu_pend p; N48Texture *t = nil; N48CommandQueue *q = nil;
     pthread_mutex_lock(&N48CU.mu);
     const uint64_t now = n48_now();
-    const int go = n48cu_b_on_locked(now) && n48cu_take(&N48CU.c, inst, now, &p);
+    const int on_ = n48cu_b_on_locked(now) || (n48cu_inst_ok(inst) && now < N48CU.forceUntil[inst]);   // Metal 238: or a forced one is due
+    const int go = on_ && n48cu_take(&N48CU.c, inst, now, &p);
     if (go) { t = n48cu_tex[inst]; q = n48cu_q[inst]; n48cu_tex[inst] = nil; n48cu_q[inst] = nil; }
     pthread_mutex_unlock(&N48CU.mu);
     if (!go) return;
@@ -8707,6 +8852,11 @@ static void n48if_drop(void *cb) {
     }
     pthread_mutex_unlock(&n48if_mu);
 }
+static int n48ser243_on(void) {   // Metal 243: decided once per process
+    static _Atomic int st; int v = atomic_load(&st);
+    if (!v) { v = access("/private/tmp/n48m-noser243", F_OK) == 0 ? 1 : 2; atomic_store(&st, v); }
+    return v == 2;
+}
 @implementation N48CommandBuffer
 // ---- Metal 152 (20 Nov 2026): an application's drawable is presented when its frame has been RENDERED, not when it was submitted ----
 // -presentDrawable: of the framework's base class presents from a scheduled handler, and this bundle reports "scheduled" right after
@@ -8720,7 +8870,7 @@ static BOOL n48pd_late(void) {
     if (!v) { v = (n48_is_ws() || access("/private/tmp/n48m-earlypresent", F_OK) == 0) ? 2 : 1; atomic_store(&st, v); if (v == 1) N48LOG("Metal 152: drawables are presented when their command buffer has completed (/private/tmp/n48m-earlypresent turns it off)"); }
     return v == 1;
 }
-- (void)n48PdAdd:(id)d kind:(int)k time:(CFTimeInterval)t { @synchronized (self) { if (!_pdr) _pdr = [NSMutableArray array]; [_pdr addObject:@[ d, @(k), @(t) ]]; } }
+- (void)n48PdAdd:(id)d kind:(int)k time:(CFTimeInterval)t { [self n48Ser243]; @synchronized (self) { if (!_pdr) _pdr = [NSMutableArray array]; [_pdr addObject:@[ d, @(k), @(t) ]]; } }
 - (void)presentDrawable:(id)d { if (!d || !n48pd_late()) { [super presentDrawable:d]; return; } [self n48PdAdd:d kind:0 time:0]; }
 - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d atTime:t]; return; } [self n48PdAdd:d kind:1 time:t]; }
 - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t { if (!d || !n48pd_late()) { [super presentDrawable:d afterMinimumDuration:t]; return; } [self n48PdAdd:d kind:2 time:t]; }
@@ -8758,7 +8908,7 @@ static BOOL n48pd_late(void) {
         // signalled by its use-count-zero callback) for the target surface to be free BEFORE it commits the command buffer that draws into
         // it; our count, taken at the first touch of that still uncommitted buffer, made it wait for itself (card: OBS's graphics thread
         // parked for ever in GLDContextRec::flushContext; gone with the n48m-nousecount switch). The renderer does its own use-counting.
-        (void)n48uc_take(&_uc, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? N48UC_NONE : N48LED.ucMode, (void *)[t n48UCSurface], n48_uc_inc, NULL);
+        (void)n48uc_take(&_uc, (atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48uc245_off()) ? N48UC_NONE : N48LED.ucMode, (void *)[t n48UCSurface], n48_uc_inc, NULL);
         n48_led_touch(t, 1); _ucLive = YES;
     }
     return YES;
@@ -8889,7 +9039,9 @@ static BOOL n48_is_gl_client(void) {
     return s == 1;
 }
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
+- (void)n48Ser243 { if (!_pser && N48P.on) { @synchronized (self) { if (!_pser) _pser = n48_fence_open(); } } }   // Metal 243: first use
 - (void)commit {
+    [self n48Ser243];
     _tcommit = n48_now();
     if (n48cbl_on()) {
         uint64_t tid = 0; pthread_threadid_np(NULL, &tid);
@@ -8977,7 +9129,18 @@ static BOOL n48_gl_present_caller(void) {
 - (BOOL)n48LateSchedule {
     static _Atomic int st; int v = atomic_load(&st);
     // Metal 158: OFF unless /private/tmp/n48m-lateschedule exists. Card: Heaven was fast again with it but still jumped back (the OpenGL layer does not wait for "scheduled"); the reader-side wait of Metal 158 replaces it.
-    if (!v) { v = (!n48_is_ws() && access("/private/tmp/n48m-lateschedule", F_OK) == 0) ? 1 : 2; atomic_store(&st, v); if (v == 1) N48LOG("Metal 157: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (switch file present)"); }
+    // Metal 244 (3 Dec 2026): ON by default in a Chromium GPU process (argument --type=gpu-process: Chrome, Edge, every Electron app).
+    // Chromium hands its window surface to the browser process (and so to WindowServer) as soon as -waitUntilScheduled returns (ANGLE's
+    // eglWaitUntilWorkScheduledANGLE, Dawn's WaitForCommandsToBeScheduled); on Apple's drivers the kernel then orders WindowServer's read
+    // behind the pending write. Here nothing did: typed text and opened menus in Electron apps (Claude, 3 Dec 2026) vanished for a moment and
+    // came back = WindowServer showed what the surface held a few frames earlier. The user: "Düzeldi" with the switch file. Off for Chromium:
+    // /private/tmp/n48m-nolate244 (per process, at its first command buffer).
+    if (!v) {
+        BOOL chr = NO;
+        if (!n48_is_ws()) for (NSString *a in [[NSProcessInfo processInfo] arguments]) if ([a isEqualToString:@"--type=gpu-process"]) { chr = YES; break; }
+        v = (!n48_is_ws() && (access("/private/tmp/n48m-lateschedule", F_OK) == 0 || (chr && access("/private/tmp/n48m-nolate244", F_OK) != 0))) ? 1 : 2; atomic_store(&st, v);
+        if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : "switch file present");
+    }
     if (v != 1 || !_iow.count) return NO;
     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
     return r;
@@ -9060,7 +9223,24 @@ static BOOL n48_gl_present_caller(void) {
     vr = vkBeginCommandBuffer(_vk, &bi);
     if (vr != VK_SUCCESS) { N48LOG("vkBeginCommandBuffer = %d", vr); return nil; }
     _tBeg = n48_now();
-    if (N48P.on) _pser = n48_fence_open();   // P1: from here on nothing freed may be reused until this command buffer has completed (or is gone unsubmitted)
+    // Metal 239: in WindowServer every command buffer starts with a full barrier (all earlier commands on the queue, all memory). A texture
+    // already in the layout a pass wants gets no barrier from n48_tex_to, so a command buffer that SAMPLES a surface the previous one
+    // RENDERED could start reading while the GPU still wrote it. RX 9060 XT tester (3 Dec 2026, rc6e): every on-screen frame is CoreDisplay's
+    // final pass reading the working surface the composite command buffer drew ~0.25 ms before it was committed (GPU clock capped, each
+    // command buffer ~3.8 ms): the glass strips drawn last at the top (menu bar, browser tab strip) went missing for one refresh.
+    // Off (looked at once a second): /private/tmp/n48m-nohead239.
+    if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); atomic_fetch_add(&n48s_head239_n, 1); }
+    // Metal 243 (3 Dec 2026): the fence serial is taken at the command buffer's FIRST USE (an encoder, an event, a present, commit), not at
+    // its creation. The pool reuses freed memory, descriptor pools and host imports only when every serial opened before the free has
+    // closed, and a command buffer that is created and then left alone kept its serial open for as long as it lived. Dawn (WebGPU, and
+    // Chromium's own Graphite compositor) keeps ONE not-yet-committed command buffer per device at all times; a WebGPU device that goes idle
+    // therefore stopped all reuse in the browser's GPU process: every new command buffer made a new descriptor pool (88 KiB of CPU-visible
+    // video memory, spilled to system memory), freed buffers and video-frame imports queued up, the session reached the kernel's 2 GiB
+    // system-memory limit and its 4 GiB import limit within a minute, Dawn got "Buffer allocation failed" (BufferMTL.mm:127), the device
+    // was lost and the browser fell back to software (public issue #2, reproduced in Edge 158 on the RX 9070 XT: fence
+    // submitted/completed 253/17 with an idle WebGPU device). A command buffer that has encoded nothing references nothing, and a resource
+    // freed before its first use cannot be encoded into it later, so the rule stays safe. Old rule: /private/tmp/n48m-noser243.
+    if (N48P.on && !n48ser243_on()) _pser = n48_fence_open();   // P1: from here on nothing freed may be reused until this command buffer has completed (or is gone unsubmitted)
     N48LOGR("N48CommandBuffer %p: vk %p begun", (__bridge void *)self, (void *)_vk);
     return self;
 }
@@ -9099,11 +9279,13 @@ N48_DNR(N48CommandBuffer)
 // event reaches the value; -encodeSignalEvent:value: sets the value when the command buffer's GPU work has completed (completion thread, before the completed handlers).
 // Granularity is the command buffer, not the position of the call inside it.
 - (void)encodeSignalEvent:(id)e value:(uint64_t)v {
+    [self n48Ser243];
     if (!_evSig) _evSig = [NSMutableArray array];
     [_evSig addObject:@[ e, @(v) ]]; [self n48Retain:e];
 }
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v { [self encodeWaitForEvent:e value:v timeout:60000]; }
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v timeout:(uint32_t)ms {
+    [self n48Ser243];
     // Metal 183 (22 Nov 2026): a wait that THIS buffer's own earlier -encodeSignalEvent: satisfies is GPU order inside the buffer, not a
     // wait before the submission. MoltenVK encodes vkCmdSetEvent / vkCmdWaitEvents of one Vulkan command buffer this way (Euro Truck
     // Simulator 2 entering the world: four new VkEvents a frame, set then waited in the same buffer). Waiting for them before vkQueueSubmit
@@ -9181,7 +9363,7 @@ N48_DNR(N48CommandBuffer)
 }
 - (NSUInteger)protectionOptions { return _prot; }
 - (void)setProtectionOptions:(NSUInteger)o { _prot = o; N48_ONCE("cb setProtectionOptions: recorded only (no protected content)"); }
-- (VkCommandBuffer)vk { return _vk; }
+- (VkCommandBuffer)vk { [self n48Ser243]; return _vk; }
 - (id)device { return [_nq device]; }
 - (VkFence)fence { return _fence; }
 - (void)setFence:(VkFence)f { _fence = f; }
@@ -9218,7 +9400,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     while (_rset[h]) { if (_rset[h] == k) return NO; h = (h + 1) & (_rcap - 1); }
     _rset[h] = k; _rn++; return YES;
 }
-- (void)n48Retain:(id)o { if (o) { if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return; [_refs addObject:o]; n48_heap_note_reference(self, o); } }
+- (void)n48Retain:(id)o { if (o) { [self n48Ser243]; if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return; [_refs addObject:o]; n48_heap_note_reference(self, o); } }
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);
     if (!_encErr) _encErr = n48_err(66, why);
@@ -9270,6 +9452,14 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (_cuIs && _dslot >= 0) _dseq = _cuSeq;
     // Metal 54 END catchup_seq
     if (_dslot >= 0 && (_dsid || _dcid)) { pthread_mutex_lock(&N48S.mu); n48df_t *const dsm = n48x_desc((uint32_t)_dinst) ? &N48XI(_dinst).sm : &N48S.sm; if (_dsid) n48df_submit(dsm, _dslot, _dsid, _dseq); n48df_chain_submit(dsm, _dslot, _dcid, _dbid); pthread_mutex_unlock(&N48S.mu); }   // #12: only frames WITH a slot supersede earlier ones
+    // Metal 238: this frame got no slot. A frame of the SAME surface still in flight (submitted before this one) shows the surface before this
+    // command buffer's passes: it is superseded like under n48df_submit, and the finished surface is shown by a forced catch-up.
+    if (_dslot < 0 && _dropSid && !_cuIs) {
+        int n = 0;
+        if (n48s_dropsup238()) { pthread_mutex_lock(&N48S.mu); n48df_t *const dsm = n48x_desc((uint32_t)_dropInst) ? &N48XI(_dropInst).sm : &N48S.sm; n = n48df_supersede_surface(dsm, _dropSid); pthread_mutex_unlock(&N48S.mu); }
+        if (n) { atomic_fetch_add(&n48s_dropsup_n, 1); atomic_fetch_add(&n48s_dropsup_frames, (uint64_t)n); n48cu_b_note_f(_dropInst, _dropTex, _dropMask, _nq, YES); }
+        _dropSid = 0; _dropTex = nil;
+    }
     if (_dcrc && _dtex && [_dtex n48IOSRef]) n48s_crc_note(IOSurfaceGetID([_dtex n48IOSRef]), _dseq);   // CRC diagnostic: which surface this submission wrote
     return YES;
 }   // call with the submit lock held, right before vkQueueSubmit
@@ -9388,11 +9578,11 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             if (take) {
                 if (sl >= 0) { if (_cuIs) _cuPlanned = YES; else n48cu_b_taken(pinst); }
                 else if (_cuIs) { _cuPlanned = YES; n48cu_b_unplanned(self, YES); }
-                else n48cu_b_note(pinst, dt, dmask, _nq);
+                else { n48cu_b_note(pinst, dt, dmask, _nq); _dropSid = [dt n48DispSid]; _dropMask = dmask; _dropInst = pinst; _dropTex = dt; }   // Metal 238
             }
             // Metal 54 END catchup_finish
             if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);   // Metal 125
-            if (sl >= 0) { n48_full_barrier(_vk); if (blit_) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
+            if (sl >= 0) { n48_full_barrier(_vk); if (blit_) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); if (pl.inst == 0 && n48cbl_on()) n48lum_record(_vk, sl); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
                 if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // Metal 225: what this DP slot now holds
                     const uint8_t f = (l10_ && !conv) ? 10 : 8;   // the surface's own code (the one classified), not the view format; Metal 229: 8 when the copy converted it
                     if (atomic_exchange(&n48s_slotfmt[sl], f) != f) { static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 16) N48LOG("scanout: DP slot %d now holds %s (display surface %u)", sl, f == 10 ? "ARGB2101010 (10 bpc)" : "ARGB8888", [dt n48DispSid]); }
@@ -10056,12 +10246,33 @@ static void n48pb_bufdump(N48CommandBuffer *cb, N48Buffer *src, NSUInteger off, 
 enum { N48PT_Q = 16384, N48PT_PASSES = 7000, N48PT_OFF = 0xffffffffu };
 static _Atomic int n48pt_left; static _Atomic uint64_t n48pt_next, n48pt_stamp; static _Atomic uint32_t n48pt_q;
 static VkQueryPool n48pt_pool; static PFN_vkCmdWriteTimestamp n48pt_wts; static _Atomic int n48pt_state;   // 0 not tried, 1 ready, -1 unavailable
+// Metal 245 (3 Dec 2026): WindowServer too, with its OWN switch file /private/tmp/n48m-passtime-ws (arming applications does not arm it).
+// A sandboxed process (a Chromium GPU process: Edge, Chrome, Electron) may not see /private/tmp or write /private/var/tmp: it also looks
+// for <its temporary folder>/n48m-passtime and writes to <its temporary folder>/n48m-frames/<pid>/passtime.txt when the first folder fails.
+static char n48pt_out[512];
+static void n48pt_pick_dir(void) {
+    const int pid = (int)getpid(); char dir[400];
+    (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", pid); (void)mkdir(dir, 0777);
+    snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
+    int fd = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) { close(fd); return; }
+    char td[300]; td[0] = 0;
+    if (confstr(_CS_DARWIN_USER_TEMP_DIR, td, sizeof td) == 0 || !td[0]) return;
+    snprintf(dir, sizeof dir, "%sn48m-frames", td); (void)mkdir(dir, 0777); snprintf(dir, sizeof dir, "%sn48m-frames/%d", td, pid); (void)mkdir(dir, 0777);
+    snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
+}
+static int n48pt_flag_stat(struct stat *st) {
+    if (n48_is_ws()) return stat("/private/tmp/n48m-passtime-ws", st);
+    if (stat(N48_PT_FLAG, st) == 0) return 0;
+    char td[300], p[400]; td[0] = 0;
+    if (confstr(_CS_DARWIN_USER_TEMP_DIR, td, sizeof td) == 0 || !td[0]) return -1;
+    snprintf(p, sizeof p, "%sn48m-passtime", td); return stat(p, st);
+}
 static BOOL n48pt_on(void) {
-    if (n48_is_ws()) return NO;
     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48pt_next);
     if (now >= nx && atomic_compare_exchange_strong(&n48pt_next, &nx, now + 500000000ull)) {
         struct stat st;
-        if (stat(N48_PT_FLAG, &st) == 0) {
+        if (n48pt_flag_stat(&st) == 0) {
             const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
             if (atomic_exchange(&n48pt_stamp, stamp) != stamp) {
                 if (atomic_load(&n48pt_state) == 0) {
@@ -10072,8 +10283,8 @@ static BOOL n48pt_on(void) {
                     N48LOG("pass timing: %s (timestamp period %.3f ns, vkCmdWriteTimestamp %s, pool result %d)", r == VK_SUCCESS ? "ready" : "UNAVAILABLE", (double)N48R.lim.timestampPeriod, n48pt_wts ? "present" : "missing", r);
                 }
                 if (atomic_load(&n48pt_state) == 1) {
-                    char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
-                    atomic_store(&n48pt_q, 0); atomic_store(&n48pt_left, N48PT_PASSES); N48LOG("pass timing: armed for %d passes -> %s/passtime.txt", N48PT_PASSES, dir);
+                    n48pt_pick_dir();
+                    atomic_store(&n48pt_q, 0); atomic_store(&n48pt_left, N48PT_PASSES); N48LOG("pass timing: armed for %d passes -> %s", N48PT_PASSES, n48pt_out);
                 }
             }
         } else { atomic_store(&n48pt_stamp, 0); atomic_store(&n48pt_left, 0); }
@@ -10101,8 +10312,7 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
         char line[400]; int ln;
         if (r != VK_SUCCESS || !raw[1] || !raw[3]) ln = snprintf(line, sizeof line, "cb=%p UNAVAILABLE result=%d avail=%llu/%llu %s\n", (__bridge void *)done, r, raw[1], raw[3], label.UTF8String ?: "-");
         else ln = snprintf(line, sizeof line, "cb=%p ns=%.0f ticks=%llu start=%llu %s\n", (__bridge void *)done, (double)(raw[2] - raw[0]) * period, raw[2] - raw[0], raw[0], label.UTF8String ?: "-");
-        char path[128]; snprintf(path, sizeof path, "/private/var/tmp/n48m-frames/%d/passtime.txt", pid);
-        const int fi = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        (void)pid; const int fi = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND, 0644);   // Metal 245: the folder picked when it was armed
         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
     }];
 }
@@ -11614,15 +11824,15 @@ N48_ENCODER_NOOPS
 
 @implementation N48CommandBuffer (Encoders)
 - (id)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)d {
-    N48LOGR("cb renderCommandEncoderWithDescriptor:");
+    N48LOGR("cb renderCommandEncoderWithDescriptor:"); [self n48Ser243];
     return [[N48RenderEncoder alloc] initWithCommandBuffer:self descriptor:d];
 }
 - (id)blitCommandEncoder {
-    N48LOGR("cb blitCommandEncoder");
+    N48LOGR("cb blitCommandEncoder"); [self n48Ser243];
     return [[N48BlitEncoder alloc] initWithCommandBuffer:self blit:0];
 }
 - (id)blitCommandEncoderWithDescriptor:(id)d { id e=[self blitCommandEncoder]; n48ctr_begin(e,self,d,2); return e; }
-- (id)computeCommandEncoder { N48LOGR("cb computeCommandEncoder"); return [[N48ComputeEncoder alloc] initWithCommandBuffer:self compute:0]; }
+- (id)computeCommandEncoder { N48LOGR("cb computeCommandEncoder"); [self n48Ser243]; return [[N48ComputeEncoder alloc] initWithCommandBuffer:self compute:0]; }
 - (id)computeCommandEncoderWithDescriptor:(id)d { id e=[self computeCommandEncoder]; n48ctr_begin(e,self,d,1); return e; }
 - (id)computeCommandEncoderWithDispatchType:(NSUInteger)t { (void)t; return [self computeCommandEncoder]; }
 @end

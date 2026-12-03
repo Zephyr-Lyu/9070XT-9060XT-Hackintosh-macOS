@@ -59,7 +59,7 @@ static inline int n48f1_inject(unsigned every, unsigned long *ctr) { if (!every)
 #define N48IC_CAP      (2048ULL << 20)
 #endif
 
-typedef struct { uint32_t id; uint64_t base, size; void *mem, *owner; int refs, stale; uint64_t lastUnref; int proven; } n48ic_ent;   // proven: Metal 126
+typedef struct { uint32_t id; uint64_t base, size; void *mem, *owner; int refs, stale; uint64_t lastUnref; int proven; int quick; } n48ic_ent;   // proven: Metal 126; quick: Metal 246
 typedef struct { void *mem, *owner; uint64_t size, stamp; } n48ic_rel;
 typedef struct {
     int on; n48ic_ent *e; size_t n, c; uint64_t cachedBytes, liveBytes;   // cachedBytes = unused entries; liveBytes = every entry (what the kernel holds for us)
@@ -87,7 +87,9 @@ typedef struct {
 // (Metal 110), which no unproven budget below the old cap would let through.
 #define N48IC_LOW_IDLE_NS   1000000000ULL
 #define N48IC_LOW_CAP       (1024ULL << 20)
-static inline int n48ic_is_unproven(const n48ic_cache *c, const n48ic_ent *e) { return c->twoClass && !e->proven; }
+// Metal 246 (3 Dec 2026): an entry can be put in the unproven class on its own (quick = 1) in a ONE-class cache: WindowServer marks the
+// single-plane (RGBA / BGRA) surfaces it imports, so its decoder pictures (planar YUV, Metal 110) keep the one-class rule.
+static inline int n48ic_is_unproven(const n48ic_cache *c, const n48ic_ent *e) { return (c->twoClass || e->quick) && !e->proven; }
 // An UNUSED entry leaves the unused set (it is taken again, or it is given up).
 static inline void n48ic_cached_sub(n48ic_cache *c, const n48ic_ent *e) { c->cachedBytes -= e->size; if (n48ic_is_unproven(c, e)) c->cachedUnproven -= e->size; }
 
@@ -167,7 +169,7 @@ static inline int n48ic_acquire(n48ic_cache *c, uint32_t id, uint64_t base, uint
 // A fresh import, one reference (the texture that made it).
 static inline void n48ic_add(n48ic_cache *c, uint32_t id, uint64_t base, uint64_t size, void *mem, void *owner) {
     if (c->n == c->c) { c->c = c->c ? c->c * 2 : 16; c->e = (n48ic_ent *)realloc(c->e, c->c * sizeof *c->e); }
-    c->e[c->n++] = (n48ic_ent){ id, base, size, mem, owner, 1, 0, 0, 0 };
+    c->e[c->n++] = (n48ic_ent){ id, base, size, mem, owner, 1, 0, 0, 0, 0 };
     c->liveBytes += size; c->created++;
 }
 // A texture lets go of `mem`. Returns 1 if the entry was found.
@@ -180,7 +182,7 @@ static inline int n48ic_unref(n48ic_cache *c, void *mem, uint64_t now, uint64_t 
                 c->e[i].lastUnref = now; c->cachedBytes += c->e[i].size;
                 if (n48ic_is_unproven(c, &c->e[i])) c->cachedUnproven += c->e[i].size;
                 while (c->cachedUnproven > N48IC_LOW_CAP) {   // Metal 126: the oldest UNPROVEN unused first, inside their own budget
-                    size_t o = c->n; for (size_t k = 0; k < c->n; k++) if (c->e[k].refs == 0 && !c->e[k].stale && !c->e[k].proven && (o == c->n || c->e[k].lastUnref < c->e[o].lastUnref)) o = k;
+                    size_t o = c->n; for (size_t k = 0; k < c->n; k++) if (c->e[k].refs == 0 && !c->e[k].stale && n48ic_is_unproven(c, &c->e[k]) && (o == c->n || c->e[k].lastUnref < c->e[o].lastUnref)) o = k;   // Metal 246: only the unproven CLASS (was: every entry not proven)
                     if (o == c->n) break;
                     n48ic_cached_sub(c, &c->e[o]); c->evCap++; c->evUnprovenCap++; n48ic_release_ent(c, o, stamp);
                 }

@@ -137,6 +137,16 @@ static inline void n48df_submit(n48df_t *s, int slot, uint32_t sid, uint64_t seq
     }
 }
 static inline int n48df_is_superseded(const n48df_t *s, int slot) { return slot >= 0 && slot < N48DF_MAX_SLOTS && s->sup_n[slot] > 0; }
+// Metal 238: a LATER presentable frame of surface `sid` was submitted WITHOUT a slot (dropped: none was free). Every frame of that surface still
+// in flight is as unsafe to show as under n48df_submit: it holds the surface BEFORE the later command buffer's passes (CoreDisplay's GPUPass image
+// without the composite that follows it: the glass strips at the top of the screen dark for one refresh, RX 9060 XT tester 29 Nov 2026; seen once
+// in 14 s on the RX 9070 XT too). The marks cannot be taken back (the dropped frame owns no slot): the caller shows the surface again through
+// the catch-up. Returns how many in-flight frames were marked.
+static inline int n48df_supersede_surface(n48df_t *s, uint32_t sid) {
+    int n = 0; if (!sid) return 0;
+    for (int j = 0; j < N48DF_MAX_SLOTS; j++) if (s->inflight[j] && s->sub_sid[j] == sid && s->sub_seq[j]) { if (s->sup_n[j] < 255) s->sup_n[j]++; n++; }
+    return n;
+}
 // The frame in `slot` failed on the GPU (or is submitted again): every mark it made is taken back (a failed frame shows nothing, so it supersedes nothing); frames already skipped stay skipped.
 static inline void n48df_unsupersede(n48df_t *s, int slot) {
     for (int j = 0; j < N48DF_MAX_SLOTS; j++) if ((s->made[slot] >> j) & 1u) { if (s->sup_n[j]) s->sup_n[j]--; }

@@ -57,6 +57,6 @@ on run
 	-- 6. the one step macOS keeps for the user: allow the framebuffer kext, then restart
 	display dialog "Installation complete." & return & return & "One last step: in the Privacy & Security settings that open now, click \"Allow\" (macOS asks for this only once). Then restart." with title "RDNA4 Install" buttons {"Open Settings"} default button 1 with icon note
 	do shell script "open 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'"
-	set r to button returned of (display dialog "Restart the Mac after you have clicked Allow." with title "RDNA4 Install" buttons {"Later", "Restart"} default button "Restart")
+	set r to button returned of (display dialog "Restart the Mac after you have clicked Allow." & return & return & "Normal at the first start: parts of the screen (the login screen, the window of an app you open for the first time) can look PINK for a few seconds. The driver prepares each of macOS's drawing programs once; the pink goes away by itself and should not come back. If it stays longer than a minute, run RDNA4 Report and send the zip." with title "RDNA4 Install" buttons {"Later", "Restart"} default button "Restart")
 	if r is "Restart" then tell application "System Events" to restart
 end run
