@@ -35,6 +35,11 @@ The installer:
   - **RDNA4 Report**: a report file for bug reports (no serial numbers, user names or other logs);
   - **RDNA4 Uninstall**: uninstall, puts everything back as it was.
 
+**Updating** is RDNA4 Uninstall, then the new version's RDNA4 Install. Your application lists and your choices in RDNA4 Settings
+(the fan choice; on an RX 9060 XT also the test step, with its graphics-clock and hardware-video switches) are kept by the uninstall
+and put back by the install on the same kind of card. An uninstall made by a version before rc6y does not keep the Settings choices:
+pick them once more after that update.
+
 It refuses to run (and changes nothing) on a Mac where the driver was installed by hand, or where OpenCore Vault is on.
 
 ## Optional: AV1 hardware decode and Safari on the GPU (system volume)

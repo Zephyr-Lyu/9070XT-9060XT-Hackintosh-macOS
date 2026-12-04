@@ -292,12 +292,16 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   so the desktop should have acceleration. It keeps the firmware's mode (no rate list, no smaller resolutions, HDR not tried);
   sleep and replugging it are not handled. The RX 9070 XT's HDMI (fourth transmitter) is not covered yet.
   Off: `sudo nvram navi48-nohdmimain=1`.
-- RX 9060 XT, second monitor on HDMI: its own resolutions (rc6x-test, a test DMG on the release page; kernel 0.1.118 + Metal 248;
-  NOT run on any card yet). With `sudo nvram navi48-n44hdmirates=1` the monitor that offered 1920 x 1080 only also lists what its
-  EDID offers up to 3840 x 2400 at 60 Hz (for example 3840 x 2400, 2560 x 1600, 1920 x 1200) and the smaller sizes 1600 x 900 /
-  1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limits: video may be decoded in
-  software while that monitor is not at 1920 x 1080, no HiDPI sizes on it, sleep not handled. If the picture is lost:
-  `sudo nvram navi48-nohdmisizes=1`, restart.
+- RX 9060 XT, second monitor on HDMI: its own resolutions (rc6y-test, a test DMG on the release page; kernel 0.1.118 + Metal 249).
+  On a user's card with rc6x-test the list and every size change worked; going from 3840 x 2160 straight to 3840 x 2400 left a
+  broken picture, which Metal 249 is written to fix (not run on a card yet). With `sudo nvram navi48-n44hdmirates=1` the monitor that
+  offered 1920 x 1080 only also lists what its EDID offers up to 3840 x 2400 at 60 Hz (for example 3840 x 2400, 2560 x 1600, 1920 x 1200) and the smaller sizes 1600 x 900 /
+  1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limits: no HiDPI sizes on it,
+  sleep not handled. If the picture is lost: `sudo nvram navi48-nohdmisizes=1`, restart.
+- Updating keeps the choices made in RDNA4 Settings (installer from rc6y-test on): RDNA4 Uninstall saves the fan settings and, on
+  the RX 9060 XT, the test step; the next RDNA4 Install on the same card puts them back. Before, every update set the RX 9060 XT
+  back to step 4, which means software video and a 200 MHz graphics clock until the step was picked again. The first update from
+  an older version still needs the step picked once (RDNA4 Settings > RX 9060 XT test step).
 - Main DisplayPort monitor black at its top rate (rc6v, untested on that monitor): a rate is listed only if the link carries it at
   the firmware's colour depth or at 8 bits per colour; in the second case the stream is set to 8 bits for that rate (example: a
   2560 x 1440 144 Hz monitor the firmware started at 10 bits on HBR2 now gets 144 Hz at 8 bits). Such rates not listed:

@@ -246,6 +246,72 @@ mark_apps_installed() {
 # user denied (exclude.txt). The copies stay, so a second install finds them too; the next uninstall replaces them.
 USER_APPS="$STATE/user-apps"
 APPS_DIR="$R/usr/local/navi48/apps"
+# rc6y: the choices made in RDNA4 Settings survive RDNA4 Uninstall -> Install (an update). Before that every update put an RX 9060 XT back
+# to step 4 (graphics clock capped at 200 MHz, hardware video off: uninstall deletes the step's NVRAM switches and /usr/local/navi48/nb goes)
+# and dropped the fan choice of an RX 9070 XT. Uninstall writes them to $USER_SET/settings.txt (next to the application lists); install puts
+# them back when the card is the same kind. What is kept: the fan choice (navi48-fan-curve, navi48-fan-zero) on every card; on the
+# RX 9060 XT also the step: the guard's flags always-gfxmax / always-gfxcg / always-idlex (and always-idlex.off, the guard's own verdict)
+# and the two video switches. The one-boot clock switches are armed from the flags, exactly as RDNA4 Settings arms them.
+# The file always mirrors the LAST uninstall (a step 4 card leaves no flags in it), and every line is checked again before it is used.
+USER_SET="$STATE/user-settings"
+NB_DIR="$R/usr/local/navi48/nb"
+nv_get() {   # the value of one NVRAM variable, empty when absent (tests: N48_NVRAM_DIR/<name>)
+  if [ -n "${N48_NVRAM_DIR:-}" ]; then [ -f "$N48_NVRAM_DIR/$1" ] && cat "$N48_NVRAM_DIR/$1" || true; return 0; fi
+  nvram "$1" 2>/dev/null | cut -f2- || true
+}
+set_num_ok() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "${#1}" -le 4 ]; }
+set_value_ok() {   # $1 kind (nvram / flag), $2 name, $3 value, $4 card
+  case "$1:$2" in
+    nvram:navi48-fan-curve) case "$3" in ''|*[!0-9:,]*) return 1 ;; esac; [ "${#3}" -le 96 ] ;;
+    nvram:navi48-fan-zero) [ "$3" = 0 ] || [ "$3" = 1 ] ;;
+    nvram:navi48-gva) [ "$4" = navi44 ] && { [ "$3" = 0 ] || [ "$3" = 1 ]; } ;;
+    nvram:navi48-vcnrt) [ "$4" = navi44 ] && set_num_ok "$3" && [ "$3" -le 3 ] ;;
+    flag:always-gfxmax|flag:always-gfxcg) [ "$4" = navi44 ] && [ -z "$3" ] ;;
+    flag:always-idlex|flag:always-idlex.off) [ "$4" = navi44 ] && set_num_ok "$3" && [ "$3" -ge 1 ] && [ "$3" -le 1023 ] ;;
+    *) return 1 ;;
+  esac
+}
+settings_save() {
+  card=$(card_kind); [ "$card" != none ] || { log "RDNA4 Settings choices: no supported card found, nothing kept"; return 0; }
+  mkdir -p "$USER_SET"; chmod 755 "$USER_SET"; t="$USER_SET/.settings.tmp"
+  { echo "# RDNA4 Settings choices at the last uninstall (put back by the next install on the same kind of card)"; printf 'card\t%s\n' "$card"; } > "$t"
+  n=0
+  for k in navi48-fan-curve navi48-fan-zero navi48-gva navi48-vcnrt; do
+    v=$(nv_get "$k" | tr -d ' \t\r\n')
+    if set_value_ok nvram "$k" "$v" "$card"; then printf 'nvram\t%s\t%s\n' "$k" "$v" >> "$t"; n=$((n + 1)); fi
+  done
+  for f in always-gfxmax always-gfxcg always-idlex always-idlex.off; do
+    [ -f "$NB_DIR/$f" ] && [ ! -L "$NB_DIR/$f" ] || continue
+    v=$(head -1 "$NB_DIR/$f" 2>/dev/null | tr -d ' \t\r\n')
+    if set_value_ok flag "$f" "$v" "$card"; then printf 'flag\t%s\t%s\n' "$f" "$v" >> "$t"; n=$((n + 1)); fi
+  done
+  mv -f "$t" "$USER_SET/settings.txt"; chmod 644 "$USER_SET/settings.txt"
+  log "RDNA4 Settings choices: $n kept in $USER_SET (put back by the next install)"
+  return 0
+}
+settings_restore() {   # $1 = the card kind of this install
+  f="$USER_SET/settings.txt"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  was=$(awk -F'\t' '$1=="card" {print $2; exit}' "$f")
+  [ "$was" = "$1" ] || { log "RDNA4 Settings choices: kept for another kind of card (${was:-unknown}), not put back"; return 0; }
+  n=0; tab=$(printf '\t')
+  while IFS="$tab" read -r kind name val; do
+    case "$kind" in nvram|flag) ;; *) continue ;; esac
+    set_value_ok "$kind" "$name" "$val" "$1" || { log "RDNA4 Settings choices: skipped $kind $name (not a value RDNA4 Settings writes)"; continue; }
+    if [ "$kind" = nvram ]; then sys nvram "$name=$val"; note nvram "$name"
+    else mkdir -p "$NB_DIR"; printf '%s' "$val" > "$NB_DIR/$name"; [ -z "$val" ] || echo >> "$NB_DIR/$name"; chmod 644 "$NB_DIR/$name"; fi
+    n=$((n + 1))
+  done < "$f"
+  # the one-boot clock switches of the step, armed for the next start as RDNA4 Settings arms them (the guard takes them over after a verified boot)
+  if [ "$1" = navi44 ]; then
+    [ -f "$NB_DIR/always-gfxmax" ] && { sys nvram navi48-gfxmax=1; note nvram navi48-gfxmax; }
+    [ -f "$NB_DIR/always-gfxcg" ] && { sys nvram navi48-gfxcg=1; note nvram navi48-gfxcg; }
+    if [ -f "$NB_DIR/always-idlex" ]; then iv=$(head -1 "$NB_DIR/always-idlex" | tr -d ' \t\r\n'); sys nvram "navi48-idlex=$iv"; note nvram navi48-idlex; fi
+  fi
+  [ "$n" -gt 0 ] && log "RDNA4 Settings choices: $n put back from the previous install (change them in RDNA4 Settings at any time)"
+  return 0
+}
+
 # rc6c: games switched by RDNA4 Vulkan Games (rdna4-vk-game.sh replace) point at /usr/local/navi48/vulkan; once that is gone they would
 # not start. Uninstall puts every user's original .app back from ~/Applications/RDNA4 Vulkan/Original apps (backup) (the tool's own
 # "restore": only the game's .app moves; data, saves untouched). Separate copies made with "make" are left; they stop working.
@@ -544,6 +610,7 @@ N48LINKS
   [ -d "$R/usr/local/navi48/desktop" ] && gen_desktop_manifest "$K"
   [ -d "$R/usr/local/navi48/apps" ] && mark_apps_installed
   apps_lists_restore
+  settings_restore "$card"   # rc6y: after the card's defaults, so the user's own choice wins
   # the small apps (RDNA4 Settings / Report / Uninstall) + a copy of these tools, so uninstall works even if the download is deleted
   for a in "$REL"/apps/*.app; do [ -e "$a" ] && copy_tree "$a" "$R/Applications/RDNA4/$(basename "$a")"; done
   [ -d "$R/Applications/RDNA4" ] && xattr -dr com.apple.quarantine "$R/Applications/RDNA4" 2>/dev/null || true
@@ -811,6 +878,7 @@ do_uninstall() {
   fi
 
   apps_lists_save   # 0.1.92: before /usr/local/navi48 goes
+  settings_save     # rc6y: the RDNA4 Settings choices, before the flags and the NVRAM switches go
   vulkan_games_restore   # rc6c: before /usr/local/navi48/vulkan goes
   awk -F'\t' '$1=="efi-file" || $1=="file" {print $2}' "$RECEIPT" | while IFS= read -r f; do
     f=$(map_efi_path "$f")
@@ -832,6 +900,8 @@ case "${1:-}" in
   plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
   install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
   uninstall) do_uninstall ;;
+  settings-save) settings_save ;;                                                    # the two halves of "choices survive an update", for the tests
+  settings-restore) [ $# -eq 2 ] || die "usage: settings-restore <card>"; RECEIPT=${N48_TEST_RECEIPT:-$RECEIPT}; settings_restore "$2" ;;
   system-video) [ $# -eq 2 ] || die "usage: system-video <release-dir>"; do_system_video "$2" ;;
   system-video-remove) [ $# -eq 1 ] || die "usage: system-video-remove"; do_system_video_remove ;;
   manifest) [ $# -eq 2 ] || die "usage: manifest <efi-mount>"

@@ -327,3 +327,34 @@ HDMI monitor (PHY C) had 1920 x 1080 only. In the one-monitor report that connec
   display, sleep.
 - On the RX 9070 XT with two DisplayPort monitors 0.1.118 + Metal 248 run unchanged (4K 160 Hz + 1080p 165 Hz); none of the new
   paths runs in that layout.
+
+## Metal 249 + installer keeps the Settings choices (4 Dec 2026, rc6y-test; first card report on rc6x-test)
+A user's report with rc6x-test (Sapphire RX 9060 XT, 2560 x 1440 main on DisplayPort, a 3840 x 2400 monitor on HDMI, PHY C):
+- Proven on the card: the adopted display lists the monitor's own modes (15), and every size change the kernel was asked for
+  returned 0, among them 3840 x 2400 at 592.5 MHz and 3840 x 2160 at 594 MHz on PHY C with SCDC.
+- Fault 1, broken picture (colour bars and stale frames) after 3840 x 2160 -> 3840 x 2400, four times out of four; 2560 x 1440 ->
+  3840 x 2400 was fine. Cause, in the Metal bundle: the size change takes the scan-out back first (`scanXRevoke`), does the link
+  steps (about 0.4 s) and publishes the new geometry last. The bundle saw the revoke, read the table while it still held the old
+  size, and that read started the 500 ms pause between re-reads (`N48X_GEOM_REFRESH_NS`). The window server's new 3840 x 2400
+  display surfaces arrived inside the pause, matched no display size and were created as ordinary surfaces, so nothing was
+  scanned out and the display stayed on the console buffer.
+  - Metal 249: after a revoke whose re-read shows no change, the table is pending for at most 3 s; while pending a surface of no
+    known display size re-reads it after 20 ms instead of 500 ms. The first read that shows a change ends the pending state
+    (`n48x_geom_pending`, `n48x_geom_refresh_due_p`, `n48x_geom_pend_next` in `n48_m6x.h`; `n48x_revoke_finish_locked` and
+    `n48x_geom_refresh_locked` in `Navi48Device.m`). Test `metal/navi48metal/test-geom249.c`.
+  - With Metal 248 the way round is 2560 x 1440 first, then 3840 x 2400.
+- Fault 2, AV1 and the other codecs decoded in software, graphics slow. NOT the size of the second plane: the 1080p plane check
+  named as a known gap above belongs to the RX 9070 XT's 160 Hz power bracket (`amd/vcn55_dcn.inc`, `amd/vcn60_dcn.inc`). A card
+  with a foreign main display, which is every RX 9060 XT, uses the plain path (`amd/vcn_runtime_dcn.inc`, `displayReason` in
+  `amd/vcn_runtime_pure.h`), and that judges the main display only. The report showed the cause: the test step of RDNA4 Settings
+  was back at step 4 (hardware video switch off, graphics clock clamped at 200 MHz), because RDNA4 Uninstall removed the step's
+  NVRAM switches and flags at every update.
+  - Installer: `settings_save` (in the uninstall) writes the fan curve, the zero-rpm choice and, on the RX 9060 XT, the test
+    step's switches and flags to the state directory; `settings_restore` (in the install) puts them back when the card is the
+    same kind. Every value is checked against a fixed list both times, and nothing else is ever written from that file.
+    Sub-commands `settings-save` / `settings-restore <card>`, test `installer/tests/settings_keep_test.sh`.
+  - An uninstall made by a version before rc6y-test saves nothing, so the step has to be picked once more after the first update.
+- Not proven on a card: Metal 249's path (it does not run with two DisplayPort monitors; on the RX 9070 XT that layout runs
+  unchanged with 249), the save and restore on a real update, hardware video beside the HDMI monitor at a size other than
+  1920 x 1080 at step 7. Still open: HiDPI sizes on the adopted display, sleep, the RX 9070 XT bracket beside an HDMI plane of
+  another size. An idea not written: the kernel publishing the geometry before it takes the scan-out back.

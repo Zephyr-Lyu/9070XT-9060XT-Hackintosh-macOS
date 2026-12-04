@@ -2134,7 +2134,7 @@ typedef struct {
     int revoke_pending; uint64_t retry_ns, revokes, revoke_busy;
 } n48xi_t;
 static struct { n48x_call_t call; n48x_bohandle_t bohandle; n48xi_t i[3]; } N48X;   // N48X.i[inst]
-static struct { uint32_t gen; int okLogged; uint64_t readNs, reads, fails, changes; } N48XG;   // Metal 49: the instance-geometry table's state (gen counts changes of n48x_descs[]); all under N48S.mu
+static struct { uint32_t gen; int okLogged; uint64_t readNs, reads, fails, changes, pendUntilNs, pendStarts; } N48XG;   // Metal 49: the instance-geometry table's state (gen counts changes of n48x_descs[]); all under N48S.mu
 #define N48XI(inst) (N48X.i[(inst)])
 static const char *n48s_reason_name(int r);
 static BOOL n48x_status_locked(int inst, struct n48n_scan_status *st);
@@ -2210,6 +2210,7 @@ static uint32_t n48x_geom_refresh_locked(uint32_t may_mask, const char *why) {
                                                   n48x_descs[1].w, n48x_descs[1].h, n48x_descs[1].pitch_bytes, n48x_descs[2].w, n48x_descs[2].h, n48x_descs[2].pitch_bytes); return 0u; }
     const uint32_t r = n48x_geom_apply(e, n, may_mask), ch = r & 6u;
     if (ch) { N48XG.gen++; N48XG.changes++; }
+    N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 0, ch != 0u, N48XG.readNs);      // Metal 249: the table moved, nothing is pending
     if (ch || (r & ~6u) || !N48XG.okLogged) { N48XG.okLogged = 1; N48LOG("scanout: instance geometry (%s): %d entr%s from the kernel's %s; changed mask %#x, implausible mask %#x, frozen-and-different mask %#x; table now: instance 1 %ux%u pitch %u B slot %llu B, instance 2 %ux%u pitch %u B slot %llu B (generation %u)",
                                                  why, n, n == 1 ? "y" : "ies", N48X_PROP_GEOM, ch, (r >> 8) & 6u, (r >> 16) & 6u, n48x_descs[1].w, n48x_descs[1].h, n48x_descs[1].pitch_bytes, (unsigned long long)n48x_descs[1].slot_bytes,
                                                  n48x_descs[2].w, n48x_descs[2].h, n48x_descs[2].pitch_bytes, (unsigned long long)n48x_descs[2].slot_bytes, N48XG.gen); }
@@ -2638,7 +2639,7 @@ static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, si
             // bundle 15: the surface is a candidate when its size is the DP's plane OR an ENABLED HDMI instance's own geometry (the monitor A's 1920x1080 never matches the DP's plane)
             uint32_t cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);   // Metal 44: also a larger DP surface (scaled)
             // Metal 49: no display has this size. If an enabled HDMI-class instance was never acquired its geometry may be newer in the kernel than in the table (its display came up after the bind): re-read it (rate-limited) and judge again.
-            if (cmask == 0u && n48x_geom_refresh_due(n48x_unbound_mask_locked(), n48_now(), N48XG.readNs) && n48x_geom_refresh_locked(n48x_unbound_mask_locked(), "a surface of no known display size") != 0u)
+            if (cmask == 0u && n48x_geom_refresh_due_p(n48x_unbound_mask_locked(), n48_now(), N48XG.readNs, N48XG.pendUntilNs) && n48x_geom_refresh_locked(n48x_unbound_mask_locked(), "a surface of no known display size") != 0u)
                 cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);
             BOOL size = cmask != 0u, pitch = size && alloc >= (size_t)bpr * h;
             // Reviewer: the backtrace only when the geometry can match, and only POSITIVE verdicts are cached: a display surface whose first texture came from
@@ -2984,7 +2985,8 @@ static void n48x_revoke_finish_locked(int inst) {
     n48df_init(&X->sm, 0); X->sm.presentall = pa;
     X->revoke_pending = 0; X->retry_ns = n48_now() + 200ull * 1000000ull;
     const uint32_t ch = n48x_geom_refresh_locked(1u << inst, "after a size change");
-    N48LOG("scanout (instance %d): slots freed after the size change; UNBOUND again (geometry %s, now %ux%u pitch %u B); the next frame acquires", inst, (ch & (1u << inst)) ? "changed" : "not changed yet",
+    if (!(ch & (1u << inst))) { N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 1, 0, n48_now()); N48XG.pendStarts++; }      // Metal 249: the kernel's table follows the revoke: re-read at the next unknown surface, not half a second later
+    N48LOG("scanout (instance %d): slots freed after the size change; UNBOUND again (geometry %s, now %ux%u pitch %u B); the next frame acquires", inst, (ch & (1u << inst)) ? "changed" : "not changed yet: the table is read again at the next surface of no known display size (Metal 249)",
            n48x_descs[inst].w, n48x_descs[inst].h, n48x_descs[inst].pitch_bytes);
 }
 // A Present answered -ENOENT: is it the kernel's revoke? (one Status call; N48S.mu held)

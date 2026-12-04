@@ -100,6 +100,20 @@ static inline uint32_t n48x_geom_apply(const n48x_geom_ent_t *e, int n, uint32_t
     return r;
 }
 static inline int n48x_geom_refresh_due(uint32_t unbound_enabled_mask, uint64_t now_ns, uint64_t last_ns) { return unbound_enabled_mask != 0u && (last_ns == 0ull || now_ns - last_ns >= N48X_GEOM_REFRESH_NS); }
+/* Metal 249 (4 Dec 2026, a tester's RX 9060 XT: 3840x2160 -> 3840x2400 left the display on the console buffer). The kernel takes an instance back BEFORE it publishes the new geometry
+ * (the revoke opens the size change, the table follows ~0.4 s later). A bundle that noticed the revoke inside that window read the OLD table ("not changed yet"), and that read started
+ * the half-second pause: WindowServer's first surfaces of the new size came inside it, were judged "no display" without a re-read and stayed ordinary surfaces for good.
+ * While such a change is PENDING (pend_until_ns: set at that read, cleared when the table changes; N48X_GEOM_PEND_WINDOW_NS at most) the pause between two reads is N48X_GEOM_PEND_NS. */
+#define N48X_GEOM_PEND_NS        20000000ull
+#define N48X_GEOM_PEND_WINDOW_NS 3000000000ull
+static inline int n48x_geom_pending(uint64_t now_ns, uint64_t pend_until_ns) { return pend_until_ns != 0ull && now_ns < pend_until_ns; }
+static inline int n48x_geom_refresh_due_p(uint32_t unbound_enabled_mask, uint64_t now_ns, uint64_t last_ns, uint64_t pend_until_ns) {
+    if (unbound_enabled_mask == 0u) return 0;
+    if (last_ns == 0ull) return 1;
+    return now_ns - last_ns >= (n48x_geom_pending(now_ns, pend_until_ns) ? N48X_GEOM_PEND_NS : N48X_GEOM_REFRESH_NS);
+}
+/* the pending mark after a read: a size change whose table had not moved yet starts the window; a table that changed ends it; anything else leaves it */
+static inline uint64_t n48x_geom_pend_next(uint64_t pend_until_ns, int after_revoke, int changed, uint64_t now_ns) { return changed ? 0ull : after_revoke ? now_ns + N48X_GEOM_PEND_WINDOW_NS : pend_until_ns; }
 /* A frame passed the size gate under generation `gate_gen`; it may take a slot of an HDMI-class instance only while the table has not changed since (the copy rectangle is the table's). */
 static inline int n48x_geom_gen_ok(uint32_t gate_gen, uint32_t now_gen) { return gate_gen == now_gen; }
 #define N48X_REFRESH_TRIES 8               /* a stale table is re-read at most this many times per frame (n48m6 retry cadence) */
