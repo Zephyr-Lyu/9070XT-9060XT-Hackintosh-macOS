@@ -136,6 +136,15 @@ int main(void) {
         // later DROPPED (no slot): never submitted with a slot -> the earlier frame is NOT skipped
         n48df_t d = active(); int c0 = n48df_pick(&d, all); n48df_submit(&d, c0, 9, 10);       // seq 10 has a slot; seq 11 had none: no submit() call for it
         CHECK("later dropped: the earlier frame still presents", n48df_complete_surf(&d, c0, 0, 10, 9) == 1 && d.superseded == 0, "no skip when the later cb had no slot");
+        // Metal 238: later DROPPED and the caller says so (n48df_supersede_surface): the earlier frame of THAT surface is skipped, others are not
+        {
+            n48df_t g = active(); int g0 = n48df_pick(&g, all), g1 = n48df_pick(&g, all); n48df_submit(&g, g0, 9, 30); n48df_submit(&g, g1, 4, 31);
+            CHECK("238: a dropped later frame marks the in-flight frame of its surface", n48df_supersede_surface(&g, 9) == 1 && n48df_is_superseded(&g, g0) && !n48df_is_superseded(&g, g1), "one frame marked");
+            CHECK("238: the marked frame is skipped, the other surface presents", n48df_complete_surf(&g, g0, 0, 30, 9) == 0 && g.superseded == 1 && g.inflight[g0] == 0 && n48df_complete_surf(&g, g1, 0, 31, 4) == 1, "seq 30 skipped, seq 31 presented");
+            CHECK("238: nothing in flight / surface 0 marks nothing", n48df_supersede_surface(&g, 9) == 0 && n48df_supersede_surface(&g, 0) == 0, "0 marked");
+            int g2 = n48df_pick(&g, all); n48df_submit(&g, g2, 9, 32);
+            CHECK("238: the slot is clean for its next frame", !n48df_is_superseded(&g, g2) && n48df_complete_surf(&g, g2, 0, 32, 9) == 1, "seq 32 presented");
+        }
         // later FAILED (GPU error): the frame that failed is forgotten, so a still-pending earlier frame presents
         n48df_t f2 = active(); int e0 = n48df_pick(&f2, all), e1 = n48df_pick(&f2, all); n48df_submit(&f2, e0, 3, 20); n48df_submit(&f2, e1, 3, 21);
         CHECK("later failed first: gpu_fail counted, nothing presented", n48df_complete_surf(&f2, e1, -4, 21, 3) == 0 && f2.gpu_fail == 1 && f2.superseded == 0, "seq 21 failed");

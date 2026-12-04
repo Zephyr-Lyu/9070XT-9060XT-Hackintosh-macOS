@@ -856,8 +856,14 @@ void RDNA4FB::probeEDID() {
 				// Power targets the selected sink even if extension acquisition fails.
 				sinkAuxInst = inst;
 				sinkAuxValid = true;
-				if(cacheAuxEDID(inst, edid))
+				if(cacheAuxEDID(inst, edid)) {
+					// 0.0.48: the COMPLETE EDID next to the base block ("EDID,AUX<n>" stays 128 bytes: every reader of it expects that).
+					// The kernel driver builds the main monitor's own rate list from it (Navi48MainRates.h): with the base block alone a
+					// monitor whose high rates are in the extension listed 60 Hz only (GB-2717FF alone on DisplayPort, 4 Dec 2026).
+					snprintf(key, sizeof(key), "EDID,%s%u-Full", bus, inst);
+					setProperty(key, edidData, static_cast<unsigned int>(edidLen));
 					captureDpcdCapabilities(inst, edid);
+				}
 			} else {
 				// Preserve the HDMI/DVI hardware-I2C path and its existing scope.
 				memcpy(edidData, edid, 128);
@@ -1970,7 +1976,7 @@ IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
 			return kIOReturnUnsupported;
 		if (cursorScaleLogs < 3) {
 			cursorScaleLogs++;
-			FBLOG("cursor: image %ux%u scaled %u/%u -> %ux%u (drawing size above the panel)", w, h, cursorRatio.num, cursorRatio.den, sw, sh);
+			FBLOG("cursor: image %ux%u scaled %u/%u -> %ux%u (the drawing size is not the panel's)", w, h, cursorRatio.num, cursorRatio.den, sw, sh);
 		}
 		pixels = cursorScaled; w = sw; h = sh;
 	}
@@ -2580,7 +2586,12 @@ bool RDNA4FB::start(IOService *provider) {
 		if (!hidpiSet && rdna4_navi48_defaults(provider)) hidpi = 2u;   // 0.0.26: the default only on the proven Navi 48
 		if (!hidpiSet && rdna4_hidpi_default(provider)) hidpi = 2u;     // 0.0.33: and on every other RDNA4 card we drive (RX 9060 XT), for any monitor
 		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 0.0.17: 1 = 5120 x 2880 only, 2 = all three sizes
-		mainSwitch = rdna4_nvram_decimal("navi48-mainrates") == 1u ? 1u : 0u;   // 0.0.33: the unqualified monitor's own rates (the bring-up kext's table)
+		mainSwitch = rdna4_nvram_decimal("navi48-mainrates") == 1u ? 1u : 0u;
+		// 0.0.45: on by default on the RX 9060 XT (1002:7590), as the bring-up kext's half has been since kernel 0.1.93; the list appears
+		// only when the kext hands over a table of >= 2 rates. NVRAM navi48-nomainrates=1 = off (the kext's own switch-off name).
+		// 0.0.46: ... and on every other RDNA4 card (kernel 0.1.108): an unqualified monitor on an RX 9070 XT listed ONE mode and no refresh rate
+		// menu (XFX RX 9070 XT + LG 2560 x 1440 144 Hz, 4 Dec 2026). The qualified monitor is not touched (OpTable is refused for it below).
+		if (!mainSwitch && rdna4_nvram_decimal("navi48-nomainrates") != 1u) mainSwitch = 1u;   // 0.0.33: the unqualified monitor's own rates (the bring-up kext's table)
 	}
 
 	uint32_t hwcur = 0;
@@ -2601,7 +2612,7 @@ bool RDNA4FB::start(IOService *provider) {
 	// 0.0.34: the drawing sizes and their aperture need the PANEL size, known only from here on (0.0.33 sized them before
 	// captureConsoleInfo(): fbWidth was 0, so no aperture and no HiDPI sizes at all, also on the qualified 4K monitor).
 	{
-		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // 0.0.33: the steps of THIS panel (used when the monitor is not the qualified one)
+		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // 0.0.33: the steps of THIS panel (used when the monitor is not the qualified one); 0.0.47: below 3840 wide the plain smaller resolutions
 		if (genSizes.count) {
 			char t[160]; size_t at = 0; t[0] = 0;
 			for (unsigned i = 0; i < genSizes.count && at < sizeof(t); ++i)

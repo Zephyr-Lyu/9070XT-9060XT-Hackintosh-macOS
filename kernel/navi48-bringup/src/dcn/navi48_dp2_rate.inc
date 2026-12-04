@@ -113,8 +113,10 @@ bool dp2RateBusy() { return __atomic_load_n(&gDp2RateBusy, __ATOMIC_ACQUIRE) != 
 uint32_t dp2RateMode() { return dp2e::gRateMode; }
 uint32_t dp2LinkKhz() { return dp2e::gUp ? dp2e::gLinkKhz : 0u; }
 // 869 (S3b): the run-time mode table as the display nub and the vblank sampler need it
-bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out) { return s && n48dp2m::row_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, ordinal, out); }      // 884: + the drawing sizes
-bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id) { return s && n48dp2m::offered_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, id) && n48dp2m::offered_by_sink(dp2e::gModes, dp2e::gSinkMask, n48dp2m::rate_of(id)); }
+// 0.1.105: while the HDMI row runs with gHdmiSizes, rows of another size are judged against the plane's buffers (4K60 behind a 1080p snapshot)
+uint64_t dp2RowBufBytes() { return (dp2e::gHdmiLive && dp2e::gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull; }
+bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out) { return s && n48dp2m::row_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, ordinal, out, dp2RowBufBytes()); }      // 884: + the drawing sizes
+bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id) { return s && n48dp2m::offered_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, id, dp2RowBufBytes()) && n48dp2m::offered_by_sink(dp2e::gModes, dp2e::gSinkMask, n48dp2m::rate_of(id)); }
 // 884: the drawing-size step macOS selected for the second display (0 = the plane's size); the switch that lists the steps. Nothing is programmed by either.
 uint32_t dp2DrawSize() { return dp2e::gDrawSize; }
 void dp2SetDrawSize(uint32_t step) { dp2e::gDrawSize = step <= n48dp2m::kDrawSteps ? step : 0u; }

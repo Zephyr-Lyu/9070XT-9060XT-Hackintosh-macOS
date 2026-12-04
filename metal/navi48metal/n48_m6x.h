@@ -127,8 +127,18 @@ static inline uint32_t n48x_classify_mask(uint32_t dp_w, uint32_t dp_h, uint32_t
  * exactly the plane's aspect ratio, is strictly larger, is at most twice as wide (one linear blit averages 2x2 texels: a larger factor would alias), and its rows are tightly 4 bytes per texel.
  * scale_on = the feature switch (kill file absent). */
 #define N48X_NOSCALE_FILE "/private/tmp/n48m-noscale"
+/* Metal 247 (4 Dec 2026): ALSO A DISPLAY SURFACE SMALLER THAN THE PLANE, on a plane below 3840 wide. RDNA4FB 0.0.47 lists the usual lower resolutions of such a panel
+ * (hidpigen.hpp down_sizes_for: 1920x1080, 1600x900, 1280x720 on a 2560x1440 monitor), as a real Mac does under "Show all resolutions"; macOS then draws the desktop at that
+ * size and the same linear blit brings the frame UP to the plane (n48s_record_scaled blits the whole surface onto the whole plane, whatever the two sizes are). The rule is
+ * hidpigen.hpp's down_ok with the classifier's own floor (n48s_classify takes nothing below 1024 x 600): the plane's exact aspect, at least a third of its width, a width in
+ * steps of 4 and an even height. A plane from 3840 wide keeps exactly the rule above (its smaller "looks like" sizes are the HiDPI ones). Kill file: N48X_NOSCALE_FILE as before. */
+static inline int n48x_down_ok(uint32_t pw, uint32_t ph, uint32_t w, uint32_t h) {
+    return pw != 0u && ph != 0u && pw < 3840u && w >= 1024u && h >= 600u && w < pw && h < ph && (uint64_t)w * 3u >= pw && (uint64_t)w * ph == (uint64_t)h * pw && (w & 3u) == 0u && (h & 1u) == 0u;
+}
 static inline int n48x_dp_scaled_ok(uint32_t dp_w, uint32_t dp_h, uint32_t w, uint32_t h, uint32_t bpr) {
-    return dp_w != 0u && dp_h != 0u && w > dp_w && h > dp_h && w <= dp_w * 2u && (uint64_t)w * dp_h == (uint64_t)h * dp_w && bpr == w * 4u;
+    if (dp_w == 0u || dp_h == 0u || bpr != w * 4u) return 0;
+    if (w > dp_w && h > dp_h && w <= dp_w * 2u && (uint64_t)w * dp_h == (uint64_t)h * dp_w) return 1;
+    return n48x_down_ok(dp_w, dp_h, w, h);      /* Metal 247 */
 }
 /* Metal 50 (roadmap-4k160, 12 Nov 2026): THE SAME for an HDMI-class instance. Navi48Framebuffer 0.0.11 can publish drawing sizes larger than the instance's plane (the second display's HiDPI steps); the plane,
  * the slots and the kernel stay as they are and the frame is downsized into the instance's slot. The rule is the DP's, against the instance's own geometry (the kernel's table since Metal 49). */

@@ -486,7 +486,7 @@ public:
 	n48mainrates::Row mainRows[n48mainrates::kMaxRows] {};
 	volatile uint32_t mainRowCount {0};
 	volatile uint32_t listServed {0};      // macOS asked for the mode list: from now on the list never changes
-	uint32_t mainSwitch {0};               // NVRAM navi48-mainrates=1 (read in start())
+	uint32_t mainSwitch {0};               // NVRAM navi48-mainrates=1, or an RX 9060 XT without navi48-nomainrates=1 (0.0.45; read in start())
 	volatile uint32_t mainNowId {0}, mainNowMilliHz {0};
 	// 0.0.39 (S3 resume): this boot is armed for the kernel driver's S3 resume (initForPM); the last power request was "system sleep" (0)
 	bool s3ResumeBoot {false}, s3WasAsleep {false};

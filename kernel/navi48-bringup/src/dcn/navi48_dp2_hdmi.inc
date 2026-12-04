@@ -110,6 +110,7 @@ bool run_hdmi_up(Ctx &c) {
 }   // namespace dp2e
 
 void dp2SetHdmiAllowed(bool on) { dp2e::gHdmiAllowed = on ? 1u : 0u; }
+void dp2SetHdmiSizes(bool on) { dp2e::gHdmiSizes = on ? 1u : 0u; dp2e::gIdleBig = on ? 1u : 0u; }
 bool dp2HdmiLive() { return dp2e::gHdmiLive != 0u; }
 
 // ---- hp3 (stage P3 / H2): a rate change of the slot while it drives the HDMI connector (navi48_dp2_hdmi_rate_pure.h builds the plan) ----------------------------------
@@ -183,19 +184,44 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     if (!gUp || !gHdmiLive || !dp2PlaneActive() || !gRateMode) return stop(c, N48DP2_STATE, 151, 0, gHdmiLive, gRateMode);
     if (!n48dp2r::find(gModes, mode)) return stop(c, N48DP2_BAD_ARG, 152, 0, mode);
     if (mode == gRateMode) return true;
-    if (n48dp2r::size_differs(gModes, mode, gRateMode)) return stop(c, N48DP2_RATE, 153, 0, mode);      // a change of size is the DP engine's (919), not HDMI's yet
+    const bool resize = n48dp2r::size_differs(gModes, mode, gRateMode);      // 0.1.105: a change of size (4K60) only with gHdmiSizes (RX 9070 / 9070 XT)
+    if (resize && !gHdmiSizes) return stop(c, N48DP2_RATE, 153, 0, mode);
     if (gRateMode == 1u && !gBoot60.valid) {      // the image of mode 1 (the way back) is read from the registers once, as the DP engine does
         RateRun x{ c.r, us_now() + 1000000ull, false, false, 0u };
         if (!rate_capture60(x)) { c.faulted = true; return false; }
     }
-    struct Work { ModeSet::Plan scratch; n48dp2r::Plan plan, back; };
+    struct Work { ModeSet::Plan scratch; n48dp2r::Plan plan, back; n48d1_geom ng, og; ModeSet::Step ex[n48dp2r::kSizeSteps], exb[n48dp2r::kSizeSteps]; };
     Work *w = static_cast<Work *>(IOMalloc(sizeof(Work)));
     if (!w) return stop(c, N48DP2_STATE, 154);
     struct Free { Work *w; ~Free() { IOFree(w, sizeof(Work)); } } freeWork{ w };
     const uint32_t from = gRateMode;
     const n48dp2r::Image *b60 = gBoot60.valid ? &gBoot60 : nullptr;
-    const n48dp2r::Why why = n48dp2hr::build(gModes, mode, from, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->plan);
-    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2hr::build(gModes, from, mode, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->back) : why;
+    {   // 0.1.105: the display clock. The model wants DISPCLK >= ~1.045 x the pixel clock for one pipe (4K60 594 MHz: 620.7 MHz). The firmware runs 600 MHz
+        // beside the main display at 60 Hz and 750 MHz beside it at 160 Hz: a mode above 600 MHz of DISPCLK is taken only while the clock that runs carries it.
+        Edid::DetailedTiming tt{};
+        const uint32_t need = n48dp2r::timing(gModes, mode, tt) ? (uint32_t)(((uint64_t)tt.pixelClockKHz * 1045ull + 999ull) / 1000ull) : 0u;
+        if (need > 600000u) {
+            const n48dal::Decoded d = n48dal::decode_clocks(amdgpu::RREG32(*gDcn.dev, n48dal::kRegPllReq), amdgpu::RREG32(*gDcn.dev, n48dal::kRegDfs0),
+                                                            amdgpu::RREG32(*gDcn.dev, n48dal::kRegDfs1), amdgpu::RREG32(*gDcn.dev, n48dal::kRegDentist));
+            if (!d.ok || d.dispKhz < need) {
+                N48LOG("DP2 HDMI rate: mode %u (%u kHz) needs DISPCLK >= %u kHz, it runs %u kHz (read %u): refused (the main display at its high rate raises it)", mode, tt.pixelClockKHz, need, d.dispKhz, d.ok ? 1u : 0u);
+                return stop(c, N48DP2_RATE, 159, 0, d.dispKhz, need);
+            }
+        }
+    }
+    uint32_t nex = 0u, nexb = 0u;
+    if (resize) {      // 919's way, on the HDMI row: the plane's size on the same buffers; the way back is the geometry in force now
+        w->og = gD1Geom;
+        const bool haveNew = (mode == 1u && gD1BaseValid) ? (w->ng = gD1Base, true) : n48dp2r::mode_geom(gModes, mode, b60, w->ng);
+        if (!haveNew || w->ng.frame_bytes > gD1Geom.surf.buf_bytes) {
+            N48LOG("DP2 HDMI rate: mode %u -> %u is a change of SIZE: refused (%s; frame %u bytes, buffers %u)", from, mode, haveNew ? "its frame does not fit the plane's buffers" : "no plane geometry for it",
+                   haveNew ? w->ng.frame_bytes : 0u, gD1Geom.surf.buf_bytes);
+            return stop(c, N48DP2_RATE, haveNew ? 158u : 157u, 0, haveNew ? w->ng.frame_bytes : 0u, gD1Geom.surf.buf_bytes);
+        }
+        nex = n48dp2r::size_steps(w->ng, w->ex); nexb = n48dp2r::size_steps(w->og, w->exb);
+    }
+    const n48dp2r::Why why = n48dp2hr::build(gModes, mode, from, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->plan, resize ? w->ex : nullptr, nex);
+    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2hr::build(gModes, from, mode, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->back, resize ? w->exb : nullptr, nexb) : why;
     if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) return stop(c, N48DP2_RATE, 160u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack), 0, mode, gHdmiLimitKhz);
     for (int k = 0; k < 2; ++k) {      // BOTH directions are judged by the allow-list before the first write
         const n48dp2r::Plan &p = k ? w->back : w->plan;
@@ -208,9 +234,18 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     }
     N48LOG("DP2 HDMI rate: mode %u -> %u (%u kHz, %u x %u, %u mHz); %u steps; sink SCDC %u, limit %u kHz", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
            n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal), w->plan.count, gHdmiScdc, gHdmiLimitKhz);
+    if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
+        if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
+        __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);
+        (void)scanXRevoke(1u);
+        N48LOG("DP2 HDMI rate: mode %u -> %u changes the SIZE %ux%u -> %ux%u (pitch %u -> %u bytes; the buffers stay, %u bytes)", from, mode, w->og.surf.w, w->og.surf.h, w->ng.surf.w, w->ng.surf.h,
+               w->og.surf.pitch_bytes, w->ng.surf.pitch_bytes, gD1Geom.surf.buf_bytes);
+    }
     __atomic_store_n(&gDp2RateBusy, 1u, __ATOMIC_RELEASE);      // no vblank sample of this display while its raster moves
     c.r->rate_mutated = 1u;
     bool ok = hdmi_plan_run(c, w->plan, 151) && hdmi_measure(c, w->plan, 155);
+    if (ok && resize && !d1GeomResize(w->ng)) N48LOG("DP2 HDMI rate: the plane runs %ux%u but the geometry could not be recorded (the bundle's acquire will refuse until a restart)", w->ng.surf.w, w->ng.surf.h);
+    if (resize) __atomic_store_n(&gDp2Resizing, 0u, __ATOMIC_RELEASE);
     if (ok) gRateMode = mode;
     else {
         const Navi48Dp2Report keep = *c.r; c.faulted = false;

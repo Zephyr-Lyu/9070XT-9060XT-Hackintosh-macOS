@@ -53,10 +53,61 @@ constexpr uint32_t nearest_lw(uint32_t w, uint32_t h, uint32_t num, uint32_t den
 	return 0u;
 }
 
-// The steps for a w x h panel, ascending, without duplicates.
+// ---- 0.0.47: plain resolutions SMALLER than the panel, for panels below 3840 wide ------------------------------------------------------------
+// 4 Dec 2026 (owner, a tester's LG 2560 x 1440 on an XFX RX 9070 XT): Displays > "Show all resolutions" listed ONE entry. A real Mac lists the
+// usual smaller resolutions there (1920 x 1080, 1600 x 900, 1280 x 720 ...), scaled up to the panel by the GPU. Here they are drawing sizes like
+// the HiDPI ones, only smaller than the panel: macOS draws that many pixels and the presentation path (Metal bundle 247: one linear blit)
+// brings them UP to the panel. Nothing of the link, the timing or the panel changes, so every size works at every refresh rate.
+// The sizes: the well-known ones of the panel's EXACT aspect ratio, at least a third of its width and 1024 x 600 (the Metal bundle's classifier
+// takes no display surface below that); a panel of another aspect (21:9 ...) gets
+// "about 3/4" and "about 1/2" with a whole, even height. At most kMaxSizes, the largest ones, ascending.
+struct Std { uint16_t w, h; };
+constexpr Std kStd[] = {
+	{3200, 1800}, {2560, 1440}, {2048, 1152}, {1920, 1080}, {1600, 900}, {1280, 720}, {1024, 576},     // 16:9
+	{2560, 1600}, {1920, 1200}, {1680, 1050}, {1440, 900}, {1280, 800}, {1024, 640},                   // 16:10
+	{2580, 1080}, {1720, 720},                                                                         // 43:18 (3440 x 1440)
+	{1920, 810}, {1280, 540},                                                                          // 64:27 (2560 x 1080)
+	{1600, 1200}, {1280, 960}, {1024, 768}, {1280, 1024},                                              // 4:3, 5:4
+};
+constexpr bool down_ok(uint32_t w, uint32_t h, uint32_t dw, uint32_t dh) {
+	return w != 0u && h != 0u && dw >= 1024u && dh >= 600u && dw < w && dh < h && (uint64_t)dw * 3u >= w && (uint64_t)dw * h == (uint64_t)dh * w && dw % 4u == 0u && dh % 2u == 0u;
+}
+// The size nearest to num/den of the panel width (8-pixel steps, within 1/16 of the width) that passes down_ok; {0,0} = none.
+constexpr Size down_near(uint32_t w, uint32_t h, uint32_t num, uint32_t den) {
+	const uint32_t target = (uint32_t)(((uint64_t)w * num + den / 2u) / den) & ~7u;
+	for (uint32_t d = 0; d <= w / 16u; d += 8u) {
+		for (int sgn = 0; sgn < 2; ++sgn) {
+			if (sgn && (!d || target <= d)) continue;
+			const uint32_t dw = sgn ? target - d : target + d;
+			const uint64_t n = (uint64_t)dw * h;
+			if (n % w == 0u && down_ok(w, h, dw, (uint32_t)(n / w))) return Size{dw, (uint32_t)(n / w)};
+		}
+	}
+	return Size{0u, 0u};
+}
+inline Sizes down_sizes_for(uint32_t w, uint32_t h) {
+	Sizes s{0u, {}};
+	if (!w || !h || w >= kMinPanelW) return s;
+	auto put = [&](Size d) {      // ascending, no duplicates, the kMaxSizes largest
+		if (!d.width) return;
+		unsigned at = 0;
+		while (at < s.count && s.size[at].width < d.width) ++at;
+		if (at < s.count && s.size[at].width == d.width) return;
+		if (s.count == kMaxSizes) { if (at == 0u) return; for (unsigned i = 1; i < at; ++i) s.size[i - 1u] = s.size[i]; s.size[at - 1u] = d; return; }
+		for (unsigned i = s.count; i > at; --i) s.size[i] = s.size[i - 1u];
+		s.size[at] = d; ++s.count;
+	};
+	for (const Std &k : kStd) if (down_ok(w, h, k.w, k.h)) put(Size{k.w, k.h});
+	if (s.count == 0u) { put(down_near(w, h, 3u, 4u)); put(down_near(w, h, 1u, 2u)); }      // an aspect the table does not know
+	return s;
+}
+
+// The steps for a w x h panel, ascending, without duplicates: the HiDPI steps (larger) on a panel from 3840 wide, the plain smaller
+// resolutions (0.0.47) on every narrower one.
 inline Sizes sizes_for(uint32_t w, uint32_t h) {
 	Sizes s{0u, {}};
-	if (w < kMinPanelW || !h) return s;
+	if (!h) return s;
+	if (w < kMinPanelW) return down_sizes_for(w, h);
 	static const uint32_t num[] = {2u, 3u, 5u, 7u}, den[] = {3u, 4u, 6u, 8u};
 	for (unsigned i = 0; i < 4u && s.count < kMaxSizes; ++i) {
 		const uint32_t lw = nearest_lw(w, h, num[i], den[i]);
@@ -67,7 +118,6 @@ inline Sizes sizes_for(uint32_t w, uint32_t h) {
 	}
 	return s;
 }
-
 // The largest size (the aperture is allocated for it); {0,0} when there is none.
 inline Size largest(const Sizes &s) { return s.count ? s.size[s.count - 1u] : Size{0u, 0u}; }
 // Size of index 1..count (index 0 = the panel itself).

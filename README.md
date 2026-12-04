@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6r.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6t.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -271,10 +271,15 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
 - RX 9060 XT (Navi 44, experimental, one tester's card): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
-  every app on its own GPU queue. Open: the main monitor stays at the refresh rate the firmware set (for example 120 Hz on a
-  180 Hz monitor: the rate list for monitors the driver was not tuned on is written but not yet tested), and single frames where
+  every app on its own GPU queue. The monitor's own refresh rates and hardware video at them are automatic since rc6t (75 Hz was
+  proven on the tester's card with rc6q-test switches; the automatic choice has not run on an RX 9060 XT yet). Open: single frames where
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s
   while its shader is translated (the public package ships no ready-made shader cache).
+- Monitors the driver was not developed on (rc6t): the refresh rate menu lists the monitor's own rates from its EDID, and "Show all
+  resolutions" lists smaller resolutions on monitors below 4K. Tested on ONE such monitor (1920 x 1080, DisplayPort, 60-165 Hz).
+  A rate is listed only when the card's display clocks and the link the firmware trained carry it; rates a monitor describes only
+  in a DisplayID block are not read yet; video at those rates is not tested. Still one rate only? Send RDNA4 Report.
+  Off: `sudo nvram navi48-nomainrates=1`, restart.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.

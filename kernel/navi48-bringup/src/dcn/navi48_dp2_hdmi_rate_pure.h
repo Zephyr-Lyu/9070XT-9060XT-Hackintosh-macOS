@@ -28,7 +28,10 @@ constexpr uint32_t sink_limit_khz(bool hasHf, uint32_t hfMaxTmdsKhz, bool scdc) 
 constexpr uint32_t link_khz_for(uint32_t pixKhz) { return (uint32_t)(((uint64_t)pixKhz * 24ull + 31ull) / 32ull); }
 
 // The plan of a change mode `from` -> `mode` of the table, on the HDMI row. Why::Ok or the reason nothing is planned.
-inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from, const n48dp2r::Image *boot60, bool scdc, uint32_t limitKhz, ModeSet::Plan &scratch, n48dp2r::Plan &out) {
+// 0.1.105: extra / nextra = the plane registers of a new size (n48dp2r::size_steps), placed by the builder under the OTG update lock as in the
+// DisplayPort plan (919); nullptr / 0 = a change of rate on the same plane, bit for bit the plan before.
+inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from, const n48dp2r::Image *boot60, bool scdc, uint32_t limitKhz, ModeSet::Plan &scratch, n48dp2r::Plan &out,
+                          const ModeSet::Step *extra = nullptr, size_t nextra = 0u) {
     using namespace n48dp2r;
     out = {};
     if (!find(tb, mode) || !find(tb, from)) return Why::Mode;
@@ -41,6 +44,7 @@ inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from
     else { img = find(tb, mode)->image; if (!image_matches(img, t.to)) return Why::Image; }
     t.otg = t.opp = t.hubp = (uint8_t)kPipe; t.dig = t.link = n48dp2h::kDig; t.hpd = n48dp2h::kHpdSel; t.ddcLine = 3u;
     t.encoderObjId = 0x2220u; t.connectorObjId = 0x340cu; t.sinkScdc = scdc; t.dp = false;
+    t.extra = extra; t.nextra = extra ? nextra : 0u;
     const char *why = nullptr;
     if (!ModeSet::build(t, scratch, &why) || scratch.ncmds != (size_t)Cmd::Count) return Why::Builder;
     auto append = [&](const ModeSet::Step &s, uint32_t zero) { if (out.count >= kMaxSteps) return false; out.steps[out.count++] = { s, zero }; return true; };

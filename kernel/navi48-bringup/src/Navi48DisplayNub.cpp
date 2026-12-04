@@ -209,6 +209,7 @@ const N48DispOps4 gDp2Ops4 = {
 	op_snapshot, op_power, op_trace, op4_mode_at, op4_set_mode, op4_mode_state, op4_edid_block, op5_conn_state, op5_watch, { nullptr }
 };
 
+#include "dcn/navi48_hdmic_hidpi.inc"   // 0.1.105: HDMI second monitors (RX 9060 XT PHY C, RX 9070 XT monitor B): drawing sizes (HiDPI)
 // HDMI40-BEGIN
 #include "dcn/navi48_hdmiedid_nub.inc"
 
@@ -458,6 +459,7 @@ void Navi48DisplayNub::shutdown() {
 IOReturn Navi48DisplayNub::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2, void *param3, void *param4) {
 	if (functionName && functionName->isEqualTo(N48_DISP_FN_SYMBOL4)) {      // 865: only the second DisplayPort display has an ABI-4 table; every other nub answers "unsupported" (the aux then asks the old symbol)
 		if (!param1) return kIOReturnBadArgument;
+		if (hdmic_hidpi_nub((void *)this)) { *(const N48DispOps4 **)param1 = &gHdmicOps4; FBLOG("HDMI second display: ABI-4 table with drawing sizes (HiDPI) handed to the aux framebuffer"); return kIOReturnSuccess; }   // 0.1.105
 // HDMI40-BEGIN
 		if (hdmi_edid_nub((void *)this)) { *(const N48DispOps4 **)param1 = &gHdmiEdidOps; return kIOReturnSuccess; }
 // HDMI40-END

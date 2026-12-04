@@ -331,7 +331,8 @@ bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
 constexpr uint32_t kDp2NoConnector = 0xffffffffu;
 bool dp2IdleWanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink);
 bool dp2IdleSlot(); uint32_t dp2IdleConnector();
-void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
+void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+void dp2SetHdmiSizes(bool on);   // 0.1.105: the HDMI row may change the plane's size (4K60) and the idle slot gets 4K buffers   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
 // 864 (C3 S2b): the second DisplayPort display's refresh rate. mode 1..4 = 60 / 120 / 144 / 165 Hz; waitMs = how long to wait for a running 4K transition.
 void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);
 uint32_t dp2RateMode();   // the verified mode (0 = unknown after a failed change)

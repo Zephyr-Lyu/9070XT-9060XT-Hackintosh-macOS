@@ -64,6 +64,12 @@ n48d1_geom gD1Base = N48D1_GEOM_1080P60_INIT; uint32_t gD1BaseValid = 0;      //
 uint32_t gDrawSizes = 0, gDrawSize = 0;      // 884: the second display's drawing sizes are listed (the boot switch); the step macOS selected (0 = the plane's size)
 uint32_t gBaseOnly = 0;      // 879: the mode table keeps the base mode only (the second display beside a foreign main: the firmware's display clock is the foreign display's)
 n48d1_geom gBaseScratch = N48D1_GEOM_1080P60_INIT;      // stage_base's work area (single flight under the engine's flags; never on the kernel stack)
+// 0.1.105 (HDMI 4K60 on the slot's HDMI row): gHdmiSizes = the HDMI row's table also lists the monitor's timings of OTHER sizes that fit the plane's
+// buffers, and its rate change may change the plane's size (RX 9070 / 9070 XT; NVRAM navi48-nohdmisizes=1 = off, the table of the plane's size only).
+// gIdleBig: the idle slot's plane gets buffers for the largest plane pipe 1 builds (3840 x 2160: two of 33 MiB instead of two of 8 MiB), so that an
+// HDMI monitor plugged later can be taken to 4K; the raster, the plane and every register stay those of the typed 1920x1080@60 bring-up.
+uint32_t gHdmiSizes = 0, gIdleBig = 0;
+constexpr uint32_t kBigPlaneW = 3840u, kBigPlaneH = 2160u;
 bool model_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img);      // navi48_dp2_model.inc
 n48dp2r::Table gModes{};     // 869 (S3b): the display's modes, built from its EDID with the display model when the link comes up (modes_build)
 uint32_t gModelRuns = 0, gModelFails = 0;
@@ -503,6 +509,10 @@ bool stage_base(Ctx &c) {
     n48dp2r::BaseWhy why = n48dp2r::BaseWhy::Default;
     if (have) why = n48dp2r::base_geometry(cand, c.plan.link_khz, false, model_plan, gBaseScratch, &makeRc);
     else gBaseScratch = n48d1_geom_1080p60;
+    if (gIdleBig && gEdidLen == 0u) {      // 0.1.105: the idle slot (no display): room for a 4K plane behind the typed raster (only buf_bytes moves)
+        const uint64_t big = (n48dp2m::frame_bytes(kBigPlaneW, kBigPlaneH) + 0xFFFFull) & ~0xFFFFull;
+        if (big > gBaseScratch.surf.buf_bytes) gBaseScratch.surf.buf_bytes = (uint32_t)big;
+    }
     const bool own = why == n48dp2r::BaseWhy::Ok;
     N48LOG("DP2 base timing: candidate %ux%u %u.%03u Hz %u kHz (totals %ux%u) from %s -> %s%s (geometry verdict %u); the pipe comes up at %ux%u, %u model field(s)",
            cand.hActive, cand.vActive, cand.refreshMilliHz() / 1000u, cand.refreshMilliHz() % 1000u, cand.pixelClockKHz, cand.hTotal(), cand.vTotal(),

@@ -18,8 +18,10 @@ struct Ratio { uint32_t num, den; };   // panel / drawing; {1,1} = no scaling
 
 // The ratio for a drawing width over a panel width. Anything that is not a real reduction (or is beyond 1/2, which the
 // mode list never publishes) is no scaling.
+// 0.0.47: a drawing SMALLER than the panel (a plain lower resolution, hidpigen.hpp down_sizes_for; never below a third of the panel) is an
+// enlargement: num > den. The position and the image code below are the same arithmetic (an area average is exact in both directions).
 inline Ratio ratio(uint32_t panelWidth, uint32_t drawWidth) {
-	if (panelWidth == 0 || drawWidth <= panelWidth || drawWidth > panelWidth * 2u) return Ratio{1, 1};
+	if (panelWidth == 0 || drawWidth == 0 || drawWidth == panelWidth || drawWidth > panelWidth * 2u || drawWidth * 3u < panelWidth) return Ratio{1, 1};
 	uint32_t a = panelWidth, b = drawWidth;
 	while (b) { const uint32_t t = a % b; a = b; b = t; }   // reduce: 3840 / 5120 -> 3 / 4
 	return Ratio{panelWidth / a, drawWidth / a};
@@ -42,7 +44,7 @@ inline uint32_t length(uint32_t n, Ratio r) {
 // src: w x h tightly packed ARGB. dst: capacity cap x cap texels, written tightly packed at (*ow) x (*oh).
 // Returns false (nothing written) when the result would not fit or the input is empty.
 inline bool image(const uint32_t *src, uint32_t w, uint32_t h, Ratio r, uint32_t *dst, uint32_t cap, uint32_t *ow, uint32_t *oh) {
-	if (!src || !dst || !ow || !oh || w == 0 || h == 0 || r.num == 0 || r.den == 0 || r.num > r.den) return false;
+	if (!src || !dst || !ow || !oh || w == 0 || h == 0 || r.num == 0 || r.den == 0 || r.num > 3u * r.den) return false;      // 0.0.47: also an enlargement (up to 3x)
 	const uint32_t dw = length(w, r), dh = length(h, r);
 	if (dw > cap || dh > cap) return false;
 	// Work in units of 1/num source texel: source texel s spans [s*num, (s+1)*num), destination d spans [d*den, (d+1)*den).

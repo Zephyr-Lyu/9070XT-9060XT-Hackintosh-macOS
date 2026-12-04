@@ -1,12 +1,12 @@
 // 0.1.5 (global monitor modes, step 2b): the refresh rate of the MAIN display when its monitor is NOT the qualified one, on any RDNA4 card.
-// Off unless NVRAM navi48-mainrates=1 (read once by the native boot). Included after navi48_dp2_model.inc, inside n48dcn.
+// 0.1.108: ON by default on every card (NVRAM navi48-nomainrates=1 = off; before: only with NVRAM navi48-mainrates=1). Read once by the native boot. Included after navi48_dp2_model.inc, inside n48dcn.
 //
 // What it is: the second display's engine (navi48_dp2_rate.inc, proven at 120 / 144 / 165 Hz) run for PIPE 0. The step list is
 // n48dp2r::build(..., pipe 0, lanes) (host test tests/g1: the pipe-1 plans are unchanged, the pipe-0 plans name no pipe-1 register);
 // the writer, the executor and the allow-list are dp2e's; only the pipe's own registers differ: OTG0 (frame counter, control), HUBP0,
 // DP DTO0, and the main connector (virtual connector 1: the register accessors exchange it with the real one, n48_portswap).
-// The mode table is the monitor's own (n48dp2m::build_modes_base on its EDID, boot mode = id 1 = the EDID's preferred timing, which
-// must be exactly what OTG0 scans), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
+// The mode table is the monitor's own (n48dp2m::build_modes_base on its EDID, boot mode = id 1 = the EDID timing OTG0 scans: 0.1.108,
+// n48dp2m::scanned_base; before, only the preferred one), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
 // The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
 // Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
 namespace {
@@ -300,22 +300,35 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     // (bind() ran only for a second display): the first read faulted on a null pointer = panic at boot on an RX 9060 XT (0.1.93, 3 Dec 2026).
     if (!gDcn.dev || !gDcn.dev->rmmio || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return note(13u, "the display layer is not bound");
     if (!edid || len < 128u) return note(2u, "no EDID of the main display");
-    Edid::DetailedTiming base{};
-    if (!Edid::preferredTiming(edid, len, base) || base.interlaced) return note(3u, "no usable preferred timing in the EDID");
-    // OTG0 must scan exactly that raster (the firmware lit the preferred timing)
+    // 0.1.108: the base (mode 1) is the timing OTG0 REALLY scans: the EDID's preferred one when the firmware lit that, else whichever of the monitor's
+    // own timings has OTG0's active size and totals and gives a standard link clock with the stream's M / N (n48dp2m::scanned_base). Before, a
+    // firmware that lit another rate than the preferred one (an LG 2560 x 1440 at 120 Hz on an XFX RX 9070 XT, 4 Dec 2026) meant "not started".
     uint32_t ht1 = 0, vt1 = 0; bool en = false; uint32_t aw = 0, ah = 0;
-    if (dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) != DCN41_OK || !en || aw != base.hActive || ah != base.vActive) return note(4u, "OTG0 does not scan the EDID's preferred size");
-    if (dcn41_otg_get_totals(&gLr.d, 0u, &ht1, &vt1) != DCN41_OK || ht1 + 1u != base.hTotal() || vt1 + 1u != base.vTotal()) return note(5u, "OTG0's totals are not the EDID's preferred timing");
+    if (dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) != DCN41_OK || !en || !aw || !ah) return note(4u, "OTG0 is not scanning");
+    if (dcn41_otg_get_totals(&gLr.d, 0u, &ht1, &vt1) != DCN41_OK) return note(5u, "OTG0's totals are not readable");
     // the link the firmware trained: symbol clock from the stream's M / N (M = N x pixel clock / symbol clock), lanes from DP_CONFIG
     const n48dp2::Regs R0 = mainRegs();
     const uint32_t m = rd(abs2(R0.kVidM)) & 0xffffffu, n = rd(abs2(R0.kVidN)) & 0xffffffu, cfg = rd(abs2(R0.kConfig));
     if (!m || !n || m == 0xffffffu || cfg == 0xffffffffu) return note(6u, "the stream's M / N are not readable");
+    // the frame rate OTG0 counts now (300 ms, as every rate change measures): it decides between two timings on the same totals
+    uint32_t nowMhz = 0u;
+    {
+        const uint64_t a = us_now(); const uint32_t f0 = rd(abs2(kOtg0Frame));
+        IOSleep(300);
+        const uint64_t b = us_now(); const uint32_t f1 = rd(abs2(kOtg0Frame));
+        if (f0 != 0xffffffffu && f1 != 0xffffffffu && b > a) nowMhz = n48dp2r::measured_mhz((f1 - f0) & 0xffffffu, b - a);
+    }
+    Edid::DetailedTiming base{}; uint32_t baseSrc = 0u;
+    if (!n48dp2m::scanned_base(edid, len, aw, ah, ht1 + 1u, vt1 + 1u, m, n, nowMhz, base, &baseSrc)) {
+        char t[150]; snprintf(t, sizeof(t), "OTG0 scans %ux%u (total %ux%u, M %u / N %u, %u mHz): none of the EDID's timings", aw, ah, ht1 + 1u, vt1 + 1u, m, n, nowMhz);
+        return note(3u, t);
+    }
+    N48LOG("main rates: OTG0 scans %ux%u, total %ux%u, %u mHz measured = the EDID's %s (%u kHz, %u.%03u Hz)", aw, ah, ht1 + 1u, vt1 + 1u, nowMhz,
+           baseSrc == 1u ? "preferred timing" : baseSrc == 2u ? "detailed timing (not the preferred one)" : baseSrc == 3u ? "CTA detailed timing" : "CTA video code",
+           base.pixelClockKHz, base.refreshMilliHz() / 1000u, base.refreshMilliHz() % 1000u);
     const uint32_t linkKhz = (uint32_t)((uint64_t)base.pixelClockKHz * n / m);
     const uint32_t lanesField = cfg & 3u, lanes = lanesField == 3u ? 4u : lanesField == 1u ? 2u : lanesField == 0u ? 1u : 0u;
-    // the standard symbol clocks (RBR 162, HBR 270, HBR2 540, HBR3 810 MHz), within 1 %
-    static const uint32_t kStd[] = { 162000u, 270000u, 540000u, 810000u };
-    uint32_t link = 0u;
-    for (uint32_t s : kStd) if (linkKhz * 100ull >= s * 99ull && linkKhz * 100ull <= s * 101ull) link = s;
+    const uint32_t link = n48dp2m::std_link_khz(linkKhz);
     if (!link || !lanes) { char t[96]; snprintf(t, sizeof(t), "link not understood (%u kHz from M %u / N %u, lanes field %u)", linkKhz, m, n, lanesField); return note(7u, t); }
     uint32_t dispKhz = 0, dppKhz = 0;
     if (!mainClocks(dispKhz, dppKhz)) return note(8u, "the display clocks are not readable / not settled");

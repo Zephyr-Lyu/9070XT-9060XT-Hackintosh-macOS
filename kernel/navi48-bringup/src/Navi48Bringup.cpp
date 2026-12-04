@@ -8635,16 +8635,21 @@ bool Navi48Bringup::start(IOService *provider) {
 			// the top-of-screen flicker was gone); 1..3 as before; 4 = no request (the firmware switches the memory clock by load again).
 			{ const uint32_t nm = ::navi48_nvram_u32("navi48-n44mem"); amdgpu::smu_boot_n44_mem_floor(nm == 0u ? 1u : nm <= 3u ? nm : 0u); }
 			// 0.1.104: ... and the RX 9060 XT p-state trial for VCN power requests (NVRAM navi48-n44vcn: 1 = allow forced for the request,
-			// 3 = and kept; absent = nothing). amd/vcn_runtime_dcn.inc.
+			// 3 = and kept; 0.1.105: absent / 0 = automatic (forced and kept only while a lit display's blank is shorter than the UCLK
+			// p-state watermark), 4 = off). amd/vcn_runtime_dcn.inc.
 			n48dcn::vcnrtPstateTrial(::navi48_nvram_u32("navi48-n44vcn"));
 			{   // 0.1.97: ... and the RX 9060 XT display clock trial (NVRAM navi48-n44disp: 1 = ranges asked, 2 = and the 600 MHz floors).
 				// Value 2 changes a clock under a lit display and nothing in this driver has seen that on this card: like navi48-vcn (916)
 				// it DISARMS ITSELF here, before anything it selects runs, and is not run when it cannot be deleted.
 				uint32_t nd = ::navi48_nvram_u32("navi48-n44disp");
+				// 0.1.105: absent / 0 = value 3 (every boot) by default: the setting the tester's RX 9060 XT ran with since 0.1.101 (75 Hz kept
+				// across restarts, no flicker, hardware video with the p-state guard). The SMU setup sends it on a Navi 44 card only; 4 = nothing.
+				const bool dispDefault = nd == 0u;
+				if (dispDefault) nd = 3u;
 				// 0.1.101: value 3 = the same request on EVERY boot (no disarm). The request ran on a tester's RX 9060 XT with value 2 (3 Dec 2026, kernel
 				// 0.1.99 / 0.1.100: DAL hard minimum 600 MHz acknowledged for both clocks, 272727 -> 620689 kHz, 75 Hz selected and measured).
 				const bool everyBoot = nd == 3u;
-				if (everyBoot) { nd = 2u; setProperty("Navi48,N44DisplayClockDisarmed", "not asked (navi48-n44disp=3: every boot)"); N48LOG("display clock: NVRAM navi48-n44disp=3: the 600 MHz floors are asked on every boot"); }
+				if (everyBoot) { nd = 2u; if (!dispDefault) { setProperty("Navi48,N44DisplayClockDisarmed", "not asked (navi48-n44disp=3: every boot)"); N48LOG("display clock: NVRAM navi48-n44disp=3: the 600 MHz floors are asked on every boot"); } }
 				if (nd > 2u) nd = 0u;
 				if (nd == 2u && !everyBoot) {
 					// 0.1.98: written back to 0 and judged by the read-back, as navi48-s3probe is since 0.1.13. 0.1.97 deleted it and wanted the
@@ -9397,6 +9402,14 @@ void Navi48Bringup::nativeBoot() {
 	if (dp2) n48dcn::dp2SetSizes(nb_nvram_u32("navi48-dp2sizes") == 1u);
 	// hp2 (live hot-plug, stage P3 / H1): the slot's HDMI row (an HDMI monitor plugged while the slot has no DisplayPort link is driven from pipe 1). Absent / 0 = off.
 	if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32("navi48-dp2hdmi") == 1u);
+	// 0.1.105: HDMI 4K60 on the slot's HDMI row (RX 9070 / 9070 XT, with the HDMI row): its table lists the monitor's other sizes and the idle slot's
+	// plane gets 4K buffers. Built in; NVRAM navi48-nohdmisizes=1 = off (the HDMI row of 0.1.104: the plane's own size only).
+	if (dp2) {
+		const bool n48 = amdgpu::card_profile_for_device(0x7550) == &amdgpu::card();
+		const bool on = n48 && nb_nvram_u32("navi48-dp2hdmi") == 1u && nb_nvram_u32("navi48-nohdmisizes") != 1u;
+		n48dcn::dp2SetHdmiSizes(on);
+		setProperty("Navi48,HdmiSizes", !n48 ? "not this card" : on ? "on: the HDMI row lists other sizes (4K60), idle slot with 4K buffers" : "off");
+	}
 	if (dp2 && !n48dcn::dp2SetConnector(dp2Conn)) { N48LOG("native-boot: connector %u cannot carry the second DisplayPort link (the main display's, or a link exists already)", dp2Conn); dp2 = false; }
 	if (dp2) setProperty("Navi48,NativeBootSecondConnector", (uint64_t)dp2Conn, 32);
 	uint64_t displays = (hdmi || dp2 || hdmic) ? 2u : 1u;   // 0.1.73: not const (the HDMI-C fallback below)
@@ -9647,14 +9660,34 @@ void Navi48Bringup::nativeBoot() {
 	// 0.1.94: the main monitor's own rates are a trial switch again, NVRAM navi48-mainrates=1 (the same switch RDNA4FB reads: without it
 	// the framebuffer driver refuses the list anyway). 0.1.93 turned the kernel half on by default on the RX 9060 XT desktop step and
 	// panicked there with one monitor (register read before the display layer was bound, 3 Dec 2026).
-	const bool mainRates = nb_nvram_u32("navi48-mainrates") == 1u;
+	// 0.1.108: ON by default on every RDNA4 card (RDNA4FB 0.0.46 the same): a monitor the rate engines are not qualified on listed ONE mode
+	// (an XFX RX 9070 XT with an LG 2560 x 1440 144 Hz monitor, 4 Dec 2026: no refresh rate menu at all). The engine ran on a tester's RX 9060 XT
+	// since 0.1.94 (60 <-> 75 Hz). NVRAM navi48-nomainrates=1 = off (the name RDNA4FB reads too); navi48-mainrates=1 still means on.
+	const bool mainRates = nb_nvram_u32("navi48-nomainrates") != 1u || nb_nvram_u32("navi48-mainrates") == 1u;
+	if (foreign && !mainRates) setProperty("Navi48,MainRates", "off (NVRAM navi48-nomainrates=1)");
 	if (foreign && mainRates && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
 		uint8_t *ed = (uint8_t *)IOMalloc(512);
 		if (ed) {
-			const uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
+			// 0.1.109: the COMPLETE EDID (RDNA4FB 0.0.48 "<key>-Full"). The base block alone has the monitor's first timings only: a monitor whose
+			// high rates are detailed timings of the extension listed ONE mode (GB-2717FF alone on DisplayPort, 4 Dec 2026: "1 mode(s) ... from the EDID").
+			// RDNA4FB publishes it right after the base block; an EDID with extensions is waited for briefly, an older RDNA4FB leaves the base block.
+			uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
+			const uint32_t baseLen = n;
+			if (n >= 128u && ed[126] != 0u) {
+				char fullKey[48]; snprintf(fullKey, sizeof(fullKey), "%s-Full", amdgpu::dp_edid_key());
+				uint8_t *full = (uint8_t *)IOMalloc(512);
+				if (full) {
+					uint32_t fn = 0;
+					for (unsigned i = 0; i < 10 && (fn = nb_framebuffer_edid(pci, fullKey, full, 512u)) < 256u; ++i) IOSleep(100);
+					if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ed, 128) == 0) { memcpy(ed, full, fn); n = fn; }
+					IOFree(full, 512);
+				}
+			}
+			N48LOG("native-boot: main display EDID: %u byte(s) (%u extension block(s) announced, base block %u byte(s))%s", n, n >= 128u ? ed[126] : 0u, baseLen,
+			       (n >= 128u && ed[126] != 0u && n < 256u) ? "; the extension was not published: only the base block's timings can be listed" : "");
 			(void)n48dcn::bind(this);   // 0.1.94: the display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
 			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
-			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "navi48-mainrates=1", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
 			IOFree(ed, 512);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition

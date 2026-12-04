@@ -242,3 +242,28 @@ the RX 9070 / 9070 XT (0.1.104 verified on one: guard receipt, 4K 160 Hz + 165 H
   `vbl_raster` reports 59.95 Hz at 75 Hz (the EDID row is matched by its totals); the trial is not automatic yet.
 - Installer: keeps the boot-arg `navi48-n44=18` on an RX 9060 XT (it removed every `navi48*` boot-arg at each install).
 - Settings to reproduce: `sudo nvram navi48-mainrates=1 navi48-n44disp=3 navi48-n44vcn=3`, restart, pick 75 Hz.
+
+## Kernel 0.1.105 + RDNA4FB 0.0.45 (4 Dec 2026, released inside rc6t): the three 75 Hz switches are defaults on Navi 44
+Built, not yet run on an RX 9060 XT. Compared with Garnet (InSnh-Gd/Garnet v0.2.5, MIT): its mode list adds DisplayID timings and
+CVT-RB2 steps inside the EDID range descriptor; its UCLK policy pins UCLK at the top and unpins only with a long enough blank /
+DET buffer (FAMS2 / SubVP is opt-in there, stage 0 by default); its `garnet_vcn_pstate_guard_pure.h` measures every lit OTG's
+blank against ARB_UCLK_PSTATE_WM_A before PowerUpVcn (it forces "disallow"; we keep the value proven here, "allow").
+- `navi48-n44vcn` absent / 0 = automatic: before each VCN power request every lit OTG's blank = (V_TOTAL - V_ACTIVE) x H_TOTAL /
+  pixel clock (DP_DTO phase/modulo, else HUBPREQ REF_FREQ_TO_PIX_FREQ) is compared with the watermark (>= 350 us). Shorter = bits
+  5|4 of DCHUBBUB_ARB_DRAM_STATE_CNTL forced and kept (= value 3); not shorter = nothing written, an earlier forcing put back.
+  Only with the UCLK floor acknowledged. 1 / 3 as before, 4 = off. Report `Navi48,N44VcnPstate` ("auto: ...").
+  Check against the tester's numbers: 60 Hz 2720 x 1481 at 241.5 MHz = 462 us, watermark 0x4ee8 = 404 us -> not short.
+- `navi48-n44disp` absent / 0 = 3 (600 MHz DISPCLK / DPPCLK floors on every boot, DAL mailbox; Navi 44 only); 4 = nothing.
+- RDNA4FB 0.0.45: the main-rate list is on by default on 1002:7590 (`navi48-nomainrates=1` = off), as the kext's half since 0.1.93.
+
+## Kernel 0.1.108 / 0.1.109 + RDNA4FB 0.0.46-0.0.48 + Metal 247 (4 Dec 2026, rc6t): the main monitor's own rates on every card
+- 0.1.108 / 0.0.46: the main-rate list (`navi48_main_rate.inc`, `Navi48MainRates.h`) is on by default on every RDNA4 card, not only
+  1002:7590 (`navi48-nomainrates=1` = off). Its base mode is the EDID timing OTG0 really scans (`n48dp2m::scanned_base`: active size,
+  totals, a standard link clock from M/N, and the measured frame rate as the decider), not always the preferred timing.
+- 0.1.109 / 0.0.48: the list is built from the COMPLETE EDID. RDNA4FB published only the base block ("EDID,AUX<n>"); a monitor whose
+  high rates are detailed timings of the CTA extension listed 60 Hz only. RDNA4FB now also publishes "EDID,<bus><n>-Full".
+  Proven on an RX 9070 XT with a 1920 x 1080 monitor alone on DisplayPort: 60 / 120 / 144 / 165 / 50 / 100 Hz, 165 Hz selected.
+- 0.0.47 + Metal 247: plain resolutions smaller than the panel on panels below 3840 wide (`hidpigen.hpp down_sizes_for`); the Metal
+  bundle scales the drawing to the panel (`n48x_down_ok`); the hardware cursor image is enlarged up to 3x.
+- Limits: the first CTA block only, no DisplayID, no link retrain; hardware video next to such a monitor up to a 533.25 MHz pixel clock.
+
