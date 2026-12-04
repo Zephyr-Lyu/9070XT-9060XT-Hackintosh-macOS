@@ -402,6 +402,8 @@ uint32_t smu_boot_n44_mem_floor_response(uint32_t i);
 // 0.1.97: RX 9060 XT only, NVRAM navi48-n44disp (1 = display clock ranges asked, 2 = and a 600 MHz hard minimum of DISPCLK / DPPCLK)
 void smu_boot_n44_disp_trial(uint32_t v);
 uint32_t smu_boot_n44_disp_trial_requested();
+void smu_boot_n44_disp_want(uint32_t mhz);             // 0.1.110: the DAL floor asked, 600 .. 750 MHz (default 600)
+uint32_t smu_boot_n44_disp_want_mhz();
 uint32_t smu_boot_n44_disp_min(uint32_t i);             // i: 0 DISPCLK, 1 DPPCLK
 uint32_t smu_boot_n44_disp_max(uint32_t i);
 uint32_t smu_boot_n44_disp_held(uint32_t i);

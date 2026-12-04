@@ -3,7 +3,7 @@
 // Everything is refused BEFORE the first write unless: the switch (NVRAM navi48-dp2hdmi=1), the slot is up with no DisplayPort link, it scans its base mode at a
 // single-link DVI pixel clock, OTG1 runs, the HDMI connector reports a sink, DIG3 is unused and the monitor's EDID reads valid over DDC3.
 namespace dp2e {
-bool hdmi_sense() { return n48dp2h::hpd_high(rd(abs2(n48port::kHpdY))); }
+bool hdmi_sense() { return n48dp2h::hpd_high(rd(abs2(n48port::kHpdY)), hr()); }
 
 bool hdmi_steps(Ctx &c, const n48dp2h::Step *s, uint32_t n, bool bestEffort, uint32_t stageBase) {
     bool all = true;
@@ -17,21 +17,21 @@ bool hdmi_steps(Ctx &c, const n48dp2h::Step *s, uint32_t n, bool bestEffort, uin
         }
         if (!bestEffort && (i == n48dp2h::kResetSetStep || i == n48dp2h::kResetClearStep)) {      // enc35_reset_fifo: REG_WAIT on FIFO_RESET_DONE (only while the front end's symbol clock runs)
             const uint32_t want = i == n48dp2h::kResetSetStep ? N48D2_FIFO_RESET_DONE_MASK : 0u;
-            if (rd(N48D2_DIG3_FE_CLK_CNTL) & N48D2_DIG_FE_SYMCLK_ON_MASK) (void)wait_soft(c, N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_RESET_DONE_MASK, want, 500u, 10u);
+            if (rd(hr().feClkCntl) & N48D2_DIG_FE_SYMCLK_ON_MASK) (void)wait_soft(c, hr().fifoCtrl0, N48D2_FIFO_RESET_DONE_MASK, want, 500u, 10u);
         }
     }
     return all;
 }
 bool hdmi_cmd_pclk(Ctx &c, uint32_t pixKhz) {      // VBIOS SET_PIXEL_CLOCK v1.7: crtc 1 (OTG1) on PLL3, UNIPHY_D, DVI (pixKhz 0 = release the PLL)
-    dcn41_dmub_cmd cmd; dcn41_dmub_build_set_pixel_clock(&cmd, pixKhz * 10u, n48dp2h::kPll, n48dp2h::kEncObj, n48dp2h::kDviMode, 0u, n48dp2h::kCrtc, 0u);
+    dcn41_dmub_cmd cmd; dcn41_dmub_build_set_pixel_clock(&cmd, pixKhz * 10u, hr().pll, hr().encObj, n48dp2h::kDviMode, 0u, hr().crtc, 0u);
     return send(c, cmd, 250);
 }
 bool hdmi_cmd_xmit(Ctx &c, uint8_t action, uint32_t pixKhz) {      // VBIOS TRANSMITTER_CONTROL v1.7 on PHY D (the 0.0.633 phyd templates' fields)
-    dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, n48dp2h::kPhy, action, n48dp2h::kDviMode, n48dp2h::kLanes, pixKhz, n48dp2h::kHpdSel, 0, n48dp2h::kConnObj, 0, 0);
+    dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, action, n48dp2h::kDviMode, n48dp2h::kLanes, pixKhz, hr().hpdSel, 0, hr().connObj, 0, 0);
     return send(c, cmd, action ? 251 : 252);
 }
 bool hdmi_cmd_setup(Ctx &c, uint32_t pixKhz) {      // VBIOS DIGX_ENCODER_CONTROL v1.5 STREAM_SETUP on DIG3, DVI (template 12's fields)
-    dcn41_dmub_cmd cmd; dcn41_dmub_build_encoder_control(&cmd, n48dp2h::kDig, n48dp2h::kActStreamSetup, n48dp2h::kDviMode, n48dp2h::kLanes, pixKhz, 0u, false);
+    dcn41_dmub_cmd cmd; dcn41_dmub_build_encoder_control(&cmd, hr().dig, n48dp2h::kActStreamSetup, n48dp2h::kDviMode, n48dp2h::kLanes, pixKhz, 0u, false);
     return send(c, cmd, 253);
 }
 bool hdmi_counting(Ctx &c, uint32_t reason) {
@@ -45,16 +45,16 @@ bool run_hdmi_down(Ctx &c) {
         if (!run_hdmi_rate(c, 1u)) { all = false; N48LOG("DP2 HDMI down: the way back to mode 1 failed (mode %u stays)", gRateMode); }
         c.faulted = false;
     }
-    n48dp2h::Step s[n48dp2h::kOffSteps]; n48dp2h::off_steps(s);
+    n48dp2h::Step s[n48dp2h::kOffSteps]; n48dp2h::off_steps(s, hr());
     if (!hdmi_steps(c, s, n48dp2h::kOffSteps, true, 140)) all = false;
     c.faulted = false;
-    if ((rd(N48D2_DIG3_BE_EN_CNTL) & N48D2_BE_ENABLE_MASK) && !hdmi_cmd_xmit(c, n48dp2h::kActDisable, 0u)) { all = false; c.faulted = false; }
+    if ((rd(hr().beEnCntl) & N48D2_BE_ENABLE_MASK) && !hdmi_cmd_xmit(c, n48dp2h::kActDisable, 0u)) { all = false; c.faulted = false; }
     if (!(ctx_mode(c, gRateMode ? gRateMode : 1u) && stage_clock(c))) { all = false; c.faulted = false; }      // the DP DTO back first: OTG1 keeps a clock
     if (!hdmi_cmd_pclk(c, 0u)) { all = false; c.faulted = false; }
     if (!hdmi_counting(c, 149)) { all = false; c.faulted = false; }
     gHdmiLive = 0; ++gHdmiDowns;
     N48LOG("DP2 HDMI down: %s; OTG1 on the DP DTO again (OTG1_PIXEL_RATE_CNTL 0x%08x), DIG3 front end 0x%08x, back end 0x%08x", all ? "done" : "done with a failed step",
-           rd(abs1(kRateCntl)), rd(N48D2_DIG3_FE_EN_CNTL), rd(N48D2_DIG3_BE_EN_CNTL));
+           rd(abs1(kRateCntl)), rd(hr().feEnCntl), rd(hr().beEnCntl));
     return all;
 }
 bool run_hdmi_up(Ctx &c) {
@@ -65,11 +65,11 @@ bool run_hdmi_up(Ctx &c) {
     const uint32_t otg = rd(abs2(kOtgControl));
     if ((otg & 0x10001u) != 0x10001u) return stop(c, N48DP2_STATE, 133, abs2(kOtgControl), otg, 0x10001);
     if (!hdmi_sense()) return stop(c, N48DP2_NO_SINK, 134, abs2(n48port::kHpdY), rd(abs2(n48port::kHpdY)));
-    const uint32_t beEn = rd(N48D2_DIG3_BE_EN_CNTL), feEn = rd(N48D2_DIG3_FE_EN_CNTL);
-    if (!n48dp2h::hdmi_free(beEn, feEn)) return stop(c, N48DP2_NOT_IDLE, 135, N48D2_DIG3_BE_EN_CNTL, beEn, feEn);
+    const uint32_t beEn = rd(hr().beEnCntl), feEn = rd(hr().feEnCntl);
+    if (!n48dp2h::hdmi_free(beEn, feEn)) return stop(c, N48DP2_NOT_IDLE, 135, hr().beEnCntl, beEn, feEn);
     // the monitor first (reads only): nothing is changed for a sink that does not answer on DDC3
     uint32_t len = 0;
-    const uint32_t er = n48dcn::hdmiEdidReadNow(gHdmiEdid, &len);
+    const uint32_t er = n48dcn::hdmiEdidReadNow(gHdmiEdid, &len, hr().ddcLine);
     if (er != N48DR_OK || len < 128u) return stop(c, N48DP2_AUX, 136, 0, er, len);
     gHdmiEdidLen = len;
     {   // hp3 (H2): the monitor's HDMI 2.0 promises (HF-VSDB): the table may carry up to this pixel clock; above 340 MHz only with SCDC
@@ -87,13 +87,13 @@ bool run_hdmi_up(Ctx &c) {
     // 3. the transmitter, 4. the stream setup, 5. the register list of `disp2 connect` with OTG1 as DIG3's source
     if (ok) { c.r->stage = 140; ok = hdmi_cmd_xmit(c, n48dp2h::kActEnable, c.pixKhz); }
     if (ok) { c.r->stage = 141; ok = hdmi_cmd_setup(c, c.pixKhz); }
-    if (ok) { n48dp2h::Step s[n48dp2h::kConnectSteps]; n48dp2h::connect_steps(s); ok = hdmi_steps(c, s, n48dp2h::kConnectSteps, false, 100); }
+    if (ok) { n48dp2h::Step s[n48dp2h::kConnectSteps]; n48dp2h::connect_steps(s, hr()); ok = hdmi_steps(c, s, n48dp2h::kConnectSteps, false, 100); }
     // 6. verify: OTG1 counts, DIG3's front end and FIFO are on, its back end is enabled
     if (ok) {
         c.r->stage = 142;
-        const uint32_t fe = rd(N48D2_DIG3_FE_EN_CNTL), fifo = rd(N48D2_DIG3_FIFO_CTRL0), be = rd(N48D2_DIG3_BE_EN_CNTL);
-        ok = hdmi_counting(c, 143) && ((fe & N48D2_DIG_FE_ENABLE_MASK) || stop(c, N48DP2_STREAM, 144, N48D2_DIG3_FE_EN_CNTL, fe)) &&
-             ((fifo & N48D2_FIFO_ENABLE_MASK) || stop(c, N48DP2_STREAM, 145, N48D2_DIG3_FIFO_CTRL0, fifo)) && ((be & N48D2_BE_ENABLE_MASK) || stop(c, N48DP2_STREAM, 146, N48D2_DIG3_BE_EN_CNTL, be));
+        const uint32_t fe = rd(hr().feEnCntl), fifo = rd(hr().fifoCtrl0), be = rd(hr().beEnCntl);
+        ok = hdmi_counting(c, 143) && ((fe & N48D2_DIG_FE_ENABLE_MASK) || stop(c, N48DP2_STREAM, 144, hr().feEnCntl, fe)) &&
+             ((fifo & N48D2_FIFO_ENABLE_MASK) || stop(c, N48DP2_STREAM, 145, hr().fifoCtrl0, fifo)) && ((be & N48D2_BE_ENABLE_MASK) || stop(c, N48DP2_STREAM, 146, hr().beEnCntl, be));
     }
     if (!ok) {      // leave nothing half-lit: the reverse, best effort; the first failure stays in the report
         const Navi48Dp2Report keep = *c.r; c.faulted = false;
@@ -103,8 +103,8 @@ bool run_hdmi_up(Ctx &c) {
         return false;
     }
     gHdmiLive = 1; ++gHdmiUps; gHdmiMode = n48dp2h::kDviMode;
-    N48LOG("DP2 HDMI up: OTG1 drives the HDMI connector (UNIPHY_D / DIG3, DVI) at %u kHz; EDID %u bytes over DDC3; OTG1_PIXEL_RATE_CNTL 0x%08x, OTG1_PHYPLL 0x%08x",
-           c.pixKhz, gHdmiEdidLen, rd(abs1(kRateCntl)), rd(N48D2_OTG1_PHYPLL_PIXEL_RATE_CNTL));
+    N48LOG("DP2 HDMI up: OTG1 drives the HDMI connector (%s, DVI) at %u kHz; EDID %u bytes; OTG1_PIXEL_RATE_CNTL 0x%08x, OTG1_PHYPLL 0x%08x",
+           hr().name, c.pixKhz, gHdmiEdidLen, rd(abs1(kRateCntl)), rd(N48D2_OTG1_PHYPLL_PIXEL_RATE_CNTL));
     return true;
 }
 }   // namespace dp2e
@@ -119,10 +119,10 @@ namespace dp2e {
 bool hdmi_plan_cmd(Ctx &c, uint32_t arg, uint32_t newKhz) {
     dcn41_dmub_cmd cmd;
     switch (n48dp2hr::cmd_role(arg)) {
-    case n48dp2hr::Cmd::XmitDisable: dcn41_dmub_build_transmitter_control_raw(&cmd, n48dp2h::kPhy, n48dp2h::kActDisable, (uint8_t)gHdmiMode, n48dp2h::kLanes, 0u, n48dp2h::kHpdSel, 0, n48dp2h::kConnObj, 0, 0); return send(c, cmd, 254);
-    case n48dp2hr::Cmd::PixelClock: dcn41_dmub_build_set_pixel_clock(&cmd, newKhz * 10u, n48dp2h::kPll, n48dp2h::kEncObj, n48dp2hr::kHdmiMode, 0u, n48dp2h::kCrtc, 0u); return send(c, cmd, 255);
-    case n48dp2hr::Cmd::StreamSetup: dcn41_dmub_build_encoder_control(&cmd, n48dp2h::kDig, n48dp2h::kActStreamSetup, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, 0u, true); return send(c, cmd, 256);
-    case n48dp2hr::Cmd::XmitEnable: dcn41_dmub_build_transmitter_control_raw(&cmd, n48dp2h::kPhy, n48dp2h::kActEnable, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, n48dp2h::kHpdSel, 0, n48dp2h::kConnObj, 0, 0);
+    case n48dp2hr::Cmd::XmitDisable: dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, n48dp2h::kActDisable, (uint8_t)gHdmiMode, n48dp2h::kLanes, 0u, hr().hpdSel, 0, hr().connObj, 0, 0); return send(c, cmd, 254);
+    case n48dp2hr::Cmd::PixelClock: dcn41_dmub_build_set_pixel_clock(&cmd, newKhz * 10u, hr().pll, hr().encObj, n48dp2hr::kHdmiMode, 0u, hr().crtc, 0u); return send(c, cmd, 255);
+    case n48dp2hr::Cmd::StreamSetup: dcn41_dmub_build_encoder_control(&cmd, hr().dig, n48dp2h::kActStreamSetup, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, 0u, true); return send(c, cmd, 256);
+    case n48dp2hr::Cmd::XmitEnable: dcn41_dmub_build_transmitter_control_raw(&cmd, hr().phy, n48dp2h::kActEnable, n48dp2hr::kHdmiMode, n48dp2h::kLanes, newKhz, hr().hpdSel, 0, hr().connObj, 0, 0);
         if (!send(c, cmd, 257)) return false;
         gHdmiMode = n48dp2hr::kHdmiMode; return true;
     default: return stop(c, N48DP2_STATE, 258, 0, arg);
@@ -139,7 +139,7 @@ bool hdmi_plan_run(Ctx &c, const n48dp2r::Plan &p, uint32_t stageBase) {
         case ModeSet::Op::Delay: if (s.arg >= 2000u) IOSleep((s.arg + 999u) / 1000u); else dcn_udelay(nullptr, s.arg); continue;
         case ModeSet::Op::Dmub: if (!hdmi_plan_cmd(c, s.arg, p.pix_khz)) return false; continue;
         case ModeSet::Op::Scdc: {
-            const uint32_t rc = n48dcn::hdmiScdcWrite(0x20u, s.value);
+            const uint32_t rc = n48dcn::hdmiScdcWrite(0x20u, s.value, hr().ddcLine);
             if (rc != N48DR_OK && s.value != 0u) return stop(c, N48DP2_AUX, 261, 0x20u, rc, s.value);      // a scrambled link the sink was not told about stays black
             if (rc != N48DR_OK) soft_note(c, 0x20u, rc, s.value);
             continue;
@@ -181,7 +181,7 @@ bool hdmi_measure(Ctx &c, const n48dp2r::Plan &p, uint32_t reason) {
 bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     c.r->stage = 150; c.r->rate_want = mode; c.r->rate_from = gRateMode; c.r->rate_now = gRateMode;
     if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 150);
-    if (!gUp || !gHdmiLive || !dp2PlaneActive() || !gRateMode) return stop(c, N48DP2_STATE, 151, 0, gHdmiLive, gRateMode);
+    if (!slot_up() || !gHdmiLive || !dp2PlaneActive() || !gRateMode) return stop(c, N48DP2_STATE, 151, 0, gHdmiLive, gRateMode);      // 0.1.111: or the adopted HdmiC display
     if (!n48dp2r::find(gModes, mode)) return stop(c, N48DP2_BAD_ARG, 152, 0, mode);
     if (mode == gRateMode) return true;
     const bool resize = n48dp2r::size_differs(gModes, mode, gRateMode);      // 0.1.105: a change of size (4K60) only with gHdmiSizes (RX 9070 / 9070 XT)
@@ -220,8 +220,8 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
         }
         nex = n48dp2r::size_steps(w->ng, w->ex); nexb = n48dp2r::size_steps(w->og, w->exb);
     }
-    const n48dp2r::Why why = n48dp2hr::build(gModes, mode, from, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->plan, resize ? w->ex : nullptr, nex);
-    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2hr::build(gModes, from, mode, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->back, resize ? w->exb : nullptr, nexb) : why;
+    const n48dp2r::Why why = n48dp2hr::build(gModes, mode, from, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->plan, resize ? w->ex : nullptr, nex, hr());
+    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2hr::build(gModes, from, mode, b60, gHdmiScdc != 0u, gHdmiLimitKhz, w->scratch, w->back, resize ? w->exb : nullptr, nexb, hr()) : why;
     if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) return stop(c, N48DP2_RATE, 160u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack), 0, mode, gHdmiLimitKhz);
     for (int k = 0; k < 2; ++k) {      // BOTH directions are judged by the allow-list before the first write
         const n48dp2r::Plan &p = k ? w->back : w->plan;

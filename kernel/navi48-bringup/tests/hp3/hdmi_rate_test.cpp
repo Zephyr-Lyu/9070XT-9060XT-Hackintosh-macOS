@@ -59,8 +59,8 @@ int main(int argc, char **argv) {
         for (const char *w : { "wr(", "upd(", "send(", "hdmi_plan_cmd(" }) CHECK(count(pre, w) == 0u);
     }
     CHECK(count(hd, "if (rc != N48DR_OK && s.value != 0u) return stop(c, N48DP2_AUX, 261, 0x20u, rc, s.value);") == 1u);      // no scrambled link the sink was not told about
-    CHECK(count(ed, "n48scdc::write_plan(3u, offset, value, &p)") == 1u && count(ed, "uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value) {") == 1u);
-    CHECK(hd.find("if (gHdmiLive && gRateMode != 1u && gRateMode != 0u) {") < hd.find("n48dp2h::Step s[n48dp2h::kOffSteps]; n48dp2h::off_steps(s);"));      // down: base raster first
+    CHECK(count(ed, "n48scdc::write_plan_route(line, offset, value, &p)") == 1u && count(ed, "uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {") == 1u);
+    CHECK(hd.find("if (gHdmiLive && gRateMode != 1u && gRateMode != 0u) {") < hd.find("n48dp2h::Step s[n48dp2h::kOffSteps]; n48dp2h::off_steps(s, hr());"));      // down: base raster first
     std::printf("hp3 hdmi rate: %d checks, %d failed\n", checks, bad);
     return bad ? 1 : 0;
 }

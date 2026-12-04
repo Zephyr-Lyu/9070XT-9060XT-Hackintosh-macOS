@@ -63,8 +63,8 @@ bool hdmiEdidMatchesBase(const uint8_t *base) {
 }
 // hp2 (live hot-plug, stage P3 / H1): the HDMI monitor's EDID NOW, for the second-display slot's HDMI row (dcn/navi48_dp2_hdmi.inc). The same bounded DC_I2C
 // transport, lease and DDC single-flight flag as the boot read; no latch, no once-guard, nothing published here. Returns N48DR_OK with *len = 128 or 256.
-uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len) {
-    if (!out || !len) return N48DR_BAD_ARG;
+uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {      // 0.1.110: line = the HDMI route's DDC line
+    if (!out || !len || (line != 2u && line != 3u)) return N48DR_BAD_ARG;
     *len = 0u;
     for (unsigned i=0; i<256u; ++i) out[i]=0u;
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE)) return N48DR_NO_DEVICE;
@@ -79,7 +79,7 @@ uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len) {
         n48hdmilease::Admission admission(gHdmiLease, true, true);
         if (admission && !__atomic_exchange_n(&gDdcBusy,1u,__ATOMIC_ACQ_REL)) {
             DdcKextEnv env;
-            n48he::acquire(env,*c);
+            n48he::acquire(env,*c,line);
             ++gDdcSeq;
             __atomic_store_n(&gDdcBusy,0u,__ATOMIC_RELEASE);
             rc = N48DR_OK;
@@ -89,25 +89,25 @@ uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len) {
         if (c->readBytes >= 128u && Edid::baseBlockValid(c->raw,128u)) { memcpy(out,c->raw,c->readBytes > 256u ? 256u : c->readBytes); *len = c->readBytes > 256u ? 256u : c->readBytes; }
         else rc = N48DR_NO_DATA;
     }
-    N48LOG("HDMI EDID now: rc %u, %u byte(s) read (block status %u / %u)", rc, c->readBytes, c->status[0], c->status[1]);
+    N48LOG("HDMI EDID now (DDC%u): rc %u, %u byte(s) read (block status %u / %u)", line, rc, c->readBytes, c->status[0], c->status[1]);
     IODelete(c, n48he::Capture, 1);
     return rc;
 }
 // hp3 (stage P3 / H2): one SCDC write to the HDMI monitor (TMDS_CONFIG 0x20 or the scrambler offset 2) over DDC3, for the slot's HDMI rate change. The same
 // bounded DC_I2C engine, presentation admission and DDC single-flight flag as hdmiEdidReadNow; n48scdc::write_plan allows only those two offsets on line 3.
-uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value) {
+uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {      // 0.1.110: line = the HDMI route's DDC line
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE)) return N48DR_NO_DEVICE;
     n48dr_plan p;
-    if (n48scdc::write_plan(3u, offset, value, &p) != N48DR_OK) return N48DR_BAD_ARG;
+    if (n48scdc::write_plan_route(line, offset, value, &p) != N48DR_OK) return N48DR_BAD_ARG;
     uint32_t rc = N48DR_BUSY;
     n48hdmilease::Admission admission(gHdmiLease, true, true);
     if (admission && !__atomic_exchange_n(&gDdcBusy,1u,__ATOMIC_ACQ_REL)) {
         DdcKextEnv env;
-        const auto r = n48dr::i2c_xfer(env, 3u, p, 0);
+        const auto r = n48dr::i2c_xfer(env, line, p, 0);
         ++gDdcSeq;
         __atomic_store_n(&gDdcBusy,0u,__ATOMIC_RELEASE);
         rc = (r.status == N48DR_OK && r.released) ? N48DR_OK : (r.status != N48DR_OK ? r.status : N48DR_NO_DATA);
     }
-    N48LOG("HDMI SCDC write: offset 0x%x value 0x%x -> rc %u", offset, value, rc);
+    N48LOG("HDMI SCDC write (DDC%u): offset 0x%x value 0x%x -> rc %u", line, offset, value, rc);
     return rc;
 }

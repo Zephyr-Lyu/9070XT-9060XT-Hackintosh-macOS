@@ -44,7 +44,7 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     unsigned n = 1u;
     s[0] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
     Edid::DetailedTiming t2{};
-    if (dp2e::gUp && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {
+    if (dp2e::slot_up() && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {      // 0.1.111: also the adopted HdmiC display
         s[1] = n48dml_stream{ t2.hActive, t2.vActive, t2.hTotal(), t2.vTotal(), t2.hSyncOffset, t2.vSyncOffset, t2.hSyncWidth, t2.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
         n = 2u;
     } else if (dpSecondPipe1()) {      // 0.1.93: pipe 1 holds the HDMI monitor on PHY C (RX 9060 XT), always the 1080p60 raster (VIC 16)
@@ -319,12 +319,12 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
         if (f0 != 0xffffffffu && f1 != 0xffffffffu && b > a) nowMhz = n48dp2r::measured_mhz((f1 - f0) & 0xffffffu, b - a);
     }
     Edid::DetailedTiming base{}; uint32_t baseSrc = 0u;
-    if (!n48dp2m::scanned_base(edid, len, aw, ah, ht1 + 1u, vt1 + 1u, m, n, nowMhz, base, &baseSrc)) {
+    if (!n48dp2m::scanned_base(edid, len, aw, ah, ht1 + 1u, vt1 + 1u, m, n, nowMhz, base, &baseSrc, true)) {
         char t[150]; snprintf(t, sizeof(t), "OTG0 scans %ux%u (total %ux%u, M %u / N %u, %u mHz): none of the EDID's timings", aw, ah, ht1 + 1u, vt1 + 1u, m, n, nowMhz);
         return note(3u, t);
     }
     N48LOG("main rates: OTG0 scans %ux%u, total %ux%u, %u mHz measured = the EDID's %s (%u kHz, %u.%03u Hz)", aw, ah, ht1 + 1u, vt1 + 1u, nowMhz,
-           baseSrc == 1u ? "preferred timing" : baseSrc == 2u ? "detailed timing (not the preferred one)" : baseSrc == 3u ? "CTA detailed timing" : "CTA video code",
+           baseSrc == 1u ? "preferred timing" : baseSrc == 2u ? "detailed timing (not the preferred one)" : baseSrc == 3u || baseSrc == 5u ? "CTA detailed timing" : baseSrc == 7u ? "DisplayID timing" : "CTA video code",
            base.pixelClockKHz, base.refreshMilliHz() / 1000u, base.refreshMilliHz() % 1000u);
     const uint32_t linkKhz = (uint32_t)((uint64_t)base.pixelClockKHz * n / m);
     const uint32_t lanesField = cfg & 3u, lanes = lanesField == 3u ? 4u : lanesField == 1u ? 2u : lanesField == 0u ? 1u : 0u;
@@ -332,11 +332,14 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     if (!link || !lanes) { char t[96]; snprintf(t, sizeof(t), "link not understood (%u kHz from M %u / N %u, lanes field %u)", linkKhz, m, n, lanesField); return note(7u, t); }
     uint32_t dispKhz = 0, dppKhz = 0;
     if (!mainClocks(dispKhz, dppKhz)) return note(8u, "the display clocks are not readable / not settled");
+    // 0.1.110: with DisplayID timings read, the firmware's mode can be one that ONE pipe cannot scan (2560x1440 at 240 Hz = 995 MHz: two pipes, ODM).
+    // The rate engine programs one pipe: such a display keeps its one mode, as before this version (where its timing was not found at all).
+    if (!n48dp2m::one_pipe_base(base.pixelClockKHz, dppKhz)) { char t[120]; snprintf(t, sizeof(t), "the firmware scans %u kHz on more than one pipe (DPPCLK %u kHz)", base.pixelClockKHz, dppKhz); return note(14u, t); }
     gMain.linkKhz = link; gMain.lanes = lanes; gMain.dispKhz = dispKhz; gMain.dppKhz = dppKhz; gMain.base = base;
     // the table: the monitor's own timings of this size that the link carries and the model plans for pipe 0
     n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
     if (!tb) return note(9u, "no memory");
-    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u);
+    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u, true);      // 0.1.110: wide = DisplayID + every CTA block
     auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
     uint32_t rc = 0u;
     if (!q || !r) rc = note(9u, "no memory");

@@ -48,6 +48,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "Navi48NativeClient.hpp"   // 0.0.601 (native S1c): the N48N user client
 #include "Navi48UserClient.hpp"
 #include "dcn/navi48_dcn.hpp"
+#include "dcn/navi48_hdmic_why.h"   // 0.1.111: the HdmiC adoption (NVRAM navi48-n44hdmirates)
 // HDMI40-BEGIN
 #include "dcn/navi48_hdmiedid.hpp"
 // HDMI40-END
@@ -8672,6 +8673,10 @@ bool Navi48Bringup::start(IOService *provider) {
 					if (!gone) nd = 1u;
 				}
 				amdgpu::smu_boot_n44_disp_trial(nd);
+				{   // 0.1.110: the floor asked (NVRAM navi48-n44dispmhz 600 .. 750, absent = 600): 165 Hz of a 2560x1440 monitor needs 666.667 MHz of display clock
+					const uint32_t wantMhz = ::navi48_nvram_u32("navi48-n44dispmhz");
+					if (wantMhz) { amdgpu::smu_boot_n44_disp_want(wantMhz); N48LOG("display clock: NVRAM navi48-n44dispmhz=%u: the floors asked on a Navi 44 card are %u MHz", wantMhz, amdgpu::smu_boot_n44_disp_want_mhz()); setProperty("Navi48,N44DisplayClockWanted", (unsigned long long)amdgpu::smu_boot_n44_disp_want_mhz(), 32); }
+				}
 			}
 			// 908: ... and the media power-down (one boot per arming)
 			amdgpu::smu_boot_mm_off(::navi48_nvram_u32("navi48-mmoff") == 1u);
@@ -9395,6 +9400,8 @@ void Navi48Bringup::nativeBoot() {
 	}
 	// 884: list the second display's drawing sizes (HiDPI steps) with the trial switch NVRAM navi48-dp2hidpi=1; decided before the nub is published (the aux kext asks the list once)
 	if (dp2) n48dcn::dp2SetDrawSizes(nb_nvram_u32("navi48-dp2hidpi") == 1u);
+	// 0.1.112: and its SMALLER drawing sizes (1600x900, 1280x720 on a 1080p plane; the Metal bundle 247 scales them up). Built in; NVRAM navi48-dp2nodown=1 = off.
+	if (dp2) { const bool down = nb_nvram_u32("navi48-dp2nodown") != 1u; n48dcn::dp2SetDownSizes(down); setProperty("Navi48,SecondDownSizes", down ? "on" : "off (NVRAM navi48-dp2nodown=1)"); }
 	// 917 (live swap, stage L2): the off switch of "macOS follows the display on the second link" (bit 0: never report offline; bit 1: no table change). Absent = everything on,
 	// and nothing of it runs without an aux framebuffer that watches (aux >= 0.0.13).
 	if (dp2) n48dcn::dp2SetLiveOff(nb_nvram_u32("navi48-dp2liveoff"));
@@ -9477,6 +9484,14 @@ void Navi48Bringup::nativeBoot() {
 		// the first verb (a firmware command) refuses before writing when its own gates are closed: then nothing has changed yet
 		const bool first = i == 0;
 		if (!first) mutated = true;
+		if (hdmic && s.action == 105) {      // 0.1.111: before the nub exists (the aux asks its table once): the HDMI row may adopt the display (rates)
+			if (nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn) {
+				(void)n48dcn::bind(this);
+				const uint32_t w = n48dcn::hdmicAdopt();
+				setProperty("Navi48,HdmiCRates", n48hdmic::why_name(w));
+				N48LOG("native-boot: HDMI on PHY C, rates (NVRAM navi48-n44hdmirates=1): %s (%u)", n48hdmic::why_name(w), w);
+			} else setProperty("Navi48,HdmiCRates", n48hdmic::why_name(n48hdmic::kOff));
+		}
 		const IOReturn kr = accelExperiment(s.action, nullptr, nullptr, nullptr, x, s.arg);
 		const bool ok = kr == kIOReturnSuccess && verb_ok(s.action);
 		if (first && (ok || ((x[0] >> 8) & 1ull))) mutated = true;                       // sent = something changed, whatever the status
@@ -9666,21 +9681,21 @@ void Navi48Bringup::nativeBoot() {
 	const bool mainRates = nb_nvram_u32("navi48-nomainrates") != 1u || nb_nvram_u32("navi48-mainrates") == 1u;
 	if (foreign && !mainRates) setProperty("Navi48,MainRates", "off (NVRAM navi48-nomainrates=1)");
 	if (foreign && mainRates && pci) {      // 0.1.5 (global monitor modes): the foreign monitor's own rates (Navi48MainRates.h)
-		uint8_t *ed = (uint8_t *)IOMalloc(512);
+		uint8_t *ed = (uint8_t *)IOMalloc(1024);
 		if (ed) {
 			// 0.1.109: the COMPLETE EDID (RDNA4FB 0.0.48 "<key>-Full"). The base block alone has the monitor's first timings only: a monitor whose
 			// high rates are detailed timings of the extension listed ONE mode (GB-2717FF alone on DisplayPort, 4 Dec 2026: "1 mode(s) ... from the EDID").
 			// RDNA4FB publishes it right after the base block; an EDID with extensions is waited for briefly, an older RDNA4FB leaves the base block.
-			uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 512u);
+			uint32_t n = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ed, 1024u);
 			const uint32_t baseLen = n;
 			if (n >= 128u && ed[126] != 0u) {
 				char fullKey[48]; snprintf(fullKey, sizeof(fullKey), "%s-Full", amdgpu::dp_edid_key());
-				uint8_t *full = (uint8_t *)IOMalloc(512);
+				uint8_t *full = (uint8_t *)IOMalloc(1024);
 				if (full) {
 					uint32_t fn = 0;
-					for (unsigned i = 0; i < 10 && (fn = nb_framebuffer_edid(pci, fullKey, full, 512u)) < 256u; ++i) IOSleep(100);
+					for (unsigned i = 0; i < 10 && (fn = nb_framebuffer_edid(pci, fullKey, full, 1024u)) < 256u; ++i) IOSleep(100);
 					if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ed, 128) == 0) { memcpy(ed, full, fn); n = fn; }
-					IOFree(full, 512);
+					IOFree(full, 1024);
 				}
 			}
 			N48LOG("native-boot: main display EDID: %u byte(s) (%u extension block(s) announced, base block %u byte(s))%s", n, n >= 128u ? ed[126] : 0u, baseLen,
@@ -9688,7 +9703,7 @@ void Navi48Bringup::nativeBoot() {
 			(void)n48dcn::bind(this);   // 0.1.94: the display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
 			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
 			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
-			IOFree(ed, 512);
+			IOFree(ed, 1024);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition
 	else if (nb_rates_on() && gS3LightLevel != 6u) n48dcn::dpWantBootArm(hdmi ? 2u : 1u);      // 0.1.24: cold light level 6 = the activation at 60 Hz only

@@ -76,7 +76,7 @@ void dp2ModesBuild() {
     for (uint32_t i = 0; i < gModes.n; ++i) {
         const n48dp2r::Mode &m = gModes.m[i];
         N48LOG("DP2 mode %u: %ux%u %u.%03u Hz, %u kHz, total %ux%u; %s%s; image %s", m.id, m.t.hActive, m.t.vActive, m.t.refreshMilliHz() / 1000u, m.t.refreshMilliHz() % 1000u, m.t.pixelClockKHz, m.t.hTotal(), m.t.vTotal(),
-               m.source == n48dp2r::kSrcBoot ? "boot mode" : m.source == n48dp2r::kSrcDetailed ? "EDID detailed timing" : "CTA video code", m.source == n48dp2r::kSrcVideoCode ? "" : "",
+               m.source == n48dp2r::kSrcBoot ? "boot mode" : m.source == n48dp2r::kSrcDetailed ? "EDID detailed timing" : m.source == n48dp2r::kSrcStandard ? "EDID standard / established timing" : "CTA video code", m.source == n48dp2r::kSrcVideoCode ? "" : "",
                m.id == 1u ? "captured at the first change" : m.proven ? (m.agrees ? "proven row (the model agrees)" : "proven row (the model DISAGREES or has no plan)") : "from the model");
     }
 }

@@ -18,7 +18,7 @@ void hp_observe(n48hpo::State &os) {
     bool sense[n48hpo::kLines];
     for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) sense[i] = hp_sense(i);
     const uint32_t y = rd(abs2(n48port::kHpdY));
-    sense[n48hpo::kHdmi] = y != 0xffffffffu && ((y >> 24) & 1u) != 0u;
+    sense[n48hpo::kHdmi] = n48dp2h::hpd_high(y, hr());      // 0.1.110: the HDMI route's byte (3 on UNIPHY_D: (y >> 24) & 1 as before)
     const bool first = os.init == 0u;
     const uint32_t mask = n48hpo::tick(os, sense);
     if (!mask && !first) return;

@@ -68,6 +68,13 @@ static bool g704DispSending;
 static uint32_t g704DispParam;                              // the one SetHardMinByFreq parameter admitted while sending (0 = none)
 static uint32_t g704DispMin[2], g704DispMax[2], g704DispHeld[2], g704DispResp[2];   // [0] DISPCLK [1] DPPCLK
 void smu_boot_n44_disp_trial(uint32_t v) { g704DispTrial=v<=2u?v:0u; }
+// 0.1.110: the floor the DAL mailbox is asked for (NVRAM navi48-n44dispmhz, 600 .. 750; anything else = 600, what the tester's card has run
+// since 0.1.99). WHY: 600 asked gives 620.689 MHz, and the display model lists a rate only when the clocks the card runs carry it:
+// 2560x1440 at 144 Hz (604.25 MHz) fits, at 165 Hz (645 MHz) needs 666.667 MHz (tests/g2/edid_wide_test.cpp). 720 is the RX 9070 XT's
+// floor (PMFW answers 720 or 750 there). A TRIAL: never run on an RX 9060 XT; hardware video beside it is not known.
+static uint32_t g704DispWantMHz=600u;
+void smu_boot_n44_disp_want(uint32_t mhz) { g704DispWantMHz=(mhz>=600u && mhz<=750u)?mhz:600u; }
+uint32_t smu_boot_n44_disp_want_mhz() { return g704DispWantMHz; }
 uint32_t smu_boot_n44_disp_trial_requested() { return g704DispTrial; }
 uint32_t smu_boot_n44_disp_min(uint32_t i) { return i<2u?g704DispMin[i]:0u; }
 uint32_t smu_boot_n44_disp_max(uint32_t i) { return i<2u?g704DispMax[i]:0u; }
@@ -306,7 +313,7 @@ static void smu_704_n44_dal_trial(const DeviceContext &dev) {
     SMU_LOG("704-compat Navi 44 DAL trial: firmware %#x (response %#x), interface %#x, header %#x, DISPCLK table word %#x; maximum DISPCLK %u MHz (response %#x), DPPCLK %u MHz (response %#x)",
             d.version, r, d.driverIf, d.header, d.desc, d.max[0], d.maxResp[0], d.max[1], d.maxResp[1]);
     // the request: 600 MHz, or the maximum this mailbox names when that is lower (never below 320 MHz: 75 Hz needs 302.13 MHz)
-    uint32_t want=600u;
+    uint32_t want=g704DispWantMHz;      // 600, or NVRAM navi48-n44dispmhz (0.1.110)
     for (uint32_t i=0;i<2u;i++) if (d.max[i] && d.max[i]<want) want=d.max[i];
     if (!ok || !alive() || want<320u) {
         SMU_LOG("704-compat Navi 44 DAL trial: no hard minimum asked (%s)", !alive()?"the mailbox stopped answering":!ok?"the version query was not answered OK":"the maximum is below 320 MHz");

@@ -104,6 +104,7 @@ extern "C" {
 #include "navi48_dp2_idle_pure.h"      // hp1: the second display's slot without a display at boot
 #include "navi48_dp2_hdmi_pure.h"     // hp2: the slot's HDMI row
 #include "navi48_dp2_hdmi_rate_pure.h" // hp3: its rate change
+#include "navi48_dp2_hdmic_pure.h"     // 0.1.111: the HdmiC adoption
 #include "navi48_hpd_observe_pure.h"   // hp1: the hot-plug lines of all four connectors, observed (ring log + Navi48,HotplugSeen)
 #include "n48dml.h"   // 0.0.868 (S3a): the display model (../dml), plain C behind extern "C"
 #include "../Navi48AuxOwner.h"
@@ -4716,6 +4717,7 @@ bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yie
 #include "navi48_aux_owner.inc"
 #include "navi48_dp2_model.inc"   // 0.0.868 (S3a)
 #include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
+#include "navi48_dp2_hdmic.inc"   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
 
 // 0.1.48 (S3 resume): the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
 // on its connector, training, stream) and then the plane on buffer A (`plane`, `show`). The plane record stays HELD for the boot and

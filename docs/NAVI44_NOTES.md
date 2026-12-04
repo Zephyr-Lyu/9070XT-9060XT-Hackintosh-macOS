@@ -267,3 +267,20 @@ blank against ARB_UCLK_PSTATE_WM_A before PowerUpVcn (it forces "disallow"; we k
   bundle scales the drawing to the panel (`n48x_down_ok`); the hardware cursor image is enlarged up to 3x.
 - Limits: the first CTA block only, no DisplayID, no link retrain; hardware video next to such a monitor up to a 533.25 MHz pixel clock.
 
+
+## Kernel 0.1.110 - 0.1.112 (4 Dec 2026, rc6u)
+- 0.1.110: the main-rate list also reads DisplayID extension blocks (Type I / Type VII detailed timings) and CTA blocks after the
+  first (`navi48_edid_wide_pure.h`). A main rate is listed only when one pipe carries it at the clocks running now
+  (`one_pipe_base`). NVRAM `navi48-n44dispmhz=<600..750>` asks the RX 9060 XT's display clock floor higher (600 default; 720 lets
+  a 2560 x 1440 165 Hz monitor be listed). The HDMI back end is a route (`n48dp2h::Route`): `kRouteD` = the RX 9070 XT's UNIPHY_D /
+  DIG3 / DDC3 as before, `kRouteC` = the RX 9060 XT's UNIPHY_C / DIG2 / DDC2.
+- 0.1.111 (trial, `navi48-n44hdmirates=1`, untested on a card): on the RX 9060 XT the HDMI monitor the firmware lit on PHY C at
+  1080p60 is adopted by the second-display engine on route C (`n48dcn::hdmicAdopt`, `navi48_dp2_hdmic.inc`): its EDID over DDC2,
+  a mode table from the display model beside the main stream, rate changes through the HDMI rate path. Result in
+  `Navi48,HdmiCRates`. Checked on the RX 9070 XT: its HDMI row (route D) still comes up and switches to 165 Hz (SCDC) as before.
+- 0.1.112: the second display lists smaller resolutions. Drawing sizes below the plane (steps 4..7, `n48dp2m::down_size`, the
+  Metal bundle 247 rule) on the DisplayPort and HDMI rows: 1600 x 900 and 1280 x 720 on a 1080p plane at every rate, verified on
+  screen; `navi48-dp2nodown=1` = off. A table of other sizes (the HDMI row) also takes the EDID's established / standard timings
+  (VESA DMT, one per size nearest 60 Hz, `navi48_edid_dmt_pure.h`); 1680 x 1050 is refused by the display model for the second stream.
+- Known: an HDMI monitor plugged after a DisplayPort second monitor at 165 Hz is not driven (the HDMI row starts from the 60 Hz
+  raster only); a video playing while the second display changes can leave the video engine quarantined until a restart.

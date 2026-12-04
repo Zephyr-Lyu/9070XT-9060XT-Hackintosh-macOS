@@ -23,7 +23,31 @@ constexpr uint32_t kMaxDviKhz = 165000u;            // single-link TMDS without 
 constexpr uint32_t kAdoptLinkKhz = 123750u;
 constexpr uint32_t kHighTicks = 3u, kLowTicks = 2u, kBackoffTicks = 10u;
 
-constexpr bool hpd_high(uint32_t hpdY) { return hpdY != 0xffffffffu && ((hpdY >> (8u * kHpdByte)) & 1u) != 0u; }
+// 0.1.110 (HDMI rates on the RX 9060 XT, step 1): the back end as a ROUTE instead of constants. The engine was written for the RX 9070 XT's HDMI
+// connector (UNIPHY_D); the RX 9060 XT's is UNIPHY_C (AtomBIOS route HDMI-A / 0x330c / 0x2120 / ddc 2 / hpd 3, amd/n48_ports_pure.h). The rule
+// the card's route table gives: phy = link, hpd select = hot-plug pin, HPD_Y byte = pin - 1, PLL = 0x14 + link (ATOM COMBOPHY_PLL0 + link, the
+// same rule as Garnet's pll_id_for_index and RX4Darwin's ModeSet), DIG = link, connector / encoder object = the low bytes. kRouteD holds exactly
+// the constants above: with it every command and register step is bit for bit what it was (tests/hp2/hdmi_route_test.cpp).
+struct Route {
+    uint8_t phy, hpdSel, hpdByte, dig, pll, connObj, encObj, crtc, ddcLine;
+    uint16_t encObjFull, connObjFull;      // the AtomBIOS object ids (ModeSet::Target)
+    uint32_t symclkEnable, symclkFeValue, feCntl, clockPattern, hdmiControl, beCntl, beFeBit, feClkCntl, feEnCntl, streamMapper, linkValue, fifoCtrl0, beEnCntl;
+    const char *name;
+};
+constexpr Route kRouteD = { kPhy, kHpdSel, (uint8_t)kHpdByte, kDig, kPll, kConnObj, kEncObj, kCrtc, 3u, 0x2220u, 0x340cu,
+    N48D2_SYMCLKD_CLOCK_ENABLE, N48D2_SYMCLKD_FE_VALUE, N48D2_DIG3_FE_CNTL, N48D2_DIG3_CLOCK_PATTERN, N48D2_DIG3_HDMI_CONTROL, N48D2_DIG3_BE_CNTL, N48D2_BE_FE3_BIT,
+    N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG3_FE_EN_CNTL, N48D2_DIG3_STREAM_MAPPER, N48D2_LINK_UNIPHY_D, N48D2_DIG3_FIFO_CTRL0, N48D2_DIG3_BE_EN_CNTL, "UNIPHY_D / DIG3 / DDC3" };
+constexpr Route kRouteC = { 2u, 3u, 2u, 2u, 0x16u, 0x0Cu, 0x20u, kCrtc, 2u, 0x2120u, 0x330cu,
+    N48D2_SYMCLKC_CLOCK_ENABLE, N48D2_SYMCLKC_FE_VALUE, N48D2_DIG2_FE_CNTL, N48D2_DIG2_CLOCK_PATTERN, N48D2_DIG2_HDMI_CONTROL, N48D2_DIG2_BE_CNTL, N48D2_BE_FE2_BIT,
+    N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_STREAM_MAPPER, N48D2_LINK_UNIPHY_C, N48D2_DIG2_FIFO_CTRL0, N48D2_DIG2_BE_EN_CNTL, "UNIPHY_C / DIG2 / DDC2" };
+constexpr bool route_ok(const Route &r) {
+    return r.phy < 4u && r.dig == r.phy && r.hpdSel == r.hpdByte + 1u && r.pll == 0x14u + r.phy && r.crtc == 1u && (r.ddcLine == 2u || r.ddcLine == 3u) &&
+           (r.encObjFull & 0xffu) == r.encObj && (r.connObjFull & 0xffu) == r.connObj && r.linkValue == r.phy && r.beFeBit == (0x100u << r.dig) &&
+           r.symclkFeValue == (((uint32_t)r.phy << 8) | N48D2_SYMCLK_FE_EN_MASK);
+}
+static_assert(route_ok(kRouteD) && route_ok(kRouteC) && kRouteD.pll == kPll && kRouteD.dig == kDig && kRouteD.hpdSel == kHpdSel && kRouteC.pll == 0x16u && kRouteC.hpdByte == 2u, "HDMI routes");
+
+constexpr bool hpd_high(uint32_t hpdY, const Route &r = kRouteD) { return hpdY != 0xffffffffu && ((hpdY >> (8u * r.hpdByte)) & 1u) != 0u; }
 
 // The watcher's HDMI line. allowed: the switch; slotFree: the slot exists and carries no DisplayPort link; live: HDMI is the slot's back end now.
 enum class Act : uint32_t { None = 0, Up = 1, Down = 2 };
@@ -52,45 +76,45 @@ constexpr bool raster_ok(uint32_t rateMode, uint32_t pixKhz) { return rateMode =
 struct Step { uint32_t abs, mask, val; const char *what; };
 // `disp2 connect` of instance 2 (n48d2_build_connect2, Linux's TMDS-DVI order) with OTG1 as DIG3's source. The two FIFO reset waits are done by the engine (kWait*).
 constexpr uint32_t kConnectSteps = 20u;
-inline void connect_steps(Step s[kConnectSteps]) {
+inline void connect_steps(Step s[kConnectSteps], const Route &r = kRouteD) {
     const Step t[kConnectSteps] = {
-        { N48D2_SYMCLKD_CLOCK_ENABLE, N48D2_SYMCLK_FE_MASK, N48D2_SYMCLKD_FE_VALUE, "dccg401_enable_symclk_se" },
-        { N48D2_DIG3_FE_CNTL, N48D2_DIG_SOURCE_SELECT_MASK, N48D2_OTG1_INST, "enc1_dig_connect_to_otg (OTG1)" },
+        { r.symclkEnable, N48D2_SYMCLK_FE_MASK, r.symclkFeValue, "dccg401_enable_symclk_se" },
+        { r.feCntl, N48D2_DIG_SOURCE_SELECT_MASK, N48D2_OTG1_INST, "enc1_dig_connect_to_otg (OTG1)" },
         { N48D2_OTG1_CONTROL, N48D2_OTG_OUT_MUX_MASK, 0u, "optc401_set_out_mux" },
-        { N48D2_DIG3_FE_CNTL, N48D2_DIG_STEREOSYNC_SEL_MASK, N48D2_OTG1_INST << 4, "enc1_setup_stereo_sync" },
-        { N48D2_DIG3_FE_CNTL, N48D2_DIG_STEREOSYNC_GATE_MASK, N48D2_DIG_STEREOSYNC_GATE_MASK, "enc1_setup_stereo_sync" },
-        { N48D2_DIG3_CLOCK_PATTERN, N48D2_DIG_CLOCK_PATTERN_MASK, 0x1Fu, "enc401_stream_encoder_dvi_set_stream_attribute" },
-        { N48D2_DIG3_HDMI_CONTROL, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
-        { N48D2_DIG3_HDMI_CONTROL, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
-        { N48D2_DIG3_BE_CNTL, N48D2_BE_FE3_BIT, N48D2_BE_FE3_BIT, "dcn10_link_encoder_connect_dig_be_to_fe" },
-        { N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable" },
-        { N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable" },
-        { N48D2_DIG3_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable" },
-        { N48D2_DIG3_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, N48D2_LINK_UNIPHY_D, "enc401_stream_encoder_map_to_link" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_READ_START_MASK, 7u << 2, "enc35_enable_fifo" },
-        { N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc35_enable_fifo" },
-        { N48D2_DIG3_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc35_enable_fifo" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_RESET_MASK, N48D2_FIFO_RESET_MASK, "enc35_reset_fifo (wait done 1 follows)" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_RESET_MASK, 0u, "enc35_reset_fifo (wait done 0 follows)" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_ENABLE_MASK, 1u, "enc35_enable_fifo" },
+        { r.feCntl, N48D2_DIG_STEREOSYNC_SEL_MASK, N48D2_OTG1_INST << 4, "enc1_setup_stereo_sync" },
+        { r.feCntl, N48D2_DIG_STEREOSYNC_GATE_MASK, N48D2_DIG_STEREOSYNC_GATE_MASK, "enc1_setup_stereo_sync" },
+        { r.clockPattern, N48D2_DIG_CLOCK_PATTERN_MASK, 0x1Fu, "enc401_stream_encoder_dvi_set_stream_attribute" },
+        { r.hdmiControl, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
+        { r.hdmiControl, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
+        { r.beCntl, r.beFeBit, r.beFeBit, "dcn10_link_encoder_connect_dig_be_to_fe" },
+        { r.feClkCntl, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable" },
+        { r.feClkCntl, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable" },
+        { r.feEnCntl, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable" },
+        { r.streamMapper, N48D2_MAPPER_LINK_MASK, r.linkValue, "enc401_stream_encoder_map_to_link" },
+        { r.fifoCtrl0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode" },
+        { r.fifoCtrl0, N48D2_FIFO_READ_START_MASK, 7u << 2, "enc35_enable_fifo" },
+        { r.feClkCntl, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc35_enable_fifo" },
+        { r.feEnCntl, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc35_enable_fifo" },
+        { r.fifoCtrl0, N48D2_FIFO_RESET_MASK, N48D2_FIFO_RESET_MASK, "enc35_reset_fifo (wait done 1 follows)" },
+        { r.fifoCtrl0, N48D2_FIFO_RESET_MASK, 0u, "enc35_reset_fifo (wait done 0 follows)" },
+        { r.fifoCtrl0, N48D2_FIFO_ENABLE_MASK, 1u, "enc35_enable_fifo" },
     };
     for (uint32_t i = 0; i < kConnectSteps; ++i) s[i] = t[i];
 }
 constexpr uint32_t kResetSetStep = 17u, kResetClearStep = 18u;      // after these the engine waits for FIFO_RESET_DONE = 1, then = 0
 // The DIG3 part of `disp2 off` (n48d2_build_off2): every write is an update to the off value, so it is safe from any partial state and may be repeated.
 constexpr uint32_t kOffSteps = 9u;
-inline void off_steps(Step s[kOffSteps]) {
+inline void off_steps(Step s[kOffSteps], const Route &r = kRouteD) {
     const Step t[kOffSteps] = {
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_ENABLE_MASK, 0u, "enc35_disable_fifo" },
-        { N48D2_DIG3_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc35_disable_fifo" },
-        { N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc35_disable_fifo" },
-        { N48D2_DIG3_FIFO_CTRL0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode" },
-        { N48D2_DIG3_FE_EN_CNTL, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc401_stream_encoder_enable" },
-        { N48D2_DIG3_FE_CLK_CNTL, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc401_stream_encoder_enable" },
-        { N48D2_DIG3_BE_CNTL, N48D2_BE_FE3_BIT, 0u, "dcn10_link_encoder_connect_dig_be_to_fe" },
-        { N48D2_SYMCLKD_CLOCK_ENABLE, N48D2_SYMCLK_FE_MASK, 0u, "dccg401_disable_symclk_se" },
-        { N48D2_DIG3_STREAM_MAPPER, N48D2_MAPPER_LINK_MASK, 0u, "enc401_stream_encoder_map_to_link" },
+        { r.fifoCtrl0, N48D2_FIFO_ENABLE_MASK, 0u, "enc35_disable_fifo" },
+        { r.feEnCntl, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc35_disable_fifo" },
+        { r.feClkCntl, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc35_disable_fifo" },
+        { r.fifoCtrl0, N48D2_FIFO_PIX_PER_CYCLE_MASK, 0u, "enc401_set_dig_input_mode" },
+        { r.feEnCntl, N48D2_DIG_FE_ENABLE_MASK, 0u, "enc401_stream_encoder_enable" },
+        { r.feClkCntl, N48D2_DIG_FE_CLK_EN_MASK, 0u, "enc401_stream_encoder_enable" },
+        { r.beCntl, r.beFeBit, 0u, "dcn10_link_encoder_connect_dig_be_to_fe" },
+        { r.symclkEnable, N48D2_SYMCLK_FE_MASK, 0u, "dccg401_disable_symclk_se" },
+        { r.streamMapper, N48D2_MAPPER_LINK_MASK, 0u, "enc401_stream_encoder_map_to_link" },
     };
     for (uint32_t i = 0; i < kOffSteps; ++i) s[i] = t[i];
 }

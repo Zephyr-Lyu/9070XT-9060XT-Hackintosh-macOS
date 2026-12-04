@@ -105,7 +105,7 @@ inline bool image_matches(const Image &v, const Edid::DetailedTiming &t) {
 // ---- 869 (S3b): the modes of the second display are a RUN-TIME table, built once when the link comes up (navi48_dp2_modes_pure.h build_modes).
 // Id 1 is always the boot mode; the others are the display's own timings in the order its EDID lists them.
 constexpr uint32_t kMaxModes = 16u;
-enum : uint32_t { kSrcBoot = 0, kSrcDetailed = 1, kSrcVideoCode = 2, kSrcFixed = 3 };
+enum : uint32_t { kSrcBoot = 0, kSrcDetailed = 1, kSrcVideoCode = 2, kSrcFixed = 3, kSrcStandard = 4 };      // 4 (0.1.112): an established / standard timing (VESA DMT)
 struct Mode {
     uint32_t id; Edid::DetailedTiming t;
     uint32_t source, vic;        // kSrc*; the CTA video code for kSrcVideoCode

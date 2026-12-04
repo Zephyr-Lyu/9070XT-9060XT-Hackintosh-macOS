@@ -15,7 +15,7 @@ int hdmic_slot(void *nub) {
     int slot = -1;
     // slot 1 only on the RX 9060 XT with the HDMI monitor on PHY C (DDC line 2): on the RX 9070 XT slot 1 is the second DisplayPort display, also while
     // it waits idle for a hot-plug without a link (navi48-dp2idle), and that slot keeps its own table
-    if (nub == (void *)gNub[1] && !n48dcn::dp2LinkUp() && amdgpu::tester_desktop() && gSnap[1].ddcLine == 2u) slot = 1;
+    if (nub == (void *)gNub[1] && !n48dcn::dp2SlotNub() && amdgpu::tester_desktop() && gSnap[1].ddcLine == 2u) slot = 1;      // 0.1.111: an adopted HdmiC display has the rate table
     else if (nub == (void *)gNub[0] && !gTrialLifetimeHeld) slot = 0;
     if (slot < 0 || !__atomic_load_n(&gHaveSnap[slot], __ATOMIC_ACQUIRE)) return -1;
     uint32_t off = __atomic_load_n(&gHdmicHidpiOff, __ATOMIC_ACQUIRE);

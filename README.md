@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6t.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6u.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -278,8 +278,14 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - Monitors the driver was not developed on (rc6t): the refresh rate menu lists the monitor's own rates from its EDID, and "Show all
   resolutions" lists smaller resolutions on monitors below 4K. Tested on ONE such monitor (1920 x 1080, DisplayPort, 60-165 Hz).
   A rate is listed only when the card's display clocks and the link the firmware trained carry it; rates a monitor describes only
-  in a DisplayID block are not read yet; video at those rates is not tested. Still one rate only? Send RDNA4 Report.
+  in a DisplayID block are read since rc6u; video at those rates is not tested. Still one rate only? Send RDNA4 Report.
   Off: `sudo nvram navi48-nomainrates=1`, restart.
+- Second monitor (rc6u): "Show all resolutions" also lists smaller resolutions there (1600 x 900 and 1280 x 720 on a 1080p monitor,
+  at every refresh rate; drawn smaller and scaled up by the card, the monitor's signal does not change). Tested on a 1080p
+  DisplayPort monitor. On the RX 9070 XT's HDMI second output the monitor's own smaller EDID resolutions (1600 x 900, 1440 x 900,
+  1280 x 1024, 1024 x 768, 800 x 600) are listed as real modes; not yet tried on screen. Off: `sudo nvram navi48-dp2nodown=1`.
+- RX 9060 XT HDMI monitor refresh rates (rc6u, trial, untested on a card): `sudo nvram navi48-n44hdmirates=1`, restart; the HDMI
+  monitor should then list its own rates. Remove with `sudo nvram -d navi48-n44hdmirates`. Results via RDNA4 Report, please.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.

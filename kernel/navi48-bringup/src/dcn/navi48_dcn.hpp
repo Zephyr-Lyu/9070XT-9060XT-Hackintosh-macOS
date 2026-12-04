@@ -326,6 +326,8 @@ void dpSetSecondPipe1(bool on); bool dpSecondPipe1();   // 859 (C3 M-D)
 uint32_t dpClockPlanOwners(); bool dpClockOwnersOk(uint32_t *enabledOut);   // 861
 bool dp2Edid256(uint8_t out[256]);   // 863 (S2): the EDID read over AUX2 (first two blocks)
 bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
+bool dp2SlotNub();  // 0.1.111: the slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
+uint32_t hdmicAdopt();   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row; 0 = adopted, else n48hdmic::Why
 // hp1 (live hot-plug, stage P1; navi48_dp2_idle_pure.h): the second display's slot without a display at boot. dp2IdleWanted: this boot gets it (n48dp2i::wanted);
 // dp2IdleConnector: the connector it is parked on (kDp2NoConnector = none may carry a second link); dp2IdleSlot: it came up idle and no display has been adopted yet.
 constexpr uint32_t kDp2NoConnector = 0xffffffffu;
@@ -379,6 +381,7 @@ void dp2SetBaseOnly(bool on);
 uint32_t dp2DrawSize();                 // 884: the second display's drawing-size step (0 = the plane's size)
 void dp2SetDrawSize(uint32_t step);
 void dp2SetSizes(bool on);              // 919 (resolution change): NVRAM navi48-dp2sizes=1, before `up`
+void dp2SetDownSizes(bool on);          // 0.1.112: list the smaller drawing sizes (built in)
 void dp2SetDrawSizes(bool on);          // 884: list the drawing sizes (before the display nub is published: the aux kext asks the list once)           // 879: the second display's mode table keeps its base mode only
 void dpSetOneDisplay(bool one);           // 852 (H2): no second display, see navi48_dcn.cpp
 bool dpOneDisplay();

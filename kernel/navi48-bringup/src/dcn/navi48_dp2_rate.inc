@@ -115,12 +115,13 @@ uint32_t dp2LinkKhz() { return dp2e::gUp ? dp2e::gLinkKhz : 0u; }
 // 869 (S3b): the run-time mode table as the display nub and the vblank sampler need it
 // 0.1.105: while the HDMI row runs with gHdmiSizes, rows of another size are judged against the plane's buffers (4K60 behind a 1080p snapshot)
 uint64_t dp2RowBufBytes() { return (dp2e::gHdmiLive && dp2e::gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull; }
-bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out) { return s && n48dp2m::row_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, ordinal, out, dp2RowBufBytes()); }      // 884: + the drawing sizes
-bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id) { return s && n48dp2m::offered_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, id, dp2RowBufBytes()) && n48dp2m::offered_by_sink(dp2e::gModes, dp2e::gSinkMask, n48dp2m::rate_of(id)); }
+bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out) { return s && n48dp2m::row_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, ordinal, out, dp2RowBufBytes(), dp2e::gDownSizes != 0u); }      // 884: + the drawing sizes
+bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id) { return s && n48dp2m::offered_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, id, dp2RowBufBytes(), dp2e::gDownSizes != 0u) && n48dp2m::offered_by_sink(dp2e::gModes, dp2e::gSinkMask, n48dp2m::rate_of(id)); }
 // 884: the drawing-size step macOS selected for the second display (0 = the plane's size); the switch that lists the steps. Nothing is programmed by either.
 uint32_t dp2DrawSize() { return dp2e::gDrawSize; }
-void dp2SetDrawSize(uint32_t step) { dp2e::gDrawSize = step <= n48dp2m::kDrawSteps ? step : 0u; }
+void dp2SetDrawSize(uint32_t step) { dp2e::gDrawSize = step < n48dp2m::kStepEnd ? step : 0u; }      // 0.1.112: also the smaller steps
 void dp2SetDrawSizes(bool on) { dp2e::gDrawSizes = on ? 1u : 0u; }
+void dp2SetDownSizes(bool on) { dp2e::gDownSizes = on ? 1u : 0u; }      // 0.1.112
 void dp2SetSizes(bool on) { dp2e::gSizes = on ? 1u : 0u; }      // 919: read by the next `up` (the table) and by every size change      // 876: and the display on the link now lists it
 uint64_t dp2PixHzForRaster(uint32_t hTot, uint32_t vTot) {
     // 870: two modes may share their totals and differ only in the pixel clock (869 live: 1080p50 and 1080p100 are both 2640 x 1125, and the

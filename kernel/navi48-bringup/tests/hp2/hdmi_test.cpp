@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
     CHECK(count(br, "n48dcn::dp2SetHdmiAllowed(nb_nvram_u32(\"navi48-dp2hdmi\") == 1u);") == 1u);
     CHECK(count(hdmi, "if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 130);") == 1u);
     // every refusal of run_hdmi_up comes before its first write: the first send is the pixel clock, after the EDID read
-    {   const size_t a = hdmi.find("bool run_hdmi_up(Ctx &c) {"), e1 = hdmi.find("n48dcn::hdmiEdidReadNow(gHdmiEdid, &len)", a), w1 = hdmi.find("if (!hdmi_cmd_pclk(c, c.pixKhz)) return false;", a);
+    {   const size_t a = hdmi.find("bool run_hdmi_up(Ctx &c) {"), e1 = hdmi.find("n48dcn::hdmiEdidReadNow(gHdmiEdid, &len, hr().ddcLine)", a), w1 = hdmi.find("if (!hdmi_cmd_pclk(c, c.pixKhz)) return false;", a);
         CHECK(a != std::string::npos && e1 != std::string::npos && w1 != std::string::npos && a < e1 && e1 < w1);
         const std::string pre = hdmi.substr(a, w1 - a);
         for (const char *w : { "upd(", "wr(", "send(", "hdmi_cmd_", "hdmi_steps(" }) CHECK(count(pre, w) == 0u);
@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
     CHECK(count(live, "if (gBaseOnly) n48dp2r::fixed_table(w->next, base);") == 1u);      // hp3: HDMI takes its EDID's modes
     CHECK(count(live, "n48dp2hr::link_khz_for(") == 1u && count(live, "pick_plane_base(e, el, pw, ph, lk,") == 1u);
     CHECK(count(live, "n48dp2l::pipe_action(base, hrun) != n48dp2l::Pipe::Keep") == 1u);
-    CHECK(count(edid, "uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len) {") == 1u);
+    CHECK(count(edid, "uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {") == 1u);
     CHECK(count(edid, "n48hdmilease::Admission admission(gHdmiLease, true, true);") == 2u);      // EDID read + hp3 SCDC write      // 965: the presentation admission (964 card trial: rc 12)
     CHECK(dcn.find("#include \"navi48_dp2_hdmi.inc\"") > dcn.find("#include \"navi48_dp2.inc\""));
     CHECK(count(hp, "if (n48dp2h::kick_tick(gKick, gSX[1].acquired,") == 1u && count(live, "if (gLive.online) n48dp2h::kick_arm(gKick); else gKick.ticks = 0u;") == 1u);

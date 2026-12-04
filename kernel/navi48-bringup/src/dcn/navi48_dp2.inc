@@ -50,6 +50,14 @@ uint32_t gHdmiAllowed = 0, gHdmiLive = 0, gHdmiUps = 0, gHdmiDowns = 0;
 // hp3 (H2): the HDMI monitor's capabilities read at the last HDMI up (EDID HF-VSDB) and the back end's atom digmode now (2 DVI after an up, 3 HDMI after a rate change)
 uint32_t gHdmiScdc = 0, gHdmiLimitKhz = n48dp2h::kMaxDviKhz, gHdmiMode = n48dp2h::kDviMode;
 uint8_t gHdmiEdid[256]; uint32_t gHdmiEdidLen = 0;
+// 0.1.110: the HDMI row's back end (navi48_dp2_hdmi_pure.h Route). UNIPHY_D (the RX 9070 XT's HDMI connector) unless something sets another:
+// nothing does yet, so every command and register of the HDMI row is what it was. The RX 9060 XT's connector is kRouteC.
+const n48dp2h::Route *gHdmiRoute = &n48dp2h::kRouteD;
+inline const n48dp2h::Route &hr() { return *gHdmiRoute; }
+// 0.1.111: the HdmiC display (RX 9060 XT, PHY C) adopted by the HDMI row (navi48_dp2_hdmic.inc). gUp stays 0 then (nothing of the DisplayPort
+// slot ran: the VCN and publish rules that key on gUp see what they saw before); the HDMI row's own gates and the nub take slot_up().
+volatile uint32_t gHdmic = 0;
+inline bool slot_up() { return gUp != 0u || __atomic_load_n(&gHdmic, __ATOMIC_ACQUIRE) != 0u; }
 n48dp2h::State gHdmiHp{};
 n48dp2h::Kick gKick{};
 n48dp2h::Yield gYield{}; uint32_t gOpBusyVcn = 0;      // hp5: an op answered busy (reason 2) while a VCN bracket held the display lock      // hp4 (968): one redraw request if no frame of a display that went online reached the slot within 3 s
@@ -61,6 +69,7 @@ Edid::DetailedTiming gBase = n48dp2r::kBootTiming;
 uint32_t gBaseVic = 0, gBaseSrc = 0, gBaseWhy = 0;
 uint32_t gSizes = 0;          // 919 (resolution change): the table also lists the display's timings of OTHER sizes that fit the plane's buffers (NVRAM navi48-dp2sizes=1)
 n48d1_geom gD1Base = N48D1_GEOM_1080P60_INIT; uint32_t gD1BaseValid = 0;      // 919: the plane's geometry before its first size change (the way back to mode 1)
+uint32_t gDownSizes = 1;      // 0.1.112: the smaller drawing sizes (1600x900, 1280x720 on a 1080p plane) are listed; built in, NVRAM navi48-dp2nodown=1 = off
 uint32_t gDrawSizes = 0, gDrawSize = 0;      // 884: the second display's drawing sizes are listed (the boot switch); the step macOS selected (0 = the plane's size)
 uint32_t gBaseOnly = 0;      // 879: the mode table keeps the base mode only (the second display beside a foreign main: the firmware's display clock is the foreign display's)
 n48d1_geom gBaseScratch = N48D1_GEOM_1080P60_INIT;      // stage_base's work area (single flight under the engine's flags; never on the kernel stack)

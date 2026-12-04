@@ -146,7 +146,7 @@ const N48DispOps gRatesOps={
 
 // ---- 865 (C3 S2c): the ABI-4 table of the SECOND DisplayPort display (index 2 while the second link is up). An aux kext >= 0.0.10 asks "n48.disp.ops4" first;
 // an older aux never asks and keeps getting gDispOps through the old symbol (mode 1 only), exactly as before.
-bool dp2_nub(void *nub) { return nub != nullptr && nub == (void *)gNub[1] && __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) != 0u && n48dcn::dp2LinkUp(); }
+bool dp2_nub(void *nub) { return nub != nullptr && nub == (void *)gNub[1] && __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) != 0u && n48dcn::dp2SlotNub(); }      // 0.1.111: or the adopted HdmiC display
 int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	if (!dp2_nub(nub) || !out) return -1;
 	const uint32_t seq = n48dcn::dp2LiveSeq();                       // 917: never a row of a table that is being replaced
