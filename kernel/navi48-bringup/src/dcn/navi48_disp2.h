@@ -1093,9 +1093,10 @@ struct n48d1_geom {
     { N48D1_PLANE_W, N48D1_PLANE_H, N48D1_PITCH_PX, N48D1_PLANE_PITCH_BYTES, N48D1_BUF_BYTES, N48D1_BAR_PX, { 0u, 540u, 1079u } }, \
     N48D1_FRAME_BYTES, N48D1_VIEW_DIM, N48D1_CRC_WIN_X, N48D1_CRC_WIN_Y, 0x00000897u, 0x00000464u, 0x00c00840u, 0x00290461u, 0u, { { 0u, 0u, 0u } } }
 static const struct n48d1_geom n48d1_geom_1080p60 = N48D1_GEOM_1080P60_INIT;
+#define N48D1_MAX_H 2400u            /* 0.1.118: the tallest plane (3840 x 2400, a 16:10 4K panel); every field that holds a height is 14 bits or wider */
 #define N48D1_GM_OK 0u
 #define N48D1_GM_TIMING 1u          /* not a progressive, borderless, digital-separate-sync detailed timing, or blanking that does not hold its porches */
-#define N48D1_GM_SIZE 2u            /* outside 640..4096 x 480..2160, a width that is not a multiple of 8, or totals beyond the OTG's 15-bit fields */
+#define N48D1_GM_SIZE 2u            /* outside 640..4096 x 480..2400 (0.1.118: 16:10 panels, 3840x2400; 2160 before), a width that is not a multiple of 8, or totals beyond the OTG's 15-bit fields */
 #define N48D1_GM_BUFFER 3u          /* the frame does not fit the buffer arithmetic (32-bit byte counts) */
 #define N48D1_GM_IMAGE 4u           /* overrides that are not a whole image, or a field with bits outside its mask */
 #define N48D1_GM_NO_IMAGE 5u        /* a raster other than the 1080p60 one WITHOUT the display model's image */
@@ -1114,7 +1115,7 @@ static inline uint32_t n48d1_geom_make(const struct n48d2_timing *t, const struc
     for (i = 0; i < sizeof(*g); i++) ((uint8_t *)g)[i] = 0;
     if (t->pix_clk_10khz == 0u || !t->digital_separate || n48d2_otg_compute(t, &r) != 0u) return N48D1_GM_TIMING;
     if (t->h_sync == 0u || t->v_sync == 0u || t->h_blank < t->h_fp + t->h_sync || t->v_blank < t->v_fp + t->v_sync || t->v_blank < 2u) return N48D1_GM_TIMING;
-    if (t->h_active < 640u || t->h_active > 4096u || t->v_active < 480u || t->v_active > 2160u || (t->h_active & 7u) != 0u || t->h_total > 0x7FFFu || t->v_total > 0x7FFFu) return N48D1_GM_SIZE;
+    if (t->h_active < 640u || t->h_active > 4096u || t->v_active < 480u || t->v_active > N48D1_MAX_H || (t->h_active & 7u) != 0u || t->h_total > 0x7FFFu || t->v_total > 0x7FFFu) return N48D1_GM_SIZE;
     pitchPx = (t->h_active + 63u) & ~63u;
     frame = (uint64_t)pitchPx * 4u * t->v_active;
     buf = (frame + 0xFFFFull) & ~0xFFFFull;

@@ -327,6 +327,8 @@ uint32_t dpClockPlanOwners(); bool dpClockOwnersOk(uint32_t *enabledOut);   // 8
 bool dp2Edid256(uint8_t out[256]);   // 863 (S2): the EDID read over AUX2 (first two blocks)
 bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
 bool dp2SlotNub();  // 0.1.111: the slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
+bool hdmicBigPlane(bool on);   // 0.1.118: before `disp2c-plane`: buffers for the monitor's own sizes (3840 x 2400); false = the plane's own buffers
+uint64_t dp2AperBytes();       // 0.1.118: instance 1's buffers when the HDMI row lists rows of other sizes, else 0
 uint32_t hdmicAdopt();   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row; 0 = adopted, else n48hdmic::Why
 // hp1 (live hot-plug, stage P1; navi48_dp2_idle_pure.h): the second display's slot without a display at boot. dp2IdleWanted: this boot gets it (n48dp2i::wanted);
 // dp2IdleConnector: the connector it is parked on (kDp2NoConnector = none may carry a second link); dp2IdleSlot: it came up idle and no display has been adopted yet.

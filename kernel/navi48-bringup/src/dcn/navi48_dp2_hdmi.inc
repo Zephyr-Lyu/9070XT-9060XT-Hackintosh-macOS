@@ -219,12 +219,14 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     {   // 0.1.105: the display clock. The model wants DISPCLK >= ~1.045 x the pixel clock for one pipe (4K60 594 MHz: 620.7 MHz). The firmware runs 600 MHz
         // beside the main display at 60 Hz and 750 MHz beside it at 160 Hz: a mode above 600 MHz of DISPCLK is taken only while the clock that runs carries it.
         Edid::DetailedTiming tt{};
-        const uint32_t need = n48dp2r::timing(gModes, mode, tt) ? (uint32_t)(((uint64_t)tt.pixelClockKHz * 1045ull + 999ull) / 1000ull) : 0u;
-        if (need > 600000u) {
+        // 0.1.118: the need is the model's x 1.015 (n48dp2hr::disp_need_khz; x 1.045 before, the divider's step), and it is asked of EVERY mode whose clock is
+        // readable: the RX 9060 XT's display clock is 272 MHz when its floor request was not taken, and nothing above ~268 MHz may then be programmed.
+        const uint32_t need = n48dp2r::timing(gModes, mode, tt) ? n48dp2hr::disp_need_khz(tt.pixelClockKHz) : 0u;
+        if (need != 0u) {
             const n48dal::Decoded d = n48dal::decode_clocks(amdgpu::RREG32(*gDcn.dev, n48dal::kRegPllReq), amdgpu::RREG32(*gDcn.dev, n48dal::kRegDfs0),
                                                             amdgpu::RREG32(*gDcn.dev, n48dal::kRegDfs1), amdgpu::RREG32(*gDcn.dev, n48dal::kRegDentist));
-            if (!d.ok || d.dispKhz < need) {
-                N48LOG("DP2 HDMI rate: mode %u (%u kHz) needs DISPCLK >= %u kHz, it runs %u kHz (read %u): refused (the main display at its high rate raises it)", mode, tt.pixelClockKHz, need, d.dispKhz, d.ok ? 1u : 0u);
+            if (!n48dp2hr::disp_carries(tt.pixelClockKHz, d.ok, d.dispKhz)) {
+                N48LOG("DP2 HDMI rate: mode %u (%u kHz) needs DISPCLK >= %u kHz, it runs %u kHz (read %u): refused (1.015 x the pixel clock; on the RX 9070 XT the main display at its high rate raises the clock)", mode, tt.pixelClockKHz, need, d.dispKhz, d.ok ? 1u : 0u);
                 return stop(c, N48DP2_RATE, 159, 0, d.dispKhz, need);
             }
         }

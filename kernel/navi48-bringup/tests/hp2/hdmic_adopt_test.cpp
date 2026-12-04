@@ -107,6 +107,28 @@ int main() {
         CHECK(t2.n == 1u);
         Table t3{}; n48dp2m::build_modes_base(e, 128u, kBootTiming, lk, plan, t3, 0u, true);      // the base block alone: 60 Hz alone
         CHECK(t3.n == 1u);
+        // ---- 0.1.117 (tester report of 4 Dec 2026: the second HDMI monitor "1080p only"): one rate is a table when the smaller sizes are listed
+        CHECK(n48hdmic::table_ok(4u, true) && n48hdmic::table_ok(4u, false) && n48hdmic::table_ok(2u, false));
+        CHECK(n48hdmic::table_ok(1u, true) && !n48hdmic::table_ok(1u, false) && !n48hdmic::table_ok(0u, true) && !n48hdmic::table_ok(0u, false));
+        N48DispSnap sn{}; sn.w = 1920u; sn.h = 1080u; sn.pitchBytes = 7680u; sn.aperLen = 8294400ull; sn.refresh1616 = 60u << 16; sn.pixHz = 148500000ull;
+        for (const Table *one : { &t2, &t3 }) {
+            N48DispMode4 r{}; uint32_t rows = 0, got900 = 0, got720 = 0;
+            while (n48dp2m::row_x(*one, sn, false, rows, &r, 0u, true)) {
+                if (rows == 0u) CHECK(r.id == 1u && r.w == 1920u && r.h == 1080u);      // the row macOS starts in: the plane's own size
+                else {
+                    CHECK(n48dp2m::rate_of(r.id) == 1u && n48dp2m::size_of(r.id) >= n48dp2m::kDownFirst && n48dp2m::size_of(r.id) < n48dp2m::kStepEnd);
+                    CHECK(r.w < 1920u && r.h < 1080u && r.w * 9u == r.h * 16u && r.pitchBytes == r.w * 4u && r.refresh1616 == (60u << 16));
+                    CHECK(n48dp2m::offered_x(*one, sn, false, r.id, 0u, true));         // macOS may select it
+                    CHECK(!n48dp2m::offered_x(*one, sn, false, r.id, 0u, false));       // ... never with the smaller sizes off
+                    if (r.w == 1600u && r.h == 900u) ++got900;
+                    if (r.w == 1280u && r.h == 720u) ++got720;
+                }
+                ++rows; if (rows > 64u) break;
+            }
+            CHECK(rows >= 3u && rows <= 1u + n48dp2m::kDownSteps && got900 == 1u && got720 == 1u);
+            CHECK(!n48dp2m::row_x(*one, sn, false, 1u, &r, 0u, false));                // smaller sizes off: the one row alone (the adoption then refuses, table_ok)
+            CHECK(n48dp2m::offered_x(*one, sn, false, 1u, 0u, true) && !n48dp2m::offered_x(*one, sn, false, n48dp2m::mode_id(2u, n48dp2m::kDownFirst), 0u, true));
+        }
     }
     std::printf("hdmic adopt: %d checks, %d failed\n", checks, bad);
     return bad ? 1 : 0;

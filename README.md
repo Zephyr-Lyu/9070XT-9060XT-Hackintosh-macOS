@@ -286,11 +286,18 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   1280 x 1024, 1024 x 768, 800 x 600) are listed as real modes; not yet tried on screen. Off: `sudo nvram navi48-dp2nodown=1`.
 - RX 9060 XT HDMI monitor refresh rates (rc6u, trial, untested on a card): `sudo nvram navi48-n44hdmirates=1`, restart; the HDMI
   monitor should then list its own rates. Remove with `sudo nvram -d navi48-n44hdmirates`. Results via RDNA4 Report, please.
-- Only an HDMI monitor, no DisplayPort monitor (rc6v, untested on a card): on a card whose HDMI connector is on one of the first
+- Only an HDMI monitor, no DisplayPort monitor (rc6v; confirmed by a user on a Sapphire RX 9060 XT, with one and with two HDMI
+  monitors): on a card whose HDMI connector is on one of the first
   three transmitters (for example a Sapphire RX 9060 XT: DP, HDMI, HDMI) the HDMI monitor the firmware lit is the main display,
   so the desktop should have acceleration. It keeps the firmware's mode (no rate list, no smaller resolutions, HDR not tried);
   sleep and replugging it are not handled. The RX 9070 XT's HDMI (fourth transmitter) is not covered yet.
   Off: `sudo nvram navi48-nohdmimain=1`.
+- RX 9060 XT, second monitor on HDMI: its own resolutions (rc6x-test, a test DMG on the release page; kernel 0.1.118 + Metal 248;
+  NOT run on any card yet). With `sudo nvram navi48-n44hdmirates=1` the monitor that offered 1920 x 1080 only also lists what its
+  EDID offers up to 3840 x 2400 at 60 Hz (for example 3840 x 2400, 2560 x 1600, 1920 x 1200) and the smaller sizes 1600 x 900 /
+  1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limits: video may be decoded in
+  software while that monitor is not at 1920 x 1080, no HiDPI sizes on it, sleep not handled. If the picture is lost:
+  `sudo nvram navi48-nohdmisizes=1`, restart.
 - Main DisplayPort monitor black at its top rate (rc6v, untested on that monitor): a rate is listed only if the link carries it at
   the firmware's colour depth or at 8 bits per colour; in the second case the stream is set to 8 bits for that rate (example: a
   2560 x 1440 144 Hz monitor the firmware started at 10 bits on HBR2 now gets 144 Hz at 8 bits). Such rates not listed:

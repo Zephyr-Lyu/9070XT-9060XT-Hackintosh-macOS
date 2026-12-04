@@ -9442,7 +9442,7 @@ void Navi48Bringup::nativeBoot() {
 	// 884: list the second display's drawing sizes (HiDPI steps) with the trial switch NVRAM navi48-dp2hidpi=1; decided before the nub is published (the aux kext asks the list once)
 	if (dp2) n48dcn::dp2SetDrawSizes(nb_nvram_u32("navi48-dp2hidpi") == 1u);
 	// 0.1.112: and its SMALLER drawing sizes (1600x900, 1280x720 on a 1080p plane; the Metal bundle 247 scales them up). Built in; NVRAM navi48-dp2nodown=1 = off.
-	if (dp2) { const bool down = nb_nvram_u32("navi48-dp2nodown") != 1u; n48dcn::dp2SetDownSizes(down); setProperty("Navi48,SecondDownSizes", down ? "on" : "off (NVRAM navi48-dp2nodown=1)"); }
+	if (dp2 || hdmic) { const bool down = nb_nvram_u32("navi48-dp2nodown") != 1u; n48dcn::dp2SetDownSizes(down); setProperty("Navi48,SecondDownSizes", down ? "on" : "off (NVRAM navi48-dp2nodown=1)"); }      // 0.1.117: also the HDMI monitor on PHY C
 	// 917 (live swap, stage L2): the off switch of "macOS follows the display on the second link" (bit 0: never report offline; bit 1: no table change). Absent = everything on,
 	// and nothing of it runs without an aux framebuffer that watches (aux >= 0.0.13).
 	if (dp2) n48dcn::dp2SetLiveOff(nb_nvram_u32("navi48-dp2liveoff"));
@@ -9519,6 +9519,16 @@ void Navi48Bringup::nativeBoot() {
 	for (uint64_t page : (hdmic ? statusPagesC : statusPages)) {
 		const IOReturn kr = accelExperiment(98, nullptr, nullptr, nullptr, x, page);
 		if (kr != kIOReturnSuccess || !verb_ok(98)) { fail(hdmic ? "disp2c-status" : "disp2-status", 98, (unsigned long long)kr, x[0]); return; }
+	}
+	// 0.1.118 (tester report of 4 Dec 2026: the monitor on PHY C is a 3840x2400 panel and had 1920x1080 only): the adopted display also lists the monitor's
+	// OWN sizes. Decided here, before `disp2c-plane` allocates the plane's two buffers: with the rates switch they are sized for 3840 x 2400, the bring-up
+	// stays the typed 1920x1080@60. NVRAM navi48-nohdmisizes=1 = off (0.1.117's table).
+	if (hdmic) {
+		const bool rates = nb_nvram_u32("navi48-n44hdmirates") == n48hdmic::kSwitchOn, off = nb_nvram_u32("navi48-nohdmisizes") == 1u;
+		(void)n48dcn::bind(this);
+		const bool big = n48dcn::hdmicBigPlane(rates && !off);
+		setProperty("Navi48,HdmiCSizes", !rates ? "off (the rates switch NVRAM navi48-n44hdmirates=1 is off)" : off ? "off (NVRAM navi48-nohdmisizes=1)" :
+		            big ? "on: buffers for 3840x2400, the monitor's other sizes are listed" : "off: the plane's geometry could not take larger buffers");
 	}
 	const size_t nSeq = hdmic ? sizeof(seqC) / sizeof(seqC[0]) : sizeof(seq) / sizeof(seq[0]);
 	for (size_t i = 0; i < nSeq; ++i) {

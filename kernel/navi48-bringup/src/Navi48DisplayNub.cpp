@@ -20,6 +20,7 @@
 #include "dcn/navi48_dcn.hpp"         // fbView / fbLive / fbEdid
 #include "dcn/navi48_disp2.h"         // N48D2_GATES, N48D2_GT_*
 #include "amd/native_fb_geom.h"       // 871 (S3c step 1): instance 1's row from the geometry its pipe was brought up with
+#include "dcn/navi48_hdmic_why.h"     // 0.1.118: n48hdmic::aper_len (the aperture length when rows of other sizes are listed)
 #include "dcn/navi48_dispread.h"      // N48DR_ statuses
 #include "dcn/navi48_dp2_modes_pure.h" // 865 (C3 S2c): the mode list / answer codes of the second DisplayPort display
 #include "dcn/navi48_dp2_idle_pure.h"  // hp1 (live hot-plug, stage P1): the stand-in EDID of the slot that came up without a display
@@ -343,6 +344,16 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		if (index == N48_DISP_INDEX && n48dcn::hdmiEdidOn())
 			d.block0EqProp = d.propPresent && n48dcn::hdmiEdidMatchesBase(prop);
 // HDMI40-END
+		// 0.1.118: the HDMI row lists rows of other sizes on instance 1 (the RX 9060 XT's monitor on PHY C; the RX 9070 XT's HDMI row since 0.1.105): the aux
+		// framebuffer takes such a row as an ordinary one only when its frame fits the aperture it was told (n48disp_mode4_ok), and it was told one frame of the
+		// plane's size, so every larger row was dropped (4 Dec 2026, 0.1.107: 7 of 9). The aperture is the plane's buffer A: its real length is told when it lies in BAR0.
+		if (haveGeom && inst == N48D2_INST_MONA) {
+			const uint64_t big = n48dcn::dp2AperBytes();
+			const uint64_t len = n48hdmic::aper_len(geom.aperLen, big, big != 0u && n48fb::aperture_ok_len(v.bar0Phys, v.bar0Size, v.offA, big) && n48fb::len_in_alloc(big, v.bufBytes));
+			if (big != 0u) FBLOG("fbpublish: instance 1 lists rows of other sizes: aperture length %llu bytes (one frame %llu, the buffer %llu)%s", (unsigned long long)len, (unsigned long long)geom.aperLen,
+			                     (unsigned long long)big, len == geom.aperLen ? ": the buffer does not lie inside BAR0, the larger rows are not offered" : "");
+			geom.aperLen = len;
+		}
 		d.apertureOk = n48fb::aperture_ok_len(v.bar0Phys, v.bar0Size, v.offA, geom.aperLen) && n48fb::len_in_alloc(geom.aperLen, v.bufBytes);
 		out[9] = (uint64_t)d.block0Sum | ((uint64_t)d.block0Hdr << 1) | ((uint64_t)d.block1Sum << 2) | ((uint64_t)d.propPresent << 3) | ((uint64_t)d.block0EqProp << 4) | ((uint64_t)d.apertureOk << 5) | ((uint64_t)es << 8);
 		FBLOG("fbpublish: EDID read status %u (%s); block 0 checksum %d header %d, block 1 checksum %d; RDNA4FB %s %s, block 0 %s it; aperture BAR0 phys %#llx + offset %#llx (BAR0 size %#llx, %llu bytes, plane buffer %llu bytes) %s",

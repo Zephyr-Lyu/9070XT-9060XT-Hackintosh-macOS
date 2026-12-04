@@ -23,8 +23,9 @@ namespace n48dp2m {
 // 919 (resolution change): the bytes of one frame of a w-wide plane (the plane layer's pitch: the width rounded up to 64 pixels, 4 bytes each)
 constexpr uint64_t frame_bytes(uint32_t w, uint32_t h) { return (uint64_t)((w + 63u) & ~63u) * 4ull * h; }
 constexpr uint32_t pitch_bytes(uint32_t w) { return ((w + 63u) & ~63u) * 4u; }
-// 919: a size the plane layer can build (n48d1_geom_make: 640..4096 x 480..2160, width a multiple of 8) whose frame fits the buffers of the held plane
-constexpr bool size_ok(uint32_t w, uint32_t h, uint64_t capBytes) { return w >= 640u && w <= 4096u && h >= 480u && h <= 2160u && (w & 7u) == 0u && frame_bytes(w, h) <= capBytes; }
+// 919: a size the plane layer can build (n48d1_geom_make: 640..4096 x 480..2400 since 0.1.118, width a multiple of 8) whose frame fits the buffers of the held plane
+constexpr uint32_t kMaxPlaneH = 2400u;      // 0.1.118 (N48D1_MAX_H): 3840 x 2400; the Metal bundle takes such a plane from 248 on (n48x_geom_plausible)
+constexpr bool size_ok(uint32_t w, uint32_t h, uint64_t capBytes) { return w >= 640u && w <= 4096u && h >= 480u && h <= kMaxPlaneH && (w & 7u) == 0u && frame_bytes(w, h) <= capBytes; }
 template <class PlanFn>
 inline void build_modes_core(const uint8_t *edid, uint32_t len, const Edid::DetailedTiming &boot, uint32_t w, uint32_t h, uint32_t linkKhz, PlanFn plan, n48dp2r::Table &tb, uint64_t capBytes = 0u, bool wide = false) {
     tb = {};

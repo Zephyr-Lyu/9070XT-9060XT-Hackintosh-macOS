@@ -78,5 +78,18 @@ inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from
     out.mode = mode; out.from = from; out.pix_khz = t.to.pixelClockKHz; out.htotal = t.to.hTotal(); out.vtotal = t.to.vTotal();
     return Why::Ok;
 }
+// 0.1.105 / 0.1.118: the display clock a mode needs from the clock that RUNS (run_hdmi_rate reason 159; the HdmiC adoption's table). The display
+// model wants DISPCLK >= the pixel clock x 1.005 (down-spread) x 1.01 (ramping margin) = x 1.015, and then names the next step of the clock's divider
+// (VCO 4500 MHz in quarter steps). Measured with the model's own choice (tests/hp2/hdmic_sizes_test.cpp): 148.5 / 241.5 MHz -> 246575, 268.5 -> 272727,
+// 533.25 -> 545454, 592.5 and 594 -> 620689 - each the first step above x 1.015, the step below it under. 0.1.105 typed x 1.045 (= 620689 / 594000,
+// the step, not the need): the RX 9060 XT's 620689 kHz then refused 3840x2160@60 (594 MHz) by 41 kHz. A model run with the card's real clock does
+// NOT judge that clock (it plans 594 MHz at 596 MHz), so this rule is the only judge.
+constexpr uint32_t disp_need_khz(uint32_t pixKhz) { return (uint32_t)(((uint64_t)pixKhz * 1015ull + 999ull) / 1000ull); }
+// Refused when the running clock is below the need. A need above 600 MHz also wants the clock to be READABLE (as 0.1.105); below it an unreadable
+// clock changes nothing (every card this row runs on keeps at least the firmware's 600 MHz once its display clock is raised, and the RX 9070 XT always).
+constexpr bool disp_carries(uint32_t pixKhz, bool readable, uint32_t dispKhz) { return disp_need_khz(pixKhz) > 600000u ? (readable && dispKhz >= disp_need_khz(pixKhz)) : (!readable || dispKhz >= disp_need_khz(pixKhz)); }
+static_assert(disp_need_khz(594000u) == 602910u && disp_need_khz(592500u) == 601388u && disp_carries(594000u, true, 620689u) && !disp_carries(594000u, true, 600000u) && !disp_carries(594000u, false, 750000u) &&
+              disp_carries(594000u, true, 750000u) && disp_carries(399670u, true, 600000u) && disp_carries(399670u, false, 0u) && !disp_carries(285500u, true, 272727u) && disp_carries(148500u, true, 272727u) &&
+              disp_carries(591000u, true, 600000u), "0.1.118: the display clock rule");
 }   // namespace n48dp2hr
 #endif

@@ -298,3 +298,32 @@ blank against ARB_UCLK_PSTATE_WM_A before PowerUpVcn (it forces "disallow"; we k
   `navi48-mainnodepth=1` = 8-bpc-only rates not listed.
 - Desktop start-up service: the Navi48Bringup object without its `Navi48,NativeBoot` property counts as "pending" (was "off",
   which stopped the check on some boots and left them unconfirmed). Test `services/navi48/desktop/test_native_state.py`.
+
+## Kernel 0.1.117 / 0.1.118 + Metal 248 (4 Dec 2026, rc6x-test; not run on a card)
+User reports on rc6v (Sapphire RX 9060 XT): HDMI as the main display (0.1.115) works with one and with two HDMI monitors; the second
+HDMI monitor (PHY C) had 1920 x 1080 only. In the one-monitor report that connector carries a 3840 x 2400 panel (592.5 MHz).
+- 0.1.117: the HDMI monitor on PHY C is adopted by the HDMI row with ONE rate too when the smaller drawing sizes are listed
+  (`n48hdmic::table_ok`): 1600 x 900 and 1280 x 720 over the 1080p plane. Before, a monitor with 1920 x 1080 at 60 Hz only was
+  left on the fixed one-mode table.
+- 0.1.118: the adopted display lists the monitor's OWN sizes.
+  - `n48dcn::hdmicBigPlane` (before `disp2c-plane`): the plane's two buffers are sized for 3840 x 2400 (0x2330000 bytes each); the
+    bring-up stays the typed 1920x1080@60. `hdmicAdopt` builds the table with those buffers as the cap, so the EDID's timings of
+    other sizes enter it, and switches on the HDMI row's size change (written for the RX 9070 XT's HDMI row in 0.1.105) on route C.
+    Off: `navi48-nohdmisizes=1`. Property `Navi48,HdmiCSizes`.
+  - The aperture length the display nub tells the aux framebuffer is the plane's buffer when rows of other sizes are listed and it
+    lies in BAR0 (`n48hdmic::aper_len`, `n48dcn::dp2AperBytes`). The aux framebuffer takes a row as an ordinary one only when its
+    frame fits that length; with one frame of the plane's size every larger row was dropped (seen on the RX 9070 XT's HDMI row:
+    the kernel listed 3840x2160, macOS did not).
+  - Plane height up to 2400 lines (`N48D1_MAX_H`, `n48dp2m::kMaxPlaneH`; 2160 before). Metal 248 takes the same bound
+    (`N48X_GEOM_MAX_H`): with 247 a 2400-line geometry was refused by the bundle, so 0.1.118 and Metal 248 belong together.
+  - Display clock rule: a mode needs DISPCLK >= 1.015 x its pixel clock (`n48dp2hr::disp_need_khz`, `disp_carries`). 0.1.105 typed
+    x 1.045, which is the clock divider's next step, not the need, and refused 594 MHz at the RX 9060 XT's 620689 kHz. The display
+    model does not judge a clock it is given, so the adoption leaves out timings the running clock does not carry.
+- Tests (host, real display model): `tests/hp2/hdmic_sizes_test.cpp` (a 3840x2400 monitor beside a 2560x1440 main at 620689 kHz:
+  rows 3840x2400, 1920x1200, 2560x1600, 3840x2160 at 60 Hz, each with a plane geometry, a route-C plan both ways and a row the aux
+  framebuffer takes); `metal/navi48metal/test-geom248.c`.
+- Not proven on hardware: a size change on the HDMI row (any card), TMDS at 592.5 MHz on PHY C, a 2400-line plane. Known gaps:
+  hardware video while the second plane is not 1920x1080 (the VCN power bracket checks that plane), HiDPI sizes on the adopted
+  display, sleep.
+- On the RX 9070 XT with two DisplayPort monitors 0.1.118 + Metal 248 run unchanged (4K 160 Hz + 1080p 165 Hz); none of the new
+  paths runs in that layout.

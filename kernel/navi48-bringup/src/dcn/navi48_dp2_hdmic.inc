@@ -3,12 +3,16 @@
 // `fbpublish-c`: the aux framebuffer asks the nub for its table once, at its start, so the table must exist when the nub is published.
 // Reads only, until the commit: the commit writes no register, it only sets the engine's state. Any refusal leaves the HdmiC path as it was.
 namespace dp2e {
+uint32_t gHdmicSizes = 0;               // 0.1.118: the adoption also lists the monitor's other sizes (set before the plane exists; NVRAM navi48-nohdmisizes=1 = off)
 Edid::DetailedTiming gHdmicMain{};      // the main display as OTG0 scans it at adoption (the model's pipe 0)
 uint32_t gHdmicDisp = 0, gHdmicDpp = 0; // the display / DPP clocks then
+uint32_t gHdmicNoClock = 0;             // 0.1.118: timings left out because the running display clock does not carry them
 // The display model's image for a 1920x1080 timing of the HDMI monitor as pipe 1, beside the main display as it scans: two runs, as model_plan's
 // first two (the image; then support with the detile buffers the card really has). Thread context only.
 bool hdmic_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     const Edid::DetailedTiming &m = gHdmicMain;
+    // 0.1.118: the model does not judge the clock it is given (it plans 594 MHz at 596 MHz): a row the running display clock does not carry is not listed
+    if (!n48dp2hr::disp_carries(t.pixelClockKHz, true, gHdmicDisp)) { ++gHdmicNoClock; return false; }
     n48dml_stream s[2]; n48dml_clocks c{};
     s[0] = n48dml_stream{ m.hActive, m.vActive, m.hTotal(), m.vTotal(), m.hSyncOffset, m.vSyncOffset, m.hSyncWidth, m.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
     s[1] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
@@ -54,6 +58,22 @@ bool hdmic_raster(uint32_t pipe, uint32_t frameReg, n48dp2r::Image &v, uint32_t 
 }   // namespace dp2e
 
 bool dp2SlotNub() { return dp2e::slot_up(); }
+// 0.1.118: called by the native boot BEFORE `disp2c-plane` (the plane's buffers are allocated there, from the geometry's buf_bytes). Only the
+// buffers' size moves: the raster, the plane and every register stay the typed 1920x1080@60 bring-up's (as the idle slot's 4K buffers, 0.1.105).
+// false = the geometry is not the boot one or a plane exists: nothing changed, the adoption then lists the plane's own size only.
+bool hdmicBigPlane(bool on) {
+    dp2e::gHdmicSizes = 0u;
+    if (!on) return false;
+    if (memcmp(&gD1Geom, &n48d1_geom_1080p60, sizeof gD1Geom) != 0) { N48LOG("HDMI-C sizes: instance 1's geometry is not the boot one: the plane keeps its buffers"); return false; }
+    dp2e::gBaseScratch = n48d1_geom_1080p60;
+    dp2e::gBaseScratch.surf.buf_bytes = (uint32_t)n48hdmic::big_bytes();
+    if (!d1GeomSet(dp2e::gBaseScratch)) return false;
+    dp2e::gHdmicSizes = 1u;
+    N48LOG("HDMI-C sizes: the plane's two buffers are %u bytes each (room for %ux%u); the bring-up stays 1920x1080@60", gD1Geom.surf.buf_bytes, n48hdmic::kBigW, n48hdmic::kBigH);
+    return true;
+}
+// 0.1.118: what the display nub publishes as instance 1's aperture length when the HDMI row lists rows of other sizes (0 = the frame)
+uint64_t dp2AperBytes() { return (dp2e::gHdmiSizes && n48hdmic::big_plane(gD1Geom.frame_bytes, gD1Geom.surf.buf_bytes)) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull; }
 uint32_t hdmicAdopt() {
     using namespace dp2e;
     if (!d2_latched_on() || !gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return n48hdmic::kState;
@@ -86,21 +106,25 @@ uint32_t hdmicAdopt() {
     const uint32_t lk = n48dp2hr::link_khz_for(limit > n48dp2h::kMaxDviKhz ? limit : n48dp2h::kMaxDviKhz);
     n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
     if (!tb) return n48hdmic::kMemory;
-    gModelRuns = 0; gModelFails = 0;
-    n48dp2m::build_modes_base(gHdmiEdid, len, n48dp2r::kBootTiming, lk, hdmic_plan, *tb, 0u, true);
+    gModelRuns = 0; gModelFails = 0; gHdmicNoClock = 0;
+    // 0.1.118: with the big plane also the monitor's timings of other sizes that fit its buffers (second pass; the 1920x1080 rows keep their ids)
+    const uint64_t cap = n48hdmic::size_cap(gHdmicSizes != 0u, gD1Geom.frame_bytes, gD1Geom.surf.buf_bytes);
+    n48dp2m::build_modes_base(gHdmiEdid, len, n48dp2r::kBootTiming, lk, hdmic_plan, *tb, cap, true);
     N48LOG("HDMI-C rates: main display on OTG0 %ux%u total %ux%u %u mHz (%u kHz), clocks disp %u / dpp %u kHz; HDMI monitor: EDID %u bytes, SCDC %u, max TMDS %u kHz -> limit %u kHz; %u mode(s), %u model run(s), %u without a plan",
            gHdmicMain.hActive, gHdmicMain.vActive, gHdmicMain.hTotal(), gHdmicMain.vTotal(), hz0, gHdmicMain.pixelClockKHz, gHdmicDisp, gHdmicDpp, len, scdc, hc.maxTmdsKHz, limit, tb->n, gModelRuns, gModelFails);
+    N48LOG("HDMI-C rates: other sizes %s (the plane's buffers %u bytes, a 1920x1080 frame %u)", cap ? "listed when they fit the buffers" : gHdmicSizes ? "off: the buffers are the plane's own" : "off", gD1Geom.surf.buf_bytes, gD1Geom.frame_bytes);
+    if (gHdmicNoClock) N48LOG("HDMI-C rates: %u timing(s) left out: the display clock that runs (%u kHz) is below 1.015 x their pixel clock", gHdmicNoClock, gHdmicDisp);
     for (uint32_t i = 0; i < tb->n; ++i)
         N48LOG("HDMI-C mode %u: %ux%u %u.%03u Hz, %u kHz, total %ux%u", tb->m[i].id, tb->m[i].t.hActive, tb->m[i].t.vActive, tb->m[i].t.refreshMilliHz() / 1000u, tb->m[i].t.refreshMilliHz() % 1000u,
                tb->m[i].t.pixelClockKHz, tb->m[i].t.hTotal(), tb->m[i].t.vTotal());
-    if (tb->n < 2u) { IOFree(tb, sizeof(n48dp2r::Table)); return n48hdmic::kTable; }
+    if (!n48hdmic::table_ok(tb->n, gDownSizes != 0u)) { IOFree(tb, sizeof(n48dp2r::Table)); return n48hdmic::kTable; }      // 0.1.117: one rate + the smaller sizes is a table
     // the commit: state only (the picture is the boot path's; mode 1 = its raster, its image is read from the registers before the first change)
     gHdmiRoute = &n48dp2h::kRouteC;
     gModes = *tb; IOFree(tb, sizeof(n48dp2r::Table));
     gRateMode = 1u; gHdmiMode = n48dp2h::kDviMode; gHdmiScdc = scdc; gHdmiLimitKhz = limit;
-    gSinkMask = n48dp2m::kMaskAll; gDrawSizes = 0u; gDrawSize = 0u; gSizes = 0u; gHdmiSizes = 0u;
+    gSinkMask = n48dp2m::kMaskAll; gDrawSizes = 0u; gDrawSize = 0u; gSizes = 0u; gHdmiSizes = cap ? 1u : 0u;      // 0.1.118: the HDMI row's size change (0.1.105) on route C
     gHdmiAllowed = 1u; gHdmiLive = 1u;
     __atomic_store_n(&gHdmic, 1u, __ATOMIC_RELEASE);
-    N48LOG("HDMI-C rates: ADOPTED: the HDMI row drives %s at mode 1 (1920x1080@60, DVI); %u mode(s) for macOS", n48dp2h::kRouteC.name, gModes.n);
+    N48LOG("HDMI-C rates: ADOPTED: the HDMI row drives %s at mode 1 (1920x1080@60, DVI); %u rate(s) for macOS, smaller drawing sizes %s", n48dp2h::kRouteC.name, gModes.n, gDownSizes ? "listed" : "off");
     return n48hdmic::kOk;
 }

@@ -157,7 +157,7 @@ inline void fixed_table(Table &tb) { fixed_table(tb, kBootTiming); }
 // ---- 873 (S3c step 3): THE BASE TIMING of the second display -----------------------------------------------------------------------------------------
 // The pipe is brought up at ONE timing (mode id 1): until 872 always CEA 1920x1080@60. A base timing taken from the monitor's EDID becomes the geometry of
 // pipe 1 (navi48_disp2.h n48d1_geom) together with the display model's image for it.
-// 875 (S3c step 4): there is no width or clock limit typed here any more. What decides is (a) the plane layer's own bounds (n48d1_geom_make: up to 4096 x 2160), (b) the link,
+// 875 (S3c step 4): there is no width or clock limit typed here any more. What decides is (a) the plane layer's own bounds (n48d1_geom_make: up to 4096 x 2400 since 0.1.118), (b) the link,
 // (c) pipe 1's pipe clock (kPipe1DppKhz, judged on the model's answer) and (d) the display model run with pipe 1's REAL detile buffer (kPipe1DetKb) - beside the 4K at its base
 // rate (the image) and beside the 4K at its highest rate (support only): the caller's plan callback. Evidence that 192 KiB carries a wide plane: pipe 0 scans the 4K at 60 Hz
 // from a 192 KiB buffer at every boot (DCHUBBUB_DET0_CTRL 0x303), with the very register values the plane list writes (tests: the pipe-0 census).

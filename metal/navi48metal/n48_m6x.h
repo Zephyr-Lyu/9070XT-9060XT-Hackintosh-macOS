@@ -49,7 +49,10 @@ static inline const n48x_desc_t *n48x_desc(uint32_t inst) { return (inst == N48X
 static inline uint64_t n48x_frame_bytes(const n48x_desc_t *d) { return (uint64_t)d->pitch_bytes * d->h; }   /* the copy size and rectangle: the INSTANCE'S, never the DP's */
 /* ---- Metal 49: THE INSTANCE GEOMETRY FROM THE KERNEL -----------------------------------------------------------------------------------------------------------------------------------------------------
  * Property layout (little endian, mirrors n48scanx::geom_blob in the kext's dcn/navi48_scanx_flow.h): u32 version (1), u32 n (at most 2), then n x { u32 inst, u32 w, u32 h, u32 pitch bytes }.
- * A geometry is plausible when it is what the kext can build (n48d1_geom_make): 640..4096 x 480..2160, a width that is a multiple of 8, the pitch = the width rounded up to 64 pixels. */
+ * A geometry is plausible when it is what the kext can build (n48d1_geom_make): 640..4096 x 480..2400, a width that is a multiple of 8, the pitch = the width rounded up to 64 pixels.
+ * Metal 248 (4 Dec 2026): 2400 lines (2160 before). Kernel 0.1.118 takes an HDMI monitor to its own size, and a 16:10 4K panel is 3840 x 2400 (N48D1_MAX_H); with the old bound
+ * the property was refused and the table kept the size before the change, so no surface of the new size was ever classified as that display's. */
+#define N48X_GEOM_MAX_H    2400u
 #define N48X_PROP_GEOM     "Navi48,XGeom"
 #define N48X_GEOM_VERSION  1u
 #define N48X_GEOM_HDR      8u
@@ -58,7 +61,7 @@ static inline uint64_t n48x_frame_bytes(const n48x_desc_t *d) { return (uint64_t
 typedef struct { uint32_t inst, w, h, pitch_bytes; } n48x_geom_ent_t;
 static inline uint64_t n48x_slot_bytes_for(uint32_t pitch_bytes, uint32_t h) { return ((uint64_t)pitch_bytes * h + 65535ull) & ~65535ull; }
 static inline int n48x_geom_plausible(uint32_t w, uint32_t h, uint32_t pitch_bytes) {
-    return w >= 640u && w <= 4096u && h >= 480u && h <= 2160u && (w & 7u) == 0u && (pitch_bytes & 255u) == 0u && pitch_bytes >= w * 4u && pitch_bytes - w * 4u < 256u;
+    return w >= 640u && w <= 4096u && h >= 480u && h <= N48X_GEOM_MAX_H && (w & 7u) == 0u && (pitch_bytes & 255u) == 0u && pitch_bytes >= w * 4u && pitch_bytes - w * 4u < 256u;
 }
 /* -1 = refused (not an HDMI-class instance, or implausible: the table is untouched), 0 = the table already says so, 1 = changed. The CALLER guarantees the instance holds no slots. */
 static inline int n48x_desc_set(uint32_t inst, uint32_t w, uint32_t h, uint32_t pitch_bytes) {
