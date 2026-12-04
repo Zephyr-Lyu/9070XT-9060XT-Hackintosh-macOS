@@ -61,12 +61,14 @@ bool run_hdmi_up(Ctx &c) {
     c.r->stage = 130;
     if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 130);
     if (!gUp || gLinkLive || gHdmiLive) return stop(c, N48DP2_STATE, 131, 0, gLinkLive, gHdmiLive);
-    if (!ctx_mode(c, gRateMode) || !n48dp2h::raster_ok(gRateMode, c.pixKhz)) return stop(c, N48DP2_CAPS, 132, 0, gRateMode, c.pixKhz);
     const uint32_t otg = rd(abs2(kOtgControl));
     if ((otg & 0x10001u) != 0x10001u) return stop(c, N48DP2_STATE, 133, abs2(kOtgControl), otg, 0x10001);
     if (!hdmi_sense()) return stop(c, N48DP2_NO_SINK, 134, abs2(n48port::kHpdY), rd(abs2(n48port::kHpdY)));
     const uint32_t beEn = rd(hr().beEnCntl), feEn = rd(hr().feEnCntl);
-    if (!n48dp2h::hdmi_free(beEn, feEn)) return stop(c, N48DP2_NOT_IDLE, 135, hr().beEnCntl, beEn, feEn);
+    // 0.1.114: in a boot that gave the HDMI display to the slot (no boot HDMI stage on pipe 2), an encoder that is still on is what the firmware
+    // left behind: it is taken down below, after every other refusal, right before the first command.
+    const bool leftover = !n48dp2h::hdmi_free(beEn, feEn);
+    if (leftover && !gHdmiBootRelease) return stop(c, N48DP2_NOT_IDLE, 135, hr().beEnCntl, beEn, feEn);
     // the monitor first (reads only): nothing is changed for a sink that does not answer on DDC3
     uint32_t len = 0;
     const uint32_t er = n48dcn::hdmiEdidReadNow(gHdmiEdid, &len, hr().ddcLine);
@@ -77,6 +79,23 @@ bool run_hdmi_up(Ctx &c) {
         gHdmiScdc = hc.scdc ? 1u : 0u;
         gHdmiLimitKhz = n48dp2hr::sink_limit_khz(hc.scdc || hc.maxTmdsKHz != 0u, hc.maxTmdsKHz, hc.scdc);
         N48LOG("DP2 HDMI: the monitor's HDMI 2.0 block: SCDC %u, max TMDS %u kHz -> table limit %u kHz", gHdmiScdc, hc.maxTmdsKHz, gHdmiLimitKhz);
+    }
+    // 0.1.113: the DisplayPort display left while the slot scanned another mode (165 Hz): back to the base raster first. Only here, after the sink
+    // answered on its DDC line, so that nothing moves for a connector that cannot be lit after all.
+    if (gRateMode >= 2u) {
+        if (!run_idle_base(c)) return false;
+        c.r->rc = N48DP2_OK; c.r->stage = 130;
+    }
+    if (!ctx_mode(c, gRateMode) || !n48dp2h::raster_ok(gRateMode, c.pixKhz)) return stop(c, N48DP2_CAPS, 132, 0, gRateMode, c.pixKhz);
+    if (leftover) {      // once per boot: the row's own off list (every step an update to the off value), then judged again
+        gHdmiBootRelease = 0u;
+        N48LOG("DP2 HDMI up: the HDMI encoder is on although nothing of this boot drives it (back end 0x%08x, front end 0x%08x): the firmware's leftover is taken down first", beEn, feEn);
+        n48dp2h::Step off[n48dp2h::kOffSteps]; n48dp2h::off_steps(off, hr());
+        (void)hdmi_steps(c, off, n48dp2h::kOffSteps, true, 140); c.faulted = false;
+        if ((rd(hr().beEnCntl) & N48D2_BE_ENABLE_MASK) && !hdmi_cmd_xmit(c, n48dp2h::kActDisable, 0u)) c.faulted = false;
+        const uint32_t be2 = rd(hr().beEnCntl), fe2 = rd(hr().feEnCntl);
+        c.r->stage = 130;
+        if (!n48dp2h::hdmi_free(be2, fe2)) return stop(c, N48DP2_NOT_IDLE, 135, hr().beEnCntl, be2, fe2);
     }
     // 1. PLL3 at the running pixel clock for OTG1 (OTG1 still runs on the DP DTO: PIPE_DTO_SRC_SEL is set)
     c.r->stage = 137;
@@ -110,6 +129,7 @@ bool run_hdmi_up(Ctx &c) {
 }   // namespace dp2e
 
 void dp2SetHdmiAllowed(bool on) { dp2e::gHdmiAllowed = on ? 1u : 0u; }
+void dp2SetHdmiBootRelease(bool on) { dp2e::gHdmiBootRelease = on ? 1u : 0u; }      // 0.1.114
 void dp2SetHdmiSizes(bool on) { dp2e::gHdmiSizes = on ? 1u : 0u; dp2e::gIdleBig = on ? 1u : 0u; }
 bool dp2HdmiLive() { return dp2e::gHdmiLive != 0u; }
 

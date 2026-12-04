@@ -9,6 +9,9 @@
 // n48dp2m::scanned_base; before, only the preferred one), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
 // The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
 // Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
+// 0.1.116 (navi48_main_depth_pure.h): "the trained link carries" counts the depth the firmware's stream REALLY has (a 10 bpc stream on
+// HBR2 x 4 carries 576000 kHz, not 720000): a rate that fits only at 8 bpc is listed and its change sets the stream to 8 bpc (the way back
+// and every later change to a rate that fits set the firmware's depth again). NVRAM navi48-mainnodepth=1 = such rates are not listed.
 namespace {
 struct MainRates {
     uint32_t on = 0, ready = 0, rate = 0;           // switch, table published, the id OTG0 is verified to scan (0 = unknown)
@@ -18,8 +21,11 @@ struct MainRates {
     n48dp2r::Table tb{};
     n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
     Edid::DetailedTiming base{};
+    uint32_t fwBpc = 0, depthMixed = 0;              // 0.1.116: the firmware stream's depth (0 = not understood); 1 = some row runs at another depth
+    uint8_t bpc[n48mainrates::kMaxRows + 1u] = {};   // per rate id: the depth its stream runs at
 };
 MainRates gMain;
+uint32_t gMainLower = 1u;                            // 0.1.116: a rate that fits the link only at 8 bpc is listed (NVRAM navi48-mainnodepth=1 = 0)
 volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
 thread_call_t gMainCall = nullptr;
 volatile uint32_t gMainClosing = 0;
@@ -184,6 +190,15 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
         N48LOG("main rates: mode %u -> %u: no plan (reason %u; DTO0 modulo %u, link %u kHz x %u lanes)", from, mode, out->reason, modulo, gMain.linkKhz, gMain.lanes);
         IOFree(w, sizeof(Work)); return;
     }
+    // 0.1.116: the depth of the target's stream (and of the mode the way back returns to), written while the stream is off. Only for a table in
+    // which some rate runs at another depth than the firmware's: every other monitor's plans are the ones of before, step for step.
+    if (gMain.depthMixed && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
+                              n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from]))) {
+        out->rc = N48DP2_RATE; out->reason = 68;
+        N48LOG("main rates: mode %u -> %u: the plan has no place for the stream's depth (%u -> %u bpc): refused, nothing written", from, mode,
+               from <= n48mainrates::kMaxRows ? gMain.bpc[from] : 0u, mode <= n48mainrates::kMaxRows ? gMain.bpc[mode] : 0u);
+        IOFree(w, sizeof(Work)); return;
+    }
     out->stage = 53;
     for (int k = 0; k < 2 && !out->rc; ++k) {                                                                       // both directions judged by the allow-list before the first write
         const n48dp2r::Plan &p = k ? w->back : w->plan;
@@ -197,6 +212,7 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (out->rc) { N48LOG("main rates: mode %u -> %u refused by the write allow-list (step %u, reg 0x%x)", from, mode, out->rate_step, out->reg); IOFree(w, sizeof(Work)); return; }
     N48LOG("main rates: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO0 reference %u Hz, link %u kHz x %u lanes", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
            n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gMain.linkKhz, gMain.lanes);
+    if (gMain.depthMixed) N48LOG("main rates: mode %u -> %u: the stream's depth %u -> %u bpc (the firmware's: %u bpc)", from, mode, gMain.bpc[from], gMain.bpc[mode], gMain.fwBpc);
     auto measure = [&](const n48dp2r::Plan &p, uint32_t stage, RateRun &run) -> bool {
         const uint32_t expect = n48dp2r::milli_hz(p.pix_khz, p.htotal, p.vtotal);
         IOSleep(30);
@@ -336,6 +352,17 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     // The rate engine programs one pipe: such a display keeps its one mode, as before this version (where its timing was not found at all).
     if (!n48dp2m::one_pipe_base(base.pixelClockKHz, dppKhz)) { char t[120]; snprintf(t, sizeof(t), "the firmware scans %u kHz on more than one pipe (DPPCLK %u kHz)", base.pixelClockKHz, dppKhz); return note(14u, t); }
     gMain.linkKhz = link; gMain.lanes = lanes; gMain.dispKhz = dispKhz; gMain.dppKhz = dppKhz; gMain.base = base;
+    // 0.1.116: the depth of the firmware's stream decides what the link carries. Understood only as plain RGB whose MSA names the same depth, and
+    // only when the mode the firmware lit fits at it by this rule (else the rule is not this link's: the 24 bpp rule of before, no depth step).
+    const uint32_t fmt0 = rd(abs2(R0.kPixelFormat)), col0 = rd(abs2(R0.kMsaColorimetry));
+    uint32_t fwBpc = n48maindepth::stream_bpc(fmt0, col0);
+    if (fwBpc != n48maindepth::kUnknown && n48maindepth::row_bpc(base.pixelClockKHz, link, lanes, fwBpc, false) != fwBpc) fwBpc = n48maindepth::kUnknown;
+    const bool lower = __atomic_load_n(&gMainLower, __ATOMIC_ACQUIRE) != 0u;
+    if (fwBpc != n48maindepth::kUnknown)
+        N48LOG("main rates: the firmware's stream is RGB %u bpc (DP_PIXEL_FORMAT 0x%08x, MISC0 0x%02x): this link carries %u kHz at that depth, %u kHz at 8 bpc%s", fwBpc, fmt0, col0 >> 24,
+               n48maindepth::link_max_khz(link, lanes, fwBpc), n48maindepth::link_max_khz(link, lanes, 8u), lower ? "" : " (NVRAM navi48-mainnodepth=1: no rate at a lower depth)");
+    else N48LOG("main rates: the firmware's stream depth is not understood (DP_PIXEL_FORMAT 0x%08x, MSA colorimetry 0x%08x): the 24 bpp rule of before, the depth is never written", fmt0, col0);
+    uint8_t bpcOf[n48mainrates::kMaxRows + 1u] = {}; uint32_t mixed = 0u, dropped = 0u;
     // the table: the monitor's own timings of this size that the link carries and the model plans for pipe 0
     n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
     if (!tb) return note(9u, "no memory");
@@ -348,18 +375,37 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
         for (uint32_t i = 0; i < tb->n && q->count < n48mainrates::kMaxRows; ++i) {
             const n48dp2r::Mode &md = tb->m[i];
             if (md.id > n48mainrates::kMaxRows || md.t.hActive != base.hActive || md.t.vActive != base.vActive) continue;
-            if (md.t.pixelClockKHz > n48dp2r::link_max_khz(link, lanes)) continue;      // what this link carries (the builder assumed 4 lanes)
+            const uint32_t rb = n48maindepth::row_bpc(md.t.pixelClockKHz, link, lanes, fwBpc, lower);      // 0.1.116: what this link carries at the stream's depth (before: 24 bpp, whatever the stream)
+            if (rb == n48maindepth::kNotListed) {
+                ++dropped;
+                N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: the link carries %u kHz at %u bpc", md.t.refreshMilliHz() / 1000u, md.t.refreshMilliHz() % 1000u, md.t.pixelClockKHz,
+                       fwBpc != n48maindepth::kUnknown ? n48maindepth::link_max_khz(link, lanes, lower ? 8u : fwBpc) : n48dp2r::link_max_khz(link, lanes), fwBpc != n48maindepth::kUnknown ? (lower ? 8u : fwBpc) : 8u);
+                continue;
+            }
+            bpcOf[md.id] = (uint8_t)rb; if (rb != fwBpc) mixed = 1u;
             n48mainrates::Row &row = q->rows[q->count++];
             row.id = md.id; row.milliHz = md.t.refreshMilliHz(); row.pixKhz = md.t.pixelClockKHz; row.hTotal = md.t.hTotal(); row.vTotal = md.t.vTotal();
             row.width = md.t.hActive; row.height = md.t.vActive;
         }
         N48LOG("main rates: link %u kHz x %u lanes, clocks disp %u / dpp %u kHz; %u mode(s) of %ux%u from the EDID (%u in the table)", link, lanes, dispKhz, dppKhz, q->count, base.hActive, base.vActive, tb->n);
-        for (uint32_t i = 0; i < q->count; ++i) N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal);
+        for (uint32_t i = 0; i < q->count; ++i) {
+            if (fwBpc != n48maindepth::kUnknown) N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u, %u bpc%s", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal,
+                                                        bpcOf[q->rows[i].id], bpcOf[q->rows[i].id] != fwBpc ? " (the link does not carry it at the firmware's depth)" : "");
+            else N48LOG("main rates: mode %u: %u.%03u Hz, %u kHz, total %ux%u", q->rows[i].id, q->rows[i].milliHz / 1000u, q->rows[i].milliHz % 1000u, q->rows[i].pixKhz, q->rows[i].hTotal, q->rows[i].vTotal);
+        }
         if (q->count < 2u) rc = note(10u, "the monitor offers no other rate this link carries");
         else if (!n48mainrates::table_ok(*q)) rc = note(11u, "the table is not well formed");
         else if (!main_call(*q, *r) || !r->accepted) rc = note(12u, "RDNA4FB did not take the list (switch off there, or macOS already asked for its modes)");
         else {
             gMain.tb = *tb; gMain.rate = 1u; gMain.ready = 1u;
+            gMain.fwBpc = fwBpc; gMain.depthMixed = (fwBpc != n48maindepth::kUnknown) ? mixed : 0u; memcpy(gMain.bpc, bpcOf, sizeof(gMain.bpc));
+            if (gDcn.owner) {
+                char dt[160];
+                if (fwBpc == n48maindepth::kUnknown) snprintf(dt, sizeof(dt), "firmware stream depth not understood (DP_PIXEL_FORMAT 0x%08x): 24 bpp rule, depth never written", fmt0);
+                else snprintf(dt, sizeof(dt), "firmware stream %u bpc: link carries %u kHz at it, %u kHz at 8 bpc; %s; %u rate(s) not listed", fwBpc, n48maindepth::link_max_khz(link, lanes, fwBpc),
+                              n48maindepth::link_max_khz(link, lanes, 8u), mixed ? "some rate(s) run at 8 bpc" : "every listed rate at the firmware's depth", dropped);
+                gDcn.owner->setProperty("Navi48,MainRatesDepth", dt);
+            }
             gMainCall = thread_call_allocate_with_options(mainRatesTick, nullptr, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
             if (gMainCall) { uint64_t deadline = 0; clock_interval_to_deadline(1000, kMillisecondScale, &deadline); thread_call_enter_delayed(gMainCall, deadline); }
             char t[96]; snprintf(t, sizeof(t), "ready: %u modes, link %u kHz x %u, scans mode 1", q->count, link, lanes);
@@ -372,6 +418,7 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     IOFree(tb, sizeof(n48dp2r::Table));
     return rc;
 }
+void mainRatesSetLower(bool on) { __atomic_store_n(&gMainLower, on ? 1u : 0u, __ATOMIC_RELEASE); }      // 0.1.116: before mainRatesInit
 void mainRatesClose() {
     __atomic_store_n(&gMainClosing, 1u, __ATOMIC_RELEASE);
     if (gMainCall) (void)thread_call_cancel_wait(gMainCall);

@@ -333,7 +333,10 @@ uint32_t hdmicAdopt();   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by t
 constexpr uint32_t kDp2NoConnector = 0xffffffffu;
 bool dp2IdleWanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink);
 bool dp2IdleSlot(); uint32_t dp2IdleConnector();
+// 0.1.114: an HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
+bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+void dp2SetHdmiBootRelease(bool on);   // 0.1.114: the boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
 void dp2SetHdmiSizes(bool on);   // 0.1.105: the HDMI row may change the plane's size (4K60) and the idle slot gets 4K buffers   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
 // 864 (C3 S2b): the second DisplayPort display's refresh rate. mode 1..4 = 60 / 120 / 144 / 165 Hz; waitMs = how long to wait for a running 4K transition.
 void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);
@@ -389,6 +392,7 @@ void dpWantClose();
 void dp2HotplugPause(bool paused);   // 0.1.29: declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // 0.1.5 (global monitor modes, Navi48MainRates.h): the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
+void mainRatesSetLower(bool on);      // 0.1.116: a rate the link carries only at 8 bpc is listed and its change lowers the stream's depth (default on); before mainRatesInit
 void mainRatesClose();
 bool mainRateBusy();
 // roadmap-4k160 D4 (0.0.780): DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP

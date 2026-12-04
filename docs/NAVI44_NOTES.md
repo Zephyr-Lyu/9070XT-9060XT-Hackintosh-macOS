@@ -284,3 +284,17 @@ blank against ARB_UCLK_PSTATE_WM_A before PowerUpVcn (it forces "disallow"; we k
   (VESA DMT, one per size nearest 60 Hz, `navi48_edid_dmt_pure.h`); 1680 x 1050 is refused by the display model for the second stream.
 - Known: an HDMI monitor plugged after a DisplayPort second monitor at 165 Hz is not driven (the HDMI row starts from the 60 Hz
   raster only); a video playing while the second display changes can leave the video engine quarantined until a restart.
+
+## Kernel 0.1.113 - 0.1.116 (4 Dec 2026, rc6v)
+- 0.1.113: an HDMI monitor plugged after a DisplayPort second monitor that ran at 165 Hz comes up: the unlinked slot is taken
+  back to mode 1 with the DP rate plan minus its encoder steps (`dp2e::run_idle_base`, `n48dp2r::idle_plan`).
+- 0.1.114: an HDMI monitor connected at start-up is lit on the second display's slot with its own rates (RX 9070 XT, 165 Hz seen).
+- 0.1.115 (untested on a card): HDMI as the main display, step 1. When the only back end the firmware lit belongs to an HDMI
+  connector on transmitters 0..2, its EDID is looked for under `EDID,DDC<line>` and the display is a foreign one (firmware mode,
+  no rate engine). `n48_mainhdmi_pure.h`, test `tests/mainhdmi`. `navi48-nohdmimain=1` = off.
+- 0.1.116 (untested on that monitor): main display rates count the firmware stream's depth (DP_PIXEL_FORMAT / MSA MISC0).
+  A rate is listed when the link carries it at that depth, or at 8 bpc; then the plan writes the depth while the stream is off
+  and the way back writes the firmware's depth again. `navi48_main_depth_pure.h`, test `tests/g3/main_depth_test.cpp`.
+  `navi48-mainnodepth=1` = 8-bpc-only rates not listed.
+- Desktop start-up service: the Navi48Bringup object without its `Navi48,NativeBoot` property counts as "pending" (was "off",
+  which stopped the check on some boots and left them unconfirmed). Test `services/navi48/desktop/test_native_state.py`.

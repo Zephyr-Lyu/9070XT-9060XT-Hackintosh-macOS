@@ -112,7 +112,10 @@ int main(int argc, char **argv) {
     // every refusal of run_hdmi_up comes before its first write: the first send is the pixel clock, after the EDID read
     {   const size_t a = hdmi.find("bool run_hdmi_up(Ctx &c) {"), e1 = hdmi.find("n48dcn::hdmiEdidReadNow(gHdmiEdid, &len, hr().ddcLine)", a), w1 = hdmi.find("if (!hdmi_cmd_pclk(c, c.pixKhz)) return false;", a);
         CHECK(a != std::string::npos && e1 != std::string::npos && w1 != std::string::npos && a < e1 && e1 < w1);
-        const std::string pre = hdmi.substr(a, w1 - a);
+        // 0.1.114: the firmware's leftover on the HDMI encoder is taken down (off values only) after every other refusal, right before that first send
+        const size_t rl = hdmi.find("if (leftover) {", a), rs = hdmi.find("n48dp2h::raster_ok(gRateMode, c.pixKhz)", a);
+        CHECK(rl != std::string::npos && rs != std::string::npos && e1 < rs && rs < rl && rl < w1);
+        const std::string pre = hdmi.substr(a, rl - a);
         for (const char *w : { "upd(", "wr(", "send(", "hdmi_cmd_", "hdmi_steps(" }) CHECK(count(pre, w) == 0u);
         // the pixel clock comes BEFORE the DTO is taken off (Linux: program_pix_clk, then set_dp_dto)
         CHECK(hdmi.find("hdmi_cmd_pclk(c, c.pixKhz)", a) < hdmi.find("upd(c, abs1(kRateCntl), kRateDtoEnable | kRateSrcSel, 0u)", a));

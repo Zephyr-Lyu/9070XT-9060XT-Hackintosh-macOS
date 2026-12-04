@@ -121,7 +121,12 @@ void hp_thread(void *, wait_result_t) {
         // is adopted like another DisplayPort display (gLiveWant, next tick). Its sink gone: back to the unlinked DisplayPort slot (op HDMIDOWN); macOS is told
         // "offline" by the ordinary 3 s rule above. While HDMI drives the slot, DisplayPort sinks are not considered.
         if (gHdmiAllowed && gUp) {
-            const n48dp2h::Act ha = n48dp2h::tick(gHdmiHp, true, !gLinkLive, gHdmiLive != 0u, hdmi_sense());
+            n48dp2h::Act ha = n48dp2h::tick(gHdmiHp, true, !gLinkLive, gHdmiLive != 0u, hdmi_sense());
+            // 0.1.114: a slot that never had a display is lit only when macOS can be given it (an aux framebuffer watches); asked again at every tick
+            if (ha == n48dp2h::Act::Up && !n48dp2i::first_light_ok(slot_known(), live_swap_on())) {
+                if (!gHdmiWaitWatcher) { gHdmiWaitWatcher = 1u; N48LOG("DP2 hot-plug: the HDMI connector has a sink and the idle slot is free: waiting for the aux framebuffer to watch before it is lit"); }
+                ha = n48dp2h::Act::None;
+            }
             if (ha != n48dp2h::Act::None) {
                 const uint32_t hop = ha == n48dp2h::Act::Up ? (uint32_t)N48DP2_OP_HDMIUP : (uint32_t)N48DP2_OP_HDMIDOWN;
                 N48LOG("DP2 hot-plug: the HDMI connector %s -> op %u", ha == n48dp2h::Act::Up ? "has a sink and the slot is free" : "lost its sink", hop);

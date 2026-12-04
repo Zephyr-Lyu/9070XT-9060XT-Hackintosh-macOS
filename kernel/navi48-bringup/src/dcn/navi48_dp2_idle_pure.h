@@ -19,6 +19,18 @@ constexpr uint32_t kNone = 0xffffffffu;
 // The boot that gets the idle slot: the switch, a layout that allows a second DisplayPort display (the qualified main display), and nothing that is the second
 // display already (an HDMI display with its EDID, or a second DisplayPort sink).
 constexpr bool wanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink) { return nvram == kSwitchOn && dp2Allowed && !foreign && !hdmi && !dp2Sink; }
+// 0.1.114 (an HDMI display that is there AT BOOT): until now it was the boot HDMI stage's display (pipe 2 at its typed 1920x1080@60: one rate, no other
+// sizes, and the main display held at 60 Hz). With the slot's HDMI row (hp2 / hp3: 165 Hz, the EDID's sizes) the same display is better served by the
+// slot: the boot brings the slot up IDLE and the hot-plug watcher lights the HDMI connector on it, exactly as for a monitor plugged in after the start.
+// hdmiEdid: the HDMI display with its EDID read at boot; searched: the boot looked for a second DisplayPort sink (not with navi48-hdmi2nd=1) and
+// dp2Sink says what it found; hdmiRow: the slot's HDMI row is on (NVRAM navi48-dp2hdmi=1); routeD: this card's HDMI connector is the row's route
+// (RX 9070 / 9070 XT, UNIPHY_D); oldStage: NVRAM navi48-hdmiboot=1 = the boot HDMI stage of before.
+constexpr bool hdmi_on_slot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage) {
+    return hdmiEdid && searched && !oldStage && hdmiRow && routeD && wanted(idleNvram, dp2Allowed, foreign, false, dp2Sink);
+}
+// The HDMI row may light a slot only when macOS can be given the display: a slot that never had a display (pubValid false) waits until an aux
+// framebuffer watches (at boot the watcher runs seconds before it; an unadopted display would stay lit and unknown to macOS: n48dp2i::Relinked::Hold).
+constexpr bool first_light_ok(bool pubValid, bool watcher) { return pubValid || watcher; }
 // The connector the idle slot is parked on (any allowed one: the relink names the real one later). kNone = no connector may carry a second link.
 constexpr uint32_t first_connector(const bool allowed[3]) { return allowed[0] ? 0u : allowed[1] ? 1u : allowed[2] ? 2u : kNone; }
 // What the aux framebuffer is told from its start: generation 1, OFFLINE (917's start is { 1, online }).

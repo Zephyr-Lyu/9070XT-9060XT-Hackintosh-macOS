@@ -95,7 +95,14 @@ extern uint32_t gPortsIrregular;
 static inline uint32_t main_aux_real() { return gPortSwap.on ? gPortSwap.aux : 1u; }
 // RDNA4FB (a separate driver with its own register mapping, so with the REAL view) publishes the monitor's EDID under the real
 // AUX channel's name; the engines that read that property must ask for the real connector's key.
+// 0.1.115 (amd/n48_mainhdmi_pure.h): the main display is an HDMI monitor the firmware lit on pipe 0: the DDC line RDNA4FB published
+// its EDID under ("EDID,DDC<line>"), 0xffffffff = the main display is a DisplayPort one (every card and layout before 0.1.115). Set once
+// in the native boot, before the EDID is looked for. ONE object, defined in Navi48Bringup.cpp (see gPortSwap above for why not inline).
+extern uint32_t gMainHdmiDdc;
+static inline bool main_hdmi() { return gMainHdmiDdc != 0xffffffffu; }
 static inline const char *dp_edid_key() {
+    const uint32_t h = gMainHdmiDdc;
+    if (h != 0xffffffffu) return h == 0u ? "EDID,DDC0" : h == 1u ? "EDID,DDC1" : h == 2u ? "EDID,DDC2" : "EDID,DDC3";
     const uint32_t p = gPortSwap.edidPort;      // 877: the BOOT connector (the property's name never changes after RDNA4FB started)
     return p == 0u ? "EDID,AUX0" : p == 2u ? "EDID,AUX2" : "EDID,AUX1";
 }

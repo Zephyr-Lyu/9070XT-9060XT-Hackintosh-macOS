@@ -130,6 +130,7 @@ uint64_t dp2PixHzForRaster(uint32_t hTot, uint32_t vTot) {
 }
 // The rate change. mode 1..4. waitMs: how long to wait for the two flags (0 = one try). Everything is in the report; out->rc 0 = the display scans `mode`.
 void dp2HdmiRateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);      // hp3: navi48_dp2_hdmi.inc
+void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode, uint64_t t0, bool idle);
 void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
     using namespace dp2e;
     const uint64_t t0 = us_now();
@@ -151,8 +152,15 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
     if (mode == gRateMode) { out->rc = N48DP2_OK; out->us = us_now() - t0; return; }
     if (hpd == 0xffffffffu || !(hpd & 2u)) { out->rc = N48DP2_NO_SINK; out->reason = 53; out->reg = abs2(R.kHpdStatus); out->value = hpd; return; }
     if (!(be & 1u) || (otg & 0x10001u) != 0x10001u || (vs & 0x10001u) != 0x10001u) { out->rc = N48DP2_STATE; out->reason = 54; out->reg = abs2(R.kVidStream); out->value = vs; out->expect = otg; return; }
+    dp2RateCore(x, out, mode, t0, false);
+}
+// The change itself (both engine flags held by the caller). idle (0.1.113) = the slot has NO link (the DisplayPort cable left while it scanned another
+// mode): the plan loses its encoder steps (n48dp2r::idle_plan) and nothing is asked of a stream or a sink; the measurement of the timing generator decides.
+void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode, uint64_t t0, bool idle) {
+    using namespace dp2e;
     if (gRateMode == 1u && !gBoot60.valid && !rate_capture60(x)) return;
     const uint32_t modulo = rd(abs1(kDtoModulo));
+    const uint32_t linkKhz = gLinkKhz ? gLinkKhz : idle ? n48dp2r::kIdleLinkKhz : 0u;
     struct Work { ModeSet::Plan scratch; n48dp2r::Plan plan, back; n48d1_geom ng, og; ModeSet::Step ex[n48dp2r::kSizeSteps], exb[n48dp2r::kSizeSteps]; };
     Work *w = static_cast<Work *>(IOMalloc(sizeof(Work)));                                                          // ~20 KiB: never on a kernel stack
     if (!w) { out->rc = N48DP2_STATE; out->reason = 55; return; }
@@ -172,10 +180,14 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
         }
         nex = n48dp2r::size_steps(w->ng, w->ex); nexb = n48dp2r::size_steps(w->og, w->exb);
     }
-    const n48dp2r::Why why = n48dp2r::build(gModes, mode, from, modulo, gLinkKhz, gBoot60.valid ? &gBoot60 : nullptr, R.conn, w->scratch, w->plan, resize ? w->ex : nullptr, nex);
-    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gModes, from, mode, modulo, gLinkKhz, gBoot60.valid ? &gBoot60 : nullptr, R.conn, w->scratch, w->back, resize ? w->exb : nullptr, nexb) : why;
+    const n48dp2r::Why why = n48dp2r::build(gModes, mode, from, modulo, linkKhz, gBoot60.valid ? &gBoot60 : nullptr, R.conn, w->scratch, w->plan, resize ? w->ex : nullptr, nex);
+    const n48dp2r::Why whyBack = why == n48dp2r::Why::Ok ? n48dp2r::build(gModes, from, mode, modulo, linkKhz, gBoot60.valid ? &gBoot60 : nullptr, R.conn, w->scratch, w->back, resize ? w->exb : nullptr, nexb) : why;
+    if (idle && why == n48dp2r::Why::Ok && whyBack == n48dp2r::Why::Ok) {
+        const uint32_t cut = n48dp2r::idle_plan(w->plan, R.conn), cutBack = n48dp2r::idle_plan(w->back, R.conn);
+        N48LOG("DP2 rate (no link): %u + %u encoder step(s) left out of the plan and of its way back", cut, cutBack);
+    }
     if (why != n48dp2r::Why::Ok || whyBack != n48dp2r::Why::Ok) {
-        out->rc = N48DP2_RATE; out->reason = 60u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack); out->reg = abs1(kDtoModulo); out->value = modulo; out->expect = gLinkKhz;
+        out->rc = N48DP2_RATE; out->reason = 60u + (uint32_t)(why != n48dp2r::Why::Ok ? why : whyBack); out->reg = abs1(kDtoModulo); out->value = modulo; out->expect = linkKhz;
         IOFree(w, sizeof(Work)); return;
     }
     out->stage = 53;
@@ -189,8 +201,8 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
         }
     }
     if (out->rc) { IOFree(w, sizeof(Work)); return; }
-    N48LOG("DP2 rate: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO reference %u Hz, link %u kHz", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
-           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gLinkKhz);
+    N48LOG("DP2 rate%s: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO reference %u Hz, link %u kHz", idle ? " (no link)" : "", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
+           n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, linkKhz);
     if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
         if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
         __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);      // from here until the geometry is recorded, an Acquire of instance 1 answers busy
@@ -202,7 +214,7 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
     const uint64_t p0 = us_now();
     bool ok = rate_execute(x, w->plan, 54);
     out->rate_plan_us = (uint32_t)(us_now() - p0);
-    ok = ok && rate_measure(x, w->plan, 55) && rate_check(x);
+    ok = ok && rate_measure(x, w->plan, 55) && (idle || rate_check(x));
     if (ok && resize && !d1GeomResize(w->ng)) N48LOG("DP2 rate: the plane runs %ux%u but the geometry could not be recorded (the bundle's acquire will refuse until a restart)", w->ng.surf.w, w->ng.surf.h);
     if (resize) __atomic_store_n(&gDp2Resizing, 0u, __ATOMIC_RELEASE);
     if (ok) { gRateMode = mode; ++gRateChanges; }
@@ -217,7 +229,7 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
             if (br) {
                 memset(br, 0, sizeof(*br));
                 RateRun y{ br, us_now() + 2500000ull, false, false, 0u };
-                back = rate_execute(y, w->back, 57) && rate_measure(y, w->back, 58) && rate_check(y);
+                back = rate_execute(y, w->back, 57) && rate_measure(y, w->back, 58) && (idle || rate_check(y));
                 N48LOG("DP2 rate: the way back to mode %u %s (stage %u reason %u step %u; measured %u mHz, expected %u)", from, back ? "is verified" : "FAILED", br->stage, br->reason, br->rate_step, br->rate_mhz, br->rate_expect_mhz);
                 IODelete(br, Navi48Dp2Report, 1);
             }
@@ -241,3 +253,25 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
            out->rate_sink[0], out->rate_sink[1], out->rate_sink[2], out->rate_sink[3], out->rate_plan_us, out->rate_soft, (unsigned long long)out->us);
     IOFree(w, sizeof(Work));
 }
+
+// 0.1.113: the UNLINKED slot back to its base raster (mode 1). Seen on 4 Dec 2026: the DisplayPort cable of the second display was pulled while it
+// scanned 165 Hz, then the monitor was plugged into the HDMI connector: op HDMIUP refused (stage 130 reason 132: the HDMI row starts from mode 1 only)
+// and the screen stayed black until the DisplayPort display came back. The pipe keeps running across an unlink, so the ordinary rate plan carries it
+// back: without its encoder steps, judged by the timing generator's frame count. Called inside an op (both engine flags held).
+namespace dp2e {
+bool run_idle_base(Ctx &c) {
+    c.r->stage = 128;
+    if (!gUp || gLinkLive || gHdmiLive || gRateMode < 2u) return stop(c, N48DP2_STATE, 128, 0, gLinkLive, gRateMode);
+    if (!dp2PlaneActive() || !gBoot60.valid) return stop(c, N48DP2_STATE, 129, 0, gBoot60.valid ? 1u : 0u);
+    const uint32_t otg = rd(abs2(kOtgControl));
+    if ((otg & 0x10001u) != 0x10001u) return stop(c, N48DP2_STATE, 133, abs2(kOtgControl), otg, 0x10001);
+    const uint32_t from = gRateMode;
+    RateRun x{ c.r, c.deadline, false, false, 0u };
+    dp2RateCore(x, c.r, 1u, us_now(), true);
+    const bool ok = gRateMode == 1u && c.r->rc == N48DP2_OK;
+    N48LOG("DP2 idle slot: mode %u -> 1 with no link: %s (now mode %u; %u mHz measured, plan %u mHz)", from, ok ? "done" : "NOT done", gRateMode, c.r->rate_mhz, c.r->rate_expect_mhz);
+    if (!ok) { if (!c.r->rc) { c.r->rc = N48DP2_RATE; c.r->reason = 127; } c.faulted = true; return false; }
+    ++gIdleBase;
+    return true;
+}
+}   // namespace dp2e

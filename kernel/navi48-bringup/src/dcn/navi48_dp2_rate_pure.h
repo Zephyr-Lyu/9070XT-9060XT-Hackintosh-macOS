@@ -265,6 +265,22 @@ inline Why build(const Table &tb, uint32_t mode, uint32_t from, uint32_t dtoModu
     out.mode = mode; out.from = from; out.pix_khz = t.to.pixelClockKHz; out.htotal = t.to.hTotal(); out.vtotal = t.to.vTotal(); out.vid_m = t.vidM; out.dto_phase = t.dto.phase;
     return Why::Ok;
 }
+// ---- 0.1.113 (the UNLINKED slot back to its base raster) ------------------------------------------------------------------------------------------------------------------------------------
+// The DisplayPort cable left while the slot scanned another mode; pipe 1 keeps running on the DP DTO. The same plan carries the pipe back to mode 1, but
+// the encoder has no link: its steps (video stream off / on, steer FIFO, M/N, MSA, DIG FIFO) are left out. What remains is the pattern generator, the
+// timing generator, the DTO, the image and the plane: registers of pipe 1 only.
+// The encoder block of DIG<dig> in segment 2 (DIG front end .. DP stream encoder; modeset.cpp: kDigFeCntl 0x2093, stride 0x124).
+constexpr uint32_t kDigBlock0 = 0x2093u, kDigBlockStride = 0x124u;
+constexpr uint32_t kIdleLinkKhz = 540000u;      // a slot that never trained a link (idle start) has no link rate: the plan's M value needs one (its step is left out anyway)
+constexpr bool enc_step(const ModeSet::Step &s, uint32_t dig) {
+    return s.op != ModeSet::Op::Delay && s.seg == 2u && s.dword >= kDigBlock0 + dig * kDigBlockStride && s.dword < kDigBlock0 + (dig + 1u) * kDigBlockStride;
+}
+inline uint32_t idle_plan(Plan &p, uint32_t dig) {      // returns how many steps were taken out
+    unsigned n = 0; uint32_t cut = 0u;
+    for (unsigned i = 0; i < p.count; ++i) { if (enc_step(p.steps[i].op, dig)) { ++cut; continue; } p.steps[n++] = p.steps[i]; }
+    p.count = n;
+    return cut;
+}
 // ---- 919 (resolution change on the held plane) -------------------------------------------------------------------------------------------------------------------------------------------
 // The builder already writes, for a new size, the pattern generator's size, the OTG raster, the primary viewport, RECOUT, MPC_SIZE and where the
 // blank ends. What a plane of another size needs besides (the plane list's geometry rows, navi48_disp2.h n48d1_prog_val): the surface pitch, the

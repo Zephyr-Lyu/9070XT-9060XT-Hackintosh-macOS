@@ -366,6 +366,10 @@ class Startup:
             self.h.require_hdmi = False
             self.h.log('Native boot with ONE display (no HDMI display connected): the DisplayPort output alone is verified')
         native_second = getattr(self.h, 'native_second', None)
+        if self.displays == 2 and native_second and native_second() == 'hdmic':   # 0.1.76: RX 9060 XT HDMI on PHY C (instance 1)
+            self.h.require_hdmi = False
+            self.h.log('Native boot with the HDMI monitor on PHY C (instance 1, the RX 9060 XT): two displays in the registry; '
+                       'the presentation proof is the main DisplayPort output (instance 1 has no HDMI-D counter records)')
         if self.displays == 2 and native_second and native_second() == 'dp2':   # 858 (C3 M-B2)
             self.h.require_hdmi = False
             self.h.log('Native boot with a second DisplayPort display (no HDMI display): two displays in the registry; '
@@ -428,6 +432,21 @@ class Startup:
         self.healthy_registry()
         proof = self.h.native_progress(pid, started)
         self.limit()
+        # 0.1.76 (RX 9060 XT tester, 28 Nov 2026): an idle screen sends no frames, so its newest counter record can be older than
+        # 15 s ("stale") or a second record can be missing ("awaiting") although nothing failed; a stop there left the boot
+        # unconfirmed (no app list: every application on the CPU). Read the evidence again - a fresh live read, same rules -
+        # while the deadline leaves room. A malformed / reset / error verdict still stops at once.
+        retries = 0
+        while (not proof['valid'] and proof.get('state') in ('stale', 'awaiting') and retries < 3
+               and self.h.now() < self.deadline - 30):
+            retries += 1
+            self.h.log('Native display evidence %s (%s): reading it again (%d of 3)' % (proof.get('state'), proof['diagnostic'], retries))
+            if getattr(self.h, 'native_reader', None) is not None:
+                self.h.native_reader = None      # the first reader was consumed by native_progress (finish closes it)
+            require(self.h.ws_pid() == pid, 'WindowServer changed before the evidence was read again')
+            self.healthy_registry()
+            proof = self.h.native_progress(pid, started)
+            self.limit()
         require(proof['valid'], 'dual native presentation unverified after the native boot: ' + proof['diagnostic'])
         self.h.save_receipt(boot, pid)
         self.h.log('PASS: native boot; no WindowServer restart; fresh native GPU presents and latches progress on both DP and HDMI')
@@ -818,6 +837,11 @@ class Host:
         # line 681, Navi48Bringup's probe at 1498): with no Navi48Bringup in the registry yet the answer was "off" and the
         # service stopped at once, so no receipt was written and the apps service never gave any application the GPU.
         # No driver object yet = "pending" for up to DRIVER_WAIT_S after this service started; the property itself still decides.
+        # 4 Dec 2026 (kernel 0.1.116's first boot; the guard's log has 10 receipt-less boots in 461, how many of them were this is not known): the object is in the registry from its
+        # attach, but start() writes "pending" only about a second later. A sample inside that second saw "object, no property",
+        # answered "off" and the service stopped 7 s after the boot: no receipt, the guard could not verify a boot that was fine.
+        # So an absent property is "pending" for DRIVER_WAIT_S too, with or without the object. A kext that never writes the
+        # property (older than 844, safe boot, switch off) is "off" DRIVER_WAIT_S later than before; nothing else changes.
         try:
             reg = self.registry('Navi48Bringup')
         except (OSError, subprocess.SubprocessError, Refused):
@@ -825,7 +849,7 @@ class Host:
         found = re.findall(r'"Navi48,NativeBoot" = "([^"]*)"', reg)
         if len(found) == 1:
             return found[0]
-        if not re.search(r'^\+-o ', reg, re.M) and time.monotonic() - SERVICE_T0 < DRIVER_WAIT_S:
+        if len(found) == 0 and time.monotonic() - SERVICE_T0 < DRIVER_WAIT_S:
             return 'pending'
         return 'off'
 

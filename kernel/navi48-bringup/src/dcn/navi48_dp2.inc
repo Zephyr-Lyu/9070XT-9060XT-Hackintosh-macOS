@@ -62,7 +62,11 @@ n48dp2h::State gHdmiHp{};
 n48dp2h::Kick gKick{};
 n48dp2h::Yield gYield{}; uint32_t gOpBusyVcn = 0;      // hp5: an op answered busy (reason 2) while a VCN bracket held the display lock      // hp4 (968): one redraw request if no frame of a display that went online reached the slot within 3 s
 bool run_hdmi_up(Ctx &c); bool run_hdmi_down(Ctx &c); bool hdmi_sense(); bool run_hdmi_rate(Ctx &c, uint32_t mode);
+bool run_idle_base(Ctx &c);      // 0.1.113 (navi48_dp2_rate.inc): the unlinked slot back to mode 1
+uint32_t gIdleBase = 0;         // how often it ran
 uint32_t gHpState = 0, gHpEvents = 0, gHpFails = 0;
+uint32_t gHdmiBootRelease = 0;      // 0.1.114: this boot gave the HDMI display to the slot: an HDMI encoder found on at the first up is the firmware's (released once)
+uint32_t gHdmiWaitWatcher = 0;      // 0.1.114: the HDMI row waits for an aux framebuffer before it lights a never-published slot (logged once)
 // 873 (S3c step 3): the BASE timing (mode id 1) the pipe was brought up with: CEA 1920x1080@60 until `up` takes one from the display's EDID (stage_base).
 // gBaseVic: the switch (NVRAM navi48-dp2base = a CTA video code the EDID must list, or 254 = keep the typed 1080p60 bring-up for that raster; 0 = the EDID's preferred timing through the model). gBaseSrc / gBaseWhy: n48dp2m::pick_base / n48dp2r::BaseWhy of the last `up`.
 Edid::DetailedTiming gBase = n48dp2r::kBootTiming;
@@ -679,6 +683,10 @@ bool dp2LinkUp() { return dp2e::gUp != 0u; }
 // hp1: the slot came up without a display and none has been adopted yet (the nub's snapshot carries the stand-in EDID, macOS is told offline)
 bool dp2IdleSlot() { return dp2e::gIdleStart != 0u && dp2e::gEdidPubValid == 0u; }
 bool dp2IdleWanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink) { return n48dp2i::wanted(nvram, dp2Allowed, foreign, hdmi, dp2Sink); }
+uint32_t dp2IdleConnector();
+bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage) {      // 0.1.114
+    return n48dp2i::hdmi_on_slot(hdmiEdid, searched, dp2Sink, idleNvram, dp2Allowed, foreign, hdmiRow, routeD, oldStage) && dp2IdleConnector() != n48dp2i::kNone;
+}
 static_assert(kDp2NoConnector == n48dp2i::kNone, "the boot path's 'no connector' is the pure header's");
 // hp1: the connector the idle slot is parked on at boot (n48dp2i::kNone = none may carry a second link)
 uint32_t dp2IdleConnector() { const bool a[3] = { dp2e::conn_allowed(0u), dp2e::conn_allowed(1u), dp2e::conn_allowed(2u) }; return n48dp2i::first_connector(a); }

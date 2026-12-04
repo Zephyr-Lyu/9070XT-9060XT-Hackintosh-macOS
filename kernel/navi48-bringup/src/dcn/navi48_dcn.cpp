@@ -97,6 +97,7 @@ extern "C" {
 // 869: the headers below are C++ (namespaces, templates); 853 .. 868 had them inside the block above by accident (harmless then: inline functions only)
 #include "navi48_dp2_pure.h"   // 0.0.853 (C3, M-A): the pure half of the second DisplayPort link (+ ../Navi48Dp2ABI.h)
 #include "navi48_dp2_rate_pure.h"   // 0.0.864 (C3 S2b): the step list of a refresh-rate change of the second DisplayPort display
+#include "navi48_main_depth_pure.h"   // 0.1.116: what the main display's link carries at the stream's real depth
 #include "navi48_dp2_hotplug_pure.h"   // 0.0.866: the hot-plug watcher's decisions
 #include "navi48_dp2_modes_pure.h"   // 0.0.869 (S3b): the second display's mode table from its EDID
 #include "navi48_mainmove_pure.h"   // 0.0.877 (H-B)

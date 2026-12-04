@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6u.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6v.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -286,6 +286,15 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   1280 x 1024, 1024 x 768, 800 x 600) are listed as real modes; not yet tried on screen. Off: `sudo nvram navi48-dp2nodown=1`.
 - RX 9060 XT HDMI monitor refresh rates (rc6u, trial, untested on a card): `sudo nvram navi48-n44hdmirates=1`, restart; the HDMI
   monitor should then list its own rates. Remove with `sudo nvram -d navi48-n44hdmirates`. Results via RDNA4 Report, please.
+- Only an HDMI monitor, no DisplayPort monitor (rc6v, untested on a card): on a card whose HDMI connector is on one of the first
+  three transmitters (for example a Sapphire RX 9060 XT: DP, HDMI, HDMI) the HDMI monitor the firmware lit is the main display,
+  so the desktop should have acceleration. It keeps the firmware's mode (no rate list, no smaller resolutions, HDR not tried);
+  sleep and replugging it are not handled. The RX 9070 XT's HDMI (fourth transmitter) is not covered yet.
+  Off: `sudo nvram navi48-nohdmimain=1`.
+- Main DisplayPort monitor black at its top rate (rc6v, untested on that monitor): a rate is listed only if the link carries it at
+  the firmware's colour depth or at 8 bits per colour; in the second case the stream is set to 8 bits for that rate (example: a
+  2560 x 1440 144 Hz monitor the firmware started at 10 bits on HBR2 now gets 144 Hz at 8 bits). Such rates not listed:
+  `sudo nvram navi48-mainnodepth=1`.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
