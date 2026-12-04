@@ -14,6 +14,7 @@
 // The list is published as "Navi48,S3Evidence" on this object; the events that say how far a sleep or a wake got are also written
 // to NVRAM navi48-s3log with a forced sync (n48s3ev::persist_worthy), so a wake that ends in a reset leaves them behind.
 #include "amd/n48_s3ev_pure.h"
+#include "amd/n48_s3_arm_pure.h"      // 0.1.119
 static_assert(n48s3ev::kMsgWillPowerOff == kIOMessageSystemWillPowerOff && n48s3ev::kMsgPagingOff == kIOMessageSystemPagingOff &&
               n48s3ev::kMsgCanSleep == kIOMessageCanSystemSleep && n48s3ev::kMsgWillSleep == kIOMessageSystemWillSleep &&
               n48s3ev::kMsgWillNotSleep == kIOMessageSystemWillNotSleep && n48s3ev::kMsgHasPoweredOn == kIOMessageSystemHasPoweredOn &&

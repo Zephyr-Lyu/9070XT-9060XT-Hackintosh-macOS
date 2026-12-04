@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6v.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6z.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -63,6 +63,10 @@ like (rc5c). **Press the power button once (short) to wake it; mouse and keyboar
 come back after about 10 seconds. If a wake ever ends with black screens, hold the power button to restart: that one next boot
 keeps the Mac awake, the boot after it sleeps again. Only one real sleep per boot: `sudo nvram navi48-s3one=1`. Turn sleep off
 with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: no sleep yet (never tested there).
+**Real sleep needs the monitor it was written for** (the 3840 x 2160 reference monitor as the main display). With any other main
+monitor the driver cannot light the display again after a sleep, so from rc6z on it does not let the Mac sleep there: Apple menu >
+Sleep turns the displays off, the Mac stays awake, a key or the mouse brings the picture back (before rc6z: black screen after the
+wake). Real sleep on other monitors is not written yet.
 
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
 
@@ -94,6 +98,9 @@ da `vp09` görürsünüz. YouTube canlı yayınlarının AV1 sürümü yoktur, h
 Bir uyanma kara ekranla biterse güç tuşuna basılı tutup yeniden başlatın: sonraki tek açılış Mac'i uyutmaz, ondan sonraki yine
 uyutur. Açılış başına tek gerçek uyku: `sudo nvram navi48-s3one=1`. Uykuyu kapatmak: `sudo nvram navi48-s3=0` (yeniden başlatın),
 açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç denenmedi).
+**Gerçek uyku, yazıldığı monitörü ister** (ana ekran olarak 3840 x 2160 başvuru monitörü). Başka bir ana monitörde sürücü uykudan
+sonra ekranı yeniden yakamıyor; bu yüzden rc6z'den itibaren orada Mac'i uyutmuyor: Elma menüsü > Uyku ekranları kapatır, Mac uyanık
+kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). Başka monitörlerde gerçek uyku henüz yazılmadı.
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
 
@@ -292,13 +299,19 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   so the desktop should have acceleration. It keeps the firmware's mode (no rate list, no smaller resolutions, HDR not tried);
   sleep and replugging it are not handled. The RX 9070 XT's HDMI (fourth transmitter) is not covered yet.
   Off: `sudo nvram navi48-nohdmimain=1`.
-- RX 9060 XT, second monitor on HDMI: its own resolutions (rc6y-test, a test DMG on the release page; kernel 0.1.118 + Metal 249).
+- Sleep with a main monitor other than the reference monitor (rc6z, kernel 0.1.119; not run on such a monitor yet): no real sleep
+  there, the displays turn off instead of a black screen after the wake (see point 3 above). `sudo nvram navi48-s3foreign=1` arms the
+  old behaviour for development.
+- A new multisample render target starts empty (rc6z, Metal 250): its first pass that loads or does not care read whatever its
+  memory held before. Reported as faint shapes inside empty slots of the Logic Pro mixer; whether that is this fault is not
+  confirmed. Off: `/private/tmp/n48m-nofreshmsaa`.
+- RX 9060 XT, second monitor on HDMI: its own resolutions (rc6z; kernel 0.1.118 + Metal 249).
   On a user's card with rc6x-test the list and every size change worked; going from 3840 x 2160 straight to 3840 x 2400 left a
   broken picture, which Metal 249 is written to fix (not run on a card yet). With `sudo nvram navi48-n44hdmirates=1` the monitor that
   offered 1920 x 1080 only also lists what its EDID offers up to 3840 x 2400 at 60 Hz (for example 3840 x 2400, 2560 x 1600, 1920 x 1200) and the smaller sizes 1600 x 900 /
   1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limits: no HiDPI sizes on it,
   sleep not handled. If the picture is lost: `sudo nvram navi48-nohdmisizes=1`, restart.
-- Updating keeps the choices made in RDNA4 Settings (installer from rc6y-test on): RDNA4 Uninstall saves the fan settings and, on
+- Updating keeps the choices made in RDNA4 Settings (installer from rc6z on): RDNA4 Uninstall saves the fan settings and, on
   the RX 9060 XT, the test step; the next RDNA4 Install on the same card puts them back. Before, every update set the RX 9060 XT
   back to step 4, which means software video and a 200 MHz graphics clock until the step was picked again. The first update from
   an older version still needs the step picked once (RDNA4 Settings > RX 9060 XT test step).

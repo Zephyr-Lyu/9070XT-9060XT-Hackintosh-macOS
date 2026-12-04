@@ -157,6 +157,29 @@ static void t_msaa_resolve(const char *T) {
     CHECK(PX(d, W, 10, 30, 128, 128, 128, 255, 3, NO, T, "2 of 4 samples (sample mask) resolved") & PX(d, W, 50, 30, 255, 255, 255, 255, 1, NO, T, "4 of 4 samples resolved"));
     PASS("");
 }
+// Metal 250: a NEW multisample render target whose first pass does not care (or loads) reads as zeros, as on the macOS drivers, also when
+// its memory was used before. Each round: a new 4x target, a pass with no draws that does not care, resolve, read (must be zeros); then
+// the same target is cleared to opaque white and released, so that the next rounds get used memory.
+static void t_msaa_fresh(const char *T) {
+    id<MTLTexture> c = RT();
+    int stale = 0, first = -1; uint8_t seen[4] = { 0, 0, 0, 0 };
+    for (int k = 0; k < 24; k++) @autoreleasepool {
+        MTLTextureDescriptor *md = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:W height:H mipmapped:NO];
+        md.textureType = MTLTextureType2DMultisample; md.sampleCount = 4; md.usage = MTLTextureUsageRenderTarget; md.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> ms = TEXD(md); NEED(ms, "no 4x MSAA texture");
+        MTLRenderPassDescriptor *pd = PASSD(ms, 0, 0, 0, 0); pd.colorAttachments[0].loadAction = (k & 1) ? MTLLoadActionLoad : MTLLoadActionDontCare;
+        pd.colorAttachments[0].resolveTexture = c; pd.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        CHECK(DRAW(pd, ^(id<MTLRenderCommandEncoder> e) { (void)e; }, T));
+        NSData *d = READ(c, 0, 0, 4, T); NEED(d, "no read-back");
+        const uint8_t *b = d.bytes;
+        for (int i = 0; i < W * H * 4; i++) if (b[i]) { if (!stale) { first = k; memcpy(seen, b + (i & ~3), 4); } stale++; break; }
+        MTLRenderPassDescriptor *wd = PASSD(ms, 1, 1, 1, 1); wd.colorAttachments[0].storeAction = MTLStoreActionStore;
+        CHECK(DRAW(wd, ^(id<MTLRenderCommandEncoder> e) { (void)e; }, T));
+        usleep(20000);
+    }
+    if (stale) FAIL("%d of 24 new multisample targets did not start from zeros (first in round %d: %u %u %u %u)", stale, first, seen[0], seen[1], seen[2], seen[3]);
+    PASS(" (24 new targets, all zeros)");
+}
 static void t_alpha_to_coverage(const char *T) {
     MTLTextureDescriptor *md = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:W height:H mipmapped:NO];
     md.textureType = MTLTextureType2DMultisample; md.sampleCount = 4; md.usage = MTLTextureUsageRenderTarget; md.storageMode = MTLStorageModePrivate;
@@ -602,5 +625,5 @@ static void t_position_fma_pair(const char *T) {
     PASS("");
 }
 #define RENDER_TESTS X(clear) X(solid_and_uv) X(bgra_target) X(viewport_scissor) X(depth_test) X(depth_clip_clamp) X(stencil) X(blend) X(mrt_independent_blend) X(dual_source_blend) \
-    X(msaa_resolve) X(alpha_to_coverage) X(instancing) X(indexed_and_indirect) X(points_lines_restart) X(cull_winding_fill) X(fragment_features) X(clip_distance) X(layered_rendering) X(a8_target) X(rt3d_plane) X(layered_3d) \
+    X(msaa_resolve) X(msaa_fresh) X(alpha_to_coverage) X(instancing) X(indexed_and_indirect) X(points_lines_restart) X(cull_winding_fill) X(fragment_features) X(clip_distance) X(layered_rendering) X(a8_target) X(rt3d_plane) X(layered_3d) \
     X(occlusion_query) X(load_store_and_offsets) X(base_vertex_instance) X(varying_by_name) X(depth_bias) X(position_invariance) X(position_fma_pair)

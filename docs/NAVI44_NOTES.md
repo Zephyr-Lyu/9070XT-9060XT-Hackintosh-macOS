@@ -358,3 +358,17 @@ A user's report with rc6x-test (Sapphire RX 9060 XT, 2560 x 1440 main on Display
   unchanged with 249), the save and restore on a real update, hardware video beside the HDMI monitor at a size other than
   1920 x 1080 at step 7. Still open: HiDPI sizes on the adopted display, sleep, the RX 9070 XT bracket beside an HDMI plane of
   another size. An idea not written: the kernel publishing the geometry before it takes the scan-out back.
+
+## Metal 250 (4 Dec 2026, rc6z): a new multisample render target starts from zeros
+Not a Navi 44 matter; noted here with the other Metal steps of this week. A user's Logic Pro mixer (RX 9070 XT) showed faint shapes of
+other controls inside empty Audio FX / Sends slots; clean on a Mac.
+- The macOS drivers hand out zero-filled memory for a new texture. Here image memory comes from a recycling pool, and Metal 45 / 123 /
+  124 made the first use of a texture start from zeros for single-sample colour and for depth / stencil. The multisample colour
+  attachment was left out ("cleared by its pass", true only for a pass that clears).
+- Metal 250 (`metal/navi48metal/n48_fresh.h`, `n48_fresh_att_ok`): the first pass of a never-written multisample colour attachment
+  that loads or does not care clears it to zero (the pass's own clear). `n48_fresh_missed` logs, eight lines per process, what still
+  starts from old memory (heap alias, compressed, multisample outside a pass): `log show --predicate 'eventMessage CONTAINS
+  "fresh-texture"'`. Off: `/private/tmp/n48m-nofreshmsaa`. Host test `metal/navi48metal/test-fresh250.c`.
+- Measured: suite test `msaa_fresh` (`port-0.0.982/tests/suite/t_render.h`) fails 24 of 24 on Metal 249 (round 0 reads 0 0 0 255) and
+  passes on 250; the suite's other tests pass unchanged.
+- NOT confirmed as the cause of the Logic Pro picture (no Logic Pro on the development machine).

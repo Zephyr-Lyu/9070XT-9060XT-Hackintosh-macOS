@@ -77,6 +77,7 @@ static BOOL n48_m59_census_responds(Class cls, SEL sel);
 #include "n48_intfmt.h"    // bundle 19 (missing menus): integer colour-format rules - the integer clear conversion measured on Apple's Metal, the fallback write mask (host test: test-intfmt.c, test-intclear-semantics.m)
 #include "n48_spvcanon.h"   // Metal 174: the Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
 #include "n48_pool.h"      // P1 memory pooling decisions (fence-gated deferred frees, 4 MiB slabs, recycle cache; host test: test-pool.c)
+#include "n48_fresh.h"     // Metal 250: which never-written textures start from zeros (host test: test-fresh250.c)
 #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)
 #include "n48_limits.h"   // Metal 43 (C4b): the working set and buffer limit an application is told (host test: test-limits.c)
 // Metal 51 BEGIN include: pure opt-in policy and counter layout.
@@ -4673,6 +4674,25 @@ static BOOL n48_fresh_ds_ok(N48Texture *t) {
     if ([[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]]) return NO;
     return [t n48OwnMemory] && [t n48IsDS] && [[t n48Base] n48Samples] <= 1;
 }
+// Metal 250: the first PASS of a never-written colour attachment, multisample included (n48_fresh.h). Switch: /private/tmp/n48m-nofreshmsaa.
+static int n48_fresh_why(N48Texture *t, int attachment) {
+    static _Atomic int moff = -1;
+    int o = atomic_load(&moff);
+    if (o < 0) { o = access("/private/tmp/n48m-nofreshmsaa", F_OK) == 0; atomic_store(&moff, o); }
+    const VkFormat f = [t vkFormat];
+    return n48fr_why(access("/private/tmp/n48m-nofreshclear", F_OK) == 0, [[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]], [t n48OwnMemory], [t n48IsDS],
+                     (unsigned)[[t n48Base] n48Samples], f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK, attachment, o);
+}
+static BOOL n48_fresh_att_ok(N48Texture *t) { return n48_fresh_clear_ok(t) || n48_fresh_why(t, 1) == N48FR_OK; }
+// What still starts from old memory at its first use: the first lines of each process, for the next report.
+static void n48_fresh_missed(N48Texture *t, int attachment, const char *how) {
+    static _Atomic int n;
+    if (atomic_load(&n) >= 8) return;
+    const int why = n48_fresh_why(t, attachment);
+    if (!n48fr_log_worthy(why) || atomic_fetch_add(&n, 1) >= 8) return;
+    N48LOG("fresh-texture: NOT cleared at its first use (%s; %s): %lux%lu vk format %d, %lu sample(s), usage %#lx", how, n48fr_name(why), (unsigned long)[t width], (unsigned long)[t height],
+           [t vkFormat], (unsigned long)[[t n48Base] n48Samples], (unsigned long)[[t n48Base] usage]);
+}
 static void n48_fresh_counted(N48Texture *t, const char *how) {
     uint64_t n = atomic_fetch_add(&n48_fresh_clears, 1) + 1;
     if (n <= 3 || n == 100 || n % 5000 == 0) N48LOG("fresh-texture clear #%llu (%s): %lux%lu vk format %d, %u level(s) %u layer(s)", (unsigned long long)n, how, (unsigned long)[t width], (unsigned long)[t height], [t vkFormat], [t n48Levels], [t n48Layers]);
@@ -4699,7 +4719,7 @@ static void n48_tex_to(VkCommandBuffer cmd, N48Texture *t, VkImageLayout nl) {
         [t setLayout:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL];
         n48_fresh_counted(t, "first transition");
         if (nl == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;
-    }
+    } else if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED) n48_fresh_missed(t, 0, "first transition");   // Metal 250: evidence only
     VkImageMemoryBarrier ib = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
         .oldLayout = [t layout], .newLayout = nl, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -10392,7 +10412,10 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
         // Metal 124: the same when the pass says DontCare. On the macOS drivers DontCare leaves the (zero-filled) memory of a new texture as it
         // is, and RenderBox opens the brand-new coverage attachment of a shadow's shape pass that way: here it accumulated on top of whatever the
         // recycled memory held and the shadow was lost (Microsoft Edge's icon). Only the FIRST use of a texture; later DontCare passes are unchanged.
-        const BOOL freshAtt = !wholeImg && (ca.loadAction == MTLLoadActionLoad || ca.loadAction == MTLLoadActionDontCare) && [t layout] == VK_IMAGE_LAYOUT_UNDEFINED && n48_fresh_clear_ok(t);
+        // Metal 250: a multisample attachment too (n48_fresh.h): its first pass that loads or does not care starts from zeros by the pass's own clear.
+        const BOOL firstLoad = !wholeImg && (ca.loadAction == MTLLoadActionLoad || ca.loadAction == MTLLoadActionDontCare) && [t layout] == VK_IMAGE_LAYOUT_UNDEFINED;
+        const BOOL freshAtt = firstLoad && n48_fresh_att_ok(t);
+        if (firstLoad && !freshAtt) n48_fresh_missed(t, 1, "first pass");
         if (wholeImg) n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         // storeOp is always STORE: a pass may be split (a texture bound mid-encoder needs a layout change outside the pass) and the
         // continuation LOADs what the first part stored.

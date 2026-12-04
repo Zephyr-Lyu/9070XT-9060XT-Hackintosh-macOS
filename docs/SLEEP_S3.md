@@ -97,3 +97,20 @@ Measured on the last run (0.1.68, video playing): video engine down after 230 ms
 160 Hz round rc 0, 160 / 165 frames in 1 s.
 
 Scripts: `port-0.0.982/install/28-s3-resume-ports/` (`evidence-s3r.sh --sleep-in 99999` = manual sleep from the Apple menu).
+
+## Kernel 0.1.119 (4 Dec 2026): no resume on a foreign main display
+A user's report (XFX RX 9070 XT, 2560 x 1440 144 Hz monitor on DisplayPort, rc6v): black screen after the wake, forced power-off;
+the next boot kept the sleep veto (`navi48-s3=3 -> 2`), as designed.
+- Cause, read in the source (the resume's own log was lost with the power-off): `navi48-s3=2`, the installer's default on the
+  RX 9070 / 9070 XT, armed the resume on every main display, but the resume re-creates one layout only. `coldLightRun` lights pipe 0
+  with the typed plan 3840x2160 at 533.25 MHz (`dcn/navi48_coldlight.inc`, `kPlanPixKhz`), `dpS3Return60` and the rate reconciler
+  know only the reference monitor's rate pair, and the foreign display's rate engine (`dcn/navi48_main_rate.inc`) has no sleep code.
+  A 1440p monitor was given a 4K raster.
+- 0.1.119: `s3ResumeArm` asks `n48s3arm::decide(dpMainForeign, NVRAM navi48-s3foreign)` (`amd/n48_s3_arm_pure.h`, host test
+  `tests/s3arm_test.cpp`). With a foreign main display (any other monitor, an HDMI main display, every RX 9060 XT) the resume is not
+  armed and the driver vetoes the system sleep itself (`s3VetoSleep`, the path of `navi48-s3one`): the displays turn off, the system
+  stays awake. `navi48-s3foreign=1` arms it all the same, for the work below.
+- Not run on a foreign monitor yet. On the reference layout (4K 160 Hz + 1080p 165 Hz) the state stays "armed", as before.
+- Not written: the resume of a foreign display. Plan: cold light from this boot's captured firmware mode (`n48bootcap`) instead of
+  the typed plan, then the main-rate engine back to the mode macOS holds (with its 8-bpc step). The same work gives the RX 9060 XT
+  its sleep.

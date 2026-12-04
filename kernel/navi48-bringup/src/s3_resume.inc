@@ -175,6 +175,8 @@ void Navi48Bringup::s3Teardown() {
 
 void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Resume || s3SleepNotifier) return;
+	// 0.1.119: the resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
+	if (const n48s3arm::Arm arm = n48s3arm::decide(n48dcn::dpMainForeign(), nb_nvram_u32("navi48-s3foreign")); arm != n48s3arm::Arm::Yes) { s3VetoSleep(n48s3arm::why(arm)); return; }
 	auto &ctx = gBringup;
 	if (!pciDevice || !ctx.dev || !ctx.gmc.inited || !ctx.sdma.instance_present[0]) { s3VetoSleep("NOT armed: the ladder did not reach SDMA"); return; }
 	gS3RebarArm = readRebarCensus(pciDevice);
