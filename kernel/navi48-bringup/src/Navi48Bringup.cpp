@@ -9479,6 +9479,10 @@ void Navi48Bringup::nativeBoot() {
 		// bundle never reads the restore as a lost plane (it switched the display off for the session: an HDMI display with backlight only). NVRAM navi48-norevokemark=1 = as before.
 		const bool rlate = nb_nvram_u32("navi48-norevokemark") == 1u;
 		n48dcn::scanXSetRevokeLate(rlate);
+		// 0.1.125 (diagnostic): the wide quarantine of given-back system memory (n48_quar_pure.h). NVRAM navi48-quarnarrow=1 = 0.1.124's.
+		const bool qnarrow = nb_nvram_u32("navi48-quarnarrow") == 1u;
+		amdgpu::n1c_set_quar_narrow(qnarrow);
+		setProperty("Navi48,Quarantine", qnarrow ? "narrow (NVRAM navi48-quarnarrow=1): applications only, 5 s, 512 MiB, as 0.1.124" : "wide: applications and WindowServer, 15 s, 3 GiB / 4096 buffers, canary up to 32 MiB");
 		setProperty("Navi48,RevokeMark", rlate ? "late (NVRAM navi48-norevokemark=1): marked after the restore, as before 0.1.124" : "early: a size change is marked as taken back before its restore begins");
 		setProperty("Navi48,RingCarry", off ? "off (NVRAM navi48-noringcarry=1): a transaction that does not fit the firmware ring is refused" : "on: the firmware ring is carried over its end before a transaction that would not fit");
 	}

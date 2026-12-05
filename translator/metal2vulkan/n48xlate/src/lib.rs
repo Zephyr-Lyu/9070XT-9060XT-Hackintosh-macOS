@@ -31,6 +31,7 @@ pub use tess::n48x_translate_tess_v1;
 mod mesh;
 pub use mesh::n48x_translate_mesh_v1;
 mod rt72;
+mod motion262;
 pub use rt72::n48x_translate_ray_v1;
 mod reflected;
 pub use reflected::{n48x_translate_linked_reflected_v1, n48x_translate_reflected_v1};
@@ -808,3 +809,5 @@ pub mod binary103;
 mod tg104;
 
 mod views105;
+
+mod amp263;

@@ -27,6 +27,8 @@ mod spirv_binary;
 mod spirv_module;
 mod spirv_operand;
 mod spirv_variable_ptr;
+pub mod mpp267;
+pub mod tensor266;
 pub mod tools;
 pub(crate) mod types;
 
@@ -1236,6 +1238,11 @@ fn finish_module(
     let _ = b78_tcg::state_readonly_psb(&mut out, kern, options.descriptor_layout);
     native::decay_short_access_chains_module(&mut out);
     native::retype_punned_access_chains_module(&mut out);
+    passes::decorate_nonuniform_descriptor_array_indexing(&mut out);
+    passes::lower_sparse_residency(&mut out);
+    if frag.is_some_and(|f| f.raster_ordered_args) {
+        passes::wrap_fragment_entry_in_pixel_interlock(&mut out);
+    }
     if let Some(failure) = native::owned_module_failure(&out) {
         if let Some(path) = env_vars::retry_dump() {
             let _ = std::fs::write(path, assemble_finished_module(&out));

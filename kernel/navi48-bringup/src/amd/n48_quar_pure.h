@@ -22,8 +22,19 @@ constexpr uint64_t kCanary = 0x4E34385155415221ull;   // "N48QUAR!"
 constexpr uint32_t kLateLogMax = 32;
 constexpr uint64_t kSummaryNs = 60000000000ull;
 
-// Only application sessions of the application role; never WindowServer.
-inline bool wanted(bool appsOn, bool windowServer) { return appsOn && !windowServer; }
+// 0.1.125 (diagnostic, pmap_page_protect panics of 28 Nov / 5 Dec): the WIDE quarantine, built in; NVRAM navi48-quarnarrow=1 = 0.1.124's.
+// 0.1.124 saw 917 buffers (7.6 GB) in 200 s, checked 42 with a canary and released 257 at once (cap): the panics came with no LATE WRITE logged.
+// Wide = WindowServer's buffers too, 15 s hold, 3 GiB / 4096 buffers before an early release, canary up to 32 MiB; what still escapes is counted.
+constexpr uint64_t kHoldWideNs = 15000000000ull;
+constexpr uint32_t kMaxEntWide = 4096;
+constexpr uint64_t kMaxBytesWide = 3ull << 30;
+constexpr uint64_t kCanaryMaxWide = 32ull << 20;
+inline uint64_t hold_ns(bool wide) { return wide ? kHoldWideNs : kHoldNs; }
+inline uint32_t max_ent(bool wide) { return wide ? kMaxEntWide : kMaxEnt; }
+inline uint64_t max_bytes(bool wide) { return wide ? kMaxBytesWide : kMaxBytes; }
+inline uint64_t canary_max(bool wide) { return wide ? kCanaryMaxWide : kCanaryMax; }
+// Only application sessions of the application role; WindowServer only when wide.
+inline bool wanted(bool appsOn, bool windowServer, bool wide = false) { return appsOn && (!windowServer || wide); }
 inline bool due(uint64_t now, uint64_t since, uint64_t hold) { return now >= since && now - since >= hold; }
 // Room for one more buffer of `add` bytes? false = the oldest has to leave first (early).
 inline bool room(uint32_t n, uint64_t bytes, uint64_t add, uint32_t maxEnt = kMaxEnt, uint64_t maxBytes = kMaxBytes) {
@@ -32,8 +43,8 @@ inline bool room(uint32_t n, uint64_t bytes, uint64_t add, uint32_t maxEnt = kMa
     return bytes <= maxBytes && add <= maxBytes - bytes;
 }
 // A canary only where nobody else can legitimately write: a GTT buffer with a kernel pointer and no reference beyond the record's own.
-inline bool canary_wanted(bool gtt, bool hasCpu, uint32_t retainCount, uint64_t size) {
-    return gtt && hasCpu && retainCount == 1u && size >= 8u && size <= kCanaryMax;
+inline bool canary_wanted(bool gtt, bool hasCpu, uint32_t retainCount, uint64_t size, uint64_t canaryMax = kCanaryMax) {
+    return gtt && hasCpu && retainCount == 1u && size >= 8u && size <= canaryMax;
 }
 inline void canary_fill(void *p, uint64_t size) {
     volatile uint64_t *w = static_cast<volatile uint64_t *>(p);

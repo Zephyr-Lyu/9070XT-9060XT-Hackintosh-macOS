@@ -196,6 +196,27 @@ pub(in crate::passes) fn lower_pull_interpolation(
     if name.contains("f16") {
         return Err(format!("{name}: half-precision interpolants are not supported"));
     }
+    // Metal 259: interpolate_at_center = the value at the pixel centre, also under sample-rate shading: InterpolateAtOffset (0, 0).
+    if name.starts_with("air.interpolate_center_") {
+        if args.len() != 1 {
+            return Err(format!("{name} expects 1 operand, got {}", args.len()));
+        }
+        let vec2 = ctx.ty_vecf(2);
+        let zero = ctx.const_float(0.0);
+        let origin = ctx.const_composite(vec2, vec![zero, zero]);
+        let ext = ctx.glsl();
+        return Ok(vec![Instruction::new(
+            Op::ExtInst,
+            Some(rty),
+            Some(res),
+            vec![
+                Operand::IdRef(ext),
+                Operand::LiteralExtInstInteger(GLSLstd450::InterpolateAtOffset as u32),
+                Operand::IdRef(args[0]),
+                Operand::IdRef(origin),
+            ],
+        )]);
+    }
     let (op, expected_args) = if name.starts_with("air.interpolate_offset_") {
         (GLSLstd450::InterpolateAtOffset, 2)
     } else if name.starts_with("air.interpolate_sample_") {
@@ -209,9 +230,21 @@ pub(in crate::passes) fn lower_pull_interpolation(
         return Err(format!("{name} expects {expected_args} operand(s), got {}", args.len()));
     }
     let ext = ctx.glsl();
+    let mut out = Vec::new();
     let mut operands = vec![Operand::IdRef(ext), Operand::LiteralExtInstInteger(op as u32), Operand::IdRef(args[0])];
     if let Some(&extra) = args.get(1) {
-        operands.push(Operand::IdRef(extra));
+        if matches!(op, GLSLstd450::InterpolateAtOffset) && std::env::var_os("N48X_PULLOFFSET_RAW").is_none() {
+            // Metal 259: Metal measures the offset from the pixel's upper-left corner (centre = 0.5, 0.5), GLSL from the centre.
+            let vec2 = ctx.ty_vecf(2);
+            let half = ctx.const_float(0.5);
+            let halves = ctx.const_composite(vec2, vec![half, half]);
+            let shifted = ctx.module.fresh_id();
+            out.push(Instruction::new(Op::FSub, Some(vec2), Some(shifted), vec![Operand::IdRef(extra), Operand::IdRef(halves)]));
+            operands.push(Operand::IdRef(shifted));
+        } else {
+            operands.push(Operand::IdRef(extra));
+        }
     }
-    Ok(vec![Instruction::new(Op::ExtInst, Some(rty), Some(res), operands)])
+    out.push(Instruction::new(Op::ExtInst, Some(rty), Some(res), operands));
+    Ok(out)
 }

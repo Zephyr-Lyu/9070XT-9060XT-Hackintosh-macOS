@@ -9,6 +9,73 @@ on run
 		display dialog "This Mac is not ready yet:" & return & return & pre with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
 		return
 	end if
+	-- rc7f: the driver is already installed (by this installer): update it in place (one run, one restart) instead of Uninstall + Install
+	set inst to do shell script "/bin/sh " & q & "n48-install-root.sh installed 2>/dev/null || echo not-installed"
+	if inst starts with "installed" then
+		set msg to "The RDNA4 driver is already installed on this Mac (Metal " & (text 11 thru -1 of inst) & ")." & return & return & ¬
+			"Update it to this release?" & return & return & ¬
+			"• Only the files that differ are replaced; a copy of each is kept first." & return & ¬
+			"• Your OpenCore backup, RDNA4 Settings choices and application lists stay." & return & ¬
+			"• One restart afterwards. \"RDNA4 Uninstall\" still undoes everything." & return & return & ¬
+			"macOS will ask for your password once, in its own window."
+		set b to button returned of (display dialog msg with title "RDNA4 Install" buttons {"Cancel", "Update"} default button "Update" with icon note)
+		if b is not "Update" then return
+		-- the EFI, as for an install (asks only if there are several); the one whose driver kext is running now comes first and is preselected
+		try
+			set found to do shell script "/bin/sh " & q & "n48-install-root.sh find-efi" with prompt "RDNA4 Install wants to update the driver." with administrator privileges
+			set drv to do shell script "/bin/sh " & q & "n48-install-root.sh driver-efi" with administrator privileges
+		on error
+			return
+		end try
+		set efis to paragraphs of found
+		if (count of efis) is 0 or found is "" then
+			display dialog "No EFI partition with OpenCore was found." with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
+			return
+		end if
+		set drvLine to ""
+		if drv is not "" then set drvLine to paragraph 1 of drv
+		set ordered to {}
+		if drvLine is not "" and efis contains drvLine then set end of ordered to drvLine
+		repeat with e in efis
+			set e to contents of e
+			if e is not drvLine and e is not "" then set end of ordered to e
+		end repeat
+		if (count of ordered) is 1 then
+			set efi to item 1 of ordered
+		else
+			set pick to choose from list ordered with title "RDNA4 Install" with prompt "Choose the EFI you start from. The first one holds the driver that is running now:" default items {item 1 of ordered} OK button name "Continue"
+			if pick is false then return
+			set efi to item 1 of pick
+		end if
+		set AppleScript's text item delimiters to tab
+		set mountPoint to text item 2 of efi
+		set AppleScript's text item delimiters to ""
+		try
+			set plan to do shell script "/bin/sh " & q & "n48-install-root.sh update-plan " & quoted form of mountPoint & " " & q & " 2>&1" with administrator privileges
+		on error errText
+			display dialog "The driver cannot be updated; nothing was changed:" & return & return & errText with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
+			return
+		end try
+		if plan contains "Nothing to update" then
+			display dialog plan with title "RDNA4 Install" buttons {"Close"} default button 1 with icon note
+			return
+		end if
+		set b to button returned of (display dialog plan with title "RDNA4 Install" buttons {"Cancel", "Update"} default button "Update")
+		if b is not "Update" then return
+		try
+			set out to do shell script "/bin/sh " & q & "n48-install-root.sh update " & quoted form of mountPoint & " " & q & " 2>&1" with administrator privileges
+		on error errText
+			display dialog "The update stopped:" & return & return & errText & return & return & "The file named in the message was put back; parts replaced before it are listed above it. Run RDNA4 Install again, or RDNA4 Uninstall." with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
+			return
+		end try
+		if out contains "Allow it" then
+			display dialog "Update complete." & return & return & "One step for you: in the Privacy & Security settings that open now, click \"Allow\" if macOS asks for it. Then restart." with title "RDNA4 Install" buttons {"Open Settings"} default button 1 with icon note
+			do shell script "open 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'"
+		end if
+		set r to button returned of (display dialog "Update complete. Restart the Mac to start the new driver." with title "RDNA4 Install" buttons {"Later", "Restart"} default button "Restart")
+		if r is "Restart" then tell application "System Events" to restart
+		return
+	end if
 	-- 2. one screen of explanation
 	set msg to "The driver for the RX 9070 / 9070 XT / 9060 XT will be installed." & return & return & ¬
 		"• Your OpenCore settings (config.plist) are backed up first." & return & ¬

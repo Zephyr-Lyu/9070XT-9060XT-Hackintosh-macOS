@@ -5,6 +5,21 @@ API_AVAILABLE(macos(26.0))
 @public N48Buffer *backing,*record;NSUInteger offset;BOOL view;MTLTensorDescriptor *descriptor;n48m104_tensor_layout layout;NSString *name;
 }
 @end
+// Metal 265: tensors by gpuResourceID (the record's address), weak: the argument table and the machine-learning encoder find the tensor again.
+static NSMapTable *n48_ml265_tensors(void) { static NSMapTable *t; static dispatch_once_t once; dispatch_once(&once,^{ t=[NSMapTable strongToWeakObjectsMapTable]; }); return t; }
+// Metal 266: tensors in shaders. Kill: /private/tmp/n48m-notensor266 (a tensor slot binds nothing, as in Metal 265).
+static BOOL n48t266_on(void) { static BOOL on; static dispatch_once_t once; dispatch_once(&once,^{ on = access("/private/tmp/n48m-notensor266", F_OK) != 0; }); return on; }
+static id n48_t266_record(id tensor) { if(@available(macOS 26.0,*)){ if(!n48t266_on() || ![tensor isKindOfClass:[N48M104Tensor class]]) return nil; N48M104Tensor *t=tensor; @synchronized(t){ return t->record; } } return nil; }
+// Metal 265: MPSGraph reads an ML tensor as rows x row pitch, so the last row's padding must exist too.
+static uint64_t n48_ml265_full(const n48m104_tensor_layout *p, MTLTensorDescriptor *d) API_AVAILABLE(macos(26.0)) {
+    if (!(d.usage & MTLTensorUsageMachineLearning) || p->rank < 2) return p->span;
+    uint64_t full = p->strides[p->rank - 1] * p->dimensions[p->rank - 1] * p->bytes;
+    return full > p->span ? full : p->span;
+}
+static id n48_ml265_tensor_lookup(uint64_t value, id device) {
+    if(!value)return nil; NSMapTable *t=n48_ml265_tensors(); id found; @synchronized(t){ found=[t objectForKey:@(value)]; }
+    return found && [(id<MTLResource>)found device]==device ? found : nil;
+}
 API_AVAILABLE(macos(26.0))
 static BOOL n48_m104_extents(MTLTensorExtents *e,unsigned rank,uint64_t values[16]) {
     if(!e || e.rank!=rank)return NO;for(unsigned i=0;i<rank;i++){NSInteger n=[e extentAtDimensionIndex:i];if(n<0)return NO;values[i]=(uint64_t)n;}return YES;
@@ -26,12 +41,12 @@ static id n48_m104_tensor_create(id device,MTLTensorDescriptor *input,N48Buffer 
     if(n48_m4_status()!=N48M4_ENABLED)return nil;
     MTLTensorDescriptor *d=[input copy];n48m104_tensor_layout p;
     if(!n48_m104_tensor_layout(d,buffer!=nil,&p) || p.span>NSUIntegerMax || (buffer && ((d.usage&MTLTensorUsageMachineLearning && offset) || offset%p.bytes || offset>buffer.length || p.span>buffer.length-offset))){if(error)*error=n48_err(104,@"M104 invalid tensor layout/type/stride/buffer extent (sub-byte types remain unsupported)");return nil;}
-    N48Buffer *storage=buffer ?: [[N48Buffer alloc]initWithDevice:device length:p.span options:d.resourceOptions error:error];if(!storage)return nil;
+    N48Buffer *storage=buffer ?: [[N48Buffer alloc]initWithDevice:device length:n48_ml265_full(&p,d) options:d.resourceOptions error:error];if(!storage)return nil;
     N48M104Tensor *t=[N48M104Tensor new];t->backing=storage;t->offset=offset;t->view=buffer!=nil;t->descriptor=d;t->layout=p;if(error)*error=nil;return t;
 }
 API_AVAILABLE(macos(26.0))
 static MTLSizeAndAlign n48_m104_tensor_size(MTLTensorDescriptor *d) {
-    n48m104_tensor_layout p;return n48_m104_tensor_layout(d,YES,&p)?(MTLSizeAndAlign){p.span,p.bytes}:(MTLSizeAndAlign){0,0};
+    n48m104_tensor_layout p;return n48_m104_tensor_layout(d,YES,&p)?(MTLSizeAndAlign){n48_ml265_full(&p,d),p.bytes}:(MTLSizeAndAlign){0,0};
 }
 @implementation N48M104Tensor
 - (BOOL)conformsToProtocol:(Protocol *)p {return p==@protocol(MTLTensor)||p==@protocol(MTLResource)||[super conformsToProtocol:p];}
@@ -55,7 +70,7 @@ static MTLSizeAndAlign n48_m104_tensor_size(MTLTensorDescriptor *d) {
 - (void)makeAliasable{[backing makeAliasable];}
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)s{return [backing setPurgeableState:s];}
 - (MTLResourceID)gpuResourceID {
-    @synchronized(self){if(!record){record=[[N48Buffer alloc]initWithDevice:backing.device length:sizeof(layout)+16 options:0 error:NULL];if(!record)return (MTLResourceID){0};uint64_t header[2]={[backing n48M3Address]+offset,(uint64_t)descriptor.dataType};memcpy(record.contents,header,16);memcpy((uint8_t *)record.contents+16,&layout,sizeof layout);}return (MTLResourceID){[record n48M3Address]};}
+    @synchronized(self){if(!record){record=[[N48Buffer alloc]initWithDevice:backing.device length:sizeof(layout)+16 options:0 error:NULL];if(!record)return (MTLResourceID){0};uint64_t header[2]={[backing n48M3Address]+offset,(uint64_t)descriptor.dataType};memcpy(record.contents,header,16);memcpy((uint8_t *)record.contents+16,&layout,sizeof layout);NSMapTable *t265=n48_ml265_tensors();@synchronized(t265){[t265 setObject:self forKey:@([record n48M3Address])];}}return (MTLResourceID){[record n48M3Address]};}
 }
 - (void)n48Transfer:(void *)bytes strides:(MTLTensorExtents *)strides origin:(MTLTensorExtents *)origin dimensions:(MTLTensorExtents *)dimensions write:(BOOL)write {
     uint64_t o[16]={0},d[16]={0},s[16]={0},start=0,count=0;n48m104_tensor_layout host;

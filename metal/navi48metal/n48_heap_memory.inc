@@ -7,6 +7,8 @@
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLHeapDescriptor *)d;
 - (BOOL)n48Bind:(id)resource buffer:(VkBuffer)b image:(VkImage)i requirements:(VkMemoryRequirements)r map:(void **)map;
 - (BOOL)n48Activate:(uint64_t)bid;
+- (VkDeviceMemory)n48PSMemory;   // Metal 260: the heap's Vulkan memory (placement sparse binds)
+- (BOOL)n48PSPlacement;          // Metal 260: a Placement heap
 @end
 typedef struct {
     __unsafe_unretained N48MemoryHeap *heap;
@@ -74,7 +76,7 @@ static BOOL n48_heap_texture_fields(MTLTextureDescriptor *d) {
 static MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger options, MTLTextureDescriptor *td) {
     N48HeapContext c = { .query = YES, .storage = td ? (unsigned)td.storageMode : (unsigned)((options >> 4) & 15) };
     NSUInteger opts = td ? td.resourceOptions : options;
-    if ((opts & 15) > 1 || ((opts >> 8) & 3) > 2 || (!td && (!length || length > N48L_MAX_BUFFER_LENGTH)) || (td && !n48_heap_texture_fields(td)) || n48_heap_memory_type(c.storage) < 0) return (MTLSizeAndAlign){0, 1};
+    if ((opts & 15) > 1 || ((opts >> 8) & 3) > 2 || (!td && (!length || length > n48_max_buffer_len())) || (td && !n48_heap_texture_fields(td)) || n48_heap_memory_type(c.storage) < 0) return (MTLSizeAndAlign){0, 1};
     N48HeapContext *saved = n48_heap_context; n48_heap_context = &c;
     @try {
         if (td) { (void)[[N48Texture alloc] initWithDevice:dev descriptor:td error:NULL]; }
@@ -124,12 +126,14 @@ static MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger
     }
 }
 - (void)n48Free:(uint64_t)bid { @synchronized (self) { n48hm_release(&_placements, bid); } }
+- (VkDeviceMemory)n48PSMemory { return _memory; }
+- (BOOL)n48PSPlacement { return _heapType == MTLHeapTypePlacement; }
 - (BOOL)n48Activate:(uint64_t)bid { @synchronized (self) { return n48hm_activate(&_placements, bid); } }
 - (BOOL)n48MemoryOptions:(NSUInteger)o {
     return n48hm_options(_storage, _cache, _hazard, o);
 }
 - (id)n48NewBuffer:(NSUInteger)length options:(NSUInteger)options offset:(NSUInteger)offset placed:(BOOL)placed {
-    if (!length || length > N48L_MAX_BUFFER_LENGTH || length > _placements.size || placed != (_heapType == MTLHeapTypePlacement) || ![self n48MemoryOptions:options]) return nil;
+    if (!length || length > n48_max_buffer_len() || length > _placements.size || placed != (_heapType == MTLHeapTypePlacement) || ![self n48MemoryOptions:options]) return nil;
     N48HeapContext c = { .heap = self, .offset = offset, .storage = _storage };
     N48HeapContext *saved = n48_heap_context; n48_heap_context = &c;
     @try { return [[N48Buffer alloc] initWithDevice:_memoryDevice length:length options:[self resourceOptions] error:NULL]; }

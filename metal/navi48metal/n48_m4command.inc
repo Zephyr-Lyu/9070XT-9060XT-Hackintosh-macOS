@@ -98,7 +98,21 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
                 @synchronized(record) { commands=[record->_commands copy]; failure=record->_error ?: contextFailure; sets=[record->_sets copy]; }
                 for(NSArray *snapshot in sets) [legacy n48Retain:snapshot];
                 if(failure) [legacy n48Fail:failure.localizedDescription];
-                else for(void (^command)(N48CommandBuffer *) in commands) command(legacy);
+                else for(id entry265 in commands) {
+                    if(![entry265 isKindOfClass:[N48ML265Job class]]) { ((void (^)(N48CommandBuffer *))entry265)(legacy); continue; }
+                    // Metal 265: a network run. Everything recorded before it is committed and waited for, the network runs (MPSGraph
+                    // commits to its own queue and waits), and what follows goes into a fresh legacy buffer: the record's order holds.
+                    if([legacy n48Error]) continue;
+                    NSError *splitError=nil; (void)[legacy n48Finish:&splitError];
+                    [self->_poolLock unlock];
+                    NSString *why=splitError.localizedDescription;
+                    if(!why) { [legacy commit]; [legacy waitUntilCompleted]; why=[(id<MTLCommandBuffer>)legacy error].localizedDescription ?: [(N48ML265Job *)entry265 n48Run]; }
+                    [self->_poolLock lock];
+                    N48CommandBuffer *next=[self->_queue commandBuffer];
+                    if(!next) { why=why ?: @"Metal 265: no legacy command buffer after the network run"; }
+                    else { legacy=next; @synchronized(record) { record->_legacy=next; } for(NSArray *snapshot in sets) [legacy n48Retain:snapshot]; }
+                    if(why) { N48LOG("M265 network run failed: %s",why.UTF8String); if(next)[legacy n48Fail:why]; @synchronized(record) { record->_error=record->_error ?: n48_err(265,why); } if(!next)break; }
+                }
                 // Finalize on the replay worker: IOSurface writeback changes the
                 // shared layout tracker. Next replay starts only after this.
                 N48LOG("M95 replay %p BEFORE finalization",(__bridge void *)legacy);
@@ -209,6 +223,7 @@ API_AVAILABLE(macos(26.0))
 // Metal 51: render implementation is included below after the shared command classes.
 API_AVAILABLE(macos(26.0))
 static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,N48M4Record *record,MTL4RenderPassDescriptor *descriptor,NSString **reason);
+#include "n48_ml265_encoder.inc"   // Metal 265
 @implementation N48M4CommandBuffer
 - (instancetype)initWithContext:(N48M4Context *)context { self=[super init]; if(!self || !context) return nil; _context=context; return self; }
 - (id<MTLDevice>)device { N48_M4_GUARD(nil); return _context->_device; }
@@ -277,7 +292,20 @@ static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,
     }
 }
 - (id<MTL4MachineLearningCommandEncoder>)machineLearningCommandEncoder {
-    N48_M4_GUARD(nil); [self n48Fail:@"machine-learning encoding is not implemented" selector:_cmd]; N48_M4_REFUSE(NULL,@"machine-learning encoding is not implemented",nil);
+    N48_M4_GUARD(nil);
+    if(!n48ml265_on()) { [self n48Fail:@"machine-learning encoding is not implemented" selector:_cmd]; N48_M4_REFUSE(NULL,@"machine-learning encoding is not implemented",nil); }
+    @synchronized(self) {   // Metal 265
+        if(!_record) { [self n48Fail:@"encoder creation without begin" selector:_cmd]; N48_ONCE("Metal 265 machineLearningCommandEncoder without begin"); return nil; }
+        @synchronized(_record) { @synchronized(_record->_allocator) {
+            if(![_record check:n48m4cmd_encoder_begin(&_record->_state) selector:_cmd]) { N48_ONCE("Metal 265 machineLearningCommandEncoder: invalid recording state"); return nil; }
+        } }
+        N48ML265Encoder *encoder=[[N48ML265Encoder alloc] initWithOwner:self record:_record];
+        if(!encoder) {
+            @synchronized(_record) { @synchronized(_record->_allocator) { (void)n48m4cmd_encoder_end(&_record->_state); } }
+            [_record fail:@"machine-learning encoder allocation failed" selector:_cmd];
+        }
+        return encoder;
+    }
 }
 - (void)useResidencySet:(id<MTLResidencySet>)residencySet {
     N48_M4_GUARD((void)0);
@@ -894,16 +922,28 @@ API_AVAILABLE(macos(26.0))
     }); }
 }
 - (void)updateTextureMappings:(id<MTLTexture>)texture heap:(id<MTLHeap>)heap operations:(const MTL4UpdateSparseTextureMappingOperation [])operations count:(NSUInteger)count {
-    (void)texture; (void)heap; (void)operations; (void)count; N48_M4_COMMAND_REFUSE(@"placement-sparse mappings are not implemented");
+    N48_M4_GUARD((void)0);   // Metal 261: n48_ps260.inc
+    if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
+    NSString *why; @synchronized(self) { why = n48pst_update(_schedule, _pending, texture, heap, operations, count); }
+    if (why) N48_M4_COMMAND_REFUSE(why);
 }
 - (void)copyTextureMappingsFromTexture:(id<MTLTexture>)sourceTexture toTexture:(id<MTLTexture>)destinationTexture operations:(const MTL4CopySparseTextureMappingOperation []) operations count:(NSUInteger)count {
-    (void)sourceTexture; (void)destinationTexture; (void)operations; (void)count; N48_M4_COMMAND_REFUSE(@"placement-sparse mappings are not implemented");
+    N48_M4_GUARD((void)0);   // Metal 261
+    if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
+    NSString *why; @synchronized(self) { why = n48pst_copy(_schedule, _pending, sourceTexture, destinationTexture, operations, count); }
+    if (why) N48_M4_COMMAND_REFUSE(why);
 }
 - (void)updateBufferMappings:(id<MTLBuffer>)buffer heap:(id<MTLHeap>)heap operations:(const MTL4UpdateSparseBufferMappingOperation [])operations count:(NSUInteger)count {
-    (void)buffer; (void)heap; (void)operations; (void)count; N48_M4_COMMAND_REFUSE(@"placement-sparse mappings are not implemented");
+    N48_M4_GUARD((void)0);   // Metal 260: n48_ps260.inc
+    if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
+    NSString *why; @synchronized(self) { why = n48ps_update_buffer(_schedule, _pending, buffer, heap, operations, count); }
+    if (why) N48_M4_COMMAND_REFUSE(why);
 }
 - (void)copyBufferMappingsFromBuffer:(id<MTLBuffer>)sourceBuffer toBuffer:(id<MTLBuffer>)destinationBuffer operations:(const MTL4CopySparseBufferMappingOperation [])operations count:(NSUInteger)count {
-    (void)sourceBuffer; (void)destinationBuffer; (void)operations; (void)count; N48_M4_COMMAND_REFUSE(@"placement-sparse mappings are not implemented");
+    N48_M4_GUARD((void)0);   // Metal 260
+    if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
+    NSString *why; @synchronized(self) { why = n48ps_copy_buffer(_schedule, _pending, sourceBuffer, destinationBuffer, operations, count); }
+    if (why) N48_M4_COMMAND_REFUSE(why);
 }
 @end
 #undef N48_M4_COMMAND_REFUSE

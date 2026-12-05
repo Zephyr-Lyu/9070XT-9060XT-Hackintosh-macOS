@@ -80,7 +80,7 @@ static BOOL n48v_available(void) {
 #include "n48_rt76_dynamic.inc"
 static id n48v_function(id p,id dev,id fn,id linked,id preload,unsigned stage,NSError **error) {
 #define N48V_REFUSE(s) do{if(error)*error=n48_err(N48V_ERROR,(s));return nil;}while(0)
-    if([preload count]){
+    if([preload count] || n48v_dynamic_wanted(fn)){ // Metal 255: an entry that imports dynamic libraries links them too
         if([n48x_prop(linked,"functions") count] || [n48x_prop(linked,"privateFunctions") count] || [n48x_prop(linked,"binaryFunctions") count] || [n48x_prop(linked,"groups") count])N48V_REFUSE(@"Metal 76: mixed dynamic preloads and linked-function sets are unsupported");
         return n48v_dynamic_resolve(p,dev,fn,preload,stage,error);
     }

@@ -35,8 +35,14 @@ constexpr uint64_t kGttCap     = 512ull << 20;      // per client: WindowServer 
 // 496 MiB), and one GTT BO may be 1 GiB (was 64 MiB, while Metal advertised 4 GiB buffers). The global cap (GTT + imports of all
 // sessions, kSysGlobalCap 6 GiB) is unchanged. A BO above kGttContigMax is never asked as physically contiguous memory: it is built
 // from scattered 4 KiB pages (the 808 path), so a large request does not make the kernel hunt for a contiguous gigabyte.
-constexpr uint64_t kGttCapApp    = 2048ull << 20;
-constexpr uint64_t kGttMaxBo     = 1024ull << 20;
+// 0.1.127: one application may hold 6 GiB of GTT (was 2 GiB) and one GTT BO may be 3.5 GiB (was 1 GiB): Metal's maxBufferLength follows
+// gtt_max_bo (QueryInfo) and a CPU-shared Metal buffer lives in GTT, so a 1 GiB BO kept every Metal buffer at 1 GiB. 3.5 GiB = what AMD
+// Macs report as maxBufferLength, and below 4 GiB (a Vulkan buffer range fits 32 bits). The global cap (kSysGlobalCap 10 GiB) is unchanged.
+constexpr uint64_t kGttCapApp    = 6144ull << 20;
+// 0.1.128: one GTT BO is at most 2 GiB: the BO is ONE wired kernel allocation (IOBufferMemoryDescriptor in kernel_task), and XNU refuses a
+// single wired extent above max(2 GiB, RAM / 64) (kernel_memory_allocate); measured on 32 GiB RAM: 2048 MiB OK, 2049 MiB refused. So Metal's
+// maxBufferLength (= gtt_max_bo) is 2 GiB; 3.5 GiB would need a BO built from several descriptors.
+constexpr uint64_t kGttMaxBo     = 2048ull << 20;
 // 0.0.953: NO session BO is asked as physically contiguous memory any more (was: up to 64 MiB). A contiguous request of more than
 // one page goes through the kernel's cpm_allocate, which hunts for a free physical run and BLOCKS while it does: measured 350 ms
 // for one slab of a browser's GPU process (spindump 17 Nov 2026), under the lock every session's BoCreate / import / map needs, so
@@ -44,7 +50,7 @@ constexpr uint64_t kGttMaxBo     = 1024ull << 20;
 constexpr uint64_t kGttContigMax = 0ull;
 constexpr uint64_t gtt_cap(bool isWs) { return isWs ? kGttCap : kGttCapApp; }
 static_assert(kGttContigMax <= kGttMaxBo && kGttMaxBo <= kGttCapApp && kGttCap <= kGttCapApp, "GTT limits are ordered");
-constexpr uint64_t kPtCap      = 32ull << 20;       // page-table bytes per client
+constexpr uint64_t kPtCap      = 64ull << 20;       // page-table bytes per client (0.1.127: was 32 MiB; 4 GiB more GTT in 4 KiB pages needs 8 MiB more leaves)
 constexpr uint32_t kMaxMaps    = 16384u;   // 0.1.16: was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)
 constexpr uint64_t kVaFirst    = 0x10000ull;
 constexpr uint64_t kWaitCapNs  = N48N_WAIT_CAP_NS;
@@ -93,13 +99,19 @@ constexpr bool vm_mtype_known(uint32_t flags) { return ((flags & N48N_VM_MTYPE_M
 // Everything that can be judged from the struct alone (the BO is looked up afterwards). The range must sit inside one half of the
 // canonical space, the stripped start must be >= 0x10000, everything 4 KiB aligned, and the timeline fields zero.
 constexpr VaReq gemva_check(uint32_t operation, uint32_t handle, uint32_t pad, uint32_t flags, uint64_t va, uint64_t off, uint64_t size,
-                            uint64_t tlPoint, uint32_t tlSyncobj, uint32_t nSyncobj, uint64_t inFence) {
+                            uint64_t tlPoint, uint32_t tlSyncobj, uint32_t nSyncobj, uint64_t inFence, bool prtOk = false) {
     if (operation != N48N_VA_OP_MAP && operation != N48N_VA_OP_UNMAP && operation != N48N_VA_OP_CLEAR && operation != N48N_VA_OP_REPLACE)
         return VaReq{ kBadArg, 0 };
     if (pad != 0u || tlPoint != 0ull || tlSyncobj != 0u || nSyncobj != 0u || inFence != 0ull) return VaReq{ kBadArg, 0 };
-    if (operation == N48N_VA_OP_CLEAR || operation == N48N_VA_OP_REPLACE) return VaReq{ kUnsupported, 0 };
-    if (handle == 0u || (flags & N48N_VM_PAGE_PRT) != 0u) return VaReq{ kUnsupported, 0 };
-    if (operation == N48N_VA_OP_MAP && ((flags & ~kVmFlagsMapOk) != 0u || !vm_mtype_known(flags))) return VaReq{ kBadArg, 0 };
+    if (!prtOk) {   // 0.1.126: the pre-PRT rules (navi48-noprt=1, and every caller that maps a BO it owns)
+        if (operation == N48N_VA_OP_CLEAR || operation == N48N_VA_OP_REPLACE) return VaReq{ kUnsupported, 0 };
+        if (handle == 0u || (flags & N48N_VM_PAGE_PRT) != 0u) return VaReq{ kUnsupported, 0 };
+    } else if (operation == N48N_VA_OP_CLEAR) {   // 0.1.126 (amdgpu_gem_va_ioctl): CLEAR names no BO and no flags: every mapping in the range goes
+        if (handle != 0u || flags != 0u || off != 0ull) return VaReq{ kBadArg, 0 };
+    } else if ((flags & N48N_VM_PAGE_PRT) != 0u) {   // 0.1.126: a PRT range (MAP / REPLACE) names no BO either
+        if (operation == N48N_VA_OP_UNMAP || handle != 0u || off != 0ull) return VaReq{ kBadArg, 0 };
+    } else if (handle == 0u) return VaReq{ kUnsupported, 0 };
+    if ((operation == N48N_VA_OP_MAP || operation == N48N_VA_OP_REPLACE) && ((flags & ~kVmFlagsMapOk) != 0u || !vm_mtype_known(flags))) return VaReq{ kBadArg, 0 };
     if (((va | off | size) & (kPage - 1ull)) != 0ull || size == 0ull) return VaReq{ kBadArg, 0 };
     if (!va_canonical(va)) return VaReq{ kBadArg, 0 };
     const uint64_t s = va_strip(va);
@@ -147,6 +159,46 @@ inline int va_insert(VaEnt *t, uint32_t n, const VaEnt &e) {
     for (uint32_t i = 0; i < n; i++) if (!va_ent_used(t[i])) { t[i] = e; return (int)i; }
     return -1;
 }
+// ---- 0.1.126: PRT ranges, CLEAR and REPLACE (Vulkan sparse resources: RADV reserves a sparse VA range as PRT, binds memory into it with
+// REPLACE, unbinds with a PRT REPLACE and frees with CLEAR; amdgpu_vm_bo_clear_mappings / amdgpu_vm_bo_replace_map). A PRT leaf is
+// gmc_v12_0_get_vm_pte's AMDGPU_VM_PAGE_PRT word: PRT (bit 56) | SNOOPED | SYSTEM | IS_PTE, VALID clear, address 0: reads return 0 and
+// writes are dropped, no fault. GFX12 has no global PRT enable (gmc_v12_0 has no set_prt).
+constexpr uint64_t kPtePrt = 1ull << 56;   // AMDGPU_PTE_PRT_GFX12
+constexpr uint64_t kPrtLeafFlags = kPtePrt | kPteSystem | kPteSnooped;
+// 1 when one mapping covers [start, start + size) with room on both sides (carving the range out splits it in two), else 0.
+// Mappings never overlap, so at most one can.
+inline uint32_t va_carve_need(const VaEnt *t, uint32_t n, uint64_t start, uint64_t size) {
+    const uint64_t end = start + size;
+    for (uint32_t i = 0; i < n; i++)
+        if (va_ent_used(t[i]) && t[i].start < start && t[i].start + t[i].size > end) return 1u;
+    return 0u;
+}
+// Up to `want` (<= 2) distinct free slots of t[0 .. cap) into out[]; returns how many were found.
+inline uint32_t va_free_slots(const VaEnt *t, uint32_t cap, uint32_t want, uint32_t *out) {
+    uint32_t got = 0;
+    for (uint32_t i = 0; i < cap && got < want; i++) if (!va_ent_used(t[i])) out[got++] = i;
+    return got;
+}
+// Removes [start, start + size) from every mapping in t[0 .. n): inside ones go, edge ones shrink (a right remainder keeps its BO
+// offset in step), a straddling one becomes two, its right part in `splitSlot` (needed only when va_carve_need said 1).
+inline void va_carve(VaEnt *t, uint32_t n, uint64_t start, uint64_t size, uint32_t splitSlot) {
+    const uint64_t end = start + size;
+    for (uint32_t i = 0; i < n; i++) {
+        VaEnt &e = t[i];
+        if (!va_ent_used(e)) continue;
+        const uint64_t es = e.start, ee = e.start + e.size;
+        if (ee <= start || es >= end) continue;
+        if (es >= start && ee <= end) { e = VaEnt{ 0, 0, 0, 0, 0 }; continue; }
+        if (es < start && ee > end) {
+            t[splitSlot] = VaEnt{ end, ee - end, e.off + (end - es), e.handle, e.flags };
+            e.size = start - es;
+            continue;
+        }
+        if (es < start) { e.size = start - es; continue; }
+        e.off += end - es; e.size = ee - end; e.start = end;   // es >= start, ee > end
+    }
+}
+
 inline uint32_t va_remove_handle(VaEnt *t, uint32_t n, uint32_t handle) {
     uint32_t r = 0;
     for (uint32_t i = 0; i < n; i++) if (va_ent_used(t[i]) && t[i].handle == handle) { t[i] = VaEnt{ 0, 0, 0, 0, 0 }; r++; }
@@ -227,6 +279,26 @@ inline uint32_t pt_map(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t fi
             if (pte == 0ull) { pt_sync(m, 0); return kBadArg; }
             pt_wr_leaf(m, ptb, idx_ptb(v) + (uint32_t)k, pte, 0);   // 0.0.952
         }
+        pt_sync(m, 0);
+        p += run;
+    }
+    return kOk;
+}
+// 0.1.126: write the SAME leaf word into `pages` leaves at `va` (a PRT range: pte_encode(0, kPrtLeafFlags)). Same two passes as pt_map.
+template <class M>
+inline uint32_t pt_fill(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t pte, M &m) {
+    if (pages == 0ull || pte == 0ull) return kBadArg;
+    for (uint64_t p = 0; p < pages;) {
+        const uint64_t v = va + p * kPage;
+        if (pt_ensure_ptb(rootPa, v, m) == 0ull) return kNoMemory;
+        p += 512ull - idx_ptb(v);
+    }
+    for (uint64_t p = 0; p < pages;) {
+        const uint64_t v = va + p * kPage;
+        const uint64_t ptb = pt_ensure_ptb(rootPa, v, m);
+        if (ptb == 0ull) return kNoMemory;
+        const uint64_t run = 512ull - idx_ptb(v) < pages - p ? 512ull - idx_ptb(v) : pages - p;
+        for (uint64_t k = 0; k < run; k++) pt_wr_leaf(m, ptb, idx_ptb(v) + (uint32_t)k, pte, 0);
         pt_sync(m, 0);
         p += run;
     }

@@ -3688,6 +3688,29 @@ fn owned_sample_operation_error(
         {
             grad_valid(*dx, *dy) && offset_valid(*offset) && lod_valid(*min_lod)
         }
+        // Metal 261: min_lod_clamp on an implicit-LOD sample: [Bias] [ConstOffset] MinLod, in mask-bit order.
+        (Op::ImageSampleImplicitLod, Some([Operand::ImageOperands(mask), rest @ ..]))
+            if mask.contains(spirv::ImageOperands::MIN_LOD)
+                && (spirv::ImageOperands::BIAS
+                    | spirv::ImageOperands::CONST_OFFSET
+                    | spirv::ImageOperands::MIN_LOD)
+                    .contains(*mask) =>
+        {
+            let mut ids = rest.iter().map(|o| match o {
+                Operand::IdRef(id) => Some(*id),
+                _ => None,
+            });
+            let mut ok = rest.len()
+                == 1 + usize::from(mask.contains(spirv::ImageOperands::BIAS))
+                    + usize::from(mask.contains(spirv::ImageOperands::CONST_OFFSET));
+            if ok && mask.contains(spirv::ImageOperands::BIAS) {
+                ok = ids.next().flatten().is_some_and(&lod_valid);
+            }
+            if ok && mask.contains(spirv::ImageOperands::CONST_OFFSET) {
+                ok = ids.next().flatten().is_some_and(&offset_valid);
+            }
+            ok && ids.next().flatten().is_some_and(&lod_valid)
+        }
         _ => false,
     };
     let operation_valid = image.is_some_and(|image| {

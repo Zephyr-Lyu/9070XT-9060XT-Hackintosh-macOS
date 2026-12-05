@@ -181,6 +181,10 @@ pub fn sanitize_ll_text_with_datalayout(ll_text: &str) -> (String, Option<String
         out.push_str(line);
         out.push('\n');
     }
+    // Metal 266: Metal 4 shader tensors become an ordinary argument buffer + loads (tensor266.rs).
+    // Metal 267: MetalPerformancePrimitives matmul2d calls -> our own portable functions (mpp267.rs), before the tensor lowering.
+    let out = crate::mpp267::lower(&out);
+    let out = crate::tensor266::lower(&out);
     (out, datalayout)
 }
 

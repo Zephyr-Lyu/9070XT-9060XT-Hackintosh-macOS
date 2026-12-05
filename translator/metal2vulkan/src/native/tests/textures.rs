@@ -8856,3 +8856,80 @@ fn native_null_resource_id_reads_the_typed_dummy_slot_only_when_the_plugin_reser
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn sparse_sample_residency_byte_uses_sparse_image_ops_only_when_read() {
+    // Metal 261: `sparse_sample(...).resident()` reads bit 0 of the i8; a plain sample's i8 is never read.
+    let ll = r#"
+target triple = "spirv-unknown-vulkan1.2"
+define void @k(ptr addrspace(1) %tex, ptr addrspace(2) %s, ptr addrspace(1) %out, ptr addrspace(1) %res) {
+entry:
+  %a = tail call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %tex, ptr addrspace(2) %s, <2 x float> <float 5.000000e-01, float 5.000000e-01>, i1 true, <2 x i32> zeroinitializer, i1 true, float 0.000000e+00, float 0.000000e+00, i32 0)
+  %b = tail call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %tex, ptr addrspace(2) %s, <2 x float> <float 2.500000e-01, float 2.500000e-01>, i1 true, <2 x i32> zeroinitializer, i1 true, float 0.000000e+00, float 0.000000e+00, i32 0)
+  %ca = extractvalue { <4 x float>, i8 } %a, 0
+  %cb = extractvalue { <4 x float>, i8 } %b, 0
+  %ra = extractvalue { <4 x float>, i8 } %a, 1
+  %sum = fadd <4 x float> %ca, %cb
+  store <4 x float> %sum, ptr addrspace(1) %out, align 16
+  %bit = and i8 %ra, 1
+  %w = zext i8 %bit to i32
+  store i32 %w, ptr addrspace(1) %res, align 4
+  ret void
+}
+
+declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
+
+!air.kernel = !{!0}
+!0 = !{ptr @k, !1, !2}
+!1 = !{}
+!2 = !{!3, !4, !5, !6}
+!3 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>"}
+!4 = !{i32 1, !"air.sampler", !"air.location_index", i32 0, i32 1}
+!5 = !{i32 2, !"air.buffer", !"air.location_index", i32 0, i32 1, !"air.write", !"air.address_space", i32 1, !"air.arg_type_size", i32 16, !"air.arg_type_align_size", i32 16, !"air.arg_type_name", !"float4*"}
+!6 = !{i32 3, !"air.buffer", !"air.location_index", i32 1, i32 1, !"air.write", !"air.address_space", i32 1, !"air.arg_type_size", i32 4, !"air.arg_type_align_size", i32 4, !"air.arg_type_name", !"uint*"}
+"#;
+    let tmp = std::env::temp_dir().join(format!("metal2vulkan_sparse_residency_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let spv = crate::translate_sanitized_native_with_options(ll, Stage::Kernel, &tmp, passes::TransformOptions::default())
+        .expect("sparse residency kernel translates");
+    let asm = crate::disassemble(&spv).expect("disassemble");
+    assert_eq!(asm.lines().filter(|l| l.contains("OpImageSparseSampleExplicitLod")).count(), 1, "{asm}");
+    assert_eq!(asm.lines().filter(|l| l.contains("OpImageSampleExplicitLod")).count(), 1, "{asm}");
+    assert!(asm.contains("OpImageSparseTexelsResident"), "{asm}");
+    assert!(asm.contains("OpCapability SparseResidency"), "{asm}");
+    tools::spirv_val_bytes(&spv, &tmp).expect("sparse residency spirv-val");
+}
+
+#[test]
+fn implicit_lod_sample_keeps_min_lod_clamp() {
+    // Metal 261: `sample(s, uv, min_lod_clamp(1.0))` -> the float after the bias slot -> SPIR-V MinLod.
+    let ll = r#"
+target triple = "spirv-unknown-vulkan1.2"
+define <4 x float> @f(ptr addrspace(1) %tex, ptr addrspace(2) %s, <4 x float> %p) {
+entry:
+  %uv = shufflevector <4 x float> %p, <4 x float> poison, <2 x i32> <i32 0, i32 1>
+  %a = tail call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %tex, ptr addrspace(2) %s, <2 x float> %uv, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.000000e+00, float 1.000000e+00, i32 0)
+  %c = extractvalue { <4 x float>, i8 } %a, 0
+  ret <4 x float> %c
+}
+
+declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
+
+!air.fragment = !{!0}
+!0 = !{ptr @f, !1, !2}
+!1 = !{!7}
+!2 = !{!3, !4, !5}
+!3 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>"}
+!4 = !{i32 1, !"air.sampler", !"air.location_index", i32 0, i32 1}
+!5 = !{i32 2, !"air.position", !"air.center", !"air.no_perspective", !"air.arg_type_name", !"float4"}
+!7 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}
+"#;
+    let tmp = std::env::temp_dir().join(format!("metal2vulkan_min_lod_clamp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let spv = crate::translate_sanitized_native_with_options(ll, Stage::Fragment, &tmp, passes::TransformOptions::default())
+        .expect("min_lod_clamp fragment translates");
+    let asm = crate::disassemble(&spv).expect("disassemble");
+    assert!(asm.contains("MinLod"), "{asm}");
+    assert!(asm.contains("OpCapability MinLod"), "{asm}");
+    tools::spirv_val_bytes(&spv, &tmp).expect("min_lod_clamp spirv-val");
+}

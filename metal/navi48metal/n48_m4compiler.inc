@@ -339,7 +339,9 @@ API_AVAILABLE(macos(26.0))
     return [self n48Perform:^id(NSError **failure){return n48_m102_binary_create(snapshot,self->_dev,failure);} error:error];
 }
 - (id<MTL4MachineLearningPipelineState>)newMachineLearningPipelineStateWithDescriptor:(MTL4MachineLearningPipelineDescriptor *)descriptor error:(NSError **)error {
-    (void)descriptor; N48_M4_REFUSE(error, @"descriptor: machine-learning pipeline compilation is not implemented", nil);
+    if(![descriptor isKindOfClass:[MTL4MachineLearningPipelineDescriptor class]]){N48_M4_REFUSE(error,@"M265 expected machine-learning pipeline descriptor",nil);}
+    MTL4MachineLearningPipelineDescriptor *snapshot=[descriptor copy]; id<MTLDevice> device=_dev;   // Metal 265
+    return [self n48Perform:^id(NSError **failure){return n48_ml265_pipeline_create(device,snapshot,failure);} error:error];
 }
 // Metal 51: async entry points may finish synchronously under GOREV2. The
 // operation returns from the serial compile queue before invoking its handler.

@@ -101,6 +101,7 @@ static BOOL n48_rt_hidden_selector(Class cls,SEL sel) {
 @interface N48RTStorage : N48Buffer {
 @public VkAccelerationStructureKHR bottom,top; uint64_t bottomSize,topOffset,topSize,scratch;
     BOOL primitive,canRefit,referencedAsChild; uint32_t tableSpan,geometries; N48Buffer *users; NSArray *children; NSData *shape;
+    N48Buffer *motionRecord,*motionDir;   // Metal 262: a motion BLAS's keyframe record; the directory bound at buffer index 30
 }
 @end
 @implementation N48RTStorage
@@ -135,10 +136,77 @@ static BOOL n48_rt_hidden_selector(Class cls,SEL sel) {
 @interface N48RTPlan : NSObject {
 @public NSMutableData *geometryData,*rangeData,*countData; NSMutableArray *refs;
     BOOL primitive,canRefit; NSData *shape; uint32_t count,tableSpan; uint64_t bottomSize,topOffset,topSize,scratch,total;
-    N48Buffer *instances,*users;
+    N48Buffer *instances,*users,*motionRecord,*motionDir;
 }
 @end
 @implementation N48RTPlan @end
+// Metal 262 BEGIN mb: primitive motion blur by emulation. A motion triangle geometry is built as AABBs (each box = the triangle over all
+// keyframes) and its keyframe vertices are copied, de-indexed and transformed, into a record the shader reads (layout: n48xlate
+// motion262.rs). The copy is a CPU snapshot at build time, so the keyframe / index buffers must be CPU-visible. Kill /private/tmp/n48m-nomotion262.
+static BOOL n48mb_on(void) { static int on=-1; if(on<0)on=access("/private/tmp/n48m-nomotion262",F_OK)!=0; return on; }
+static BOOL n48_rt_buffer(id b,id dev,uint64_t offset,uint64_t count,uint64_t stride,uint64_t element);
+static BOOL n48_rt_cpu_unsafe(id cb,id b);
+// Appends geometry `gi`'s vertices to `rec` and fills its header; returns the AABB buffer (24 bytes per triangle) or nil + *why.
+static N48Buffer *n48mb_build(id dev,id cb,MTLAccelerationStructureMotionTriangleGeometryDescriptor *t,NSUInteger K,MTLPrimitiveAccelerationStructureDescriptor *d,
+                              NSUInteger prims,NSUInteger stride,NSMutableData *rec,NSUInteger gi,NSString **why) API_AVAILABLE(macos(15.0)) {
+#define MB_BAD(msg) do{*why=(msg);return nil;}while(0)
+    const unsigned is=!t.indexBuffer?0:t.indexType==MTLIndexTypeUInt16?2:t.indexType==MTLIndexTypeUInt32?4:99;
+    if(is==99)MB_BAD(@"Metal 262: invalid index type");
+    const uint8_t *ix=NULL;
+    if(is) {
+        if(t.indexBufferOffset%is || !n48_rt_buffer(t.indexBuffer,dev,t.indexBufferOffset,prims*3,is,is) || !t.indexBuffer.contents || n48_rt_cpu_unsafe(cb,t.indexBuffer))MB_BAD(@"Metal 262: motion index buffer must be CPU-visible, in range and not written by the GPU in this command buffer");
+        ix=(const uint8_t *)t.indexBuffer.contents+t.indexBufferOffset;
+    }
+    float m[12];BOOL xf=NO;
+    if(t.transformationMatrixBuffer) {
+        if(n48_rt_cpu_unsafe(cb,t.transformationMatrixBuffer) || !n48_rt_buffer(t.transformationMatrixBuffer,dev,t.transformationMatrixBufferOffset,1,48,48) || !t.transformationMatrixBuffer.contents ||
+           !n48rt_matrix(m,(const char *)t.transformationMatrixBuffer.contents+t.transformationMatrixBufferOffset,(unsigned)t.transformationMatrixLayout))MB_BAD(@"Metal 262: invalid motion geometry transform");
+        xf=YES;
+    }
+    const uint8_t *base[64];uint64_t vcount[64];
+    if(K>64)MB_BAD(@"Metal 262: more than 64 motion keyframes");
+    for(NSUInteger k=0;k<K;k++) {
+        MTLMotionKeyframeData *kd=t.vertexBuffers[k];id<MTLBuffer> b=kd.buffer;const NSUInteger off=kd.offset;
+        if(!b || off%4)MB_BAD(@"Metal 262: motion keyframe without a buffer / unaligned offset");
+        const uint64_t vc=n48rt_vertex_count(b.length,off,stride,12);
+        if(!vc || vc>UINT32_MAX || !n48_rt_buffer(b,dev,off,is?vc:prims*3,stride,12) || !b.contents || n48_rt_cpu_unsafe(cb,b))MB_BAD(@"Metal 262: motion keyframe vertices must be CPU-visible, in range and not written by the GPU in this command buffer");
+        base[k]=(const uint8_t *)b.contents+off;vcount[k]=vc;
+    }
+    const uint64_t D=rec.length/4,words=(uint64_t)prims*K*9;
+    if(D+words>UINT32_MAX || (D+words)*4>N48RT_MAX_BYTES)MB_BAD(@"Metal 262: motion keyframe data exceeds the 512 MiB budget");
+    [rec increaseLengthBy:(NSUInteger)words*4];
+    N48Buffer *boxes=[[N48Buffer alloc]initWithDevice:dev length:MAX((NSUInteger)24,prims*24) options:0 error:NULL];
+    if(!boxes || ![boxes contents] || !rec.mutableBytes)MB_BAD(@"Metal 262: motion allocation failed");
+    float *out=(float *)rec.mutableBytes+D,*bb=[boxes contents];
+    for(NSUInteger p=0;p<prims;p++) {
+        uint32_t vi[3];
+        for(int c=0;c<3;c++) { if(is==2){uint16_t w;memcpy(&w,ix+(p*3+c)*2,2);vi[c]=w;}else if(is==4)memcpy(&vi[c],ix+(p*3+c)*4,4);else vi[c]=(uint32_t)(p*3+c); }
+        float lo[3]={INFINITY,INFINITY,INFINITY},hi[3]={-INFINITY,-INFINITY,-INFINITY};
+        for(NSUInteger k=0;k<K;k++) {
+            float *o=out+(p*K+k)*9;
+            for(int c=0;c<3;c++) {
+                if(vi[c]>=vcount[k])MB_BAD(@"Metal 262: motion index outside the keyframe's vertices");
+                float v[3];memcpy(v,base[k]+(uint64_t)vi[c]*stride,12);
+                if(xf){const float x=v[0],y=v[1],z=v[2];v[0]=m[0]*x+m[1]*y+m[2]*z+m[3];v[1]=m[4]*x+m[5]*y+m[6]*z+m[7];v[2]=m[8]*x+m[9]*y+m[10]*z+m[11];}
+                for(int a=0;a<3;a++){o[c*3+a]=v[a];if(v[a]<lo[a])lo[a]=v[a];if(v[a]>hi[a])hi[a]=v[a];}
+            }
+        }
+        // a little slack: an axis-aligned triangle has a box of no thickness
+        for(int a=0;a<3;a++){const float e=(fabsf(lo[a])+fabsf(hi[a])+(hi[a]-lo[a]))*1e-6f+1e-30f;bb[p*6+a]=lo[a]-e;bb[p*6+3+a]=hi[a]+e;}
+    }
+    uint32_t *h=(uint32_t *)rec.mutableBytes+2+6*gi;const float st=d.motionStartTime,en=d.motionEndTime;
+    h[0]=(uint32_t)K;memcpy(&h[1],&st,4);memcpy(&h[2],&en,4);
+    h[3]=(d.motionStartBorderMode==MTLMotionBorderModeVanish?1u:0u)|(d.motionEndBorderMode==MTLMotionBorderModeVanish?2u:0u);h[4]=(uint32_t)D;h[5]=(uint32_t)prims;
+    return boxes;
+#undef MB_BAD
+}
+// The directory the shader reads at buffer index 30: 8-byte slots, [0] = instance count, [1 + i] = address of instance i's record or 0.
+static N48Buffer *n48mb_dir(id dev,NSUInteger count,uint64_t (^record)(NSUInteger i)) {
+    N48Buffer *b=[[N48Buffer alloc]initWithDevice:dev length:(count+1)*8 options:0 error:NULL];if(!b || ![b contents])return nil;
+    uint64_t *w=[b contents];w[0]=count;for(NSUInteger i=0;i<count;i++)w[1+i]=record(i);
+    return b;
+}
+// Metal 262 END mb
 static BOOL n48_rt_buffer(id b,id dev,uint64_t offset,uint64_t count,uint64_t stride,uint64_t element) {
     return [b isKindOfClass:[N48Buffer class]] && [b device]==dev && ![b heap] && [b n48M3Address] && n48rt_span(offset,count,stride,element,[b length]);
 }
@@ -174,7 +242,9 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
     VkFormatProperties fp={0};if(vkGetPhysicalDeviceFormatProperties)vkGetPhysicalDeviceFormatProperties(N48R.pd,VK_FORMAT_R32G32B32_SFLOAT,&fp);
     if(p->primitive) {
         MTLPrimitiveAccelerationStructureDescriptor *d=(id)descriptor;
-        if(d.motionKeyframeCount>1)RT_BAD(@"Metal 72: motion geometry unsupported");
+        const NSUInteger K=d.motionKeyframeCount>1?d.motionKeyframeCount:0;   // Metal 262
+        if(K && !n48mb_on())RT_BAD(@"Metal 72: motion geometry unsupported (/private/tmp/n48m-nomotion262)");
+        NSMutableData *mrec=K&&encode?[NSMutableData dataWithLength:(2+6*n)*4]:nil;
         p->tableSpan=(uint32_t)n;
         for(NSUInteger i=0;i<n;i++) {
             MTLAccelerationStructureGeometryDescriptor *a=d.geometryDescriptors[i];
@@ -182,7 +252,16 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
             if(a.intersectionFunctionTableOffset!=i)RT_BAD(@"Metal 72: geometry table offsets must equal geometry indices");
             g[i]=(VkAccelerationStructureGeometryKHR){.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,.flags=(a.opaque?VK_GEOMETRY_OPAQUE_BIT_KHR:0)|(!a.allowDuplicateIntersectionFunctionInvocation?VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR:0)};
             NSUInteger primitives=0;
-            if([a isKindOfClass:[MTLAccelerationStructureTriangleGeometryDescriptor class]]) {
+            if(K && [a isKindOfClass:[MTLAccelerationStructureMotionTriangleGeometryDescriptor class]]) {   // Metal 262: boxes + keyframe record
+                MTLAccelerationStructureMotionTriangleGeometryDescriptor *t=(id)a;primitives=t.triangleCount;const NSUInteger stride=t.vertexStride?:12;
+                if(primitives>N48RT_MAX_PRIMITIVES || t.vertexFormat!=MTLAttributeFormatFloat3 || stride%4 || t.vertexBuffers.count!=K)RT_BAD(@"Metal 262: motion triangles require float3, aligned stride, bounded count and one vertex buffer per keyframe");
+                g[i].geometryType=VK_GEOMETRY_TYPE_AABBS_KHR;g[i].geometry.aabbs=(VkAccelerationStructureGeometryAabbsDataKHR){.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR,.stride=24};
+                if(encode) {
+                    NSString *why=nil;N48Buffer *boxes=n48mb_build(dev,cb,t,K,d,primitives,stride,mrec,i,&why);if(!boxes)RT_BAD(why);
+                    g[i].geometry.aabbs.data.deviceAddress=[boxes n48M3Address];[p->refs addObject:boxes];
+                }
+            } else if(K && [a isKindOfClass:[MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor class]]) { RT_BAD(@"Metal 262: motion bounding boxes are not carried");
+            } else if([a isKindOfClass:[MTLAccelerationStructureTriangleGeometryDescriptor class]]) {
                 MTLAccelerationStructureTriangleGeometryDescriptor *t=(id)a;primitives=t.triangleCount; NSUInteger stride=t.vertexStride?:12;
                 if(!(fp.bufferFeatures&VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) || primitives>N48RT_MAX_PRIMITIVES || t.vertexFormat!=MTLAttributeFormatFloat3 || stride%4 || t.vertexBufferOffset%4)RT_BAD(@"Metal 72: triangles require float3, aligned stride/offset and bounded count");
                 uint64_t vc=n48rt_vertex_count(t.vertexBuffer.length,t.vertexBufferOffset,stride,12);
@@ -210,6 +289,14 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
             totalPrimitives+=primitives;if(totalPrimitives>N48RT_MAX_PRIMITIVES || totalPrimitives>n48rt_limits.maxPrimitiveCount)RT_BAD(@"Metal 72: primitive count outside limits");
             counts[i]=(uint32_t)primitives;ranges[i].primitiveCount=counts[i];
         }
+        if(mrec) {   // Metal 262: the record becomes a GPU buffer the directory points at
+            ((uint32_t *)mrec.mutableBytes)[0]=(uint32_t)n;
+            p->motionRecord=[[N48Buffer alloc]initWithDevice:dev length:mrec.length options:0 error:NULL];
+            if(!p->motionRecord || ![p->motionRecord contents] || ![p->motionRecord n48M3Address])RT_BAD(@"Metal 262: motion record allocation failed");
+            memcpy([p->motionRecord contents],mrec.bytes,mrec.length);
+            static _Atomic uint64_t nm;const uint64_t c=atomic_fetch_add(&nm,1)+1;
+            if(c<=4 || (c&(c-1))==0)N48LOG("Metal 262: motion BLAS #%llu: %lu geometries, %lu keyframes, record %lu bytes",(unsigned long long)c,(unsigned long)n,(unsigned long)K,(unsigned long)mrec.length);
+        }
         VkAccelerationStructureBuildSizesInfoKHR s;n48_rt_sizes(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,(uint32_t)n,g,counts,&s);p->bottomSize=s.accelerationStructureSize;p->scratch=s.buildScratchSize;
         if(!n48rt_align(p->bottomSize,256,&p->topOffset))RT_BAD(@"Metal 72: size overflow");
     } else {
@@ -230,6 +317,13 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
                 N48RTStorage *v=child->storage;uint64_t end=(uint64_t)fields[2]+v->tableSpan;
                 if(end>N48RT_MAX_TABLE || !n48rt_pack((n48rt_instance *)[p->instances contents]+i,src,(unsigned)d.instanceTransformationMatrixLayout,fields[0],fields[1],fields[2],uid,n48_rt_address(v,YES)))RT_BAD(@"Metal 72: invalid instance transform/flags/mask/table offset");
                 ((uint32_t *)[p->users contents])[i]=uid;p->tableSpan=MAX(p->tableSpan,(uint32_t)end);[p->refs addObject:v];
+            }
+            // Metal 262: instances of motion structures -> the directory of their records (p->refs[i] is instance i's child)
+            BOOL anyMotion=NO;for(N48RTStorage *v in p->refs)anyMotion|=v->motionRecord!=nil;
+            if(anyMotion) {
+                NSArray *kids=[p->refs copy];
+                p->motionDir=n48mb_dir(dev,count,^uint64_t(NSUInteger i){N48RTStorage *v=kids[i];return v->motionRecord?[v->motionRecord n48M3Address]:0;});
+                if(!p->motionDir)RT_BAD(@"Metal 262: motion directory allocation failed");
             }
         }
         counts[0]=(uint32_t)count;ranges[0].primitiveCount=(uint32_t)count;
@@ -299,6 +393,10 @@ static N48RTStorage *n48_rt_storage(id dev,NSUInteger capacity,N48RTPlan *p) {
         n48_rt_barrier(_cb);n48rt_vkCmdBuildAccelerationStructuresKHR([_cb vk],1,&b,&ranges);
     }
     n48_rt_barrier(_cb);v->users=p->users;v->children=[p->refs copy];
+    if(p->primitive && p->motionRecord) {   // Metal 262: a directly bound motion structure is instance 0 of its identity TLAS
+        N48Buffer *rec=p->motionRecord;v->motionRecord=rec;v->motionDir=n48mb_dir([_cb device],1,^uint64_t(NSUInteger i){(void)i;return [rec n48M3Address];});
+        if(!v->motionDir){[_cb n48Fail:@"Metal 262: motion directory allocation failed"];return;}
+    } else if(!p->primitive)v->motionDir=p->motionDir;
     if(!p->primitive)for(N48RTStorage *child in p->refs)child->referencedAsChild=YES;
     n48_rt_write(_cb,s);[_cb n48Retain:s];[_cb n48Retain:p];[_cb n48Retain:v];[_cb n48Retain:as];as->storage=v;
     if(n48_m4_status()==N48M4_ENABLED)n48_m99_as_publish(as,_cb);
@@ -324,7 +422,7 @@ static N48RTStorage *n48_rt_storage(id dev,NSUInteger capacity,N48RTPlan *p) {
     VkCopyAccelerationStructureInfoKHR c={.sType=VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR,.src=src->top,.dst=v->top,.mode=VK_COPY_ACCELERATION_STRUCTURE_MODE_CLONE_KHR};n48rt_vkCmdCopyAccelerationStructureKHR([_cb vk],&c);
     if(src->primitive){c.src=src->bottom;c.dst=v->bottom;n48rt_vkCmdCopyAccelerationStructureKHR([_cb vk],&c);}
     /* Cloned TLAS keeps its original child addresses, including identity BLAS. */
-    v->children=@[src];v->users=src->users;n48_rt_barrier(_cb);[_cb n48Retain:src];[_cb n48Retain:v];((N48AccelerationStructure *)dst)->storage=v;
+    v->children=@[src];v->users=src->users;v->motionRecord=src->motionRecord;v->motionDir=src->motionDir;n48_rt_barrier(_cb);[_cb n48Retain:src];[_cb n48Retain:v];((N48AccelerationStructure *)dst)->storage=v;
     if(n48_m4_status()==N48M4_ENABLED)n48_m99_as_publish(dst,_cb);
 }
 - (void)copyAndCompactAccelerationStructure:(id)a toAccelerationStructure:(id)b{[self copyAccelerationStructure:a toAccelerationStructure:b];}
@@ -344,7 +442,7 @@ static N48RTStorage *n48_rt_storage(id dev,NSUInteger capacity,N48RTPlan *p) {
 @implementation Navi48Device (Metal72)
 - (BOOL)supportsRaytracing {if(@available(macOS 15.0,*)){return n48_m3_status()==N48M3_ENABLED && n48x_active() && n48_radv_open(NULL) && n48rt_enabled && n48_rt_bridge_ready();}return NO;}
 - (BOOL)supportsRaytracingFromRender {return [self supportsRaytracing];}
-- (BOOL)supportsPrimitiveMotionBlur {return NO;}
+- (BOOL)supportsPrimitiveMotionBlur {return [self supportsRaytracing] && n48mb_on();}   // Metal 262
 - (MTLAccelerationStructureSizes)accelerationStructureSizesWithDescriptor:(MTLAccelerationStructureDescriptor *)d {
     if(n48_m3_status()!=N48M3_ENABLED || !n48_radv_open(NULL))return (MTLAccelerationStructureSizes){0};
     if(n48rt_enabled)n48_rt_activate();
@@ -537,6 +635,7 @@ static BOOL n48_rt_special(const void *binding,const void *state) {
     if(!n48rt_live)return NO;const N48PB *p=binding;const N48StageState *s=state;
     if(p->type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)return YES;
     if(p->binding==31){for(unsigned i=0;i<31;i++)if([s->buf[i].b isKindOfClass:[N48RTStorage class]])return YES;return NO;}
+    if(p->binding==30 && !s->buf[30].b && p->type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){for(unsigned i=0;i<30;i++)if([s->buf[i].b isKindOfClass:[N48RTStorage class]])return YES;return NO;}   // Metal 262: the motion directory
     return p->binding<31 && [s->buf[p->binding].b isKindOfClass:[N48RTTableBuffer class]];
 }
 static BOOL n48_rt_fill(id cb,VkDescriptorSet set,const void *bindings,uint32_t n,const void *state) {
@@ -555,6 +654,11 @@ static BOOL n48_rt_fill(id cb,VkDescriptorSet set,const void *bindings,uint32_t 
         if(pb[i].type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb[i].count!=1){[cb n48Fail:@"Metal 72: invalid user/table descriptor"];return NO;}
         N48Buffer *b=nil;NSUInteger off=0,length=0;
         if(pb[i].binding==31){if(!as || !as->users){[cb n48Fail:@"Metal 72: missing user-ID table"];return NO;}b=as->users;length=[b length];}
+        else if(pb[i].binding==30 && !st->buf[30].b) {   // Metal 262: the bound structure's motion directory, or an empty one (count 0)
+            b=as?as->motionDir:nil;
+            if(!b){static N48Buffer *empty;static dispatch_once_t once;id dev=[cb device];dispatch_once(&once,^{empty=[[N48Buffer alloc]initWithDevice:dev length:16 options:0 error:NULL];if([empty contents])memset([empty contents],0,16);});b=empty;}
+            if(!b){[cb n48Fail:@"Metal 262: missing motion directory"];return NO;}length=[b length];
+        }
         else {
             N48IntersectionTable *t=((N48RTTableBuffer *)st->buf[pb[i].binding].b)->table;
             if(!as || !t || t->count<as->tableSpan){[cb n48Fail:@"Metal 72: missing/small intersection table"];return NO;}

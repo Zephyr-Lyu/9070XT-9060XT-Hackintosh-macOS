@@ -512,6 +512,31 @@ pub(in crate::passes) fn find_sample_level(
     }
 }
 
+/// `min_lod_clamp(x)` of a color sample: the float argument right after the level/bias slot, when it is not a
+/// constant 0 (Metal passes 0 when the shader gave no clamp). Kill switch: N48X_NOMINLODCLAMP=1.
+pub(in crate::passes) fn sample_min_lod_clamp(
+    ctx: &mut Ctx,
+    arrayed: bool,
+    args: &[Word],
+    out: &mut Vec<Instruction>,
+) -> Option<Word> {
+    if std::env::var_os("N48X_NOMINLODCLAMP").is_some() {
+        return None;
+    }
+    let start = if arrayed { 4 } else { 3 };
+    let rest = args.get(start..)?;
+    let (offset, _) = rest
+        .iter()
+        .enumerate()
+        .find(|(_, arg)| scalar_float_width(ctx, **arg).is_some())?;
+    let &clamp = args.get(start + offset + 1)?;
+    scalar_float_width(ctx, clamp)?;
+    if float_operand_is_constant_zero(ctx, clamp) {
+        return None;
+    }
+    sample_lod_as_f32(ctx, clamp, out)
+}
+
 pub(in crate::passes) fn find_sample_lod(
     ctx: &mut Ctx,
     arrayed: bool,

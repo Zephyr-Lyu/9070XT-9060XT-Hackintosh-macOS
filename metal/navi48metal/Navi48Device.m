@@ -96,6 +96,11 @@ static NSRecursiveLock *n48_m4_pool_lock(id queue);
 // Metal 51: preserve immutable pipeline inputs for exact adapter compatibility checks.
 @class N48RenderPipelineState;
 static void n48_m4_note_render_pipeline(N48RenderPipelineState *pipeline, MTLRenderPipelineDescriptor *descriptor);
+// Metal 263 BEGIN amp_decl: vertex amplification in the classic render encoder by draw replay (n48_amp263.inc). Kill /private/tmp/n48m-noamp263.
+static const char n48amp263_key;   // a pipeline whose descriptor asked for maxVertexAmplificationCount > 1 keeps a copy of it here
+static VkBool32 n48amp263_layer;   // shaderOutputLayer was enabled: render-target-array-index offsets can be carried
+static BOOL n48amp263_on(void) { static int on = -1; if (on < 0) on = access("/private/tmp/n48m-noamp263", F_OK) != 0; return on; }
+// Metal 263 END amp_decl
 // Metal 51 END include
 #include "n48_dplate.h"    // Metal 42 (C2b): DP frames the kernel skipped (late / recovery) are dropped, not fatal (host test: test-dplate.c)
 static struct n48dl N48DL;   // under N48S.mu
@@ -351,6 +356,8 @@ static BOOL n48_test_fb_as_ws(void) {
 // GPU-apps G4: 1 once the kernel admitted this (non-WindowServer, non-N48M_ALLOW) process as an allow-listed application (n48_admit's probe succeeded).
 static _Atomic int n48_app_admitted;
 static BOOL n48a8k_dev;   // Metal 202: VK_KHR_maintenance5 enabled at device creation and VK_FORMAT_A8_UNORM_KHR renderable: A8Unorm render targets (applications only)
+static _Atomic uint64_t n48_max_buffer = N48L_MAX_BUFFER_LENGTH;   // Metal 264: -maxBufferLength (n48l_max_buffer of the probe's gtt_max_bo; kill /private/tmp/n48m-nobigbuf264)
+static inline uint64_t n48_max_buffer_len(void) { return atomic_load(&n48_max_buffer); }
 static _Atomic uint64_t n48_budget_cap;   // Metal 43 (C4b): the kernel's VRAM budget for this process (QueryInfo reserved[4..5]); 0 = none known
 static _Atomic uint64_t n48_card_bytes;   // Metal 139: the card's memory size (the IOPCIDevice's "VRAM,totalMB"), read by the application probe; 0 = unknown
 // Metal 139: "VRAM,totalMB" of the GPU's IOPCIDevice, looked up from the accelerator through its parents. 0 when absent or filtered by a sandbox.
@@ -470,10 +477,10 @@ static long long n48_exe_age_s(void) {
 }
 static const char *n48_app_probe(uint32_t port) {
     io_service_t svc = (io_service_t)port;   // G6: the accelerator port (0 = none); never released here
-    io_connect_t conn = 0; kern_return_t kr = KERN_FAILURE, hk = KERN_FAILURE, ik = KERN_FAILURE; uint32_t infoFlags = 0, budgetFlags = 0, capLo = 0, capHi = 0;
+    io_connect_t conn = 0; kern_return_t kr = KERN_FAILURE, hk = KERN_FAILURE, ik = KERN_FAILURE; uint32_t infoFlags = 0, budgetFlags = 0, capLo = 0, capHi = 0; uint64_t gttMaxBo = 0;   // Metal 264
     int v = N48G_PROBE_NOSVC; const long long age = n48_exe_age_s(); const int lateMax = n48g_late_tries(age);
     for (int round = 0;; round++) {   // Metal 131: one pass, repeated only for a freshly installed program the kernel refused (n48g_late_retry)
-    conn = 0; kr = hk = ik = KERN_FAILURE; infoFlags = budgetFlags = capLo = capHi = 0;
+    conn = 0; kr = hk = ik = KERN_FAILURE; infoFlags = budgetFlags = capLo = capHi = 0; gttMaxBo = 0;
     if (svc) {
         for (int tries = 0;; tries++) {
             kr = IOServiceOpen(svc, mach_task_self(), N48G_UC_TYPE, &conn);
@@ -486,7 +493,7 @@ static const char *n48_app_probe(uint32_t port) {
             if (hk == KERN_SUCCESS) {
                 uint8_t info[N48G_INFO_SIZE]; size_t isz = sizeof info; memset(info, 0, sizeof info);
                 ik = IOConnectCallStructMethod(conn, N48G_SEL_QUERYINFO, NULL, 0, info, &isz);
-                if (ik == KERN_SUCCESS && isz == sizeof info) { memcpy(&infoFlags, info + N48G_INFO_FLAGS_OFF, sizeof infoFlags); memcpy(&budgetFlags, info + N48G_INFO_BUDGET_OFF, sizeof budgetFlags); memcpy(&capLo, info + N48L_INFO_BUDGET_CAP_OFF, sizeof capLo); memcpy(&capHi, info + N48L_INFO_BUDGET_CAP_OFF + 4u, sizeof capHi); } else if (ik == KERN_SUCCESS) ik = KERN_FAILURE;
+                if (ik == KERN_SUCCESS && isz == sizeof info) { memcpy(&infoFlags, info + N48G_INFO_FLAGS_OFF, sizeof infoFlags); memcpy(&budgetFlags, info + N48G_INFO_BUDGET_OFF, sizeof budgetFlags); memcpy(&gttMaxBo, info + N48L_INFO_GTT_MAX_BO_OFF, sizeof gttMaxBo); memcpy(&capLo, info + N48L_INFO_BUDGET_CAP_OFF, sizeof capLo); memcpy(&capHi, info + N48L_INFO_BUDGET_CAP_OFF + 4u, sizeof capHi); } else if (ik == KERN_SUCCESS) ik = KERN_FAILURE;
             }
             IOServiceClose(conn);   // the session is released at once; Mesa opens its own later
         }
@@ -502,10 +509,12 @@ static const char *n48_app_probe(uint32_t port) {
     if (v != N48G_PROBE_OK) N48LOG("APP probe: declined (%s): open 0x%x hello 0x%x info 0x%x flags 0x%x budget 0x%x", n48g_probe_text(v), (unsigned)kr, (unsigned)hk, (unsigned)ik, infoFlags, budgetFlags);
     else {
         atomic_store(&n48_budget_cap, n48l_budget_cap(budgetFlags, capLo, capHi));
+        if (access("/private/tmp/n48m-nobigbuf264", F_OK) != 0) atomic_store(&n48_max_buffer, n48l_max_buffer(gttMaxBo));   // Metal 264
+        if (access("/private/tmp/n48m-bigbuf264-force", F_OK) == 0) atomic_store(&n48_max_buffer, N48L_MAX_BUFFER_CEIL);   // Metal 264: TEST ONLY (Private path above 1 GiB on an older kernel)
         atomic_store(&n48_card_bytes, n48_card_vram_bytes(svc));
         N48LOG("APP probe: the kernel admitted this process (allow-listed application): GPU path enabled for %s; VRAM budget %llu MiB, card %llu MiB (recommendedMaxWorkingSetSize %llu MiB, maxBufferLength %llu MiB)", getprogname(),
                (unsigned long long)(atomic_load(&n48_budget_cap) >> 20), (unsigned long long)(atomic_load(&n48_card_bytes) >> 20),
-               (unsigned long long)(n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)) >> 20), (unsigned long long)(N48L_MAX_BUFFER_LENGTH >> 20));
+               (unsigned long long)(n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)) >> 20), (unsigned long long)(n48_max_buffer_len() >> 20));
     }
     return v == N48G_PROBE_OK ? NULL : n48g_probe_text(v);
 }
@@ -626,6 +635,18 @@ static NSUInteger n48gl92_uint(id object, NSString *name) {
     return [object respondsToSelector:sel] ? ((NSUInteger (*)(id,SEL))objc_msgSend)(object,sel) : 0;
 }
 #include "n48_gl108_capture.inc"
+static BOOL n48ps_dev;       // Metal 260: the device was created with sparseBinding + sparseResidencyBuffer
+static BOOL n48ps_img;       // Metal 261: + sparseResidencyImage2D / 3D (placement sparse textures)
+static BOOL n48ps_res;       // Metal 261: + shaderResourceResidency (sparse_sample residency in shaders)
+static NSUInteger n48ps_page_bytes(NSInteger p);
+static BOOL n48ps_ok(void);
+static NSString *n48pst_check(NSUInteger page, unsigned long type, unsigned samples, BOOL isDS, BOOL bc);
+static BOOL n48pst_setup(id tex, VkImage img, NSUInteger page, NSUInteger w, NSUInteger h, NSUInteger depth, NSUInteger levels, NSUInteger layers);
+static NSUInteger n48pst_first_tail(id tex); static NSUInteger n48pst_tail_size(id tex); static BOOL n48pst_is(id tex);
+static BOOL n48sp_on;        // Metal 257: VK_EXT_sample_locations is enabled on the device (programmable sample positions)
+static __thread uint64_t n48sp_build; static __thread uint32_t n48sp_buildn;   // Metal 257: the sample positions of the pipeline variant being built (4 bits per coordinate, 1/16 pixel)
+static BOOL n48rog_on;       // Metal 256: VK_EXT_fragment_shader_interlock (pixel) is enabled on the device ([[raster_order_group]])
+static BOOL n48bary_on;      // Metal 254: VK_KHR_fragment_shader_barycentric is enabled on the device ([[barycentric_coord]])
 static BOOL n48gl_clipctl;   // Metal 88 (reviewer): VK_EXT_depth_clip_control is enabled on the device (OpenGL clip space, z in [-w, w])
 static _Atomic int n48gl_live;   // Metal 90: tentative declaration of the flag n48_glrefl_impl.inc defines (a process that uses the OpenGL renderer)
 #include "n48_gl109_early.inc"
@@ -964,6 +985,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             want12.descriptorBindingUpdateUnusedWhilePending = e->descriptorBindingUpdateUnusedWhilePending;
             want12.scalarBlockLayout = e->scalarBlockLayout;
             want12.descriptorIndexing = N48R.m3.bindless ? VK_TRUE : VK_FALSE;
+            if (!n48_is_ws() && n48amp263_on()) { want12.shaderOutputLayer = have12.shaderOutputLayer; n48amp263_layer = have12.shaderOutputLayer; }   // Metal 263
             N48LOG("radv: Metal 3 switch on: device address offered %u, runtime arrays %u, non-uniform sampled %u, partially bound %u, update after bind %u, scalar layout %u -> addresses %d, resource-ID arrays %d",
                    have12.bufferDeviceAddress, have12.runtimeDescriptorArray, have12.shaderSampledImageArrayNonUniformIndexing, have12.descriptorBindingPartiallyBound,
                    have12.descriptorBindingSampledImageUpdateAfterBind, have12.scalarBlockLayout, N48R.m3.addresses, N48R.m3.bindless);
@@ -992,6 +1014,68 @@ static BOOL n48_radv_open_once(NSError **err) {
             }
         }
         // Metal 88 END gl_clip
+        // Metal 254 BEGIN bary: VK_KHR_fragment_shader_barycentric. The translator already lowers [[barycentric_coord]] (and center_no_perspective) to
+        // BaryCoordKHR / BaryCoordNoPerspKHR and the card drew them right (suite m3_barycentric) without the extension enabled; the device now enables it
+        // properly and answers supportsShaderBarycentricCoordinates YES. Applications with the Metal 3 switch only, when RADV offers the extension AND the
+        // feature; /private/tmp/n48m-nobary254 keeps the old device (and the old NO).
+        VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR baryF = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR };
+        if (!n48_is_ws() && n48_m3_status() == N48M3_ENABLED && vkGetPhysicalDeviceFeatures2 && vkEnumerateDeviceExtensionProperties && access("/private/tmp/n48m-nobary254", F_OK) != 0) {
+            uint32_t bn = 0; BOOL bHas = NO;
+            if (vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &bn, NULL) == VK_SUCCESS && bn && bn <= 4096) {
+                VkExtensionProperties *bx = calloc(bn, sizeof *bx);
+                if (bx && vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &bn, bx) == VK_SUCCESS)
+                    for (uint32_t i = 0; i < bn; i++) bHas |= !strcmp(bx[i].extensionName, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+                free(bx);
+            }
+            if (bHas) {
+                VkPhysicalDeviceFeatures2 bq = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &baryF };
+                vkGetPhysicalDeviceFeatures2(N48R.pd, &bq);
+                if (baryF.fragmentShaderBarycentric && dci.enabledExtensionCount + 1 <= 32) {
+                    devExts[dci.enabledExtensionCount++] = VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME;
+                    baryF.fragmentShaderBarycentric = VK_TRUE; baryF.pNext = (void *)dci.pNext; dci.pNext = &baryF; n48bary_on = YES;
+                }
+            }
+            N48LOG("Metal 254: fragment barycentrics %s (extension offered %d, feature %u)", n48bary_on ? "ON (VK_KHR_fragment_shader_barycentric)" : "off", bHas, baryF.fragmentShaderBarycentric);
+        }
+        // Metal 254 END bary
+        // Metal 256 BEGIN rog: VK_EXT_fragment_shader_interlock. The translator wraps a fragment shader whose texture / buffer carries
+        // [[raster_order_group]] in OpBegin/EndInvocationInterlockEXT (PixelInterlockOrderedEXT); the device enables the pixel interlock
+        // and answers areRasterOrderGroupsSupported YES. Applications with the Metal 3 switch only; /private/tmp/n48m-norog256 = old device.
+        VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT rogF = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT };
+        if (!n48_is_ws() && n48_m3_status() == N48M3_ENABLED && vkGetPhysicalDeviceFeatures2 && vkEnumerateDeviceExtensionProperties && access("/private/tmp/n48m-norog256", F_OK) != 0) {
+            uint32_t rn = 0; BOOL rHas = NO;
+            if (vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &rn, NULL) == VK_SUCCESS && rn && rn <= 4096) {
+                VkExtensionProperties *rx = calloc(rn, sizeof *rx);
+                if (rx && vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &rn, rx) == VK_SUCCESS)
+                    for (uint32_t i = 0; i < rn; i++) rHas |= !strcmp(rx[i].extensionName, VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME);
+                free(rx);
+            }
+            if (rHas) {
+                VkPhysicalDeviceFeatures2 rq = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &rogF };
+                vkGetPhysicalDeviceFeatures2(N48R.pd, &rq);
+                if (rogF.fragmentShaderPixelInterlock && dci.enabledExtensionCount + 1 <= 32) {
+                    devExts[dci.enabledExtensionCount++] = VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME;
+                    rogF.fragmentShaderSampleInterlock = VK_FALSE; rogF.fragmentShaderShadingRateInterlock = VK_FALSE;
+                    rogF.pNext = (void *)dci.pNext; dci.pNext = &rogF; n48rog_on = YES;
+                }
+            }
+            N48LOG("Metal 256: raster order groups %s (extension offered %d, pixel interlock %u)", n48rog_on ? "ON (VK_EXT_fragment_shader_interlock)" : "off", rHas, rogF.fragmentShaderPixelInterlock);
+        }
+        // Metal 256 END rog
+        // Metal 257 BEGIN sp: VK_EXT_sample_locations (no feature structure) for programmable sample positions (MTLRenderPassDescriptor
+        // setSamplePositions:count:). /private/tmp/n48m-nosp257 = old device (and the old NO).
+        if (!n48_is_ws() && n48_m3_status() == N48M3_ENABLED && vkEnumerateDeviceExtensionProperties && access("/private/tmp/n48m-nosp257", F_OK) != 0) {
+            uint32_t sn = 0; BOOL sHas = NO;
+            if (vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &sn, NULL) == VK_SUCCESS && sn && sn <= 4096) {
+                VkExtensionProperties *sx = calloc(sn, sizeof *sx);
+                if (sx && vkEnumerateDeviceExtensionProperties(N48R.pd, NULL, &sn, sx) == VK_SUCCESS)
+                    for (uint32_t i = 0; i < sn; i++) sHas |= !strcmp(sx[i].extensionName, VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
+                free(sx);
+            }
+            if (sHas && dci.enabledExtensionCount + 1 <= 32) { devExts[dci.enabledExtensionCount++] = VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME; n48sp_on = YES; }
+            N48LOG("Metal 257: programmable sample positions %s (extension offered %d)", n48sp_on ? "ON (VK_EXT_sample_locations)" : "off", sHas);
+        }
+        // Metal 257 END sp
         // Metal 202 BEGIN a8k: VK_KHR_maintenance5 (+ VK_KHR_dynamic_rendering, its dependency below Vulkan 1.3) for VK_FORMAT_A8_UNORM_KHR. Only the
         // extensions are enabled (no feature structure): nothing else about the device changes. Applications only; /private/tmp/n48m-noa8k keeps the old device.
         if (!n48_is_ws() && vkEnumerateDeviceExtensionProperties && vkGetPhysicalDeviceFormatProperties && access("/private/tmp/n48m-noa8k", F_OK) != 0) {
@@ -1013,6 +1097,21 @@ static BOOL n48_radv_open_once(NSError **err) {
         }
         // Metal 202 END a8k
         if (!n48_is_ws()) { ef.samplerAnisotropy = pf.samplerAnisotropy; n48m145_aniso = ef.samplerAnisotropy ? YES : NO; }   // Metal 145: before the blocks below, which copy ef
+        if (!n48_is_ws() && access("/private/tmp/n48m-nominlod261", F_OK) != 0) ef.shaderResourceMinLod = pf.shaderResourceMinLod;   // Metal 261: min_lod_clamp (SPIR-V MinLod)
+        // Metal 260 BEGIN ps: sparse binding + sparse buffer residency for Metal 4 placement sparse buffers (kernel 0.1.126+ maps PRT ranges).
+        // Applications only, only when the queue family binds sparse; kill file /private/tmp/n48m-nops260. One independent retry below.
+        if (!n48_is_ws() && access("/private/tmp/n48m-nops260", F_OK) != 0 && pf.sparseBinding && pf.sparseResidencyBuffer) {
+            uint32_t qn = 0; VkQueueFamilyProperties qp[16]; vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd, &qn, NULL); if (qn > 16) qn = 16;
+            vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd, &qn, qp);
+            if (dq.queueFamilyIndex < qn && (qp[dq.queueFamilyIndex].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT)) { ef.sparseBinding = VK_TRUE; ef.sparseResidencyBuffer = VK_TRUE; n48ps_dev = YES; }
+            if (n48ps_dev && access("/private/tmp/n48m-nopst261", F_OK) != 0) {   // Metal 261: textures too
+                if (pf.sparseResidencyImage2D) { ef.sparseResidencyImage2D = VK_TRUE; n48ps_img = YES; }
+                if (pf.sparseResidencyImage3D) ef.sparseResidencyImage3D = VK_TRUE;
+                if (pf.shaderResourceResidency) { ef.shaderResourceResidency = VK_TRUE; n48ps_res = YES; }
+            }
+            N48LOG("Metal 260: sparse binding %s (queue family %u flags 0x%x)", n48ps_dev ? "requested" : "off", dq.queueFamilyIndex, dq.queueFamilyIndex < qn ? qp[dq.queueFamilyIndex].queueFlags : 0u);
+        }
+        // Metal 260 END ps
         #include "n48_gl92_device.inc"
         #include "n48_gl108_device.inc"
         #include "n48_gl109_device.inc"
@@ -1031,6 +1130,39 @@ static BOOL n48_radv_open_once(NSError **err) {
         #include "n48_m4index99_retry.inc"
         #include "n48_gl108_retry.inc"
         #include "n48_gl92_retry.inc"
+        if (r != VK_SUCCESS && n48ps_dev) {   // Metal 260: the sparse request must never cost a process its device
+            N48LOG("Metal 260: vkCreateDevice = %d with sparse binding; retrying without it", r);
+            n48ps_dev = NO; ef.sparseBinding = VK_FALSE; ef.sparseResidencyBuffer = VK_FALSE; n48ps_img = NO; n48ps_res = NO; ef.sparseResidencyImage2D = VK_FALSE; ef.sparseResidencyImage3D = VK_FALSE; ef.shaderResourceResidency = VK_FALSE;
+            r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
+        if (r != VK_SUCCESS && n48sp_on) {   // Metal 257: the sample-locations request must never cost a process its device
+            N48LOG("Metal 257: vkCreateDevice = %d with VK_EXT_sample_locations; retrying without it", r);
+            n48sp_on = NO;
+            uint32_t sk = 0;
+            for (uint32_t i = 0; i < dci.enabledExtensionCount; i++) if (strcmp(devExts[i], VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME)) devExts[sk++] = devExts[i];
+            dci.enabledExtensionCount = sk;
+            r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
+        if (r != VK_SUCCESS && n48rog_on) {   // Metal 256: the interlock request must never cost a process its device
+            N48LOG("Metal 256: vkCreateDevice = %d with VK_EXT_fragment_shader_interlock; retrying without it", r);
+            n48rog_on = NO;
+            uint32_t rk = 0;
+            for (uint32_t i = 0; i < dci.enabledExtensionCount; i++) if (strcmp(devExts[i], VK_EXT_FRAGMENT_SHADER_INTERLOCK_EXTENSION_NAME)) devExts[rk++] = devExts[i];
+            dci.enabledExtensionCount = rk;
+            if (dci.pNext == &rogF) dci.pNext = rogF.pNext;
+            else for (VkBaseOutStructure *c = (VkBaseOutStructure *)dci.pNext; c; c = c->pNext) if ((void *)c->pNext == (void *)&rogF) { c->pNext = (VkBaseOutStructure *)rogF.pNext; break; }
+            r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
+        if (r != VK_SUCCESS && n48bary_on) {   // Metal 254: the barycentric request must never cost a process its device
+            N48LOG("Metal 254: vkCreateDevice = %d with VK_KHR_fragment_shader_barycentric; retrying without it", r);
+            n48bary_on = NO;
+            uint32_t bk = 0;
+            for (uint32_t i = 0; i < dci.enabledExtensionCount; i++) if (strcmp(devExts[i], VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME)) devExts[bk++] = devExts[i];
+            dci.enabledExtensionCount = bk;
+            if (dci.pNext == &baryF) dci.pNext = baryF.pNext;
+            else for (VkBaseOutStructure *c = (VkBaseOutStructure *)dci.pNext; c; c = c->pNext) if ((void *)c->pNext == (void *)&baryF) { c->pNext = (VkBaseOutStructure *)baryF.pNext; break; }
+            r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
+        }
         if (r != VK_SUCCESS && n48gl_clipctl) {   // Metal 88: the OpenGL clip-space request must never cost a process its device
             N48LOG("Metal 88: vkCreateDevice = %d with VK_EXT_depth_clip_control; retrying as before Metal 88", r);
             n48gl_clipctl = NO;
@@ -4906,6 +5038,18 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     if (_fmt->flags & N48F_BC) icf &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; // BC reinterpretation explicitly refused below
     if (n48_heap_context) icf |= VK_IMAGE_CREATE_ALIAS_BIT; // M65: query and creation have identical flags
     if (rt3d) icf |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;   // Metal 202: its depth planes can be 2D (array) attachment views
+    NSUInteger psPage = 0;   // Metal 261: a placement sparse texture (MTLTextureDescriptor.placementSparsePageSize): sparse VkImage, no memory of its own
+    if (@available(macOS 26.0, *)) {
+        if (d.placementSparsePageSize) {
+            NSString *why = !n48ps_ok() || !n48ps_img ? @"placement sparse textures need kernel 0.1.126+ and the sparse image features"
+                : n48_heap_context ? @"a placement sparse texture is made by the device, not by a heap"
+                : d.storageMode != MTLStorageModePrivate ? @"placement sparse textures are Private storage only"
+                : n48pst_check(n48ps_page_bytes((NSInteger)d.placementSparsePageSize), (unsigned long)tt, ti.samples, isDS, (_fmt->flags & N48F_BC) != 0);
+            if (why) { N48LOG("Metal 261: placement sparse texture refused: %s", why.UTF8String); if (err) *err = n48_err(262, why); return nil; }
+            psPage = n48ps_page_bytes((NSInteger)d.placementSparsePageSize);
+            icf |= VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT;
+        }
+    }
     VkImageType vit = (VkImageType)ti.imageType;
     VkImageFormatProperties ifp;
     VkResult qr = vkGetPhysicalDeviceImageFormatProperties ? vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, vit, VK_IMAGE_TILING_OPTIMAL, iu, icf, &ifp) : VK_SUCCESS;
@@ -4934,7 +5078,10 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     _cubeOK = (icf & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0;   // Metal 180
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(N48R.dev, _img, &mr);
     int mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (n48_heap_context) { // M65: no per-resource memory allocation/accounting
+    if (psPage) {   // Metal 261: memory comes from Placement heaps through MTL4CommandQueue -updateTextureMappings:
+        _size = 0;
+        if (!n48pst_setup(self, _img, psPage, _w, _h, is3D ? _depth : 1, _levels, ti.layers)) { if (err) *err = n48_err(263, @"placement sparse texture: no sparse memory requirements"); return nil; }
+    } else if (n48_heap_context) { // M65: no per-resource memory allocation/accounting
         mt = n48_heap_memory_type((unsigned)d.storageMode); _size = mr.size;
         if (!n48_heap_capture(self, VK_NULL_HANDLE, _img, mr, NULL)) return nil;
     } else {
@@ -4960,7 +5107,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
         .format = _fmt->vk, .components = cm, .subresourceRange = { isDS ? n48dp_view_aspect(_aspects) : VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)_levels, 0, ti.layers } };   // bundle 10: a depth/stencil sampling view has ONE aspect
     r = vkCreateImageView(N48R.dev, &vc, NULL, &_view);
     if (r != VK_SUCCESS) { if (err) *err = n48_err(36, [NSString stringWithFormat:@"vkCreateImageView = %d", r]); return nil; }
-    if ((_fmt->flags & N48F_BC) && ![_hpHeap isKindOfClass:[N48MemoryHeap class]]) { // M65: no creation-time writes into aliases
+    if ((_fmt->flags & N48F_BC) && !psPage && ![_hpHeap isKindOfClass:[N48MemoryHeap class]]) { // M65: no creation-time writes into aliases (Metal 261: nor into a sparse texture)
         n48bc_pitch bp;
         if (!n48bc_pitches(_fmt->bpp,_w,_h,_depth,0,0,0,&bp)) { if (err) *err=n48_err(159,@"BC initialization size overflow"); return nil; }
         N48Buffer *zero=[[N48Buffer alloc] initWithDevice:dev length:bp.tight_size options:MTLResourceStorageModeShared error:err];
@@ -5653,9 +5800,10 @@ N48_DNR(N48Texture)
 - (NSUInteger)arrayLength { return n48td_array_length(_tdk, (unsigned)_layers); }
 - (NSUInteger)usage { return _usage; }
 - (BOOL)isFramebufferOnly { return NO; }
-- (NSUInteger)firstMipmapInTail { return 0; }
-- (NSUInteger)tailSizeInBytes { return 0; }
-- (BOOL)isSparse { return NO; }
+- (NSUInteger)firstMipmapInTail { return n48pst_first_tail([self n48Base]); }   // Metal 261: placement sparse textures
+- (NSUInteger)tailSizeInBytes { return n48pst_tail_size([self n48Base]); }
+- (BOOL)isSparse { return n48pst_is([self n48Base]); }
+- (MTLTextureSparseTier)sparseTextureTier API_AVAILABLE(macos(26.0)) { return n48pst_is([self n48Base]) && n48ps_res ? MTLTextureSparseTier1 : MTLTextureSparseTierNone; }
 - (BOOL)allowGPUOptimizedContents { return YES; }
 - (id)parentTexture { return _vparent ? _vparent : _root; }   // Metal 71: a view of a view answers that view
 - (NSUInteger)parentRelativeLevel { return _vlevel - (_vparent ? _vparent->_vlevel : 0); }
@@ -5921,6 +6069,7 @@ static BOOL n48_heap_tex_sa(MTLTextureDescriptor *d, NSUInteger *size, NSUIntege
 
 // ---------------------------------------------------------------------------------------------------------------
 #include "n48_heap_memory.inc" // M65 implementation
+#include "n48_ps260.inc" // Metal 260: placement sparse buffers
 // 11e binding model (metal2vulkan docs/REFLECTION.md, "Descriptor ABI (binding map)"; src/reflect/mod.rs constants).
 // Every descriptor-backed Metal resource is a descriptor in ONE set; within the set (default ABI):
 //   [[buffer(n)]]  -> binding n (0..31), storage buffer        [[texture(n)]] sampled  -> binding 32+n (32..159), sampled image
@@ -6132,8 +6281,16 @@ static void n48x_setup_locked(void) {
     if (tu && tu[0]) snprintf(ucd, sizeof ucd, "%s", tu);
     else { const size_t cn = confstr(_CS_DARWIN_USER_CACHE_DIR, ucd, sizeof ucd); if (cn == 0 || cn > sizeof ucd) ucd[0] = 0; }
     char parent[N48X_PATH_MAX];
-    if (!n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, ucd, key)) { N48XL.dirState = -1; N48LOG("inproc: no user cache directory: in-process translation is unavailable"); return; }
-    if (n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
+    // Metal 269: an older Chromium GPU process (Electron 12) gets NO user cache directory from confstr (its sandbox blocks the lookup). Every GL
+    // pipeline then failed ("GL pipeline translation failed") and WebGL drew magenta. Such a process now takes the same fallbacks as a
+    // non-writable one below (TemporaryItems, then memory only). Kill: /private/tmp/n48m-nonoucd269.
+    const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, ucd, key);
+    if (noUcd) {
+        struct stat kst;
+        if (stat("/private/tmp/n48m-nonoucd269", &kst) == 0) { N48XL.dirState = -1; N48LOG("inproc: no user cache directory: in-process translation is unavailable"); return; }
+        snprintf(N48XL.dir, sizeof N48XL.dir, "%s", "(no user cache directory)");
+    }
+    if (noUcd || n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
         // roadmap-4k160 Metal 33: a sandboxed GPU process (Chromium's) can read the user cache directory but not write it, so every translation
         // stopped at "cannot create the crash marker". Its sandbox allows <user temp dir>/TemporaryItems: use that instead (same layout, same key).
         char tmpd[N48X_PATH_MAX], base[N48X_PATH_MAX]; const size_t tn = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpd, sizeof tmpd);
@@ -6971,7 +7128,8 @@ static BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL need
 - (BOOL)n48HotRebuild;
 - (VkPipeline)vkPipeline;
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f;
-- (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f ds:(uint32_t)dk;   // bundle 10: dk = n48DSKey: (0 for a colour-only pipeline)
+- (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f ds:(uint32_t)dk;
+- (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f ds:(uint32_t)dk sp:(uint64_t)sp n:(uint32_t)n;   // Metal 257   // bundle 10: dk = n48DSKey: (0 for a colour-only pipeline)
 - (uint32_t)n48DSKey:(const void *)dsinfo;   // N48DSInfo *, NULL = the default state (Always, no write, no stencil)
 - (BOOL)n48GL92;
 - (BOOL)n48HasDS; - (BOOL)n48HasDepth; - (BOOL)n48HasStencil; - (VkFormat)n48DSVk; - (unsigned)n48SampleCount;
@@ -7558,6 +7716,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     // Metal 51 BEGIN render_pipeline_capture: opt-in metadata only; legacy GPU creation is unchanged.
     if (n48_m4_status() == N48M4_ENABLED) n48_m4_note_render_pipeline(self, d);
     // Metal 51 END render_pipeline_capture
+    if (d.maxVertexAmplificationCount > 1 && n48amp263_on() && !n48_is_ws()) objc_setAssociatedObject(self, &n48amp263_key, [d copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // Metal 263
     return self;
 }
 - (uint32_t)n48DSKey:(const void *)dsinfo {
@@ -7584,6 +7743,14 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = cull, .frontFace = front, .lineWidth = 1.0f, .depthBiasEnable = _pc.depthBias ? VK_TRUE : VK_FALSE };   // bundle 10: the bias VALUES are dynamic (setDepthBias:), on for depth pipelines only
     VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = (VkSampleCountFlagBits)_pc.samples, .alphaToCoverageEnable = _pc.alphaToCoverage ? VK_TRUE : VK_FALSE };
+    VkSampleLocationEXT spl[16]; VkPipelineSampleLocationsStateCreateInfoEXT spi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT };
+    if (n48sp_buildn && n48sp_buildn == _pc.samples && n48sp_buildn <= 8) {   // Metal 257: the pass's programmable sample positions, static in this variant
+        for (uint32_t i = 0; i < n48sp_buildn; i++) { spl[i].x = (float)((n48sp_build >> (8 * i)) & 15u) / 16.0f; spl[i].y = (float)((n48sp_build >> (8 * i + 4)) & 15u) / 16.0f; }
+        spi.sampleLocationsEnable = VK_TRUE;
+        spi.sampleLocationsInfo = (VkSampleLocationsInfoEXT){ .sType = VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, .sampleLocationsPerPixel = (VkSampleCountFlagBits)n48sp_buildn,
+            .sampleLocationGridSize = { 1, 1 }, .sampleLocationsCount = n48sp_buildn, .pSampleLocations = spl };
+        spi.pNext = ms.pNext; ms.pNext = &spi;
+    }
     n48ds_vk_t dv; n48ds_decode(dk, &dv);
     VkPipelineDepthStencilStateCreateInfo dss = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .depthTestEnable = dv.depthTest ? VK_TRUE : VK_FALSE, .depthWriteEnable = dv.depthWrite ? VK_TRUE : VK_FALSE, .depthCompareOp = (VkCompareOp)dv.depthCompareOp, .stencilTestEnable = dv.stencilTest ? VK_TRUE : VK_FALSE,
@@ -7606,6 +7773,22 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     return p;
 }
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front { return [self pipelineForTopology:topo cull:cull front:front ds:[self n48DSKey:NULL]]; }
+// Metal 257: a variant for a pass with programmable sample positions (sp = 8 bits per sample: x low nibble, y high nibble, in 1/16 pixel).
+- (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk sp:(uint64_t)sp n:(uint32_t)n {
+    if (!n) return [self pipelineForTopology:topo cull:cull front:front ds:dk];
+    NSArray *k = @[ @((uint64_t)topo | ((uint64_t)cull << 8) | ((uint64_t)front << 16) | ((uint64_t)dk << 24)), @(sp), @(n) ];
+    [_lock lock];
+    NSValue *v = _variants[k];
+    if (!v) {
+        NSError *e = nil; n48sp_build = sp; n48sp_buildn = n;
+        VkPipeline p = [self n48Build:topo cull:cull front:front ds:dk error:&e];
+        n48sp_build = 0; n48sp_buildn = 0;
+        if (!p) N48LOG("Metal 257: pipeline variant with %u sample positions failed: %s", n, e.localizedDescription.UTF8String);
+        else { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; N48LOG("Metal 257: pipeline variant topology %d with %u programmable sample positions 0x%016llx", topo, n, (unsigned long long)sp); }
+    }
+    [_lock unlock];
+    return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+}
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk {
     NSNumber *k = @((uint64_t)topo | ((uint64_t)cull << 8) | ((uint64_t)front << 16) | ((uint64_t)dk << 24));
     [_lock lock];
@@ -7642,6 +7825,7 @@ N48_DNR(N48RenderPipelineState)
 - (VkPipelineLayout)layout { return _pl; }
 - (VkDescriptorSetLayout)dsl:(int)i { return _dsl[i]; }
 - (BOOL)fetch { return _fetch; } - (uint32_t)fetchMax { return _fetchMax; }
+- (BOOL)n48Amp263Fallback { return _fallback; }   // Metal 263
 - (const N48PB *)pbV { return _pbV; } - (uint32_t)npbV { return _npbV; } - (const N48PB *)pbF { return _pbF; } - (uint32_t)npbF { return _npbF; }
 // Metal 52 BEGIN rpso_impl: step E
 - (BOOL)n48Heap { return _m3Heap; }
@@ -10404,6 +10588,7 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
     }];
 }
+static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error);   // Metal 263 (n48_amp263.inc)
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
     uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Metal 146: level and slice of each colour attachment, for the frame dump
@@ -10422,6 +10607,8 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     uint32_t _fbLayers;   // Metal 202: the framebuffer's layer count (renderTargetArrayLength when every attachment could be attached layered, else 1 as before)
+    uint64_t _n48sp; uint32_t _n48spn;   // Metal 257: the pass's programmable sample positions (0 = the standard ones)
+    NSUInteger _amp263n; BOOL _amp263in; uint32_t _amp263layer[8], _amp263vp[8]; MTLViewport _amp263vps[16]; MTLScissorRect _amp263srs[16]; NSUInteger _amp263nvp, _amp263nsr;   // Metal 263: amplification count + view mappings, all viewports / scissors
     uint32_t _clrm; NSUInteger _dvc;   // #12 D2: attachments whose load action was Clear and not yet consumed by a presentable draw; vertex/index count of the draw being prepared (diagnostic)
 }
 - (instancetype)initWithCommandBuffer:(id)cb descriptor:(MTLRenderPassDescriptor *)d;
@@ -10577,6 +10764,19 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
                 (unsigned long)lvl, (unsigned long)slc, (unsigned long)tsm, ops.depthLoad, ops.depthStore, ops.stencilLoad, ops.stencilStore);
     }
     if (!_encSamples) _encSamples = 1;
+    if (n48sp_on) {   // Metal 257: positions in [0, 1) quantised to 1/16 (Metal's own granularity); used only when their count is the pass's sample count
+        // Metal 258: Metal asserts unless count is 0 (ask) or exactly the programmed count, so ask first, then read that many.
+        MTLSamplePosition sp[16]; NSUInteger spn = [d getSamplePositions:NULL count:0];
+        if (spn && spn == _encSamples && spn <= 8) {
+            [d getSamplePositions:sp count:spn];
+            for (NSUInteger i = 0; i < spn; i++) {
+                int qx = (int)floorf(sp[i].x * 16.0f), qy = (int)floorf(sp[i].y * 16.0f);
+                qx = qx < 0 ? 0 : qx > 15 ? 15 : qx; qy = qy < 0 ? 0 : qy > 15 ? 15 : qy;
+                _n48sp |= (uint64_t)(qx | (qy << 4)) << (8 * i);
+            }
+            _n48spn = (uint32_t)spn;
+        } else if (spn) N48LOG("Metal 257: %lu sample positions for a %u-sample pass ignored", (unsigned long)spn, _encSamples);
+    }
     if (!na && !_nd) { N48LOG("render pass: no colour or depth/stencil attachments"); return nil; }
     _na = na;
     for (uint32_t i = 0; i < na + _nd; i++) _curLay[i] = _ads[i].initialLayout;
@@ -10744,10 +10944,10 @@ N48_DNR(N48RenderEncoder)
     else if (!_gl92Live) _vkCull |= _m145Raster;   // Metal 145
 }
 - (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; }
-- (void)setViewport:(MTLViewport)v { _vp = v; }
-- (void)setViewports:(const MTLViewport *)v count:(NSUInteger)n { if (n) _vp = v[0]; if (n > 1) N48LOG("setViewports: %lu viewports, only the first is used", (unsigned long)n); }
-- (void)setScissorRect:(MTLScissorRect)r { _sr = r; }
-- (void)setScissorRects:(const MTLScissorRect *)r count:(NSUInteger)n { if (n) _sr = r[0]; if (n > 1) N48LOG("setScissorRects: %lu rects, only the first is used", (unsigned long)n); }
+- (void)setViewport:(MTLViewport)v { _vp = v; _amp263nvp = 0; }
+- (void)setViewports:(const MTLViewport *)v count:(NSUInteger)n { if (n) _vp = v[0]; _amp263nvp = MIN(n, 16u); if (v) memcpy(_amp263vps, v, _amp263nvp * sizeof *v); if (n > 1 && _amp263n < 2) N48LOG("setViewports: %lu viewports, only the first is used", (unsigned long)n); }
+- (void)setScissorRect:(MTLScissorRect)r { _sr = r; _amp263nsr = 0; }
+- (void)setScissorRects:(const MTLScissorRect *)r count:(NSUInteger)n { if (n) _sr = r[0]; _amp263nsr = MIN(n, 16u); if (r) memcpy(_amp263srs, r, _amp263nsr * sizeof *r); if (n > 1 && _amp263n < 2) N48LOG("setScissorRects: %lu rects, only the first is used", (unsigned long)n); }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { _blend[0] = r; _blend[1] = g; _blend[2] = b; _blend[3] = a; }
 - (void)setTriangleFillMode:(MTLTriangleFillMode)m {
     if (_gl92Live && n48gl92_features.fillModeNonSolid && m <= 2) { _gl92Raster = (_gl92Raster & ~(N48GL_LINE | N48GL_POINT)) | (m == 1 ? N48GL_LINE : m == 2 ? N48GL_POINT : 0); [self setCullMode:_cull]; return; }
@@ -10838,7 +11038,36 @@ N48_ENCODER_NOOPS
 - (void)setFragmentSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {
     for (NSUInteger k = 0; s && k < r.length; k++) [self setFragmentSamplerState:s[k] lodMinClamp:a ? a[k] : 0.0f lodMaxClamp:b ? b[k] : FLT_MAX atIndex:r.location + k]; }
 - (void)setDepthTestMinBound:(float)lo maxBound:(float)hi { if (lo > 0.0f || hi < 1.0f) N48_ONCE("setDepthTestMinBound:maxBound: %g..%g: the depth bounds test is not implemented in this encoder; ignored", (double)lo, (double)hi); }
-- (void)setVertexAmplificationCount:(NSUInteger)n viewMappings:(const void *)m { (void)m; if (n > 1) N48_ONCE("setVertexAmplificationCount: %lu: vertex amplification is not implemented in this encoder; one view is drawn", (unsigned long)n); }
+// Metal 263: vertex amplification by replay: every draw runs once per view with a pipeline made for that view (amplification_id and
+// _count as constants, the view's render-target-array-index offset added to the layer); the view's viewport-array-index offset selects
+// the viewport / scissor of that draw. Up to 2 views (the Mac2 limit); off with /private/tmp/n48m-noamp263 (then one view is drawn, as before).
+- (void)setVertexAmplificationCount:(NSUInteger)n viewMappings:(const MTLVertexAmplificationViewMapping *)m {
+    if (n > 1 && (!n48amp263_on() || n48_is_ws())) { N48_ONCE("setVertexAmplificationCount: %lu: vertex amplification is switched off; one view is drawn", (unsigned long)n); _amp263n = 1; return; }
+    if (n > 2) { [_cb n48Fail:@"Metal 263: vertex amplification count above 2"]; return; }
+    _amp263n = n;
+    for (NSUInteger i = 0; i < n && i < 8; i++) { _amp263layer[i] = m ? m[i].renderTargetArrayIndexOffset : 0; _amp263vp[i] = m ? m[i].viewportArrayIndexOffset : 0; }
+}
+- (void)n48Amp263Replay:(void (^)(void))draw {
+    N48RenderPipelineState *base = _pso;
+    if (!base) { draw(); return; }
+    { N48RenderPipelineState *r = [base n48Real]; if (r) { base = r; _pso = r; [_cb n48Retain:r]; } }
+    if (!objc_getAssociatedObject(base, &n48amp263_key)) {   // the pipeline did not ask for amplification (Metal's validation would refuse the draw): one view
+        N48_ONCE("Metal 263: amplified draw with a pipeline whose maxVertexAmplificationCount is 1; one view is drawn"); draw(); return;
+    }
+    const MTLViewport vp0 = _vp; const MTLScissorRect sr0 = _sr;
+    _amp263in = YES;
+    for (NSUInteger i = 0; i < _amp263n && ![_cb n48Error]; i++) {
+        if (_amp263layer[i] && !n48amp263_layer) { [_cb n48Fail:@"Metal 263: render-target-array-index offsets need shaderOutputLayer"]; break; }
+        NSError *err = nil;
+        N48RenderPipelineState *p = n48amp263_pipeline(base, (uint32_t)_amp263n, (uint32_t)i, _amp263layer[i], &err);
+        if (!p) { [_cb n48Fail:[NSString stringWithFormat:@"Metal 263: amplified view %lu: %@", (unsigned long)i, err.localizedDescription ?: @"no pipeline"]]; break; }
+        _pso = p; [_cb n48Retain:p];
+        const uint32_t v = _amp263vp[i];
+        _vp = v < _amp263nvp ? _amp263vps[v] : vp0; _sr = v < _amp263nsr ? _amp263srs[v] : sr0;
+        draw();
+    }
+    _amp263in = NO; _pso = base; _vp = vp0; _sr = sr0;
+}
 - (void)setThreadgroupMemoryLength:(NSUInteger)len offset:(NSUInteger)off atIndex:(NSUInteger)i { (void)len; (void)off; (void)i; N48_ONCE("render setThreadgroupMemoryLength: tile shading is not available; ignored"); }
 - (void)setFragmentSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { if (_gl92Live && [s isKindOfClass:[N48SamplerState class]]) s = [s n48GLMin:a max:b]; [self n48SetSampler:s index:i frag:YES]; }
 - (void)setVertexSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self n48SetSampler:s[k] index:r.location + k frag:NO]; }
@@ -10926,7 +11155,8 @@ N48_ENCODER_NOOPS
     uint32_t dk = [_pso n48DSKey:&_dsi];   // bundle 10: 0 for a colour-only pipeline
     uint32_t fkey = (uint32_t)front | (dk << 1);   // the last-answer cache compares (topology, cull, front, pso): the depth/stencil variant rides in the front word
     VkPipeline vkp;
-    if (_dcOn) {   // P5b item 3: the last (topology, cull, front, pso) -> VkPipeline answer skips pipelineForTopology's NSNumber / NSLock / NSDictionary
+    if (_n48spn) vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk sp:_n48sp n:_n48spn];   // Metal 257
+    else if (_dcOn) {   // P5b item 3: the last (topology, cull, front, pso) -> VkPipeline answer skips pipelineForTopology's NSNumber / NSLock / NSDictionary
         uint64_t pp;
         if (n48dc_enc_pc_get(&_dc, (uint32_t)topo, (uint32_t)cull, fkey, (__bridge const void *)_pso, &pp)) vkp = (VkPipeline)(uintptr_t)pp;
         else { vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk]; n48dc_enc_pc_put(&_dc, (uint32_t)topo, (uint32_t)cull, fkey, (__bridge const void *)_pso, (uint64_t)(uintptr_t)vkp); }
@@ -11068,6 +11298,7 @@ N48_ENCODER_NOOPS
 }
 // M59: no argument readback, no guessed CPU counts, including zero-count GPU commands.
 - (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }   // Metal 263
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,0)) return;
     N48RenderPipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
@@ -11081,6 +11312,7 @@ N48_ENCODER_NOOPS
     if ([self n48PrepareDraw:n48_topo(t)]) n48_DrawIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndirectCommand));
 }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexType:it indexBuffer:ib indexBufferOffset:off indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }   // Metal 263
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect indexed draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,1)) return;
     N48RenderPipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
@@ -11098,6 +11330,7 @@ N48_ENCODER_NOOPS
     n48_DrawIndexedIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndexedIndirectCommand));
 }
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi {
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:bi]; }]; return; }   // Metal 263
     _dvc = c * (ic ? ic : 1);
     if ([self n48PrepareDraw:n48_topo(t)]) { vkCmdDraw([_cb vk], (uint32_t)c, (uint32_t)ic, (uint32_t)s, (uint32_t)bi); [self n48Probe]; }
 }
@@ -11123,6 +11356,7 @@ N48_ENCODER_NOOPS
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:1 baseInstance:0]; }
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:0]; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off instanceCount:(NSUInteger)ic baseVertex:(NSInteger)bv baseInstance:(NSUInteger)bi {
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:off instanceCount:ic baseVertex:bv baseInstance:bi]; }]; return; }   // Metal 263
     if (![ib isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"drawIndexedPrimitives: index buffer is not an N48Buffer"]; return; }
     NSUInteger isz = it == MTLIndexTypeUInt32 ? 4 : 2;
     if (off % isz) { [_cb n48Fail:@"index buffer offset is not a multiple of the index size"]; return; }
@@ -11932,7 +12166,7 @@ N48_ENCODER_NOOPS
 
 // Metal 43 (C4b): the kernel's real limits (n48_limits.h). Until Metal 42: 4 GiB buffers and a 12 GiB working set, vulkaninfo's heap sizes,
 // which the kernel never granted to an application.
-#define N48_MAX_BUFFER_LENGTH        N48L_MAX_BUFFER_LENGTH
+#define N48_MAX_BUFFER_LENGTH        n48_max_buffer_len()   /* Metal 264 */
 
 // Metal 51 BEGIN objects: gated residency, registries, tables and legacy command adapters.
 static enum n48m4_status n48_m4_status(void) {
@@ -12176,9 +12410,12 @@ static id n48_m99_icb_pipeline(id);
 #include "n48_m4index99.inc"
 #include "n48_m4as99.h"
 #include "n48_m4function_table.inc"
+static id n48_ml265_tensor_lookup(uint64_t value, id device);   // Metal 265: a tensor by its gpuResourceID (n48_m4tensor104.inc)
+static id n48_t266_record(id tensor);   // Metal 266: the tensor's record buffer = what a shader's tensor argument reads (nil when switched off)
 API_AVAILABLE(macos(26.0))
 @interface N48M4ArgumentTable : NSObject <MTL4ArgumentTable> {
     id<MTLDevice> _dev;
+    id _tensors[N48M4TABLE_BUFFERS];   // Metal 265: tensors bound by resource ID (machine-learning encoder)
     NSString *_lbl;
     n48m4table _bindings;
     N48Buffer *_buffers[N48M4TABLE_BUFFERS];
@@ -12191,6 +12428,7 @@ API_AVAILABLE(macos(26.0))
 - (instancetype)initWithDevice:(id<MTLDevice>)dev descriptor:(MTL4ArgumentTableDescriptor *)desc;
 // Metal 51: deferred encoding freezes bindings at each consuming draw/dispatch.
 - (N48M4ArgumentTable *)n48Snapshot;
+- (id)n48Tensor:(NSUInteger)index;   // Metal 265
 - (NSError *)n48Error;
 - (BOOL)n48ApplyCompute:(N48ComputeEncoder *)encoder commandBuffer:(N48CommandBuffer *)cb;
 - (BOOL)n48ApplyRender:(N48RenderEncoder *)encoder fragment:(BOOL)fragment commandBuffer:(N48CommandBuffer *)cb;
@@ -12229,7 +12467,7 @@ API_AVAILABLE(macos(26.0))
         if (gpuAddress && !buffer) N48_M4_TABLE_FAIL(N48M4TABLE_UNKNOWN_ADDRESS, @"unknown, retired or foreign-device buffer address");
         if (n48m4table_set_buffer(&_bindings, bindingIndex, gpuAddress, offset) != N48M4TABLE_OK)
             N48_M4_TABLE_FAIL(_bindings.error, @"invalid buffer binding");
-        _buffers[bindingIndex] = buffer; _resources[bindingIndex]=nil;
+        _buffers[bindingIndex] = buffer; _resources[bindingIndex]=nil; _tensors[bindingIndex]=nil;
     }
 }
 - (void)setAddress:(MTLGPUAddress)gpuAddress attributeStride:(NSUInteger)stride atIndex:(NSUInteger)bindingIndex {
@@ -12246,12 +12484,22 @@ API_AVAILABLE(macos(26.0))
     N48_M4_GUARD((void)0); N48_M4_TABLE_FAILURE_SCOPE;
     if (!resourceID._impl) { [self setAddress:0 atIndex:bindingIndex]; return; }
     @synchronized(self) {
+        id tensor265=n48_ml265_tensor_lookup(resourceID._impl,_dev);   // Metal 265: a tensor (machine-learning encoder input / output)
+        if(tensor265) {
+            // Metal 266: a shader's tensor argument is lowered to an argument buffer over the tensor's record (libn48xlate tensor266.rs),
+            // so the record is what this buffer slot binds. The machine-learning encoder goes on reading _tensors.
+            N48Buffer *record266=n48_t266_record(tensor265);
+            if(n48m4table_check(&_bindings,N48M4TABLE_BUFFER,bindingIndex)!=N48M4TABLE_OK || n48m4table_set_buffer(&_bindings,bindingIndex,record266?[record266 n48M3Address]:0,0)!=N48M4TABLE_OK)
+                N48_M4_TABLE_FAIL(N48M4TABLE_RESOURCE_BUFFER,@"M265 invalid tensor slot");
+            _buffers[bindingIndex]=record266;_resources[bindingIndex]=nil;_tensors[bindingIndex]=tensor265;
+            return;
+        }
         N48M95FunctionTable *resource=[N48M95FunctionTable lookup:resourceID._impl device:_dev];
         if(!resource) { id as=n48_m99_as_lookup(resourceID._impl,_dev);if(as){resource=[N48M95FunctionTable new];resource->table=as;resource->acceleration=YES;} }
         if(!resource || n48m4table_check(&_bindings,N48M4TABLE_BUFFER,bindingIndex)!=N48M4TABLE_OK)
             N48_M4_TABLE_FAIL(N48M4TABLE_RESOURCE_BUFFER,@"M95 unknown, stale, foreign or unsupported buffer resource ID");
         if(n48m4table_set_buffer(&_bindings,bindingIndex,0,0)!=N48M4TABLE_OK)N48_M4_TABLE_FAIL(_bindings.error,@"M95 invalid resource slot");
-        _buffers[bindingIndex]=nil;_resources[bindingIndex]=resource;
+        _buffers[bindingIndex]=nil;_resources[bindingIndex]=resource;_tensors[bindingIndex]=nil;
     }
 }
 - (void)setTexture:(MTLResourceID)resourceID atIndex:(NSUInteger)bindingIndex {
@@ -12290,6 +12538,7 @@ API_AVAILABLE(macos(26.0))
 }
 // Metal 51: snapshot strong references as well as tokens; later application table
 // mutations cannot alter deferred draws or release the resources those draws saw.
+- (id)n48Tensor:(NSUInteger)index { @synchronized (self) { return index < N48M4TABLE_BUFFERS ? _tensors[index] : nil; } }
 - (N48M4ArgumentTable *)n48Snapshot {
     N48_M4_GUARD(nil);
     @synchronized (self) {
@@ -12298,7 +12547,7 @@ API_AVAILABLE(macos(26.0))
         snapshot->_dev = _dev; snapshot->_lbl = _lbl;
         snapshot->_bindings = _bindings; snapshot->_bindingError = _bindingError;
         snapshot->_attributeStrides=_attributeStrides;snapshot->_strideMask=_strideMask;memcpy(snapshot->_strides,_strides,sizeof _strides);
-        for (NSUInteger i = 0; i < N48M4TABLE_BUFFERS; i++) { snapshot->_buffers[i] = _buffers[i]; snapshot->_resources[i]=_resources[i]; }
+        for (NSUInteger i = 0; i < N48M4TABLE_BUFFERS; i++) { snapshot->_buffers[i] = _buffers[i]; snapshot->_resources[i]=_resources[i]; snapshot->_tensors[i]=_tensors[i]; }
         for (NSUInteger i = 0; i < N48M4TABLE_TEXTURES; i++) snapshot->_textures[i] = _textures[i];
         for (NSUInteger i = 0; i < N48M4TABLE_SAMPLERS; i++) snapshot->_samplers[i] = _samplers[i];
         return snapshot;
@@ -12473,6 +12722,7 @@ API_AVAILABLE(macos(26.0))
 #include "n48_m4icb102.inc"
 #include "n48_m4icb100_gpu.inc"
 // Metal 51: compiler descriptors route through existing library and pipeline factories.
+#include "n48_ml265.inc"   // Metal 265: machine-learning pipeline + job (the encoder is in n48_m4command.inc)
 #include "n48_m4compiler.inc"
 // Metal 51: deferred command/allocator/queue and blit adapters share legacy execution.
 #include "n48_m81_counter.inc"
@@ -12502,7 +12752,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLFunctionHandle>)functionHandleWithBinaryFunction:(id<MTL4BinaryFunction>)function API_AVAILABLE(macos(26.0), ios(26.0));
 @end
 @implementation Navi48Device (Metal51)
-- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4)) { return NO; } // M95: independently queried capability, not implemented.
+- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4)) { return n48_radv_open(NULL) && n48ps_ok(); } // Metal 260 (was M95: NO)
 // Metal 51: generation-tracked allocator factories use identical opt-in/availability gates.
 - (id<MTL4CommandAllocator>)newCommandAllocator {
     if (n48_m4_status() == N48M4_ENABLED) {
@@ -12657,8 +12907,9 @@ API_AVAILABLE(macos(26.0))
     N48_M4_REFUSE(NULL, @"binary function linking is not supported by the fixed translator interface", nil);
 }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options placementSparsePageSize:(MTLSparsePageSize)placementSparsePageSize {
-    (void)length; (void)options; (void)placementSparsePageSize;
-    N48_M4_REFUSE(NULL, @"placement sparse buffers and mapping operations are not implemented", nil);
+    // Metal 260: a placement sparse buffer (n48_ps260.inc); nil when the device / kernel cannot.
+    if (!n48_radv_open(NULL) || !n48ps_ok()) N48_M4_REFUSE(NULL, @"placement sparse buffers need kernel 0.1.126+ (PRT) and the sparse device features", nil);
+    return n48ps_new_buffer(self, length, options, (NSInteger)placementSparsePageSize);
 }
 - (uint64_t)queryTimestampFrequency {
     N48_M4_GUARD(0);
@@ -13432,6 +13683,7 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 
 // Metal 60: all mesh implementation lives at this one include.
 #include "n48_mesh_impl.inc"
+#include "n48_amp263.inc"   // Metal 263
 #include "n48_parallel_impl.inc"
 #include "n48_io_impl.inc"
 #include "n48_tess_impl.inc" // M67 implementation
@@ -13439,6 +13691,33 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 #include "n48_m4as99.inc"
 #include "n48_m4as102.inc"
 #include "n48_vft_impl.inc" // M71 implementation
+// Metal 254: barycentric coordinates are advertised only when the device enabled the extension (otherwise the system's own answer).
+@implementation Navi48Device (Metal254Bary)
+- (BOOL)supportsShaderBarycentricCoordinates { if (n48_radv_open(NULL) && n48bary_on) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
+- (BOOL)areBarycentricCoordsSupported { return [self supportsShaderBarycentricCoordinates]; }
+@end
+// Metal 256: raster order groups only when the device enabled the pixel interlock (otherwise the system's own answer).
+// Metal 259: pull-model interpolation (interpolant<T, P>::interpolate_at_center / centroid / offset / sample): the translator lowers all four to
+// GLSL.std.450 InterpolateAt* (core Vulkan, InterpolationFunction capability). Metal 3 applications; /private/tmp/n48m-nopull259 = the old answer.
+@implementation Navi48Device (Metal259Pull)
+- (BOOL)supportsPullModelInterpolation { if (n48_radv_open(NULL) && n48_m3_status() == N48M3_ENABLED && !n48_is_ws() && access("/private/tmp/n48m-nopull259", F_OK) != 0) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
+@end
+// Metal 257: programmable sample positions when the device enabled VK_EXT_sample_locations; standard (D3D / Vulkan) default positions.
+@implementation Navi48Device (Metal257SamplePositions)
+- (BOOL)areProgrammableSamplePositionsSupported { if (n48_radv_open(NULL) && n48sp_on) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
+- (BOOL)programmableSamplePositionsSupported { return [self areProgrammableSamplePositionsSupported]; }
+- (void)getDefaultSamplePositions:(MTLSamplePosition *)positions count:(NSUInteger)count {
+    static const float p1[] = { .5f, .5f }, p2[] = { .75f, .75f, .25f, .25f }, p4[] = { .375f, .125f, .875f, .375f, .125f, .625f, .625f, .875f },
+        p8[] = { .5625f, .3125f, .4375f, .6875f, .8125f, .5625f, .3125f, .1875f, .1875f, .8125f, .0625f, .4375f, .6875f, .9375f, .9375f, .0625f };
+    const float *t = count == 1 ? p1 : count == 2 ? p2 : count == 4 ? p4 : count == 8 ? p8 : NULL;
+    if (!positions) return;
+    for (NSUInteger i = 0; i < count; i++) positions[i] = t ? MTLSamplePositionMake(t[2 * i], t[2 * i + 1]) : MTLSamplePositionMake(.5f, .5f);
+}
+@end
+@implementation Navi48Device (Metal256Rog)
+- (BOOL)areRasterOrderGroupsSupported { if (n48_radv_open(NULL) && n48rog_on) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
+- (BOOL)rasterOrderGroupsSupported { return [self areRasterOrderGroupsSupported]; }
+@end
 
 #include "n48_counter_impl.inc" // M77 implementation
 #include "n48_m77_impl.inc" // M77 replay extensions

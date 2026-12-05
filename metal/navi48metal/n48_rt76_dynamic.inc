@@ -1,79 +1,142 @@
-/* M76 experimental dynamic-library path. Public answers remain NO until the
- * reviewer proves dynamic MTLLibrary exposes complete function AIR. No env bypass. */
+/* Metal 255: dynamic libraries (supportsDynamicLibraries / supportsRenderDynamicLibraries).
+ * A dynamic library is Metal's own _MTLDynamicLibrary made from the library's AIR (no GPU binary: this card's code is made
+ * at pipeline time). Metal's library builder reads -airData from it when an application compiles against it
+ * (MTLCompileOptions.libraries), and that AIR is a complete dynamic metallib, so it is also what -serializeToURL: writes
+ * and what -newDynamicLibraryWithURL: reads back. At pipeline time the entry function's AIR declares the imported
+ * symbols; every library it needs (preloadedLibraries, the libraries made in this process, or the file its install name
+ * names) is printed to LLVM text and linked by the translator's external-definition path (mode "external").
+ * Kill file: /private/tmp/n48m-nodylib255 (answers NO again, refuses as before). */
 #include "n48_rt76_policy.h"
-static BOOL n48v_dynamic_ready(void) { return NO; }
-@interface N48DynamicLibrary76 : NSObject <MTLDynamicLibrary>
-@property(atomic,copy) NSString *label;
-@property(nonatomic,strong) id<MTLDevice> device;
-@property(nonatomic,strong) NSString *installName;
-@property(nonatomic,copy) NSArray *definitions;
-@end
+#define N48D255_MAX_LIBS 64u
+static Class n48d255_class(void);
+static BOOL n48v_dynamic_ready(void) {
+    static dispatch_once_t once; static BOOL killed;
+    dispatch_once(&once,^{ killed=access("/private/tmp/n48m-nodylib255",F_OK)==0; if(killed)N48LOG("Metal 255: dynamic libraries off (kill file)"); });
+    return !killed && n48d255_class()!=Nil && n48v_available();
+}
 static id n48d76_error(NSError **e,NSString *why) {if(e)*e=n48_err(N48V_ERROR,why);return nil;}
-static NSArray *n48d76_validate(id value,NSError **e) {
-    if(![value isKindOfClass:[NSArray class]] || ![value count] || [value count]>N48D76_MAX_FUNCTIONS)return n48d76_error(e,@"Metal 76: invalid dynamic definition count");
-    NSMutableSet *names=[NSMutableSet set];uint64_t total=0;
-    for(id row in value) {
-        if(![row isKindOfClass:[NSDictionary class]])return n48d76_error(e,@"Metal 76: invalid dynamic definition");
-        id symbol=row[@"symbol"],ll=row[@"ll"],sha=row[@"sha256"];
-        if(![symbol isKindOfClass:[NSString class]] || ![ll isKindOfClass:[NSString class]] || ![sha isKindOfClass:[NSString class]])return n48d76_error(e,@"Metal 76: invalid dynamic fields");
-        NSData *nm=[symbol dataUsingEncoding:NSUTF8StringEncoding],*data=[ll dataUsingEncoding:NSUTF8StringEncoding];
-        if(!n48d76_symbol(nm.bytes,nm.length) || [names containsObject:symbol] || !data.length || !n48d76_budget(total,data.length) || ![sha isEqual:n48_sha256hex(data)])return n48d76_error(e,@"Metal 76: duplicate/invalid symbol, size or digest");
-        total+=data.length;[names addObject:symbol];
-    }
-    return [value copy];
+// Writes the library's AIR, a dynamic metallib that -newLibraryWithURL: / -newDynamicLibraryWithURL: load again. Metal's own
+// writer asks the device for a GPU architecture slice, which this device does not have (assertion).
+static BOOL n48d255_serialize(id self,SEL _cmd,NSURL *url,NSError **error) {
+    (void)_cmd;
+    if(![url isKindOfClass:[NSURL class]] || !url.isFileURL){n48d76_error(error,@"Metal 255: dynamic library requires a file URL");return NO;}
+    NSData *air=((id(*)(id,SEL))objc_msgSend)(self,sel_registerName("airData"));
+    if(![air isKindOfClass:[NSData class]] || air.length<4 || air.length>N48D76_MAX_BYTES){n48d76_error(error,@"Metal 255: dynamic library has no AIR to write");return NO;}
+    return [air writeToURL:url options:NSDataWritingAtomic error:error];
 }
-@implementation N48DynamicLibrary76
-- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)error {
-    if(!url.isFileURL || !n48d76_validate(self.definitions,error))return NO;
-    NSDictionary *record=@{@"format":@"N48-AIR-DYNAMIC",@"version":@1,@"abi":@2,@"installName":self.installName,@"definitions":self.definitions};
-    NSData *data=[NSJSONSerialization dataWithJSONObject:record options:0 error:error];
-    if(!data || data.length>N48D76_MAX_BYTES){n48d76_error(error,@"Metal 76: serialized dynamic library exceeds limit");return NO;}
-    return [data writeToURL:url options:NSDataWritingAtomic error:error];
+static BOOL n48d255_serialize_opt(id self,SEL _cmd,NSURL *url,NSUInteger options,NSError **error) { (void)options; return n48d255_serialize(self,_cmd,url,error); }
+static Class n48d255_class(void) {
+    static Class cls; static dispatch_once_t once;
+    dispatch_once(&once,^{
+        Class base=objc_getClass("_MTLDynamicLibrary");
+        if(!base || !class_getInstanceMethod(base,sel_registerName("initWithLibrary:binaryData:device:error:")) || !class_getInstanceMethod(base,sel_registerName("airData"))){N48LOG("Metal 255: _MTLDynamicLibrary missing; dynamic libraries off");return;}
+        Class c=objc_allocateClassPair(base,"N48DynamicLibrary255",0);if(!c){cls=objc_getClass("N48DynamicLibrary255");return;}
+        class_addMethod(c,sel_registerName("serializeToURL:error:"),(IMP)n48d255_serialize,"c32@0:8@16^@24");
+        class_addMethod(c,sel_registerName("serializeToURL:options:error:"),(IMP)n48d255_serialize_opt,"c40@0:8@16Q24^@32");
+        objc_registerClassPair(c);cls=c;
+    });
+    return cls;
 }
-@end
+// Libraries made in this process, by install name (weak: the application owns them).
+static NSMapTable *n48d255_registry; static NSLock *n48d255_lock;
+static void n48d255_register(id lib) {
+    static dispatch_once_t once; dispatch_once(&once,^{ n48d255_registry=[NSMapTable strongToWeakObjectsMapTable]; n48d255_lock=[NSLock new]; });
+    NSString *name=[lib installName];if(![name isKindOfClass:[NSString class]] || !name.length)return;
+    [n48d255_lock lock];[n48d255_registry setObject:lib forKey:name];[n48d255_lock unlock];
+}
+static id n48d255_registered(NSString *name) {
+    if(!n48d255_lock)return nil;[n48d255_lock lock];id lib=[n48d255_registry objectForKey:name];[n48d255_lock unlock];return lib;
+}
 static id n48v_dynamic_from_library(id dev,id<MTLLibrary> library,NSError **error) {
-    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 76: dynamic libraries refused; dynamic MTLLibrary function AIR extraction unproven");
-    if([library device]!=dev || [library type]!=MTLLibraryTypeDynamic)return n48d76_error(error,@"Metal 76: requires local dynamic MTLLibrary");
-    // M78: MTLLibraryTypeDynamic cannot vend MTLFunction objects (SDK contract).
-    // A verified library-level AIR reader is required before enabling this path.
-    return n48d76_error(error,@"Metal 78: dynamic library-level AIR extraction unavailable");
+    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 255: dynamic libraries unavailable (translator or kill file)");
+    if(!library || [library device]!=dev || [library type]!=MTLLibraryTypeDynamic)return n48d76_error(error,@"Metal 255: requires a dynamic MTLLibrary of this device");
+    if(![[library installName] length])return n48d76_error(error,@"Metal 255: dynamic library without install name");
+    NSError *e=nil;
+    id lib=((id(*)(id,SEL,id,id,id,NSError **))objc_msgSend)([n48d255_class() alloc],sel_registerName("initWithLibrary:binaryData:device:error:"),library,dispatch_data_empty,dev,&e);
+    if(!lib)return n48d76_error(error,e?[NSString stringWithFormat:@"Metal 255: %@",e.localizedDescription]:@"Metal 255: dynamic library creation failed");
+    n48d255_register(lib);
+    N48LOG("Metal 255: dynamic library '%s' (%lu exported)",[[lib installName] UTF8String],(unsigned long)[(NSArray *)((id(*)(id,SEL))objc_msgSend)(lib,sel_registerName("exportedFunctions")) count]);
+    return lib;
 }
 static id n48v_dynamic_from_url(id dev,NSURL *url,NSError **error) {
-    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 76: dynamic library loading disabled pending extraction probe");
-    if(!url.isFileURL)return n48d76_error(error,@"Metal 76: dynamic library requires a file URL");
-    // Bound the read itself (not just the parsed object). No mapped untrusted file.
-    NSFileHandle *file=[NSFileHandle fileHandleForReadingFromURL:url error:error];if(!file)return nil;
-    NSData *data=[file readDataUpToLength:N48D76_MAX_BYTES+1 error:error];[file closeFile];
-    if(!data || data.length>N48D76_MAX_BYTES)return n48d76_error(error,@"Metal 76: dynamic file too large");
-    id record=[NSJSONSerialization JSONObjectWithData:data options:0 error:error];
-    if(![record isKindOfClass:[NSDictionary class]] || ![record[@"format"] isEqual:@"N48-AIR-DYNAMIC"] || ![record[@"version"] isEqual:@1] || ![record[@"abi"] isEqual:@2])return n48d76_error(error,@"Metal 76: invalid dynamic format/version/ABI");
-    id install=record[@"installName"];if(![install isKindOfClass:[NSString class]] || ![install length] || [install length]>4096)return n48d76_error(error,@"Metal 76: invalid install name");
-    NSArray *valid=n48d76_validate(record[@"definitions"],error);if(!valid)return nil;
-    N48DynamicLibrary76 *d=[N48DynamicLibrary76 new];d.device=dev;d.installName=install;d.definitions=valid;return d;
+    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 255: dynamic libraries unavailable (translator or kill file)");
+    if(![url isKindOfClass:[NSURL class]] || !url.isFileURL)return n48d76_error(error,@"Metal 255: dynamic library requires a file URL");
+    NSError *e=nil;id<MTLLibrary> library=[dev newLibraryWithURL:url error:&e];
+    if(!library)return n48d76_error(error,e?[NSString stringWithFormat:@"Metal 255: %@",e.localizedDescription]:@"Metal 255: cannot load dynamic library file");
+    return n48v_dynamic_from_library(dev,library,error);
 }
+// @executable_path / @loader_path = the main executable's folder (Metal resolves both against the application).
+static NSString *n48d255_path(NSString *installName) {
+    NSString *exe=[[[NSBundle mainBundle] executablePath] stringByDeletingLastPathComponent];
+    for(NSString *prefix in @[@"@executable_path/",@"@loader_path/"])if([installName hasPrefix:prefix])return exe?[exe stringByAppendingPathComponent:[installName substringFromIndex:prefix.length]]:nil;
+    return [installName isAbsolutePath]?installName:nil;
+}
+static id n48d255_find(id dev,NSString *name,NSArray *preload) {
+    for(id lib in preload)if([[lib installName] isEqual:name])return lib;
+    id lib=n48d255_registered(name);if(lib && [lib device]==dev)return lib;
+    NSString *path=n48d255_path(name);if(!path || access(path.fileSystemRepresentation,R_OK)!=0)return nil;
+    return n48v_dynamic_from_url(dev,[NSURL fileURLWithPath:path],NULL);
+}
+// LLVM text of a dynamic library: the first bitcode wrapper inside its metallib, printed once and kept with the library.
+static NSString *n48d255_text(id lib,NSError **error) {
+    static char key;NSString *have=objc_getAssociatedObject(lib,&key);if(have)return have;
+    NSData *air=((id(*)(id,SEL))objc_msgSend)(lib,sel_registerName("airData"));
+    if(![air isKindOfClass:[NSData class]] || air.length<16 || air.length>N48D76_MAX_BYTES)return n48d76_error(error,@"Metal 255: dynamic library has no AIR");
+    const uint8_t *b=air.bytes;size_t n=air.length,at=SIZE_MAX;
+    for(size_t i=0;i+16<=n;i++)if(b[i]==0xde&&b[i+1]==0xc0&&b[i+2]==0x17&&b[i+3]==0x0b){at=i;break;}
+    if(at==SIZE_MAX)return n48d76_error(error,@"Metal 255: no bitcode in dynamic library");
+    uint32_t off,size;memcpy(&off,b+at+8,4);memcpy(&size,b+at+12,4);
+    if((uint64_t)off+size>n-at || !n48x_air_size_ok((size_t)off+size))return n48d76_error(error,@"Metal 255: dynamic library bitcode out of range");
+    static n48x_reader reader;static dispatch_once_t once;static int ready;static char reason[256];
+    dispatch_once(&once,^{ ready=n48x_reader_load(&reader,N48X_GPUC_BASE,NULL,reason,sizeof reason)==0; });
+    if(!ready)return n48d76_error(error,[NSString stringWithUTF8String:reason]);
+    char *text=NULL,why[256]="";size_t len=0;
+    if(n48x_reader_print(&reader,b+at,(size_t)off+size,&text,&len,why,sizeof why) || len>N48X_MAX_LL){free(text);return n48d76_error(error,[NSString stringWithUTF8String:why]);}
+    NSString *s=[[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];free(text);
+    if(!s)return n48d76_error(error,@"Metal 255: invalid dynamic library text");
+    objc_setAssociatedObject(lib,&key,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return s;
+}
+static NSArray *n48d255_imports(id obj) {
+    SEL s=sel_registerName("importedLibraries");if(![obj respondsToSelector:s])return nil;
+    id a=((id(*)(id,SEL))objc_msgSend)(obj,s);return [a isKindOfClass:[NSArray class]]?a:nil;
+}
+static BOOL n48v_dynamic_wanted(id fn) { return fn && [n48d255_imports(fn) count]>0; }
 static id n48v_dynamic_resolve(id pipeline,id dev,id fn,id preload,unsigned stage,NSError **error) {
-    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 76: preloaded dynamic libraries refused pending extraction probe");
-    if(!fn || [fn device]!=dev || [fn patchType]!=MTLPatchTypeNone)return n48d76_error(error,@"Metal 76: invalid dynamic entry/stage");
-    NSMutableArray *deps=[NSMutableArray array];NSMutableDictionary *seen=[NSMutableDictionary dictionary];
-    for(id value in preload) {
-        if(![value isKindOfClass:[N48DynamicLibrary76 class]] || [value device]!=dev)return n48d76_error(error,@"Metal 76: foreign preloaded library");
-        for(NSDictionary *row in [value definitions]) {
-            NSString *name=row[@"symbol"];
-            if(seen[name] && ![seen[name] isEqual:row[@"sha256"]])return n48d76_error(error,@"Metal 76: ambiguous external definition");
-            if(!seen[name]){[deps addObject:row];seen[name]=row[@"sha256"];}
-        }
+    if(!n48v_dynamic_ready())return n48d76_error(error,@"Metal 255: dynamic libraries unavailable (translator or kill file)");
+    if(!fn || [fn device]!=dev || [fn patchType]!=MTLPatchTypeNone)return n48d76_error(error,@"Metal 255: invalid dynamic entry/stage");
+    Class cls=objc_getClass("_MTLDynamicLibrary");
+    if(preload && ![preload isKindOfClass:[NSArray class]])return n48d76_error(error,@"Metal 255: invalid preloaded libraries");
+    for(id lib in preload)if(![lib isKindOfClass:cls] || [lib device]!=dev)return n48d76_error(error,@"Metal 255: foreign preloaded library");
+    // Preloaded libraries first (in order), then what the entry imports, then what those import; each library once.
+    NSMutableArray *libs=[NSMutableArray array],*names=[NSMutableArray array];NSMutableSet *have=[NSMutableSet set];
+    for(id lib in preload)if(![libs containsObject:lib]){[libs addObject:lib];if([lib installName])[have addObject:[lib installName]];}
+    [names addObjectsFromArray:n48d255_imports(fn)];for(id lib in libs)[names addObjectsFromArray:n48d255_imports(lib)];
+    while(names.count){
+        NSString *name=names.firstObject;[names removeObjectAtIndex:0];
+        if(![name isKindOfClass:[NSString class]] || [have containsObject:name])continue;
+        id lib=n48d255_find(dev,name,preload);
+        if(!lib)return n48d76_error(error,[NSString stringWithFormat:@"Metal 255: dynamic library '%@' not found (preload it or keep it alive)",name]);
+        if(libs.count>=N48D255_MAX_LIBS)return n48d76_error(error,@"Metal 255: too many dynamic libraries");
+        [libs addObject:lib];[have addObject:name];[names addObjectsFromArray:n48d255_imports(lib)];
     }
-    if(!n48d76_validate(deps,error) || !n48v_available())return nil;
+    if(!libs.count)return n48d76_error(error,@"Metal 255: no dynamic library to link");
+    NSMutableArray *deps=[NSMutableArray array];uint64_t total=0;
+    for(id lib in libs){
+        NSString *t=n48d255_text(lib,error);if(!t)return nil;
+        NSUInteger bytes=[t lengthOfBytesUsingEncoding:NSUTF8StringEncoding];if(!n48d76_budget(total,bytes))return n48d76_error(error,@"Metal 255: dynamic libraries too large");total+=bytes;
+        [deps addObject:@{@"symbol":[NSString stringWithFormat:@"dylib_%lu",(unsigned long)deps.count],@"ll":t}];
+    }
     NSString *ll=n48_mesh_air(fn,error);if(!ll)return nil;
     NSData *req=[NSJSONSerialization dataWithJSONObject:@{@"version":@1,@"mode":@"external",@"ll":ll,@"deps":deps,@"raster_samples":@(stage==2?0:n48_tl_rsc)} options:0 error:error];if(!req)return nil;
     N48MeshJob j={.request=req.bytes,.length=req.length};pthread_t thread;pthread_attr_t attr;pthread_attr_init(&attr);int rc=pthread_attr_setstacksize(&attr,8u*1024u*1024u);if(!rc)rc=pthread_create(&thread,&attr,n48v_worker,&j);pthread_attr_destroy(&attr);
-    if(rc)return n48d76_error(error,@"Metal 76: dynamic translator worker failed");pthread_join(thread,NULL);
+    if(rc)return n48d76_error(error,@"Metal 255: dynamic translator worker failed");pthread_join(thread,NULL);
     NSData *blob=nil;NSDictionary *meta=nil;
     if(!j.rc){blob=[NSData dataWithBytes:j.blob length:j.blobLen];meta=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:j.meta length:j.metaLen] options:0 error:error];}
     n48v_xlib.freep(j.blob,j.blobLen);n48v_xlib.freep(j.meta,j.metaLen);
-    if(j.rc)return n48d76_error(error,[NSString stringWithUTF8String:j.why]);
+    if(j.rc){N48LOG("Metal 255: link of '%s' failed: %s",[[fn name] UTF8String],j.why);return n48d76_error(error,[NSString stringWithFormat:@"Metal 255: %s",j.why]);}
     if(!blob || !meta)return nil;
-    // Retain the exact definition set for the pipeline's lifetime.
-    static char key;objc_setAssociatedObject(pipeline,&key,[preload copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // The pipeline keeps the libraries it was linked with.
+    static char key;objc_setAssociatedObject(pipeline,&key,[libs copy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    N48LOG("Metal 255: '%s' linked with %lu dynamic librar%s",[[fn name] UTF8String],(unsigned long)libs.count,libs.count==1?"y":"ies");
     return n48_mesh_function(dev,[fn name],blob,@{@"offset":@0,@"length":@(blob.length),@"meta":meta},stage==2?MTLFunctionTypeKernel:stage==0?MTLFunctionTypeVertex:MTLFunctionTypeFragment);
 }

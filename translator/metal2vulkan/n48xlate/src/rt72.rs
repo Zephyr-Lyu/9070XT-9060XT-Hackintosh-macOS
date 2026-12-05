@@ -12,6 +12,9 @@ fn check_source(ll:&str)->Result<(),String> {
     for bad in ["_intersection_query.","get_instance_count_instance_acceleration_structure","get_primitive_acceleration_structure_instance_acceleration_structure"] {
         if ll.contains(bad){return Err(format!("M72: explicit query/shadow accessor {bad} is outside the packaged contract"));}
     }
+    check_calls(ll)
+}
+fn check_calls(ll:&str)->Result<(),String> {
     for l in ll.lines().filter(|l|l.contains("call ") && l.contains("@air.intersect.")) {
         let tail=l.split("@air.intersect.").nth(1).unwrap();let (tags,rest)=tail.split_once('(').ok_or("M72: malformed intersect")?;
         if tags.split('.').any(|t|!matches!(t,"instancing"|"triangle_data"|"world_space_data")) {return Err(format!("M72: unsupported intersect family {tags}"));}
@@ -110,9 +113,18 @@ fn package(request:&[u8])->Result<(Vec<u8>,Vec<u8>),String> {
     if !matches!(stage,"kernel"|"vertex"|"fragment"){return Err("M72: invalid stage".into());}
     let selected=crate::mesh::select(ll,entry,stage)?;
     let (san,layout)=sanitize_ll_text_with_datalayout(&selected);
-    check_source(&san)?;
+    // Metal 262: motion intersects become helpers built on the explicit query intrinsics; the source itself may still not use those.
+    let (motion_san,motion)=crate::motion262::rewrite(&san,entry,stage)?;
+    if motion {
+        for bad in ["_intersection_query.","get_instance_count_instance_acceleration_structure","get_primitive_acceleration_structure_instance_acceleration_structure"] {
+            if san.contains(bad){return Err(format!("M72: explicit query/shadow accessor {bad} is outside the packaged contract"));}
+        }
+        check_calls(&motion_san)?;
+    } else {check_source(&san)?;}
+    let san=motion_san;
     let arguments=entry_args(&san,entry,stage)?;
     let table_nodes:Vec<String>=arguments.into_iter().filter(|l|l.contains("!\"air.intersection_function_table\"")).map(str::to_string).collect();
+    if motion && !table_nodes.is_empty(){return Err("Metal 262: motion ray queries with an intersection function table are not carried".into());}
     if !table_nodes.is_empty() && san.lines().any(|l| l.contains("call ") && l.contains("@air.intersect.") && !l.contains("@air.intersect.instancing.")) {return Err("M72: primitive intersection tables require an instance-AS shader".into());}
     let san=primitive_queries(&san)?;
     let mut required_buffers=std::collections::BTreeSet::new();
@@ -162,12 +174,14 @@ fn package(request:&[u8])->Result<(Vec<u8>,Vec<u8>),String> {
     // mapping for that root. OpConvertUToAccelerationStructureKHR = 4447.
     if address_as && !records {return Err("M76: buffer-carried acceleration structures are unsupported, including mixed direct/address roots".into());}
     if records && address_as && !tables.is_empty(){return Err("M99: address-root intersection tables require per-root extent validation".into());}
+    if motion && (address_as || as_bindings.is_empty()){return Err("Metal 262: motion ray queries need a directly bound acceleration structure".into());}
     let signature=1u32 | if san.contains(".triangle_data"){2}else{0} | if san.contains(".world_space_data"){4}else{0};
     if as_bindings.is_empty() {
         if !address_as || !tables.is_empty(){return Err("M99: address-only queries require an AS root and no intersection table".into());}
         meta["rt99"]=json!({"as_record_abi":1});
     } else {
     meta["rt72"]=json!({"version":1,"as_binding":as_bindings[0],"tables":tables,"signature":signature,"buffers":required_buffers,"functions":candidates.iter().enumerate().map(|(i,(n,_))|json!({"name":n,"id":i+1})).collect::<Vec<_>>()});
+    if motion {meta["rt72"]["motion"]=json!(crate::motion262::MOTION_SLOT);}
     }
     Ok((spv,serde_json::to_vec(&meta).map_err(|e|e.to_string())?))
 }
@@ -316,5 +330,24 @@ mod m99_tests {
             assert!(b.is_null() && m.is_null() && nb==0 && nm==0);
         }
         assert!(package(&serde_json::to_vec(&json!({"ll":src,"entry":"k"})).unwrap()).unwrap_err().contains("mixed direct/address roots"));
+    }
+}
+#[cfg(test)]
+mod motion262_tests {
+    use super::*;
+    fn run(ll:&str,entry:&str)->(String,Value) {
+        let (spv,meta)=package(&serde_json::to_vec(&json!({"ll":ll,"entry":entry,"stage":"kernel","functions":[]})).unwrap()).unwrap();
+        let tmp=std::env::temp_dir().join(format!("m262-{:?}",std::thread::current().id()));std::fs::create_dir_all(&tmp).unwrap();
+        if let Ok(dir)=std::env::var("N48X_M262_DUMP"){std::fs::write(std::path::Path::new(&dir).join(format!("{entry}.spv")),&spv).unwrap();}
+        metal2vulkan::tools::spirv_val_bytes(&spv,&tmp).unwrap();
+        (metal2vulkan::disassemble(&spv).unwrap(),serde_json::from_slice(&meta).unwrap())
+    }
+    #[test] fn primitive_motion_intersect_becomes_a_box_query() {
+        let (asm,meta)=run(include_str!("../../../../metal3/motion/kp.ll"),"kp");
+        assert!(asm.contains("OpRayQueryGenerateIntersectionKHR"),"{asm}");assert_eq!(meta["rt72"]["motion"],30);
+    }
+    #[test] fn instanced_motion_intersect_becomes_a_box_query() {
+        let (asm,meta)=run(include_str!("../../../../metal3/motion/ki.ll"),"ki");
+        assert!(asm.contains("OpRayQueryGenerateIntersectionKHR"),"{asm}");assert_eq!(meta["rt72"]["motion"],30);
     }
 }

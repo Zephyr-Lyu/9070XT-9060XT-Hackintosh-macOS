@@ -1129,6 +1129,34 @@ pub(in crate::passes) fn lower_simd_op(
             vec![Operand::IdRef(width)],
         )]));
     }
+    // Metal 267: the call forms MetalPerformancePrimitives code uses inside functions (kernel parameters carry the same facts).
+    // A Metal SIMD-group is 32 lanes (get_simdgroup_size answers 32): lane = subgroup lane & 31, group = local index >> 5.
+    if (name.starts_with("air.get_thread_index_in_simdgroup.") || name.starts_with("air.get_simdgroup_index_in_threadgroup."))
+        && args.is_empty()
+    {
+        let Some(width) = int_scalar_width(ctx, rty) else {
+            return Err(format!("{name} result is not a scalar integer"));
+        };
+        let mut insts = Vec::new();
+        let uint = ctx.ty_uint();
+        let value = if name.starts_with("air.get_thread_index_in_simdgroup.") {
+            let lane = subgroup_lane_index_u32(ctx, &mut insts);
+            metal_simd_lane_local_u32(ctx, lane, &mut insts)
+        } else {
+            if !matches!(ctx.stage, Stage::Kernel) {
+                return Err(format!("{name} outside a kernel"));
+            }
+            let var = local_invocation_index_input_var(ctx, uint);
+            let index = ctx.module.fresh_id();
+            insts.push(Instruction::new(Op::Load, Some(uint), Some(index), vec![Operand::IdRef(var)]));
+            let group = ctx.module.fresh_id();
+            insts.push(Instruction::new(Op::ShiftRightLogical, Some(uint), Some(group), vec![Operand::IdRef(index), Operand::IdRef(ctx.const_uint(5))]));
+            group
+        };
+        let op = if width == 32 { Op::CopyObject } else { Op::UConvert };
+        insts.push(Instruction::new(op, Some(rty), Some(res), vec![Operand::IdRef(value)]));
+        return Ok(Some(insts));
+    }
     if name == "air.quad_is_first" && args.is_empty() {
         if !is_bool_type(ctx, rty) {
             return Err(format!("{name} result type is not bool"));

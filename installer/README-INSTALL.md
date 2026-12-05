@@ -42,6 +42,22 @@ pick them once more after that update.
 
 It refuses to run (and changes nothing) on a Mac where the driver was installed by hand, or where OpenCore Vault is on.
 
+## Updating to a newer release (rc7f and later)
+
+Open the new release's **RDNA4 Install**. When the driver is already installed by RDNA4 Install, it offers **Update** instead of a
+new install. You choose the EFI you start from, as for an install (the one whose driver kext is running now is listed first and
+preselected; another one gets a clear warning). It shows the list of parts that differ (kernel, Metal, services, ...), replaces only those, and asks for one restart.
+No RDNA4 Uninstall and no second restart are needed any more.
+
+- Kept: the OpenCore backup from the first install (RDNA4 Uninstall still restores exactly that one), this Mac's signing key, Lilu
+  and AMFIAnchor (an update never touches them), your RDNA4 Settings choices, your application lists, the boot guard's state, and
+  every driver NVRAM switch that already has a value.
+- Every replaced file is copied first to `/Library/Application Support/RDNA4/update-backup/<date>/` (the two newest are kept).
+  config.plist is written only if the new release needs other driver boot-args, after a copy in the same folder.
+- From Terminal: `sudo sh "RDNA4 Install.app/Contents/Resources/Installer/n48-install-root.sh" update-plan /Volumes/EFI "<...>/Installer"` shows
+  the changes; `update` instead of `update-plan` makes them.
+- A driver installed by hand (no receipt) cannot be updated this way: install it with RDNA4 Install first.
+
 ## Optional: AV1 hardware decode and Safari on the GPU (system volume)
 
 Three features only work from macOS's **system volume**, which is sealed by default:

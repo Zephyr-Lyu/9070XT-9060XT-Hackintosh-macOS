@@ -1520,11 +1520,19 @@ static void host_release(Bo &b) {
 struct QuarEnt {
     IOBufferMemoryDescriptor *smMd; void *smCpu; uint64_t smBus, smSize;   // a GTT buffer's SysMem
     IOMemoryDescriptor *hmd;                                                 // a host import's prepared descriptor
-    uint64_t *hpages; uint32_t hpageCount, slot, sid; uint64_t size, t; uint8_t gtt, canary;
+    uint64_t *hpages; uint32_t hpageCount, slot, sid; uint64_t size, t; uint8_t gtt, canary, ws;
 };
-static QuarEnt gQuar[n48quar::kMaxEnt];
+static QuarEnt gQuar[n48quar::kMaxEntWide];
 static uint32_t gQuarHead, gQuarN, gQuarLateLogs;
 static uint64_t gQuarBytes, gQuarTotal, gQuarTotalBytes, gQuarChecked, gQuarLate, gQuarEarly, gQuarLastLogNs;
+// 0.1.125: wide quarantine (n48_quar_pure.h). Set once from NVRAM navi48-quarnarrow before any session opens (n1c_set_quar_narrow).
+static volatile UInt32 gQuarNarrow = 0;
+void n1c_set_quar_narrow(bool narrow) { gQuarNarrow = narrow ? 1u : 0u; }
+static inline bool quar_wide() { return gQuarNarrow == 0u; }
+static inline uint32_t quar_cap() { return n48quar::kMaxEntWide; }   // the ring's storage; the narrow switch only lowers the room() limit, so a late switch never re-indexes it
+// What the quarantine could not vouch for (under gCliLock): released at once (narrow WindowServer), early by the cap, host imports (no canary
+// possible: the application owns the pages), GTT buffers held without a canary (shared or above the canary size), and WindowServer's held ones.
+static uint64_t gQuarBypassN, gQuarBypassBytes, gQuarEarlyBytes, gQuarHostN, gQuarHostBytes, gQuarNoCanaryN, gQuarNoCanaryBytes, gQuarWsN, gQuarWsBytes;
 static void quar_free(QuarEnt &e, uint64_t now, bool early) {
     if (e.canary != 0u && e.smCpu != nullptr) {
         uint64_t first = 0;
@@ -1534,8 +1542,11 @@ static void quar_free(QuarEnt &e, uint64_t now, bool early) {
             gQuarLate++;
             if (gQuarLateLogs < n48quar::kLateLogMax) {
                 gQuarLateLogs++;
-                N1C_LOG("QUARANTINE: LATE WRITE into a GTT buffer that slot %u (session %u) had given back: %llu KiB, %llu word(s) changed, the first at offset %#llx, seen %llu ms after the release (late write %llu)",
-                        e.slot, e.sid, (unsigned long long)(e.size >> 10), (unsigned long long)bad, (unsigned long long)first, (unsigned long long)((now - e.t) / 1000000ull), (unsigned long long)gQuarLate);
+                const volatile uint64_t *w = static_cast<const volatile uint64_t *>(e.smCpu);
+                const uint64_t fw = (first / 8u) < (e.size / 8u) ? w[first / 8u] : 0ull;
+                N1C_LOG("QUARANTINE: LATE WRITE into a GTT buffer that slot %u (session %u%s) had given back: %llu KiB, %llu word(s) changed, the first at offset %#llx (now %#llx, bus %#llx), seen %llu ms after the release (late write %llu)",
+                        e.slot, e.sid, e.ws ? ", WindowServer" : "", (unsigned long long)(e.size >> 10), (unsigned long long)bad, (unsigned long long)first, (unsigned long long)fw, (unsigned long long)(e.smBus + first),
+                        (unsigned long long)((now - e.t) / 1000000ull), (unsigned long long)gQuarLate);
             }
         }
     }
@@ -1543,47 +1554,55 @@ static void quar_free(QuarEnt &e, uint64_t now, bool early) {
     else if (e.hmd != nullptr) { e.hmd->complete(); e.hmd->release(); }
     if (e.hpages != nullptr) IOFree(e.hpages, (vm_size_t)e.hpageCount * sizeof(uint64_t));
     gQuarBytes = gQuarBytes >= e.size ? gQuarBytes - e.size : 0ull;
-    if (early) gQuarEarly++;
+    if (early) { gQuarEarly++; gQuarEarlyBytes += e.size; }
     memset(&e, 0, sizeof(e));
 }
 static void quar_drain() {
     const uint64_t now = now_ns();
     bool any = false;
-    while (gQuarN != 0u && n48quar::due(now, gQuar[gQuarHead].t, n48quar::kHoldNs)) {
+    const bool wide = quar_wide();
+    while (gQuarN != 0u && n48quar::due(now, gQuar[gQuarHead].t, n48quar::hold_ns(wide))) {
         quar_free(gQuar[gQuarHead], now, false);
-        gQuarHead = n48quar::ring_at(gQuarHead, 1u, n48quar::kMaxEnt); gQuarN--; any = true;
+        gQuarHead = n48quar::ring_at(gQuarHead, 1u, quar_cap()); gQuarN--; any = true;
     }
     if (any && n48quar::due(now, gQuarLastLogNs, n48quar::kSummaryNs)) {
         gQuarLastLogNs = now;
-        N1C_LOG("quarantine: %llu buffer(s) (%llu MiB) of application sessions held %llu s before their release so far; %llu checked with a canary, %llu LATE WRITE(S), %llu released early (cap); holding %u (%llu KiB) now",
-                (unsigned long long)gQuarTotal, (unsigned long long)(gQuarTotalBytes >> 20), (unsigned long long)(n48quar::kHoldNs / 1000000000ull), (unsigned long long)gQuarChecked,
-                (unsigned long long)gQuarLate, (unsigned long long)gQuarEarly, gQuarN, (unsigned long long)(gQuarBytes >> 10));
+        N1C_LOG("quarantine (%s): %llu buffer(s) (%llu MiB) held %llu s before their release so far (WindowServer %llu / %llu MiB); %llu checked with a canary, %llu LATE WRITE(S); holding %u (%llu KiB) now",
+                wide ? "wide" : "narrow", (unsigned long long)gQuarTotal, (unsigned long long)(gQuarTotalBytes >> 20), (unsigned long long)(n48quar::hold_ns(wide) / 1000000000ull),
+                (unsigned long long)gQuarWsN, (unsigned long long)(gQuarWsBytes >> 20), (unsigned long long)gQuarChecked,
+                (unsigned long long)gQuarLate, gQuarN, (unsigned long long)(gQuarBytes >> 10));
+        N1C_LOG("quarantine NOT vouched for: released early (cap) %llu (%llu MiB), host imports %llu (%llu MiB), GTT without canary %llu (%llu MiB), released at once %llu (%llu MiB)",
+                (unsigned long long)gQuarEarly, (unsigned long long)(gQuarEarlyBytes >> 20),
+                (unsigned long long)gQuarHostN, (unsigned long long)(gQuarHostBytes >> 20), (unsigned long long)gQuarNoCanaryN, (unsigned long long)(gQuarNoCanaryBytes >> 20),
+                (unsigned long long)gQuarBypassN, (unsigned long long)(gQuarBypassBytes >> 20));
     }
 }
 static void quar_push(Session *s, Bo &b) {
     quar_drain();
     const uint64_t now = now_ns();
-    while (!n48quar::room(gQuarN, gQuarBytes, b.size)) {
+    const bool wide = quar_wide();
+    while (!n48quar::room(gQuarN, gQuarBytes, b.size, n48quar::max_ent(wide), n48quar::max_bytes(wide))) {
         quar_free(gQuar[gQuarHead], now, true);
-        gQuarHead = n48quar::ring_at(gQuarHead, 1u, n48quar::kMaxEnt); gQuarN--;
+        gQuarHead = n48quar::ring_at(gQuarHead, 1u, quar_cap()); gQuarN--;
     }
-    QuarEnt &e = gQuar[n48quar::ring_tail(gQuarHead, gQuarN, n48quar::kMaxEnt)];
+    QuarEnt &e = gQuar[n48quar::ring_tail(gQuarHead, gQuarN, quar_cap())];
     memset(&e, 0, sizeof(e));
-    e.size = b.size; e.t = now; e.slot = s->slot; e.sid = s->id;
+    e.size = b.size; e.t = now; e.slot = s->slot; e.sid = s->id; e.ws = s->ws ? 1u : 0u;
+    if (s->ws) { gQuarWsN++; gQuarWsBytes += b.size; }
     e.hpages = b.hpages; e.hpageCount = b.hpageCount; b.hpages = nullptr; b.hpageCount = 0;
     if (b.kind == kBoGtt) {
         e.gtt = 1u; e.smMd = b.sm.md; e.smCpu = b.sm.cpu; e.smBus = b.sm.bus; e.smSize = b.sm.size;
         b.sm = amdgpu::SysMem{};
         const uint64_t n = e.size <= e.smSize ? e.size : e.smSize;
-        if (n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n)) { e.size = n; n48quar::canary_fill(e.smCpu, n); e.canary = 1u; }
-    } else { e.hmd = b.hmd; b.hmd = nullptr; }
+        if (n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) { e.size = n; n48quar::canary_fill(e.smCpu, n); e.canary = 1u; }
+        else { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
+    } else { e.hmd = b.hmd; b.hmd = nullptr; gQuarHostN++; gQuarHostBytes += e.size; }
     gQuarN++; gQuarBytes += e.size; gQuarTotal++; gQuarTotalBytes += e.size;
 }
 // The ONE place a BO's system memory goes back after its GPU mappings are gone.
 static void sys_give_back(Session *s, Bo &b) {
-    if (n48quar::wanted(apps_on(), s->ws)) quar_push(s, b);
-    else if (b.kind == kBoGtt) gtt_release(b);
-    else host_release(b);
+    if (n48quar::wanted(apps_on(), s->ws, quar_wide())) quar_push(s, b);
+    else { gQuarBypassN++; gQuarBypassBytes += b.size; if (b.kind == kBoGtt) gtt_release(b); else host_release(b); }
 }
 // The VRAM a BO held goes back to its pool: take it off the budget too (0.0.627). Caller holds gCliLock.
 static inline void budget_release(Bo &b) {
@@ -2302,16 +2321,26 @@ IOReturn n1c_shadow_seed(const N1cRef &ref, uint64_t op, uint64_t handle, uint64
     return rc;
 }
 
+// 0.1.126: PRT ranges, CLEAR and REPLACE (Vulkan sparse resources). OFF only with the boot-arg navi48-noprt=1 (the pre-0.1.126 rules).
+static bool prt_allowed() {
+    static volatile int cached = -1;
+    if (cached < 0) { uint32_t v = 0; cached = (PE_parse_boot_argn("navi48-noprt", &v, sizeof(v)) && v == 1u) ? 0 : 1; }
+    return cached == 1;
+}
+
 IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
+    const bool prtOk = prt_allowed();
     const VaReq q = gemva_check(in->operation, in->handle, in->_pad, in->flags, in->va_address, in->offset_in_bo, in->map_size,
-                                in->vm_timeline_point, in->vm_timeline_syncobj_out, in->num_syncobj_handles, in->input_fence_syncobj_handles);
+                                in->vm_timeline_point, in->vm_timeline_syncobj_out, in->num_syncobj_handles, in->input_fence_syncobj_handles, prtOk);
     if (q.rc != kOk) return (IOReturn)q.rc;
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
     IOReturn rc = kIOReturnSuccess;
+    const bool noBo = in->operation == N48N_VA_OP_CLEAR || (in->flags & N48N_VM_PAGE_PRT) != 0u;   // 0.1.126 (gemva_check: only with prtOk)
+    const bool repl = in->operation == N48N_VA_OP_REPLACE;
     do {
-        if (id_live(s->boUsed,N48N_MAX_BOS-1,in->handle) &&
+        if (!noBo && id_live(s->boUsed,N48N_MAX_BOS-1,in->handle) &&
             n48retain::bo_frozen(s->dpPause.attached, s->bo[in->handle].pinMask!=0u, s->bo[in->handle].pinLeak!=0u)) {   // 0.0.813 (M2): was every handle once retained
             IOLockLock(gCliLock); dp_pause_retain(s,N48DP_F_RELEASE); IOLockUnlock(gCliLock);
             rc=kIOReturnBusy; break; // never change a retained DP BO's GPU mappings
@@ -2324,10 +2353,61 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
         }
         const uint32_t gate = gpu_gate(s);
         if (gate != kOk) { rc = (IOReturn)gate; break; }
+        PtMem mem{ s };
+        if (noBo || repl) {
+            // 0.1.126: CLEAR, REPLACE (BO or PRT) and a PRT MAP. A BO's REPLACE checks the BO like MAP does.
+            Bo *bp = nullptr;
+            if (!noBo) {
+                if (!id_live(s->boUsed, N48N_MAX_BOS - 1, in->handle)) { rc = kIOReturnNotFound; break; }
+                bp = &s->bo[in->handle];
+                if (!range_in_bo(in->offset_in_bo, in->map_size, bp->size)) { rc = kIOReturnBadArgument; break; }
+            }
+            if (in->operation != N48N_VA_OP_CLEAR && n48uqs::map_refused(mes_userq_mode(), s->ws, q.stripped, in->map_size)) { rc = kIOReturnBadArgument; break; }
+            const bool mapNew = in->operation != N48N_VA_OP_CLEAR;
+            if (in->operation == N48N_VA_OP_MAP && va_overlap(s->maps, s->mapsHi, q.stripped, in->map_size) >= 0) { rc = kIOReturnBadArgument; break; }
+            const bool carve = in->operation != N48N_VA_OP_MAP;
+            const bool touched = carve && va_overlap(s->maps, s->mapsHi, q.stripped, in->map_size) >= 0;
+            const uint32_t want = (carve ? va_carve_need(s->maps, s->mapsHi, q.stripped, in->map_size) : 0u) + (mapNew ? 1u : 0u);
+            uint32_t slots[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
+            if (va_free_slots(s->maps, kMaxMaps, want, slots) < want) { rc = kIOReturnNoResources; break; }
+            if (touched && !own_wait(s)) { rc = kIOReturnTimeout; break; }   // as UNMAP: never change live mappings under running work
+            uint32_t mf = in->flags;
+            bool host = false, sys = false; uint64_t basePa = 0ull;
+            if (bp != nullptr) {
+                host = bp->kind == kBoHost || (bp->kind == kBoGtt && bp->hpages != nullptr);
+                sys = bp->kind == kBoGtt || host;
+                basePa = host ? 0ull : (sys ? bp->sm.bus : pa_of_mc(bp->mc)) + in->offset_in_bo;
+                mf = (bp->kind == kBoHost) ? host_map_flags(in->flags, bp->hostRO != 0u) : in->flags;
+                if (mf == 0u) { rc = kIOReturnBadArgument; break; }
+            }
+            // Tables first (the only step that can fail), then the software map: a failure leaves both as they were.
+            IOLockLock(gCliLock);
+            uint32_t r = kOk;
+            if (!mapNew) pt_unmap(s->rootPa, q.stripped, in->map_size / kPage, mem);
+            else if (bp == nullptr) r = pt_fill(s->rootPa, q.stripped, in->map_size / kPage, pte_encode(0ull, kPrtLeafFlags), mem);
+            else if (host) r = pt_map_pages(s->rootPa, q.stripped, in->map_size / kPage, bp->hpages + in->offset_in_bo / kPage, leaf_flags(mf, bp->uc, sys), mem);
+            else r = pt_map(s->rootPa, q.stripped, in->map_size / kPage, basePa, leaf_flags(in->flags, bp->uc, sys), mem);
+            IOLockUnlock(gCliLock);
+            if (r != kOk) { rc = (IOReturn)r; break; }
+            uint32_t used = 0;
+            if (carve) {
+                const uint32_t split = va_carve_need(s->maps, s->mapsHi, q.stripped, in->map_size) ? slots[used++] : 0xFFFFFFFFu;
+                va_carve(s->maps, s->mapsHi, q.stripped, in->map_size, split);
+                if (split != 0xFFFFFFFFu && split + 1u > s->mapsHi) s->mapsHi = split + 1u;
+            }
+            if (mapNew) {
+                const uint32_t slot = slots[used];
+                s->maps[slot] = VaEnt{ q.stripped, in->map_size, bp ? in->offset_in_bo : 0ull, bp ? in->handle : 0u, in->flags };
+                if (slot + 1u > s->mapsHi) s->mapsHi = slot + 1u;
+            }
+            amdgpu_hdp_flush(*gCtx->dev);
+            const uint32_t f = sess_flush(s);
+            if (f != kOk) rc = (IOReturn)f;
+            break;
+        }
         if (!id_live(s->boUsed, N48N_MAX_BOS - 1, in->handle)) { rc = kIOReturnNotFound; break; }
         Bo &b = s->bo[in->handle];
         if (!range_in_bo(in->offset_in_bo, in->map_size, b.size)) { rc = kIOReturnBadArgument; break; }
-        PtMem mem{ s };
         if (in->operation == N48N_VA_OP_MAP) {
             if (n48uqs::map_refused(mes_userq_mode(), s->ws, q.stripped, in->map_size)) { rc = kIOReturnBadArgument; break; }   // 0.0.820 (C5 / K2): the queue's reserved megabyte (Mesa starts at 0x200000)
             if (va_overlap(s->maps, s->mapsHi, q.stripped, in->map_size) >= 0) { rc = kIOReturnBadArgument; break; }

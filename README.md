@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7e.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7f.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -328,6 +328,24 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   and an old switch-off is lifted at the next boot and by every install. Applications in `/Volumes/<disk>/Applications` are
   found too. Reported with Logic Pro (missing playhead); whether this was the cause on that Mac is not confirmed.
 - RDNA4 Report holds `windowserver/metal-scanout.txt` (rc7e): the display lines of the whole session, never cut.
+- Update in place (rc7f): when the driver is already installed by RDNA4 Install, the new release's RDNA4 Install offers
+  **Update**. You choose the EFI you start from (the one whose driver kext is running now is listed first and preselected), it
+  shows the parts that differ, replaces only those, and asks for one restart. No RDNA4 Uninstall + second restart any more.
+  Kept: the OpenCore backup of the first install, the signing key, Lilu, AMFIAnchor, RDNA4 Settings choices, application lists,
+  driver NVRAM switches you set. Copies of replaced files: `/Library/Application Support/RDNA4/update-backup`. Details:
+  [installer/README-INSTALL.md](installer/README-INSTALL.md). Installs made from rc7f on also record the EFI's partition UUID
+  (cloned EFIs share one volume UUID, and disk numbers change between starts).
+- Metal 3 features that were still missing (rc7f; Metal 253-264, kernel 0.1.126-0.1.128): per-thread indexed resource arrays,
+  barycentric coordinates, dynamic libraries, raster order groups, programmable sample positions, pull-model interpolation,
+  sparse buffers and textures (residency, min-LOD clamp), primitive motion blur for ray queries, vertex amplification, buffers
+  up to 2 GiB. Each has an off switch file listed in READ FIRST.
+- Metal 4 machine learning and tensors (rc7f; Metal 265-268): the machine learning encoder (runs on MetalPerformanceShadersGraph),
+  tensors in shaders and made inside shaders, MetalPerformancePrimitives matmul2d and convolution2d (correct, simple loops, not
+  fast). Not done: cooperative tensors, reductions, int4/fp8.
+- Electron / older Chromium apps: WebGL and OpenGL drew magenta (rc7f; Metal 269): their GPU process gets no user cache
+  directory, and no OpenGL shader was translated. Now translated in memory. Checked with Electron 12. Off: `/private/tmp/n48m-nonoucd269`.
+- Kernel 0.1.125: memory the card gave back is held 15 s and checked before macOS reuses it (up to 3 GiB for those 15 s), a check
+  against a rare crash under heavy load on the test machine. Old behaviour: `sudo nvram navi48-quarnarrow=1`, restart.
 - Updating keeps the choices made in RDNA4 Settings (installer from rc6z on): RDNA4 Uninstall saves the fan settings and, on
   the RX 9060 XT, the test step; the next RDNA4 Install on the same card puts them back. Before, every update set the RX 9060 XT
   back to step 4, which means software video and a 200 MHz graphics clock until the step was picked again. The first update from

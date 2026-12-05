@@ -237,6 +237,7 @@ void n1c_userq_eop(uint8_t ringId, uint32_t d0);   // 0.0.819 (C5 / K1): an end-
 
 // ---- 0.0.640: GPU-apps stage G4, ordinary user applications (native_g4_pure.h). DEFAULT OFF: boot-args navi48-apps=1 AND navi48-multisession=1, each latched once. -----------------
 bool n1c_apps_enabled();                       // both latches ON
+void n1c_set_quar_narrow(bool narrow);         // 0.1.125: NVRAM navi48-quarnarrow=1 = the narrow (0.1.124) quarantine; set before any session opens
 // Is the process called `comm` (proc_selfname of the opener) on the kernel allow-list? false whenever the role is disabled. The list is empty at every boot and changes only through accel 104.
 // roadmap-4k160 895: keys of the allow-list given at the start of the boot (NVRAM navi48-applist, amd/n48_applist_pure.h). Returns how many are on the list afterwards.
 uint32_t n1c_app_allow_preload(const uint64_t *keys, uint32_t n);

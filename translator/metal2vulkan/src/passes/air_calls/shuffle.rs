@@ -752,6 +752,30 @@ pub(in crate::passes) fn subgroup_local_invocation_id_input_var(ctx: &mut Ctx, u
     var
 }
 
+/// Metal 267: LocalInvocationIndex for a kernel-only intrinsic called from a function (air.get_simdgroup_index_in_threadgroup).
+pub(in crate::passes) fn local_invocation_index_input_var(ctx: &mut Ctx, uint: Word) -> Word {
+    let key = SynthCacheKey::LocalInvocationIndexInputVar;
+    if let Some(&var) = ctx.synth_cache.get(&key) {
+        return var;
+    }
+    if let Some(var) = existing_builtin_input_var(ctx, BuiltIn::LocalInvocationIndex, uint) {
+        ctx.synth_cache.insert(key, var);
+        return var;
+    }
+    let ptr_ty = ctx.ty_ptr(StorageClass::Input, uint);
+    let var = ctx.module.fresh_id();
+    ctx.new_globals.push(Instruction::new(Op::Variable, Some(ptr_ty), Some(var), vec![Operand::StorageClass(StorageClass::Input)]));
+    ctx.module.annotations.push(Instruction::new(
+        Op::Decorate,
+        None,
+        None,
+        vec![Operand::IdRef(var), Operand::Decoration(Decoration::BuiltIn), Operand::BuiltIn(BuiltIn::LocalInvocationIndex)],
+    ));
+    ctx.interface.push(var);
+    ctx.synth_cache.insert(key, var);
+    var
+}
+
 fn decorate_fragment_integer_input_flat(ctx: &mut Ctx, var: Word) {
     if ctx.stage != Stage::Fragment
         || ctx.module.annotations.iter().any(|instruction| {

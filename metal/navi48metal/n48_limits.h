@@ -19,6 +19,15 @@
 #define N48L_MIN_WORKING_SET    (256ull << 20)          /* a cap below this is not believed (a zeroed or corrupt report) */
 #define N48L_INFO_BUDGET_CAP_OFF 176u                   /* n48n_info.reserved[4] (cap low dword), reserved[5] = high dword at 180 */
 #define N48L_BUDGET_VALID       1u                      /* N48N_BUDGET_VALID */
+#define N48L_INFO_GTT_MAX_BO_OFF 80u                    /* n48n_info.gtt_max_bo (uint64) */
+#define N48L_MAX_BUFFER_CEIL    (3584ull << 20)         /* Metal 264: 3.5 GiB, what AMD Macs report; a Vulkan buffer range stays below 4 GiB */
+
+// Metal 264 (5 Dec 2026): -maxBufferLength follows the kernel's largest GTT BO (a CPU-shared buffer is one GTT BO), between the old 1 GiB
+// and 3.5 GiB: kernel 0.1.127 reports 3.5 GiB, older kernels 1 GiB (= the Metal 43..263 answer). 0 = not known: 1 GiB.
+static inline uint64_t n48l_max_buffer(uint64_t gttMaxBo) {
+    if (gttMaxBo <= N48L_MAX_BUFFER_LENGTH) return N48L_MAX_BUFFER_LENGTH;
+    return (gttMaxBo > N48L_MAX_BUFFER_CEIL ? N48L_MAX_BUFFER_CEIL : gttMaxBo) & ~((1ull << 20) - 1u);
+}
 
 // budgetFlags = reserved[3]; capLo / capHi = reserved[4] / reserved[5] of the probe's QueryInfo. 0 = no budget known.
 static inline uint64_t n48l_budget_cap(uint32_t budgetFlags, uint32_t capLo, uint32_t capHi) {

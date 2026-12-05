@@ -335,6 +335,7 @@ pub(in crate::passes) enum SynthCacheKey {
     IntType { bits: u32, signed: bool },
     VecType { elem: Word, lanes: u32 },
     SubgroupLocalInvocationIdInputVar,
+    LocalInvocationIndexInputVar,
 }
 
 struct AirCallBody {
@@ -1576,6 +1577,12 @@ pub(crate) mod loop_budget;
 #[cfg(test)]
 mod lowering_regression_tests;
 mod module_cleanup;
+mod nonuniform;
+pub(crate) use nonuniform::decorate_nonuniform_descriptor_array_indexing;
+mod sparse_residency;
+pub(crate) use sparse_residency::lower_sparse_residency;
+mod raster_order;
+pub(crate) use raster_order::wrap_fragment_entry_in_pixel_interlock;
 mod subgroup_materialize;
 pub(crate) use module_cleanup::{
     drop_dangling_debug, drop_unreferenced_global_variables, drop_unreferenced_scalar_types,

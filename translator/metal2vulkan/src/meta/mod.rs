@@ -146,6 +146,8 @@ pub struct FragMeta {
     pub embedded_samplers: Vec<EmbeddedSampler>,
     pub embedded_arguments: Vec<EmbeddedArgument>,
     pub unsurfaced_embedded_resources: Vec<String>,
+    /// A texture / buffer argument or output carries [[raster_order_group]] (outside an imageblock).
+    pub raster_ordered_args: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1998,6 +2000,11 @@ fn parse_air_fragment_meta_with_nodes(
             other => unmodelled_stage_attributes.push(other.describe()),
         }
     }
+    let raster_ordered_args = [in_ref, out_ref].iter().any(|r| {
+        nodes.get(r).is_some_and(|c| {
+            refs_in(c).iter().any(|a| nodes.get(a).is_some_and(|n| n.contains("\"air.raster_order_group\"")))
+        })
+    });
     let fragment_imageblock = parse_fragment_imageblock(nodes, out_ref, in_ref);
     let render_target_members: Vec<(u32, u32)> = nodes
         .get(&out_ref)
@@ -2291,6 +2298,7 @@ fn parse_air_fragment_meta_with_nodes(
         .collect::<Vec<_>>();
     let argument_buffers = ArgumentBuffers::new(indirect_buffer_struct_refs);
     Some(FragMeta {
+        raster_ordered_args: raster_ordered_args && fragment_imageblock.is_none(),
         input_type_names,
         roles,
         unmodelled_stage_attributes,
