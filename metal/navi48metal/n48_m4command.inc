@@ -911,9 +911,13 @@ API_AVAILABLE(macos(26.0))
     if(!cls || ![event isKindOfClass:cls] || ![event respondsToSelector:@selector(setSignaledValue:)]) {
         N48_M4_COMMAND_REFUSE(@"M81 queue signal requires a framework CPU-signalable shared event");
     }
+    // Metal 270: the signal follows the committed work however long that takes (a first-use pipeline compile at replay can pass
+    // 250 ms: the signal was dropped and the queue marked failed); it gives up after 30 s. Kill: /private/tmp/n48m-nosigwait270.
+    uint64_t waitMS=access("/private/tmp/n48m-nosigwait270",F_OK)==0 ? N48M4D_WAIT_MS : 30000u;
     @synchronized(self) { dispatch_async(_schedule,^{
-        if(dispatch_group_wait(self->_pending,dispatch_time(DISPATCH_TIME_NOW,N48M4D_WAIT_MS*NSEC_PER_MSEC))) {
-            [self n48Timeout:@"M95 signal retirement exceeded 250 ms"];return;
+        if(dispatch_group_wait(self->_pending,dispatch_time(DISPATCH_TIME_NOW,waitMS*NSEC_PER_MSEC))) {
+            N48_ONCE("M95 signal retirement exceeded its wait: event not signalled, queue marked failed");
+            [self n48Timeout:@"M95 signal retirement exceeded its wait"];return;
         }
         @synchronized(self) {
             if(!self->_executionFailure)[(id<MTLSharedEvent>)event setSignaledValue:value];

@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7f.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7g.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -341,7 +341,15 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   up to 2 GiB. Each has an off switch file listed in READ FIRST.
 - Metal 4 machine learning and tensors (rc7f; Metal 265-268): the machine learning encoder (runs on MetalPerformanceShadersGraph),
   tensors in shaders and made inside shaders, MetalPerformancePrimitives matmul2d and convolution2d (correct, simple loops, not
-  fast). Not done: cooperative tensors, reductions, int4/fp8.
+  fast in rc7f; fast since rc7g). Not done: int4/fp8.
+- Fast matmul2d / convolution2d (rc7g; Metal 270): vector kernels, several columns per thread. Measured on the RX 9070 XT:
+  matmul2d about 500 -> 2950-3200 GFLOP/s, convolution2d about 365 -> 1640-2040 GFLOP/s (float / half). No hardware matrix path
+  on macOS for this card; this is a better software kernel.
+- Cooperative tensors (rc7g; Metal 270): matmul2d / convolution2d destinations (load, store, elements, coordinates, iterators),
+  cooperative inputs and reduce_rows / reduce_columns (one SIMD group, correct but not fast). Not done: int4 / uint4 / uint8
+  cooperative tensors, a fast bfloat path. Off: `/private/tmp/n48m-nocoop270`.
+- Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
+  app waited forever; now it waits up to 30 s. Off: `/private/tmp/n48m-nosigwait270`.
 - Electron / older Chromium apps: WebGL and OpenGL drew magenta (rc7f; Metal 269): their GPU process gets no user cache
   directory, and no OpenGL shader was translated. Now translated in memory. Checked with Electron 12. Off: `/private/tmp/n48m-nonoucd269`.
 - Kernel 0.1.125: memory the card gave back is held 15 s and checked before macOS reuses it (up to 3 GiB for those 15 s), a check
