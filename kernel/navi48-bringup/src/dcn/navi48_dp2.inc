@@ -199,12 +199,12 @@ void memWrite(void *p, uint64_t gpu, uint32_t value) {
     else if (!alive(c)) stop(c, N48DP2_STATE, 205, (uint32_t)gpu);
     else if (!navi48_vram_write_mm(off, &value, 1)) stop(c, N48DP2_FIRMWARE, 206, (uint32_t)gpu, value);
 }
-bool ring_begin(Ctx &c) {
+bool ring_begin(Ctx &c, bool nearEnd = false) {      // 0.1.122: nearEnd = ring_reserve, which may carry the pre-OS ring over its end
     if (c.ringReady) return true;
     c.mode = dmubMode(); c.r->dmub_mode = c.mode;
     n48dmubmode::DalRing dal{}; dmubDalRing(&dal.mc, &dal.size);
     if (dcn41_dev_init(&c.device, &c, ringRreg, ringWreg, ringDelay, gDcn.seg, (uint32_t)(gDcn.dev->rmmioSize / 4), 0) != DCN41_OK ||
-        dcn41_dmub_probe(&c.device, &c.observed) != DCN41_OK || !n48dmubmode::acceptBegin(c.mode, c.observed, dal))
+        dcn41_dmub_probe(&c.device, &c.observed) != DCN41_OK || !n48dmubmode::acceptBegin(c.mode, c.observed, dal, nearEnd))
         return stop(c, N48DP2_FIRMWARE, 210, c.observed.scratch0, (uint32_t)c.observed.verdict, c.mode);
     c.fbBase = c.observed.fb_base_mc; c.ringVram = c.observed.ring_addr - c.fbBase;
     const uint64_t needed = c.observed.inbox1_size > N48DM_VAR_LASTSIZE + 12 ? c.observed.inbox1_size : N48DM_VAR_LASTSIZE + 12;
@@ -217,11 +217,13 @@ bool ring_begin(Ctx &c) {
     return true;
 }
 // One command: the firmware must be alive and idle with the ring exactly where we left it, then submit, wait for consumption, bookkeeping.
-bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason) {
-    if (!ring_begin(c)) return false;
+// 0.1.122: carry = a padding command of ring_reserve: it may take the last slot, and the pointer after it may be 0.
+bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason, bool carry = false) {
+    if (!ring_begin(c, carry)) return false;
     dcn41_dmub_state st{};
     const uint32_t old = c.ring.wptr;
-    if (!dcn41_dmub_ring_room(&c.ring, 64u)) return stop(c, N48DP2_FIRMWARE, reason, old, c.ring.capacity, 1);
+    if (carry ? !(c.ring.capacity && !(c.ring.capacity & 63u) && c.ring.wptr == c.ring.rptr && !(old & 63u) && old + 64u <= c.ring.capacity) : !dcn41_dmub_ring_room(&c.ring, 64u))
+        return stop(c, N48DP2_FIRMWARE, reason, old, c.ring.capacity, 1);
     if (dcn41_dmub_probe(&c.device, &st) != DCN41_OK || st.verdict != DCN41_DMUB_ALIVE_IDLE || st.ring_addr != c.ring.ring_addr ||
         st.inbox1_size != c.ring.capacity || st.inbox1_wptr != old || st.inbox1_rptr != old)
         return stop(c, N48DP2_FIRMWARE, reason, st.inbox1_wptr, st.inbox1_rptr, 2);
@@ -234,7 +236,7 @@ bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason) {
         if (rc != DCN41_E_TIMEOUT || us_now() - t0 > 100000ull || !alive(c)) return stop(c, N48DP2_FIRMWARE, reason, (uint32_t)rc, (uint32_t)(us_now() - t0), 4);
     }
     const uint32_t next = c.ring.wptr;
-    if (next != n48dpringreturn::next_wptr(c.mode, c.ring.capacity, old) || next >= c.ring.capacity) return stop(c, N48DP2_FIRMWARE, reason, next, old, 5);
+    if (next != (carry ? (old + 64u) % c.ring.capacity : n48dpringreturn::next_wptr(c.mode, c.ring.capacity, old)) || next >= c.ring.capacity) return stop(c, N48DP2_FIRMWARE, reason, next, old, 5);
     const uint32_t rp = rd(abs2(DCN41_DMCUB_INBOX1_RPTR)), wp = rd(abs2(DCN41_DMCUB_INBOX1_WPTR));
     if (rp != next || wp != next) return stop(c, N48DP2_FIRMWARE, reason, rp, wp, 6);
     if (n48dmubmode::vbiosRingVariables(c.mode)) {      // the pre-OS firmware keeps three ring variables next to its inbox
@@ -244,6 +246,35 @@ bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason) {
     }
     ++c.r->commands;
     return true;
+}
+// 0.1.122: the firmware commands of a transaction (its plan AND its way back, `cmds` of them) are reserved before its first write; see
+// n48dmubmode::reserve. false = nothing of the display was changed (the report carries the reason); the caller refuses the transaction.
+uint32_t gRingCarryOff = 0, gRingCarries = 0, gRingCarryFails = 0;
+bool ring_reserve(Ctx &c, uint32_t cmds, uint32_t reason) {
+    if (!ring_begin(c, true)) return false;
+    const uint32_t bytes = cmds * 64u, w0 = c.ring.wptr;
+    const n48dmubmode::Reserve how = c.ring.wptr != c.ring.rptr ? n48dmubmode::Reserve::Refuse : n48dmubmode::reserve(c.mode, c.ring.capacity, w0, bytes);
+    if (how == n48dmubmode::Reserve::Fits) return true;
+    if (how == n48dmubmode::Reserve::Refuse || gRingCarryOff || gRingCarryFails) {
+        N48LOG("DP2 ring: %u firmware command(s) do not fit the pre-OS ring (write pointer 0x%x of 0x%x, read 0x%x) and it is not carried over its end (%s): refused before anything was changed; a restart gives a fresh ring",
+               cmds, w0, c.ring.capacity, c.ring.rptr, how == n48dmubmode::Reserve::Refuse ? "pointers not sane" : gRingCarryOff ? "NVRAM navi48-noringcarry=1" : "an earlier carry of this boot was not followed");
+        return stop(c, N48DP2_FIRMWARE, reason, w0, c.ring.capacity, (uint32_t)how);
+    }
+    const uint32_t n = n48dmubmode::carry_cmds(c.ring.capacity, w0);
+    for (uint32_t i = 0; i < n; ++i) {
+        dcn41_dmub_cmd pad; dcn41_dmub_build_query_feature_caps(&pad);
+        if (!send(c, pad, reason, true)) {
+            ++gRingCarryFails;
+            N48LOG("DP2 ring: the carry over the end of the pre-OS ring STOPPED at padding command %u of %u (write pointer 0x%x, registers WPTR 0x%x RPTR 0x%x; value 0x%x expect 0x%x): the firmware did not follow; nothing of the display was changed, firmware transactions are refused until a restart",
+                   i + 1u, n, c.ring.wptr, rd(abs2(DCN41_DMCUB_INBOX1_WPTR)), rd(abs2(DCN41_DMCUB_INBOX1_RPTR)), c.r->value, c.r->expect);
+            return false;
+        }
+    }
+    c.r->commands -= n;      // the padding is not counted with the transaction's own commands
+    ++gRingCarries;
+    N48LOG("DP2 ring: the pre-OS ring is carried over its end: %u padding command(s) from 0x%x, the firmware followed (WPTR 0x%x RPTR 0x%x); carry %u of this boot",
+           n, w0, rd(abs2(DCN41_DMCUB_INBOX1_WPTR)), rd(abs2(DCN41_DMCUB_INBOX1_RPTR)), gRingCarries);
+    return (c.ring.wptr == 0u && n48dmubmode::reserve(c.mode, c.ring.capacity, 0u, bytes) == n48dmubmode::Reserve::Fits) || stop(c, N48DP2_FIRMWARE, reason, c.ring.wptr, c.ring.capacity, 9);
 }
 inline uint8_t phy() { return (uint8_t)gConnReal; }                 // REAL numbers (the firmware is not behind the accessors' exchange): PHY = connector,
 inline uint8_t hpdsel() { return (uint8_t)(gConnReal + 1u); }       // hot-plug select one based

@@ -39,7 +39,16 @@ browsers' GPU helpers, Safari, RDNA4Control, After Effects ... were refused and 
   - what goes to the kernel is ordered by PRIORITY, not by the alphabet (see effective): (a) allow.txt in its own order (--allow puts a
     new name first), (b) discovered GPU helpers / browsers / video services / RDNA4 apps, (c) the other discovered names; (b) and (c)
     alphabetical. The service logs the names in that order, and the boot guard's early NVRAM list (nb/applist.py, 128 keys) is its head
-  - automatic discovery skips obvious non-GPU utilities by name (NON_GPU); a name in allow.txt is never skipped"""
+  - automatic discovery skips obvious non-GPU utilities by name (NON_GPU); a name in allow.txt is never skipped
+apps8 (5 Dec 2026; a tester's Logic Pro was refused by the driver on every launch, and the development Mac's service had been off for a
+day without anyone noticing):
+  - RELEASE: the safety net no longer switches the service off for good. It has no config to write back in a release, and the early NVRAM
+    list admits the head of the list from the start of every boot anyway, so "disabled" only meant that applications installed later, or
+    beyond the early list, were refused silently until someone reinstalled. A boot that went down before its desktop was confirmed is now
+    closed and logged, and the list is applied as usual; a disabled.json left by an older version is lifted at the next boot
+    (status "re_enabled" in the log). A WindowServer that changes right after the desktop was confirmed still costs THIS boot's list only.
+    The boot guard and the kernel's strike table are what protect a boot from a bad application, not this service.
+  - roots: + /Volumes/*/Applications (App Store applications installed on another disk)"""
 from pathlib import Path
 import hashlib, json, os, plistlib, re, select, signal, stat, struct, subprocess, sys, tempfile, time
 
@@ -67,7 +76,9 @@ DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/
                  # apps5 (15 Nov): games outside /Applications: Steam's game folders (RELEASE: no machine-specific volume names)
                  '/Users/*/Library/Application Support/Steam/steamapps/common/*',
                  # apps6: the top of every mounted volume / disk image (an application opened straight from its .dmg)
-                 '/Volumes/*')
+                 '/Volumes/*',
+                 # apps8: App Store applications installed on another disk live in its Applications folder
+                 '/Volumes/*/Applications', '/Volumes/*/Applications/*')
 HELPER_DIRS = ('Contents/Frameworks', 'Contents/Helpers', 'Contents/Library/LoginItems', 'Contents/XPCServices')
 # Which nested helper bundles get an entry: only the ones that do GPU work. Chromium / Electron name that process
 # "<App> Helper (GPU)" (or "... GPU)"), and some builds use the plain "<App> Helper". Updaters, installers, renderers, alert
@@ -406,20 +417,36 @@ def run(host, plan, before, after):
     """The boot service."""
     if not host.installed():
         return dict(status='not_installed')
+    release = bool(plan.get('release')); notes = []
+    def out(**kw):                                 # apps8: what the safety net noted this boot goes into the logged line
+        return dict(kw, notes=notes) if notes else dict(kw)
     if host.disabled():
-        return dict(status='disabled')
+        if not release:
+            return dict(status='disabled')
+        host.enable()                              # apps8: a release has nothing to revert; an old "disabled" is lifted
+        notes.append('re-enabled: the automatic switch-off of an earlier boot was lifted')
     bad = host.unhealthy_boots()
     if bad:
-        return revert(host, plan, before, after, 'boot(s) %s went down before the desktop was confirmed' % ', '.join(bad), bad)
+        reason = 'boot(s) %s went down before the desktop was confirmed' % ', '.join(bad)
+        if not release:
+            return revert(host, plan, before, after, reason, bad)
+        host.close_boots(bad)                      # apps8: noted once, the list is applied as usual
+        host.record(dict(status='noted', reason=reason, config='not touched (the installer owns config.plist)'))
+        notes.append(reason)
     if not host.arguments_active(plan):
-        return dict(status='arguments_not_active')
+        return out(status='arguments_not_active')
     host.begin()
     health = host.wait_health()                    # 'ok' | 'none' (no Metal desktop this boot, or a clean shutdown) | 'bad'
     if health == 'bad':
-        return revert(host, plan, before, after, 'WindowServer changed right after the desktop was confirmed', [host.boot()])
+        reason = 'WindowServer changed right after the desktop was confirmed'
+        if not release:
+            return revert(host, plan, before, after, reason, [host.boot()])
+        host.close_boots([host.boot()])            # apps8: this boot's list is not applied; the next boot starts clean
+        host.record(dict(status='noted', reason=reason))
+        return out(status='windowserver_changed', allow_list_applied=False, reason=reason)
     host.mark(health)
     if health != 'ok':
-        return dict(status='no_metal_desktop', allow_list_applied=False)
+        return out(status='no_metal_desktop', allow_list_applied=False)
     # apps5 (15 Nov): the list goes to the kernel as soon as the desktop is confirmed (no longer after the 165 / 160 Hz boot steps, ~2.5 min):
     # since 0.0.803 `appallow` passes the writer gate while the desktop is live at 160 Hz, and the early NVRAM list already admits its apps
     # from the start of the boot. Programs started in the first minutes after login now get the GPU too.
@@ -430,12 +457,12 @@ def run(host, plan, before, after):
     for attempt in range(3):
         results = {n: host.kernel_list('add', n) for n in names}
         if all(listed(r) for r in results.values()):
-            return dict(status='allow_list_applied', count=len(names), names=list(names), left_out=left, attempts=attempt + 1,
+            return out(status='allow_list_applied', count=len(names), names=list(names), left_out=left, attempts=attempt + 1,
                         kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
         host.pause(20)
     # apps7: the names stay in priority order (a dict keeps it; nb/applist.py takes the early list from this line too, so a failed boot
     # no longer leaves the early list of an older one in place for good)
-    return dict(status='allow_list_FAILED', names=results, left_out=left, attempts=3,
+    return out(status='allow_list_FAILED', names=results, left_out=left, attempts=3,
                 kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
 
 
@@ -666,6 +693,12 @@ class Host:
 
     def disable(self, reason):
         self._json(self.state / 'disabled.json', dict(reason=reason, boot_id=self.boot(), time=self.time()))
+
+    def enable(self):
+        try:
+            os.unlink(self.state / 'disabled.json')
+        except OSError:
+            pass
 
     def begin(self):
         self._json(self.state / (self.boot() + '.begin'), dict(time=self.time()))

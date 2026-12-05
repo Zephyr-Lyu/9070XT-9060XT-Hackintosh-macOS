@@ -206,6 +206,7 @@ void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode,
     if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
         if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
         __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);      // from here until the geometry is recorded, an Acquire of instance 1 answers busy
+        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // 0.1.123: black, not the stale picture read with another pitch
         (void)scanXRevoke(1u);
         N48LOG("DP2 rate: mode %u -> %u changes the SIZE %ux%u -> %ux%u (pitch %u -> %u bytes; the buffers stay, %u bytes)", from, mode, w->og.surf.w, w->og.surf.h, w->ng.surf.w, w->ng.surf.h,
                w->og.surf.pitch_bytes, w->ng.surf.pitch_bytes, gD1Geom.surf.buf_bytes);

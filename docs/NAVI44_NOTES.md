@@ -372,3 +372,34 @@ other controls inside empty Audio FX / Sends slots; clean on a Mac.
 - Measured: suite test `msaa_fresh` (`port-0.0.982/tests/suite/t_render.h`) fails 24 of 24 on Metal 249 (round 0 reads 0 0 0 255) and
   passes on 250; the suite's other tests pass unchanged.
 - NOT confirmed as the cause of the Logic Pro picture (no Logic Pro on the development machine).
+
+## rc7e (5 Dec 2026): the RX 9060 XT's HDMI second monitor through many resolution changes; the allow-list service
+From one user's reports (RX 9060 XT, main DisplayPort 2560 x 1440, second monitor on HDMI, a 3840 x 2400 panel; test builds
+rc7a .. rc7d). Kernel 0.1.120 .. 0.1.124, Metal 251 / 252.
+- Kernel 0.1.120 / 0.1.121: the addresses of Apple's AppleGraphicsDeviceControl and IOAccelDisplayPipe code are picked per macOS at run
+  time (`amd/n48_kc_profile_pure.h`, test `tests/kcprofile_test.cpp`); the macOS 26 values are the ones used before. An unknown build
+  is refused as before (class size, code bytes, vtable slots). Nothing changes on macOS 26.
+- Kernel 0.1.122: the pre-OS DMUB command ring holds 128 commands a boot and is never rewound by the firmware. Each HDMI size change
+  costs five; the 25th left the display without a signal. The driver carries the ring over its end before a transaction that would
+  not fit (`dcn/navi48_dmub_mode.h`). Confirmed: 42 changes in one boot, one carry. Off: NVRAM `navi48-noringcarry=1`.
+- Kernel 0.1.123: the console buffer is cleared before the plane changes size (it was scanned for up to two seconds with a picture
+  laid out for the old size).
+- Kernel 0.1.124 + Metal 251: "black with the backlight on" after choosing a HiDPI size. (a) The bundle learnt of the kernel's
+  take-back only at its one-second tick; surfaces of the new size made before it were judged "no display" and never looked at again.
+  Metal 251 asks the kernel at the first surface of no known display size. (b) `scanXRevoke` marked the instance as taken back only
+  after its restore; a Status / Present inside that window read "plane lost" and the bundle switched the instance off for the session
+  (seen in a log: "FAIL CLOSED / OFF (plane-lost) ... flags 0x1"). The mark is now set first, and an acquire that falls into a size
+  change is given back and answered busy. In the user's log: 23 size changes, 23 re-acquires after 0.25 .. 1.9 s, 9 of them by the new
+  path. Off: NVRAM `navi48-norevokemark=1`, `/private/tmp/n48m-nomissask251`.
+- Metal 252: the classifier's prefilter took nothing below 1024 x 600, so the real modes 800 x 600 and 640 x 480 never got a display
+  surface. In WindowServer the floor is now 640 x 480 (the kernel's, `n48d1_geom_make`). NOT run on a card. Open: 800 is the first
+  width whose plane pitch (832 pixels) is above the width; if WindowServer's surface has another row length a log line says so.
+  Off: `/private/tmp/n48m-nosmall252`.
+- Still open: Status / Present answering busy at the topology gate switches instance 1 off for good; a take-back while a slot copy is
+  in flight; sleep on that monitor.
+- Allow-list service (`services/navi48/apps/apps2.py`, apps8; not a Navi 44 matter): in a release the safety net reverted nothing, so
+  its "disabled" only meant that applications installed later, or past the early NVRAM list, were refused until someone ran the
+  re-enable step; the installer did not clear it. A failed boot is now closed and noted, an old `disabled.json` is lifted at the next
+  boot and by the installer, and a WindowServer change right after the desktop was confirmed costs that boot's list only.
+  `services/tests/apps2_test.py` (21 tests). Found on the development Mac (off for a day) while reading a Logic Pro report; that it
+  was the cause on the reporter's Mac is NOT confirmed.

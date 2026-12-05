@@ -133,6 +133,67 @@ class Run(unittest.TestCase):
         self.assertEqual(r['kernel_max'], 1024)
         self.assertEqual(h.paused, 3)
 
+    # apps8: a release never stays switched off; the non-release (per-machine) plan keeps the old net
+    def net_host(self, disabled=False, bad=(), health='ok'):
+        h = FakeHost(['Chess'], ['Logic Pro'])
+        h.state = dict(disabled=disabled, closed=[], recorded=[], enabled=0, marks=[])
+        h.installed = lambda: True; h.disabled = lambda: h.state['disabled']
+        h.unhealthy_boots = lambda: [b for b in bad if b not in h.state['closed']]
+        h.begin = lambda: None; h.wait_health = lambda: health; h.mark = lambda x: h.state['marks'].append(x)
+        h.boot = lambda: 'THIS'
+        h.close_boots = lambda boots: h.state['closed'].extend(boots)
+        h.record = lambda r: h.state['recorded'].append(r)
+        def enable(): h.state['disabled'] = False; h.state['enabled'] += 1
+        def disable(reason): h.state['disabled'] = True
+        h.enable = enable; h.disable = disable
+        return h
+
+    REL = {'release': True, 'boot_args_added': ''}
+
+    def test_release_lifts_an_old_switch_off(self):
+        h = self.net_host(disabled=True)
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(r['status'], 'allow_list_applied')
+        self.assertIn('Logic Pro', h.kernel)
+        self.assertEqual(h.state['enabled'], 1)
+        self.assertFalse(h.state['disabled'])
+        self.assertTrue(any('re-enabled' in n for n in r['notes']))
+
+    def test_release_failed_boot_is_noted_not_fatal(self):
+        h = self.net_host(bad=['OLD1', 'OLD2'])
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(r['status'], 'allow_list_applied')
+        self.assertEqual(h.state['closed'], ['OLD1', 'OLD2'])
+        self.assertFalse(h.state['disabled'])
+        self.assertIn('OLD1', r['notes'][0])
+        r2 = apps2.run(h, self.REL, None, None)                               # the next boot: nothing left to note
+        self.assertEqual(r2['status'], 'allow_list_applied')
+        self.assertNotIn('notes', r2)
+
+    def test_release_windowserver_change_costs_one_boot(self):
+        h = self.net_host(health='bad')
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(r['status'], 'windowserver_changed')
+        self.assertEqual(h.kernel, [])
+        self.assertFalse(h.state['disabled'])
+        self.assertEqual(h.state['closed'], ['THIS'])
+
+    def test_release_no_desktop_applies_nothing(self):
+        h = self.net_host(health='none')
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(r['status'], 'no_metal_desktop')
+        self.assertEqual(h.kernel, [])
+
+    def test_per_machine_plan_keeps_the_old_net(self):
+        h = self.net_host(disabled=True)
+        self.assertEqual(apps2.run(h, {'boot_args_added': 'x'}, None, None), {'status': 'disabled'})
+        self.assertEqual(h.state['enabled'], 0)
+
+    def test_roots_cover_other_disks(self):
+        self.assertIn('/Volumes/*/Applications', apps2.DEFAULT_ROOTS)
+        with open(os.path.join(SERVICES, 'apps', 'roots.txt')) as f:
+            self.assertIn('/Volumes/*/Applications', f.read().split('\n'))
+
 
 class Early(unittest.TestCase):
     def log(self, *results):

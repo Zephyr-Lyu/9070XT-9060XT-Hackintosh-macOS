@@ -237,6 +237,7 @@ gen_desktop_manifest() {   # $1 = the EFI kext dir
 # apps service: its state says "installed" (the old per-machine installer wrote this; the release installer does)
 mark_apps_installed() {
   st="$R/Library/Application Support/Navi48/apps-state"; mkdir -p "$st"
+  rm -f "$st/disabled.json" "$st/last-revert.json"   # apps8: an install always starts the allow-list service switched on
   printf '{"boot_id": "release-install", "time": "%s"}\n' "$(date '+%Y-%m-%d %H:%M:%S')" > "$st/installed.json"; note file "$R/Library/Application Support/Navi48"
 }
 

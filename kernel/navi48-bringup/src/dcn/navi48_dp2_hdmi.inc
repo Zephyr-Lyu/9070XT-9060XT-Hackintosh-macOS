@@ -80,6 +80,7 @@ bool run_hdmi_up(Ctx &c) {
         gHdmiLimitKhz = n48dp2hr::sink_limit_khz(hc.scdc || hc.maxTmdsKHz != 0u, hc.maxTmdsKHz, hc.scdc);
         N48LOG("DP2 HDMI: the monitor's HDMI 2.0 block: SCDC %u, max TMDS %u kHz -> table limit %u kHz", gHdmiScdc, hc.maxTmdsKHz, gHdmiLimitKhz);
     }
+    if (!ring_reserve(c, 8u, 267)) return false;      // 0.1.122: the bring-up's firmware commands and its take-down, reserved before the first write
     // 0.1.113: the DisplayPort display left while the slot scanned another mode (165 Hz): back to the base raster first. Only here, after the sink
     // answered on its DDC line, so that nothing moves for a connector that cannot be lit after all.
     if (gRateMode >= 2u) {
@@ -130,6 +131,8 @@ bool run_hdmi_up(Ctx &c) {
 
 void dp2SetHdmiAllowed(bool on) { dp2e::gHdmiAllowed = on ? 1u : 0u; }
 void dp2SetHdmiBootRelease(bool on) { dp2e::gHdmiBootRelease = on ? 1u : 0u; }      // 0.1.114
+void dp2SetRingCarryOff(bool off) { dp2e::gRingCarryOff = off ? 1u : 0u; }      // 0.1.122
+uint32_t dp2RingCarries() { return dp2e::gRingCarries | (dp2e::gRingCarryFails << 16); }
 void dp2SetHdmiSizes(bool on) { dp2e::gHdmiSizes = on ? 1u : 0u; dp2e::gIdleBig = on ? 1u : 0u; }
 bool dp2HdmiLive() { return dp2e::gHdmiLive != 0u; }
 
@@ -254,11 +257,20 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
             if (dcn41_allow_classify(n48dp2r::address(s), gDcn.allow.mmio_dwords, nullptr, &whyNot) != DCN41_ALLOW_OK) return stop(c, N48DP2_ALLOW, 170, n48dp2r::address(s), i, (uint32_t)k);
         }
     }
+    {   // 0.1.122: the firmware commands of the change AND of its way back are reserved in the ring before the first write (reason 266)
+        uint32_t cmds = 0u;
+        for (int k = 0; k < 2; ++k) { const n48dp2r::Plan &p = k ? w->back : w->plan; for (unsigned i = 0; i < p.count; ++i) if (p.steps[i].op.op == ModeSet::Op::Dmub) ++cmds; }
+        if (!ring_reserve(c, cmds, 266)) {
+            N48LOG("DP2 HDMI rate: mode %u -> %u refused before its first write (the firmware ring, reason %u): the HDMI display keeps mode %u", from, mode, c.r->reason, from);
+            return false;
+        }
+    }
     N48LOG("DP2 HDMI rate: mode %u -> %u (%u kHz, %u x %u, %u mHz); %u steps; sink SCDC %u, limit %u kHz", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
            n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal), w->plan.count, gHdmiScdc, gHdmiLimitKhz);
     if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
         if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
         __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);
+        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // 0.1.123: black, not the stale picture read with another pitch
         (void)scanXRevoke(1u);
         N48LOG("DP2 HDMI rate: mode %u -> %u changes the SIZE %ux%u -> %ux%u (pitch %u -> %u bytes; the buffers stay, %u bytes)", from, mode, w->og.surf.w, w->og.surf.h, w->ng.surf.w, w->ng.surf.h,
                w->og.surf.pitch_bytes, w->ng.surf.pitch_bytes, gD1Geom.surf.buf_bytes);

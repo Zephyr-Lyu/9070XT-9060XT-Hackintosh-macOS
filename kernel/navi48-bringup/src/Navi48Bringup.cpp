@@ -56,6 +56,8 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "dcn/navi48_scanout_pure.h"   // 0.0.603 (native S2a): n48scan::accel_exempt
 #include "amd/native_disp.h"            // 0.0.613 (#11 11h.2): the display pipe glue (boot-arg navi48-metal-disp=1)
 #include "amd/native_disp_pure.h"
+#include "amd/n48_kc_profile_pure.h"     // 0.1.120: macOS 26 / macOS 27 profile
+#include <libkern/version.h>
 #include "amd/native_agdc_pure.h"      // 0.0.614 (#11 11h.3): the native AGDC service (verb 88)
 #include "amd/native_g1_pure.h"        // 0.0.623 (GPU-apps G1): hangtest / hangrecover / hangstat (verbs 100..102, boot-arg navi48-g1=1)
 #include "amd/native_g5_pure.h"        // 0.0.650 (GPU-apps G5 Stage 1): sessstat page 5 (boot-arg navi48-g5=1)
@@ -8956,8 +8958,13 @@ bool nb_nvram_on() {
 		// writes: XFX tester 2 Dec). The boot guard cannot switch a boot-arg off: the way back is removing it from config.plist.
 		uint32_t n44 = 0;
 		const bool n44Desk = PE_parse_boot_argn("navi48-n44", &n44, sizeof(n44)) && n44 == 18u;
-		latched = (lateMode != 1u && (n44Desk || nb_nvram_read("navi48-nativeboot"))) ? 2u : 1u;
+		// 0.1.120 (from the k27 test build, liberator-kit step 20): on macOS 27 the NVRAM variable reads as absent (29 Nov: "switch 0"), so there
+		// the boot-arg navi48-nativeboot=1 also switches the desktop on. macOS 26 keeps NVRAM only (the boot guard's way back).
+		uint32_t nbArg = 0;
+		const bool os27Arg = n48kc::is_macos27(version_major) && PE_parse_boot_argn("navi48-nativeboot", &nbArg, sizeof(nbArg)) && nbArg == 1u;
+		latched = (lateMode != 1u && (n44Desk || os27Arg || nb_nvram_read("navi48-nativeboot"))) ? 2u : 1u;
 		if (n44Desk && lateMode != 1u) N48LOG("native-boot: boot-arg navi48-n44=18: the desktop step is on from the boot-args (NVRAM navi48-nativeboot not needed)");
+		if (os27Arg && lateMode != 1u) N48LOG("native-boot: macOS 27 (Darwin %d): boot-arg navi48-nativeboot=1 switches the desktop on", version_major);
 		if (lateMode == 1u) N48LOG("s3-late: this start is the late start after a wake from S3: the native desktop is off whatever NVRAM says");
 		if (lateMode >= 2u) N48LOG("s3-late: this start is the late start after a wake from S3 WITH the native desktop activation (navi48-s3probe=%u, cold light level %u): NVRAM navi48-nativeboot reads %u; no firmware lit a display",
 		                           lateMode == 3u ? 5u : 4u, gS3LightLevel, latched == 2u ? 1u : 0u);
@@ -8980,6 +8987,15 @@ bool nb_dp2_on() {
 	return latched == 2u;
 }
 // 873: a small decimal number from NVRAM (at most four digits since 907: navi48-gfxmin is in MHz; anything else = 0)
+// 0.1.121: macOS 27 (Liberator's NVRAM service) has no /options entries for our variables while this driver starts (29 Nov and 4 Dec boots:
+// navi48-nativeboot, -dp2boot, -bootrates, -vcnhint all absent in the kernel, present for `nvram` in user space later). There a numeric switch
+// that /options does not hold is taken from the boot-args line under the same name (navi48-dp2boot=1, ...). macOS 26 reads NVRAM only.
+static bool nb_os27_arg(const char *name, uint32_t &v) {
+	if (!n48kc::is_macos27(version_major)) return false;
+	uint32_t a = 0;
+	if (!PE_parse_boot_argn(name, &a, sizeof(a))) return false;
+	v = a; return true;
+}
 uint32_t nb_nvram_u32(const char *name) {
 	uint32_t v = 0; bool ok = false;
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
@@ -8994,6 +9010,7 @@ uint32_t nb_nvram_u32(const char *name) {
 		}
 		options->release();
 	}
+	if (!ok) { uint32_t a = 0; if (nb_os27_arg(name, a) && a <= 9999u) return a; }
 	return ok ? v : 0u;
 }
 // 895: a short text from NVRAM (returns its length, 0 = absent / too long); same two value types as nb_nvram_read
@@ -9013,16 +9030,19 @@ size_t nb_nvram_text(const char *name, char *out, size_t cap) {
 }
 bool nb_nvram_read(const char *name) {
 	bool on = false;
+	bool found = false;   // 0.1.121
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 		if (OSObject *value = options->copyProperty(name)) {
 			const char *text = nullptr; unsigned length = 0;
 			if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
 			else if (OSString *s = OSDynamicCast(OSString, value)) { text = s->getCStringNoCopy(); length = s->getLength(); }
 			on = text && length >= 1 && text[0] == '1' && (length == 1 || text[1] == 0);
+			found = true;
 			value->release();
 		}
 		options->release();
 	}
+	if (!found) { uint32_t a = 0; if (nb_os27_arg(name, a)) on = a == 1u; }
 	return on;
 }
 // The framebuffer driver of the DisplayPort display, a sibling under the same PCI device, with the EDID property `key` published
@@ -9227,7 +9247,9 @@ void Navi48Bringup::nativeBoot() {
 	};
 	// 981 (rc4k): tester step 4 only. RDNA4FB not there yet (or boot-arg navi48-test-defer=1) = nothing is asked for and nothing is
 	// changed now; this function runs again from RDNA4FB's matched notification, or gives up after 300 s.
-	if (switchOn && amdgpu::tester_desktop() && pci && nbFbDefer == 0) {
+	// 0.1.120 (from the k27 test build): also on macOS 27 for every card: there RDNA4FB attaches only after this start() has returned
+	// (29 Nov: "no RDNA4FB with EDID,AUX1 after 8032 ms"), so the activation has to wait for it.
+	if (switchOn && (amdgpu::tester_desktop() || n48kc::is_macos27(version_major)) && pci && nbFbDefer == 0) {
 		bool ready = false;
 		for (unsigned i = 0; i < 10 && !ready; ++i) { resolveAux(); resolveMainHdmi(); if (!(ready = nb_framebuffer_ready(pci, amdgpu::dp_edid_key()))) IOSleep(100); }
 		uint32_t testDefer = 0;
@@ -9449,6 +9471,17 @@ void Navi48Bringup::nativeBoot() {
 	// 919 (resolution change): the second display's table also lists its timings of other sizes that fit the plane (trial switch; off = the table of 918)
 	if (dp2) n48dcn::dp2SetSizes(nb_nvram_u32("navi48-dp2sizes") == 1u);
 	// hp2 (live hot-plug, stage P3 / H1): the slot's HDMI row (an HDMI monitor plugged while the slot has no DisplayPort link is driven from pipe 1). Absent / 0 = off.
+	{	// 0.1.122: the pre-OS firmware ring is carried over its end before a second-display transaction that would not fit (128 commands a boot
+		// before: the 25th HDMI resolution change of a boot left the display dark). Built in; NVRAM navi48-noringcarry=1 = off (refusal instead).
+		const bool off = nb_nvram_u32("navi48-noringcarry") == 1u;
+		n48dcn::dp2SetRingCarryOff(off);
+		// 0.1.124: a size change of the second display marks its scan-out instance as taken back BEFORE the restore of the console buffer begins, so the Metal
+		// bundle never reads the restore as a lost plane (it switched the display off for the session: an HDMI display with backlight only). NVRAM navi48-norevokemark=1 = as before.
+		const bool rlate = nb_nvram_u32("navi48-norevokemark") == 1u;
+		n48dcn::scanXSetRevokeLate(rlate);
+		setProperty("Navi48,RevokeMark", rlate ? "late (NVRAM navi48-norevokemark=1): marked after the restore, as before 0.1.124" : "early: a size change is marked as taken back before its restore begins");
+		setProperty("Navi48,RingCarry", off ? "off (NVRAM navi48-noringcarry=1): a transaction that does not fit the firmware ring is refused" : "on: the firmware ring is carried over its end before a transaction that would not fit");
+	}
 	if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32("navi48-dp2hdmi") == 1u);
 	if (dp2) n48dcn::dp2SetHdmiBootRelease(hdmiSlot);      // 0.1.114
 	// 0.1.105: HDMI 4K60 on the slot's HDMI row (RX 9070 / 9070 XT, with the HDMI row): its table lists the monitor's other sizes and the idle slot's

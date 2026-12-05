@@ -17,6 +17,7 @@ namespace n48agdc {
 //   bool mode_held();                                  row-120's mode hold is launching or up (n48dcn::modeHoldActive)
 //   uint64_t agdc_meta();                              the live AppleGraphicsDeviceControl metaclass (0 = class not loaded)
 //   uint64_t pipe_meta();                              the live IOAccelDisplayPipe metaclass (0 = class not loaded)
+//   uint64_t agdc_static(), pipe_static();             0.1.120: the two metaclasses' static addresses on the running macOS
 //   uint32_t class_checks(uint64_t agdcMeta, uint64_t slide);   0, or 5 / 6 / 7 (class size, code bytes, vtable slots), READ-ONLY
 //   bool have_targets();                               the RDNA4FB instance (fb_name_ok), our PCI device and our provider service all exist
 //   bool wrangler();                                   AppleGPUWrangler is registered
@@ -31,7 +32,7 @@ template <class E> uint32_t native_flow(E &e, uint64_t arg) {
     if (am == 0ull) return kNoAgdc;
     const uint64_t pm = e.pipe_meta();
     if (pm == 0ull) return kNoFamily;
-    const SlideOut s = slide_decide(am, pm);
+    const SlideOut s = slide_decide(am, pm, e.agdc_static(), e.pipe_static());   // 0.1.120: the running macOS's statics
     if (s.status != kPublished) return s.status;
     const uint32_t cc = e.class_checks(am, s.slide);
     if (cc != kPublished) return cc;

@@ -4669,6 +4669,27 @@ bool d1GeomResize(const n48d1_geom &g) {
 	       gD1Geom.frame_bytes, gD1Geom.surf.buf_bytes, gD1Geom.t.h_total, gD1Geom.t.v_total, gD1Geom.t.pix_clk_10khz);
 	return true;
 }
+// 0.1.123 (RX 9060 XT report of 5 Dec 2026 on rc7a-test: "a garbled picture right after switching to some resolutions"). A change of size takes
+// the bundle's scan-out back, so the plane shows the console buffer (A) until WindowServer acquires again on the new geometry (25 .. 130 frames
+// in that report). A still holds the picture of the moment of the first acquire, laid out for the size of THAT moment: read with another pitch
+// it is sheared garbage. So A is cleared to black (the first `bytes` of it, through the write-combined BAR0 map) before the plane goes back
+// to it: the display is black for that moment instead. Nothing reads A's content. false = not cleared (A is not inside the mapped BAR0).
+uint32_t gD1Clears = 0, gD1ClearMiss = 0;
+bool d1ClearConsole(uint32_t bytes) {
+	const uint64_t off = gD2Off[0][0];
+	const uint64_t lim = gDcn.dev ? (uint64_t)gDcn.dev->bar0Size : 0ull;
+	if (bytes > gD1Geom.surf.buf_bytes) bytes = gD1Geom.surf.buf_bytes;
+	bytes &= ~7u;
+	if (!gDcn.dev || !gDcn.dev->bar0 || off == 0u || bytes == 0u || off > lim || lim - off < bytes ||
+	    __atomic_load_n(&gD2Pl[0].stage, __ATOMIC_ACQUIRE) != N48D2_PL_HELD) {
+		if (++gD1ClearMiss <= 4u) N48LOG("disp2 console clear (instance 1): NOT done (offset 0x%llx, %u bytes, BAR0 map %llu bytes): the plane shows what the buffer held", off, bytes, lim);
+		return false;
+	}
+	volatile uint64_t *p = (volatile uint64_t *)(gDcn.dev->bar0 + off);
+	for (uint32_t i = 0; i < bytes / 8u; ++i) p[i] = 0ull;
+	if (++gD1Clears <= 4u || (gD1Clears & 63u) == 0u) N48LOG("disp2 console clear (instance 1): %u bytes at VRAM offset 0x%llx are black before the size change (#%u)", bytes, off, gD1Clears);
+	return true;
+}
 // 873: the raster macOS is told for instance 1 (AGDC link configuration / pipeline capabilities) when it is NOT the table's 1920x1080@60: w, h, h blank, v blank, h front, h sync, v front, v sync, kHz.
 bool dp2BaseRaster(uint32_t v[9]) {
 	const n48d2_timing &t = gD1Geom.t;
@@ -5150,6 +5171,7 @@ uint64_t scanXSlotBytes(uint32_t inst) {
 	return __atomic_load_n(&gD2Pl[d2i(inst)].stage, __ATOMIC_ACQUIRE) == N48D2_PL_HELD ? d->allocBytes : 0ull;
 }
 // out: [0] A [1] extended OTG frame count [2] the M6 table generation [3] 0 (the native client fills the free visible-VRAM figure) [4] the instance's geometry: w | h << 16 | pitchPx << 32 (the bundle cross-checks it against its own constants)
+extern volatile uint32_t gScanXRevokeLate;
 uint32_t scanXAcquire(uint32_t inst, uint64_t out[5]) {
     n48topology::Admission topologyAdmission(gDisplayTopology);
     if(!topologyAdmission){return n48scan::kBusy;}
@@ -5166,7 +5188,17 @@ uint32_t scanXAcquire(uint32_t inst, uint64_t out[5]) {
 	if (!hdmiAdmission) return n48scan::kBusy;
 	SXEnv env(*d);
 	uint64_t o[2] = { 0, 0 };
-	const uint32_t rc = n48scanx::acquire(env, *d, gSX[inst], o);
+	uint32_t rc = n48scanx::acquire(env, *d, gSX[inst], o);
+	if (rc == n48scan::kOk && inst == 1u && __atomic_load_n(&gDp2Resizing, __ATOMIC_ACQUIRE) && !__atomic_load_n(&gScanXRevokeLate, __ATOMIC_ACQUIRE)) {
+		// 0.1.124: this Acquire passed the busy check above just before a size change began and took the plane inside it. It is given back at once (A again,
+		// marked as taken back) and answered busy: the bundle asks again after the change, against the new geometry, instead of registering slots on a plane
+		// that is being reprogrammed (the Register would fail and the bundle would switch the display OFF for good).
+		uint64_t r[2] = { 0, 0 };
+		(void)n48scanx::restore(env, *d, gSX[inst], "acquired while the plane changes size", 0u, r);
+		if (gSXLock[inst]) { IOLockLock(gSXLock[inst]); if (!gSX[inst].acquired) gSX[inst].revoked = true; IOLockUnlock(gSXLock[inst]); }
+		N48LOG("scanx: Acquire(instance 1) fell into a size change: given back (A verified %llu), answered busy", (unsigned long long)r[0]);
+		rc = n48scan::kBusy;
+	}
 	if (rc == n48scan::kOk && inst == 2u) firstFaultArm(0,n48firstfault::FirstAcquire);
 	if (rc == n48scan::kOk) { out[0] = o[0]; out[1] = o[1]; out[2] = (uint64_t)n48disp_m6_gen(); out[3] = 0ull; out[4] = (uint64_t)d->w | ((uint64_t)d->h << 16) | ((uint64_t)d->pitchPx << 32); }
 	return rc;
@@ -5250,14 +5282,21 @@ uint32_t scanXRelease(uint32_t inst, const char *why, uint64_t out[2]) {
 }
 // 919 (resolution change): take instance `inst` back from the bundle before its plane changes size: the restore of A, then every later Present answers
 // kRevoked until the bundle acquires again. Returns 1 when the plane is on A (or nothing was acquired), 0 when the restore did not verify.
+volatile uint32_t gScanXRevokeLate = 0;   // 0.1.124: NVRAM navi48-norevokemark=1 = the order before 0.1.124 (the mark after the restore, no give-back in Acquire)
+void scanXSetRevokeLate(bool late) { __atomic_store_n(&gScanXRevokeLate, late ? 1u : 0u, __ATOMIC_RELEASE); }
 uint32_t scanXRevoke(uint32_t inst) {
 // VCN55-BEGIN
  if(inst==1u&&vcn55Pipe1Retained()){n48vcn50::requestFault(uint32_t(n48vcnrt::Code::Owner));return 0;}
 // VCN55-END
 	uint64_t o[2] = { 0, 0 };
-	const bool was = inst <= 2u && gSXLock[inst] != nullptr && __atomic_load_n(&gSX[inst].acquired, __ATOMIC_ACQUIRE);
+	// 0.1.124: the mark is set BEFORE the restore begins (under the instance's lock), so no Status or Present of the bundle can see the restore, or the moment after it,
+	// without the mark (navi48_scanx_flow.h: status / present). An Acquire that was already past its busy check and took the plane meanwhile is marked after the release.
+	bool was = false; uint64_t acq0 = 0;
+	const bool have = inst <= 2u && gSXLock[inst] != nullptr;
+	const bool late = __atomic_load_n(&gScanXRevokeLate, __ATOMIC_ACQUIRE) != 0u;
+	if (have) { IOLockLock(gSXLock[inst]); was = gSX[inst].acquired; acq0 = gSX[inst].acquires; if (was && !late) gSX[inst].revoked = true; IOLockUnlock(gSXLock[inst]); }
 	const uint32_t rc = scanXRelease(inst, "the plane changes size (resolution change)", o);
-	if (was && gSXLock[inst]) { IOLockLock(gSXLock[inst]); gSX[inst].revoked = true; IOLockUnlock(gSXLock[inst]); }
+	if (have) { IOLockLock(gSXLock[inst]); if (!late && !was && gSX[inst].acquires != acq0 && !gSX[inst].acquired) was = true; if (was) gSX[inst].revoked = true; IOLockUnlock(gSXLock[inst]); }
 	N48LOG("scanx: instance %u taken back for a size change (was acquired %u): rc %#x, A verified %llu, plane MC %#llx", inst, was ? 1u : 0u, rc, (unsigned long long)o[0], (unsigned long long)o[1]);
 	return rc == 0u && o[0] == 1u ? 1u : 0u;
 }

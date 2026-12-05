@@ -9,6 +9,8 @@
 /Users/*/Desktop
 /Users/*/Library/Application Support/Steam/steamapps/common/*
 /Volumes/*
+/Volumes/*/Applications
+/Volumes/*/Applications/*
 /Applications/*.app/Contents/LoL
 /Applications/*.app/Contents/LoL/Game
 /Users/Shared/Riot Games

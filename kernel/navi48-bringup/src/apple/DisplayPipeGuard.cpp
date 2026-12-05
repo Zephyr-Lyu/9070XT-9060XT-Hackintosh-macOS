@@ -39,6 +39,8 @@
 #include <sys/proc.h>
 #include <kern/clock.h>
 #include "Navi48Ttl.hpp"
+#include "../amd/n48_kc_profile_pure.h"   // 0.1.120
+#include <libkern/version.h>
 #include "AppleHardwareHook.hpp"
 #include "display_pipe_guard.h"
 #include "../dcn/navi48_dcn.hpp"   // build 0.0.514 B2: n48dcn::liveRaster (read-only)
@@ -1651,16 +1653,19 @@ uint32_t navi48_emcensus_control(uint64_t arg, uint64_t *out, unsigned count) {
 // B. The AGDC nub
 // =====================================================================================================================
 // Static (unslid) addresses in com.apple.AppleGraphicsDeviceControl, System KC, CONFIRMED from the bytes:
-static constexpr uintptr_t kAgdcGMetaClass   = 0x13d458e8;   // AppleGraphicsDeviceControl::gMetaClass
-static constexpr uintptr_t kAgdcVtable       = 0x13d44478;   // __ZTV26AppleGraphicsDeviceControl (slot 0 at +0x10)
+// 0.1.120: the addresses come from the running macOS's profile (amd/n48_kc_profile_pure.h): macOS 26 25G241 or macOS 27.2 26B123, picked from
+// the kernel's Darwin major version. The names stay the constants they were; the checks below still refuse any layout that is not the profile's.
+static const n48kc::AgdcProfile &agp() { return n48kc::pick(version_major); }
+#define kAgdcGMetaClass    (static_cast<uintptr_t>(agp().gMeta))   // AppleGraphicsDeviceControl::gMetaClass
+#define kAgdcVtable        (static_cast<uintptr_t>(agp().vtable))   // __ZTV26AppleGraphicsDeviceControl (slot 0 at +0x10)
 static constexpr unsigned  kAgdcVtSlots      = 276;          // slot 275 raw 0x0100000053d3e110 ends the chain
-static constexpr uintptr_t kAgdcOpNew        = 0x13d3fea6;   // operator new(unsigned long): OSObject_typed_operator_new(ktv, n)
-static constexpr uintptr_t kAgdcCtorMeta     = 0x13d3fe34;   // AppleGraphicsDeviceControl(OSMetaClass const*): IOService ctor + vptr
-static constexpr uintptr_t kAgdcD2           = 0x13d3fe54;   // ~AppleGraphicsDeviceControl(): jmp IOService::~IOService
-static constexpr uintptr_t kAgdcOpDelete     = 0x13d3feba;   // operator delete(void*, unsigned long)
-static constexpr uintptr_t kAgdcStart        = 0x13d40392;   // slot 184
-static constexpr uintptr_t kAgdcNewUserClient= 0x13d41cbe;   // slot 238
-static constexpr uintptr_t kAgdcVendorBase   = 0x13d41c34;   // slot 267 (calls slot 266 through *0x850)
+#define kAgdcOpNew         (static_cast<uintptr_t>(agp().opNew))   // operator new(unsigned long): OSObject_typed_operator_new(ktv, n)
+#define kAgdcCtorMeta      (static_cast<uintptr_t>(agp().ctorMeta))   // AppleGraphicsDeviceControl(OSMetaClass const*): IOService ctor + vptr
+#define kAgdcD2            (static_cast<uintptr_t>(agp().d2))   // ~AppleGraphicsDeviceControl(): jmp IOService::~IOService
+#define kAgdcOpDelete      (static_cast<uintptr_t>(agp().opDelete))   // operator delete(void*, unsigned long)
+#define kAgdcStart         (static_cast<uintptr_t>(agp().start))   // slot 184
+#define kAgdcNewUserClient (static_cast<uintptr_t>(agp().newUC))   // slot 238
+#define kAgdcVendorBase    (static_cast<uintptr_t>(agp().vendor))   // slot 267 (calls slot 266 through *0x850)
 static constexpr uint32_t  kAgdcClassSize    = 0x110;        // MetaClass ctor 13d3be0f: b9 10 01 00 00
 // First bytes of each function we call, from the extracted binary.
 static const uint8_t kBytesOpNew[]    = { 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xfe, 0x48, 0x8d, 0x3d };
@@ -1949,7 +1954,7 @@ static uint32_t agdc_class_checks(const OSMetaClass *mc, uintptr_t slide) {
     }
     void **vt = reinterpret_cast<void **>(kAgdcVtable + slide + 16);
     if (reinterpret_cast<uintptr_t>(vt[184]) - slide != kAgdcStart || reinterpret_cast<uintptr_t>(vt[238]) - slide != kAgdcNewUserClient ||
-        reinterpret_cast<uintptr_t>(vt[267]) - slide != kAgdcVendorBase || reinterpret_cast<uintptr_t>(vt[7]) - slide != 0x13d3fe5e) {
+        reinterpret_cast<uintptr_t>(vt[267]) - slide != kAgdcVendorBase || reinterpret_cast<uintptr_t>(vt[7]) - slide != static_cast<uintptr_t>(agp().getMeta)) {
         DPGLOG("agdc: REFUSED - AGDC vtable slots 7/184/238/267 do not name getMetaClass/start/newUserClient/vendor_doDeviceAttribute");
         return 7;
     }
@@ -2104,6 +2109,8 @@ struct AgdcNativeEnv {
     bool mode_held() { return n48dcn::modeHoldActive(); }
     uint64_t agdc_meta() { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(meta("AppleGraphicsDeviceControl"))); }
     uint64_t pipe_meta() { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(meta("IOAccelDisplayPipe"))); }
+    uint64_t agdc_static() { return agp().gMeta; }      // 0.1.120
+    uint64_t pipe_static() { return agp().pipeMeta; }
     uint32_t class_checks(uint64_t am, uint64_t slide) {
         const uint32_t cc = agdc_class_checks(reinterpret_cast<const OSMetaClass *>(static_cast<uintptr_t>(am)), static_cast<uintptr_t>(slide));
         if (cc == 0u) DPGLOG("agdc: native: AGDC metaclass %#llx and IOAccelDisplayPipe metaclass agree on slide %#llx; class, code bytes and vtable slots verified", (unsigned long long)am, (unsigned long long)slide);

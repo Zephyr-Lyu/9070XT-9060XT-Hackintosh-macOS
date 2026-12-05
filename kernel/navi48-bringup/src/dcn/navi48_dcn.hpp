@@ -339,6 +339,8 @@ bool dp2IdleSlot(); uint32_t dp2IdleConnector();
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
 void dp2SetHdmiBootRelease(bool on);   // 0.1.114: the boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
+void scanXSetRevokeLate(bool late);   // 0.1.124: NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
+void dp2SetRingCarryOff(bool off); uint32_t dp2RingCarries();   // 0.1.122: the pre-OS firmware ring is carried over its end before a transaction (NVRAM navi48-noringcarry=1 = off)
 void dp2SetHdmiSizes(bool on);   // 0.1.105: the HDMI row may change the plane's size (4K60) and the idle slot gets 4K buffers   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
 // 864 (C3 S2b): the second DisplayPort display's refresh rate. mode 1..4 = 60 / 120 / 144 / 165 Hz; waitMs = how long to wait for a running 4K transition.
 void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);

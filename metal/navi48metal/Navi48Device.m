@@ -2145,6 +2145,24 @@ static BOOL n48x_status_locked(int inst, struct n48n_scan_status *st);
 static void n48x_revoke_begin_locked(int inst, const char *why);      // Metal 104
 static void n48x_revoke_finish_locked(int inst);
 static int n48x_revoked_now_locked(int inst);
+// Metal 251 switch: /private/tmp/n48m-nomissask251 (looked at once a second) = the behaviour of Metal 250.
+static int n48x_missask251(void) {
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nomissask251", F_OK) != 0);
+    return atomic_load(&val);
+}
+// Metal 252 (5 Dec 2026, a tester's RX 9060 XT: the HDMI monitor's 800x600 and 640x480 stayed black). The classifier's cheap prefilter took nothing below 1024 x 600, so a display
+// surface of a smaller mode was never a candidate and its monitor kept the cleared console buffer. The kernel builds planes from 640 x 480 up (n48d1_geom_make), and the
+// geometry table (n48x_geom_plausible) holds them. In WindowServer the floor is now the kernel's; other processes keep 1024 x 600 (they never own a display).
+// Kill file /private/tmp/n48m-nosmall252 = the floor before 252.
+static int n48s_small252(void) {
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    if (!n48_is_ws()) return 0;
+    uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nosmall252", F_OK) != 0);
+    return atomic_load(&val);
+}
 // Existing keepalive timer only. Publish even if STATUS is BUSY; no extra driver
 // call, timer, allocation or lock. A final snapshot survives timer cancellation.
 static void n48s_busy_trace_summary_locked(int final) {
@@ -2212,7 +2230,9 @@ static uint32_t n48x_geom_refresh_locked(uint32_t may_mask, const char *why) {
     const uint32_t r = n48x_geom_apply(e, n, may_mask), ch = r & 6u;
     if (ch) { N48XG.gen++; N48XG.changes++; }
     N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 0, ch != 0u, N48XG.readNs);      // Metal 249: the table moved, nothing is pending
-    if (ch || (r & ~6u) || !N48XG.okLogged) { N48XG.okLogged = 1; N48LOG("scanout: instance geometry (%s): %d entr%s from the kernel's %s; changed mask %#x, implausible mask %#x, frozen-and-different mask %#x; table now: instance 1 %ux%u pitch %u B slot %llu B, instance 2 %ux%u pitch %u B slot %llu B (generation %u)",
+    static uint32_t lastR_;      // Metal 251: an unchanged "frozen-and-different" verdict is written once, not at every read (it filled the log)
+    const int newR_ = r != lastR_; lastR_ = r;
+    if (ch || ((r & ~6u) && newR_) || !N48XG.okLogged) { N48XG.okLogged = 1; N48LOG("scanout: instance geometry (%s): %d entr%s from the kernel's %s; changed mask %#x, implausible mask %#x, frozen-and-different mask %#x; table now: instance 1 %ux%u pitch %u B slot %llu B, instance 2 %ux%u pitch %u B slot %llu B (generation %u)",
                                                  why, n, n == 1 ? "y" : "ies", N48X_PROP_GEOM, ch, (r >> 8) & 6u, (r >> 16) & 6u, n48x_descs[1].w, n48x_descs[1].h, n48x_descs[1].pitch_bytes, (unsigned long long)n48x_descs[1].slot_bytes,
                                                  n48x_descs[2].w, n48x_descs[2].h, n48x_descs[2].pitch_bytes, (unsigned long long)n48x_descs[2].slot_bytes, N48XG.gen); }
     return ch;
@@ -2628,8 +2648,34 @@ static BOOL n48s_bt_signal(BOOL logframes) {
 static void n48_scan_cc_counters(uint64_t *h, uint64_t *m, uint64_t *mm) {
     pthread_mutex_lock(&N48S.mu); *h = N48S.cc.hits; *m = N48S.cc.misses; *mm = N48S.cc.mismatches; pthread_mutex_unlock(&N48S.mu);
 }
+// Metal 251 (5 Dec 2026, a tester's RX 9060 XT, HDMI second display: after a resolution change the display showed the console buffer - backlight, no desktop - until the next change).
+// The kernel takes an HDMI-class instance back at the START of a size change; the bundle learnt it only from its next present or from the 1 s keep-alive. WindowServer makes the
+// surfaces of the new size right after the change: when their textures were made BEFORE that tick, the instance was still "acquired" here with the OLD geometry (the row of an
+// acquired instance may not move), the surfaces were judged "no display" and stayed ordinary surfaces for good (log of 5 Dec, 07:38:50: the miss 0.5 s before "TAKEN BACK").
+// So a surface of no known display size asks the kernel at once: one Status per ACQUIRED HDMI-class instance, N48X_MISS_ASK_NS apart at most. A revoke is noticed there (the slots
+// are freed, the table is read again: n48x_revoke_finish_locked) and the caller judges the surface once more. Returns the mask of instances found taken back. N48S.mu held.
+#define N48X_MISS_ASK_NS 20000000ull
+static uint32_t n48x_miss_ask_locked(void) {
+    static uint64_t last[3], asked, found;
+    if (!n48x_missask251()) return 0u;
+    uint32_t m = 0u; const uint64_t now = n48_now();
+    for (int i = 1; i <= 2; i++) {
+        n48xi_t *const X = &N48XI(i);
+        if (!X->enabled || X->sm.state != N48DF_ACTIVE || X->revoke_pending) continue;
+        if (last[i] && now - last[i] < N48X_MISS_ASK_NS) continue;
+        last[i] = now; asked++;
+        // the bare call: only the revoke verdict is acted on here (an error or any other answer is left to the keep-alive and to the next frame's own Status, as before)
+        struct n48n_scan_status st; uint64_t so[4] = { 0, 0, 0, 0 };
+        if (n48x_k_status(i, &st, so) != 0 || st.acquired || !(st.flags & N48N_SCANST_REVOKED)) continue;
+        const uint64_t r0 = X->revokes;
+        n48x_revoke_begin_locked(i, "a surface of no known display size");
+        if (X->revokes != r0) { m |= 1u << i; found++;
+            if (found <= 16u || !(found & 63u)) N48LOG("scanout (instance %d): the size change was noticed at a surface of no known display size, not at the next tick (Metal 251; #%llu of %llu asks)", i, (unsigned long long)found, (unsigned long long)asked); }
+    }
+    return m;
+}
 static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, size_t bpr, size_t alloc, unsigned sid, const void *base) {
-    if ((spf != N48S_FOURCC_BGRA && !(spf == N48S_FOURCC_L10R && n48s_10bit_on())) || !(usage & MTLTextureUsageRenderTarget) || w < 1024 || h < 600) return NO;   // cheap prefilter: no lock, no log (Metal 225: 'l10r' too)
+    if ((spf != N48S_FOURCC_BGRA && !(spf == N48S_FOURCC_L10R && n48s_10bit_on())) || !(usage & MTLTextureUsageRenderTarget) || w < 640 || h < 480 || ((w < 1024 || h < 600) && !n48s_small252())) return NO;   // cheap prefilter: no lock, no log (Metal 225: 'l10r' too; Metal 252: the kernel's own floor in WindowServer)
     BOOL ok = NO;
     pthread_mutex_lock(&N48S.mu);
     n48s_bind_locked();
@@ -2639,9 +2685,16 @@ static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, si
         else {
             // bundle 15: the surface is a candidate when its size is the DP's plane OR an ENABLED HDMI instance's own geometry (the monitor A's 1920x1080 never matches the DP's plane)
             uint32_t cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);   // Metal 44: also a larger DP surface (scaled)
+            // Metal 251: no display has this size, but an ACQUIRED HDMI-class instance may have been taken back for a size change a moment ago: ask, and judge again against the table read after it.
+            if (cmask == 0u && n48x_miss_ask_locked() != 0u)
+                cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);
             // Metal 49: no display has this size. If an enabled HDMI-class instance was never acquired its geometry may be newer in the kernel than in the table (its display came up after the bind): re-read it (rate-limited) and judge again.
             if (cmask == 0u && n48x_geom_refresh_due_p(n48x_unbound_mask_locked(), n48_now(), N48XG.readNs, N48XG.pendUntilNs) && n48x_geom_refresh_locked(n48x_unbound_mask_locked(), "a surface of no known display size") != 0u)
                 cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);
+            // Metal 252: the size of an enabled HDMI-class instance with another row length is said once in a while (a mode whose width is not a multiple of 64 pixels has a plane pitch above width x 4)
+            if (cmask == 0u) for (uint32_t i_ = 1; i_ <= 2; i_++) { const n48x_desc_t *d_ = n48x_desc(i_);
+                if (d_ && ((n48x_onmask_locked() >> i_) & 1u) && d_->w == (uint32_t)w && d_->h == (uint32_t)h && d_->pitch_bytes != (uint32_t)bpr) { static uint32_t n_;
+                    if (n_++ < 8u) N48LOG("scanout (instance %u): a %zux%zu surface (IOSurface id %u) has %zu bytes per row, the plane's pitch is %u: not taken as this display's surface", i_, w, h, sid, bpr, d_->pitch_bytes); } }
             BOOL size = cmask != 0u, pitch = size && alloc >= (size_t)bpr * h;
             // Reviewer: the backtrace only when the geometry can match, and only POSITIVE verdicts are cached: a display surface whose first texture came from
             // another caller must still be found when CoreDisplay's GetMTLTexture asks for it later (a cached NO would freeze the screen on that surface).
@@ -3044,10 +3097,23 @@ static int n48x_op_register(void *c, int i) {
 }
 static void n48x_op_off(void *c, int reason, const char *why) {
     n48x_acq_t *a = c; n48xi_t *const X = &N48XI(a->inst);
-    if (a->rc == -EBUSY && X->revokes && X->sm.state == N48DF_UNBOUND && !X->sm.acquired) {      // Metal 104: the plane is still changing size: ask again shortly (no OFF)
+    // Metal 104: the plane is still changing size: ask again shortly (no OFF). Metal 251: also when this process has not seen a revoke yet (the first acquire of a display can
+    // fall into a size change just as well; nothing was taken, so asking again costs nothing), and the line is not written 5 times a second for ever.
+    if (a->rc == -EBUSY && (X->revokes || n48x_missask251()) && X->sm.state == N48DF_UNBOUND && !X->sm.acquired) {
         X->retry_ns = n48_now() + 200ull * 1000000ull; X->revoke_busy++;
-        N48LOG("scanout (instance %d): the kernel is still changing the plane's size (acquire busy #%llu): asked again in 200 ms", a->inst, (unsigned long long)X->revoke_busy);
+        if (X->revoke_busy <= 8u || !(X->revoke_busy & 63u)) N48LOG("scanout (instance %d): the kernel is still changing the plane's size (acquire busy #%llu): asked again in 200 ms", a->inst, (unsigned long long)X->revoke_busy);
         return; }
+    // Metal 251: the Acquire succeeded, then a size change took the plane back before the slots were registered (the Register answers an error). Not a failure of the
+    // display: nothing is kept (the runner frees the slots made so far), the machine is UNBOUND again and the next frame acquires against the new geometry.
+    if (a->rc == 0 && X->sm.acquired && X->sm.state == N48DF_UNBOUND && n48x_missask251()) {
+        struct n48n_scan_status st; uint64_t so[4] = { 0, 0, 0, 0 };
+        if (n48x_k_status(a->inst, &st, so) == 0 && !st.acquired && (st.flags & N48N_SCANST_REVOKED)) {
+            const int pa = X->sm.presentall;
+            n48df_init(&X->sm, 0); X->sm.presentall = pa;
+            X->retry_ns = n48_now() + 200ull * 1000000ull; X->revokes++;
+            N48LOG("scanout (instance %d): a size change overtook the acquire (%s): nothing is kept, the next frame acquires again (Metal 251; revoke #%llu)", a->inst, a->why[0] ? a->why : why, (unsigned long long)X->revokes);
+            return; }
+    }
     n48x_off_locked(a->inst, reason, a->why[0] ? a->why : why); }
 static void n48x_op_free(void *c) { const n48x_acq_t *a = c; n48x_free_slots(a->inst); }
 static void n48x_op_activate(void *c) {

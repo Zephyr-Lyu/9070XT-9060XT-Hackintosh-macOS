@@ -325,7 +325,8 @@ inline uint32_t present(E &e, const XDesc &d, ScanX &x, uint64_t slotId, uint64_
     e.lock();
     uint32_t rc = kOk;
     do {
-        if (!x.acquired) { rc = x.revoked ? kRevoked : kNotReady; break; }      // 919
+        if (x.revoked) { rc = kRevoked; break; }      // 919; 0.1.124: also while the revoke's restore of A is still running (the mark is set BEFORE it begins), never NotReady for a size change
+        if (!x.acquired) { rc = kNotReady; break; }
         if (!bound(x, d)) { x.refused++; rc = kBadArg; break; }
         if (x.restoring || x.wantRestore) { x.refused++; rc = kNotReady; break; }
         x.lastActivityNs = e.now_ns();
@@ -381,8 +382,11 @@ inline uint32_t status(E &e, const XDesc &d, ScanX &x, StatusOut *o) {
     const bool rd = read_plane(e, d, &prog, &early, &pend);
     const bool earlyOk = rd;                                     // judged on THIS instance's own reads, never another HUBP's
     const uint32_t raw = e.rd(d.regOtgFrame);
-    o->acquired = x.acquired ? 1u : 0u;
-    o->flags = (x.restoring ? kStRestoring : 0u) | (x.wantRestore ? kStWantRestore : 0u) | (x.revoked && !x.acquired ? kStRevoked : 0u);
+    // 0.1.124: a size change answers "not acquired + REVOKED" from the moment the revoke is marked (before its restore of A begins) and nothing else until the next Acquire.
+    // Before, a Status that fell into the restore (RESTORING, still acquired) or between its end and the mark (not acquired, no flag) read like a lost plane:
+    // the bundle switched the display OFF for the rest of the WindowServer session (a tester's HDMI display: backlight only after some resolution changes).
+    o->acquired = (x.acquired && !x.revoked) ? 1u : 0u;
+    o->flags = x.revoked ? kStRevoked : ((x.restoring ? kStRestoring : 0u) | (x.wantRestore ? kStWantRestore : 0u));
     o->frontSlot = x.tbl.front == kNoSlot ? kNoSlot : id_of(d, x.tbl.front);
     o->pendingSlot = x.tbl.pendActive ? id_of(d, x.tbl.pendSlot) : kNoSlot;
     o->frameCount = x.acquired ? (raw == 0xFFFFFFFFu ? x.fc.v : fc_extend(x.fc, raw)) : (uint64_t)(raw & kFcMask);

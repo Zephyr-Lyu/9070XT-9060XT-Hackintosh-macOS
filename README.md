@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc6z.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7e.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -309,8 +309,25 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   On a user's card with rc6x-test the list and every size change worked; going from 3840 x 2160 straight to 3840 x 2400 left a
   broken picture, which Metal 249 is written to fix (not run on a card yet). With `sudo nvram navi48-n44hdmirates=1` the monitor that
   offered 1920 x 1080 only also lists what its EDID offers up to 3840 x 2400 at 60 Hz (for example 3840 x 2400, 2560 x 1600, 1920 x 1200) and the smaller sizes 1600 x 900 /
-  1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limits: no HiDPI sizes on it,
-  sleep not handled. If the picture is lost: `sudo nvram navi48-nohdmisizes=1`, restart.
+  1280 x 720. It starts at 1920 x 1080; choosing another size re-programs the HDMI output. Limit: sleep not handled.
+  If the picture is lost: `sudo nvram navi48-nohdmisizes=1`, restart.
+- RX 9060 XT, second monitor on HDMI: resolution changes that stay (rc7e; kernel 0.1.124 + Metal 252). Four faults from one
+  user's reports, the first three confirmed fixed on that card:
+  - the 25th change of a boot left the monitor without a signal: the firmware's command ring of the pre-OS stage was full. The
+    driver now carries the ring over its end (42 changes in one boot worked). Off: `sudo nvram navi48-noringcarry=1`.
+  - a scrambled picture for a second or two after a change: the start buffer is cleared to black before the size changes.
+  - HiDPI sizes stayed black (backlight on), then every size: the Metal driver noticed the size change up to a second late and
+    did not take the monitor again, and one answer of the kernel in that window switched the monitor off until the next login.
+    In the user's log 23 of 23 changes came back within 0.3 to 2 seconds. Off: `sudo nvram navi48-norevokemark=1` (kernel),
+    `/private/tmp/n48m-nomissask251` (Metal).
+  - 800 x 600 and 640 x 480 stayed black: the Metal driver ignored picture surfaces below 1024 x 600. NOT run on a card yet.
+    Off: `/private/tmp/n48m-nosmall252`.
+- Applications refused by the driver ("declined ... not allow-listed" in the log; rc7e): the allow-list service switched itself
+  off for good after one boot that went down before its desktop was confirmed, and an update did not switch it on again. From
+  then on only the applications known at that time kept the card. Now such a boot is only noted, the list is applied as usual,
+  and an old switch-off is lifted at the next boot and by every install. Applications in `/Volumes/<disk>/Applications` are
+  found too. Reported with Logic Pro (missing playhead); whether this was the cause on that Mac is not confirmed.
+- RDNA4 Report holds `windowserver/metal-scanout.txt` (rc7e): the display lines of the whole session, never cut.
 - Updating keeps the choices made in RDNA4 Settings (installer from rc6z on): RDNA4 Uninstall saves the fan settings and, on
   the RX 9060 XT, the test step; the next RDNA4 Install on the same card puts them back. Before, every update set the RX 9060 XT
   back to step 4, which means software video and a 200 MHz graphics clock until the step was picked again. The first update from

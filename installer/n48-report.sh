@@ -92,6 +92,8 @@ ls "$ws" 2>/dev/null | grep -q '\.ips' || [ -e "$ws/crash-reports-unreadable.txt
 # 3. the Metal driver's own lines inside WindowServer (Navi48Metal, its Vulkan driver), from the start: the first 3000 and the last 1000
 /usr/bin/log show --style compact --start "$since" --predicate 'process == "WindowServer" AND (sender == "Navi48Metal" OR eventMessage CONTAINS[c] "navi48" OR eventMessage CONTAINS[c] "radv" OR eventMessage CONTAINS[c] "vulkan")' 2>/dev/null > "$ws/.metal.tmp"
 { head -3000 "$ws/.metal.tmp"; l=$(wc -l < "$ws/.metal.tmp"); [ "$l" -gt 4000 ] && { echo "... ($((l - 4000)) lines left out) ..."; tail -1000 "$ws/.metal.tmp"; } || tail -n +3001 "$ws/.metal.tmp"; } | scrub > "$ws/metal-driver.txt"
+# 3b. the scan-out lines of the whole start, never cut by the 4000-line limit above (which display was acquired, taken back for a size change or switched off, and when): the last 1500
+grep -E 'scanout \(instance|TAKEN BACK|FAIL CLOSED|instance geometry|scanout ACQUIRED|display surface #|m6: surfaces' "$ws/.metal.tmp" 2>/dev/null | tail -1500 | scrub > "$ws/metal-scanout.txt"
 rm -f "$ws/.metal.tmp"
 # 4. WindowServer's own errors and faults of this start (the first 1500)
 /usr/bin/log show --style compact --start "$since" --predicate 'process == "WindowServer" AND (messageType == error OR messageType == fault)' 2>/dev/null | head -1500 | scrub > "$ws/errors.txt"
