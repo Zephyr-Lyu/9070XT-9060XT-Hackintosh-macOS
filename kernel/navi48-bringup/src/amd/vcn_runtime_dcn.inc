@@ -3,6 +3,46 @@ static uint32_t gVcnrtDisplayHeld;
 // VCN48-BEGIN
 bool vcnrtDisplayHeld(){return __atomic_load_n(&gVcnrtDisplayHeld,__ATOMIC_ACQUIRE)!=0;}
 // VCN48-END
+// 0.1.129 (video at the main's 60 Hz after a 160 / 144 / 120 boot): boot-arg navi48-vcnrates, bit 0 (default on) = a COMPLETED
+// return to the saved 60 Hz mode no longer counts as a retained display owner. Before, the first forward round left the HDMI lease
+// presentation-only for the whole boot and the returned hold "blocks stop", so every power-up after the user picked 60 Hz was refused
+// with 160Hz-state-held. Measured 5 Dec 2026 on kernel 0.1.128: main 3008x1692 @ 60 after a 160 boot, decode refused (VCNRT up
+// result=8, activity 0, nothing sampled). In that state the main runs its saved 60 Hz mode: the proven 60 Hz case, and the power-up
+// still demands the idle DCF divider (dfsD 25), a 59..61 Hz main and steady frame counters (execute()). A later rate change takes
+// dpOperationAcquire and asks the VCN to yield first (0.1.70, dp_want_runtime). Bit 1 (default on): vcn50Candidate (vcn50_dcn.inc).
+// Bit 0 is OFF by default (review 5 Dec 2026): this check alone is not enough. Env::acquire() then takes vcnrtOwnerAcquire(), which refuses
+// while smu_dp_policy_owned() - gDpMemoryOwner is set by the first round and kept for the whole boot - so the result only changes from
+// 8 (160Hz-state-held) to 9 (owner-unavailable). Bit 0 needs the power-up to go through the DP policy owner as the bracket does, and the
+// power-down must honour the admission it was given (the IRQ storm guard can fault the hold while the VCN is on). Kept for that work.
+static uint32_t vcnRatesMask(){
+ static uint32_t m=0xffffffffu;
+ uint32_t v=__atomic_load_n(&m,__ATOMIC_ACQUIRE);
+ if(v==0xffffffffu){
+  uint32_t x=2u;if(!PE_parse_boot_argn("navi48-vcnrates",&x,sizeof(x)))x=2u;   // bit 0 OFF by default: see below
+  v=x&3u;__atomic_store_n(&m,v,__ATOMIC_RELEASE);
+  N48LOG("vcnrt: 0.1.129 rates: video after a return to 60 Hz %s, video at the 120 / 144 Hz pair rates %s (boot-arg navi48-vcnrates=%u)",
+         (v&1u)?"ON":"off",(v&2u)?"ON":"off",v);
+ }
+ return v;
+}
+// Which retained owner refuses (bit 0 lease presentation-only, 1 lease closed, 2 hold blocks stop; 8 = allowed by the return rule).
+static uint32_t vcnrtRetainedBits(){
+ uint32_t b=(gHdmiLease.presentation_only()?1u:0u)|(gHdmiLease.closed()?2u:0u)|(scanDpHoldBlocksStop()?4u:0u);
+ if(b&&(vcnRatesMask()&1u)&&!(b&2u)&&__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE)==0u&&!gDp160ForwardOwner&&
+    __atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u&&__atomic_load_n(&gDp160ReturnOperation,__ATOMIC_ACQUIRE)!=1u&&
+    __atomic_load_n(&gDp160ReturnHardwareOperation,__ATOMIC_ACQUIRE)!=1u&&(!(b&4u)||scanDpHoldReturnedOnly()))b|=8u;
+ return b;
+}
+static bool vcnrtRetainedBlocks(){
+ const uint32_t b=vcnrtRetainedBits();
+ static uint32_t last=0xffffffffu;
+ if(b!=__atomic_load_n(&last,__ATOMIC_ACQUIRE)){
+  __atomic_store_n(&last,b,__ATOMIC_RELEASE);
+  if(b)N48LOG("vcnrt: retained display owner bits 0x%x (1 lease presentation-only, 2 lease closed, 4 hold blocks stop, 8 = the completed return to 60 Hz lets the decoder on): %s",
+              b,(b&8u)?"admitted":"held");
+ }
+ return b&&!(b&8u);
+}
 n48vcnrt::Code vcnrtDisplayAcquire() {
 // VCN45-BEGIN
  if (!n48psp::allowOuter(n48psp::Outer::Display)) return n48vcnrt::Code::Owner;
@@ -18,7 +58,7 @@ n48vcnrt::Code vcnrtDisplayAcquire() {
  // previously retained display owners, including restored-but-held 160 state.
  if(modeTrialBusy()||__atomic_load_n(&gMtHoldAlive,__ATOMIC_ACQUIRE)||
     __atomic_load_n(&gMtWdAlive,__ATOMIC_ACQUIRE)||n48mt::ld(gMt.launching)||
-    gTrialGate.phase()==1u||gHdmiLease.blocked()||scanDpHoldBlocksStop()||gDp160ForwardOwner||
+    gTrialGate.phase()==1u||vcnrtRetainedBlocks()||gDp160ForwardOwner||
     __atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)==1u){
   vcnrtDisplayRelease();return Code::Held;
  }
@@ -38,7 +78,7 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
                 gTrialGate.phase()==1u||modeTrialBusy()||
                 __atomic_load_n(&gMtHoldAlive,__ATOMIC_ACQUIRE)||
                 __atomic_load_n(&gMtWdAlive,__ATOMIC_ACQUIRE)||n48mt::ld(gMt.launching))?1u:0u;
- if(scanDpHoldBlocksStop()||gHdmiLease.blocked())s.activity|=2u;
+ if(vcnrtRetainedBlocks())s.activity|=2u;   // 0.1.129 (was: hold blocks stop || lease blocked)
  uint32_t otg=0,ht=0,vt=0;uint64_t hz=0;
  // Read the live main raster and DTO, not the menu's requested rate.
  if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt){

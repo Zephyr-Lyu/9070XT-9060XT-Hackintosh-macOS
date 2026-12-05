@@ -1827,12 +1827,15 @@ bool RDNA4FB::initHWCursor() {
 	// with two displays nothing changes.
 	{
 		const uint32_t hpdY = regReadDmu(2, 0x28f7);
-		if (hpdY != 0xFFFFFFFF && ((hpdY >> 24) & 1u) == 0u) {
+		// 0.0.49: the HDMI monitor ALONE (its pin high, no DisplayPort pin 1..3 high: kernel 0.1.130 boots it as the main display) is
+		// one display too. 0.0.48 offered the hardware cursor there and the desktop had no pointer (6 Dec 2026, XG27UCS on HDMI only).
+		const bool hdmiOnly = hpdY != 0xFFFFFFFF && ((hpdY >> 24) & 1u) != 0u && (hpdY & 0x00010101u) == 0u;
+		if (hpdY != 0xFFFFFFFF && (((hpdY >> 24) & 1u) == 0u || hdmiOnly)) {
 			// 0.0.19 (H2): still not offered to macOS, but the plane is armed all the same. The 160 Hz transition engine in the sibling
 			// driver takes this driver's cursor over for the transition (provider protocol: dpCursorCapable, the Begin check of the
 			// cursor registers); 0.0.18 left the plane unarmed here and the engine could never start with one display.
 			hwCursorOffered = false;
-			FBLOG("cursor: one display (hot-plug pins 0x%08x, no HDMI display): the hardware cursor is not offered, macOS draws the pointer itself; the plane is armed (hidden) for the rate transition", hpdY);
+			FBLOG("cursor: one display (hot-plug pins 0x%08x, %s): the hardware cursor is not offered, macOS draws the pointer itself; the plane is armed (hidden) for the rate transition", hpdY, hdmiOnly ? "the HDMI display alone" : "no HDMI display");
 		}
 	}
 

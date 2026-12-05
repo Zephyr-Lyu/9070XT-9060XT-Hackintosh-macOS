@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7g.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7h.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -297,8 +297,12 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   monitors): on a card whose HDMI connector is on one of the first
   three transmitters (for example a Sapphire RX 9060 XT: DP, HDMI, HDMI) the HDMI monitor the firmware lit is the main display,
   so the desktop should have acceleration. It keeps the firmware's mode (no rate list, no smaller resolutions, HDR not tried);
-  sleep and replugging it are not handled. The RX 9070 XT's HDMI (fourth transmitter) is not covered yet.
+  sleep and replugging it are not handled.
   Off: `sudo nvram navi48-nohdmimain=1`.
+- Only an HDMI monitor on the reference RX 9070 XT (rc7h; kernel 0.1.130 + RDNA4FB 0.0.49): its HDMI is on the fourth transmitter
+  (PHY D), which had no EDID line, so there was no picture and no Metal. Now, with exactly one back end lit and only that HDMI
+  connector plugged, that monitor is the main display with Metal, and macOS draws the pointer (one display, no hardware cursor).
+  Tested on this RX 9070 XT. Off: `sudo nvram navi48-nohdmid=1`.
 - Sleep with a main monitor other than the reference monitor (rc6z, kernel 0.1.119; not run on such a monitor yet): no real sleep
   there, the displays turn off instead of a black screen after the wake (see point 3 above). `sudo nvram navi48-s3foreign=1` arms the
   old behaviour for development.
@@ -346,8 +350,11 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   matmul2d about 500 -> 2950-3200 GFLOP/s, convolution2d about 365 -> 1640-2040 GFLOP/s (float / half). No hardware matrix path
   on macOS for this card; this is a better software kernel.
 - Cooperative tensors (rc7g; Metal 270): matmul2d / convolution2d destinations (load, store, elements, coordinates, iterators),
-  cooperative inputs and reduce_rows / reduce_columns (one SIMD group, correct but not fast). Not done: int4 / uint4 / uint8
-  cooperative tensors, a fast bfloat path. Off: `/private/tmp/n48m-nocoop270`.
+  cooperative inputs and reduce_rows / reduce_columns (one SIMD group). Off: `/private/tmp/n48m-nocoop270`.
+- Metal 4 tensors (rc7h; Metal 271): int4 / uint4 matmul2d operands and Int4 / UInt4 tensors, uint8 cooperative tensors, bfloat on
+  the fast kernels (about 131 -> 1780 GFLOP/s), faster cooperative inputs and reductions. Off (4-bit tensors): `/private/tmp/n48m-noint4271`.
+- Hardware video with the main monitor at 120 or 144 Hz (rc7h; kernel 0.1.129): was decoded in software at those rates; tested at
+  3840 x 2160 @ 120 and @ 143.88 Hz. Still open: video after going from 160 Hz back to 60 Hz in the same boot.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
   app waited forever; now it waits up to 30 s. Off: `/private/tmp/n48m-nosigwait270`.
 - Electron / older Chromium apps: WebGL and OpenGL drew magenta (rc7f; Metal 269): their GPU process gets no user cache

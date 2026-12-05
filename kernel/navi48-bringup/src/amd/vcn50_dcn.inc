@@ -2,6 +2,28 @@
 // gDpLtBusy is retained through the entire bracket. The idle DMUB transport
 // keeps its flag and all ring pointers; VCN never borrows or moves its ring.
 static uint32_t gV50DisplayToken=0;
+// 0.1.129 (boot-arg navi48-vcnrates bit 1, default on): the bracket also runs at the 120 and 144 Hz PAIR rates (835 / 837). Those are
+// the same pair engine as 160 (targetHz 160, the same trial, lease, hold, ODM 2:1 + DSC stream), only the forward register table, the
+// stream target and the pixel clock differ, and both clocks are LOWER than the proven 1404.37 MHz (1097.75 / 1277.4 MHz): they ask less
+// of DCFCLK during the VCN window, the same argument as 0.0.998 for pipe 1. Every other check of the bracket (the capture's DTO, ODM and
+// plane words, the frame checks of execute(), the second display rules) is unchanged and refuses on its own if a word differs.
+static inline bool vcnPairLive(){
+ const uint32_t hz=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
+ return hz==160u||((vcnRatesMask()&2u)&&(hz==120u||hz==144u)&&hz==gDpPairHz);
+}
+// The live raster of each pair rate: totals (vbl_raster: register + 1) and pixel clock from the forward tables
+// (dcn41_dp160 / dp144_modeset_profile.h OTG totals 3936x2230 / 4000x2220, the DisplayID 4K120 4000x2287) and dpPairPixelKhz().
+static inline bool vcnPairRaster(uint32_t ht,uint32_t vt,uint64_t hz){
+ const uint32_t live=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
+ if(live==160u)return ht==3936u&&vt==2230u&&hz==1404370000ull;
+ if(live==144u)return ht==4000u&&vt==2220u&&hz==1277400000ull;
+ if(live==120u)return ht==4000u&&vt==2287u&&hz==1097750000ull;
+ return false;
+}
+static inline bool vcnPairMilliHz(uint64_t mhz){
+ const uint32_t live=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
+ return mhz>=uint64_t(live)*1000ull-1000ull&&mhz<=uint64_t(live)*1000ull+1000ull;
+}
 static uint32_t gV50RefuseStep=0;   // v5: which check of vcn50DisplayAcquire refused last (1..10 in source order, 0 = none)
 static dcn41_dmub_ring*gV50Ring=nullptr;
 static uint32_t gV50Wptr=0,gV50Rptr=0;
@@ -11,7 +33,7 @@ static uint32_t gV50Wptr=0,gV50Rptr=0;
 // VCN60-BEGIN
 #include "vcn60_dcn.inc"
 // VCN60-END
-bool vcn50Candidate(){return n48vcn50::mode2()&&gDpLiveHz==160u;}
+bool vcn50Candidate(){return n48vcn50::mode2()&&vcnPairLive();}   // 0.1.129 (was gDpLiveHz==160)
 bool vcn50DisplayOwned(uint32_t t){
  return t&&__atomic_load_n(&gV50DisplayToken,__ATOMIC_ACQUIRE)==t&&
   __atomic_load_n(&gDpLtBusy,__ATOMIC_ACQUIRE)&&__atomic_load_n(&gDmBusy,__ATOMIC_ACQUIRE)&&
@@ -64,9 +86,9 @@ n48vcnrt::Code vcn50DisplayAcquire(uint32_t&t,uint32_t&gen,uint64_t&cap){
  uint32_t otg=0,ht=0,vt=0;uint64_t hz=0;
  if(!vbl_raster(&otg,&ht,&vt,&hz)||otg||!ht||!vt)return refuse(7u);
 // VCN55-BEGIN
- if(ht!=3936u||vt!=2230u||hz!=1404370000ull)return refuse(8u);
+ if(!vcnPairRaster(ht,vt,hz))return refuse(8u);   // 0.1.129 (was 3936 x 2230 at 1404.37 MHz only)
 // VCN55-END
- const auto mhz=hz*1000ull/(uint64_t(ht)*vt);if(mhz<159000||mhz>161000)return refuse(9u);
+ const auto mhz=hz*1000ull/(uint64_t(ht)*vt);if(!vcnPairMilliHz(mhz))return refuse(9u);   // 0.1.129 (was 159..161 Hz)
 // VCN55-BEGIN
  if(!vcn55Capture(c.lease.token))return refuse(10u);
 // VCN55-END
@@ -125,7 +147,8 @@ bool vcn50Sample(n48vcn50::Evidence&e,bool measure){
  const auto delta=(yy-y)&0xffffffu;
  if(e.secondaryPipe==1u)e.frames1=delta;else if(e.secondaryPipe==2u)e.frames2=delta;
  return n48vcn55::qualified(gV55Layout)&&x!=UINT32_MAX&&xx!=UINT32_MAX&&y!=UINT32_MAX&&yy!=UINT32_MAX&&
-  n48vcn55::frames(e.frames0,e.elapsedUs,160)&&(!secondary||n48vcn55::frames(delta,e.elapsedUs,e.secondaryPipe==1u?vcn55Pipe1Hz():165u));   // 0.0.998: pipe 1 at its own rate
+  n48vcn55::frames(e.frames0,e.elapsedUs,__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE))&&   // 0.1.129: the live pair rate (was 160)
+ (!secondary||n48vcn55::frames(delta,e.elapsedUs,e.secondaryPipe==1u?vcn55Pipe1Hz():165u));   // 0.0.998: pipe 1 at its own rate
 #if 0
 // VCN55-END
  const auto a=gDcn.seg[2]+DCN41_OTG_OTG_STATUS_FRAME_COUNT(0);

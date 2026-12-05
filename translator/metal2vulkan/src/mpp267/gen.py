@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-# Metal 267 / 268 / 270: writes impl.metal (one [[visible]] extern "C" function per matmul2d / convolution2d run variant the headers
-# declare, int4 excluded, plus the cooperative-tensor helpers).
+# Metal 267 / 268 / 270 / 271: writes impl.metal (one [[visible]] extern "C" function per matmul2d / convolution2d run variant the
+# headers declare, plus the cooperative-tensor helpers). 271: int4 / uint4 operands (n48q4), uint8 cooperative tensors, bfloat on the
+# fast kernels, `__n48mpp_mml_*` (left input cooperative, right input a tensor: no gather).
 # Then: lol-test/airdump/Resolve -src impl.metal -all <dir>  and  this script with "pack <dir>" -> impl.ll.txt
 import re, sys, os
 here = os.path.dirname(os.path.abspath(__file__))
 H = "/System/Library/Frameworks/MetalPerformancePrimitives.framework/Versions/A/Headers/__impl/MPPTensorOpsMatMul2dImpl.h"
-T = {"f16": "half", "f32": "float", "b16": "bfloat", "bf": "bfloat", "i8": "char", "ui8": "uchar", "i32": "int"}
+T = {"f16": "half", "f32": "float", "b16": "bfloat", "bf": "bfloat", "i8": "char", "ui8": "uchar", "i32": "int", "i4": "uchar", "ui4": "uchar"}
+Q4 = {"i4": "true", "ui4": "false"}         # 4-bit operands: byte pointer in the signature, n48q4 into the kernel, element type int
+def tt(code): return "int" if code in Q4 else T[code]
+def arg(x, sp, code): return "n48q4<%s uchar *, %s>{%s, 0}" % (SP[sp], Q4[code], x) if code in Q4 else x
 HC = H.replace("MatMul2dImpl", "Convolution2dImpl")
 SP = {"dv": "device", "tg": "threadgroup", "th": "thread"}
-CT = ["f16", "f32", "i32", "i8", "b16"]      # element types of a cooperative tensor (bf = b16)
+CT = ["f16", "f32", "i32", "i8", "ui8", "b16"]      # element types of a cooperative tensor (bf = b16)
 def variants():
     names = set(re.findall(r"__tensorops_impl_matmul2d_op_run_([a-z0-9_]+)\(", open(H).read()))
     out = set()
@@ -56,21 +60,33 @@ def helper_names():
 def all_names():
     return (["__n48mpp_mm_" + v for v in variants()] + ["__n48mpp_cv_" + v for v in conv_variants()] +
             ["__n48mpp_mmco_" + v for v in coop_variants(H, "matmul2d")] + ["__n48mpp_cvco_" + v for v in coop_variants(HC, "convolution2d")] +
-            ["__n48mpp_mmi_" + n for n, _ in coopin_variants()] + helper_names())
+            ["__n48mpp_mmi_" + n for n, ops in coopin_variants() if ops[0][0] != "co"] +
+            ["__n48mpp_mml_" + n for n, ops in coopin_variants() if ops[0][0] == "co"] + helper_names())
 if len(sys.argv) > 2 and sys.argv[1] == "pack":
-    d = sys.argv[2]; parts = []
-    for name in all_names():
+    # 271: modules are packed in chunks of about 1 MiB of text, each LZFSE-compressed on its own, so a process unpacks only the chunks
+    # holding the functions its shaders call (impl.ll.idx: "C <offset> <compressed> <raw>" per chunk, then "F <name> <chunk>").
+    d = sys.argv[2]; import subprocess, tempfile
+    chunks = []; cur = []; size = 0; index = []
+    for name in sorted(all_names()):
         txt = open(os.path.join(d, name + ".ll")).read()
         keep = [l for l in txt.splitlines() if not l.startswith(("; ModuleID", "source_filename", "!llvm.", "!air.")) and not re.match(r"^!\d+ = ", l)]
         txt = "\n".join(keep)
         txt = re.sub(r", !(tbaa|alias\.scope|noalias|llvm\.loop|tbaa\.struct) !\d+", "", txt)
-        parts.append(";N48MPP %s\n%s\n" % (name, txt))
-    raw = "".join(parts).encode(); tmp = os.path.join(d, "impl.ll.txt"); open(tmp, "wb").write(raw)
-    # embedded compressed (LZFSE, unpacked once per process by libcompression); the raw text is not kept in the source tree
-    import subprocess
-    subprocess.check_call(["/usr/bin/compression_tool", "-encode", "-a", "lzfse", "-i", tmp, "-o", os.path.join(here, "impl.ll.lzfse")])
-    open(os.path.join(here, "impl.ll.len"), "w").write(str(len(raw)))
-    print(len(parts), "modules,", len(raw), "bytes ->", os.path.getsize(os.path.join(here, "impl.ll.lzfse"))); sys.exit(0)
+        part = ";N48MPP %s\n%s\n" % (name, txt)
+        if cur and size + len(part) > (1 << 20): chunks.append("".join(cur)); cur = []; size = 0
+        cur.append(part); size += len(part); index.append((name, len(chunks)))
+    if cur: chunks.append("".join(cur))
+    blob = b""; lines = []; raw_total = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, c in enumerate(chunks):
+            raw = c.encode(); src_p = os.path.join(tmp, "c.txt"); dst_p = os.path.join(tmp, "c.z"); open(src_p, "wb").write(raw)
+            subprocess.check_call(["/usr/bin/compression_tool", "-encode", "-a", "lzfse", "-i", src_p, "-o", dst_p])
+            z = open(dst_p, "rb").read(); lines.append("C %d %d %d" % (len(blob), len(z), len(raw))); blob += z; raw_total += len(raw)
+    lines += ["F %s %d" % (n, c) for n, c in index]
+    open(os.path.join(here, "impl.ll.lzfse"), "wb").write(blob)
+    open(os.path.join(here, "impl.ll.idx"), "w").write("\n".join(lines) + "\n")
+    if os.path.exists(os.path.join(here, "impl.ll.len")): os.remove(os.path.join(here, "impl.ll.len"))
+    print(len(index), "modules in", len(chunks), "chunks,", raw_total, "bytes ->", len(blob)); sys.exit(0)
 if len(sys.argv) > 1 and sys.argv[1] == "names":
     print("\n".join(all_names())); sys.exit(0)
 src = [open(os.path.join(here, "impl_head.metal")).read()]
@@ -78,15 +94,15 @@ R2 = lambda x: "long %s0, long %s1, long %ss0, long %ss1, long %sb" % (x, x, x, 
 R4 = lambda x: "%s, %s, long %sb" % (", ".join("long %s%d" % (x, i) for i in range(4)), ", ".join("long %ss%d" % (x, i) for i in range(4)), x)
 A4 = lambda x: "%s, %s, %s, %sb" % (x, ", ".join("%s%d" % (x, i) for i in range(4)), ", ".join("%ss%d" % (x, i) for i in range(4)), x)
 def acc_of(tc): return "int" if tc == "int" else "float"
-def fn(base, types): return base + ("_plain" if "bfloat" in types else "")
+def fn(base, types): return base          # 271: bfloat takes the fast kernels too (n48l4 / n48s4)
 for v in variants():
     p = v.split("_"); ta, tb, tc = T[p[1]], T[p[3]], T[p[5]]
     ops = ["%s %s *%s, %s" % (SP[s], t, x, R2(x)) for x, (s, t) in zip("abc", [(p[0], ta), (p[2], tb), (p[4], tc)])]
-    src.append('extern "C" [[visible]] void __n48mpp_mm_%s(thread const N48MMDesc &d, %s, int threads, int single)\n{ %s<%s, %s, %s, %s>(d, a, a0, a1, as0, as1, ab, b, b0, b1, bs0, bs1, bb, c, c0, c1, cs0, cs1, cb, threads, single); }\n' % (v, ", ".join(ops), fn("n48mm", (ta, tb, tc)), acc_of(tc), ta, tb, tc))
+    src.append('extern "C" [[visible]] void __n48mpp_mm_%s(thread const N48MMDesc &d, %s, int threads, int single)\n{ %s<%s, %s, %s, %s>(d, %s, a0, a1, as0, as1, ab, %s, b0, b1, bs0, bs1, bb, c, c0, c1, cs0, cs1, cb, threads, single); }\n' % (v, ", ".join(ops), fn("n48mm", (ta, tb, tc)), acc_of(tc), tt(p[1]), tt(p[3]), tc, arg("a", p[0], p[1]), arg("b", p[2], p[3])))
 for v in coop_variants(H, "matmul2d"):
     p = v.split("_"); ta, tb, tc = T[p[1]], T[p[3]], T[p[4]]
     ops = ["%s %s *%s, %s" % (SP[s], t, x, R2(x)) for x, (s, t) in zip("ab", [(p[0], ta), (p[2], tb)])]
-    src.append('extern "C" [[visible]] void __n48mpp_mmco_%s(thread const N48MMDesc &d, %s, thread %s *c, int threads)\n{ %s<%s, %s, %s, %s>(d, a, a0, a1, as0, as1, ab, b, b0, b1, bs0, bs1, bb, c, (long)d.n, (long)d.m, 1l, (long)d.n, 0l, threads, 2); }\n' % (v, ", ".join(ops), tc, fn("n48mm", (ta, tb, tc)), acc_of(tc), ta, tb, tc))
+    src.append('extern "C" [[visible]] void __n48mpp_mmco_%s(thread const N48MMDesc &d, %s, thread %s *c, int threads)\n{ %s<%s, %s, %s, %s>(d, %s, a0, a1, as0, as1, ab, %s, b0, b1, bs0, bs1, bb, c, (long)d.n, (long)d.m, 1l, (long)d.n, 0l, threads, 2); }\n' % (v, ", ".join(ops), tc, fn("n48mm", (ta, tb, tc)), acc_of(tc), tt(p[1]), tt(p[3]), tc, arg("a", p[0], p[1]), arg("b", p[2], p[3])))
 for v in conv_variants():
     p = v.split("_"); ta, tb, tc = T[p[1]], T[p[3]], T[p[5]]
     ops = ["%s %s *%s, %s" % (SP[s_], t, x, R4(x)) for x, (s_, t) in zip("awo", [(p[0], ta), (p[2], tb), (p[4], tc)])]
@@ -107,7 +123,13 @@ for n, ops in coopin_variants():
         args.append("%s %s *%s, %s" % ("thread" if sp == "co" else SP[sp], T[t], x, R2(x)))
     if ops[2][0] == "co": args.append("thread %s *c" % ts[2]); cpass = "c, (long)d.n, (long)d.m, 1l, (long)d.n, 0l"; flags = 2
     else: args.append("%s %s *c, %s" % (SP[ops[2][0]], ts[2], R2("c"))); cpass = "c, c0, c1, cs0, cs1, cb"; flags = 0
-    src.append('extern "C" [[visible]] void __n48mpp_mmi_%s(thread const N48MMDesc &d, %s, int threads)\n{ %s<%s, %s, %s, %s>(d, a, a0, a1, as0, as1, ab, b, b0, b1, bs0, bs1, bb, %s, threads, %d); }\n' % (n, ", ".join(args), fn("n48mm", ts), acc_of(ts[2]), ts[0], ts[1], ts[2], cpass, flags))
+    bx = arg("b", ops[1][0], ops[1][1]) if ops[1][0] != "co" else "b"
+    if ops[0][0] != "co": src.append('extern "C" [[visible]] void __n48mpp_mmi_%s(thread const N48MMDesc &d, %s, int threads)\n{ %s<%s, %s, %s, %s>(d, a, a0, a1, as0, as1, ab, %s, b0, b1, bs0, bs1, bb, %s, threads, %d); }\n' % (n, ", ".join(args), fn("n48mm", ts), acc_of(ts[2]), tt(ops[0][1]), tt(ops[1][1]), ts[2], bx, cpass, flags))
+    if ops[0][0] == "co":
+        # 271: the left input stays in the lanes (no gather): thread T *a is this lane's storage; a cooperative right input is
+        # gathered by the caller into a thread tensor (as for __n48mpp_mmi_*)
+        margs = ["thread %s *a" % ts[0], args[1], args[2]]
+        src.append('extern "C" [[visible]] void __n48mpp_mml_%s(thread const N48MMDesc &d, %s, int threads)\n{ n48mml<%s, %s, %s, %s>(d, a, %s, b0, b1, bs0, bs1, bb, %s, threads, %d); }\n' % (n, ", ".join(margs), acc_of(ts[2]), ts[0], tt(ops[1][1]), ts[2], bx, cpass, flags))
 for t in CT:
     src.append('extern "C" [[visible]] void __n48mpp_co_ga_%s(thread %s *ct, thread %s *full, long total, int threads) { n48co_gather(ct, full, total, threads); }' % (t, T[t], T[t]))
     for b in CT:

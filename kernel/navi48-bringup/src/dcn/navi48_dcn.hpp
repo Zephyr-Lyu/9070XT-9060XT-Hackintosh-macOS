@@ -184,6 +184,7 @@ void scanDpHoldFault(uint32_t generation);
 // teardown. Close is sticky for the service lifetime; the query does no IO.
 void scanDpHoldClose();
 bool scanDpHoldBlocksStop();
+bool scanDpHoldReturnedOnly();   // 0.1.129
 
 // THE console restore (one function): programs the console, waits for the latch by polling, verifies, tears the state down. Idempotent.
 // out (may be null): [0] verified 1/0, [1] HUBP0's programmed address after.

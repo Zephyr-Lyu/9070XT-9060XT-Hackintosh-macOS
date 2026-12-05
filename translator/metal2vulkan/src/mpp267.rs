@@ -8,33 +8,64 @@
 //! becomes (data pointer, extent 0, extent 1, stride 0, stride 1, base element), and the call goes to our own portable function
 //! __n48mpp_mm_<spaces/types> (MSL in mpp267/impl.metal, its AIR text embedded from mpp267/impl.ll.txt), linked into the module.
 //! Metal 268 adds convolution2d the same way (rank-4 operands, `__n48mpp_cv_*`, see rewrite_conv).
-//! Cooperative destinations and int4 operands are not implemented: their calls stay and the module is refused by name.
+//! Metal 270 added cooperative tensors; Metal 271 int4 / uint4 operands, uint8 cooperative tensors and a left cooperative input read
+//! from the lanes without a gather (`__n48mpp_mml_*`).
 use std::fmt::Write;
 
-// Metal 270: the library text (38 MB of AIR for 940 functions) is embedded LZFSE-compressed (mpp267/gen.py pack) and unpacked once
-// per process with the system's libcompression.
+// Metal 270 / 271: the library text (83 MB of AIR for 1721 functions) is embedded LZFSE-compressed in chunks of about 1 MiB of text
+// (mpp267/gen.py pack); a process unpacks, with the system's libcompression, only the chunks holding the functions its shaders call.
 static LIB_Z: &[u8] = include_bytes!("mpp267/impl.ll.lzfse");
-static LIB_LEN: &str = include_str!("mpp267/impl.ll.len");
+static LIB_IDX: &str = include_str!("mpp267/impl.ll.idx");
 #[link(name = "compression")]
 extern "C" {
     fn compression_decode_buffer(dst: *mut u8, dst_size: usize, src: *const u8, src_size: usize, scratch: *mut std::ffi::c_void, algorithm: i32) -> usize;
 }
-fn lib_text() -> &'static str {
-    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TEXT.get_or_init(|| {
-        let len: usize = LIB_LEN.trim().parse().unwrap_or(0);
-        let mut buf = vec![0u8; len];
-        // 0x801 = COMPRESSION_LZFSE
-        let got = unsafe { compression_decode_buffer(buf.as_mut_ptr(), len, LIB_Z.as_ptr(), LIB_Z.len(), std::ptr::null_mut(), 0x801) };
-        if got != len {
-            return String::new();
+struct LibIndex {
+    /// (offset, compressed size, text size) per chunk
+    chunks: Vec<(usize, usize, usize)>,
+    /// function name -> chunk
+    funcs: std::collections::HashMap<String, usize>,
+}
+fn lib_index() -> &'static LibIndex {
+    static IDX: std::sync::OnceLock<LibIndex> = std::sync::OnceLock::new();
+    IDX.get_or_init(|| {
+        let mut x = LibIndex { chunks: Vec::new(), funcs: std::collections::HashMap::new() };
+        for l in LIB_IDX.lines() {
+            let w: Vec<&str> = l.split(' ').collect();
+            match (w.first(), w.len()) {
+                (Some(&"C"), 4) => x.chunks.push((w[1].parse().unwrap_or(0), w[2].parse().unwrap_or(0), w[3].parse().unwrap_or(0))),
+                (Some(&"F"), 3) => {
+                    x.funcs.insert(w[1].to_string(), w[2].parse().unwrap_or(usize::MAX));
+                }
+                _ => {}
+            }
         }
-        String::from_utf8(buf).unwrap_or_default()
+        x
     })
+}
+fn lib_chunk(i: usize) -> Option<&'static str> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<usize, &'static str>>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut map = cache.lock().ok()?;
+    if let Some(t) = map.get(&i) {
+        return Some(t);
+    }
+    let &(off, zlen, len) = lib_index().chunks.get(i)?;
+    let src = LIB_Z.get(off..off + zlen)?;
+    let mut buf = vec![0u8; len];
+    // 0x801 = COMPRESSION_LZFSE
+    let got = unsafe { compression_decode_buffer(buf.as_mut_ptr(), len, src.as_ptr(), src.len(), std::ptr::null_mut(), 0x801) };
+    if got != len {
+        return None;
+    }
+    // kept for the life of the process (a chunk is unpacked at most once)
+    let text: &'static str = Box::leak(String::from_utf8(buf).ok()?.into_boxed_str());
+    map.insert(i, text);
+    Some(text)
 }
 
 fn library(name: &str) -> Option<String> {
-    let lib = lib_text();
+    let lib = lib_chunk(*lib_index().funcs.get(name)?)?;
     let tag = format!(";N48MPP {name}\n");
     let at = lib.find(&tag)? + tag.len();
     let end = lib[at..].find(";N48MPP ").map_or(lib.len(), |e| at + e);
@@ -58,7 +89,7 @@ fn parse_variant(v: &str) -> Option<[(String, String); 3]> {
     }
     let pair = |i: usize| -> Option<(String, String)> {
         ptype(p[i])?;
-        if !matches!(p[i + 1], "f16" | "f32" | "b16" | "bf" | "i8" | "ui8" | "i32") {
+        if !matches!(p[i + 1], "f16" | "f32" | "b16" | "bf" | "i8" | "ui8" | "i32" | "i4" | "ui4") {
             return None;
         }
         Some((p[i].to_string(), p[i + 1].to_string()))
@@ -352,7 +383,9 @@ fn datatype(code: &str) -> Option<(&'static str, &'static str, u64)> {
         0x1000_0020 => Some(("float", "f32", 4)),
         0x1000_0010 => Some(("half", "f16", 2)),
         0x2000_0020 | 0x20 => Some(("i32", "i32", 4)),
-        0x2000_0008 | 0x8 => Some(("i8", "i8", 1)),
+        0x2000_0008 => Some(("i8", "i8", 1)),
+        // Metal 271: uint8 is its own element type (270 read it as int8)
+        0x8 => Some(("i8", "ui8", 1)),
         0x9000_0010 => Some(("bfloat", "b16", 2)),
         _ => None,
     }
@@ -733,6 +766,7 @@ fn suffix_type(t: &str) -> Option<(&'static str, &'static str, u64)> {
         "f16" => Some(("half", "f16", 2)),
         "i32" => Some(("i32", "i32", 4)),
         "i8" => Some(("i8", "i8", 1)),
+        "ui8" => Some(("i8", "ui8", 1)),
         "b16" | "bf" => Some(("bfloat", "b16", 2)),
         _ => None,
     }
@@ -788,6 +822,46 @@ fn rewrite_coop(line: &str, serial: usize, f: &CoopFn, globals: &std::collection
             return None;
         }
         let d = last_tok(&args[0]);
+        let th = last_tok(args.last()?);
+        if ops[0].0 == "co" {
+            // Metal 271: left input cooperative: the run reads it from the lanes (no gather); a cooperative right input is still
+            // gathered whole into every lane (needs the descriptor's N and K)
+            let mut texts = vec![format!("ptr {}", last_tok(&args[1]))];
+            let mut at = 2;
+            let mut callees = Vec::new();
+            let mut hoist = Vec::new();
+            for (j, (sp, ty)) in ops.iter().enumerate().skip(1) {
+                if sp == "co" && j == 2 {
+                    texts.push(format!("ptr {}", last_tok(&args[at])));
+                    at += 1;
+                } else if sp == "co" {
+                    let g = if d.starts_with('@') { d.clone() } else { f.descs.get(&d)?.clone() };
+                    let vals = globals.get(&g)?;
+                    let num = |k: usize| -> Option<i64> { vals.get(k)?.split(' ').nth(1)?.parse::<i64>().ok() };
+                    let (n, k) = (num(1)?, num(2)?);
+                    if n <= 0 || k <= 0 || n * k > 4096 {
+                        return None;
+                    }
+                    let (lt, suf, _) = suffix_type(ty)?;
+                    let x = last_tok(&args[at]);
+                    at += 1;
+                    hoist.push(format!("  {p}f{j} = alloca [{} x {lt}], align 16\n", n * k));
+                    let ga = format!("__n48mpp_co_ga_{suf}");
+                    writeln!(o, "  call void @{ga}(ptr {x}, ptr {p}f{j}, i64 {}, i32 {th})", n * k).ok()?;
+                    callees.push(ga);
+                    texts.push(format!("ptr {p}f{j}, i64 {n}, i64 {k}, i64 1, i64 {n}, i64 0"));
+                } else {
+                    let kind = last_tok(&args[at + 1]).parse::<u32>().ok()?;
+                    texts.push(operand(&mut o, &format!("{p}{j}"), &last_tok(&args[at]), kind, sp, 2, fwd, paths)?);
+                    at += 2;
+                }
+            }
+            let callee = format!("__n48mpp_mml_{v}");
+            library(&callee)?;
+            writeln!(o, "  call void @{callee}(ptr {d}, {}, {}, {}, i32 {th})", texts[0], texts[1], texts[2]).ok()?;
+            callees.push(callee);
+            return Some((o, callees, hoist));
+        }
         let g = if d.starts_with('@') { d.clone() } else { f.descs.get(&d)?.clone() };
         let vals = globals.get(&g)?;
         let num = |k: usize| -> Option<i64> { vals.get(k)?.split(' ').nth(1)?.parse::<i64>().ok() };
@@ -795,7 +869,6 @@ fn rewrite_coop(line: &str, serial: usize, f: &CoopFn, globals: &std::collection
         if m <= 0 || n <= 0 || k <= 0 || m * k > 4096 || n * k > 4096 {
             return None;
         }
-        let th = last_tok(args.last()?);
         let mut callees = Vec::new();
         let mut hoist = Vec::new();
         let mut texts = Vec::new();

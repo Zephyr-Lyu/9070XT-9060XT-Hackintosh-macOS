@@ -30,6 +30,29 @@ int main(int argc, char **argv) {
     // HDMI alone on the reference card: the fourth transmitter is not in the exchange -> nothing lit among 0..2, discovery stays home
     EXPECT(ddc_line(n48, 1u, 0x0u, 0x01000000u) == kNone);
     EXPECT(ddc_line(n48, 3u, 0x8u, 0x01000000u) == kNone);      // and transmitter 3 is refused by name
+    // 0.1.130: the same boot through the fourth-transmitter rule (boot of 5 Dec 20:05: HDMI alone, HPD_Y 0x01000000, no native boot before)
+    EXPECT(ddc_line_fourth(n48, 0x8u, 0x01000000u) == 3u);
+    EXPECT(ddc_line_fourth(n48, 0x2u, 0x01000000u) == 3u);      // whichever back end the firmware took for PHY D
+    EXPECT(ddc_line_fourth(n48, 0x0u, 0x01000000u) == kNone);   // none lit
+    EXPECT(ddc_line_fourth(n48, 0xau, 0x01000000u) == kNone);   // two lit
+    EXPECT(ddc_line_fourth(n48, 0x10u, 0x01000000u) == kNone);  // no such back end
+    EXPECT(ddc_line_fourth(n48, 0x8u, 0x01000100u) == kNone);   // a DisplayPort monitor plugged beside it: the firmware lit that one
+    EXPECT(ddc_line_fourth(n48, 0x2u, 0x01000100u) == kNone);   // (the 5 Dec 20:06 boot: DP on connector 1 + HDMI)
+    EXPECT(ddc_line_fourth(n48, 0x8u, 0x00000000u) == kNone);   // HDMI pin low
+    EXPECT(ddc_line_fourth(n48, 0x8u, 0xffffffffu) == kNone);   // hot-plug word unreadable
+    EXPECT(ddc_line_fourth(n48ports::Table{}, 0x8u, 0x01000000u) == kNone);
+    for (uint32_t lit = 0; lit < 32u; ++lit) for (uint32_t hpd = 0; hpd < 16u; ++hpd) {
+        const uint32_t y = (hpd & 1u) | ((hpd >> 1 & 1u) << 8) | ((hpd >> 2 & 1u) << 16) | ((hpd >> 3 & 1u) << 24);
+        const bool one = lit != 0u && lit <= 0xfu && (lit & (lit - 1u)) == 0u;
+        EXPECT(ddc_line_fourth(n48, lit, y) == ((one && hpd == 8u) ? 3u : kNone));
+        EXPECT(ddc_line_fourth(n44, lit, y) == kNone);           // the tester's card has no connector on PHY D
+    }
+    {   // two connectors on PHY D, or a DisplayPort one there: refused
+        const auto twoD = parse("DisplayPort/3113/211e/0/1,HDMI-A/340c/2220/3/4,HDMI-A/350c/2220/3/5");
+        EXPECT(twoD.ok && ddc_line_fourth(twoD, 0x8u, 0x01000000u) == kNone);
+        const auto dpD = parse("DisplayPort/3113/211e/0/1,DisplayPort/3413/2220/3/4");
+        EXPECT(dpD.ok && ddc_line_fourth(dpD, 0x8u, 0x01000000u) == kNone);
+    }
     // the refusals on the tester's card, one fact wrong at a time
     EXPECT(ddc_line(n44, 2u, 0x4u, 0xffffffffu) == kNone);      // hot-plug word unreadable
     EXPECT(ddc_line(n44, 2u, 0x4u, 0x00000000u) == kNone);      // the connector's pin low
@@ -93,7 +116,13 @@ int main(int argc, char **argv) {
         const size_t rps = at("void Navi48Bringup::resolvePortSwap()"), disc = at("n48port::discover(be, hpd)", rps), mask = at("gBootBeLit |= 1u << i;", rps), rpsEnd = at("dcn41_dmub_set_port(found);", rps);
         EXPECT(rps != std::string::npos && rps < disc && disc < mask && mask < rpsEnd);
         size_t n = 0; for (size_t p = nb.find("gBootBeLit"); p != std::string::npos; p = nb.find("gBootBeLit", p + 1)) ++n;
-        EXPECT(n == 4u);                                                          // definition, the one write, the rule's argument, the log line's argument: no other writer
+        EXPECT(n == 5u);                                                          // definition, the one write, the two rules' arguments, the log line's argument: no other writer
+        // 0.1.130: the fourth-transmitter rule only after the first one failed, behind its own switch, before the off switch and the set
+        const size_t r1 = at("n48mainhdmi::ddc_line(table, real, gBootBeLit, hpdY)", res), off4 = at("nb_nvram_u32(\"navi48-nohdmid\") != 1u", res),
+                     r4 = at("n48mainhdmi::ddc_line_fourth(table, gBootBeLit, hpdY)", res), offAll = at("nb_nvram_u32(\"navi48-nohdmimain\") == 1u", res);
+        EXPECT(r1 < off4 && off4 < r4 && r4 < offAll && offAll < setv);
+        const size_t be3 = at("regRead32((seg2 + n48port::kDigBeEn0 + n48port::kEncStride * 3u) * 4u)", rps);
+        EXPECT(be3 != std::string::npos && disc < be3 && be3 < mask);
         // the key: HDMI first, then the DisplayPort names exactly as before
         const size_t key = regs.find("static inline const char *dp_edid_key()"), h = regs.find("if (h != 0xffffffffu) return", key), dp = regs.find("return p == 0u ? \"EDID,AUX0\" : p == 2u ? \"EDID,AUX2\" : \"EDID,AUX1\";", key);
         EXPECT(key != std::string::npos && h != std::string::npos && dp != std::string::npos && key < h && h < dp);

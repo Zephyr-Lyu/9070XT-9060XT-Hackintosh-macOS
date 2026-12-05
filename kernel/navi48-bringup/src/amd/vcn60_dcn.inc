@@ -1,7 +1,7 @@
 // VCN60-BEGIN
 // Included after vcn55_dcn.inc: retains its metadata and mutation lease.
 bool vcn60Pipe1Generation(uint32_t gen){return vcn55Pipe1Retained()&&gen==gV55ScanGeneration;}
-bool vcn60Candidate(){return n48vcn50::mode2()&&dpOneDisplay()&&dpSecondPipe1()&&gDpLiveHz==160u;}
+bool vcn60Candidate(){return n48vcn50::mode2()&&dpOneDisplay()&&dpSecondPipe1()&&vcnPairLive();}   // 0.1.129
 bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
  using namespace n48vcn60;
 #define C60(c,id,raw) if(!check((c),id,uint32_t(raw),f))return false
@@ -31,7 +31,7 @@ bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
  C60(t0.movingActive,MainMoving,t0.movingActive);
  C60(t0.leaseTaken,MainLeaseTaken,t0.leaseTaken);
  C60(!t0.abort(),MainAbort,t0.abort());
- C60(gDpLiveHz==160u,MainRate,gDpLiveHz);
+ C60(vcnPairLive(),MainRate,gDpLiveHz);   // 0.1.129
  C60(gDp160ReturnOperation!=1u,MainReturn,gDp160ReturnOperation);
  C60(gDp160ReturnHardwareOperation!=1u,MainHardwareReturn,gDp160ReturnHardwareOperation);
  C60(c.prepared==true,MainPrepared,c.prepared);

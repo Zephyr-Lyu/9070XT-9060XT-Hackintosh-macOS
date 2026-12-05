@@ -21,17 +21,38 @@ template <typename T> N48I vec<T, 4> n48ld4(thread T *p) { return vec<T, 4>(p[0]
 template <typename T> N48I void n48st4(device T *p, vec<T, 4> v) { *(device packed_vec<T, 4> *)p = v; }
 template <typename T> N48I void n48st4(threadgroup T *p, vec<T, 4> v) { p[0] = v.x; p[1] = v.y; p[2] = v.z; p[3] = v.w; }
 template <typename T> N48I void n48st4(thread T *p, vec<T, 4> v) { p[0] = v.x; p[1] = v.y; p[2] = v.z; p[3] = v.w; }
+// Metal 271: the kernels reach elements only through n48l4<ACC>(p) (p[0..3] as ACC) and n48s4<TC>(p, v), so element types without
+// packed vectors (bfloat: one 8-byte load, widened by shifts) and packed 4-bit operands (n48q4) take the same fast kernels.
+template <typename ACC, typename P> N48I vec<ACC, 4> n48l4(P p) { return vec<ACC, 4>(n48ld4(p)); }
+template <typename ACC> N48I vec<ACC, 4> n48l4(device bfloat *p) { const uint4 u = uint4(ushort4(*(device packed_ushort4 *)p)) << 16; return vec<ACC, 4>(as_type<float4>(u)); }
+template <typename ACC> N48I vec<ACC, 4> n48l4(threadgroup bfloat *p) { return vec<ACC, 4>(ACC(float(p[0])), ACC(float(p[1])), ACC(float(p[2])), ACC(float(p[3]))); }
+template <typename ACC> N48I vec<ACC, 4> n48l4(thread bfloat *p) { return vec<ACC, 4>(ACC(float(p[0])), ACC(float(p[1])), ACC(float(p[2])), ACC(float(p[3]))); }
+template <typename TC, typename ACC, typename P> N48I void n48s4(P p, vec<ACC, 4> v) { n48st4(p, vec<TC, 4>(v)); }
+template <typename TC, typename ACC> N48I void n48s4(device bfloat *p, vec<ACC, 4> v) { p[0] = bfloat(float(v.x)); p[1] = bfloat(float(v.y)); p[2] = bfloat(float(v.z)); p[3] = bfloat(float(v.w)); }
+template <typename TC, typename ACC> N48I void n48s4(threadgroup bfloat *p, vec<ACC, 4> v) { p[0] = bfloat(float(v.x)); p[1] = bfloat(float(v.y)); p[2] = bfloat(float(v.z)); p[3] = bfloat(float(v.w)); }
+template <typename TC, typename ACC> N48I void n48s4(thread bfloat *p, vec<ACC, 4> v) { p[0] = bfloat(float(v.x)); p[1] = bfloat(float(v.y)); p[2] = bfloat(float(v.z)); p[3] = bfloat(float(v.w)); }
+// A tensor of int4b_format / uint4b_format: two elements per byte, element 2i in the low 4 bits of byte i; o = element offset.
+template <typename P, bool S> struct n48q4 {
+    P p; long o;
+    N48I int operator[](long i) const { const long e = o + i; const int v = int((uint(p[e >> 1]) >> uint((e & 1) * 4)) & 15u); return S ? ((v ^ 8) - 8) : v; }
+    N48I n48q4 operator+(long i) const { return n48q4{p, o + i}; }
+};
+template <typename ACC, typename P, bool S> N48I vec<ACC, 4> n48l4(n48q4<P, S> q) {
+    if ((q.o & 1) == 0) { const uint lo = uint(q.p[q.o >> 1]), hi = uint(q.p[(q.o >> 1) + 1]);
+        int4 v = int4(int(lo & 15u), int(lo >> 4), int(hi & 15u), int(hi >> 4)); if (S) v = (v ^ 8) - 8; return vec<ACC, 4>(v); }
+    return vec<ACC, 4>(ACC(q[0]), ACC(q[1]), ACC(q[2]), ACC(q[3]));
+}
 // acc[w] (4 results each, NW x 4 neighbouring columns) += sum over k of a[k] * b[column, k]. Unit strides: a[k] at pa + k, the columns at
 // pb + column, the next k at + sk.
 template <int NW, typename ACC, typename PA, typename PB>
 N48I void n48dot_unit(PA pa, PB pb, long sk, long K, thread vec<ACC, 4> *acc) {
     long k = 0;
     for (; k + 4 <= K; k += 4) {
-        const vec<ACC, 4> av = vec<ACC, 4>(n48ld4(pa + k));
+        const vec<ACC, 4> av = n48l4<ACC>(pa + k);
         for (int w = 0; w < NW; w++) { PB q = pb + (w * 4 + k * sk);
-            acc[w] += av.x * vec<ACC, 4>(n48ld4(q)) + av.y * vec<ACC, 4>(n48ld4(q + sk)) + av.z * vec<ACC, 4>(n48ld4(q + 2 * sk)) + av.w * vec<ACC, 4>(n48ld4(q + 3 * sk)); }
+            acc[w] += av.x * n48l4<ACC>(q) + av.y * n48l4<ACC>(q + sk) + av.z * n48l4<ACC>(q + 2 * sk) + av.w * n48l4<ACC>(q + 3 * sk); }
     }
-    for (; k < K; k++) { const ACC av = ACC(pa[k]); for (int w = 0; w < NW; w++) acc[w] += av * vec<ACC, 4>(n48ld4(pb + (w * 4 + k * sk))); }
+    for (; k < K; k++) { const ACC av = ACC(pa[k]); for (int w = 0; w < NW; w++) acc[w] += av * n48l4<ACC>(pb + (w * 4 + k * sk)); }
 }
 // The same for any strides (sa between the k of a, sn between columns of b).
 template <int NW, typename ACC, typename PA, typename PB>
@@ -42,15 +63,14 @@ N48I void n48dot_any(PA pa, long sa, PB pb, long sn, long sk, long K, thread vec
 template <int NW, typename ACC, typename TC, typename PC> N48I void n48acc_begin(PC pc, long sc, bool add, thread vec<ACC, 4> *acc) {
     for (int w = 0; w < NW; w++) {
         if (!add) acc[w] = vec<ACC, 4>(ACC(0));
-        else if (sc == 1) acc[w] = vec<ACC, 4>(n48ld4(pc + w * 4));
+        else if (sc == 1) acc[w] = n48l4<ACC>(pc + w * 4);
         else { PC q = pc + w * 4 * sc; acc[w] = vec<ACC, 4>(ACC(q[0]), ACC(q[sc]), ACC(q[2 * sc]), ACC(q[3 * sc])); }
     }
 }
 template <int NW, typename ACC, typename TC, typename PC> N48I void n48acc_end(PC pc, long sc, thread vec<ACC, 4> *acc) {
     for (int w = 0; w < NW; w++) {
-        const vec<TC, 4> v = vec<TC, 4>(acc[w]);
-        if (sc == 1) n48st4(pc + w * 4, v);
-        else { PC q = pc + w * 4 * sc; q[0] = v.x; q[sc] = v.y; q[2 * sc] = v.z; q[3 * sc] = v.w; }
+        if (sc == 1) n48s4<TC>(pc + w * 4, acc[w]);
+        else { PC q = pc + w * 4 * sc; q[0] = TC(acc[w].x); q[sc] = TC(acc[w].y); q[2 * sc] = TC(acc[w].z); q[3 * sc] = TC(acc[w].w); }
     }
 }
 // matmul2d. A[k, m] (transpose_left: [m, k]), B[n, k] (transpose_right: [k, n]), C[n, m]; dimension 0 innermost.
@@ -235,6 +255,7 @@ N48I float n48shf(float v, ushort l) { return simd_shuffle(v, l); }
 N48I half n48shf(half v, ushort l) { return half(simd_shuffle(float(v), l)); }
 N48I int n48shf(int v, ushort l) { return simd_shuffle(v, l); }
 N48I char n48shf(char v, ushort l) { return char(simd_shuffle(int(v), l)); }
+N48I uchar n48shf(uchar v, ushort l) { return uchar(simd_shuffle(uint(v), l)); }
 N48I bfloat n48shf(bfloat v, ushort l) { return bfloat(simd_shuffle(float(v), l)); }
 // The whole operand (total elements, linear order) in every lane: lane t holds elements [t * cap, t * cap + cap).
 template <typename T> N48I void n48co_gather(thread T *ct, thread T *full, long total, int threads) {
@@ -244,13 +265,94 @@ template <typename T> N48I void n48co_gather(thread T *ct, thread T *full, long 
 }
 template <typename TD, typename TS> N48I void n48co_convert(thread TD *dst, thread TS *src, long total, int threads) { const N48Part p = n48_part(total, threads, false); for (long i = 0; i < p.cap; i++) dst[i] = TD(src[i]); }
 template <typename T> N48I T n48red(T a, T b, int op) { return op == 0 ? T(a + b) : op == 1 ? (a > b ? a : b) : (a < b ? a : b); }
-// reduce_rows (dim 0: one value per row m, over the N columns) / reduce_columns (dim 1: one value per column n). The source is a
-// destination M x N (linear m * N + n); the result overwrites the destination, starting from identity.
-template <typename T> N48I void n48co_reduce(thread T *src, thread T *dst, long M, long N, int dim, T identity, int op) {
-    const long total = M * N, L = dim == 0 ? M : N; const N48Part ps = n48_part(total, 32, false), pd = n48_part(L, 32, false);
-    for (long j = 0; j < pd.cap; j++) dst[j] = identity;
-    const ushort W = (ushort)n48_sgsize();
-    for (long i = 0; i < ps.cap; i++) { const T v = src[i];
-        for (ushort t = 0; t < W; t++) { const T w = n48shf(v, t); const long e = (long)t * ps.cap + i;
-            if (e < total) { const long l = dim == 0 ? e / N : e % N; if (l >= pd.e0 && l < pd.e1) dst[l - pd.e0] = n48red(dst[l - pd.e0], w, op); } } }
+// Metal 271: reduce_rows (dim 0: one value per row m, over the N columns) / reduce_columns (dim 1: one value per column n). The source is
+// a destination M x N (linear m * N + n, divided among the 32 lanes as n48_part); the result overwrites the destination, starting
+// from identity. Per output value each lane folds its own elements of that row / column, then one SIMD reduction combines the lanes
+// (Metal 270 moved every element through 32 shuffles).
+N48I float n48sred(float v, int op) { return op == 0 ? simd_sum(v) : op == 1 ? simd_max(v) : simd_min(v); }
+N48I half n48sred(half v, int op) { return half(n48sred(float(v), op)); }
+N48I bfloat n48sred(bfloat v, int op) { return bfloat(n48sred(float(v), op)); }
+N48I int n48sred(int v, int op) { return op == 0 ? simd_sum(v) : op == 1 ? simd_max(v) : simd_min(v); }
+template <typename T> N48I void n48co_reduce(thread T *src, thread T *dst, long M64, long N64, int dim, T identity, int op) {
+    const int M = int(M64), N = int(N64), L = dim == 0 ? M : N;
+    const N48Part ps = n48_part(M64 * N64, 32, false), pd = n48_part(L, 32, false);
+    const int e0 = int(ps.e0), e1 = int(ps.e1), d0 = int(pd.e0), d1 = int(pd.e1), c0 = e0 % N;
+    const T neutral = op == 0 ? T(0) : identity;
+    const int capS = int(ps.cap), mlo = e0 / N, R = e1 > e0 ? (e1 - 1) / N - mlo + 1 : 0;
+    if (dim == 0 && simd_max(R) <= 8) {
+        // rows: each lane folds its elements into one partial per row it touches (at most 8), then the owner of a row takes the
+        // partials of the few lanes that hold parts of it (shuffles with the same partial index in every lane)
+        T part[8];
+        for (int r = 0; r < 8; r++) { T v = neutral; if (r < R) { const int hi = min(e1, (mlo + r + 1) * N); for (int e = max(e0, (mlo + r) * N); e < hi; e++) v = n48red(v, src[e - e0], op); } part[r] = v; }
+        const int RQ = simd_max(R);
+        for (int j = 0; j < int(pd.cap); j++) {
+            const int l = d0 + j; const bool own = l < d1;
+            const int slo = own ? (l * N) / capS : 0, shi = own ? min((l * N + N - 1) / capS, 31) : -1;
+            const int Q = simd_max(shi - slo + 1);
+            T acc = neutral;
+            for (int q = 0; q < Q; q++) {
+                const int sl = min(slo + q, 31), smlo = (sl * capS) / N;
+                for (int r = 0; r < 8; r++) { if (r >= RQ) break; const T v = n48shf(part[r], (ushort)sl); if (own && slo + q <= shi && smlo + r == l) acc = n48red(acc, v, op); }
+            }
+            if (own) dst[j] = n48red(identity, acc, op);
+        }
+        return;
+    }
+    for (int l = 0; l < L; l++) {
+        T v = neutral;
+        if (dim == 0) { const int hi = min(e1, l * N + N); for (int e = max(e0, l * N); e < hi; e++) v = n48red(v, src[e - e0], op); }
+        else { for (int e = e0 + (l >= c0 ? l - c0 : l - c0 + N); e < e1; e += N) v = n48red(v, src[e - e0], op); }
+        const T r = n48sred(v, op);
+        if (l >= d0 && l < d1) dst[l - d0] = n48red(identity, r, op);
+    }
+}
+// Metal 271: matmul2d whose left input is a cooperative tensor [K, M] of this SIMD group (lane t holds its elements
+// [t * capA, t * capA + capA)). Each lane walks its part of the destination row by row; the K values of the row's left input come
+// from the lanes that hold them, one simd_shuffle per value (the source index is the same in every lane), each used at once against
+// up to 16 columns of the right input. Loop counts are made uniform with simd_max, so every lane takes part in every shuffle.
+template <typename ACC, typename TA, typename TB, typename TC, typename PB, typename PC>
+N48I void n48mml(thread const N48MMDesc &d, thread TA *ca, PB b, long b0, long b1, long bs0, long bs1, long bb,
+                 PC c, long c0, long c1, long cs0, long cs1, long cb, int threads, int flags) {
+    const bool coop = (flags & 2) != 0, add = d.mode == 1;
+    const long K = (long)d.k, M = min((long)d.m, c1);
+    long N = min((long)d.n, c0); const long Nv = min(N, d.tr ? b1 : b0);
+    if (!coop) N = Nv;
+    const long sBn = d.tr ? bs1 : bs0, sBk = d.tr ? bs0 : bs1;
+    if (M <= 0 || N <= 0 || K <= 0) return;
+    const N48Part p = n48_part(M * N, threads, false), pa = n48_part(K * (long)d.m, threads, false);
+    if (coop) cb = -p.e0;
+    const int segs = p.e1 > p.e0 ? int((p.e1 - 1) / N - p.e0 / N + 1) : 0;
+    const int S = simd_max(segs);
+    const long chunks = (min(p.cap, N) + 15) / 16;
+    for (int s = 0; s < S; s++) {
+        const long es = s == 0 ? p.e0 : (p.e0 / N + s) * N;
+        const bool on = s < segs;
+        const long m = es / N, n = es - m * N, run = on ? min(p.e1 - es, N - n) : 0;
+        const long valid = max(min(run, Nv - n), 0l);
+        const long a0 = m * K, slo = a0 / pa.cap;
+        const int Q = simd_max(on ? int((a0 + K - 1) / pa.cap - slo + 1) : 0);
+        PB pb = b + (bb + n * sBn); PC pc = c + (cb + n * cs0 + m * cs1);
+        for (long j0 = 0; j0 < chunks * 16; j0 += 16) {
+            const long vc = min(max(valid - j0, 0l), 16l);
+            vec<ACC, 4> acc[4];
+            for (int w = 0; w < 4; w++) acc[w] = vec<ACC, 4>(ACC(0));
+            if (add) for (int j = 0; j < 16; j++) if (j < vc) acc[j / 4][j % 4] = ACC(pc[(j0 + j) * cs0]);
+            PB pj = pb + j0 * sBn;
+            const int capA = int(pa.cap), Ki = int(K), vci = int(vc);
+            for (int q = 0; q < Q; q++) {
+                const ushort src = (ushort)min(slo + q, 31l);
+                const int kb = int((slo + q) * pa.cap - a0);
+                for (int i = 0; i < capA; i++) {
+                    const ACC av = ACC(n48shf(ca[i], src));
+                    const int k = kb + i;
+                    if (k < 0 || k >= Ki || vci <= 0) continue;
+                    PB pk = pj + (long)k * sBk;
+                    if (vci == 16 && sBn == 1) { acc[0] += av * n48l4<ACC>(pk); acc[1] += av * n48l4<ACC>(pk + 4); acc[2] += av * n48l4<ACC>(pk + 8); acc[3] += av * n48l4<ACC>(pk + 12); }
+                    else for (int j = 0; j < 16; j++) if (j < vc) acc[j / 4][j % 4] += av * ACC(pk[j * sBn]);
+                }
+            }
+            for (int j = 0; j < 16; j++) if (j < vc) pc[(j0 + j) * cs0] = TC(acc[j / 4][j % 4]);
+        }
+        if (coop && !add) for (long j = valid; j < run; j++) pc[j * cs0] = TC(ACC(0));
+    }
 }

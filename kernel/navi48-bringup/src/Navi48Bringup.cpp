@@ -762,7 +762,7 @@ void Navi48Bringup::stagePSP() {
 extern "C" void dcn41_dmub_set_port(uint32_t connector);
 namespace amdgpu { PortSwapState gPortSwap { 0u, n48port::kHome, 0u, 0u, 0u, 0u, n48port::kHome, n48port::kHome }; uint32_t gPortsIrregular = 0u; }
 namespace amdgpu { uint32_t gMainHdmiDdc = 0xffffffffu; }      // 0.1.115: the single definition (see amd/amdgpu_regs.h)
-static uint32_t gBootBeLit = 0u;      // 0.1.115: bit i = DIGi's back end was enabled when this driver started (i = 0..2); read once in resolvePortSwap
+static uint32_t gBootBeLit = 0u;      // 0.1.115: bit i = DIGi's back end was enabled when this driver started (i = 0..2; 0.1.130: and 3); read once in resolvePortSwap
 static bool gPortExchangeForcedOff = false;      // 0.1.90: boot-arg navi48-port=1 or a safe boot: no exchange of any kind   // the single definition (see amd/amdgpu_regs.h)
 namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }
 namespace amdgpu { volatile uint32_t gN48TesterDesktop = 0u; }   // 0.0.994 (981): see amd/card_profile.h   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
@@ -778,13 +778,15 @@ void Navi48Bringup::resolvePortSwap() {
 		hpd[i]  = regRead32((seg2 + n48port::kHpdStatus0 + 8u * i) * 4u);
 	}
 	const uint32_t found = n48port::discover(be, hpd);
-	for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) if (be[i] != 0xffffffffu && (be[i] & 1u)) gBootBeLit |= 1u << i;      // 0.1.115
+	// 0.1.130: DIG3's back end too (the fourth transmitter, PHY D: the reference card's HDMI connector), read only; not part of the exchange
+	const uint32_t be3 = regRead32((seg2 + n48port::kDigBeEn0 + n48port::kEncStride * 3u) * 4u);
+	for (uint32_t i = 0; i < 4u; ++i) { const uint32_t v = i < n48port::kDpConnectors ? be[i] : be3; if (v != 0xffffffffu && (v & 1u)) gBootBeLit |= 1u << i; }      // 0.1.115
 	uint32_t arg = 0u, safe = 0u;
 	const bool forcedHome = PE_parse_boot_argn("navi48-port", &arg, sizeof(arg)) && arg == n48port::kHome;
 	const bool safeBoot = PE_parse_boot_argn("-x", &safe, sizeof(safe));
 	const bool on = n48port::active(found) && !forcedHome && !safeBoot;
-	N48LOG("port: DisplayPort back ends enabled %u/%u/%u (BE_CNTL %08x %08x %08x), hot-plug %08x %08x %08x -> monitor on connector %u; exchange 1<->%u %s%s%s",
-	       be[0] & 1u, be[1] & 1u, be[2] & 1u, cntl[0], cntl[1], cntl[2], hpd[0], hpd[1], hpd[2], found, found,
+	N48LOG("port: DisplayPort back ends enabled %u/%u/%u (BE_CNTL %08x %08x %08x; DIG3 %08x), hot-plug %08x %08x %08x -> monitor on connector %u; exchange 1<->%u %s%s%s",
+	       be[0] & 1u, be[1] & 1u, be[2] & 1u, cntl[0], cntl[1], cntl[2], be3, hpd[0], hpd[1], hpd[2], found, found,
 	       on ? "ON" : "off", forcedHome ? " (boot-arg navi48-port=1)" : "", safeBoot ? " (safe boot)" : "");
 	setProperty("Navi48,DpConnector", static_cast<uint64_t>(found), 32);
 	setProperty("Navi48,DpConnectorExchange", on ? kOSBooleanTrue : kOSBooleanFalse);
@@ -9231,19 +9233,27 @@ void Navi48Bringup::nativeBoot() {
 		if (!nb_framebuffer_string(pci, "AtomBIOS,ConnectorRoutes", routes, sizeof(routes))) return;
 		hdmiMainResolved = true;
 		const uint32_t real = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome;
-		const uint32_t line = n48mainhdmi::ddc_line(n48ports::parse(routes), real, gBootBeLit, hpdY);
+		const n48ports::Table table = n48ports::parse(routes);
+		uint32_t line = n48mainhdmi::ddc_line(table, real, gBootBeLit, hpdY), phy = real;
+		// 0.1.130: the HDMI connector on PHY D (the reference RX 9070 XT) with no other monitor plugged; before 0.1.130 that boot found no
+		// main display at all (no EDID under "EDID,AUX1"), the native boot stopped and macOS drew the login window without the GPU.
+		// NVRAM navi48-nohdmid=1 = as before 0.1.130 (navi48-nohdmimain=1 below turns off both rules).
+		if (line == n48mainhdmi::kNone && nb_nvram_u32("navi48-nohdmid") != 1u) {
+			line = n48mainhdmi::ddc_line_fourth(table, gBootBeLit, hpdY);
+			if (line != n48mainhdmi::kNone) phy = n48mainhdmi::kFourth;
+		}
 		if (line == n48mainhdmi::kNone) return;
 		if (nb_nvram_u32("navi48-nohdmimain") == 1u) {
 			setProperty("Navi48,MainHdmi", "off (NVRAM navi48-nohdmimain=1)");
-			N48LOG("native-boot: the transmitter the firmware lit (PHY %c) is an HDMI connector, DDC line %u, but NVRAM navi48-nohdmimain=1: as before 0.1.115", n48ports::link_letter((int)real), line);
+			N48LOG("native-boot: the transmitter the firmware lit (PHY %c) is an HDMI connector, DDC line %u, but NVRAM navi48-nohdmimain=1: as before 0.1.115", n48ports::link_letter((int)phy), line);
 			return;
 		}
 		amdgpu::gMainHdmiDdc = line;
 		char mh[96];
-		snprintf(mh, sizeof(mh), "HDMI on PHY %c, EDID over DDC line %u (%s); firmware mode, no rate list", n48ports::link_letter((int)real), line, amdgpu::dp_edid_key());
+		snprintf(mh, sizeof(mh), "HDMI on PHY %c, EDID over DDC line %u (%s); firmware mode, no rate list", n48ports::link_letter((int)phy), line, amdgpu::dp_edid_key());
 		setProperty("Navi48,MainHdmi", mh);
 		N48LOG("native-boot: the main display is an HDMI monitor: the firmware lit PHY %c (back ends lit %#x, hot-plug pins %#x), its EDID is looked for under %s; "
-		       "a foreign display in its firmware mode, no rate engine and no rate list (NVRAM navi48-nohdmimain=1 = off)", n48ports::link_letter((int)real), gBootBeLit, hpdY, amdgpu::dp_edid_key());
+		       "a foreign display in its firmware mode, no rate engine and no rate list (NVRAM navi48-nohdmimain=1 = off)", n48ports::link_letter((int)phy), gBootBeLit, hpdY, amdgpu::dp_edid_key());
 	};
 	// 981 (rc4k): tester step 4 only. RDNA4FB not there yet (or boot-arg navi48-test-defer=1) = nothing is asked for and nothing is
 	// changed now; this function runs again from RDNA4FB's matched notification, or gives up after 300 s.

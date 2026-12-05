@@ -2441,6 +2441,15 @@ bool scanDpHoldBlocksStop() {
     const bool held=n48dpscan::blocks_stop(gScan.dpHold);
     IOLockUnlock(l);return held;
 }
+// 0.1.129: the DP160 hold after a COMPLETED return to the saved 60 Hz mode and nothing else: the table and pins are kept for a later
+// forward round (rehold_returned), no hold, reservation, fault or cancellation, no restore wanted or running, no termination.
+bool scanDpHoldReturnedOnly() {
+    IOLock *l=gScan.lock;if(!l)return false;IOLockLock(l);
+    const auto &h=gScan.dpHold;
+    const bool r=h.returned&&!h.held&&!h.reserved&&!h.faulted&&!h.aborted&&!gScan.restoring&&!gScan.wantRestore&&
+                 !gScan.restoreFailed&&!gScan.dpOriginal.returning&&!__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE);
+    IOLockUnlock(l);return r;
+}
 
 
 // 0.0.618 (V1): the vblank timing sample (see navi48_dcn.hpp). Reads only: OTG_CONTROL / H,V_TOTAL / OTG_STATUS_POSITION / OTG_V_BLANK_START_END / DP_DTO0, through gLr (its write callback writes nothing).
