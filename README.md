@@ -10,6 +10,7 @@
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7l.dmg`).
 > **New in rc7l:** **Safari uses the card with `authenticated-root` ON**: drawing and H.264 / HEVC decoding work on a sealed
 > system (no Recovery step, no snapshot). Only AV1 / VP9 in Safari still need it disabled. On / off: RDNA4 Settings or RDNA4 Control.
+> **HDR, 10-bit desktop, colours, rotation, fans, switches:** how to turn them on and tune them is in [Settings guide](#settings-guide-what-you-can-change).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -30,6 +31,8 @@
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
 > **rc7l'de yeni:** Safari `authenticated-root` açıkken de ekran kartında çizer ve H.264 / HEVC'yi kartta çözer (mühürlü sistem,
 > Kurtarma adımı yok). Aç / kapat: RDNA4 Settings ya da RDNA4 Control.
+> **HDR, 10 bit masaüstü, renkler, döndürme, fanlar, anahtarlar:** nasıl açılıp ayarlandığı [Settings guide](#settings-guide-what-you-can-change) bölümünde (Türkçesi ve Çincesi de var).
+> **中文：** HDR、10 位桌面、色彩、旋转、风扇及各开关的设置方法见 [Settings guide](#settings-guide-what-you-can-change)（含中文）。
 
 ### Special thanks / 特别感谢
 - **Roigo**: thank you for testing and for your help.
@@ -176,6 +179,93 @@ Use `0` to turn it off, not `nvram -d`: on some machines a deleted key comes bac
 > FPS'i verir, ama tarayıcıda video izlerken bile kart ~120-135 W çeker ve ısınır. Kapalıyken aynı işlerde ~55 W ve ~50-57 °C,
 > fan sessiz; ağır oyunlarda FPS biraz düşebilir. RDNA4 Control'dan (Performans -> Busy boost) ya da yukarıdaki komutla
 > değiştirip yeniden başlatın: `0` = kapalı, `2` = açık.
+
+## Settings guide: what you can change
+
+Everything here is optional; the driver works without touching any of it. Commands go into **Terminal** (Applications -> Utilities).
+
+### Display: HDR, 10-bit, colours, rotation (RX 9070 / 9070 XT)
+
+HDR works on the **main DisplayPort monitor** when the monitor reports HDR (ST 2084) in its EDID. It is on by default since rc7k:
+nothing to install (RX 9060 XT: not tested yet).
+
+| What | How |
+|---|---|
+| **Turn HDR on / off** | System Settings -> Displays -> choose the monitor -> **High Dynamic Range**. Works while a video plays too. |
+| **HDR colours stronger** (optional) | `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. The two numbers are **saturation** and **brightness** in percent (saturation 50-200, brightness 70-200; `100 100` = exactly as macOS draws it). Takes effect within 2 seconds, no restart. Back to normal: `rm /Users/Shared/RDNA4/hdr-vivid`. |
+| **10-bit desktop** (SDR, smoother gradients) | Run `Tools/depth 30` from the DMG once (drag `depth` from the DMG's `Tools` folder into Terminal, type ` 30`, press Enter). `depth` alone lists the modes, `depth 24` goes back to 8-bit. macOS keeps the choice after a restart. |
+| **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. |
+| **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
+| **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
+| **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
+
+**Tip:** a 4K monitor at "looks like 3008 x 1692" makes the desktop far heavier at 160 Hz (WindowServer draws 6016 x 3384 frames,
+more than a 160 Hz frame has time for). If the desktop or HDR stutters, choose the default 4K size in System Settings -> Displays.
+
+### Safari, fans, clocks
+
+| What | How |
+|---|---|
+| **Safari on the card** (on by default since rc7l) | RDNA4 Settings -> "Safari on the card", or RDNA4 Control -> Video. Quit Safari and open it again. |
+| **Fans** (Automatic / Quiet / Cool / always on) | RDNA4 Settings (in Applications -> RDNA4). Your own curve: **RDNA4 Control** (separate DMG on the Releases page) -> Fans. Takes effect after a restart. |
+| **Busy boost, GPU clock floor** | RDNA4 Control, see [Busy boost](#busy-boost-speed-or-a-cooler-card-your-choice). |
+
+### If something goes wrong: switches back to the older behaviour
+
+Each new fix has a switch that turns it off, so you can tell whether it is the cause. Send **RDNA4 Report** (zip) either way.
+
+- **boot-arg** switches: open `EFI/OC/config.plist` (mount the EFI partition first), go to NVRAM -> Add ->
+  `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args`, add the word at the end with a space before it, save, restart.
+  Remove the word again to undo.
+- **file** switches (`/private/tmp/...`): `touch /private/tmp/<name>`, then quit and reopen the app. They are gone after a restart.
+
+| Problem since | Switch (turns the fix off) |
+|---|---|
+| HDR off / on while a video plays (rc7k) | boot-args `navi48-hdryield=0` and / or `navi48-hdrpkt=0` |
+| Login screen in 10-bit / HDR (rc7k) | boot-arg `navi48-loginfast=0` |
+| Photoshop 4K picture freeze after a pointer update (rc7k) | boot-arg `navi48-curgrace=0` |
+| Text moved on the Photoshop canvas (rc7k, Metal 280) | file `/private/tmp/n48m-nowr280` |
+| HDR colour strength (rc7k) | file `/private/tmp/n48m-nohdrvivid278` (or remove `/Users/Shared/RDNA4/hdr-vivid`) |
+
+> **Türkçe - Ayarlar rehberi:** hepsi isteğe bağlı; sürücü bunlara dokunmadan da çalışır. Komutlar **Terminal**'e yazılır.
+> - **HDR aç / kapat** (RX 9070 / 9070 XT, ana DisplayPort monitör, monitör HDR bildiriyorsa; rc7k'dan beri varsayılan açık):
+>   Sistem Ayarları -> Ekranlar -> monitörü seçin -> **Yüksek Dinamik Aralık**. Video oynarken de çalışır.
+> - **HDR renkleri daha canlı:** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. İlk sayı
+>   **doygunluk**, ikincisi **parlaklık** (yüzde; doygunluk 50-200, parlaklık 70-200; `100 100` = macOS'un çizdiği gibi).
+>   2 saniyede etkili olur, yeniden başlatma gerekmez. Normale dönmek: `rm /Users/Shared/RDNA4/hdr-vivid`.
+> - **10 bit masaüstü:** DMG'deki `Tools` klasöründen `depth`'i Terminal'e sürükleyin, ` 30` yazıp Enter'a basın (bir kez yeter).
+>   `depth` modları listeler, `depth 24` 8 bite döner. Seçim yeniden başlatmadan sonra da kalır.
+> - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**.
+> - **Giriş ekranı** giriş penceresinden ~6 sn sonra 10 bit / HDR olur.
+> - **10 biti tamamen kapatmak:** `sudo nvram rdna4-10bit=0`; **HDR'yi tamamen kapatmak:** `sudo nvram rdna4-hdr=0` (geri almak:
+>   `sudo nvram -d rdna4-hdr`); ikisinden sonra yeniden başlatın.
+> - **İpucu:** 4K monitör "3008 x 1692 gibi görünür" ayarında masaüstü 160 Hz'de çok ağırlaşır; takılma olursa Ekranlar'dan
+>   varsayılan 4K boyutunu seçin.
+> - **Safari ekran kartında** (rc7l'den beri varsayılan açık): RDNA4 Settings -> "Safari on the card" ya da RDNA4 Control -> Video.
+> - **Fanlar:** RDNA4 Settings (Uygulamalar -> RDNA4); kendi eğriniz için **RDNA4 Control** -> Fans; yeniden başlatınca etkili olur.
+> - **Sorun olursa** yeni düzeltmeleri kapatan anahtarlar (yukarıdaki tablo): boot-arg olanlar `EFI/OC/config.plist` -> NVRAM -> Add ->
+>   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` satırının sonuna boşlukla eklenir, kaydedilip yeniden başlatılır; dosya
+>   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.
+>   Her durumda **RDNA4 Report** (zip) gönderin.
+
+> **中文 - 设置指南：** 以下全部可选；不做任何更改驱动也能正常工作。命令在 **终端**（应用程序 -> 实用工具）中输入。
+> - **开 / 关 HDR**（RX 9070 / 9070 XT，主 DisplayPort 显示器，且显示器支持 HDR；自 rc7k 起默认开启）：
+>   系统设置 -> 显示器 -> 选择显示器 -> **高动态范围**。播放视频时也可切换。
+> - **HDR 色彩更鲜艳：** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`。第一个数是
+>   **饱和度**，第二个是**亮度**（百分比；饱和度 50-200，亮度 70-200；`100 100` = 与 macOS 原样一致）。2 秒内生效，无需重启。
+>   恢复：`rm /Users/Shared/RDNA4/hdr-vivid`。
+> - **10 位桌面：** 将 DMG 中 `Tools` 文件夹里的 `depth` 拖入终端，输入 ` 30` 后回车（只需一次）。`depth` 列出模式，
+>   `depth 24` 切回 8 位。重启后仍保留。
+> - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。
+> - **登录界面**在登录窗口出现约 6 秒后进入 10 位 / HDR。
+> - **完全关闭 10 位：** `sudo nvram rdna4-10bit=0`；**完全关闭 HDR：** `sudo nvram rdna4-hdr=0`（恢复：`sudo nvram -d rdna4-hdr`）；
+>   之后重启。
+> - **提示：** 4K 显示器设为"看起来像 3008 x 1692"时，160 Hz 下桌面负担大得多；如有卡顿，请在显示器设置中选择默认 4K 尺寸。
+> - **Safari 使用显卡**（自 rc7l 起默认开启）：RDNA4 Settings -> "Safari on the card"，或 RDNA4 Control -> Video。
+> - **风扇：** RDNA4 Settings（应用程序 -> RDNA4）；自定义曲线用 **RDNA4 Control** -> Fans；重启后生效。
+> - **出现问题时**可关闭新修复的开关（见上表）：boot-arg 类在 `EFI/OC/config.plist` -> NVRAM -> Add ->
+>   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` 末尾加一个空格后添加，保存并重启；文件类用 `touch /private/tmp/<名称>`
+>   开启，重新打开应用后生效，重启后自动消失。无论如何请发送 **RDNA4 Report**（zip）。
 
 ### AV1 hardware decoding (YouTube, Safari, Edge)
 
