@@ -7,13 +7,15 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7k.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7l.dmg`).
+> **New in rc7l:** **Safari uses the card with `authenticated-root` ON**: drawing and H.264 / HEVC decoding work on a sealed
+> system (no Recovery step, no snapshot). Only AV1 / VP9 in Safari still need it disabled. On / off: RDNA4 Settings or RDNA4 Control.
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
 > **Since rc6a:** hardware **AV1** decoding, and **Safari on the card** (drawing + AV1 / VP9 / YouTube live / H.264 / HEVC): Safari's
-> load on YouTube drops from about 100 % of a core to 2-4 %. Needs `authenticated-root` disabled, see
-> [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge).
+> load on YouTube drops from about 100 % of a core to 2-4 %. AV1 / VP9 need `authenticated-root` disabled (since rc7l the rest
+> does not), see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge).
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop,
 > Metal and two monitors work on a tester's card; open issues below). Read `READ FIRST.txt` in the DMG before you install, and
 > **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a
@@ -25,7 +27,9 @@
 > **rc6b'de yeni:** uygulama izin listesi 128 yerine **1024** uygulama alır ve önceliğe göre dolar; allow / exclude listeleri
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
-> YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> **rc7l'de yeni:** Safari `authenticated-root` açıkken de ekran kartında çizer ve H.264 / HEVC'yi kartta çözer (mühürlü sistem,
+> Kurtarma adımı yok). Aç / kapat: RDNA4 Settings ya da RDNA4 Control.
 
 ### Special thanks / 特别感谢
 - **Roigo**: thank you for testing and for your help.
@@ -180,8 +184,8 @@ macOS sees it through our VideoToolbox plug-in `Navi48AV1Decoder.bundle` (0.2.1)
 app that asks VideoToolbox for AV1 gets the card. The same plug-in carries a second decoder for **VP9** (profile 0 / 2, 8- and
 10-bit): Safari decodes VP9 inside its GPU process, where Apple's own VP9 path does not reach our card.
 
-**Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra** when `authenticated-root`
-is disabled (see the requirement below).
+**Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra.** Since rc7l, drawing and
+H.264 / HEVC need nothing on the system volume; AV1 and VP9 in Safari need `authenticated-root` disabled (see below).
 
 Measured on the developers' RX 9070 XT:
 
@@ -193,15 +197,19 @@ Measured on the developers' RX 9070 XT:
 | YouTube live in Safari (VP9) | Safari's GPU process 62-100 % -> ~4 % CPU |
 | 4K60 H.264 in Safari | ~4 % CPU, decoded on the card (no software decoder in Safari's GPU process) |
 
-**Requirement: `authenticated-root` disabled.** The plug-in and the Safari fixes live on the system volume: the plug-in in
-`/System/Library/Video/Plug-Ins`, and copies of `Navi48Metal.bundle` and of the video driver `Navi48VADriver.bundle` in
-`/System/Library/Extensions`, with `/Library/GPUBundles/Navi48Metal.bundle` and `/Library/GPUBundles/Navi48VADriver.bundle`
-turned into symlinks to them (Safari's GPU process loads drivers only from there; the boot guard checks both links at every start).
-macOS lets anything be written there only while `authenticated-root` is disabled. The installer never changes this setting: it
-adds the plug-in and the Safari copies only when it finds `authenticated-root` already disabled (and says so in its plan
-otherwise). To disable it: in OpenCore add bit `0x800` (`CSR_ALLOW_UNAUTHENTICATED_ROOT`) to `csr-active-config` (the installer's
-`03000000` becomes `03080000`) and restart. Without it AV1 videos are decoded in software, and Safari keeps drawing and decoding
-VP9 / H.264 / HEVC in software; everything else works as before.
+**Safari's GPU path (rc7l, works with the system sealed).** Safari's GPU process loads code only from a few system folders, never
+from `/Library/GPUBundles`, where Metal looks the drivers up. The drivers get a second name in
+`/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4` (a macOS firmlink into the Data volume, written with the
+installer's SIP setting `03000000`): hard links, the same files, no copy. `/Library/GPUBundles/Navi48Metal.bundle` and
+`Navi48VADriver.bundle` link there. The installer makes it, the boot guard checks it at every start (`nb/gpubundle-links.sh`);
+off: RDNA4 Settings -> "Safari on the card" or RDNA4 Control -> Video (file `/usr/local/navi48/nb/no-safari-gpu`).
+
+**Requirement for AV1 / VP9: `authenticated-root` disabled.** The plug-in must live in `/System/Library/Video/Plug-Ins` on the
+system volume (macOS loads third-party video decoders only from there), and macOS lets anything be written there only while
+`authenticated-root` is disabled. The installer never changes this setting: it adds the plug-in only when it finds
+`authenticated-root` already disabled (and says so in its plan otherwise). To disable it: in OpenCore add bit `0x800`
+(`CSR_ALLOW_UNAUTHENTICATED_ROOT`) to `csr-active-config` (the installer's `03000000` becomes `03080000`) and restart. Without it
+AV1 videos are decoded in software and Safari decodes VP9 in software; everything else works as before.
 
 - **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
 - **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
@@ -379,6 +387,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   vanished when moved on the canvas (Metal 280: aligned copies of misaligned compute buffers that the shader only reads are no longer
   written back over the dispatch's results; off: `/private/tmp/n48m-nowr280`).
 - Display rotation 90 / 180 / 270 (rc7k; RDNA4FB 0.0.56, 0.0.57).
+- Safari with `authenticated-root` ON (rc7l): drawing and H.264 / HEVC on the card through a second name of the drivers under the
+  CoreTypes firmlink (hard links, no copy); installer + boot guard + RDNA4 Settings / Control switch + RDNA4 Report `safari.txt`.
 - A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
   frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
@@ -398,7 +408,6 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
-- Short stalls (100 - 260 ms) can still happen when switching browser tabs; part of it is the browser's own work.
 - Live-streaming sites with busy pages (Twitch, Kick: chat, emotes, their own players) still cost a lot of CPU in the browser and
   in WindowServer, although the video itself is decoded on the card: these pages draw into many new surfaces every second.
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
