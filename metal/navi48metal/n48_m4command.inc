@@ -650,6 +650,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
     N48_M4_GUARD((void)0);
     if(![sourceTensor isKindOfClass:[N48M104Tensor class]] || ![destinationTensor isKindOfClass:[N48M104Tensor class]] || sourceTensor.device!=_record->_context->_device || destinationTensor.device!=_record->_context->_device || sourceTensor.dataType!=destinationTensor.dataType){N48_M4_COMMAND_REFUSE(@"M104 tensor copy requires matching local storage tensors");}
     N48M104Tensor *src=(id)sourceTensor,*dst=(id)destinationTensor;
+    if(n48_m271_q4(src->descriptor) || n48_m271_q4(dst->descriptor)){N48_M4_COMMAND_REFUSE(@"M271 tensor copy of 4-bit elements is not supported");}
     struct {n48m104_tensor_layout layout;uint64_t dims[16],origin[16],start,count;} a={.layout=src->layout},b={.layout=dst->layout};
     if(!n48_m104_extents(sourceOrigin,a.layout.rank,a.origin) || !n48_m104_extents(sourceDimensions,a.layout.rank,a.dims) || !n48_m104_extents(destinationOrigin,b.layout.rank,b.origin) || !n48_m104_extents(destinationDimensions,b.layout.rank,b.dims) || !n48m104_tensor_slice(&a.layout,a.origin,a.dims,&a.start,&a.count) || !n48m104_tensor_slice(&b.layout,b.origin,b.dims,&b.start,&b.count) || a.count!=b.count || a.count>NSUIntegerMax/a.layout.bytes){N48_M4_COMMAND_REFUSE(@"M104 tensor copy slice/reshape extent invalid");}
     a.start+=src->offset;b.start+=dst->offset;

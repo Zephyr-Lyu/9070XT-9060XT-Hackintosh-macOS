@@ -205,9 +205,14 @@ int op5_watch(void *nub, N48DispWatchFn fn, void *ctx) {
 	FBLOG("second DisplayPort display: the aux framebuffer %s its connect-change watcher (ABI 5)", fn ? "registered" : "withdrew");
 	return 0;
 }
+// 0.1.133: the hardware cursor of the second DisplayPort display (dcn/navi48_dp2_cursor.inc); only this nub's, only this table's
+int op6_cursor(void *nub, const N48DispCursor *c) {
+	if (!dp2_nub(nub) || !c) return -1;
+	return n48dcn::dp2Cursor(c);
+}
 const N48DispOps4 gDp2Ops4 = {
-	N48_DISP_OPS4_MAGIC, N48_DISP_ABI5, (uint32_t)sizeof(N48DispOps4), 917u, 0u, 0u,
-	op_snapshot, op_power, op_trace, op4_mode_at, op4_set_mode, op4_mode_state, op4_edid_block, op5_conn_state, op5_watch, { nullptr }
+	N48_DISP_OPS4_MAGIC, N48_DISP_ABI5, (uint32_t)sizeof(N48DispOps4), 917u, N48_DISP4_FLAG_CURSOR, 0u,
+	op_snapshot, op_power, op_trace, op4_mode_at, op4_set_mode, op4_mode_state, op4_edid_block, op5_conn_state, op5_watch, op6_cursor
 };
 
 #include "dcn/navi48_hdmic_hidpi.inc"   // 0.1.105: HDMI second monitors (RX 9060 XT PHY C, RX 9070 XT monitor B): drawing sizes (HiDPI)

@@ -934,6 +934,9 @@ void idle_boost_set(bool on);
 bool idle_boost_on();
 void idle_boost_note(uint64_t startNs, uint64_t nowNs);
 void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips);
+// 0.1.132: the poke is NOT skipped for the boost while the kernel ring (WindowServer) has work pending (NVRAM navi48-wspoke=2: skipped as before)
+void idle_boost_wspoke_set(bool on);
+bool n1c_kq_pending();
 void idle_trace(const DeviceContext &dev, const char *tag);
 void idle_window(const DeviceContext &dev, const char *tag, uint32_t samples, uint32_t gapUs);      // 904: reads only
 kern_return_t mes_kiq_setting(const DeviceContext &dev,

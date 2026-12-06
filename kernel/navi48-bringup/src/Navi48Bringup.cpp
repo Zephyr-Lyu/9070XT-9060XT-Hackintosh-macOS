@@ -8508,6 +8508,10 @@ bool Navi48Bringup::start(IOService *provider) {
 		uint64_t deadline = 0; clock_interval_to_deadline(300, kSecondScale, &deadline); thread_call_enter_delayed(s3WatchCall, deadline);
 	}
 	publishBootSwitches();   // 0.0.991: FIRST, before any nub exists: Navi48Accel reads "Navi48,BootDefaults" from here
+	// 0.1.136: RDNA4FB (>= 0.0.52) offers macOS the 4K's hardware cursor only when this kernel clears CM_BYPASS on the cursor pipes (0.1.135):
+	// without it the sprite is programmed but never reaches the screen. 1 = cleared; absent / 0 = not (NVRAM navi48-nocmfix=1).
+	setProperty("Navi48,CursorCm", ::navi48_nvram_u32("navi48-nocmfix") == 1u ? 0ull : 1ull, 32);
+	if (!getProperty("Navi48,CursorCmHold")) setProperty("Navi48,CursorCmHold", 0ull, 32);   // 0.1.137: RDNA4FB 0.0.54 reads it (present = obey)
 // VTGVA-BEGIN
 	gGvaLatched = ::navi48_nvram_u32("navi48-gva")==1u;
 // VTGVA-END
@@ -8759,6 +8763,8 @@ bool Navi48Bringup::start(IOService *provider) {
 					N48LOG("boost: NVRAM navi48-boost=1 read and %s for the next boot", boost ? "DELETED" : "NOT deleted (the boost does not run)");
 				}
 				amdgpu::idle_boost_set(boost);
+				{ const uint32_t wsp = ::navi48_nvram_u32("navi48-wspoke"); const bool wsOn = wsp != 2u; amdgpu::idle_boost_wspoke_set(wsOn);   // 0.1.132
+				  setProperty("Navi48,BoostWsPoke", wsOn ? "on: a stuck core is poked while WindowServer's ring has work, boost or not (NVRAM navi48-wspoke=2 turns it off)" : "off (NVRAM navi48-wspoke=2)"); }
 				setProperty("Navi48,BusyBoost", boost ? (bst == 2u ? "on (NVRAM navi48-boost=2): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)"
 				                                                   : "on for this boot (NVRAM navi48-boost=1): no idle poke while application queues keep the GPU busy (12 ms in 100 ms, held 250 ms)") : "off");
 			}
@@ -9478,6 +9484,8 @@ void Navi48Bringup::nativeBoot() {
 	// 917 (live swap, stage L2): the off switch of "macOS follows the display on the second link" (bit 0: never report offline; bit 1: no table change). Absent = everything on,
 	// and nothing of it runs without an aux framebuffer that watches (aux >= 0.0.13).
 	if (dp2) n48dcn::dp2SetLiveOff(nb_nvram_u32("navi48-dp2liveoff"));
+	// 0.1.133: the second display's hardware cursor (the aux framebuffer offers it only with its own switch); NVRAM navi48-nod2cur=1 = off
+	if (dp2) n48dcn::dp2CursorSetOff(nb_nvram_u32("navi48-nod2cur") == 1u); n48dcn::cursorCmSetOff(nb_nvram_u32("navi48-nocmfix") == 1u);   // 0.1.135
 	// 919 (resolution change): the second display's table also lists its timings of other sizes that fit the plane (trial switch; off = the table of 918)
 	if (dp2) n48dcn::dp2SetSizes(nb_nvram_u32("navi48-dp2sizes") == 1u);
 	// hp2 (live hot-plug, stage P3 / H1): the slot's HDMI row (an HDMI monitor plugged while the slot has no DisplayPort link is driven from pipe 1). Absent / 0 = off.

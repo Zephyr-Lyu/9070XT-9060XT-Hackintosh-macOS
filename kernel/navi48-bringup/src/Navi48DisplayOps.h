@@ -408,6 +408,26 @@ struct N48DispMode4 {
     uint32_t htotal, vtotal; /* 24  the raster (information) */
     uint64_t pixHz;          /* 32  pixel clock (information) */
 };                           /* 40 */
+/* 0.1.133: one hardware-cursor request (the cursor hook of N48DispOps4). Coordinates are the DRAWING's pixels (the mode macOS runs, drawW x drawH),
+   the image's top-left corner (the hot spot already taken off); the image is w x h ARGB8888 (straight alpha, 0xAARRGGBB), rows of w pixels, at most 128 x 128. */
+#define N48_DISP4_FLAG_CURSOR 0x100u     /* the table's cursor hook works for this display */
+#define N48_DCUR_PROBE 0u                /* may the hook be used now: no register is written */
+#define N48_DCUR_IMAGE 1u                /* a new image (and visibility); the position stays */
+#define N48_DCUR_STATE 2u                /* position + visibility */
+#define N48_DCUR_MAX   128u
+struct N48DispCursor {
+    uint32_t size;           /*   0  sizeof(struct N48DispCursor) */
+    uint32_t op;             /*   4  N48_DCUR_* */
+    int32_t  x, y;           /*   8  STATE: the image's top-left corner in drawing pixels (may be negative) */
+    uint32_t visible;        /*  16  1 = shown */
+    uint32_t w, h;           /*  20  IMAGE: 1..128 */
+    uint32_t drawW, drawH;   /*  28  the drawing's size (the mode macOS runs); 0 = the panel's */
+    uint32_t rsv;            /*  36  0 */
+    const uint32_t *pixels;  /*  40  IMAGE: w * h pixels */
+};                           /*  48 */
+#ifdef __cplusplus
+static_assert(sizeof(struct N48DispCursor) == 48, "N48DispCursor is 48 bytes");
+#endif
 struct N48DispOps4 {
     uint32_t magic;          /*   0  N48_DISP_OPS4_MAGIC */
     uint32_t abi;            /*   4  N48_DISP_ABI4 (or newer: append-only) */
@@ -425,7 +445,8 @@ struct N48DispOps4 {
     int  (*conn_state)(void *nub, uint32_t *generation, uint32_t *flags);    /*  80  ABI 5 (NULL before): the display behind the nub NOW. *generation moves whenever macOS must look again; *flags = N48_DCS_*; 0 = answered */
     int  (*watch)(void *nub, N48DispWatchFn fn, void *ctx);                  /*  88  ABI 5 (NULL before): fn(ctx, generation) is called (thread context, never under a spin lock) after every move of the generation;
                                                                                     fn NULL = stop: when the call returns no callback is running and none follows. 0 = taken */
-    void *rsv1[1];           /*  96  NULL (hooks of a later ABI) */
+    int  (*cursor)(void *nub, const struct N48DispCursor *c);               /*  96  0.1.133 (NULL before; was rsv1): the hardware cursor of the display behind the nub, only with N48_DISP4_FLAG_CURSOR in flags.
+                                                                                    0 = done; non-zero = not now (the caller keeps drawing the pointer in software). op PROBE writes nothing */
 };                           /* 104 */
 #ifdef __cplusplus
 static_assert(sizeof(struct N48DispMode4) == 40, "N48DispMode4 is 40 bytes");

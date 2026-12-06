@@ -335,7 +335,7 @@ uint32_t dpS3Return60(char*note,size_t cap){
  N48LOG("s3resume: before the sleep: return to 60 Hz rc %u (result %u), link \"%s\" -> \"%s\", %llu ms",rc,out.result,dpWantLinkName(link),dpWantLinkName(after),(unsigned long long)((::now_ns()-t0)/1000000ull));
  return rc;
 }
-void s3CursorTrace(const char*when){dpCursorDmubTrace(when);}   // 0.1.82
+void s3CursorTrace(const char*when){dpCursorDmubTrace(when);dp2CursorTrace(when);}   // 0.1.82; 0.1.133 + the second display's cursor
 // The kext's stop path: no new tick, and a running one is joined. (After a successful op 6 stop is refused anyway.)
 void dpWantClose(){
  __atomic_store_n(&gDpWantClosing,1u,__ATOMIC_RELEASE);

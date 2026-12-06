@@ -15,6 +15,10 @@ struct DpCursorRuntime {
  uint32_t generation=0,lease=0,source=n48cursor::SourceNone;
  uint64_t loadedImageSequence=0;n48cursor::Clip loadedClip[2]{};
  bool prepared=false,active=false,failed=false;
+ // 0.1.134: test square (selector 36). While testUntilNs is ahead the pulled frame is replaced by a 64x64 square across the x1920 seam;
+ // afterwards the real frames get seqBias added so the hardware sequence keeps rising (dcn41_dp_cursor_submit/move need seq > last).
+ uint64_t testUntilNs=0,testSeq=0,seqBias=0;uint32_t testRuns=0;
+ uint64_t cmCheckNs=0;   // 0.1.135
  // 0.1.82 (second sleep of a boot): what the engine did, for the log only
  uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
@@ -147,10 +151,22 @@ struct DpCursorRuntime {
  }
  bool step(){ // caller holds cursor lock, no native/scan lock
   ++steps;
+  {const uint64_t n=::now_ns();if(n-cmCheckNs>500000000ull){cmCheckNs=n;cursorCmFixMain();}}   // 0.1.135: twice a second, the 4K's CM_BYPASS
   if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault(1);
   IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);
   if(hw.state==5)return fault(2);if(hw.state!=3)return true;
-  if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}if(snapshot.frame.sequence==hw.sequence)return true;
+  if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
+  if(testUntilNs){
+   auto&f=snapshot.frame;
+   if(::now_ns()<testUntilNs){
+    if(!testSeq)testSeq=hw.sequence+1u;
+    for(unsigned j=0;j<n48cursor::Pixels;j++)f.pixels[j]=0;
+    for(unsigned y=0;y<64u;y++)for(unsigned x=0;x<64u;x++)f.pixels[y*n48cursor::Side+x]=(x<4u||x>=60u||y<4u||y>=60u)?0xffffffffu:0xffff0000u;
+    f.width=64;f.height=64;f.x=1888;f.y=1048;f.visible=1;f.valid=1;f.sequence=testSeq;f.imageSequence=testSeq;
+   }else{testUntilNs=0;testSeq=0;seqBias=hw.sequence;loadedImageSequence=0;}
+  }
+  if(!testUntilNs&&seqBias){snapshot.frame.sequence+=seqBias;if(snapshot.frame.imageSequence)snapshot.frame.imageSequence+=seqBias;}
+  if(snapshot.frame.sequence==hw.sequence)return true;
   n48cursor::Clip clip[2]{};if(!n48cursor::split(snapshot.frame,clip))return fault(4);
   bool moveOnly=hw.active_set<2u&&loadedImageSequence==snapshot.frame.imageSequence;
   for(unsigned i=0;i<2;i++)moveOnly=moveOnly&&clip[i].sourceX==loadedClip[i].sourceX&&
@@ -180,6 +196,11 @@ struct DpCursorRuntime {
   }
   ok=ok&&hw.state==3&&hw.sequence&&hw.active_set<2u;active=ok;
   if(!ok)fault(10);IOLockUnlock(lock);return ok;
+ }
+ bool testStart(uint64_t ms){   // 0.1.134
+  if(!lock)return false;IOLockLock(lock);const bool ok=active&&!failed&&!testUntilNs;
+  if(ok){testUntilNs=::now_ns()+ms*1000000ull;testSeq=0;++testRuns;}
+  IOLockUnlock(lock);return ok;
  }
  bool tick(uint32_t gen){
   if(!lock)return true;

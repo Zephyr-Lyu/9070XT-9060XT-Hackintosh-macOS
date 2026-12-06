@@ -108,6 +108,33 @@ static bool n48_boot_arg(const char *name, uint32_t *value, uint32_t proven) {
 	return true;
 }
 
+// 0.0.20 / 0.0.21 (6 Dec 2026, Photoshop lag): a decimal NVRAM variable (`nvram name=1`), 0 when absent or not a number. Read like RDNA4FB's.
+// 0.0.22: whether the variable exists at all (n48_nvram_decimal answers 0 for "0" and for absent)
+static bool n48_nvram_present(const char *name) {
+	bool present = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", IORegistryEntry::getPlane(kIODeviceTreePlane))) {
+		if (OSObject *value = options->copyProperty(name)) { present = true; value->release(); }
+		options->release();
+	}
+	return present;
+}
+static uint32_t n48_nvram_decimal(const char *name) {
+	uint32_t v = 0; bool ok = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", IORegistryEntry::getPlane(kIODeviceTreePlane))) {
+		if (OSObject *value = options->copyProperty(name)) {
+			const char *text = nullptr; unsigned length = 0;
+			if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
+			else if (OSString *str = OSDynamicCast(OSString, value)) { text = str->getCStringNoCopy(); length = str->getLength(); }
+			while (text && length && text[length - 1] == 0) --length;
+			ok = text && length >= 1 && length <= 4;
+			for (unsigned i = 0; ok && i < length; ++i) { if (text[i] < '0' || text[i] > '9') ok = false; else v = v * 10u + (uint32_t)(text[i] - '0'); }
+			value->release();
+		}
+		options->release();
+	}
+	return ok ? v : 0u;
+}
+
 // ---- kill switch (MUST-FIX 5): the first statement of every entry point ------------------------------------------------------------------------
 static bool n48_aux_on() {
 	static volatile int32_t cached = -1;      // 0.0.17: the boot-args cannot change; asked at every entry point, so read once (after the defaults are known)
@@ -358,6 +385,19 @@ public:
 	IOReturn unregisterInterrupt(void *interruptRef) override;
 	IOReturn setInterruptState(void *interruptRef, UInt32 state) override;
 	void stop(IOService *provider) override;
+	// 0.0.21 (6 Dec 2026, Photoshop lag): the HARDWARE CURSOR of this display, drawn by the bring-up kext (kernel >= 0.1.133: the ABI-5 table's cursor hook,
+	// N48_DISP4_FLAG_CURSOR). Why: one display without a hardware cursor makes WindowServer draw the pointer itself into every display's frames.
+	// Offered only with NVRAM navi48-d2cur=1 AND the hook AND the kernel's probe answering yes; once offered it stays offered for this framebuffer
+	// (WindowServer has stopped drawing it). Otherwise exactly 0.0.19: the attribute answers 0, the two calls below are IOFramebuffer's.
+	int32_t curSwitch = -1;           // NVRAM navi48-d2cur: -1 not read yet (read once), 0 off, 1 on
+	int32_t curClaim = 0;             // 1 = offered (for the life of this framebuffer)
+	uint32_t curImages = 0, curStates = 0, curFails = 0, curProbes = 0, curVis = 0;
+	bool cursorHook() const;
+	bool cursorOffer();
+	void cursorDraw(uint32_t *w, uint32_t *h) const;
+	void cursorNote(const char *what);
+	IOReturn setCursorImage(void *cursorImage) override;
+	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;
 };
 
 #define N48_META(C, S) OSDefineMetaClassAndStructors(C, S) \
@@ -1072,8 +1112,70 @@ IOReturn Navi48Framebuffer::setDisplayMode(IODisplayModeID displayMode, IOIndex 
 	return r.ok ? kIOReturnSuccess : kIOReturnUnsupported;
 }
 
+// 0.0.21: the cursor image as the kernel takes it (128 x 128 ARGB8888 at most, rows of its own width). Only the second DisplayPort display's table carries
+// the hook, so at most one framebuffer uses it; IOFramebuffer serialises setCursorImage under its gate. Never on the kernel stack.
+static uint32_t gCurImage[N48_DCUR_MAX * N48_DCUR_MAX];
+bool Navi48Framebuffer::cursorHook() const {
+	return dops4 && dops4->abi >= N48_DISP_ABI5 && dops4->size >= N48_DISP_OPS4_SIZE && (dops4->flags & N48_DISP4_FLAG_CURSOR) != 0u && dops4->cursor != nullptr;
+}
+void Navi48Framebuffer::cursorDraw(uint32_t *w, uint32_t *h) const {
+	const N48DispMode4 *m = dops4 ? n48accel::fb4_find(&list4, curMode) : nullptr;
+	*w = m ? m->w : snap.w; *h = m ? m->h : snap.h;
+}
+void Navi48Framebuffer::cursorNote(const char *what) {
+	char d[200];
+	snprintf(d, sizeof d, "0.0.22: %s; switch %d hook %u offered %d probes %u; images %u states %u fails %u visible %u", what, curSwitch, cursorHook() ? 1u : 0u, curClaim, curProbes, curImages, curStates, curFails, curVis);
+	setProperty("Navi48,Cursor", d);
+}
+bool Navi48Framebuffer::cursorOffer() {
+	if (curClaim == 1) return true;
+	// 0.0.22: ON by default (verified 6 Dec 2026 with kernel 0.1.135: pointer on both monitors, Photoshop on the 4K smooth); NVRAM navi48-d2cur=0 = off
+	if (curSwitch < 0) curSwitch = (n48_nvram_present("navi48-d2cur") && n48_nvram_decimal("navi48-d2cur") != 1u) ? 0 : 1;
+	if (curSwitch != 1 || !cursorHook()) return false;
+	N48DispCursor c {};
+	c.size = sizeof c; c.op = N48_DCUR_PROBE; cursorDraw(&c.drawW, &c.drawH);
+	curProbes++;
+	if (dops4->cursor((void *)getProvider(), &c) != 0) { cursorNote("probe refused (the pointer stays software)"); return false; }
+	curClaim = 1;
+	cursorNote("offered");
+	return true;
+}
+IOReturn Navi48Framebuffer::setCursorImage(void *cursorImage) {
+	N48_AUX_ENTER(kIOReturnNotReady);
+	if (curClaim != 1) return IOFramebuffer::setCursorImage(cursorImage);
+	IOHardwareCursorDescriptor desc {};
+	desc.majorVersion = kHardwareCursorDescriptorMajorVersion; desc.minorVersion = kHardwareCursorDescriptorMinorVersion;
+	desc.height = N48_DCUR_MAX; desc.width = N48_DCUR_MAX; desc.bitDepth = 32;      // direct ARGB, as RDNA4FB
+	IOHardwareCursorInfo info {};
+	info.majorVersion = kHardwareCursorInfoMajorVersion; info.minorVersion = kHardwareCursorInfoMinorVersion;
+	info.hardwareCursorData = reinterpret_cast<UInt8 *>(gCurImage);
+	curImages++;
+	if (!convertCursorImage(cursorImage, &desc, &info) || info.cursorWidth == 0 || info.cursorHeight == 0 || info.cursorWidth > N48_DCUR_MAX || info.cursorHeight > N48_DCUR_MAX) {
+		curFails++; if (curFails <= 3u) cursorNote("image conversion failed");
+		return kIOReturnSuccess;      // offered: WindowServer no longer draws it; a refusal here would not bring the software pointer back
+	}
+	N48DispCursor c {};
+	c.size = sizeof c; c.op = N48_DCUR_IMAGE; c.visible = curVis; c.w = info.cursorWidth; c.h = info.cursorHeight; c.pixels = gCurImage;
+	cursorDraw(&c.drawW, &c.drawH);
+	if (dops4->cursor((void *)getProvider(), &c) != 0) curFails++;
+	if (curImages <= 3u) cursorNote("image");
+	return kIOReturnSuccess;
+}
+IOReturn Navi48Framebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
+	N48_AUX_ENTER(kIOReturnNotReady);
+	if (curClaim != 1) return IOFramebuffer::setCursorState(x, y, visible);
+	N48DispCursor c {};
+	c.size = sizeof c; c.op = N48_DCUR_STATE; c.x = x; c.y = y; c.visible = visible ? 1u : 0u;
+	cursorDraw(&c.drawW, &c.drawH);
+	curStates++; curVis = c.visible;
+	if (dops4->cursor((void *)getProvider(), &c) != 0) curFails++;
+	if (curStates <= 2u || (curStates & 4095u) == 0u) cursorNote("state");
+	return kIOReturnSuccess;
+}
+
 IOReturn Navi48Framebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
 	N48_AUX_ENTER(kIOReturnNotReady);
+	if ((uint32_t)attribute == kFbAttrCursor && cursorOffer()) { if (value) *value = 1; return kIOReturnSuccess; }   // 0.0.21: the kernel draws this display's pointer
 	const FbAttr a = fb_attr((uint32_t)attribute);              // 'crsr' = 0: the software cursor (no hardware cursor plane in M5)
 	if (a.rc == kFbRcSuper) return IOFramebuffer::getAttribute(attribute, value);
 	if (a.hasValue && value) *value = a.value;

@@ -1652,6 +1652,27 @@ void RDNA4FB::fireVBL(IOTimerEventSource *sender) {
 		sender->setTimeoutUS(__atomic_load_n(&vblPeriodUS, __ATOMIC_ACQUIRE));
 }
 
+static uint32_t rdna4_nvram_decimal(const char *name);   // 0.0.51: used by the diagnosis timer
+void RDNA4FB::fireShmDbg(IOTimerEventSource *sender) {
+	shmDbgTicks++;
+	const StdFBShmem_t *sh = priv;
+	char d[400];
+	if (sh) {
+		snprintf(d, sizeof d, "tick %u: hwActive %u show %d obscured %d frame %d loc %d,%d bounds %d,%d-%d,%d size0 %dx%d hot %d,%d; "
+		         "fb: cursorEnable %u haveHW %u max %dx%d; driver: state calls %u (last vis %u) image calls %u (last rc 0x%x) offered %u ready %u",
+		         shmDbgTicks, (unsigned)sh->hardwareCursorActive, (int)sh->cursorShow, (int)sh->cursorObscured, sh->frame,
+		         sh->cursorLoc.x, sh->cursorLoc.y, sh->screenBounds.minx, sh->screenBounds.miny, sh->screenBounds.maxx, sh->screenBounds.maxy,
+		         sh->cursorSize[0].width, sh->cursorSize[0].height, sh->hotSpot[0].x, sh->hotSpot[0].y,
+		         (unsigned)cursorEnable, (unsigned)haveHWCursor, maxCursorSize.width, maxCursorSize.height,
+		         curStateAll, curStateLastVis, curImgCalls, curImgLastRc, (unsigned)hwCursorOffered, (unsigned)hwCursorReady);
+	} else {
+		snprintf(d, sizeof d, "tick %u: no shared cursor memory yet; driver: state calls %u image calls %u", shmDbgTicks, curStateAll, curImgCalls);
+	}
+	setProperty("RDNA4,CursorShmem", d);
+	if (shmDbgTicks <= 240 && (shmDbgTicks % 8) == 0) FBLOG("cursor-shm: %s", d);
+	if (sender) sender->setTimeoutMS(250);
+}
+
 IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
                                               IOFBInterruptProc proc,
                                               OSObject *target, void *ref,
@@ -1689,6 +1710,14 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 	vblEnabled = true;
 	vblTimer->setTimeoutUS(vblPeriodUS);
 	FBLOG("vbl: emulated VBL armed, period %u us", vblPeriodUS);
+	if (!shmDbgTimer && rdna4_nvram_decimal("rdna4-curdiag") == 1u && getWorkLoop()) {   // 0.0.51 diagnosis; 0.0.52: own switch NVRAM rdna4-curdiag=1
+		shmDbgTimer = IOTimerEventSource::timerEventSource(this,
+		    OSMemberFunctionCast(IOTimerEventSource::Action, this, &RDNA4FB::fireShmDbg));
+		if (shmDbgTimer && getWorkLoop()->addEventSource(shmDbgTimer) == kIOReturnSuccess) {
+			shmDbgTimer->setTimeoutMS(250);
+			FBLOG("cursor-shm: 0.0.51 diagnosis timer armed");
+		} else if (shmDbgTimer) { shmDbgTimer->release(); shmDbgTimer = nullptr; }
+	}
 	if (interruptRef)
 		*interruptRef = &vblProc;   // opaque token identifying our VBL slot
 	return kIOReturnSuccess;
@@ -1811,6 +1840,69 @@ constexpr uint32_t kCursorPitchCode = 1;              // 0=64,1=128,2=256 px
 constexpr uint32_t kCursorBytes  = kCursorPixels * kCursorPixels * 4;
 } // namespace
 
+static uint32_t rdna4_nvram_decimal(const char *name);   // 0.0.50: defined with the boot switches below
+// 0.0.52: whether an NVRAM variable exists at all (rdna4_nvram_decimal answers 0 for both "0" and absent)
+static bool rdna4_nvram_present(const char *name) {
+	bool present = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSObject *value = options->copyProperty(name)) { present = true; value->release(); }
+		options->release();
+	}
+	return present;
+}
+// 0.0.52: the kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup 0.1.136 publishes "Navi48,CursorCm" = 1)
+static bool rdna4_kernel_cursor_cm() {
+	OSDictionary *match = IOService::serviceMatching("Navi48Bringup");
+	if (!match) return false;
+	IOService *k = IOService::copyMatchingService(match);
+	match->release();
+	if (!k) return false;
+	const OSNumber *n = OSDynamicCast(OSNumber, k->getProperty("Navi48,CursorCm"));
+	const bool ok = n && n->unsigned32BitValue() == 1u;
+	k->release();
+	return ok;
+}
+// 0.0.54: the kernel driver's rate rounds compare the 4K front end with the GOP profile (CM_CONTROL = 1) before they pause this driver;
+// with 0.0.52/0.0.53 the boot's 160 Hz round was refused (6 Dec 2026 14:13). Kernel 0.1.137 publishes Navi48,CursorCmHold (1 while a
+// rate operation runs). CM_BYPASS is cleared here only when the kernel driver is found and its hold is 0, or when that kernel has no such
+// property (older kernel: as 0.0.53). Kernel not registered yet (early boot) = not cleared.
+static IOService *gRdna4KernelSvc = nullptr;
+static bool rdna4_kernel_cm_may_clear() {
+	IOService *k = gRdna4KernelSvc;
+	if (!k) {
+		OSDictionary *match = IOService::serviceMatching("Navi48Bringup");
+		if (!match) return false;
+		k = IOService::copyMatchingService(match);
+		match->release();
+		if (!k) return false;
+		if (!OSCompareAndSwapPtr(nullptr, k, (void * volatile *)&gRdna4KernelSvc)) { k->release(); k = gRdna4KernelSvc; }
+	}
+	const OSNumber *n = OSDynamicCast(OSNumber, k->getProperty("Navi48,CursorCmHold"));
+	return !n || n->unsigned32BitValue() == 0u;
+}
+void RDNA4FB::cursorAutoOffer() {
+	if (!hwCursorAutoPending || hwCursorOffered) return;
+	if (!rdna4_kernel_cursor_cm()) return;
+	hwCursorAutoPending = false; hwCursorOffered = true;
+	FBLOG("cursor: 0.0.52 offer rule (asked again when macOS opened the display): kernel CM fix 1 -> offered");
+}
+void RDNA4FB::cursorCmFix() {
+	// CM0: CM_CONTROL 0x0d67 (bit 0 CM_BYPASS), POST_CSC 0x0d68, BIAS 0x0d75/0x0d76, GAMCOR 0x0d77, HDR_MULT 0x0dc1, DEALPHA 0x0dc5 (base idx 2).
+	// Cleared only while the rest of the CM is the identity amdgpu leaves for an SDR RGB plane; amdgpu always runs with CM_BYPASS = 0.
+	const uint32_t ctl = regReadDmu(2, 0x0d67);
+	if (ctl == 0xFFFFFFFF || !(ctl & 1u)) return;
+	if (!rdna4_kernel_cm_may_clear()) {   // 0.0.54
+		if (++curCmHeld <= 3u) FBLOG("cursor: CM_BYPASS kept on pipe 0: the kernel driver is not up yet or a rate operation is running");
+		return;
+	}
+	if (regReadDmu(2, 0x0d68) || regReadDmu(2, 0x0d75) || regReadDmu(2, 0x0d76) || regReadDmu(2, 0x0d77) || regReadDmu(2, 0x0dc5) ||
+	    (regReadDmu(2, 0x0dc1) & 0x7ffffu) != 0x1f000u) {
+		if (++curCmRefused <= 3u) FBLOG("cursor: CM_BYPASS left on pipe 0: the CM is not the identity");
+		return;
+	}
+	regWriteDmu(2, 0x0d67, ctl & ~1u);
+	if (++curCmFixes <= 5u) FBLOG("cursor: CM_BYPASS cleared on pipe 0 (CM_CONTROL 0x%08x -> 0x%08x): the cursor blend sits inside the CM", ctl, regReadDmu(2, 0x0d67));
+}
 bool RDNA4FB::initHWCursor() {
 	if (!hwCursorRequested || !ipDiscovery.isValid() || !rmmio ||
 	    fbPhysBase == 0 || fbLength == 0)
@@ -1830,7 +1922,22 @@ bool RDNA4FB::initHWCursor() {
 		// 0.0.49: the HDMI monitor ALONE (its pin high, no DisplayPort pin 1..3 high: kernel 0.1.130 boots it as the main display) is
 		// one display too. 0.0.48 offered the hardware cursor there and the desktop had no pointer (6 Dec 2026, XG27UCS on HDMI only).
 		const bool hdmiOnly = hpdY != 0xFFFFFFFF && ((hpdY >> 24) & 1u) != 0u && (hpdY & 0x00010101u) == 0u;
-		if (hpdY != 0xFFFFFFFF && (((hpdY >> 24) & 1u) == 0u || hdmiOnly)) {
+		// 0.0.50 (6 Dec 2026, TRIAL, NVRAM rdna4-hwcur2=1, default off): offer the hardware cursor here too. Without it WindowServer draws
+		// the pointer into every frame: with Photoshop full screen on the 4K each pointer move re-composited the whole 6016x3384 window with
+		// its glass rim (400+ composites a second, the GPU 50-70 % busy, Photoshop felt laggy). Whether the sprite shows under the
+		// GPU-composited scanout with two DisplayPort monitors is what the trial finds out (11 Nov 2026 it did not, before the 160 Hz engine).
+		// 0.0.52 (6 Dec 2026): offered by default when the kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup >= 0.1.136 publishes
+		// "Navi48,CursorCm" = 1): verified on two DisplayPort monitors at 160 Hz, pointer on both, Photoshop on the 4K smooth. The HDMI monitor
+		// alone is still excluded (not verified). NVRAM rdna4-hwcur2=1 = offer anyway (the old trial), rdna4-hwcur2=0 = never (0.0.51 behaviour).
+		const uint32_t hwcur2 = rdna4_nvram_present("rdna4-hwcur2") ? rdna4_nvram_decimal("rdna4-hwcur2") : 2u;
+		const bool kernelCm = rdna4_kernel_cursor_cm();
+		const bool trialOffer = hwcur2 == 1u || (hwcur2 == 2u && kernelCm && !hdmiOnly);
+		FBLOG("cursor: 0.0.52 offer rule: hot-plug pins 0x%08x, kernel CM fix %u, NVRAM rdna4-hwcur2 %s -> %s", hpdY, (unsigned)kernelCm,
+		      hwcur2 == 2u ? "absent" : hwcur2 == 1u ? "1" : "0", trialOffer ? "offered" : "by the old rule");
+		if (trialOffer && hpdY != 0xFFFFFFFF && (((hpdY >> 24) & 1u) == 0u || hdmiOnly))
+			FBLOG("cursor: one display by the old rule (hot-plug pins 0x%08x) but the hardware cursor IS offered to macOS (0.0.52)", hpdY);
+		if (!trialOffer && hpdY != 0xFFFFFFFF && (((hpdY >> 24) & 1u) == 0u || hdmiOnly)) {
+			hwCursorAutoPending = hwcur2 == 2u && !hdmiOnly && !kernelCm;   // 0.0.52b: asked again when macOS opens the display
 			// 0.0.19 (H2): still not offered to macOS, but the plane is armed all the same. The 160 Hz transition engine in the sibling
 			// driver takes this driver's cursor over for the transition (provider protocol: dpCursorCapable, the Begin check of the
 			// cursor registers); 0.0.18 left the plane unarmed here and the engine could never start with one display.
@@ -1936,7 +2043,13 @@ bool RDNA4FB::initHWCursor() {
 	return true;
 }
 
+static IOReturn rdna4_setCursorImageRc(IOReturn rc, uint32_t &last) { last = (uint32_t)rc; return rc; }
 IOReturn RDNA4FB::setCursorImage(void *cursorImage) {
+	curImgCalls++;
+	return rdna4_setCursorImageRc(setCursorImageBody(cursorImage), curImgLastRc);
+}
+IOReturn RDNA4FB::setCursorImageBody(void *cursorImage) {
+	cursorAutoOffer();   // 0.0.52b
 	if (!hwCursorOffered) return kIOReturnUnsupported;   // 0.0.19: one display, macOS draws the pointer itself
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
@@ -2017,6 +2130,7 @@ IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
 		      opaqueVal == vramVal ? "(match)" : "(MISMATCH - aperture wrong)");
 	}
 
+	cursorCmFix();   // 0.0.52
 	uint64_t spriteAddr = hwCursorTest ? scanoutMcAddr : cursorMcAddr;
 	regWriteDmu(2, kCurAddrHigh, static_cast<uint32_t>(spriteAddr >> 32) & 0xffff);
 	regWriteDmu(2, kCurAddr, static_cast<uint32_t>(spriteAddr));
@@ -2078,6 +2192,7 @@ void RDNA4FB::seedHiddenCursor() {
 }
 
 IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
+	curStateAll++; curStateLastVis = visible ? 1u : 0u;
 	if (!hwCursorOffered) return kIOReturnUnsupported;   // 0.0.19: one display, macOS draws the pointer itself
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
@@ -2107,6 +2222,7 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	{
 		uint64_t nowAbs = 0; clock_get_uptime(&nowAbs);
 		uint64_t nowNs = 0; absolutetime_to_nanoseconds(nowAbs, &nowNs);
+		if (nowNs - curCmAbs > 500000000ull) { curCmAbs = nowNs; cursorCmFix(); }   // 0.0.52
 		if (cursorCtlBase && curLastW && curLastH && nowNs - curRepairAbs > 500000000ull) {
 			const uint64_t spriteAddr = hwCursorTest ? scanoutMcAddr : cursorMcAddr;
 			const uint32_t aLo = regReadDmu(2, kCurAddr), aHi = regReadDmu(2, kCurAddrHigh), sz = regReadDmu(2, kCurSize);
@@ -2722,6 +2838,13 @@ void RDNA4FB::stop(IOService *provider) {
 		vblTimer->release();
 		vblTimer = nullptr;
 	}
+	if (shmDbgTimer) {   // 0.0.51
+		shmDbgTimer->cancelTimeout();
+		if (getWorkLoop())
+			getWorkLoop()->removeEventSource(shmDbgTimer);
+		shmDbgTimer->release();
+		shmDbgTimer = nullptr;
+	}
 	// No allocation is released while a retained owner or admitted callback
 	// can reference it. Forced stop closes all guards; resources stay pinned.
 	if (!drained) { super::stop(provider); return; }
@@ -3246,6 +3369,7 @@ IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 		case kIOHardwareCursorAttribute:
 			// Report the DCN cursor plane when armed; otherwise force the
 			// software cursor.
+			cursorAutoOffer();   // 0.0.52b
 			if (value) *value = (hwCursorReady && hwCursorOffered) ? 1 : 0;   // 0.0.19: armed but not offered with one display
 			return kIOReturnSuccess;
 		default: {

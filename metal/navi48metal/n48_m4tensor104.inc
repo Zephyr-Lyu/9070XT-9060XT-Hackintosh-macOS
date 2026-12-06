@@ -24,9 +24,20 @@ API_AVAILABLE(macos(26.0))
 static BOOL n48_m104_extents(MTLTensorExtents *e,unsigned rank,uint64_t values[16]) {
     if(!e || e.rank!=rank)return NO;for(unsigned i=0;i<rank;i++){NSInteger n=[e extentAtDimensionIndex:i];if(n<0)return NO;values[i]=(uint64_t)n;}return YES;
 }
+// Metal 271: int4 / uint4 tensors (MTLTensorDataTypeInt4 = 143, UInt4 = 144, macOS 26.4): two elements per byte, element 2i in the low
+// 4 bits of byte i. The layout counts elements (bytes = 1), span is in bytes; shaders get the element offset (matmul2d's n48q4).
+// Not for machine learning (MPSGraph) or tensor-to-tensor copies.
+API_AVAILABLE(macos(26.0))
+static BOOL n48_m271_q4(MTLTensorDescriptor *d) { const NSInteger t=(NSInteger)d.dataType; return (t==143 || t==144) && access("/private/tmp/n48m-noint4271",F_OK)!=0; }
 API_AVAILABLE(macos(26.0))
 static BOOL n48_m104_tensor_layout(MTLTensorDescriptor *d,BOOL view,n48m104_tensor_layout *p) {
     if(![d isKindOfClass:[MTLTensorDescriptor class]] || !d.dimensions || d.dimensions.rank>16 || (!view&&d.strides) || (d.usage&~7u))return NO;
+    if(n48_m271_q4(d)) {
+        uint64_t dims[16]={0},strides[16]={0};unsigned rank=(unsigned)d.dimensions.rank;
+        if((d.usage&MTLTensorUsageMachineLearning) || !n48_m104_extents(d.dimensions,rank,dims) || (d.strides&&!n48_m104_extents(d.strides,rank,strides)))return NO;
+        if(!n48m104_tensor_layout_make(p,rank,1,dims,d.strides?strides:NULL,0))return NO;
+        p->span=(p->span+1)/2;return YES;
+    }
     unsigned bytes=0;switch(d.dataType){case MTLTensorDataTypeFloat32:case MTLTensorDataTypeInt32:case MTLTensorDataTypeUInt32:bytes=4;break;case MTLTensorDataTypeFloat16:case MTLTensorDataTypeBFloat16:case MTLTensorDataTypeInt16:case MTLTensorDataTypeUInt16:bytes=2;break;case MTLTensorDataTypeInt8:case MTLTensorDataTypeUInt8:bytes=1;break;default:return NO;}
     uint64_t dims[16]={0},strides[16]={0};unsigned rank=(unsigned)d.dimensions.rank;
     if(!n48_m104_extents(d.dimensions,rank,dims) || (d.strides&&!n48_m104_extents(d.strides,rank,strides)))return NO;
@@ -79,6 +90,14 @@ static MTLSizeAndAlign n48_m104_tensor_size(MTLTensorDescriptor *d) {
     valid=valid && n48m104_tensor_layout_make(&host,layout.rank,layout.bytes,d,s,2);
     if(valid)for(unsigned i=1;i<layout.rank;i++)if(s[i]<s[i-1]*d[i-1])valid=NO;
     if(!valid){[NSException raise:NSInvalidArgumentException format:@"M104 invalid tensor CPU slice/strides or private storage"];return;}
+    if(n48_m271_q4(descriptor)) {
+        // 4-bit elements: start and the element offsets count elements; both sides pack two per byte, low 4 bits first
+        uint8_t *g=(uint8_t *)backing.contents+offset,*c=(uint8_t *)bytes;
+        for(uint64_t i=0;i<count;i++){const uint64_t a=start+n48m104_tensor_element(&layout,d,i),b=n48m104_tensor_element(&host,d,i);
+            uint8_t *to=write?g+a/2:c+b/2;const uint64_t tn=write?a&1:b&1;const uint8_t v=write?(c[b/2]>>((b&1)*4))&15:(g[a/2]>>((a&1)*4))&15;
+            *to=(uint8_t)((*to&~(15u<<(tn*4)))|(v<<(tn*4)));}
+        return;
+    }
     for(uint64_t i=0;i<count;i++){void *gpu=(uint8_t *)backing.contents+offset+start+n48m104_tensor_element(&layout,d,i);void *cpu=(uint8_t *)bytes+n48m104_tensor_element(&host,d,i);if(write)memcpy(gpu,cpu,layout.bytes);else memcpy(cpu,gpu,layout.bytes);}
 }
 - (void)replaceSliceOrigin:(MTLTensorExtents *)o sliceDimensions:(MTLTensorExtents *)d withBytes:(const void *)bytes strides:(MTLTensorExtents *)s {[self n48Transfer:(void *)bytes strides:s origin:o dimensions:d write:YES];}

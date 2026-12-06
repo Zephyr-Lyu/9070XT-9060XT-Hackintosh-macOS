@@ -15,7 +15,7 @@ struct Navi48DpReadinessReport;
 struct Navi48ThermalReading;   // roadmap-4k160 885 (Navi48ThermalABI.h)
 struct Navi48DpTimingKeysReport;   // roadmap-4k160 795
 struct Navi48Dp2Report;   // roadmap-4k160 853 (Navi48Dp2ABI.h)
-struct N48DispSnap; struct N48DispMode4;   // Navi48DisplayOps.h (869)
+struct N48DispSnap; struct N48DispMode4; struct N48DispCursor;   // Navi48DisplayOps.h (869; 0.1.133 the cursor request)
 struct Navi48Dp120Report;   // Navi48UserClientABI.h
 
 class Navi48Bringup;
@@ -328,6 +328,14 @@ uint32_t dpClockPlanOwners(); bool dpClockOwnersOk(uint32_t *enabledOut);   // 8
 bool dp2Edid256(uint8_t out[256]);   // 863 (S2): the EDID read over AUX2 (first two blocks)
 bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
 bool dp2SlotNub();  // 0.1.111: the slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
+int dp2Cursor(const struct N48DispCursor *c);   // 0.1.133: the second display's hardware cursor (Navi48DisplayOps.h); 0 = done
+void dp2CursorSetOff(bool off);                 // 0.1.133: NVRAM navi48-nod2cur=1
+void dp2CursorTrace(const char *when);
+void cursorTest(uint32_t op, uint32_t seconds, uint64_t out[2]);
+void cursorCmFixMain();                    // 0.1.135: CM_BYPASS off on the 4K pipes 0/3 (caller holds no gScan.lock)
+void cursorCmRoundBegin();                 // 0.1.137: a rate operation starts: CM_BYPASS back to 1 on pipes 0/3, nobody clears it
+void cursorCmRoundEnd();
+void cursorCmSetOff(bool off);              // 0.1.135: NVRAM navi48-nocmfix=1   // 0.1.134: selector 36 (Navi48UserClientABI.h)          // 0.1.133: one log line
 bool hdmicBigPlane(bool on);   // 0.1.118: before `disp2c-plane`: buffers for the monitor's own sizes (3840 x 2400); false = the plane's own buffers
 uint64_t dp2AperBytes();       // 0.1.118: instance 1's buffers when the HDMI row lists rows of other sizes, else 0
 uint32_t hdmicAdopt();   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row; 0 = adopted, else n48hdmic::Why

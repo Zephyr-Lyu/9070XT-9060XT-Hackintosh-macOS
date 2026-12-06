@@ -400,6 +400,9 @@ static inline uint64_t retired_now(uint64_t emitted) {
     return retired_clamped(*seq_slot(), emitted);
 }
 static inline bool hung_now() { return __atomic_load_n(&gHang.hung, __ATOMIC_ACQUIRE); }
+// 0.1.132 (Photoshop lag): the kernel ring (WindowServer's queue) holds work that has not retired. Read by the idle poke (mes_v12_1.cpp):
+// while the busy boost holds it skips its poke, and a stuck core then left WindowServer's frames waiting 7..15 ms (230 of them a second).
+bool n1c_kq_pending() { if (gCtx == nullptr || gCtx->cp.wb_cpu == nullptr) return false; const uint64_t em = emitted_now(); return em != 0ull && retired_now(em) < em; }
 
 // ---- the sessions (0.0.627, G2) ------------------------------------------------------------------------------------------------------
 static bool multi_on();   // boot-arg navi48-multisession=1 (latched once; below)
@@ -1620,7 +1623,7 @@ static inline void sys_release(Bo &b) { if (b.sysCounted != 0u) { gSysHeld = gSy
 // the Metal bundle sets it after an upload or a write-back completed, reads it before trusting the shadow). Everything under gCliLock.
 struct ShadowRec { uint32_t rid, refs, sid, w, h, bpr, pf, seed; uint8_t kind, seedValid; uint64_t alloc, size, created; VRAMAllocation a; };
 constexpr uint32_t kShadowMax = 64u;
-constexpr uint64_t kShadowMinBytes = 16ull << 20;     // smaller surfaces are not worth a shadow
+constexpr uint64_t kShadowMinBytes = 4ull << 20;      // smaller surfaces are not worth a shadow; 0.1.131: 4 MiB (was 16), for the 1080p display surfaces of WindowServer (Metal 272; the bundle still asks only from 16 MiB for everything else)
 constexpr uint64_t kShadowCapBytes = 4096ull << 20;   // all shadows together (outside every session budget). 0.0.987: 1 -> 4 GiB (Premiere Pro keeps 9 - 36 RGBA16F surfaces of 75 MB; with 1 GiB the later ones were refused and drawn over PCIe)
 static ShadowRec gShadow[kShadowMax];
 static uint32_t gShadowNextRid = 1u;
@@ -3150,6 +3153,7 @@ static bool dp_snapshot_allocation_disjoint(const VRAMAllocation &a) {
         !dp_snapshot_overlap(mc,bytes,gCtx->cp.wb_bus,gCtx->cp.wb_sys.size);
 }
 #include "native_dp_cursor.inc"
+#include "native_d2_cursor.inc"   // 0.1.133: the second display's hardware cursor storage
 
 IOReturn n1c_dp_snapshot_prepare(const N1cRef &ref,const n48dp_msg &owner,uint64_t sourceMC,
                                  uint32_t pitch,uint32_t width,uint32_t height,N1cDpSnapshot *out) {

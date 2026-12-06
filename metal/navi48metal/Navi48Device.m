@@ -1629,10 +1629,54 @@ static void n48_imp_put(VkDeviceMemory mem) {
 // ---------------------------------------------------------------------------------------------------------------
 #define N48_SHADOW_KILL "/private/var/tmp/n48m-noshadow"
 #define N48SH_MIN_BYTES (16ull << 20)
+// Metal 273 (6 Dec 2026, Photoshop lag on the 4K): in WindowServer (1) a surface is opted out only when its pages changed on MOST of its touches (>= 3 uploads
+// and uploads * 2 > touches in the 10 s window), for 30 s at most: Photoshop's maximized window (6016x3210, 77 MB) changed 3 times at start-up, was opted out
+// for 10 min, and every composite (about 110 a second, macOS 26 redraws the whole window for its glass rim) read 77 MB over PCIe (2 ms a pass); its seed was
+// equal on almost every touch. (2) The shadow starts at 4 MiB (kernel 0.1.131 accepts it): a 1080p window (8 MB) is drawn from VRAM too.
+// Off: /private/tmp/n48m-nows273 (looked at once a second; the rules of Metal 272 come back for new textures).
+#define N48W273_MIN_BYTES (4ull << 20)
+static int n48w273_on(void) {
+    if (!n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-nows273", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273: WindowServer shadows from 4 MiB, opt-out only for surfaces changed on most touches (30 s): %s", v ? "ON" : "OFF (/private/tmp/n48m-nows273)");
+    }
+    return atomic_load(&val);
+}
+// Metal 274 (6 Dec 2026): frame pacing in WindowServer. The emulated VBL of RDNA4FB does not hold WindowServer back: with the pointer moving over
+// Photoshop on the 4K it composited 400-650 frames a second (the display shows 160), each with the full-window glass rim passes (3-4 ms GPU), and the
+// GPU queue backed up (10-20 ms). A frame that is about to be presented waits until 6 ms have passed since the previous present attempt on the same
+// display (at most ~166 a second per display, as a real vsync would). Off: /private/tmp/n48m-nopace274 (looked at once a second).
+static int n48p274_on(void) {
+    if (!n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-nopace274", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 274: WindowServer frame pacing (6 ms between presents per display): %s", v ? "ON" : "OFF (/private/tmp/n48m-nopace274)");
+    }
+    return atomic_load(&val);
+}
+static void n48p274_pace(int inst) {
+    if (!n48p274_on()) return;
+    static _Atomic uint64_t last[4], frames, paced, sleptNs;
+    const unsigned i = (unsigned)inst & 3u; const uint64_t period = 6000000ull;
+    uint64_t now = n48_now(); const uint64_t l = atomic_load(&last[i]);
+    if (l && now >= l && now - l < period) {
+        const uint64_t d = period - (now - l); const struct timespec ts = { 0, (long)d };
+        (void)nanosleep(&ts, NULL); now = n48_now(); atomic_fetch_add(&paced, 1); atomic_fetch_add(&sleptNs, d);
+    }
+    atomic_store(&last[i], now);
+    const uint64_t f = atomic_fetch_add(&frames, 1) + 1;
+    if (f % 5000 == 0) N48LOG("Metal 274 pacing: %llu present attempts, %llu waited (%.1f ms in all)", (unsigned long long)f, (unsigned long long)atomic_load(&paced), (double)atomic_load(&sleptNs) / 1e6);
+}
+static inline uint64_t n48sh_minb(void) { return n48w273_on() ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
 #define N48SH_IDLE_NS   2000000000ull
 typedef int (*n48sh_call_t)(VkDevice, uint32_t, const uint64_t *, uint32_t, const void *, size_t, uint64_t *, uint32_t *, void *, size_t *);
 typedef int (*n48sh_boh_t)(VkDevice, VkDeviceMemory, uint32_t *);
-typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; } n48sh_e;
+typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Metal 272: disp / dirty / wbNs
 static struct { int latched, on, test, ws, memType; n48sh_call_t call; n48sh_boh_t boh; pthread_mutex_t mu; n48sh_e *list; uint64_t killAt; int killed;
     _Atomic uint64_t early, created, attached, none, refused, failed, uploads, skips, reuploads, writebacks, partwb, bumps, invalid, live, wbUntracked, wbClear, wbNoEntry, wbDrawFull; } N48SH = { .mu = PTHREAD_MUTEX_INITIALIZER, .memType = -1 };
 static int n48sh_kcall(uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t out[4]) {
@@ -1681,16 +1725,17 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
 }
 static void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
+    const int ws273 = n48w273_on();   // Metal 273
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
     x->touches++; x->uploads += upload ? 1 : 0; x->partials += partial ? 1 : 0;
-    if (x->outUntil < now && (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches))) {   // Metal 136: 3 refreshes from changed pages in 10 s = CPU-written: the
+    if (x->outUntil < now && (ws273 ? (x->uploads >= 3 && x->uploads * 2 > x->touches) : (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches)))) {   // Metal 136: 3 refreshes from changed pages in 10 s = CPU-written: the
         // whole-surface upload costs more than the old path's damaged-region reads (a ratio let windows touched at 160 Hz keep 10 - 20 uploads a second)
-        x->outs++; x->outUntil = now + (x->outs > 1 ? 600000000000ull : 120000000000ull); out = 1; t = x->touches; u = x->uploads; pa = x->partials; outs = x->outs; x->touches = x->uploads = x->partials = 0; x->winNs = now;   // Metal 134/137: 120 s, a second time 10 min (Metal 137: this statement had ended up inside the comment since 134)
+        x->outs++; x->outUntil = now + (ws273 ? 30000000000ull : x->outs > 1 ? 600000000000ull : 120000000000ull); out = 1; t = x->touches; u = x->uploads; pa = x->partials; outs = x->outs; x->touches = x->uploads = x->partials = 0; x->winNs = now;   // Metal 134/137: 120 s, a second time 10 min (Metal 137: this statement had ended up inside the comment since 134)
     }
     pthread_mutex_unlock(&N48SH.mu);
-    if (out) { const uint64_t n = atomic_fetch_add(&n48sh_optouts, 1); if (n < 16 || (n & 255) == 0) N48LOG("Metal 132 shadows: IOSurface %u OPTED OUT for %s in this process (%u touches: %u found the pages changed, %u loaded + wrote): the pages as before for new textures (opt-out %llu)", sid, outs > 1 ? "10 min" : "120 s", t, u, pa, (unsigned long long)n + 1); }
+    if (out) { const uint64_t n = atomic_fetch_add(&n48sh_optouts, 1); if (n < 16 || (n & 255) == 0) N48LOG("Metal 132 shadows: IOSurface %u OPTED OUT for %s in this process (%u touches: %u found the pages changed, %u loaded + wrote): the pages as before for new textures (opt-out %llu)", sid, ws273 ? "30 s (Metal 273)" : outs > 1 ? "10 min" : "120 s", t, u, pa, (unsigned long long)n + 1); }
 }
 static BOOL n48sh_opted_out(uint32_t sid, uint64_t alloc) {
     pthread_mutex_lock(&N48SH.mu); n48shs_t *x = n48shs_find(sid, alloc, 0); const BOOL o = x && x->outUntil > n48_now(); pthread_mutex_unlock(&N48SH.mu);
@@ -1716,20 +1761,39 @@ static void n48sh_drain(unsigned max) {
     }
 }
 // The entry for this surface (refs + 1), or NULL = use the surface's pages as before. `imgBits` = the linear image's memoryTypeBits, `imgSize` its size.
-static n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize) {
+// ---------------------------------------------------------------------------------------------------------------
+// Metal 272 (6 Dec 2026): DISPLAY SURFACES IN VRAM (WindowServer). Measured with Photoshop on the 4K main display (HiDPI, 6016x3384 = 81 MB display
+// surfaces): every frame was composited into the surface's system-memory pages over PCIe and then copied from those pages into the scanout slot (81 MB over
+// PCIe again, ~5-6 ms of the one graphics queue): WindowServer's command buffers waited 7-16 ms (0.2 ms with Photoshop hidden), on the 1080p display 2-3 ms.
+// Now a display surface gets a VRAM shadow like any big surface (Metal 132), is never opted out, and its write-back to the pages (which nobody reads in the
+// frame path) runs at most once every N48D272_WB_NS instead of after every frame; the slot copy reads the shadow (VRAM -> VRAM). Display surfaces down to
+// 4 MiB qualify (the 1080p ones; the kernel's minimum for them is 4 MiB from 0.1.131, an older kernel refuses them and they stay on their pages).
+// Off: /private/tmp/n48m-nodisp272 (looked at once a second; textures made before keep their shadow).
+// ---------------------------------------------------------------------------------------------------------------
+#define N48D272_MIN_BYTES (4ull << 20)
+#define N48D272_WB_NS 500000000ull
+static _Atomic uint64_t n48d272_wbSkips, n48d272_wbDone, n48d272_made;
+static int n48d272_on(void) {
+    if (!n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nodisp272", F_OK) != 0);
+    return atomic_load(&val);
+}
+static n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize, int disp) {
     n48sh_latch();
     const uint32_t sid = IOSurfaceGetID(s);
-    if (!N48SH.on || alloc < N48SH_MIN_BYTES || imgSize > alloc || !(imgBits & (1u << N48SH.memType))) {   // Metal 136: say which (a first-capture-session miss had no counter)
+    if (!N48SH.on || alloc < (disp ? N48D272_MIN_BYTES : n48sh_minb()) || imgSize > alloc || !(imgBits & (1u << N48SH.memType))) {   // Metal 136: say which (a first-capture-session miss had no counter)
         static _Atomic int el; if (atomic_fetch_add(&el, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s (on %d, alloc %llu, image size %llu, image memory types 0x%x, shadow type %d)", sid, w, h,
-            !N48SH.on ? "shadows off" : alloc < N48SH_MIN_BYTES ? "too small" : imgSize > alloc ? "image larger than the surface" : "the linear image cannot live in VRAM-only memory",
+            !N48SH.on ? "shadows off" : alloc < n48sh_minb() ? "too small" : imgSize > alloc ? "image larger than the surface" : "the linear image cannot live in VRAM-only memory",
             N48SH.on, (unsigned long long)alloc, (unsigned long long)imgSize, imgBits, N48SH.memType);
         atomic_fetch_add(&N48SH.early, 1); return NULL;
     }
     pthread_mutex_lock(&N48SH.mu);
     for (n48sh_e *e = N48SH.list; e; e = e->next)
-        if (e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; pthread_mutex_unlock(&N48SH.mu); return e; }
+        if (e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
     pthread_mutex_unlock(&N48SH.mu);
-    if (n48sh_killed() || n48sh_opted_out(sid, alloc)) {
+    if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // Metal 272: a display surface is never opted out
         atomic_fetch_add(&N48SH.early, 1);
         static _Atomic int ol; if (atomic_fetch_add(&ol, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s", sid, w, h, N48SH.killed ? "kill file present" : "opted out in this process");
         return NULL;
@@ -1757,7 +1821,8 @@ static n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, 
     n48sh_e *e = calloc(1, sizeof *e);
     if (!e) { vkDestroyBuffer(N48R.dev, buf, NULL); vkFreeMemory(N48R.dev, mem, NULL); return NULL; }
     e->sid = sid; e->w = w; e->h = h; e->bpr = bpr; e->pf = pf; e->alloc = alloc; e->mem = mem; e->buf = buf; e->bo = bo; e->rid = (uint32_t)o[1];
-    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s);
+    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp;
+    if (disp) { const uint64_t k = atomic_fetch_add(&n48d272_made, 1) + 1; if (k <= 12 || k % 500 == 0) N48LOG("Metal 272: display surface %u %ux%u (%llu KiB) is drawn in VRAM (shadow %u, #%llu)", sid, w, h, (unsigned long long)(alloc >> 10), (unsigned)o[1], (unsigned long long)k); }
     pthread_mutex_lock(&N48SH.mu); e->next = N48SH.list; N48SH.list = e; pthread_mutex_unlock(&N48SH.mu);
     atomic_fetch_add(&N48SH.live, 1); atomic_fetch_add(o[0] == 1 ? &N48SH.created : &N48SH.attached, 1);
     static _Atomic int lg2; if (atomic_fetch_add(&lg2, 1) < 12) N48LOG("Metal 132 shadows: IOSurface %u %ux%u (%llu KiB): %s shadow %u (seed %u %s)", sid, w, h, (unsigned long long)(alloc >> 10),
@@ -1791,6 +1856,7 @@ static void n48sh_invalidate(n48sh_e *e) {
 static void n48sh_tick(unsigned tick) {
     if (!N48SH.latched) return;
     n48sh_drain(0);
+    if (atomic_load(&n48d272_made) && tick % 6 == 5) N48LOG("T1 Metal 272 display surfaces in VRAM: %llu shadow(s) made, write-backs to the pages %llu done / %llu skipped (switch %s)", (unsigned long long)atomic_load(&n48d272_made), (unsigned long long)atomic_load(&n48d272_wbDone), (unsigned long long)atomic_load(&n48d272_wbSkips), n48d272_on() ? "ON" : "OFF");
     const uint64_t c = atomic_load(&N48SH.created), a = atomic_load(&N48SH.attached), u = atomic_load(&N48SH.uploads), k = atomic_load(&N48SH.skips), wb = atomic_load(&N48SH.writebacks), b = atomic_load(&N48SH.bumps);
     static uint64_t lastSig; const uint64_t sig = c * 7 + a * 13 + u * 17 + k * 19 + wb * 23 + b * 29;
     if (sig != lastSig || (tick % 6 == 5 && atomic_load(&N48SH.live))) {
@@ -1826,7 +1892,25 @@ static BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nob199", F_OK) == 0 ? 1 : 0;
     return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
 }
-static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= N48SH_MIN_BYTES; }
+static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= n48sh_minb(); }
+// Metal 275 (6 Dec 2026): THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
+// shadow and trusts it while the surface's seed is unchanged, but an application bumped the seed after its GPU writes only from 16 MiB
+// (n48sh_eligible_size uses this process's own minimum). Chrome / Edge 158 (Skia Graphite) hand WindowServer their tiles and layers as
+// IOSurfaces of 4 - 16 MiB (2560x448, 3616x608, 4032x672 BGRA) written by the GPU on their pages: WindowServer kept compositing its first copy
+// (the YouTube progress bar doubled, hover previews and the chapter heat map stayed where they had been, parts of the page black).
+// Measured with a test Chrome (hover over the bar, capture the window): 4 of 9 runs broken; with the 273 rule off 0 of 4, shadows off 0 of 4.
+// Every process now bumps the seed after a GPU write that bypassed a shadow whenever the surface is >= 4 MiB (the smallest shadow WindowServer
+// makes; Metal 272 display surfaces are WindowServer's own). Off: /private/tmp/n48m-nobump275 (read once per process): the 16 MiB rule as before.
+static BOOL n48b275_on(void) {
+    static _Atomic int v = -1; int x = atomic_load(&v);
+    if (x < 0) { x = access("/private/tmp/n48m-nobump275", F_OK) != 0; atomic_store(&v, x); N48LOG("Metal 275: GPU writes to IOSurfaces from 4 MiB bump the seed (WindowServer's shadows see them): %s", x ? "ON" : "OFF (/private/tmp/n48m-nobump275)"); }
+    return x;
+}
+static BOOL n48sh_bump_size(IOSurfaceRef s) {
+    if (!n48b275_on()) return n48sh_eligible_size(s);
+    const uint64_t m = N48W273_MIN_BYTES < N48D272_MIN_BYTES ? N48W273_MIN_BYTES : N48D272_MIN_BYTES;
+    return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= m;
+}
 static void n48sh_bump(IOSurfaceRef s) {
     if (IOSurfaceLock(s, kIOSurfaceLockAvoidSync, NULL) == kIOReturnSuccess) { IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL); atomic_fetch_add(&N48SH.bumps, 1); }
 }
@@ -5446,10 +5530,13 @@ N48_DNR(N48Texture)
             // Metal 135: the shadow binds at offset 0 of its OWN memory, so the host-pointer alignment / memory type of `fits` do not apply (the base address differs per process:
             // one process could get the shadow and another not, and then every write of the second bumped the seed and made the first re-upload).
             const BOOL shFits = pitchOK && mr.size <= (VkDeviceSize)ialloc;
-            _shWhy = !((uint64_t)ialloc >= N48SH_MIN_BYTES) ? 7 : !n48sh_bpp_ok(_fmt->bpp) ? 6 : (poff != 0 || pc > 1) ? 5 : (_w != sw || _h != sh) ? 4 : !shFits ? 1 : 0;
-            if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) _shWhy = 2;
+            _shWhy = !((uint64_t)ialloc >= n48sh_minb()) ? 7 : !n48sh_bpp_ok(_fmt->bpp) ? 6 : (poff != 0 || pc > 1) ? 5 : (_w != sw || _h != sh) ? 4 : !shFits ? 1 : 0;
+            int disp272 = 0;   // Metal 272: a display surface of WindowServer gets its shadow too (from 4 MiB)
+            if (_shWhy == 7 && (uint64_t)ialloc >= N48D272_MIN_BYTES && _fmt->bpp == 4 && poff == 0 && pc <= 1 && _w == sw && _h == sh && shFits && n48d272_on() &&
+                n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { _shWhy = 0; disp272 = 1; }
+            else if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { if (n48d272_on()) disp272 = 1; else _shWhy = 2; }
             if (!_shWhy) {
-                n48sh_e *se = n48sh_get(s, (uint32_t)sw, (uint32_t)sh, (uint32_t)bpr, spf, (uint64_t)ialloc, mr.memoryTypeBits, mr.size);
+                n48sh_e *se = n48sh_get(s, (uint32_t)sw, (uint32_t)sh, (uint32_t)bpr, spf, (uint64_t)ialloc, mr.memoryTypeBits, mr.size, disp272);
                 if (se) {
                     VkResult hb = n48_create_host_buffer(alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &_ibuf);
                     if (hb == VK_SUCCESS) hb = n48_bind_host_buffer(_ibuf, _imem, ialloc, (uint32_t)hmt);
@@ -5630,7 +5717,8 @@ N48_DNR(N48Texture)
 - (const uint8_t *)n48IBase { return _ibase; }
 - (BOOL)n48OwnMemory { return _root ? [_root n48OwnMemory] : (_ios == NULL && _hostBuf == nil); }
 - (IOSurfaceRef)n48IOSRef { return _iosNoBase ? NULL : _ios; }   // P4: a base-less texture is not an IOSurface-coherent texture (sid tracking, CRC) 
-- (VkBuffer)n48DispBuf { return _ibuf ? _ibuf : _dbuf; }
+- (VkBuffer)n48DispBuf { struct n48sh_e *e_ = [self n48Shadow]; if (e_ && e_->disp && e_->buf) return e_->buf;   // Metal 272: the frame is in the VRAM shadow
+    return _ibuf ? _ibuf : _dbuf; }
 - (BOOL)n48DispImgOnly { return _disp && _iosNoBase && !_ibuf && !_dbuf; }
 - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
 - (uint32_t)n48DispPF { return (_disp && _ios) ? (uint32_t)IOSurfaceGetPixelFormat(_ios) : 0u; }
@@ -5692,7 +5780,7 @@ N48_DNR(N48Texture)
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
         if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf n48DidModify:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // Metal 200: the rows reach the video-memory copy the next upload reads
         if (_shadow) n48sh_invalidate(_shadow);                                        // Metal 132: the pages changed under the shadow
-        else if (_ios && n48sh_eligible_size(_ios)) { n48sh_latch(); if (N48SH.on) n48sh_bump(_ios); }      // ... and other processes' shadows of this surface must see it
+        else if (_ios && n48sh_bump_size(_ios)) { n48sh_latch(); if (N48SH.on || n48b275_on()) n48sh_bump(_ios); }   // Metal 275: from 4 MiB      // ... and other processes' shadows of this surface must see it
         N48LOGR("replaceRegion: %lux%lu into the IOSurface memory", (unsigned long)r.size.width, (unsigned long)r.size.height); return;
     }
     if ([self storageMode] == MTLStorageModePrivate) { N48LOG("replaceRegion: texture %p is Private: CPU access refused (no NSError channel; no-op)", (__bridge void *)self); return; }
@@ -8331,7 +8419,7 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
     uint64_t _pser;   // P1: fence serial taken when this command buffer was created (0 = pool OFF); closed when its fence completed / it failed to submit / it was dropped unsubmitted
     struct n48ojob { n48occ *o; VkQueryPool qp; uint32_t base; } *_oj; uint32_t _noj, _coj; NSMutableArray *_ojb; NSMutableArray *_qpools; uint32_t _qpUsed; VkQueryPool _qpCur;   // build 18 (P2): per-pass occlusion jobs (+ their visibility buffers), the query pools of this command buffer, the chunk cursor of the newest one
     struct { struct n48sh_e *e; int32_t y0, y1; uint32_t why; } _shR[16]; int _nShR; BOOL _shInRP;   // Metal 132: rows of each shadow written by draws in this buffer (full = 0..height)
-    struct n48sh_e *_shSeedE[16]; uint32_t _shSeedV[16]; int _nShSeed; IOSurfaceRef _shBump[8]; int _nShBump;   // Metal 132: seeds to record / surfaces to bump when this command buffer completed
+    struct n48sh_e *_shSeedE[16]; uint32_t _shSeedV[16]; int _nShSeed; IOSurfaceRef _shBump[64]; int _nShBump;   /* Metal 275: 8 -> 64 */   // Metal 132: seeds to record / surfaces to bump when this command buffer completed
     n48uc_list _uc; BOOL _ucLive; n48ia _ia;   // build 16: F3 the surfaces this command buffer use-counts while in flight (n48UCRelease gives them back, exactly once); P1 the per-range aliasing state
 }
 - (BOOL)n48Batchable;   // Metal 178
@@ -8785,7 +8873,7 @@ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, 
     if (d.upload) {
         BOOL copy = YES; uint32_t seed = 0;
         if (!d.reupload && n48sh_current(e, &seed)) { copy = NO; atomic_fetch_add(&N48SH.skips, 1); }
-        else if (!d.reupload && (e->knownValid || e->ups > 0)) changed = 1;   // the pages changed under the shadow (CPU); Metal 136: also any refresh after this process's first one
+        else if (!d.reupload && (e->knownValid || e->ups > 0)) { changed = 1; if (e->disp) { static _Atomic uint64_t pc272; const uint64_t k = atomic_fetch_add(&pc272, 1) + 1; if (k <= 8 || k % 1000 == 0) N48LOG("Metal 272: the pages of display surface %u changed under its VRAM shadow (#%llu%s): refreshed from the pages", e->sid, (unsigned long long)k, e->dirty ? ", the shadow had frames not yet written back" : ""); } }   // the pages changed under the shadow (CPU); Metal 136: also any refresh after this process's first one
         if (copy && !d.reupload) e->ups++;
         if (copy) {
             if (endPass && !ended) endPass();
@@ -8796,7 +8884,7 @@ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, 
         }
     }
     if (write) [cb n48SHWrite:e need:need];
-    if (d.upload || write) n48sh_note(e->sid, e->alloc, changed, 0);   // only CPU-changed pages opt a surface out now: partial GPU writes are written back by rows
+    if ((d.upload || write) && !e->disp) n48sh_note(e->sid, e->alloc, changed, 0);   // Metal 272: display surfaces are never opted out   // only CPU-changed pages opt a surface out now: partial GPU writes are written back by rows
     return did;
 }
 // P6: the D-copy of a display texture that has only a VkImage (protected IOSurface, no CPU mapping): image -> scanout slot buffer. Layout: the image is moved to TRANSFER_SRC_OPTIMAL with n48_tex_to
@@ -9214,7 +9302,9 @@ static BOOL n48pd_late(void) {
 }
 - (void)n48SHBump:(IOSurfaceRef)s {
     for (int i = 0; i < _nShBump; i++) if (_shBump[i] == s) return;
-    if (_nShBump < 8) _shBump[_nShBump++] = (IOSurfaceRef)CFRetain(s);
+    if (_nShBump < 64) { _shBump[_nShBump++] = (IOSurfaceRef)CFRetain(s); return; }
+    // Metal 275: more surfaces than the list holds (a browser frame writes many tiles): bump now as well, so no write goes unseen
+    n48sh_bump(s); { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) N48LOG("Metal 275: more than 64 surfaces to bump in one command buffer: surface %u bumped at commit", (unsigned)IOSurfaceGetID(s)); }
 }
 // ok = the GPU finished this buffer (VK_SUCCESS): the shadows it synchronised equal the pages at the noted seeds; GPU writes that bypassed a shadow bump the seed.
 // Not ok (lost / never submitted): nothing is recorded. Called once (the counts go to zero).
@@ -9774,6 +9864,13 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
                 if (seen) continue;
                 if (nd_ < 16) done[nd_++] = e;
                 int32_t y0_ = 0, y1_ = 0;
+                if (e->disp) {   // Metal 272: the pages of a display surface are brought up to date at most once every N48D272_WB_NS (whole surface: skipped frames' rows are not tracked)
+                    const uint64_t now_ = n48_now();
+                    if (now_ - e->wbNs < N48D272_WB_NS) { e->dirty = 1; atomic_fetch_add(&n48d272_wbSkips, 1); continue; }
+                    e->wbNs = now_; e->dirty = 0; atomic_fetch_add(&n48d272_wbDone, 1);
+                    n48sh_writeback_rows(_vk, t, 0, (int32_t)e->h); [self n48SHSeed:e seed:IOSurfaceGetSeed(e->owner)];
+                    continue;
+                }
                 if ([self n48SHRange:e y0:&y0_ y1:&y1_]) {
                     const uint32_t why_ = [self n48SHWhy:e];   // Metal 134: why a whole surface went back (diagnostic counters)
                     if (y1_ - y0_ >= (int32_t)e->h) atomic_fetch_add(why_ & 1u ? &N48SH.wbUntracked : why_ & 2u ? &N48SH.wbClear : why_ & 4u ? &N48SH.wbNoEntry : &N48SH.wbDrawFull, 1);
@@ -9783,9 +9880,9 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             }
             n48_ios_writeback(_vk, t);
             IOSurfaceRef ws_ = [t n48IOSRef];
-            if (ws_ && n48sh_eligible_size(ws_)) {
+            if (ws_ && n48sh_bump_size(ws_)) {   // Metal 275: from 4 MiB (WindowServer's smallest shadow), was this process's own minimum
                 n48sh_latch();
-                if (N48SH.on) {
+                if (N48SH.on || n48b275_on()) {
                     [self n48SHBump:ws_];
                     static _Atomic int bl_; static const char *const why_[] = { "unknown", "linear layout does not fit", "display surface", "no shadow given (off / opted out / refused)", "descriptor size differs from the surface",
                         "plane / offset", "not 4 or 8 bytes per pixel", "smaller than 16 MiB", "path (b): no usable LINEAR image", "binding to the shadow failed" };
@@ -9812,6 +9909,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             uint32_t pgen = 0;   // Metal 49: the instance-geometry generation of the size gate
             int pinst = 0, ptent = 0;   // bundle 13/15: the instance this frame is PLANNED for (0 = the DP, 1 = the monitor A, 2 = the monitor B) and whether the plan is only tentative (unknown surface: instance 0 only)
             BOOL take = n48s_disp_account(dmask, [dt n48DispSid], dfns, atomic_fetch_add(&N48S.cbno, 1) + 1, dwr, &pinst, &ptent, &pgen);   // native #12 P1/P2/D1: only a presentable frame takes a slot
+            if (take) n48p274_pace(pinst);   // Metal 274: at most one present per 6 ms per display
             n48df_plan_t pl; pl.slot = -1; pl.inst = 0; pl.tent = 0;
             const n48x_desc_t *const pxd = n48x_desc((uint32_t)pinst);   // bundle 15: the planned instance's geometry (the DP's plane for instance 0)
             const uint32_t gw_ = pxd ? pxd->w : N48S.pw, gh_ = pxd ? pxd->h : N48S.ph, gp_ = pxd ? pxd->pitch_bytes : N48S.pitch;

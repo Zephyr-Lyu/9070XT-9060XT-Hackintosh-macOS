@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7h.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7i.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -355,6 +355,16 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   the fast kernels (about 131 -> 1780 GFLOP/s), faster cooperative inputs and reductions. Off (4-bit tensors): `/private/tmp/n48m-noint4271`.
 - Hardware video with the main monitor at 120 or 144 Hz (rc7h; kernel 0.1.129): was decoded in software at those rates; tested at
   3840 x 2160 @ 120 and @ 143.88 Hz. Still open: video after going from 160 Hz back to 60 Hz in the same boot.
+- Hardware mouse pointer on both monitors (rc7i; kernel 0.1.133-0.1.137, RDNA4FB 0.0.50-0.0.54, Navi48Accel 0.0.20-0.0.22):
+  WindowServer drew the pointer itself and recomposited the whole screen on every mouse move (Photoshop on a 4K HiDPI screen lagged).
+  The GOP leaves CM_CONTROL.CM_BYPASS set, and on DCN 4.01 the cursor blend is inside the CM, so a hardware cursor was invisible.
+  The kernel clears it on the cursor pipes (and sets it back during every 160 Hz / rate operation), the second monitor has its own
+  pipe-1 cursor. Off: `sudo nvram navi48-nocmfix=1`, `sudo nvram rdna4-hwcur2=0` (main), `sudo nvram navi48-d2cur=0` (second).
+- WindowServer (rc7i; Metal 273, 274): surfaces from 4 MiB are composited from their video-memory copy (opted out only while they
+  change on most uses), and at most one frame per 6 ms per display is presented. Off: `/private/tmp/n48m-nows273`, `/private/tmp/n48m-nopace274`.
+- Chrome / Edge 158 stale tiles (rc7i; Metal 275): doubled YouTube progress bar, hover previews left on screen, black page parts.
+  GPU writes of applications to surfaces of 4-16 MiB did not bump the surface seed, so WindowServer's copies were never refreshed.
+  Off: `/private/tmp/n48m-nobump275`.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
   app waited forever; now it waits up to 30 s. Off: `/private/tmp/n48m-nosigwait270`.
 - Electron / older Chromium apps: WebGL and OpenGL drew magenta (rc7f; Metal 269): their GPU process gets no user cache

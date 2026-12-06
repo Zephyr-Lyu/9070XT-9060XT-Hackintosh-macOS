@@ -2,7 +2,8 @@
 (the host twin). (leaf, family parent, extra non-pure slots the leaf overrides itself, by demangled row-name prefix or absolute slot)."""
 # the non-pure slots Navi48Framebuffer overrides (see the leaf below); tests/host_test.cpp pins this list against the spec's table
 FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,
-            185, 346, 347, 348]   # aux 0.0.13 (ABI 5): IOService::stop (the watcher is withdrawn), registerForInterruptType / unregisterInterrupt / setInterruptState (the connect-change interrupt)
+            185, 346, 347, 348,
+            334, 335]   # aux 0.0.21: setCursorImage / setCursorState (the hardware cursor of the second display); aux 0.0.13 (ABI 5): IOService::stop (the watcher is withdrawn), registerForInterruptType / unregisterInterrupt / setInterruptState (the connect-change interrupt)
 FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]
 LEAVES = [
     ('Navi48Accelerator',   'IOGraphicsAccelerator2',   [183, 184, 18, 322, 348, 329, 239, 75, 76, 77]),   # aux 0.0.16: + IORegistryEntry::setProperty (OSSymbol / OSString / char const* key, OSObject*): GPU temperature and fan speed in PerformanceStatistics.   # IOService::probe, ::start, ::free, newSharedUserClient, newCommandQueue, newDisplayPipe (aux 0.0.3), newUserClient (aux 0.0.5, G6: 'N48N' on the accelerator)

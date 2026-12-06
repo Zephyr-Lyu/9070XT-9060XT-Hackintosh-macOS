@@ -410,6 +410,16 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t           vblPeriodUS { 16667 };  // refined from the sink's EDID
 	bool               vblEnabled { false };
 	void fireVBL(IOTimerEventSource *sender);
+	// 0.0.51: hardware-cursor diagnosis (NVRAM rdna4-hwcur2=1 only): IOFramebuffer's shared cursor state every 250 ms
+	IOTimerEventSource *shmDbgTimer { nullptr };
+	uint32_t shmDbgTicks { 0 }, curImgCalls { 0 }, curImgLastRc { 0 }, curStateAll { 0 }, curStateLastVis { 0 };
+	void fireShmDbg(IOTimerEventSource *sender);
+	// 0.0.52: CM_BYPASS on pipe 0 (the GOP leaves 1; on DCN 4.01 the cursor blend sits inside the CM, so the sprite never shows)
+	uint64_t curCmAbs { 0 }; uint32_t curCmFixes { 0 }, curCmRefused { 0 }, curCmHeld { 0 };
+	void cursorCmFix();
+	// 0.0.52b: the kernel driver may register after this driver's initHWCursor; the offer is then decided when macOS first asks
+	bool hwCursorAutoPending { false };
+	void cursorAutoOffer();
 
 public:
 	IOReturn doI2CRequest(UInt32 bus, IOI2CBusTiming *timing, IOI2CRequest *request) override;
@@ -467,6 +477,7 @@ public:
 
 	// IOFramebuffer — hardware cursor
 	IOReturn setCursorImage(void *cursorImage) override;
+	IOReturn setCursorImageBody(void *cursorImage);   // 0.0.51
 	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;
 
 	// IOFramebuffer — interrupts (timer-emulated VBL)

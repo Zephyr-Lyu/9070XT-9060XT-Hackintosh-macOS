@@ -181,6 +181,8 @@ bool n1c_dp_frame_return_ready(const N1cRef&,const n48dp_msg&);
 struct N1cDpCursorStorage {N1cDpRange range;uint64_t epoch,session,request;uint32_t generation,reserved;};
 IOReturn n1c_dp_cursor_prepare(const N1cRef &,const n48dp_msg &,N1cDpCursorStorage *);
 bool n1c_dp_cursor_upload(const N1cRef &,const n48dp_msg &,const N1cDpCursorStorage &,unsigned set,const uint32_t *twoImages);
+IOReturn n1c_d2cur_storage(uint64_t *mc);                        // 0.1.133: the second display's two cursor slots (retained for the boot)
+bool n1c_d2cur_upload(unsigned slot,const uint32_t *image16384);  // 0.1.133: one 128 x 128 image into slot 0 / 1, read back
 
 // ---- ABI 1.11 (0.0.661, M6 Stage 1b) + 1.12 (0.0.662, M6 Stage 2): selectors 22..26, instance 2 (the monitor B) or - with navi48-m6flip1 - 1 (the monitor A). inst must be one of them. Unsupported with navi48-m6 / navi48-m6flip OFF; Contract: NATIVE-S7-MULTIMON.md "Q2: Stage 1b build contract".
 IOReturn n1c_scanx_acquire(const N1cRef &ref, uint64_t inst, uint64_t flags, uint64_t out[5]);   // 0.0.662: out[4] = the instance's geometry (w | h << 16 | pitch_px << 32); the client copies as many words as the caller asked for (4 or 5)

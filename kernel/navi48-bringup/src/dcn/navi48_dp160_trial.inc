@@ -654,6 +654,9 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // (Presents stay accepted, scanned as 8); then the last Present's format again.
  struct FmtHold{bool on=false;~FmtHold(){if(on)scanFmtHoldEnd("rate operation ended");}}fmtHold;
  if((op>=1u&&op<=7u)||op==9u){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
+ // 0.1.137: the GOP CM_BYPASS on the 4K pipes for the whole operation (cursorCmRoundBegin, navi48_dp2_cursor.inc)
+ struct CmHold{bool on=false;~CmHold(){if(on)cursorCmRoundEnd();}}cmHold;
+ if((op>=1u&&op<=7u)||op==9u){cmHold.on=true;cursorCmRoundBegin();}
  if(op==0){
   const auto state=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
   if(state==2){*out=gDp160Cached;out->op=0;}else if(state==1)out->rc=2;

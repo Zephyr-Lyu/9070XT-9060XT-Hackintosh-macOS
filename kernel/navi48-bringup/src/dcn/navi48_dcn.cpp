@@ -149,6 +149,7 @@ extern "C" {
 #include "dcn41_dmub.h"             // build 0.0.622: dcn41_dmub_probe (reads only)
 }
 
+IOService *navi48_bringup_service(void);   // 0.1.137: Navi48Bringup.cpp (cursorCmRoundBegin publishes Navi48,CursorCmHold)
 namespace {
 // Admission only: no engine lock is held by this barrier. Never exposed to user selectors.
 n48hdmilease::Gate gHdmiLease;
@@ -4749,6 +4750,7 @@ bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yie
 #include "navi48_dp2_model.inc"   // 0.0.868 (S3a)
 #include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
 #include "navi48_dp2_hdmic.inc"   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
+#include "navi48_dp2_cursor.inc"   // 0.1.133: the second display's hardware cursor (the nub's cursor hook)
 
 // 0.1.48 (S3 resume): the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
 // on its connector, training, stream) and then the plane on buffer A (`plane`, `show`). The plane record stays HELD for the boot and

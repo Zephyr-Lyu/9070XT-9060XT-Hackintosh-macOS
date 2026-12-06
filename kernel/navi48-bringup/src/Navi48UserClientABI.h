@@ -93,6 +93,7 @@ enum Navi48Selector {
     kNavi48SelDmubBoot = 32, // roadmap-4k160 D3: op 2 plan (read-only), op 1 + magic: start the DAL DMCUB after D2 + one QUERY_FEATURE_CAPS
     kNavi48SelDpTimingKeys = 33, // roadmap-4k160 795: op 0 report, op 1 + magic set, op 2 + magic remove IOFBCurrentPixelClock/Count on RDNA4FB (registry only)
     kNavi48SelDp2 = 34, // roadmap-4k160 853 (C3, M-A): the second DisplayPort link on connector 2 (Navi48Dp2ABI.h): op 0 status, 1 probe, 2 up, 3 down (+ magic)
+    kNavi48SelCursorTest = 36, // 0.1.134: op 0 = cursor traces in the log; op 1 = a test square on both displays for 1..10 s (hardware cursor planes), then back
     kNavi48SelThermalRead = 35, // roadmap-4k160 885: one temperature / fan reading (Navi48ThermalABI.h); read-only, three firmware messages under the kept DisplayPort owner, at most one a second
     kNavi48SelCount
 };

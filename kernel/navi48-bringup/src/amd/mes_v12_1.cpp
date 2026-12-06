@@ -1907,6 +1907,11 @@ void idle_boost_note(uint64_t startNs, uint64_t nowNs)
     gBoostNotes++;
     __atomic_store_n(&gBoostLock, 0u, __ATOMIC_RELEASE);
 }
+static volatile uint32_t gWsPokeOn = 1u;      // 0.1.132: default ON
+static uint64_t gWsPokes = 0, gWsKicks = 0;
+void idle_boost_wspoke_set(bool on) { __atomic_store_n(&gWsPokeOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
+// 0.1.132: WindowServer's frames are on the kernel ring; while they wait there the boost must not leave a stuck core alone
+static inline bool idle_boost_ws_waiting() { return __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) != 0u && n1c_kq_pending(); }
 static inline bool idle_boost_active()
 {
     return __atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE) != 0u && n48boost::active(__atomic_load_n(&gBoost.untilNs, __ATOMIC_ACQUIRE), boost_now_ns());
@@ -1942,7 +1947,8 @@ static void idle_poke_kick_run(thread_call_param_t, thread_call_param_t)
     if (!__atomic_load_n(&gPokeOn, __ATOMIC_ACQUIRE) || !__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE) || gPokeDev == nullptr || gPokeMes == nullptr) return;
     const DeviceContext &dev = *gPokeDev;
     gKickRuns++;
-    if (idle_boost_active()) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // 0.0.988: applications are working: the core stays "busy"
+    const bool wsKick = idle_boost_active() && idle_boost_ws_waiting();   // 0.1.132
+    if (idle_boost_active() && !wsKick) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // 0.0.988: applications are working: the core stays "busy"
     auto rd = [&](uint32_t off) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 0, off)); };
     for (uint32_t look = 0; look < n48idlex::kKickLooks; look++) {
         if (look != 0u) IODelay(n48idlex::kKickAgainUs);
@@ -1951,7 +1957,7 @@ static void idle_poke_kick_run(thread_call_param_t, thread_call_param_t)
         if ((s.grbm & n48idlex::kGuiActive) != 0u) { s.cpStat = rd(n48idlex::kRegCpStat); s.cpf = rd(n48idlex::kRegCpCpfStatus); s.grbm2 = rd(n48idlex::kRegGrbmStatus2); }
         const n48idlex::KickDo k = n48idlex::kick_step(n48idlex::classify(s));
         if (k == n48idlex::KickDo::Done) { gKickIdle++; return; }
-        if (k == n48idlex::KickDo::Poke) { if (idle_poke_send(dev)) gKickPoked++; return; }
+        if (k == n48idlex::KickDo::Poke) { if (idle_poke_send(dev)) { gKickPoked++; if (wsKick) (void)__atomic_add_fetch(&gWsKicks, 1ull, __ATOMIC_RELAXED); } return; }
     }
     gKickGaveUp++;      // still working after the last look: the next interrupt or the tick takes it
 }
@@ -1988,7 +1994,10 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
     gPokePrev = st;
     const bool boost = idle_boost_active();   // 0.0.988: no poke while applications keep the GPU busy
     if (boost) {
-        if (st == n48idlex::St::Stuck88) (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
+        if (st == n48idlex::St::Stuck88) {
+            if (idle_boost_ws_waiting()) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
+            else (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED);
+        }
     } else if (st == n48idlex::St::Stuck88) {
         (void)idle_poke_send(dev);
     } else if (st == n48idlex::St::Cpf80 && n48idlex::cpf80_poke_now(idlex_bits(), gPokeTicks, gCpf80Run, gCpf80Pokes)) {
@@ -2011,8 +2020,9 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);
         if (__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE))      // 0.0.988: totals since the boot
-            MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s",
-                    (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "");
+            MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s | 0.1.132 WindowServer waiting: poked anyway %llu (tick) + %llu (kick) (%s)",
+                    (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "",
+                    (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) ? "ON" : "OFF: NVRAM navi48-wspoke=2");
         for (uint32_t i = 0; i < (uint32_t)n48idlex::St::Count; i++) gPokeSeen[i] = 0;      // every number but the totals is per interval
         gPokeSentMark = gPokeSent; gPokeCpf80Sent = 0; gCpf80EndIdle = gCpf80EndWork = gCpf80EndStuck = 0; gCpf80RunMax = 0; gIdleRunMax = 0;
     }

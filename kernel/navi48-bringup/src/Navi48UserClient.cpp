@@ -941,6 +941,7 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 	                                selector != kNavi48SelDmubPspLoad &&   // D2: PSP ring only, no scanout/DCN write
 	                                selector != kNavi48SelDmubBoot &&   // D3: DMCUB windows/mailbox only, no scanout
 	                                selector != kNavi48SelDpTimingKeys &&   // 795: two IORegistry properties, register reads only
+	                                selector != kNavi48SelCursorTest &&   // 0.1.134: cursor planes only (own locks)
 	                                selector != kNavi48SelThermalRead &&   // 885: read-only reading under the retained DisplayPort owner (its own single flight)
 	                                selector != kNavi48SelDp2);   // 853: its own single flight (the transition flag); must work while the DisplayPort owner is retained
 	if (!admission) return kIOReturnBusy;
@@ -953,6 +954,14 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 		Navi48DpReadinessReport out {};
 		if (n48dcn::dp160TransportReadiness(&out)) return kIOReturnBadArgument;
 		memcpy(args->structureOutput, &out, sizeof(out)); args->structureOutputSize = sizeof(out);
+		return kIOReturnSuccess;
+	}
+	case kNavi48SelCursorTest: {   // 0.1.134
+		if (args->scalarInputCount != 2 || args->structureInputSize || args->scalarOutputCount != 2 || args->scalarInput[0] > 1 ||
+		    (args->scalarInput[0] == 1 && (args->scalarInput[1] < 1 || args->scalarInput[1] > 10))) return kIOReturnBadArgument;
+		uint64_t out[2] = {};
+		n48dcn::cursorTest(static_cast<uint32_t>(args->scalarInput[0]), static_cast<uint32_t>(args->scalarInput[1]), out);
+		args->scalarOutput[0] = out[0]; args->scalarOutput[1] = out[1];
 		return kIOReturnSuccess;
 	}
 	case kNavi48SelThermalRead: {   // roadmap-4k160 885
