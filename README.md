@@ -224,6 +224,10 @@ Each new fix has a switch that turns it off, so you can tell whether it is the c
 | Text moved on the Photoshop canvas (rc7k, Metal 280) | file `/private/tmp/n48m-nowr280` |
 | HDR colour strength (rc7k) | file `/private/tmp/n48m-nohdrvivid278` (or remove `/Users/Shared/RDNA4/hdr-vivid`) |
 
+**A short pink flash is normal.** In a newly opened app (more often with HDR on) a window or part of it can be pink for a moment.
+The first time a shader is needed, it is translated for the card and drawn pink until then; the result is saved in
+`/private/var/tmp/n48m-spv`, so the same app / view is never pink again. It is not a fault and needs no action.
+
 > **Türkçe - Ayarlar rehberi:** hepsi isteğe bağlı; sürücü bunlara dokunmadan da çalışır. Komutlar **Terminal**'e yazılır.
 > - **HDR aç / kapat** (RX 9070 / 9070 XT, ana DisplayPort monitör, monitör HDR bildiriyorsa; rc7k'dan beri varsayılan açık):
 >   Sistem Ayarları -> Ekranlar -> monitörü seçin -> **Yüksek Dinamik Aralık**. Video oynarken de çalışır.
@@ -244,6 +248,10 @@ Each new fix has a switch that turns it off, so you can tell whether it is the c
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` satırının sonuna boşlukla eklenir, kaydedilip yeniden başlatılır; dosya
 >   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.
 >   Her durumda **RDNA4 Report** (zip) gönderin.
+>
+> **Kısa bir pembe ekran normaldir.** Yeni açılan bir uygulamada (HDR açıkken daha sık) pencere ya da bir kısmı bir an pembe
+> olabilir. Bir shader ilk kez gerektiğinde kart için çevrilir, o sırada pembe çizilir; sonuç `/private/var/tmp/n48m-spv` içine
+> kaydedilir, aynı uygulama / görünüm bir daha pembe olmaz. Hata değildir, bir şey yapmanız gerekmez.
 
 > **中文 - 设置指南：** 以下全部可选；不做任何更改驱动也能正常工作。命令在 **终端**（应用程序 -> 实用工具）中输入。
 > - **开 / 关 HDR**（RX 9070 / 9070 XT，主 DisplayPort 显示器，且显示器支持 HDR；自 rc7k 起默认开启）：
@@ -263,6 +271,10 @@ Each new fix has a switch that turns it off, so you can tell whether it is the c
 > - **出现问题时**可关闭新修复的开关（见上表）：boot-arg 类在 `EFI/OC/config.plist` -> NVRAM -> Add ->
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` 末尾加一个空格后添加，保存并重启；文件类用 `touch /private/tmp/<名称>`
 >   开启，重新打开应用后生效，重启后自动消失。无论如何请发送 **RDNA4 Report**（zip）。
+>
+> **短暂显示粉色属正常现象。** 新打开的应用（开启 HDR 时更常见）中，窗口或其一部分可能短暂显示为粉色。着色器第一次被使用时
+> 需要为显卡转换，转换完成前显示为粉色；结果保存在 `/private/var/tmp/n48m-spv`，同一应用 / 画面以后不会再变粉。
+> 这不是故障，无需任何操作。
 
 ### AV1 hardware decoding (YouTube, Safari, Edge)
 
@@ -368,6 +380,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 
 ## Known issues
 
+- A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
+  and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](#settings-guide-what-you-can-change).
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
