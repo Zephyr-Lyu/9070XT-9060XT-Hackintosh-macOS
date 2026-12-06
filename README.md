@@ -109,13 +109,10 @@ açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç den
 sonra ekranı yeniden yakamıyor; bu yüzden rc6z'den itibaren orada Mac'i uyutmuyor: Elma menüsü > Uyku ekranları kapatır, Mac uyanık
 kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). Başka monitörlerde gerçek uyku henüz yazılmadı.
 
-# RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT, RX 9060 XT in progress)
+# RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT / RX 9060 XT)
 
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
-
-> **Status: release candidate, tested on ONE machine.** Everything marked *proven* below ran on the developers'
-> RX 9070 XT with two monitors. Other cards, boards and monitors have not been tested yet. Testers are very welcome.
 
 ## What works (proven on an RX 9070 XT, macOS 26.7.2)
 
@@ -371,7 +368,6 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 
 ## Known issues
 
-- Tested on one RX 9070 XT machine with two monitors (a 4K DisplayPort monitor and a 1080p DP / HDMI monitor).
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
