@@ -1651,11 +1651,13 @@ static int n48w273_on(void) {
 // display (at most ~166 a second per display, as a real vsync would). Off: /private/tmp/n48m-nopace274 (looked at once a second).
 static int n48p274_on(void) {
     if (!n48_is_ws()) return 0;
-    static _Atomic uint64_t next; static _Atomic int val = 1;
+    static _Atomic uint64_t next; static _Atomic int val = 0;
     const uint64_t now = n48_now(), nx = atomic_load(&next);
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
-        const int v = access("/private/tmp/n48m-nopace274", F_OK) != 0;
-        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 274: WindowServer frame pacing (6 ms between presents per display): %s", v ? "ON" : "OFF (/private/tmp/n48m-nopace274)");
+        // Metal 276: OFF by default. The 6 ms wait before a commit broke context menus (desktop / Finder right click) and did not fix the Photoshop lag
+        // (the hardware cursor did). On only when /private/tmp/n48m-pace274 exists.
+        const int v = access("/private/tmp/n48m-pace274", F_OK) == 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 274: WindowServer frame pacing (6 ms between presents per display): %s", v ? "ON (/private/tmp/n48m-pace274)" : "OFF (default since Metal 276)");
     }
     return atomic_load(&val);
 }

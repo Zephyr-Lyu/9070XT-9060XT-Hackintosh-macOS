@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7i.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7j.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -361,7 +361,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   The kernel clears it on the cursor pipes (and sets it back during every 160 Hz / rate operation), the second monitor has its own
   pipe-1 cursor. Off: `sudo nvram navi48-nocmfix=1`, `sudo nvram rdna4-hwcur2=0` (main), `sudo nvram navi48-d2cur=0` (second).
 - WindowServer (rc7i; Metal 273, 274): surfaces from 4 MiB are composited from their video-memory copy (opted out only while they
-  change on most uses), and at most one frame per 6 ms per display is presented. Off: `/private/tmp/n48m-nows273`, `/private/tmp/n48m-nopace274`.
+  change on most uses). Off: `/private/tmp/n48m-nows273`. The rc7i frame pacing (Metal 274, at most one frame per 6 ms per display)
+  broke right-click menus on the desktop and in Finder and is off by default since rc7j (Metal 276); on: `/private/tmp/n48m-pace274`.
 - Chrome / Edge 158 stale tiles (rc7i; Metal 275): doubled YouTube progress bar, hover previews left on screen, black page parts.
   GPU writes of applications to surfaces of 4-16 MiB did not bump the surface seed, so WindowServer's copies were never refreshed.
   Off: `/private/tmp/n48m-nobump275`.
