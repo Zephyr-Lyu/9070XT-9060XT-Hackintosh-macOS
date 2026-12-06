@@ -69,6 +69,23 @@ tail -60 /var/log/navi48-nbguard.log 2>/dev/null | scrub > "$out/boot-guard.txt"
 } > "$out/timing.txt" 2>&1
 /usr/bin/log show --style compact --start "$(date -r "$boot" '+%Y-%m-%d %H:%M:%S')" --predicate 'process == "kernelmanagerd"' 2>/dev/null | head -120 | scrub > "$out/kernelmanagerd.txt"
 ls /Library/GPUBundles 2>/dev/null > "$out/gpubundles.txt"
+# rc7l: Safari's GPU path (nb/gpubundle-links.sh): the links, whether the second name is the real folder's own code, the switch
+{ sd=/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4
+  echo "switch: $([ -f /usr/local/navi48/nb/no-safari-gpu ] && echo 'switched off (nb/no-safari-gpu)' || echo on)"
+  echo "authenticated root: $(csrutil authenticated-root status 2>/dev/null | sed 's/.*: *//')"
+  for b in Navi48Metal Navi48VADriver; do
+    g=/Library/GPUBundles/$b.bundle; r=/Library/GPUBundles/.$b.bundle.real
+    if [ -L "$g" ]; then t=$(readlink "$g"); else t="(real folder, no link)"; fi
+    hr=$(codesign -d --verbose=3 "$r" 2>&1 | sed -n 's/^CDHash=//p'); ht=$(codesign -d --verbose=3 "$g" 2>&1 | sed -n 's/^CDHash=//p')
+    same=no; [ -n "$hr" ] && [ "$hr" = "$ht" ] && same=yes
+    echo "$b: -> $t; same code as the real folder: $same"
+  done
+  echo "Safari's GPU processes now: $(pgrep -f com.apple.WebKit.GPU.xpc | tr '\n' ' ')"
+  for p in $(pgrep -f com.apple.WebKit.GPU.xpc | head -3); do
+    echo "  $p maps: $(vmmap "$p" 2>/dev/null | grep -E 'Navi48Metal$|Navi48VADriver$|AppleH264SW|AppleHEVCSW' | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+  done
+  echo "last link lines of the boot guard:"; grep -E "link: " /var/log/navi48-nbguard.log 2>/dev/null | tail -6
+} > "$out/safari.txt" 2>&1
 printf "navi48-n44=%s\n" "$(nvram navi48-n44 2>/dev/null | cut -f2-)" > "$out/test-step.txt"
 # a step that stopped the previous boot: its kernel lines (if they reached the disk) and the newest panic of the last day
 /usr/bin/log show --style compact --last 6h --predicate 'eventMessage CONTAINS "Navi48Bringup: card:" OR eventMessage CONTAINS "Navi48Bringup: stages:" OR eventMessage CONTAINS "Navi48Bringup: psp"' 2>/dev/null | tail -800 | scrub > "$out/earlier-boots.txt"

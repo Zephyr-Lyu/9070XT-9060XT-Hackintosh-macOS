@@ -18,14 +18,16 @@ wipe() { rm -rf "$root/usr/local/navi48"; rm -f "$nv"/*; }      # what an uninst
 # 1. an RX 9060 XT at step 7 (the tester's state on 3 Dec): everything comes back
 fresh step7
 : > "$NB/always-gfxmax"; : > "$NB/always-gfxcg"; echo 680 > "$NB/always-idlex"; echo 2 > "$NB/idlex-strikes"; : > "$NB/always"; : > "$NB/always-applist"
+: > "$NB/no-safari-gpu"   # rc7l: Safari's GPU path switched off
 printf 1 > "$nv/navi48-gva"; printf 2 > "$nv/navi48-vcnrt"; printf 1 > "$nv/navi48-gfxmax"; printf 0 > "$nv/navi48-fan-zero"
 run navi44 settings-save || fail "save refused: $(cat "$out")"
 has "$SET" "^card	navi44$" "card line"; has "$SET" "^nvram	navi48-gva	1$" "gva"; has "$SET" "^nvram	navi48-vcnrt	2$" "vcnrt"; has "$SET" "^nvram	navi48-fan-zero	0$" "fan-zero"
-has "$SET" "^flag	always-gfxmax	$" "gfxmax flag"; has "$SET" "^flag	always-idlex	680$" "idlex flag"
+has "$SET" "^flag	always-gfxmax	$" "gfxmax flag"; has "$SET" "^flag	always-idlex	680$" "idlex flag"; has "$SET" "^flag	no-safari-gpu	$" "Safari switch"
 hasnt "$SET" "idlex-strikes" "the guard's strike count is not a choice"; hasnt "$SET" "always-applist" "a default flag is not a choice"; hasnt "$SET" "navi48-gfxmax" "a one-boot switch is not saved"
 wipe
 run navi44 settings-restore navi44 || fail "restore refused: $(cat "$out")"
 [ -f "$NB/always-gfxmax" ] && [ -f "$NB/always-gfxcg" ] || fail "clock flags not back"; T=$((T + 1))
+[ -f "$NB/no-safari-gpu" ] || fail "Safari switch not back"; T=$((T + 1))
 eq "$(cat "$NB/always-idlex")" 680 "idle-fix flag value"; eq "$(wc -c < "$NB/always-gfxmax" | tr -d ' ')" 0 "an empty flag stays empty"
 for kv in navi48-gva=1 navi48-vcnrt=2 navi48-fan-zero=0 navi48-gfxmax=1 navi48-gfxcg=1 navi48-idlex=680; do has "$out" "(fake) nvram $kv$" "armed $kv"; done
 has "$ST/receipt.txt" "^nvram	navi48-gva$" "receipt knows the switch"; has "$out" "put back from the previous install" "log line"

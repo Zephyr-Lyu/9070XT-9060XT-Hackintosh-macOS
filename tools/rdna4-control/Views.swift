@@ -283,11 +283,22 @@ struct VideoView: View {
                     }
                     GridRow {
                         Text("authenticated-root").foregroundStyle(.secondary)
-                        Text(v.authRootDisabled.map { $0 ? L("kapalı (eklenti ve Safari düzeltmesi kurulabilir)", "disabled (the plug-in and the Safari fix can be installed)") : L("açık (sistem birimine yazılamaz: eklenti ve Safari düzeltmesi kurulamaz)", "enabled (the system volume cannot be written: no plug-in, no Safari fix)") } ?? "?")
+                        Text(v.authRootDisabled.map { $0 ? L("kapalı (AV1 eklentisi kurulabilir)", "disabled (the AV1 plug-in can be installed)") : L("açık (sistem birimine yazılamaz: AV1 eklentisi kurulamaz; Safari yine kartı kullanır)", "enabled (the system volume cannot be written: no AV1 plug-in; Safari still uses the card)") } ?? "?")
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }
-            Text(L("Eklenti ve Safari düzeltmesi sistem biriminde durur; kurulum programı bunları yalnızca authenticated-root kapalıyken (isteğe bağlı) kurar. O zaman Safari AV1, VP9 (YouTube canlı yayınları dahil) ve H.264 / HEVC'yi kartta çözer. Yoksa AV1 işlemcide çözülür, Safari yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer.", "The plug-in and the Safari fix live on the system volume; the installer adds them (optional) only while authenticated-root is disabled. Then Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card. Otherwise AV1 is decoded on the CPU, and Safari draws and decodes VP9 / H.264 / HEVC in software."))
+            if v.safariHelperThere {
+                HStack {
+                    if v.safariSwitchedOff || !v.safariMetal {
+                        Button(L("Safari'de ekran kartını aç", "Turn Safari's GPU path on")) { m.setSafariGPU(true) }.disabled(m.busy)
+                    } else {
+                        Button(L("Safari'de ekran kartını kapat", "Turn Safari's GPU path off")) { m.setSafariGPU(false) }.disabled(m.busy)
+                    }
+                    if v.safariSwitchedOff { Text(L("kapalı (kullanıcı kapattı)", "switched off by you")).font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                }
+            }
+            Text(L("Safari yolu (rc7l): sürücü, Safari'nin GPU işleminin kod yükleyebildiği bir yerde ikinci bir adla durur (aynı dosyalar, kopya yok, Data biriminde): Safari authenticated-root açıkken de çizer ve H.264 / HEVC'yi kartta çözer. AV1 eklentisi ise sistem biriminde durur; kurulum programı onu yalnızca authenticated-root kapalıyken (isteğe bağlı) kurar. Yoksa AV1 işlemcide çözülür.", "Safari's path (rc7l): the driver also has a second name where Safari's GPU process may load code from (the same files, no copy, on the Data volume): Safari draws and decodes H.264 / HEVC on the card even with authenticated-root enabled. The AV1 plug-in lives on the system volume; the installer adds it (optional) only while authenticated-root is disabled. Otherwise AV1 is decoded on the CPU."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {

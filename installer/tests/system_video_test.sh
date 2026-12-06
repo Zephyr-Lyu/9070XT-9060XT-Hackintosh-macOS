@@ -1,6 +1,7 @@
 #!/bin/sh
-# The optional system-volume step (AV1 decoder + Safari's Metal and video driver links) of n48-install-root.sh and the boot guard's
-# nb/gpubundle-links.sh,
+# Safari's GPU path (rc7l: second names of the GPU bundles under the CoreTypes firmlink, made by the installer, repaired by the boot
+# guard's nb/gpubundle-links.sh) and the optional system-volume step (the AV1 decoder; before rc7l also Safari's copies) of
+# n48-install-root.sh,
 # all in fake mode: a fake OpenCore EFI, a fake system root (N48_ROOT), a folder standing for the mounted system volume (N48_SYSVOL),
 # a stub signer. Nothing is mounted, blessed, signed or installed on this Mac.
 set -eu
@@ -88,134 +89,125 @@ run() {   # n48-install-root.sh <args> in fake mode; output appended to $case_di
 }
 plan() { : > "$case_dir/plan"; N48_ROOT="$root" N48_FAKE=1 N48_CARD=navi48 N48_AUTHROOT="$AUTH" /bin/sh "$SCRIPT" plan "$efi" "$rel" > "$case_dir/plan" 2>&1; }
 boot_guard() {   # one start: the installed guard helper with this case's paths
-  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DIR="$NB" N48G_LOG="$case_dir/guard.log" \
-    /bin/sh "$NB/gpubundle-links.sh"
+  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DATA="$root/$SD" N48G_DIR="$NB" \
+    N48G_LOG="$case_dir/guard.log" /bin/sh "$NB/gpubundle-links.sh"
 }
+SD=System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4
+safari_ok() {   # both GPUBundles paths link to their second name, made of the real folder's own files
+  expect_link "$G"; expect_dir "$REAL"; expect_link "$V"; expect_dir "$VREAL"
+  expect_eq "$(readlink "$G")" "$root/$SD/Navi48Metal.bundle" "Metal link target"
+  expect_eq "$(readlink "$V")" "$root/$SD/Navi48VADriver.bundle" "video driver link target"
+  expect_eq "$(stat -f %i "$root/$SD/Navi48Metal.bundle/Contents/MacOS/Navi48Metal")" "$(stat -f %i "$REAL/Contents/MacOS/Navi48Metal")" "Metal: hard link"
+  expect_eq "$(stat -f %i "$root/$SD/Navi48VADriver.bundle/Contents/MacOS/Navi48VADriver")" "$(stat -f %i "$VREAL/Contents/MacOS/Navi48VADriver")" "video driver: hard link"
+}
+lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 receipt="Library/Application Support/RDNA4/receipt.txt"
 blesses() { count "(fake) bless" "$case_dir/out"; }
 SM=System/Library/Extensions/Navi48Metal.bundle
 SV=System/Library/Extensions/Navi48VADriver.bundle
 SA=System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle
 
-# ---------- 1. authenticated root on: plan says so, install skips the step, everything else installs ----------
+# ---------- 1. authenticated root on: no system volume, Safari's GPU path made at once, everything removed again ----------
 fixture authroot_on
 plan || fail "plan failed"
 expect_grep "macOS system volume: not changed (authenticated root is on" "$case_dir/plan"
+expect_grep "Safari's GPU path" "$case_dir/plan"
 run install "$efi" "$rel" || fail "install failed"
 expect_grep "^done	ok" "$root/$receipt"
 expect_nogrep "^sysvol-file" "$root/$receipt"
 expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$sv/$SA"; expect_absent "$NB/metal-system-link"; expect_absent "$NB/vadriver-system-link"
 expect_eq "$(blesses)" 0 "no snapshot with authenticated root on"
-expect_dir "$G"; expect_dir "$V"
+safari_ok
+expect_eq "$(count "^safari-gpu	" "$root/$receipt")" 1 "Safari's GPU path in the receipt"
+expect_eq "$(count "^gpubundle-link	" "$root/$receipt")" 2 "both links in the receipt"
+boot_guard; boot_guard
+expect_eq "$(lines "$case_dir/guard.log")" 0 "the guard is silent after the install"
 run uninstall || fail "uninstall failed"
-expect_absent "$root/$receipt"; expect_absent "$G"; expect_absent "$V"
+expect_absent "$root/$receipt"; expect_absent "$G"; expect_absent "$V"; expect_absent "$REAL"; expect_absent "$VREAL"; expect_absent "$root/$SD"
 expect_eq "$(blesses)" 0 "no snapshot on uninstall"
 ok
 
-# ---------- 2. the full path: install, guard links, guard idempotent, re-run, driver update, macOS update, uninstall ----------
+# ---------- 2. authenticated root off: the AV1 decoder on the system volume (one snapshot), Safari's path on the Data volume; the guard
+# repairs (driver replaced by hand, folder cleaned by a macOS update), the switch, re-run, uninstall ----------
 fixture full
 AUTH=disabled
 plan || fail "plan failed"
 expect_grep "macOS system volume (optional" "$case_dir/plan"
 expect_grep "+ /$SA" "$case_dir/plan"
-expect_grep "+ /$SM" "$case_dir/plan"
-expect_grep "+ /$SV" "$case_dir/plan"
+expect_nogrep "+ /$SM" "$case_dir/plan"; expect_nogrep "+ /$SV" "$case_dir/plan"
 run install "$efi" "$rel" || fail "install failed"
 expect_grep "^done	ok" "$root/$receipt"
-expect_dir "$sv/$SM"; expect_dir "$sv/$SV"; expect_dir "$sv/$SA"
-diff -rq "$G" "$sv/$SM" >/dev/null || fail "system Metal copy differs from the installed bundle"
-diff -rq "$V" "$sv/$SV" >/dev/null || fail "system video driver copy differs from the installed bundle"
+expect_dir "$sv/$SA"; expect_absent "$sv/$SM"; expect_absent "$sv/$SV"
 [ -f "$sv/$SA/Contents/_CodeSignature/stub-signature" ] || fail "AV1 decoder was not signed before the copy"
-expect_eq "$(blesses)" 1 "one snapshot for the three copies"
-expect_eq "$(count "(fake) mount" "$case_dir/out")" 1 "one mount for the three copies"
-expect_eq "$(count "^sysvol-file" "$root/$receipt")" 3 "three system files in the receipt"
-expect_eq "$(count "^gpubundle-link" "$root/$receipt")" 2 "both links in the receipt"
-[ -f "$NB/metal-system-link" ] || fail "no Metal link flag for the guard"
-[ -f "$NB/vadriver-system-link" ] || fail "no video driver link flag for the guard"
-expect_dir "$G"; expect_dir "$V"   # the links wait for the restart
-ok
-boot_guard
-expect_link "$G"; expect_dir "$REAL"; expect_link "$V"; expect_dir "$VREAL"
-expect_eq "$(readlink "$G")" "$sv/$SM" "Metal link target"
-expect_eq "$(readlink "$V")" "$sv/$SV" "video driver link target"
-expect_eq "$(count "made" "$case_dir/guard.log")" 2 "each link made once"
+expect_eq "$(blesses)" 1 "one snapshot for the AV1 decoder"
+expect_eq "$(count "(fake) mount" "$case_dir/out")" 1 "one mount"
+expect_eq "$(count "^sysvol-file" "$root/$receipt")" 1 "one system file in the receipt"
+expect_absent "$NB/metal-system-link"; expect_absent "$NB/vadriver-system-link"
+safari_ok
 boot_guard; boot_guard
-expect_eq "$(wc -l < "$case_dir/guard.log" | tr -d ' ')" 2 "silent while all is in order"
+expect_eq "$(lines "$case_dir/guard.log")" 0 "silent while all is in order"
 ok
-# re-run of the step while linked (idempotent): link undone first, copies replaced, receipt lines not repeated
+# a driver replaced by hand (new files in the real folder): the guard makes the second name again, once
+rm "$REAL/Contents/MacOS/Navi48Metal"; printf 'metal-238\n' > "$REAL/Contents/MacOS/Navi48Metal"
+boot_guard; boot_guard
+safari_ok
+expect_eq "$(cat "$G/Contents/MacOS/Navi48Metal")" metal-238 "Safari sees the new driver"
+expect_eq "$(count "Metal link:.*made again" "$case_dir/guard.log")" 1 "made again once"
+expect_eq "$(lines "$case_dir/guard.log")" 1 "the video driver untouched"
+ok
+# a macOS update that cleaned the folder: both made again
+rm -rf "${root:?}/$SD"
+boot_guard
+safari_ok
+expect_eq "$(lines "$case_dir/guard.log")" 3 "both made again"
+ok
+# switched off (RDNA4 Settings): the real folders back, the second names gone; on again: back
+: > "$NB/no-safari-gpu"
+boot_guard; boot_guard
+expect_dir "$G"; expect_absent "$REAL"; expect_dir "$V"; expect_absent "$VREAL"; expect_absent "$root/$SD"
+expect_eq "$(count "switched off" "$case_dir/guard.log")" 2 "each switched off once"
+rm -f "$NB/no-safari-gpu"
+boot_guard
+safari_ok
+ok
+# re-run of the system step while linked: the links are not its business any more; receipt lines not repeated
 run system-video "$rel" || fail "re-run failed"
-expect_dir "$G"; expect_absent "$REAL"; expect_dir "$V"; expect_absent "$VREAL"
+safari_ok
 expect_eq "$(blesses)" 2 "one more snapshot"
-expect_eq "$(count "^sysvol-file" "$root/$receipt")" 3 "receipt lines not repeated"
-expect_eq "$(count "^gpubundle-link" "$root/$receipt")" 2 "link lines not repeated"
-boot_guard; expect_link "$G"; expect_link "$V"
+expect_eq "$(count "^sysvol-file" "$root/$receipt")" 1 "receipt line not repeated"
 ok
-# the driver is updated, the system copy is not: the guard puts the real folder back, then waits quietly; the other link is untouched
-printf 'metal-238\n' > "$REAL/Contents/MacOS/Navi48Metal"
-boot_guard
-expect_dir "$G"; expect_absent "$REAL"; expect_link "$V"
-expect_grep "Metal link: the system copy has other code" "$case_dir/guard.log"
-n=$(wc -l < "$case_dir/guard.log" | tr -d ' ')
-boot_guard; boot_guard
-expect_eq "$(count "not linked" "$case_dir/guard.log")" 1 "waiting state logged once"
-expect_eq "$(wc -l < "$case_dir/guard.log" | tr -d ' ')" $((n + 1)) "one line per change"
-expect_dir "$G"; expect_link "$V"
-ok
-# the same for the video driver alone (e.g. a VADriver update by hand): its link is taken back, the Metal one is not touched
-run system-video "$rel" || fail "re-run after Metal update failed"; boot_guard; expect_link "$G"; expect_link "$V"
-printf 'va-512\n' > "$VREAL/Contents/MacOS/Navi48VADriver"
-boot_guard
-expect_dir "$V"; expect_absent "$VREAL"; expect_link "$G"
-expect_grep "Video driver link: the system copy has other code" "$case_dir/guard.log"
-ok
-# the step again brings the system copy up to date; then a macOS update wipes the system volume: the guard restores the real folder
-run system-video "$rel" || fail "re-run after update failed"
-diff -rq "$G" "$sv/$SM" >/dev/null || fail "re-run did not replace the system copy with the updated bundle"
-diff -rq "$V" "$sv/$SV" >/dev/null || fail "re-run did not replace the system video driver copy with the updated bundle"
-boot_guard; expect_link "$G"; expect_link "$V"
-rm -rf "${sv:?}/$SM" "${sv:?}/$SV"
-boot_guard
-expect_dir "$G"; expect_absent "$REAL"; expect_dir "$V"; expect_absent "$VREAL"
-expect_eq "$(count "is gone" "$case_dir/guard.log")" 2 "both links taken back"
-ok
-# uninstall while linked: link undone, real folder removed, both system copies removed with ONE snapshot
-run system-video "$rel" || fail "re-run failed"; boot_guard; expect_link "$G"; expect_link "$V"
+# uninstall while linked: links undone, real folders and second names removed, the AV1 decoder removed with ONE snapshot
 b=$(blesses)
 run uninstall || fail "uninstall failed"
-expect_absent "$G"; expect_absent "$REAL"; expect_absent "$V"; expect_absent "$VREAL"
-expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$sv/$SA"
+expect_absent "$G"; expect_absent "$REAL"; expect_absent "$V"; expect_absent "$VREAL"; expect_absent "$root/$SD"
+expect_absent "$sv/$SA"
 expect_absent "$root/usr/local/navi48"; expect_absent "$root/$receipt"
 expect_absent "$root/Library/Application Support/RDNA4/system-leftovers.txt"
 expect_eq "$(blesses)" $((b + 1)) "one snapshot for the removal"
 ok
 
-# ---------- 3. no AV1 decoder in the payload: the Metal copy only ----------
+# ---------- 3. no AV1 decoder in the payload: the system volume is not touched at all ----------
 fixture no_av1
 AUTH=disabled
 rm -rf "$P/VideoPlugIns"
 plan || fail "plan failed"
-expect_nogrep "Navi48AV1Decoder" "$case_dir/plan"
-expect_grep "+ /$SM" "$case_dir/plan"
+expect_grep "no AV1 decoder" "$case_dir/plan"
 run install "$efi" "$rel" || fail "install failed"
-expect_dir "$sv/$SM"; expect_dir "$sv/$SV"; expect_absent "$sv/$SA"
-expect_grep "no AV1 decoder" "$case_dir/out"
-expect_eq "$(count "^sysvol-file" "$root/$receipt")" 2 "only the Metal and video driver copies recorded"
-expect_eq "$(blesses)" 1 "one snapshot"
+expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$sv/$SA"
+expect_eq "$(count "(fake) mount" "$case_dir/out")" 0 "not mounted"
+expect_nogrep "^sysvol-file" "$root/$receipt"
+safari_ok
 ok
 
-# ---------- 4. bless fails: the older copy that was there is put back, no link flag, the rest is installed ----------
+# ---------- 4. bless fails: the older AV1 copy that was there is put back; Safari's path is made anyway ----------
 fixture bless_fail
 AUTH=disabled; BLESSFAIL=1
-bundle "$sv/$SM" Navi48Metal 200 metal-200-old
-bundle "$sv/$SV" Navi48VADriver 510 va-510-old
+bundle "$sv/$SA" Navi48AV1Decoder 0.9 av1-0.9-old
 run install "$efi" "$rel" || fail "install failed"
 expect_grep "^done	ok" "$root/$receipt"
 expect_grep "step refused" "$case_dir/out"
-expect_eq "$(cat "$sv/$SM/Contents/MacOS/Navi48Metal")" metal-200-old "old system copy restored"
-expect_eq "$(cat "$sv/$SV/Contents/MacOS/Navi48VADriver")" va-510-old "old system video driver copy restored"
-expect_absent "$sv/$SA"; expect_absent "$NB/metal-system-link"; expect_absent "$NB/vadriver-system-link"
-expect_nogrep "^gpubundle-link" "$root/$receipt"
-boot_guard; expect_dir "$G"; expect_dir "$V"
+expect_eq "$(cat "$sv/$SA/Contents/MacOS/Navi48AV1Decoder")" av1-0.9-old "old system copy restored"
+safari_ok
 ok
 
 # ---------- 5. the AV1 decoder cannot be signed: refused before the system volume is mounted ----------
@@ -226,18 +218,8 @@ run install "$efi" "$rel" || fail "install failed"
 expect_grep "^done	ok" "$root/$receipt"
 expect_grep "could not be signed" "$case_dir/out"
 expect_eq "$(count "(fake) mount" "$case_dir/out")" 0 "not mounted"
-expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$sv/$SA"; expect_absent "$NB/metal-system-link"
-ok
-# the installed video driver is missing (removed by hand): refused before the mount, nothing changed
-fixture no_vadriver
-AUTH=disabled; N48_SYSTEM_VIDEO=0; export N48_SYSTEM_VIDEO
-run install "$efi" "$rel" || fail "install failed"
-unset N48_SYSTEM_VIDEO
-rm -rf "$V"
-if run system-video "$rel"; then fail "system-video ran without the installed video driver"; fi
-expect_grep "Navi48VADriver.bundle is missing: system volume not changed" "$case_dir/out"
-expect_eq "$(count "(fake) mount" "$case_dir/out")" 0 "not mounted"
-expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$NB/metal-system-link"; expect_absent "$NB/vadriver-system-link"
+expect_absent "$sv/$SA"
+safari_ok
 ok
 
 # ---------- 6. the mounted volume is not this macOS / cannot be mounted: nothing changed ----------
@@ -246,7 +228,7 @@ AUTH=disabled
 $PB -c "Set :ProductVersion 15.0" "$sv/System/Library/CoreServices/SystemVersion.plist"
 run install "$efi" "$rel" || fail "install failed"
 expect_grep "not this Mac's writable macOS system volume" "$case_dir/out"
-expect_absent "$sv/$SM"; expect_eq "$(blesses)" 0 "no snapshot"
+expect_absent "$sv/$SA"; expect_eq "$(blesses)" 0 "no snapshot"
 expect_grep "^done	ok" "$root/$receipt"
 ok
 fixture no_mount
@@ -257,56 +239,62 @@ expect_eq "$(blesses)" 0 "no snapshot"
 expect_grep "^done	ok" "$root/$receipt"
 ok
 
-# ---------- 7. uninstall with a partial receipt / partly missing copies ----------
-fixture partial
+# ---------- 7. uninstall of an install made before rc7l (Safari's copies on the system volume, linked there) / partly missing copies ----------
+fixture pre_rc7l
 AUTH=disabled
 run install "$efi" "$rel" || fail "install failed"
+for b in Navi48Metal:G:REAL:SM Navi48VADriver:V:VREAL:SV; do   # what an rc6/rc7k install left: system copies + links to them + flags
+  eval "g=\$$(echo "$b" | cut -d: -f2) r=\$$(echo "$b" | cut -d: -f3) p=\$$(echo "$b" | cut -d: -f4)"
+  rm -f "$g"; mv "$r" "$g"; cp -R "$g" "$sv/$p"; mv "$g" "$r"; ln -s "$sv/$p" "$g"
+  printf 'sysvol-file\t/%s\n' "$p" >> "$root/$receipt"
+done
+rm -rf "${root:?}/$SD"; : > "$NB/metal-system-link"; : > "$NB/vadriver-system-link"
+boot_guard                                                # the first start after the update to rc7l: both links move to the second name
+safari_ok
+expect_eq "$(count "made again" "$case_dir/guard.log")" 2 "both moved"
 rm -rf "${sv:?}/$SA"                                     # gone (e.g. removed by hand)
-sed -i '' "\\|^gpubundle-link	$V\$|d" "$root/$receipt"     # (and a receipt from before the video driver link)
-sed -i '' '/^gpubundle-link	/d' "$root/$receipt"        # an older receipt without the link line
 b=$(blesses)
 run uninstall || fail "uninstall failed"
 expect_grep "is already gone" "$case_dir/out"
-expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$G"; expect_absent "$V"
+expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$G"; expect_absent "$V"; expect_absent "$root/$SD"
 expect_eq "$(blesses)" $((b + 1)) "one snapshot for what was there"
 ok
 fixture all_gone
 AUTH=disabled
 run install "$efi" "$rel" || fail "install failed"
-boot_guard; expect_link "$G"; expect_link "$V"
-rm -rf "${sv:?}/$SM" "${sv:?}/$SV" "${sv:?}/$SA"         # a macOS update replaced the system volume, no restart since
+rm -rf "${sv:?}/$SA"                                     # a macOS update replaced the system volume, no restart since
 b=$(blesses)
 run uninstall || fail "uninstall failed"
 expect_grep "nothing to remove" "$case_dir/out"
 expect_eq "$(blesses)" "$b" "no snapshot when nothing is there"
-expect_absent "$G"; expect_absent "$REAL"; expect_absent "$V"; expect_absent "$VREAL"
+expect_absent "$G"; expect_absent "$REAL"; expect_absent "$V"; expect_absent "$VREAL"; expect_absent "$root/$SD"
 ok
 
-# ---------- 8. uninstall after authenticated root was turned on again: the rest is removed, the copies are listed, removed later ----------
+# ---------- 8. uninstall after authenticated root was turned on again: the rest is removed, the copy is listed, removed later ----------
 fixture authroot_later
 AUTH=disabled
 run install "$efi" "$rel" || fail "install failed"
 AUTH=enabled
 run uninstall || fail "uninstall failed"
-expect_absent "$root/$receipt"; expect_absent "$G"
-expect_dir "$sv/$SM"; expect_dir "$sv/$SV"; expect_dir "$sv/$SA"
+expect_absent "$root/$receipt"; expect_absent "$G"; expect_absent "$root/$SD"
+expect_dir "$sv/$SA"
 lo="$root/Library/Application Support/RDNA4/system-leftovers.txt"
-expect_eq "$(count "^sysvol-file" "$lo")" 3 "leftovers listed"
+expect_eq "$(count "^sysvol-file" "$lo")" 1 "leftover listed"
 expect_grep "WARNING: the system-volume copies could not be removed" "$case_dir/out"
 AUTH=disabled
 run system-video-remove || fail "later removal failed"
-expect_absent "$sv/$SM"; expect_absent "$sv/$SV"; expect_absent "$sv/$SA"; expect_absent "$lo"
+expect_absent "$sv/$SA"; expect_absent "$lo"
 ok
 
 # ---------- 9. the system-video command alone refuses without an installer receipt ----------
 fixture no_receipt
 AUTH=disabled
 if run system-video "$rel"; then fail "system-video ran without a receipt"; fi
-expect_absent "$sv/$SM"
+expect_absent "$sv/$SA"
 ok
 
-# ---------- 10. the guard alone: hand-made links without the flags (this is how the reference machine was set up), a missing target,
-# a half-made link, the two bundles independent of each other, nbguard calls it ----------
+# ---------- 10. the guard alone. Switched off: the pre-rc7l rules (hand-made links without the flags, as on the reference machine, a
+# missing target, a half-made link, the two bundles independent of each other). On: every link moves to the second name; nbguard calls it ----------
 fixture guard_only
 mkdir -p "$NB" "$root/Library/GPUBundles"
 bundle "$REAL" Navi48Metal 237 metal-237
@@ -314,6 +302,7 @@ bundle "$VREAL" Navi48VADriver 512 va-512
 cp -R "$REAL" "$sv/$SM"; cp -R "$VREAL" "$sv/$SV"
 ln -s "$sv/$SM" "$G"; ln -s "$sv/$SV" "$V"
 cp "$NBDIR/gpubundle-links.sh" "$NB/"
+: > "$NB/no-safari-gpu"
 boot_guard; boot_guard
 expect_link "$G"; expect_eq "$(count "guard: Metal link" "$case_dir/guard.log")" 1 "hand-made matching Metal link: kept, logged once"
 expect_link "$V"; expect_eq "$(count "guard: Video driver link" "$case_dir/guard.log")" 1 "hand-made matching video driver link: kept, logged once"
@@ -329,18 +318,18 @@ expect_dir "$G"; expect_dir "$V"; expect_eq "$(count "put back" "$case_dir/guard
 # no flag: a matching system copy is never linked by itself
 cp -R "$G" "$sv/$SM"; cp -R "$V" "$sv/$SV"
 boot_guard
-expect_dir "$G"; expect_dir "$V"
+expect_dir "$G"; expect_dir "$V"; expect_absent "$root/$SD"
 # a flag for one bundle only links that one
 : > "$NB/vadriver-system-link"
 boot_guard
-expect_dir "$G"; expect_link "$V"
+expect_dir "$G"; expect_link "$V"; expect_eq "$(readlink "$V")" "$sv/$SV" "switched off: the old system copy"
 ok
+rm -f "$NB/no-safari-gpu"
 cp "$NBDIR/nbguard.sh" "$NB/"
-: > "$NB/metal-system-link"
 N48G_WAIT1=0 N48G_NVRAM=/usr/bin/true N48G_IOREG=/usr/bin/true N48G_SLEEP=/usr/bin/true N48G_SYSCTL=/usr/bin/true \
-  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DIR="$NB" N48G_LOG="$case_dir/guard.log" \
+  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DATA="$root/$SD" N48G_DIR="$NB" N48G_LOG="$case_dir/guard.log" \
   /bin/sh "$NB/nbguard.sh"
-expect_link "$G"; expect_link "$V"
+safari_ok
 ok
 
 # ---------- 11. (0.1.92, not system video: this file has the fake install) the user's application lists survive uninstall -> install ----------

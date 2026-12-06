@@ -85,9 +85,10 @@ run() {   # n48-install-root.sh <args> in fake mode; output appended to $case_di
     N48_FAKE_BLESS_FAIL="$BLESSFAIL" N48_EFI="$efi" /bin/sh "$SCRIPT" "$@" >> "$case_dir/out" 2>&1
 }
 boot_guard() {
-  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DIR="$NB" N48G_LOG="$case_dir/guard.log" \
-    /bin/sh "$NB/gpubundle-links.sh"
+  N48G_GPUB="$root/Library/GPUBundles" N48G_SYSEXT="$sv/System/Library/Extensions" N48G_DATA="$root/$SD" N48G_DIR="$NB" \
+    N48G_LOG="$case_dir/guard.log" /bin/sh "$NB/gpubundle-links.sh"
 }
+SD=System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4   # Safari's GPU path (rc7l)
 receipt="Library/Application Support/RDNA4/receipt.txt"
 ST="Library/Application Support/RDNA4"
 blesses() { count "(fake) bless" "$case_dir/out"; }
@@ -132,10 +133,11 @@ expect_eq "$($PB -c 'Print :CFBundleVersion' "$efi/EFI/OC/Kexts/Navi48Bringup.ke
 expect_eq "$(cat "$efi/EFI/OC/Kexts/Navi48Bringup.kext/Contents/MacOS/Navi48Bringup")" bringup-92 "EFI kext content"
 expect_eq "$(ls "$efi/EFI/OC/Kexts" | grep -c rdna4-old || true)" 0 "no old copy left on the EFI"
 expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg0" "config.plist not written"
-expect_dir "$G"; expect_absent "$REAL"; expect_eq "$(cat "$G/Contents/MacOS/Navi48Metal")" metal-238 "Metal replaced"
-[ -f "$G/Contents/_CodeSignature/stub-signature" ] || fail "Metal not signed"
-expect_eq "$(cat "$sv/$SM/Contents/MacOS/Navi48Metal")" metal-238 "system copy made again"
-expect_eq "$(count "(fake) bless" "$case_dir/upd")" 1 "one new snapshot"
+expect_link "$G"; expect_dir "$REAL"; expect_eq "$(cat "$REAL/Contents/MacOS/Navi48Metal")" metal-238 "Metal replaced"
+[ -f "$REAL/Contents/_CodeSignature/stub-signature" ] || fail "Metal not signed"
+expect_eq "$(readlink "$G")" "$root/$SD/Navi48Metal.bundle" "Safari's GPU path made again by the update"
+expect_eq "$(stat -f %i "$G/Contents/MacOS/Navi48Metal")" "$(stat -f %i "$REAL/Contents/MacOS/Navi48Metal")" "second name = the same file (hard link)"
+expect_absent "$sv/$SM"; expect_eq "$(count "(fake) bless" "$case_dir/upd")" 0 "no snapshot: the AV1 decoder did not change"
 expect_eq "$(cat "$NB/state")" "guard state" "guard state kept"
 expect_eq "$(cat "$root/usr/local/navi48/nb/new-helper.sh")" "new service" "service file added"
 expect_grep "^MyApp$" "$root/usr/local/navi48/apps/allow.txt"
@@ -146,7 +148,8 @@ bk=$(ls -d "$root/$ST/update-backup"/*/ | head -1)
 expect_eq "$(cat "$bk/efi/Navi48Bringup.kext/Contents/MacOS/Navi48Bringup")" bringup "old EFI kext kept on the main disk"
 expect_eq "$(cat "$bk/GPUBundles/Navi48Metal.bundle/Contents/MacOS/Navi48Metal")" metal-237 "old Metal kept"
 expect_grep "^Navi48Metal	" "$root/$ST/installed-payload.txt"
-boot_guard; expect_link "$G"; expect_eq "$(readlink "$G")" "$sv/$SM" "the guard links the new copy"
+boot_guard; expect_link "$G"; expect_eq "$(readlink "$G")" "$root/$SD/Navi48Metal.bundle" "the guard keeps the link"
+[ ! -s "$case_dir/guard.log" ] || fail "the guard repaired something after install / update: $(cat "$case_dir/guard.log")"
 upd installed; expect_eq "$(cat "$case_dir/upd")" "installed 238" "installed after the update"
 ok
 
@@ -170,7 +173,7 @@ pre=$(awk -F'\t' '$1=="config-backup" {print $2}' "$root/$receipt")
 run uninstall || fail "uninstall failed"
 expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$(openssl dgst -sha256 "$pre" | awk '{print $NF}')" "pre-install config back"
 expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"; expect_absent "$G"; expect_absent "$REAL"; expect_absent "$root/usr/local/navi48"
-expect_absent "$root/$ST/update-backup"; expect_absent "$root/$ST/installed-payload.txt"; expect_absent "$sv/$SM"
+expect_absent "$root/$ST/update-backup"; expect_absent "$root/$ST/installed-payload.txt"; expect_absent "$sv/$SM"; expect_absent "$root/$SD"
 upd installed; expect_eq "$(cat "$case_dir/upd")" "not-installed" "installed after uninstall"
 upd update "$efi" "$rel" && fail "update without an install"; expect_grep "no receipt" "$case_dir/upd"
 ok

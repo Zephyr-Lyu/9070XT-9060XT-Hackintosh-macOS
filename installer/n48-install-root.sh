@@ -279,6 +279,7 @@ set_value_ok() {   # $1 kind (nvram / flag), $2 name, $3 value, $4 card
     nvram:navi48-vcnrt) [ "$4" = navi44 ] && set_num_ok "$3" && [ "$3" -le 3 ] ;;
     flag:always-gfxmax|flag:always-gfxcg) [ "$4" = navi44 ] && [ -z "$3" ] ;;
     flag:always-idlex|flag:always-idlex.off) [ "$4" = navi44 ] && set_num_ok "$3" && [ "$3" -ge 1 ] && [ "$3" -le 1023 ] ;;
+    flag:no-safari-gpu) [ -z "$3" ] ;;
     *) return 1 ;;
   esac
 }
@@ -291,7 +292,7 @@ settings_save() {
     v=$(nv_get "$k" | tr -d ' \t\r\n')
     if set_value_ok nvram "$k" "$v" "$card"; then printf 'nvram\t%s\t%s\n' "$k" "$v" >> "$t"; n=$((n + 1)); fi
   done
-  for f in always-gfxmax always-gfxcg always-idlex always-idlex.off; do
+  for f in always-gfxmax always-gfxcg always-idlex always-idlex.off no-safari-gpu; do
     [ -f "$NB_DIR/$f" ] && [ ! -L "$NB_DIR/$f" ] || continue
     v=$(head -1 "$NB_DIR/$f" 2>/dev/null | tr -d ' \t\r\n')
     if set_value_ok flag "$f" "$v" "$card"; then printf 'flag\t%s\t%s\n' "$f" "$v" >> "$t"; n=$((n + 1)); fi
@@ -476,16 +477,14 @@ do_plan() {
   [ -f "$P/navi48/vulkan/libvulkan_radeon.dylib" ] && echo "  /usr/local/navi48/vulkan: RDNA4's own Vulkan driver (RADV) for the Vulkan games you switch in RDNA4 Vulkan Games (only the game's .app is swapped; the original is kept)"
   keys=$(grep -v '^#' "$P/defaults/$card.nvram" 2>/dev/null | cut -d= -f1 | grep '^navi48-' | tr '\n' ' ')
   [ -n "$keys" ] && echo "NVRAM: $keys"
+  echo "  Safari's GPU path: Navi48Metal and Navi48VADriver also under $SAFARI_DIR (hard links, no copy; Data volume, the system volume stays sealed), so Safari draws and decodes H.264 / HEVC on the card"
   sysvideo_check "$P"
   if [ -z "$SV_WHY" ]; then
     echo "macOS system volume (optional, because authenticated root is off on this Mac; one new boot snapshot):"
-    [ -n "$SV_AV1" ] && echo "  + $SYS_AV1 (AV1 hardware decode, signed on this Mac)"
-    echo "  + $SYS_METAL (a copy of Navi48Metal, so Safari's GPU process can use the card)"
-    echo "  + $SYS_VAD (a copy of Navi48VADriver, so Safari's GPU process decodes H.264 / HEVC on the card)"
-    echo "  at the next start: /Library/GPUBundles/Navi48Metal.bundle and Navi48VADriver.bundle become links to those copies (checked at every start)"
+    echo "  + $SYS_AV1 (AV1 hardware decode, signed on this Mac)"
     echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the line above), other files of the system volume."
   else
-    echo "macOS system volume: not changed ($SV_WHY). AV1 hardware decode and Safari's GPU drawing are left out; the rest works."
+    echo "macOS system volume: not changed ($SV_WHY). AV1 hardware decode is left out; everything else works."
     echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the lines above)."
   fi
 }
@@ -630,10 +629,12 @@ N48LINKS
   # 6. optional: the system-volume copies (AV1 decoder, Safari's GPU process). Its own process, so that a refusal there (it leaves the
   # system volume as it was) never stops or undoes the rest of the install.
   sysvideo_check "$P"
-  if [ -n "$SV_WHY" ]; then log "system volume: not changed ($SV_WHY); AV1 hardware decode and Safari's GPU drawing are left out"
+  if [ -n "$SV_WHY" ]; then log "system volume: not changed ($SV_WHY); AV1 hardware decode is left out"
   elif ! N48_PAYLOAD_VERIFIED=1 /bin/sh "$HERE/n48-install-root.sh" system-video "$REL"; then
     log "system volume: step refused (see above); the system volume was left as it was, everything else is installed"
   fi
+  # 7. Safari's GPU path (rc7l): at once; never stops the install (Safari then draws in software, the guard tries again at every start)
+  safari_gpu install || log "Safari GPU path: not made now (see above); Safari draws in software until it is"
   note done ok
   log "installed for $card; restart to start the driver"
 }
@@ -882,15 +883,16 @@ do_update() {
     note_once file "$a"; log "replaced $a"
   done < "$work/apps-changed"
   [ -d "$R/usr/local/navi48/desktop" ] && gen_desktop_manifest "$K"
-  # 8. the system-volume copies again when a GPU bundle or the AV1 decoder changed (its own process: a refusal there leaves the real
-  #    folders in place, and the boot guard links only copies whose code equals them)
-  if [ -n "$UPD_GPU" ] || [ -n "$UPD_AV1" ]; then
+  # 8. the system-volume AV1 decoder again when it changed (its own process: a refusal there leaves the system volume as it was)
+  if [ -n "$UPD_AV1" ]; then
     sysvideo_check "$P"
     if [ -n "$SV_WHY" ]; then log "system volume: not changed ($SV_WHY)"
     elif ! N48_PAYLOAD_VERIFIED=1 /bin/sh "$HERE/n48-install-root.sh" system-video "$REL"; then
       log "system volume: step refused (see above); the system volume was left as it was, everything else is updated"
     fi
   fi
+  #    Safari's GPU path again (the bundles may be new: their second names are made anew; an older system-copy link moves to it)
+  safari_gpu update || log "Safari GPU path: not made now (see above); Safari draws in software until it is"
   # 9. which payload the GPU parts came from; the update itself in the receipt; the two newest backups stay
   { for b in Navi48Metal Navi48VADriver; do [ -d "$P/GPUBundles/$b.bundle" ] && printf '%s\t%s\n' "$b" "$(tree_sha "$P/GPUBundles/$b.bundle")"; done
     [ -d "$P/VideoPlugIns/Navi48AV1Decoder.bundle" ] && printf 'Navi48AV1Decoder\t%s\n' "$(tree_sha "$P/VideoPlugIns/Navi48AV1Decoder.bundle")"; true; } > "$UPD_SUM.tmp"
@@ -906,28 +908,42 @@ do_installed() {   # no root needed: the receipt and the bundle's Info.plist are
   else echo "not-installed"; fi
 }
 
-# ---------- the optional system-volume step ("system video", rc5h, 2 Dec 2026) ----------
-# Three things work only from the SYSTEM volume, which stays sealed unless the user turned authenticated root off (csrutil, in Recovery):
-#  - Navi48AV1Decoder.bundle (VideoToolbox AV1 decoder): CoreMedia takes plug-ins from /Library/Video/Plug-Ins only when Apple signed
-#    them; /System/Library/Video/Plug-Ins has no such check.
-#  - Safari's GPU process (com.apple.WebKit.GPU) may map code from /System/Library/Extensions but not from /Library/GPUBundles, while
-#    Metal looks the plug-in up only at /Library/GPUBundles/Navi48Metal.bundle. An identical copy in /System/Library/Extensions plus a
-#    link at the GPUBundles path lets Safari draw on the card (reference machine, YouTube: Safari's GPU process ~100 % -> 2.6 % CPU,
-#    WindowServer 30-46 % -> 11 %). Edge loads through the link too.
-#  - The same holds for the video decode driver (/Library/GPUBundles/Navi48VADriver.bundle): without its system copy + link Safari's GPU
-#    process decodes H.264 / HEVC with AppleH264SW (reference machine, Safari 4K60 H.264: on the card with the link, ~4 % CPU).
-# ONE mount of the live system volume, every copy compared with its source and verified, ONE new snapshot (bless --create-snapshot of
+# ---------- Safari's GPU path (rc7l, 6 Dec 2026) ----------
+# Safari's GPU process (com.apple.WebKit.GPU) may map code only from a few system places (its sandbox profile), never from
+# /Library/GPUBundles, while Metal and the video decode framework find their plug-ins only there. CoreTypes.bundle/Contents/Library is
+# a macOS firmlink into the Data volume, and its path (/System/Library/CoreServices/...) is one of those places: the bundles get a second
+# name there (hard links: the same files, no copy) and /Library/GPUBundles/<name>.bundle becomes a link to it, the real folder staying
+# beside it as .<name>.bundle.real. Works with authenticated root ON (the system volume is not touched), at once (no restart, no
+# snapshot). One implementation: nb/gpubundle-links.sh, run here at install / update and by the boot guard at every start (repairs only).
+# Reference machine: Safari's GPU process on the card (YouTube ~100 % -> 2.6 % CPU), H.264 / HEVC on the card (~4 % CPU at 4K60).
+# Off: nb/no-safari-gpu (RDNA4 Settings / RDNA4 Control); kept across uninstall -> install like the other RDNA4 Settings choices.
+SAFARI_DIR="$R/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4"
+safari_gpu() {   # $1 who (install / update): the guard helper of the installed services, its log lines into ours
+  h="$R/usr/local/navi48/nb/gpubundle-links.sh"
+  [ -f "$h" ] || { log "Safari GPU path: $h missing, left to the boot guard"; return 0; }
+  sl=$(mktemp); N48G_GPUB="$R/Library/GPUBundles" N48G_SYSEXT="$SV_SYSEXT" N48G_DATA="$SAFARI_DIR" N48G_DIR="$R/usr/local/navi48/nb"     N48G_LOG="$sl" N48G_WHO="$1" N48G_CODESIGN="${N48_CODESIGN:-/usr/bin/codesign}" /bin/sh "$h" >/dev/null 2>&1 || true
+  sed 's/^[0-9-]* [0-9:]* [a-z]*: /Safari GPU path: /' "$sl" | while IFS= read -r l; do log "$l"; done
+  [ -s "$sl" ] || log "Safari GPU path: in order"
+  rm -f "$sl"
+  note_once safari-gpu "$SAFARI_DIR"; note_once gpubundle-link "$R/Library/GPUBundles/Navi48Metal.bundle"; note_once gpubundle-link "$R/Library/GPUBundles/Navi48VADriver.bundle"
+  [ -L "$R/Library/GPUBundles/Navi48Metal.bundle" ] && [ -L "$R/Library/GPUBundles/Navi48VADriver.bundle" ]
+}
+
+# ---------- the optional system-volume step ("system video", rc5h, 2 Dec 2026; AV1 only since rc7l) ----------
+# Navi48AV1Decoder.bundle (VideoToolbox AV1 decoder) works only from the SYSTEM volume, which stays sealed unless the user turned
+# authenticated root off (csrutil, in Recovery): CoreMedia takes plug-ins from /Library/Video/Plug-Ins only when Apple signed them;
+# /System/Library/Video/Plug-Ins has no such check. Before rc7l this step also put copies of Navi48Metal and Navi48VADriver into
+# /System/Library/Extensions for Safari; Safari's GPU path (above) replaces them. Copies an older install left there are still removed
+# by system-video-remove / uninstall (sysvol-file lines in the receipt), and the boot guard moves their links to the second name.
+# ONE mount of the live system volume, the copy compared with its source and verified, ONE new snapshot (bless --create-snapshot of
 # the live volume, so other root patches stay; never --last-sealed-snapshot). A refusal restores the live volume and makes no snapshot.
-# The links are NOT made here: the new snapshot runs only after a restart, so the boot guard (nb/gpubundle-links.sh) makes each one at
-# the next start once its system copy is there with the same code, and takes it back whenever that stops being true (driver update,
-# macOS update).
 SYS_AV1=/System/Library/Video/Plug-Ins/Navi48AV1Decoder.bundle
 SYS_METAL=/System/Library/Extensions/Navi48Metal.bundle
 SYS_VAD=/System/Library/Extensions/Navi48VADriver.bundle
 GPUB_METAL="$R/Library/GPUBundles/Navi48Metal.bundle"
 GPUB_VAD="$R/Library/GPUBundles/Navi48VADriver.bundle"
-LINK_FLAG="$R/usr/local/navi48/nb/metal-system-link"       # the boot guard's handshake, one flag per bundle (nb/gpubundle-links.sh)
-VAD_LINK_FLAG="$R/usr/local/navi48/nb/vadriver-system-link"
+SV_SYSEXT=/System/Library/Extensions   # where pre-rc7l installs put their Safari copies (the guard moves those links to the second name)
+[ "${N48_FAKE:-0}" = 1 ] && SV_SYSEXT="${N48_SYSVOL:-/nonexistent}/System/Library/Extensions"
 SV_MNT=; SV_TOUCHED=
 authroot() {   # disabled | enabled | unknown (csrutil's own answer; reads only)
   if [ "${N48_FAKE:-0}" = 1 ]; then echo "${N48_AUTHROOT:-enabled}"; return; fi
@@ -945,7 +961,8 @@ sysvol_device() {   # the APFS volume under the booted system snapshot (/dev/dis
 sysvideo_check() {   # $1 payload dir; SV_WHY = why the step is left out (empty: it can run), SV_AV1 = the payload's AV1 decoder or empty
   SV_WHY=; SV_AV1=
   [ -d "$1/VideoPlugIns/Navi48AV1Decoder.bundle" ] && SV_AV1="$1/VideoPlugIns/Navi48AV1Decoder.bundle"
-  if [ "${N48_SYSTEM_VIDEO:-1}" = 0 ]; then SV_WHY="turned off with N48_SYSTEM_VIDEO=0"
+  if [ -z "$SV_AV1" ]; then SV_WHY="this release has no AV1 decoder (payload/VideoPlugIns), nothing to put there"
+  elif [ "${N48_SYSTEM_VIDEO:-1}" = 0 ]; then SV_WHY="turned off with N48_SYSTEM_VIDEO=0"
   elif [ "$(authroot)" = enabled ]; then SV_WHY="authenticated root is on, so the system volume stays sealed"
   elif [ "$(authroot)" != disabled ]; then SV_WHY="csrutil does not say that authenticated root is off"
   elif [ -z "$(sysvol_device)" ]; then SV_WHY="macOS does not run from a system snapshot here"
@@ -1046,47 +1063,27 @@ do_system_video() {   # $1 release dir
   sysvideo_check "$P"
   [ -z "$SV_WHY" ] || { log "system volume: not changed ($SV_WHY)"; return 0; }
   work=$(mktemp -d); trap 'sysvol_umount; rm -rf "$work"' EXIT; trap 'exit 1' HUP INT TERM
-  gpub_links_undo
-  for g in "$GPUB_METAL" "$GPUB_VAD"; do
-    [ -d "$g" ] || die "$g is missing: system volume not changed"
-    code_ok "$g" || die "the installed $(basename "$g") does not verify: system volume not changed"
-  done
-  if [ -n "$SV_AV1" ]; then
-    export N48_KEYS="${N48_KEYS:-$STATE/Signing}" N48_RCODESIGN="${N48_RCODESIGN:-$P/tools/rcodesign}"
-    "$SIGN" sign "$SV_AV1" "$work/Navi48AV1Decoder.bundle" >/dev/null || die "the AV1 decoder could not be signed: system volume not changed"
-    code_ok "$work/Navi48AV1Decoder.bundle" || die "the signed AV1 decoder does not verify: system volume not changed"
-  else
-    log "system volume: this release has no AV1 decoder (payload/VideoPlugIns): the Metal copy only"
-  fi
+  export N48_KEYS="${N48_KEYS:-$STATE/Signing}" N48_RCODESIGN="${N48_RCODESIGN:-$P/tools/rcodesign}"
+  "$SIGN" sign "$SV_AV1" "$work/Navi48AV1Decoder.bundle" >/dev/null || die "the AV1 decoder could not be signed: system volume not changed"
+  code_ok "$work/Navi48AV1Decoder.bundle" || die "the signed AV1 decoder does not verify: system volume not changed"
   dev=$(sysvol_device)
   # the receipt first: uninstall removes only what it finds, so a line for a copy that never arrived does no harm
-  note_once sysvol-file "$SYS_METAL"; note_once sysvol-file "$SYS_VAD"; [ -z "$SV_AV1" ] || note_once sysvol-file "$SYS_AV1"
+  note_once sysvol-file "$SYS_AV1"
   sysvol_mount "$dev" || die "the system volume ($dev) could not be mounted: nothing changed"
   sysvol_sane || die "the mounted volume is not this Mac's writable macOS system volume: nothing changed"
-  if [ -n "$SV_AV1" ] && [ ! -d "$SV_MNT/System/Library/Video/Plug-Ins" ]; then
-    log "system volume: no /System/Library/Video/Plug-Ins folder: AV1 decoder left out"; SV_AV1=
-  fi
-  sv_put "$GPUB_METAL" "$SYS_METAL" || { sv_restore; die "the system copy of Navi48Metal was refused: system volume as before, no new snapshot"; }
-  sv_put "$GPUB_VAD" "$SYS_VAD" || { sv_restore; die "the system copy of Navi48VADriver was refused: system volume as before, no new snapshot"; }
-  if [ -n "$SV_AV1" ]; then
-    sv_put "$work/Navi48AV1Decoder.bundle" "$SYS_AV1" || { sv_restore; die "the system copy of the AV1 decoder was refused: system volume as before, no new snapshot"; }
-  fi
+  [ -d "$SV_MNT/System/Library/Video/Plug-Ins" ] || die "the system volume has no /System/Library/Video/Plug-Ins folder: nothing changed"
+  sv_put "$work/Navi48AV1Decoder.bundle" "$SYS_AV1" || { sv_restore; die "the system copy of the AV1 decoder was refused: system volume as before, no new snapshot"; }
   sv_snapshot || { sv_restore; die "bless could not make the new boot snapshot: system volume as before, nothing changed"; }
   SV_TOUCHED=
   sysvol_umount
   note sysvol-snapshot "$(date '+%Y-%m-%d %H:%M:%S')"
-  mkdir -p "$(dirname "$LINK_FLAG")"
-  echo "$SYS_METAL" > "$LINK_FLAG"; chmod 644 "$LINK_FLAG"
-  echo "$SYS_VAD" > "$VAD_LINK_FLAG"; chmod 644 "$VAD_LINK_FLAG"
-  note_once gpubundle-link "$GPUB_METAL"; note_once gpubundle-link "$GPUB_VAD"
   rm -f "$STATE/system-leftovers.txt"
-  log "system volume: done, new boot snapshot made; at the next start the boot guard links $GPUB_METAL to $SYS_METAL and $GPUB_VAD to $SYS_VAD"
+  log "system volume: done, new boot snapshot made; the AV1 decoder works after the next restart"
 }
 do_system_video_remove() {   # the system copies listed in the receipt (or, after an uninstall that could not remove them, in system-leftovers.txt)
   list=
   [ -f "$RECEIPT" ] && list=$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$RECEIPT")
   if [ -z "$list" ] && [ -f "$STATE/system-leftovers.txt" ]; then list=$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$STATE/system-leftovers.txt"); fi
-  gpub_links_undo
   [ -n "$list" ] || { log "system volume: nothing of the driver's is recorded there"; return 0; }
   [ "$(authroot)" = disabled ] || die "authenticated root is not off, so the system volume cannot be changed now: the copies stay"
   dev=$(sysvol_device); [ -n "$dev" ] || die "macOS does not run from a system snapshot here: the copies stay"
@@ -1150,6 +1147,7 @@ do_uninstall() {
     case "$g" in "$GPUB_METAL"|"$GPUB_VAD") ;; *) continue ;; esac
     r=$(gpub_real "$g"); if [ -d "$r" ] && [ ! -L "$r" ]; then rm -rf "$r"; log "removed $r"; fi
   done
+  if [ -d "$SAFARI_DIR" ]; then rm -rf "$SAFARI_DIR" && log "removed $SAFARI_DIR (Safari's GPU path)" || log "WARNING: $SAFARI_DIR could not be removed"; fi
   if [ -n "$(awk -F'\t' '$1=="sysvol-file" {print $2}' "$RECEIPT")" ]; then
     if ! /bin/sh "$HERE/n48-install-root.sh" system-video-remove; then
       awk -F'\t' '$1=="sysvol-file"' "$RECEIPT" > "$STATE/system-leftovers.txt"

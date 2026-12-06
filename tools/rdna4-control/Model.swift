@@ -111,6 +111,18 @@ final class Model: ObservableObject {
         guard editCurve.problem(limits) == nil else { return }
         save(["/usr/sbin/nvram navi48-fan-curve=\(editCurve.nvramValue)"], what: "Fan curve")
     }
+    /// Safari's GPU path on / off (rc7l): at once, no restart; the installed guard helper makes or takes back the links.
+    func setSafariGPU(_ on: Bool) {
+        busy = true; message = nil
+        let sw = Driver.safariSwitch, helper = Driver.safariHelper
+        let cmds = (on ? ["/bin/rm -f \(sw)"] : ["/usr/bin/touch \(sw)", "/bin/chmod 644 \(sw)"]) + ["N48G_DIR=/usr/local/navi48/nb /bin/sh \(helper)"]
+        let err = Driver.runAsAdmin(cmds, prompt: "RDNA4 Control will turn Safari's GPU path \(on ? "on" : "off").")
+        busy = false
+        refreshVideo()
+        if let err { message = err.contains("-128") || err.lowercased().contains("cancel") ? "Cancelled, nothing changed." : "Could not change it: \(err)" }
+        else { message = on ? (video.safariMetal ? "Safari uses the card again. Quit Safari and open it again." : "Turned on, but the link could not be made: see RDNA4 Report (safari.txt).")
+                            : "Safari draws and decodes video in software now. Quit Safari and open it again." }
+    }
     func saveAutomaticFan() { save(["/usr/sbin/nvram -d navi48-fan-curve"], what: "Automatic fan") }
     func saveZero(fansMayStop: Bool) { save(["/usr/sbin/nvram navi48-fan-zero=\(fansMayStop ? 1 : 0)"], what: "Fan stop setting") }
     func saveBoost(_ on: Bool) { save([on ? "/usr/sbin/nvram navi48-boost=2" : "/usr/sbin/nvram navi48-boost=0"], what: on ? "Busy boost (on)" : "Busy boost (off)") }

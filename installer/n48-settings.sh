@@ -46,8 +46,13 @@ case "$profile" in *"unproven profile"*)   # a card whose profile is not proven 
 esac
 # rc4q: on a card whose profile is not proven yet the fan choices are NOT offered: they write a generic fan request, and the driver would
 # then probe a board table nobody has checked on that card (it could stop the power controller). Fans stay with the card's own firmware.
-menu="{\"Automatic (recommended)\", \"Quiet\", \"Cool\", \"Fans always on (on / off)\", \"Details\"$step_item}"; menu_default="\"Automatic (recommended)\""
-case "$profile" in *"unproven profile"*) menu="{\"RX 9060 XT test step\", \"Details\"}"; menu_default="\"RX 9060 XT test step\"" ;; esac
+# rc7l: Safari's GPU path (nb/gpubundle-links.sh): on = /Library/GPUBundles/Navi48Metal.bundle links to its second name for Safari
+SAFARI_DIR=/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4
+case "$(readlink /Library/GPUBundles/Navi48Metal.bundle 2>/dev/null)" in "$SAFARI_DIR"/*) safari=on ;; *) safari=off ;; esac
+[ -f "$NB/no-safari-gpu" ] && safari="switched off"
+safari_item=", \"Safari on the card (now: $safari)\""
+menu="{\"Automatic (recommended)\", \"Quiet\", \"Cool\", \"Fans always on (on / off)\"$safari_item, \"Details\"$step_item}"; menu_default="\"Automatic (recommended)\""
+case "$profile" in *"unproven profile"*) menu="{\"RX 9060 XT test step\"$safari_item, \"Details\"}"; menu_default="\"RX 9060 XT test step\"" ;; esac
 fanline="Current fan setting: $now$always"
 case "$profile" in *"unproven profile"*) fanline="Fans: the card's own firmware controls them (fan settings are not offered on the RX 9060 XT yet)." ;; esac
 
@@ -61,6 +66,7 @@ EOF
 admin() {   # runs the nvram command(s) with macOS's own password dialog
   osascript -e "do shell script \"$1\" with administrator privileges with prompt \"RDNA4 Settings wants to save this setting.\"" >/dev/null 2>&1
 }
+safari_msg() { osascript -e "display dialog \"$1\" & return & return & \"Quit Safari and open it again for it to take effect (no restart needed).\" with title \"RDNA4 Settings\" buttons {\"OK\"} default button 1" >/dev/null 2>&1; }
 done_msg() { osascript -e "display dialog \"$1\" & return & return & \"Restart the Mac for it to take effect.\" with title \"RDNA4 Settings\" buttons {\"OK\"} default button 1" >/dev/null 2>&1; }
 
 case "$choice" in
@@ -100,5 +106,13 @@ EOF
           cmd=""; for kv in $STEP4_NVRAM navi48-gfxmax=1 navi48-gfxcg=1 navi48-idlex=680 navi48-gva=1 navi48-vcnrt=2; do cmd="$cmd /usr/sbin/nvram $kv &&"; done
           admin "$cmd $FLAGS_OFF; /usr/bin/touch $NB/always-gfxmax $NB/always-gfxcg; echo 680 > $NB/always-idlex; /bin/chmod 644 $NB/always-gfxmax $NB/always-gfxcg $NB/always-idlex; /usr/sbin/nvram -s; /usr/bin/true" && done_msg "RX 9060 XT: step 7 (step 6 + hardware video) at the next restart. After the restart wait 2 minutes, then play a video (QuickTime Player with a local H.264 / HEVC file, and a YouTube video in Safari) for a minute each, then run RDNA4 Report. If the picture breaks when a video starts: restart and choose Step 6." ;;
       esac ;;
+  "Safari on the card"*)
+      # at once, no restart: the guard helper makes / takes back the links (Safari picks the change up when it is opened again)
+      SAFARI_RUN="N48G_DIR=$NB /bin/sh $NB/gpubundle-links.sh"
+      if [ -f "$NB/no-safari-gpu" ] || [ "$safari" = off ]; then
+        admin "/bin/rm -f $NB/no-safari-gpu; $SAFARI_RUN" && safari_msg "Safari draws and decodes H.264 / HEVC on the card again."
+      else
+        admin "/usr/bin/touch $NB/no-safari-gpu; /bin/chmod 644 $NB/no-safari-gpu; $SAFARI_RUN" && safari_msg "Safari draws and decodes video in software now (the other apps still use the card)."
+      fi ;;
   "Details") osascript -e "display dialog \"${state:-The driver reported no fan setting on this boot.}\" with title \"RDNA4 Settings - details\" buttons {\"OK\"} default button 1" >/dev/null 2>&1 ;;
 esac

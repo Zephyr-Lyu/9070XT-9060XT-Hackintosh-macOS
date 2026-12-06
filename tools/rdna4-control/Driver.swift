@@ -100,6 +100,9 @@ enum Driver {
     static let vaDriverLinkPath = "/Library/GPUBundles/Navi48VADriver.bundle"
     static let vaDriverRealPath = "/Library/GPUBundles/.Navi48VADriver.bundle.real"
     static let systemExtensionsDir = "/System/Library/Extensions/"
+    static let safariDir = "/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4/"   // rc7l: Safari's GPU path (Data volume)
+    static let safariSwitch = "/usr/local/navi48/nb/no-safari-gpu"
+    static let safariHelper = "/usr/local/navi48/nb/gpubundle-links.sh"
     static let youtubeAV1ScriptURL = URL(string: "https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js")!
 
     private static func bundleVersion(_ bundle: String) -> String? {
@@ -117,6 +120,8 @@ enum Driver {
             if s.av1Plugin?.isEmpty ?? true { s.av1Plugin = L("sürümü okunamadı", "version unreadable") }
         }
 
+        s.safariSwitchedOff = FileManager.default.fileExists(atPath: safariSwitch)
+        s.safariHelperThere = FileManager.default.fileExists(atPath: safariHelper)
         let out = run("/usr/bin/csrutil", ["authenticated-root", "status"]).lowercased()
         s.authRootDisabled = out.contains("disabled") ? true : out.contains("enabled") ? false : nil
 
@@ -127,16 +132,18 @@ enum Driver {
         return s
     }
 
-    // Safari's GPU process maps code only from /System/Library/Extensions: the GPUBundles entry must be a symlink to a copy there, and
-    // that copy must be the same build as the real folder (otherwise Safari runs an old driver). Same rule for Metal and the video driver.
+    // Safari's GPU process maps code only from a few system places (/System/Library/CoreServices, /System/Library/Extensions, ...):
+    // the GPUBundles entry must be a symlink to the bundle's second name there (rc7l: hard links under the CoreTypes firmlink; before:
+    // a copy on the system volume), with the same code as the real folder. Same rule for Metal and the video driver.
     private static func safariLink(name: String, link: String, real: String, what: String, without: String) -> (Bool, String) {
         let fm = FileManager.default
         if let dest = try? fm.destinationOfSymbolicLink(atPath: link) {
-            if !dest.hasPrefix(systemExtensionsDir) { return (false, L("bağlantı /System/Library/Extensions dışını gösteriyor (\(dest))", "the link points outside /System/Library/Extensions (\(dest))")) }
+            let place = dest.hasPrefix(safariDir) ? L("Safari yolu", "Safari path") : dest.hasPrefix(systemExtensionsDir) ? L("eski sistem kopyası", "older system copy") : ""
+            if place.isEmpty { return (false, L("bağlantı Safari'nin yükleyemediği bir yeri gösteriyor (\(dest))", "the link points where Safari cannot load from (\(dest))")) }
             guard let sysV = bundleVersion(dest) else { return (false, L("bağlantının gösterdiği \(dest) yok", "\(dest) (the link target) is missing")) }
             guard let realV = bundleVersion(real) else { return (false, L("asıl klasör \(real) yok", "the real folder \(real) is missing")) }
-            if sysV == realV { return (true, L("\(name) \(sysV), sistem kopyası güncel", "\(name) \(sysV), system copy up to date")) }
-            return (false, L("sistem kopyası \(sysV), sürücü \(realV): kopya eski (yeniden kurulum gerekiyor)", "system copy \(sysV), driver \(realV): the copy is old (reinstall needed)"))
+            if sysV == realV { return (true, "\(name) \(sysV), \(place)") }
+            return (false, L("\(place) \(sysV), sürücü \(realV): eski (Safari yolunu yeniden yap)", "\(place) \(sysV), driver \(realV): old (make Safari's path again)"))
         }
         if fm.fileExists(atPath: link) {
             return (false, L("\(name).bundle normal klasör, Safari'nin GPU işlemi onu yükleyemiyor (\(without))", "\(name).bundle is a plain folder, Safari's GPU process cannot load it (\(without))"))
@@ -162,6 +169,8 @@ struct VideoStatus: Equatable {
     var safariReason = ""
     var safariVideo = false               // Navi48VADriver link for Safari (H.264 / HEVC in Safari's GPU process)
     var safariVideoReason = ""
+    var safariSwitchedOff = false         // nb/no-safari-gpu
+    var safariHelperThere = false         // nb/gpubundle-links.sh (installed by rc7l and later)
 }
 
 // ---- the fan curve and the kernel's rules for it (n48_fan_pure.h) ----
