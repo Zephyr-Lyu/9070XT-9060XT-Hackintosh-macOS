@@ -2051,6 +2051,7 @@ IOReturn RDNA4FB::setCursorImage(void *cursorImage) {
 IOReturn RDNA4FB::setCursorImageBody(void *cursorImage) {
 	cursorAutoOffer();   // 0.0.52b
 	if (!hwCursorOffered) return kIOReturnUnsupported;   // 0.0.19: one display, macOS draws the pointer itself
+	if (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags) return kIOReturnUnsupported;   // 0.0.56: rotated: macOS draws the pointer
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
 	n48fbw::Admission admission(dpWriters);
@@ -2200,6 +2201,16 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	if ((!admission && !dpWriters.held()) || !dpCursorIngress()) { curBusy++; return kIOReturnBusy; }
 	if (!hwCursorReady) { curNotReady++;
 		return kIOReturnUnsupported; }
+	// 0.0.56: rotated: the hardware pointer goes off once (macOS draws its own pointer); the position is not used
+	if (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags) {
+		(void)dpCursorStore->position(x, y, false);   // the 160 Hz engine (sibling) reads the store: hidden there too
+		if (!dpWriters.held() && (hwCursorVisible || (regReadDmu(2, kCmCur0Control) & 1u))) {
+			if (cursorCtlBase) regWriteDmu(2, kCurControl, cursorCtlBase);
+			regWriteDmu(2, kCmCur0Control, (hwCursorMode << kCur0ModeShift) | kCur0WorkingBits);
+		}
+		hwCursorVisible = false;
+		return kIOReturnUnsupported;
+	}
 
 	// 0.0.15: the position arrives in drawing pixels; everything below works in panel pixels (cursorscale.hpp)
 	{
@@ -2643,6 +2654,47 @@ bool RDNA4FB::start(IOService *provider) {
 		}
 		const bool hdrDefault = !hdrSet && rdna4_navi48_defaults(provider);   // the default only where the other defaults apply
 		if (hdrDefault) hdr = rdna4hdr::kSwDefault;
+		// 0.0.55: the 10-bit desktop gate. NVRAM / boot-arg rdna4-10bit: absent = on where the Navi 48 defaults apply, 0 = off, else on.
+		{
+			uint32_t b10 = 0; bool b10Set = PE_parse_boot_argn("rdna4-10bit", &b10, sizeof(b10));
+			if (!b10Set) {
+				if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+					if (OSObject *value = options->copyProperty("rdna4-10bit")) {
+						b10Set = true;
+						const char *text = nullptr; unsigned length = 0;
+						if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
+						else if (OSString *string = OSDynamicCast(OSString, value)) { text = string->getCStringNoCopy(); length = string->getLength(); }
+						b10 = rdna4_label_hz(text, length);
+						value->release();
+					}
+					options->release();
+				}
+			}
+			fb30Gate = b10Set ? (b10 != 0u ? 1u : 0u) : (rdna4_navi48_defaults(provider) ? 1u : 0u);
+			// the 30-bit desktop needs the kernel's ARGB2101010 listing (switch bit 128): added to the built-in default only
+			if (fb30Gate && hdrDefault) hdr |= rdna4hdr::kSw10Bit;
+			setProperty("RDNA4,10BitGate", fb30Gate ? (b10Set ? "on (rdna4-10bit)" : "on (built-in default)") : (b10Set ? "off (rdna4-10bit=0)" : "off (not a Navi 48 default card)"));
+		}
+		// 0.0.56: the rotation gate. NVRAM / boot-arg rdna4-rotate: absent = on where the Navi 48 defaults apply, 0 = off, else on.
+		{
+			uint32_t rv = 0; bool rSet = PE_parse_boot_argn("rdna4-rotate", &rv, sizeof(rv));
+			if (!rSet) {
+				if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+					if (OSObject *value = options->copyProperty("rdna4-rotate")) {
+						rSet = true;
+						const char *text = nullptr; unsigned length = 0;
+						if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
+						else if (OSString *string = OSDynamicCast(OSString, value)) { text = string->getCStringNoCopy(); length = string->getLength(); }
+						rv = rdna4_label_hz(text, length);
+						value->release();
+					}
+					options->release();
+				}
+			}
+			rotGate = rSet ? (rv != 0u ? 1u : 0u) : (rdna4_navi48_defaults(provider) ? 1u : 0u);
+			setProperty("RDNA4,RotateGate", rotGate ? (rSet ? "on (rdna4-rotate)" : "on (built-in default)") : (rSet ? "off (rdna4-rotate=0)" : "off (not a Navi 48 default card)"));
+			if (rotGate) rotPublishProbe();
+		}
 		hdrSwitch = hdr & rdna4hdr::kSwAll;
 		setProperty("RDNA4,HDRSwitchSource", hdrDefault ? "built-in default" : hdrSet ? "boot-arg / NVRAM" : "absent (off)");
 		FBLOG("start: HDR switch rdna4-hdr=%u (edid %u, range %u, timing %u, twins %u, connect %u, signal %u); decided with the mode list",
@@ -2941,7 +2993,8 @@ const char *RDNA4FB::getPixelFormats() {
 	// NUL-separated, double-NUL terminated list. IO32BitDirectPixels is a
 	// string literal macro from IOGraphicsTypes.h.
 	static const char formats[] = IO32BitDirectPixels "\0";
-	return formats;
+	static const char formats30[] = IO32BitDirectPixels "\0" kIO30BitDirectPixels "\0";   // 0.0.55: depth index 1 = ARGB2101010
+	return allow30() ? formats30 : formats;
 }
 
 // 0.0.10 (roadmap-4k160 A1a): decided once, at the first question about the mode list (the EDID has long been read by then;
@@ -3049,6 +3102,33 @@ uint32_t RDNA4FB::hdrDecide(bool force) {
 
 bool RDNA4FB::hdrOffered() { return hdrSwitch && hdrDecide(true) >= 2u; }
 
+// 0.0.55: the 30-bit desktop (depth index 1, ARGB2101010) is offered when the gate is on, the HDR switch lists the kernel's ARGB2101010
+// (bit 128, which the kernel gets only with HDR offered: dp_provider.inc Flag10Bit), the channel map is the standard one, and the monitor's
+// EDID (1.4, digital) says 10 or more bits per colour. Decided once, after the HDR decision (the mode list forces that one first), so the
+// depth list does not change under macOS afterwards.
+bool RDNA4FB::allow30() {
+	uint32_t st = __atomic_load_n(&fb30State, __ATOMIC_ACQUIRE);
+	if (st) return st == 2u;
+	// the HDR decision is never FORCED here (an early question must not decide HDR before the EDID is cached): undecided = no, not latched
+	const uint32_t hs = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE);
+	if (fb30Gate && (hdrSwitch & rdna4hdr::kSw10Bit) && channelMap == 0 && hs == 0u) return false;
+	if (!fb30Gate || !(hdrSwitch & rdna4hdr::kSw10Bit) || channelMap != 0 || hs < 2u || edidLen < 128) {
+		st = 1u;
+	} else {
+		const uint8_t in = edidData[20];
+		const unsigned bits = (in >> 4) & 7u;   // EDID 1.4 digital: 1 = 6, 2 = 8, 3 = 10, 4 = 12, 5 = 14, 6 = 16 bits per colour
+		st = ((in & 0x80u) && edidData[18] == 1 && edidData[19] >= 4 && bits >= 3u && bits <= 6u) ? 2u : 1u;
+	}
+	uint32_t expected = 0;
+	if (__atomic_compare_exchange_n(&fb30State, &expected, st, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		FBLOG("depth: 30-bit desktop %s (gate %u, switch %u, channel map %u, EDID input 0x%02x)", st == 2u ? "OFFERED (depth 1 = ARGB2101010)" : "not offered",
+		      (unsigned)fb30Gate, (unsigned)hdrSwitch, (unsigned)channelMap, edidLen >= 128 ? (unsigned)edidData[20] : 0u);
+		setProperty("RDNA4,10Bit", st == 2u ? "offered" : "not offered");
+		return st == 2u;
+	}
+	return expected == 2u;
+}
+
 bool RDNA4FB::hdrOn(uint32_t bit) {
 	if (!hdrOffered() || !(hdrSwitch & bit)) return false;
 	if (bit == rdna4hdr::kSwTwins) return (hdrSwitch & rdna4hdr::kSwTiming) != 0;   // a twin is found through its timing
@@ -3117,6 +3197,18 @@ void RDNA4FB::hdrPublishRange() {
 }
 
 IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
+	if (rotGate && info) {   // 0.0.56: a rotated mode = its base mode's timing with CoreDisplay's rotation and desktop
+		const int r = rotFind(static_cast<uint32_t>(displayMode));
+		if (r >= 0) {
+			const RotMode m = rotTab[r];
+			const IOReturn rc = getTimingInfoForDisplayMode(static_cast<IODisplayModeID>(m.baseId), info);
+			if (rc != kIOReturnSuccess) return rc;
+			IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
+			d.scalerFlags = (d.scalerFlags & ~static_cast<UInt32>(kIOScaleRotateFlags)) | m.flags; d.horizontalScaled = m.dw; d.verticalScaled = m.dh;
+			d.__reservedA[0] = m.coreId; info->flags |= kIODetailedTimingValid | kIOScalingInfoValid;
+			return kIOReturnSuccess;
+		}
+	}
 	if (!info || !hdrOn(rdna4hdr::kSwTiming) || mainList())   // 0.0.33: the monitor's own list has no fixed timing answers
 		return super::getTimingInfoForDisplayMode(displayMode, info);
 	const uint32_t id = static_cast<uint32_t>(displayMode);
@@ -3146,7 +3238,96 @@ IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTim
 	return kIOReturnSuccess;
 }
 
+// 0.0.56: rotation (see framebuffer.hpp).
+void RDNA4FB::rotPublishProbe() {
+	setProperty(kIOFBProbeOptionsKey, static_cast<unsigned long long>(0x400u), 32);   // kIOFBSetTransform only (no user probe-all)
+	FBLOG("rotate: IOFBProbeOptions 0x400 published (kIOFBSetTransform): System Settings may offer the rotation");
+}
+
+int RDNA4FB::rotFind(uint32_t id) const {
+	if (!(id & 0x80000000u)) return -1;
+	const uint32_t n = rotCount < kRotMax ? rotCount : kRotMax;
+	for (uint32_t i = 0; i < n; ++i) if (rotTab[i].coreId == id) return static_cast<int>(i);
+	return -1;
+}
+
+void RDNA4FB::rotPublishState(const char *why) {
+	char t[200];
+	snprintf(t, sizeof(t), "%s; transform 0x%x, %u rotated mode(s), current 0x%x; validate ok %u / refused %u; sets %u",
+	         why, (unsigned)__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE), (unsigned)rotCount, (unsigned)rotCurrent,
+	         (unsigned)rotValidOk, (unsigned)rotValidNo, (unsigned)rotSets);
+	IOFramebuffer::setProperty("RDNA4,RotateState", t);
+}
+
+// A rotated description CoreDisplay made from one of this driver's modes: the same raster, pixel clock and dynamic range, and its
+// desktop the mode's drawing size (swapped at 90 / 270). Only the three real rotations (no mirrors).
+bool RDNA4FB::rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut) {
+	const uint32_t f = d.scalerFlags & kIOScaleRotateFlags;
+	if (f != kIOScaleRotate90 && f != kIOScaleRotate180 && f != kIOScaleRotate270) return false;
+	if (!d.horizontalScaled || !d.verticalScaled || d.horizontalScaledInset || d.verticalScaledInset) return false;
+	const bool swap = (f & kIOScaleSwapAxes) != 0;
+	const IOItemCount n = getDisplayModeCount();
+	if (!n || n > 512) return false;
+	IODisplayModeID *ids = static_cast<IODisplayModeID *>(IOMalloc(n * sizeof(IODisplayModeID)));
+	if (!ids) return false;
+	bool found = false;
+	if (getDisplayModes(ids) == kIOReturnSuccess) {
+		for (IOItemCount i = 0; i < n && !found; ++i) {
+			if (static_cast<uint32_t>(ids[i]) & 0x80000000u) continue;   // only the driver's own modes
+			IOTimingInformation ti; bzero(&ti, sizeof(ti));
+			if (getTimingInfoForDisplayMode(ids[i], &ti) != kIOReturnSuccess || !(ti.flags & kIODetailedTimingValid)) continue;
+			const IODetailedTimingInformationV2 &o = ti.detailedInfo.v2;
+			if (o.horizontalActive != d.horizontalActive || o.verticalActive != d.verticalActive || o.pixelClock != d.pixelClock) continue;
+			if ((o.dynamicRange == kIODynamicRangeHDR10) != (d.dynamicRange == kIODynamicRangeHDR10)) continue;
+			const uint32_t ow = o.horizontalScaled ? o.horizontalScaled : o.horizontalActive, oh = o.verticalScaled ? o.verticalScaled : o.verticalActive;
+			if (d.horizontalScaled != (swap ? oh : ow) || d.verticalScaled != (swap ? ow : oh)) continue;
+			*baseOut = static_cast<uint32_t>(ids[i]); found = true;
+		}
+	}
+	IOFree(ids, n * sizeof(IODisplayModeID));
+	return found;
+}
+
+bool RDNA4FB::setProperty(const OSSymbol *aKey, OSObject *anObject) {
+	if (rotGate && aKey && aKey->isEqualTo("IOFBTransform")) {
+		const OSNumber *n = OSDynamicCast(OSNumber, anObject);
+		const uint32_t v = n ? static_cast<uint32_t>(n->unsigned64BitValue()) : 0u;
+		const uint32_t t = (v & kIOScaleRotateFlags) | ((v & 0xfu) << 4);
+		const uint32_t was = __atomic_exchange_n(&fbTransform, t, __ATOMIC_ACQ_REL);
+		if (was != t) {
+			const uint32_t k = __atomic_add_fetch(&rotChanges, 1u, __ATOMIC_ACQ_REL);
+			const char *deg = t == 0u ? "0" : t == kIOScaleRotate90 ? "90" : t == kIOScaleRotate180 ? "180" : t == kIOScaleRotate270 ? "270" : "mirrored";
+			char text[96];
+			snprintf(text, sizeof(text), "%s degrees (transform 0x%llx, scaler 0x%x); change %u", deg, (unsigned long long)(n ? n->unsigned64BitValue() : 0ull), (unsigned)t, (unsigned)k);
+			FBLOG("rotate: %s%s", text, t ? "; the hardware pointer is refused while rotated" : "");
+			IOFramebuffer::setProperty("RDNA4,Rotation", text);
+			if (!t) { rotCount = 0; rotCurrent = 0; }
+			rotPublishState(t ? "rotated" : "standard");
+		}
+	}
+	return IOFramebuffer::setProperty(aKey, anObject);
+}
+
 IOReturn RDNA4FB::validateDetailedTiming(void *description, IOByteCount descripSize) {
+	if (rotGate && description) {   // 0.0.56: rotated descriptions of the driver's own modes
+		IODetailedTimingInformationV2 *d = nullptr; IODisplayModeInformation *mi = nullptr;
+		if (descripSize == sizeof(IOFBDisplayModeDescription)) {
+			IOFBDisplayModeDescription *m = static_cast<IOFBDisplayModeDescription *>(description);
+			d = &m->timingInfo.detailedInfo.v2; mi = &m->info;
+		} else if (descripSize == sizeof(IODetailedTimingInformationV2)) d = static_cast<IODetailedTimingInformationV2 *>(description);
+		if (d && (d->scalerFlags & kIOScaleRotateFlags)) {
+			uint32_t base = 0; const bool ok = rotMatch(*d, &base);
+			if (ok) { ++rotValidOk; if (mi) { mi->flags |= kDisplayModeAcceleratorBackedFlag; mi->nominalWidth = d->horizontalScaled; mi->nominalHeight = d->verticalScaled; } }
+			else ++rotValidNo;
+			if (++rotLogs <= 40u)
+				FBLOG("rotate: validate id 0x%x raster %ux%u desktop %ux%u rotation 0x%x pclk %llu hdr %u (%u bytes) -> %s base 0x%x",
+				      (unsigned)d->__reservedA[0], (unsigned)d->horizontalActive, (unsigned)d->verticalActive, (unsigned)d->horizontalScaled,
+				      (unsigned)d->verticalScaled, (unsigned)(d->scalerFlags & kIOScaleRotateFlags), (unsigned long long)d->pixelClock,
+				      d->dynamicRange == kIODynamicRangeHDR10 ? 1u : 0u, (unsigned)descripSize, ok ? "OK" : "refused", (unsigned)base);
+			rotPublishState("validate");
+			return ok ? kIOReturnSuccess : kIOReturnUnsupportedMode;
+		}
+	}
 	if (!hdrOn(rdna4hdr::kSwRange)) return super::validateDetailedTiming(description, descripSize);
 	static uint32_t logged = 0;
 	if (__atomic_add_fetch(&logged, 1u, __ATOMIC_ACQ_REL) <= 4u)
@@ -3155,6 +3336,27 @@ IOReturn RDNA4FB::validateDetailedTiming(void *description, IOByteCount descripS
 }
 
 IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
+	if (rotGate && array) {   // 0.0.56: keep CoreDisplay's rotated modes (mapped to the driver's own); the rest stays refused
+		RotMode tmp[kRotMax]; uint32_t kept = 0, other = 0;
+		for (unsigned i = 0; i < array->getCount(); ++i) {
+			OSData *data = OSDynamicCast(OSData, array->getObject(i));
+			const IODetailedTimingInformationV2 *d = nullptr;
+			if (data && data->getLength() == sizeof(IODetailedTimingInformationV2)) d = static_cast<const IODetailedTimingInformationV2 *>(data->getBytesNoCopy());
+			else if (data && data->getLength() == sizeof(IOFBDisplayModeDescription)) d = &static_cast<const IOFBDisplayModeDescription *>(data->getBytesNoCopy())->timingInfo.detailedInfo.v2;
+			uint32_t base = 0;
+			if (d && (d->scalerFlags & kIOScaleRotateFlags) && kept < kRotMax && rotMatch(*d, &base))
+				tmp[kept++] = RotMode{ d->__reservedA[0], base, d->scalerFlags & kIOScaleRotateFlags, d->horizontalScaled, d->verticalScaled };
+			else ++other;
+		}
+		++rotSets;
+		FBLOG("rotate: macOS sent %u detailed timing(s): %u rotated kept, %u other refused", array->getCount(), (unsigned)kept, (unsigned)other);
+		if (kept) {
+			memcpy(rotTab, tmp, kept * sizeof(RotMode)); rotCount = kept;
+			rotPublishState("detailed timings set");
+			return kIOReturnSuccess;
+		}
+		rotPublishState("detailed timings refused");
+	}
 	if (!hdrOn(rdna4hdr::kSwRange)) return super::setDetailedTimings(array);
 	FBLOG("hdr: macOS sent %u detailed timing(s); refused", array ? (unsigned)array->getCount() : 0u);
 	return kIOReturnUnsupported;
@@ -3162,9 +3364,10 @@ IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
 
 IOItemCount RDNA4FB::getDisplayModeCount() {
 	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);   // 0.0.33: from now on the list never changes
-	if (mainList()) return mainModeCount();
+	const uint32_t extra = (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags)) ? rotCount : 0u;   // 0.0.56
+	if (mainList()) return mainModeCount() + extra;
 	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count;
-	return hdrOn(rdna4hdr::kSwTwins) ? count * 2u : count;   // 0.0.27: an HDR10 twin of every mode
+	return (hdrOn(rdna4hdr::kSwTwins) ? count * 2u : count) + extra;   // 0.0.27: an HDR10 twin of every mode
 }
 
 IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
@@ -3174,17 +3377,37 @@ IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
 	if (mainList()) {   // 0.0.33: the unqualified monitor's own rates x the drawing sizes (no HDR twins on this list)
 		const uint32_t n = mainModeCount();
 		for (uint32_t i = 0; i < n; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(mainIdAt(i));
+		if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56
+			for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[n + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
 		return kIOReturnSuccess;
 	}
 	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
 	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(l.ids[i]);
-	if (hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: the twins follow, in the same order
+	uint32_t k = l.count;
+	if (hdrOn(rdna4hdr::kSwTwins)) {   // 0.0.27: the twins follow, in the same order
 		for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[l.count + i] = static_cast<IODisplayModeID>(l.ids[i] | rdna4hdr::kHdrTwinBit);
+		k += l.count;
+	}
+	if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56: CoreDisplay's rotated modes
+		for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[k + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
 	return kIOReturnSuccess;
 }
 
 IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
                                                   IODisplayModeInformation *info) {
+	if (rotGate && info) {   // 0.0.56: the base mode's answer with the rotated desktop size
+		const int r = rotFind(static_cast<uint32_t>(displayMode));
+		if (r >= 0) {
+			const RotMode m = rotTab[r];
+			const IOReturn rc = getInformationForDisplayMode(static_cast<IODisplayModeID>(m.baseId), info);
+			if (rc != kIOReturnSuccess) return rc;
+			info->nominalWidth = m.dw; info->nominalHeight = m.dh;
+			// 0.0.57: never Default (nor AcceleratorBacked) on a rotated id. CoreDisplay's commit hands the rotation to the hardware (it only
+			// centres the unturned portrait desktop) when any mode answers Default without AcceleratorBacked: 90 / 270 were black in 0.0.56.
+			info->flags &= ~static_cast<IOOptionBits>(kDisplayModeAcceleratorBackedFlag | kDisplayModeDefaultFlag);
+			return kIOReturnSuccess;
+		}
+	}
 	// 0.0.27: an HDR10 twin describes itself exactly like its SDR mode (never the default)
 	const bool twin = rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins);
 	if (twin) displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
@@ -3204,7 +3427,7 @@ IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
 	                                               __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE));
 	if (mainL) { const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(static_cast<uint32_t>(displayMode))); reportedMilliHz = row ? row->milliHz : 0u; }   // 0.0.33: the row's own rate
 	info->refreshRate   = static_cast<IOFixed1616>((uint64_t(reportedMilliHz) << 16) / 1000u);
-	info->maxDepthIndex = 0;
+	info->maxDepthIndex = allow30() ? 1 : 0;   // 0.0.55
 	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag |
 	              (!twin && (mainL ? rdna4modes::rate_id(static_cast<uint32_t>(displayMode)) == 1u : rdna4modes::is_default(two, static_cast<uint32_t>(displayMode))) && !sizeIndex ?
 	               kDisplayModeDefaultFlag : 0u);   // 0.0.33: never a drawing size; on the monitor's own list: the boot mode
@@ -3226,10 +3449,11 @@ UInt64 RDNA4FB::getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex) {
 IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth,
                                          IOPixelAperture aperture,
                                          IOPixelInformation *pixelInfo) {
+	if (rotGate) { const int r = rotFind(static_cast<uint32_t>(displayMode)); if (r >= 0) displayMode = static_cast<IODisplayModeID>(rotTab[r].baseId); }   // 0.0.56: raster-sized frames
 	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: same pixels as its SDR mode
 		displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
-	if (!(mainList() ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode))) || depth != 0 ||
-	    aperture != kIOFBSystemAperture || !pixelInfo)
+	if (!(mainList() ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode))) ||
+	    !(depth == 0 || (depth == 1 && allow30())) || aperture != kIOFBSystemAperture || !pixelInfo)
 		return kIOReturnBadArgument;
 	// 0.0.14: the extra drawing size has its own geometry (its aperture is drawAperture, full pitch)
 	const uint32_t pixSize = rdna4modes::size_index(static_cast<uint32_t>(displayMode));
@@ -3274,6 +3498,11 @@ IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth
 
 	pixelInfo->activeWidth  = pixSize ? drawSize.width : fbWidth;
 	pixelInfo->activeHeight = pixSize ? drawSize.height : fbHeight;
+	if (depth == 1) {   // 0.0.55: ARGB2101010 (allow30() holds only with the standard channel map)
+		pixelInfo->bitsPerComponent = 10;
+		pixelInfo->componentMasks[0] = 0x3FF00000u; pixelInfo->componentMasks[1] = 0x000FFC00u; pixelInfo->componentMasks[2] = 0x000003FFu;
+		strlcpy(pixelInfo->pixelFormat, kIO30BitDirectPixels, sizeof(pixelInfo->pixelFormat));
+	}
 	return kIOReturnSuccess;
 }
 
@@ -3285,18 +3514,46 @@ IOReturn RDNA4FB::getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *d
 	// 0.0.10: the mode macOS selected last (always id 1 with one mode).
 	if (displayMode) *displayMode = static_cast<IODisplayModeID>(((twoModes() || modeSizes() || mainList()) ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |   // 0.0.33
 	                                                             (__atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) ? rdna4hdr::kHdrTwinBit : 0u));   // 0.0.27
-	if (depth)       *depth       = 0;
+	if (depth)       *depth       = static_cast<IOIndex>(__atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE));   // 0.0.55
+	if (rotGate && rotCurrent && displayMode) {   // 0.0.56: the rotated mode while its base is the one running
+		const int r = rotFind(rotCurrent);
+		if (r >= 0 && rotTab[r].baseId == static_cast<uint32_t>(*displayMode)) *displayMode = static_cast<IODisplayModeID>(rotCurrent);
+	}
 	return kIOReturnSuccess;
 }
 
 // 0.0.27: an HDR10 twin selects its SDR mode (the record the bring-up kext reads stays an SDR id) and records that macOS wants
 // HDR. Nothing on the link changes in stage 1.
 IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
+	if (rotGate) {   // 0.0.56: a rotated mode selects its base mode; the rotated id is what macOS reads back
+		const int r = rotFind(static_cast<uint32_t>(displayMode));
+		if (r >= 0) {
+			const RotMode m = rotTab[r];
+			const IOReturn rc = setDisplayMode(static_cast<IODisplayModeID>(m.baseId), depth);
+			if (rc == kIOReturnSuccess) rotCurrent = m.coreId;
+			FBLOG("rotate: macOS selected rotated mode 0x%x (base 0x%x, rotation 0x%x, desktop %ux%u) depth %d -> 0x%x", (unsigned)m.coreId,
+			      (unsigned)m.baseId, (unsigned)m.flags, (unsigned)m.dw, (unsigned)m.dh, (int)depth, (unsigned)rc);
+			rotPublishState("rotated mode selected");
+			return rc;
+		}
+		if (static_cast<uint32_t>(displayMode) & 0x80000000u) { FBLOG("rotate: macOS selected unknown mode 0x%x: refused", (unsigned)displayMode); return kIOReturnBadArgument; }
+		if (rotCurrent) { rotCurrent = 0; rotPublishState("driver mode selected"); }
+	}
 	const uint32_t id = static_cast<uint32_t>(displayMode);
 	const bool twin = rdna4hdr::is_twin(id);
 	if (twin && !hdrOn(rdna4hdr::kSwTwins)) return kIOReturnUnsupported;
-	const IOReturn result = setDisplayModeBase(static_cast<IODisplayModeID>(rdna4hdr::base_id(id)), depth);
+	if (!(depth == 0 || (depth == 1 && allow30()))) return kIOReturnUnsupported;   // 0.0.55
+	// 0.0.55: a change of the depth alone (same mode, same HDR choice) touches nothing the bring-up kext reads: recorded here even while a rate
+	// transition is in flight (the base would answer busy then)
+	const bool depthOnly = (twoModes() || modeSizes() || mainList()) && rdna4hdr::base_id(id) == __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) &&
+	                       (twin ? 1u : 0u) == __atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) && (depth == 1 ? 1u : 0u) != __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE);
+	const IOReturn result = depthOnly ? kIOReturnSuccess : setDisplayModeBase(static_cast<IODisplayModeID>(rdna4hdr::base_id(id)), 0);   // 0.0.55: the depth is recorded here
 	if (result == kIOReturnSuccess) {
+		const uint32_t d = depth == 1 ? 1u : 0u, dwas = __atomic_exchange_n(&fbDepthIndex, d, __ATOMIC_ACQ_REL);
+		if (dwas != d) {
+			FBLOG("mode: macOS selected depth %u (%s) with mode 0x%x", (unsigned)d, d ? "30-bit ARGB2101010" : "24-bit ARGB8888", (unsigned)id);
+			setProperty("RDNA4,Depth", d ? "30-bit ARGB2101010" : "24-bit ARGB8888");
+		}
 		const uint32_t was = __atomic_exchange_n(&hdrWanted, twin ? 1u : 0u, __ATOMIC_ACQ_REL);
 		if (was != (twin ? 1u : 0u)) {
 			if (dpProtocolLock) IOLockLock(dpProtocolLock);
@@ -3455,7 +3712,7 @@ IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attri
 			return kIOReturnSuccess;
 		case kConnectionControllerColorDepth:
 			if (!hdrOn(rdna4hdr::kSwConnect)) break;
-			if (value) *value = kIODisplayRGBColorComponentBits8;
+			if (value) *value = __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE) ? kIODisplayRGBColorComponentBits10 : kIODisplayRGBColorComponentBits8;   // 0.0.55
 			return kIOReturnSuccess;
 		case kConnectionColorModesSupported:
 		case kConnectionColorMode:

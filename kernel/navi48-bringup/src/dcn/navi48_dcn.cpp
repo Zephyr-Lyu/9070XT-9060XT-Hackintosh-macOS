@@ -276,7 +276,16 @@ ScanState gScan;
 // its own quick refusals) or gScanFmtBootHold (the boot's first transition may start) every Present is ACCEPTED but scanned as format 8; a
 // 10-bit frame then shows wrong colours for that time, nothing is refused (a refusal after the copy fails the producer closed). When the
 // holds end, the plane(s) take the format of the last Present again (gScanFmtLast), so a static desktop is right again without a new frame.
-uint32_t gScanFmtHold = 0, gScanFmtBootHold = 0, gScanFmtLast = 8;
+uint32_t gScanFmtHold = 0, gScanFmtBootHold = 1, gScanFmtLast = 8;   // 0.1.138: the boot hold starts ON (see scanFmtBootHold)
+// 0.1.138 (10-bit desktop in SDR): gScanFmtPreHold = a rate operation is about to take the format hold while a 10-bit frame is on the screen; the
+// bundle (Metal 277) asks before every 10-bit DP copy (scanSlotFormat word 0x200) and copies ARGB8888 while any hold or the pre-hold is up, so
+// the plane goes to 8 under an 8-bit frame (no wrong colours). gScanFmtBootQueryNs = the first such question of the boot (the boot hold's limit).
+uint32_t gScanFmtPreHold = 0;
+// 0.1.139: HDR vividness level (percent, 100 = identity) the bundle sent with selector 24 word 0x10000 | level; 0 = none (built-in default)
+uint32_t gHdrVividWant = 0;
+// 0.1.140: HDR brightness gain (percent of the PQ code value, 100 = none) from selector 24 word 0x20000 | gain; 0 = none (100)
+uint32_t gHdrVividGain = 0;
+uint64_t gScanFmtBootQueryNs = 0;
 // 0.0.997: the format the bundle NOTED for each DP slot (scanSlotFormat: the Vulkan library's present calls cannot carry a flag, so the
 // bundle says it in a call of its own before the Present; scan lock). gScanFmtDead: a plane did not take ARGB2101010 - 8 for the boot.
 uint8_t gScanSlotFmt[3] = { 8, 8, 8 };
@@ -2810,6 +2819,7 @@ uint32_t scanAcquire(uint64_t out[2], uint32_t sess) {
 		gScan.storm = Storm{ 0, 0, false };
 		gScan.presentSeq = 0; gScan.vupdates = 0; gScan.latchIrq = 0; gScan.latchPoll = 0; gScan.refused = 0; gScan.geomRefused = 0;
 		gScanSlotFmt[0] = gScanSlotFmt[1] = gScanSlotFmt[2] = 8u; gScanFmtLast = 8u; gScanFmtMiss = 0u;   // 0.0.997: a new acquisition starts at ARGB8888
+		if (!gScanFmtBootQueryNs) gScanFmtBootQueryNs = now_ns();   // 0.1.138: the boot hold's 90 s limit counts from the first acquisition
 		gScan.wdRestores = 0; gScan.stormTrips = 0;
 		gScan.firstLatchNs = 0; gScan.lastLatchNs = 0; gScan.geomWarned = false;
 		gScan.wantRestore = false; gScan.wantWhy = nullptr;
@@ -2969,13 +2979,38 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 // slot scans from now (8 after the latch-off) [1] notes that changed an entry [2] 1 = 10-bit latched off for this boot.
 uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 	using namespace n48scan;
-	if (!out || slot >= kMaxSlots || (word & ~1ull) != 0x100ull) return kBadArg;
+	// 0.1.138: word 0x200 = a QUESTION only (nothing is noted): may a 10-bit frame go to the DP plane now? out[0] 10 = yes, 8 = copy ARGB8888;
+	// out[2] bits: 1 latched off, 2 a format hold (rate operation / boot), 4 the pre-hold of a rate operation. A note keeps its 0.0.997 answer.
+	const bool query = word == 0x200ull;
+	if (out && ((word >> 16) == 1ull || (word >> 16) == 2ull)) {   // 0.1.139 saturation / 0.1.140 brightness gain (navi48_dp_hdr.inc); applied by the DP-want tick
+		const bool gain = (word >> 16) == 2ull;
+		const uint32_t lv = uint32_t(word & 0xffffull);
+		if (lv < (gain ? 70u : 50u) || lv > 200u) return kBadArg;
+		const uint32_t was = __atomic_exchange_n(gain ? &gHdrVividGain : &gHdrVividWant, lv, __ATOMIC_ACQ_REL);
+		if (was != lv) N48LOG("HDR vivid: the bundle asks for %s %u%% (was %u)", gain ? "brightness gain" : "saturation", lv, was);
+		out[0] = lv; out[1] = was; out[2] = 0; return kOk;
+	}
+	if (!out || slot >= kMaxSlots || (!query && (word & ~1ull) != 0x100ull)) return kBadArg;
 	IOLock *l = gScan.lock;
 	if (l == nullptr) return kNotReady;
+	bool bootExpired = false;
 	IOLockLock(l);
 	uint32_t rc = kOk;
 	if (!gScan.acquired || gScan.restoring) rc = kNotReady;
-	else {
+	else if (query) {
+		// the boot hold ends with the boot's first rate transition (navi48_dp_want_runtime.inc); should that never be decided, 90 s after the
+		// first scan acquisition at the latest (checked here and at every note)
+		const uint64_t t = now_ns();
+		if (!gScanFmtBootQueryNs) gScanFmtBootQueryNs = t;
+		bootExpired = __atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE) && t - gScanFmtBootQueryNs > 90000000000ull;
+		const uint32_t dead = __atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE);
+		const uint32_t hold = (__atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE) || (__atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE) && !bootExpired)) ? 1u : 0u;
+		const uint32_t pre = __atomic_load_n(&gScanFmtPreHold, __ATOMIC_ACQUIRE);
+		out[0] = (dead || hold || pre) ? 8u : 10u; out[1] = gScanFmtNotes; out[2] = (dead ? 1u : 0u) | (hold ? 2u : 0u) | (pre ? 4u : 0u);
+	} else {
+		const uint64_t t = now_ns();
+		if (!gScanFmtBootQueryNs) gScanFmtBootQueryNs = t;
+		bootExpired = __atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE) && t - gScanFmtBootQueryNs > 90000000000ull;
 		const uint8_t f = (word & 1ull) ? 10u : 8u;
 		if (gScanSlotFmt[slot] != f) {
 			gScanSlotFmt[slot] = f;
@@ -2986,6 +3021,7 @@ uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 		out[0] = dead ? 8u : f; out[1] = gScanFmtNotes; out[2] = dead;
 	}
 	IOLockUnlock(l);
+	if (bootExpired) scanFmtBootHold(false, "90 s after the first scan acquisition without a decided boot transition");
 	return rc;
 }
 
@@ -3058,16 +3094,36 @@ static void scan_fmt_to8(const char *why) {
 	if (gScan.acquired && !gScan.restoring) (void)scan_fmt_sync_locked(8u, gScan.dpPair.live, why, true);   // 0.0.997: written, not compared (a 10 may be pending)
 	IOLockUnlock(l);
 }
-void scanFmtHoldBegin(const char *why) { __atomic_add_fetch(&gScanFmtHold, 1u, __ATOMIC_ACQ_REL); scan_fmt_to8(why); }
+void scanFmtHoldBegin(const char *why) { __atomic_add_fetch(&gScanFmtHold, 1u, __ATOMIC_ACQ_REL); __atomic_store_n(&gScanFmtPreHold, 0u, __ATOMIC_RELEASE); scan_fmt_to8(why); }
+// 0.1.138: before a rate operation takes the hold: when the frame on the screen is 10-bit, ask the bundle for ARGB8888 frames (scanSlotFormat
+// answers 8 with bit 4) and wait up to 300 ms for one to be presented, so the plane goes to 8 under an 8-bit frame. No new frame in that time
+// (a still screen): the operation goes on as before (wrong colours until the next frame or the end of the operation). Called without locks.
+void scanFmtPreHold(const char *why) {
+	if (__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) || __atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE) || __atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE)) return;
+	if (__atomic_load_n(&gScanFmtLast, __ATOMIC_ACQUIRE) != 10u) return;
+	static uint64_t lastMissNs = 0;   // a wait that saw no frame: callers that retry (busy / not ready, the sleep return) do not wait again for 10 s
+	const uint64_t t0 = now_ns(), miss = __atomic_load_n(&lastMissNs, __ATOMIC_ACQUIRE);
+	if (miss && t0 - miss < 10000000000ull) return;
+	__atomic_store_n(&gScanFmtPreHold, 1u, __ATOMIC_RELEASE);
+	while (__atomic_load_n(&gScanFmtLast, __ATOMIC_ACQUIRE) == 10u && now_ns() - t0 < 300000000ull) IOSleep(5);
+	const bool ok = __atomic_load_n(&gScanFmtLast, __ATOMIC_ACQUIRE) != 10u;
+	__atomic_store_n(&lastMissNs, ok ? 0ull : now_ns(), __ATOMIC_RELEASE);
+	static uint32_t logged = 0;
+	if (logged++ < 16u) N48LOG("n48scan: %s: %s after %llu ms", why, ok ? "an ARGB8888 frame is on the screen before the format hold" :
+	                       "no ARGB8888 frame came (a still screen): the 10-bit frame is scanned as 8 until the next frame", (unsigned long long)((now_ns() - t0) / 1000000ull));
+}
 void scanFmtHoldEnd(const char *why) {
+	__atomic_store_n(&gScanFmtPreHold, 0u, __ATOMIC_RELEASE);
 	uint32_t v = __atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE);
 	while (v && !__atomic_compare_exchange_n(&gScanFmtHold, &v, v - 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
 	if (v == 1u) scan_fmt_resume(why);
 }
 void scanFmtBootHold(bool on, const char *why) {
-	const uint32_t was = __atomic_exchange_n(&gScanFmtBootHold, on ? 1u : 0u, __ATOMIC_ACQ_REL);
-	if (on && !was) scan_fmt_to8(why);
-	else if (!on && was) scan_fmt_resume(why);
+	// 0.1.138: the boot hold starts ON (gScanFmtBootHold = 1) and, once ended, never comes back in this boot: "on" changes nothing (no race
+	// between the tick and the 90 s limit), "off" ends it exactly once.
+	if (on) return;
+	const uint32_t was = __atomic_exchange_n(&gScanFmtBootHold, 0u, __ATOMIC_ACQ_REL);
+	if (was) { N48LOG("n48scan: boot format hold off (%s)", why); scan_fmt_resume(why); }
 }
 
 // A BO hosting scanout slots is going away (BoFree, the HUNG leak, the close of the session). n48scan::unpin_plan decides: alwaysFull (leak / close)

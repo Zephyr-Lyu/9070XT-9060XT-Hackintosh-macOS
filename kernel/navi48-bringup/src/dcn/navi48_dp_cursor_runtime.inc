@@ -4,6 +4,16 @@
 // this module while holding gScan.lock. No automatic disable/restore on faults.
 #include "dcn41_dp_cursor.h"
 namespace {
+// 0.1.142 (Photoshop froze the 4K, 6 Dec 20:08): a WindowServer call held the display path 263 ms, the cursor's next look came after
+// its 250 ms latch deadline and dcn41_dp_cursor_poll called that a hardware fault (error 9) -> DP producer paused -> frozen 4K picture.
+// The deadline measures the hardware, not our scheduling: when the look itself is late (>100 ms since the previous one) the window
+// restarts and the registers decide. Boot-arg navi48-curgrace=0 = the 0.1.141 behaviour.
+static uint32_t gCursorLateGrace=0;
+static bool cursorLateGraceOn(){
+ static uint32_t cached=0;   // 0 unread, 1 on, 2 off
+ if(!cached){uint32_t v=1;cached=(PE_parse_boot_argn("navi48-curgrace",&v,sizeof(v))&&v==0u)?2u:1u;}
+ return cached==1u;
+}
 struct DpCursorRuntime {
  IOLock *lock=nullptr;
  DpFramebufferOwner *provider=nullptr;
@@ -153,7 +163,14 @@ struct DpCursorRuntime {
   ++steps;
   {const uint64_t n=::now_ns();if(n-cmCheckNs>500000000ull){cmCheckNs=n;cursorCmFixMain();}}   // 0.1.135: twice a second, the 4K's CM_BYPASS
   if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault(1);
-  IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);
+  IOLockLock(gScan.lock);
+  {const uint64_t us=::now_ns()/1000u;   // 0.1.142: see cursorLateGrace
+   if((hw.state==2u||hw.state==4u||hw.state==6u)&&us>=hw.deadline_us&&hw.last_us&&us>hw.last_us&&us-hw.last_us>100000u&&cursorLateGraceOn()){
+    const uint64_t gap=us-hw.last_us;hw.deadline_us=us+250000u;
+    if(++gCursorLateGrace<=16u)N48LOG("DP cursor: late look (%llu ms since the last one, state %u): the 250 ms latch window restarts instead of a fault (%u this boot)",
+     (unsigned long long)(gap/1000u),hw.state,gCursorLateGrace);}
+   (void)dcn41_dp_cursor_poll(&hw,us);}
+  IOLockUnlock(gScan.lock);
   if(hw.state==5)return fault(2);if(hw.state!=3)return true;
   if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
   if(testUntilNs){

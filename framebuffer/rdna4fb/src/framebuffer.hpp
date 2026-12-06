@@ -91,6 +91,13 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t hdrSwitch {0};
 	uint32_t hdrWanted {0};
 	uint32_t hdrChanges {0};       // 0.0.28: every HDR on / off selection
+	// 0.0.55 (10-bit desktop in SDR): NVRAM / boot-arg rdna4-10bit (absent = on where the Navi 48 defaults apply, 0 = off). fb30State
+	// is decided ONCE at the first question after the EDID is cached (0 undecided, 1 no, 2 yes) so the depth list never changes under
+	// macOS. fbDepthIndex = the depth index macOS selected (0 = 24-bit ARGB8888, 1 = 30-bit ARGB2101010).
+	uint32_t fb30Gate {0};
+	uint32_t fb30State {0};
+	uint32_t fbDepthIndex {0};
+	bool     allow30();
 	uint64_t hdrChangedAtNs {0};
 	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
 	bool     hdrSdpOk {false};
@@ -467,6 +474,30 @@ public:
 	                                      uintptr_t *value) override;
 	IOReturn    setAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
 	                                      uintptr_t value) override;
+
+	// 0.0.56: display rotation. IOFBScalerInfo says kIOScaleCanRotate, so System Settings offers the rotation menu; WindowServer draws the
+	// rotated desktop itself into the panel-sized surface. IOFramebuffer records the choice in the IOFBTransform property (kIOFBSwapAxes 1,
+	// kIOFBInvertX 2, kIOFBInvertY 4), caught here in setProperty. While rotated the hardware pointer is refused (macOS draws the pointer).
+	// Gate: NVRAM / boot-arg rdna4-rotate (absent = on where the Navi 48 defaults apply, 0 = off).
+	using IOFramebuffer::setProperty;
+	bool setProperty(const OSSymbol *aKey, OSObject *anObject) override;
+	// How CoreDisplay rotates (learned from Vermilion's notes, no code taken): it asks only when IOFBProbeOptions has kIOFBSetTransform
+	// (0x400) and no IOFBScalerInfo is published; after the connect change it turns every driver mode that has a detailed timing into a
+	// rotated one (same raster, desktop size swapped at 90 / 270, rotate bits in scalerFlags), passes each through validateDetailedTiming,
+	// then setDetailedTimings with its own ids (0x80000000 | seed). A validated description that carries kDisplayModeAcceleratorBackedFlag
+	// makes WindowServer turn the desktop on the GPU itself and hand raster-sized frames: the scanout copy stays as it is.
+	void rotPublishProbe();
+	struct RotMode { uint32_t coreId, baseId, flags, dw, dh; };
+	static constexpr unsigned kRotMax = 96;
+	RotMode rotTab[kRotMax] {};
+	uint32_t rotCount {0}, rotCurrent {0};
+	uint32_t rotValidOk {0}, rotValidNo {0}, rotSets {0}, rotLogs {0};
+	bool rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut);
+	int rotFind(uint32_t id) const;
+	void rotPublishState(const char *why);
+	uint32_t rotGate {0};
+	uint32_t fbTransform {0};   // kIOScaleRotateFlags form (0x10 swap, 0x20 invert x, 0x40 invert y)
+	uint32_t rotChanges {0};
 
 	// IOFramebuffer — DDC/EDID (serves the block cached by probeEDID so the
 	// OS sees the real display identity instead of a generic panel)

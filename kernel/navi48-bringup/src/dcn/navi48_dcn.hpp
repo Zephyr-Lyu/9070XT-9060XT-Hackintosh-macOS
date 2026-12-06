@@ -160,6 +160,7 @@ uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,u
 uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]);   // 0.0.997: the bundle's note of a DP slot's format (word 0x100 | 1 = ARGB2101010)
 void scanFmtHoldBegin(const char *why);   // 0.0.996: the rate-engine format hold (counted)
 void scanFmtHoldEnd(const char *why);
+void scanFmtPreHold(const char *why);   // 0.1.138: ask the bundle for an 8-bit frame before the hold (waits up to 300 ms)
 void scanFmtBootHold(bool on, const char *why);
 bool hdrDeepAdvertise();               // 0.0.996: advertise ARGB2101010 to IOPresentment (RDNA4FB switch)
 uint32_t scanDpPrivateStatus(uint32_t generation,uint32_t lease,struct n48n_scan_status *out);

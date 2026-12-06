@@ -653,6 +653,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // 0.0.996 (HDR stage 3): past the quick refusals: the DP plane(s) at format 8 for the engine's pre-checks and profiles until this returns
  // (Presents stay accepted, scanned as 8); then the last Present's format again.
  struct FmtHold{bool on=false;~FmtHold(){if(on)scanFmtHoldEnd("rate operation ended");}}fmtHold;
+ if((op>=1u&&op<=7u)||op==9u)scanFmtPreHold("rate operation");   // 0.1.138: an 8-bit frame under the hold when one comes
  if((op>=1u&&op<=7u)||op==9u){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
  // 0.1.137: the GOP CM_BYPASS on the 4K pipes for the whole operation (cursorCmRoundBegin, navi48_dp2_cursor.inc)
  struct CmHold{bool on=false;~CmHold(){if(on)cursorCmRoundEnd();}}cmHold;

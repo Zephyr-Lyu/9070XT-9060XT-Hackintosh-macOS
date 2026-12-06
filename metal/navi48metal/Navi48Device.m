@@ -2494,6 +2494,72 @@ static void n48s_fmt_note(int slot, uint64_t sid) {
         if (atomic_exchange(&n48s_kfmt[slot], f) != f) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) N48LOG("scanout: kernel noted DP slot %d as %s; it scans %llu bpc%s", slot, f == 10 ? "ARGB2101010" : "ARGB8888", (unsigned long long)o[0], o[2] ? " (10-bit latched OFF in the kernel for this boot)" : ""); }
     } else { const int k = atomic_fetch_add(&n48s_fmt_fail, 1); N48LOG("scanout: the kernel refused the format note for DP slot %d (%s) rc %d (%d of 8): the frame is presented anyway", slot, f == 10 ? "ARGB2101010" : "ARGB8888", rc, k + 1); }
 }
+// Metal 277 (6 Dec 2026, 10-bit desktop in SDR): RDNA4FB 0.0.55 offers a 30-bit depth, so WindowServer draws the main monitor into 'l10r' surfaces
+// also without HDR. Metal 229 copied those as ARGB8888 outside HDR mode, because the kernel scans the DP plane as 8 during every rate operation
+// (false colours at login). Kernel 0.1.138 answers a question (selector 24, word 0x200) before each 10-bit DP copy: 10 = the frame may go to
+// the plane as ARGB2101010, 8 = copy it as ARGB8888 (a rate operation, its pre-hold, the boot transition, the 10-bit latch-off). An older kernel
+// refuses the question: then Metal 229's rule stays (ARGB8888 outside HDR). Kill file /private/tmp/n48m-nosdr10277 (looked at once a second).
+static int n48s_sdr10_277(void) {
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-nosdr10277", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 277: 10-bit desktop frames outside HDR: %s", v ? "ON (when the kernel answers)" : "OFF (/private/tmp/n48m-nosdr10277)");
+    }
+    return atomic_load(&val);
+}
+static _Atomic int n48s_q277_fail; static _Atomic uint64_t n48s_q277_retry; static _Atomic int n48s_q277_last = -1;
+// 1: the kernel lets a 10-bit frame go to the DP plane now; 0: copy ARGB8888 (it said so); -1: no answer (an older kernel, not acquired).
+// No lock held (one call to the kernel).
+static int n48s_k10ok_277(void) {
+    if (!N48X.call) return -1;
+    const uint64_t now = n48_now();
+    if (atomic_load(&n48s_q277_fail) >= 8 && now < atomic_load(&n48s_q277_retry)) return -1;   // 8 refusals in a row: ask again only every 10 s
+    const uint64_t in[3] = { 0, 0, 0x200 }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
+    const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
+    if (rc || no != 3) {
+        const int k = atomic_fetch_add(&n48s_q277_fail, 1) + 1;
+        if (k >= 8) atomic_store(&n48s_q277_retry, now + 10000000000ull);
+        static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 8) N48LOG("Metal 277: the kernel did not answer the 10-bit question (rc %d, %u words; %d in a row): Metal 229's rule for this frame", rc, no, k);
+        return -1;
+    }
+    atomic_store(&n48s_q277_fail, 0);
+    const int ok = o[0] == 10 ? 1 : 0, code = ok ? 0 : (int)(o[2] & 7) + 8;
+    if (atomic_exchange(&n48s_q277_last, code) != code) { static _Atomic int cl; if (atomic_fetch_add(&cl, 1) < 32) N48LOG("Metal 277: 10-bit DP frames %s%s%s%s", ok ? "go to the plane as ARGB2101010" : "are copied as ARGB8888:", (!ok && (o[2] & 1)) ? " 10-bit latched off" : "", (!ok && (o[2] & 2)) ? " format hold (rate operation / boot transition)" : "", (!ok && (o[2] & 4)) ? " a rate operation is about to start" : ""); }
+    return ok;
+}
+// ---- Metal 278 (6 Dec 2026): HDR vividness level for the kernel (0.1.139 programs a saturation matrix while the HDR packet is on) ----
+// Metal 279: plus a brightness gain (kernel 0.1.140, word 0x20000 | gain: the PQ code times gain/100, SDR white higher).
+// /Users/Shared/RDNA4/hdr-vivid holds "saturation [gain]" in percent (saturation 50..200, gain 70..200; 100 = the picture as macOS draws it).
+// Looked at every 2 s from the DP present path; each value sent (selector 24 word 0x10000 | saturation, 0x20000 | gain) when it changes.
+// /private/tmp/n48m-nohdrvivid278 = 100 100. No file and nothing sent before: nothing is sent; a file removed after a send sends 100 100.
+static _Atomic uint64_t n48v278_next; static _Atomic int n48v278_sent[2] = { -1, -1 }; static _Atomic int n48v278_lg;
+static int n48v278_send(int which, int lv, uint64_t now) {
+    const uint64_t in[3] = { 0, 0, ((uint64_t)(which + 1) << 16) | (uint64_t)lv }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
+    const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
+    const int k = atomic_fetch_add(&n48v278_lg, 1);
+    if (rc || no != 3) { if (k < 8) N48LOG("Metal 279: the kernel did not take HDR %s %d%% (rc %d, %u words): kernel older than %s?", which ? "brightness gain" : "saturation", lv, rc, no, which ? "0.1.140" : "0.1.139"); atomic_store(&n48v278_next, now + 30000000000ull); return -1; }
+    atomic_store(&n48v278_sent[which], lv);
+    if (k < 48) N48LOG("Metal 279: HDR %s %d%% sent to the kernel (was %llu)", which ? "brightness gain" : "saturation", lv, (unsigned long long)o[1]);
+    return 0;
+}
+static void n48s_vivid278(void) {
+    if (!N48X.call) return;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48v278_next);
+    if (now < nx || !atomic_compare_exchange_strong(&n48v278_next, &nx, now + 2000000000ull)) return;
+    int v[2] = { 0, 0 }; struct stat st;
+    if (stat("/private/tmp/n48m-nohdrvivid278", &st) == 0) v[0] = v[1] = 100;
+    else {
+        char b[32] = ""; const int fd = open("/Users/Shared/RDNA4/hdr-vivid", O_RDONLY);
+        if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); if (sscanf(b, "%d %d", &v[0], &v[1]) < 1) v[0] = v[1] = 0; }
+    }
+    for (int w = 0; w < 2; ++w) {
+        const int sent = atomic_load(&n48v278_sent[w]); int lv = v[w];
+        if (lv == 0) { if (sent <= 0 || sent == 100) continue; lv = 100; }
+        lv = lv < (w ? 70 : 50) ? (w ? 70 : 50) : lv > 200 ? 200 : lv;
+        if (lv != sent && n48v278_send(w, lv, now) != 0) return;
+    }
+}
 static int n48x_k_present(int inst, uint32_t slot, uint64_t o[3]) { const uint64_t in[3] = { (uint64_t)inst, slot, 0 }; uint32_t no = 3; return N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL) ?: (no == 3 ? 0 : -EIO); }
 static int n48x_k_status(int inst, struct n48n_scan_status *st, uint64_t o[4]) {
     const uint64_t in[1] = { (uint64_t)inst }; uint32_t no = 4; size_t sz = sizeof *st; memset(st, 0, sizeof *st);
@@ -6877,7 +6943,7 @@ static MTLComputePipelineReflection *n48refl_compute(id dev, id fn) {
     r->_b = b; r->_a = a;
     return r;
 }
-typedef struct { uint32_t binding; VkDescriptorType type; uint32_t count; VkSampler stat; int ms;
+typedef struct { uint32_t binding; VkDescriptorType type; uint32_t count; VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
 } N48PB;   // ms: the shader declares texture2d_ms here (Metal 38)
 
@@ -6982,7 +7048,7 @@ static BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags
             const N48sBind *a = &r->bind[set][b]; if (!a->used) continue;
             if(a->type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR && (!n48rt_enabled || a->count!=1 || b>=31)) { free(bnd);free(pb);if(err)*err=n48_err(72,@"Metal 72: unavailable or unsupported AS descriptor");return NO; }
             bnd[nb] = (VkDescriptorSetLayoutBinding){ (uint32_t)b, a->type, a->count, stage, NULL };
-            pb[nb] = (N48PB){ .binding = (uint32_t)b, .type = a->type, .count = a->count, .ms = a->ms };
+            pb[nb] = (N48PB){ .binding = (uint32_t)b, .type = a->type, .count = a->count, .ms = a->ms, .wr = a->wr };
             nb++;
         }
     }
@@ -9925,7 +9991,18 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             // colours for its ~2.7 s), and the planes of the other instances have no 10-bit format at all. No intermediate / no blit features: exactly Metal 228's copy.
             const BOOL l10_ = [dt n48DispPF] == N48S_FOURCC_L10R;
             const VkFormat vf_ = [dt vkFormat];   // the blit converts only from a real 10-bit view (a BGRA8 view of the surface would copy the bits unchanged)
-            BOOL conv = l10_ && n48s_conv10_on() && (pinst != N48X_PLAN_DP || !n48s_hdr_wanted());
+            // Metal 277: on the DP the 10-bit frame goes raw whenever the kernel says so (HDR or not); ARGB8888 under a format hold, as in 229
+            // outside HDR when the switch file is there or the kernel does not answer. The other monitors: always ARGB8888 (no 10-bit plane there).
+            if (pinst == N48X_PLAN_DP) n48s_vivid278();   // Metal 278
+            BOOL conv = NO;
+            if (l10_ && n48s_conv10_on()) {
+                if (pinst != N48X_PLAN_DP) conv = YES;
+                else {
+                    const BOOL hdr277 = n48s_hdr_wanted();
+                    const int k277 = (hdr277 || n48s_sdr10_277()) ? n48s_k10ok_277() : -1;
+                    conv = k277 == 1 ? NO : k277 == 0 ? YES : !hdr277;   // no answer / switch file: Metal 229 (raw only in HDR)
+                }
+            }
             if (conv && vf_ != VK_FORMAT_A2R10G10B10_UNORM_PACK32 && vf_ != VK_FORMAT_A2B10G10R10_UNORM_PACK32) { conv = NO; static _Atomic int vl; if (atomic_fetch_add(&vl, 1) < 4) N48LOG("scanout: 10-bit display surface %u has view format %d: not converted", [dt n48DispSid], (int)vf_); }
             BOOL conv1 = NO;   // a conversion at the plane's own size (no scaling)
             const BOOL blitok_ = [dt bytesPerPixel] == 4 && [dt n48Levels] == 1 && (gp_ & 3u) == 0u && gp_ / 4u >= gw_;
@@ -10162,6 +10239,13 @@ static BOOL n48_earlyfree_on(void) {
 }
 // Writes the descriptors of one stage's set from the encoder's bound state (see the binding-model comment).
 // Metal 210: kill file /private/tmp/n48m-nowb210 (read once): misaligned compute bindings are again input-only copies.
+// Metal 280 (6 Dec 2026): Photoshop text appeared only in parts of the canvas and vanished where it was moved. A dispatch binds the same
+// buffer at several byte offsets that are not multiples of 4 (glyph / mask bytes); each such binding is an aligned copy of [offset, end)
+// written back after the dispatch (Metal 210). The copy of a binding the shader only READS still held the bytes from before the dispatch,
+// and its write-back (the whole tail of the buffer) overwrote what the dispatch had just written through another binding of that buffer.
+// Now only bindings the shader may write are written back: the translator decorates every buffer its body never writes NonWritable.
+// A module without the decoration (older cache) is treated as written, as before. Kill file /private/tmp/n48m-nowr280 (read once).
+static BOOL n48wr280_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowr280", F_OK) == 0 ? 1 : 0; return v == 1; }
 static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/private/tmp/n48m-nowb210", F_OK) == 0 ? 1 : 0; return v == 1; }
 - (void)n48WB210Flush {
     if (!_wb210.count) return;
@@ -10228,7 +10312,8 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                                 // Metal 210 (22 Nov 2026): what the kernel writes into the copy goes back to the application's buffer after the
                                 // dispatch. MPSGraph concatenates float16 tensors by writing the second input at an odd half offset (13 channels
                                 // = byte offset 26): its output was lost and the region kept old / uninitialised bytes (NaN; lol-test/mlcat).
-                                if (!n48wb210_off()) { if (!_wb210) _wb210 = [NSMutableArray array]; [_wb210 addObject:@[ cb_, b, @(off), @(n_) ]]; }
+                                if (!n48wb210_off() && (p->wr || n48wr280_off())) { if (!_wb210) _wb210 = [NSMutableArray array]; [_wb210 addObject:@[ cb_, b, @(off), @(n_) ]]; }
+                                else if (!n48wb210_off()) { static _Atomic int t280; if (atomic_fetch_add(&t280, 1) < 4) N48LOG("Metal 280: %s buffer(%u) offset %lu is read only (NonWritable): its aligned copy is not written back", nm, ix, (unsigned long)off); }
                             }
                         } else if ([b contents] && n_ <= (4u << 20)) done = [self n48Bytes:(const uint8_t *)[b contents] + off length:n_ buffer:&cb_ offset:&co_];
                     }

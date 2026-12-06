@@ -7,7 +7,7 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7j.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7k.dmg`).
 > **New in rc6b:** the app allow-list holds **1024** apps (was 128) and is filled by priority (GPU helpers and browsers first, not
 > alphabetically); your allow / exclude lists survive Uninstall -> Install; the installer sets OpenCore `ResizeAppleGpuBars` to `10`
 > (with `0` the card gets a 256 MiB BAR and AV1 / VP9 video falls back to software).
@@ -366,6 +366,21 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - Chrome / Edge 158 stale tiles (rc7i; Metal 275): doubled YouTube progress bar, hover previews left on screen, black page parts.
   GPU writes of applications to surfaces of 4-16 MiB did not bump the surface seed, so WindowServer's copies were never refreshed.
   Off: `/private/tmp/n48m-nobump275`.
+- 10-bit desktop (rc7k; kernel 0.1.138, RDNA4FB 0.0.55, Metal 277): the RX 9070 / 9070 XT main DisplayPort monitor offers a 30-bit
+  (ARGB2101010) SDR desktop. macOS does not switch to it by itself: run `Tools/depth 30` from the DMG once (`depth` lists,
+  `depth 24` goes back; source in `tools/depth10`). Off: `sudo nvram rdna4-10bit=0`. The login screen also comes up in 10-bit / HDR,
+  about 6 s after the login window (kernel 0.1.141; old timing: boot-arg `navi48-loginfast=0`).
+- HDR picture strength (rc7k; kernel 0.1.139/0.1.140, Metal 278/279): optional file `/Users/Shared/RDNA4/hdr-vivid` holding
+  "saturation gain" in percent (e.g. `110 108`; `100 100` = as macOS draws it, the default). Off: `/private/tmp/n48m-nohdrvivid278`.
+- HDR on / off while a video plays (rc7k; kernel 0.1.143, 0.1.144): a powered video engine held the display, so HDR off left the
+  monitor in PQ and HDR on gave a washed-out picture. The HDR packet and the colour matrix (register writes only, no link change)
+  are now written while the engine holds the display. Off: boot-arg `navi48-hdryield=0` / `navi48-hdrpkt=0`.
+- Photoshop at 4K (rc7k): a late pointer update froze the 4K picture (kernel 0.1.142; off: boot-arg `navi48-curgrace=0`); text
+  vanished when moved on the canvas (Metal 280: aligned copies of misaligned compute buffers that the shader only reads are no longer
+  written back over the dispatch's results; off: `/private/tmp/n48m-nowr280`).
+- Display rotation 90 / 180 / 270 (rc7k; RDNA4FB 0.0.56, 0.0.57).
+- A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
+  frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
   app waited forever; now it waits up to 30 s. Off: `/private/tmp/n48m-nosigwait270`.
 - Electron / older Chromium apps: WebGL and OpenGL drew magenta (rc7f; Metal 269): their GPU process gets no user cache

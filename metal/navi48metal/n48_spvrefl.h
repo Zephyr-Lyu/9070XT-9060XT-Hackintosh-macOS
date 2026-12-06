@@ -20,6 +20,7 @@ typedef struct {
    uint32_t *moff, *mstride; /* member Offset / MatrixStride decorations (0xffffffff = none) */
    int set, bind, loc, builtin; /* -1 = none */
    int block, bufblock;
+   int nw;             /* Metal 280: OpDecorate NonWritable on this variable (the translator marks buffers the body never writes) */
    uint32_t stride;    /* ArrayStride */
 } N48sId;
 
@@ -62,6 +63,7 @@ static int n48s_parse(const uint32_t *w, size_t nw, N48sMod *m, char *why, size_
          case 2: t->block = 1; break;
          case 3: t->bufblock = 1; break;
          case 6: t->stride = a[2]; break;
+         case 24: t->nw = 1; break;   /* Metal 280: NonWritable */
          }
          break; }
       case 72: { /* OpMemberDecorate struct member decoration [args] */
@@ -122,7 +124,7 @@ static uint32_t n48s_tsize(N48sMod *m, uint32_t t, int depth)
 /* ------------------------------------------------------------------------------------------------ layout */
 #define N48S_MAXSET 32
 #define N48S_MAXBIND 1024
-typedef struct { int used; VkDescriptorType type; uint32_t count; int ms; } N48sBind;   /* ms: a sampled image declared multisampled (texture2d_ms), Metal 38 */
+typedef struct { int used; VkDescriptorType type; uint32_t count; int ms; int wr; } N48sBind;   /* wr (Metal 280): a variable of this binding is not NonWritable (the shader may write it) */   /* ms: a sampled image declared multisampled (texture2d_ms), Metal 38 */
 typedef struct {
    N48sBind bind[N48S_MAXSET][N48S_MAXBIND]; int maxset;
    uint32_t pc_size;
@@ -188,6 +190,7 @@ static int n48s_reflect(N48sMod *m, int stage /* 0 v, 1 f, 2 k */, N48sRefl *r)
          if (bd->used && bd->ms != ms) { snprintf(r->why, sizeof r->why, "set %d binding %d used as a multisampled and a single-sampled image", set, b); return 1; }
          if (!bd->used || count > bd->count) bd->count = count;
          bd->used = 1; bd->type = dt; bd->ms = ms;
+         if (!v->nw) bd->wr = 1;   /* Metal 280 */
          if (set > r->maxset) r->maxset = set;
       } else if (v->sc == 1 && v->builtin < 0) { /* Input */
          if (stage != 0) continue;
