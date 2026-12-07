@@ -38,6 +38,9 @@
 > **HDR, 10 bit masaüstü, renkler, döndürme, fanlar, anahtarlar:** nasıl açılıp ayarlandığı [Settings guide](#settings-guide-what-you-can-change) bölümünde (Türkçesi ve Çincesi de var).
 > **中文：** HDR、10 位桌面、色彩、旋转、风扇及各开关的设置方法见 [Settings guide](#settings-guide-what-you-can-change)（含中文）。
 
+![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
+*League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
 ### Special thanks / 特别感谢
 - **Roigo**: thank you for testing and for your help.
 - 特别感谢 **moka6483** 的测试与帮助。
