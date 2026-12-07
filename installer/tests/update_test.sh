@@ -99,6 +99,7 @@ v2() {   # the next release, in place of $rel: new kernel, new Metal, one servic
   bundle "$P/EFI-Kexts/Navi48Bringup.kext" Navi48Bringup 0.1.92 bringup-92
   bundle "$P/GPUBundles/Navi48Metal.bundle" Navi48Metal 238 metal-238
   printf 'new service\n' > "$P/navi48/nb/new-helper.sh"
+  mkdir -p "$P/LaunchAgents"; printf 'agent\n' > "$P/LaunchAgents/com.navi48.test-agent.plist"   # rc7n: a new user-session agent
 }
 
 # ---------- 1. install v1, the guard links, the user's own state ----------
@@ -125,7 +126,7 @@ v2
 upd update-plan "$efi" "$rel" || fail "plan refused"
 expect_grep "kernel 0.1.91, Metal 237 -> kernel 0.1.92, Metal 238" "$case_dir/upd"
 expect_grep "Navi48Bringup.kext: 0.1.91 -> 0.1.92" "$case_dir/upd"; expect_grep "Navi48Metal.bundle: 237 -> 238" "$case_dir/upd"
-expect_grep "services): 1 file" "$case_dir/upd"
+expect_grep "services): 1 file" "$case_dir/upd"; expect_grep "/Library/LaunchAgents/com.navi48.test-agent.plist" "$case_dir/upd"
 expect_nogrep "Navi48VADriver" "$case_dir/upd"; expect_nogrep "config.plist" "$case_dir/upd"; expect_nogrep "NVRAM" "$case_dir/upd"
 upd update "$efi" "$rel" || fail "update failed"
 expect_grep "updated for navi48" "$case_dir/upd"
@@ -140,6 +141,8 @@ expect_eq "$(stat -f %i "$G/Contents/MacOS/Navi48Metal")" "$(stat -f %i "$REAL/C
 expect_absent "$sv/$SM"; expect_eq "$(count "(fake) bless" "$case_dir/upd")" 0 "no snapshot: the AV1 decoder did not change"
 expect_eq "$(cat "$NB/state")" "guard state" "guard state kept"
 expect_eq "$(cat "$root/usr/local/navi48/nb/new-helper.sh")" "new service" "service file added"
+expect_eq "$(cat "$root/Library/LaunchAgents/com.navi48.test-agent.plist")" "agent" "agent added"
+expect_eq "$(count "^file	$root/Library/LaunchAgents/com.navi48.test-agent.plist$" "$root/$receipt")" 1 "agent in the receipt"
 expect_grep "^MyApp$" "$root/usr/local/navi48/apps/allow.txt"
 expect_nogrep "(fake) nvram navi48-gva" "$case_dir/upd"; expect_grep "(fake) nvram navi48-fan-curve=45:30,90:80" "$case_dir/upd"
 expect_eq "$(count "^file	$G$" "$root/$receipt")" 1 "receipt line not repeated"
@@ -174,6 +177,7 @@ run uninstall || fail "uninstall failed"
 expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$(openssl dgst -sha256 "$pre" | awk '{print $NF}')" "pre-install config back"
 expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"; expect_absent "$G"; expect_absent "$REAL"; expect_absent "$root/usr/local/navi48"
 expect_absent "$root/$ST/update-backup"; expect_absent "$root/$ST/installed-payload.txt"; expect_absent "$sv/$SM"; expect_absent "$root/$SD"
+expect_absent "$root/Library/LaunchAgents/com.navi48.test-agent.plist"
 upd installed; expect_eq "$(cat "$case_dir/upd")" "not-installed" "installed after uninstall"
 upd update "$efi" "$rel" && fail "update without an install"; expect_grep "no receipt" "$case_dir/upd"
 ok

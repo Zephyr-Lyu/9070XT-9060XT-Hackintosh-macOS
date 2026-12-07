@@ -73,7 +73,8 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // 0.0.11 (A1b)
  const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // 0.0.28 (HDR stage 2)
  const bool mainRates=fn&&fn->isEqualTo(N48_MAIN_RATES_FUNCTION);   // 0.0.33 (Navi48MainRates.h)
- if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr&&!mainRates)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
+ const bool vrr=fn&&fn->isEqualTo(N48_DP_VRR_FUNCTION);   // 0.0.58 (Navi48DpVrr.h)
+ if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr&&!mainRates&&!vrr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(!dpProtocolLock||wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
  if(!caller||!caller->metaCast("Navi48Bringup")||caller->getProvider()!=pciDevice||caller->isInactive())return kIOReturnNotPermitted;
@@ -91,6 +92,24 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
    if(!o.milliHz)o.milliHz=60000u;
    o.changes=__atomic_load_n(&dpModeChanges,__ATOMIC_ACQUIRE);o.changedAtNs=dpWantedAtNs;
   }
+  return kIOReturnSuccess;
+ }
+ if(vrr){
+  // 0.0.58: READ ONLY. Whether macOS selected a Variable copy, and its range (the EDID's bottom, the 160 Hz mode's top).
+  // 0.0.59 (version 2): any main monitor: the exact rate of the selected row and its id in the foreign-monitor list (Navi48DpVrr.h).
+  // A version-1 caller (kernel 0.1.148) gets the 32 bytes it knows, and only the qualified monitor's answer.
+  const auto&q=*static_cast<const n48dpvrr::State*>(p2);
+  const bool v1=q.version==1&&q.size==n48dpvrr::kV1Size,v2=q.version==2&&q.size==sizeof(n48dpvrr::State);
+  if((!v1&&!v2)||q.wanted||q.minHz||q.modeHz||q.changes||q.changedAtNs||(v2&&(q.modeMilliHz||q.rateId)))return kIOReturnBadArgument;
+  n48dpvrr::State o{};
+  if(__atomic_load_n(&vrrState,__ATOMIC_ACQUIRE)==2u&&__atomic_load_n(&vrrWanted,__ATOMIC_ACQUIRE)){
+   if(mainList()){
+    const uint32_t rid=rdna4modes::rate_id(__atomic_load_n(&dpWantedMode,__ATOMIC_ACQUIRE));const n48mainrates::Row*row=mainRow(rid);
+    if(row&&!v1&&vrrMainRowOk(rid,vrrRange)){o.wanted=1;o.minHz=vrrRange.minHz;o.modeMilliHz=row->milliHz;o.modeHz=(row->milliHz+500u)/1000u;o.rateId=rid;}
+   }else{o.wanted=1;o.minHz=vrrRange.minHz;o.modeHz=160u;o.modeMilliHz=160000u;}
+  }
+  o.changes=__atomic_load_n(&vrrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=vrrChangedAtNs;
+  if(v1){o.version=1;o.size=n48dpvrr::kV1Size;memcpy(p3,&o,n48dpvrr::kV1Size);}else memcpy(p3,&o,sizeof(o));
   return kIOReturnSuccess;
  }
  if(hdr){

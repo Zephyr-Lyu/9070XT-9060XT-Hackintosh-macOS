@@ -7,7 +7,11 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7m.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7n.dmg`).
+> **New in rc7n:** **Variable refresh rate (VRR / Adaptive-Sync / FreeSync)** on every DisplayPort monitor that offers it, main and
+> second display, detected from the monitor itself: turn Adaptive-Sync on in the monitor's menu, then System Settings > Displays >
+> Refresh Rate > "Variable (48-160 Hertz)". **WindowServer first:** the desktop's GPU work has the top queue priority, so a busy
+> game keeps it waiting less (worst wait 104 -> 40 ms). Kernel 0.1.151, RDNA4FB 0.0.59, Navi48Accel 0.0.23. HDMI VRR: not yet.
 > **New in rc7m:** **League of Legends draws correctly** (Metal 285): pipeline reflection now lists the vertex-descriptor
 > buffers (`vertexBuffer.N`) as Apple's driver does, so the game no longer switches its vertex inputs off. Off: `/private/tmp/n48m-novbarg285`.
 > **New in rc7l:** **Safari uses the card with `authenticated-root` ON**: drawing and H.264 / HEVC decoding work on a sealed
@@ -31,6 +35,10 @@
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> **rc7n'de yeni:** **Değişken yenileme hızı (VRR / Adaptive-Sync / FreeSync)**: destekleyen her DisplayPort monitörde, ana ve ikinci
+> ekranda, monitörden kendisi algılanır: monitörün menüsünde Adaptive-Sync'i açın, sonra Sistem Ayarları > Ekranlar > Yenileme hızı >
+> "Değişken (48-160 Hertz)". **Önce WindowServer:** masaüstünün GPU işi en yüksek kuyruk önceliğinde, ağır bir oyun onu daha az
+> bekletir (en kötü bekleme 104 -> 40 ms). HDMI'da VRR henüz yok.
 > **rc7m'de yeni:** **League of Legends doğru çiziliyor** (Metal 285): oyun, Metal'in yansıma (reflection) yanıtında olmayan köşe
 > girdilerini kapatıyordu; artık `vertexBuffer.N` girdileri Apple sürücüsündeki gibi listeleniyor. Kapatmak: `/private/tmp/n48m-novbarg285`.
 > **rc7l'de yeni:** Safari `authenticated-root` açıkken de ekran kartında çizer ve H.264 / HEVC'yi kartta çözer (mühürlü sistem,
@@ -498,6 +506,14 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - League of Legends picture (rc7m; Metal 285): the game builds each pipeline with reflection and keeps only the vertex attributes
   whose buffer appears as a `vertexBuffer.N` argument; ours listed none, so every attribute was dropped. Reflection now adds one
   read-only buffer argument per vertex-descriptor buffer the vertex function uses. Off: `/private/tmp/n48m-novbarg285`.
+- VRR on DisplayPort (rc7n; kernel 0.1.145-0.1.150, RDNA4FB 0.0.58-0.0.59, Navi48Accel 0.0.23): DCN DRR range per OTG (main and
+  second pipe), DPCD 0x107 MSA-ignore set while on, the monitor's range from its EDID / DisplayID; macOS sees "Variable" modes
+  (main: RDNA4FB rows, second display: nub rows `id | 0x1000`). The 160 Hz boot proof ignores DPCD 0x007 bit 6 (it changes with the
+  monitor's Adaptive-Sync option). `com.navi48.vrrrestore` (tools/vrr) puts a second display back on its saved Variable mode after
+  login. Off: boot-args `navi48-vrr=0 rdna4-vrr=0`; helper off: `/private/tmp/n48-novrrrestore`.
+- WindowServer queue priority (rc7n; kernel 0.1.151): NVRAM `navi48-wsprio` bit 0 = the kernel ring WindowServer uses gets
+  `CP_GFX_HQD_QUEUE_PRIORITY` 15; bit 1 = application IBs marked preemptible (tested: no gain, off by default); 16 = keep every
+  boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT.
 - A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
   frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the

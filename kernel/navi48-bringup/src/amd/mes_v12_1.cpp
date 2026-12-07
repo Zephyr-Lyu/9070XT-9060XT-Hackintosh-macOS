@@ -1308,6 +1308,12 @@ bool mes_userq_latched_on() { return mes_userq_mode() >= 1u; }
 static volatile uint32_t gUserqWide = 0;
 void mes_userq_set_wide() { __atomic_store_n(&gUserqWide, 1u, __ATOMIC_RELEASE); }
 bool mes_userq_wide() { return __atomic_load_n(&gUserqWide, __ATOMIC_ACQUIRE) != 0u; }
+// 0.1.151: WindowServer first (NVRAM navi48-wsprio). bit 0 = the kernel ring's HQD at the top queue priority (15): at a switch point the
+// CP picks it before an application queue. bit 1 = application IBs preemptible (INDIRECT_BUFFER pre_ena): the CP may switch at a draw
+// boundary inside a long application IB; the application queue's state goes to its own shadow / CSA (they exist since 0.0.820).
+static volatile uint32_t gWsPrio = 0;
+void mes_ws_prio_set(uint32_t bits) { __atomic_store_n(&gWsPrio, bits & 3u, __ATOMIC_RELEASE); }
+uint32_t mes_ws_prio() { return __atomic_load_n(&gWsPrio, __ATOMIC_ACQUIRE); }
 // 903: NVRAM navi48-nouserq=1 (one boot per arming; latched in start() before the bring-up reaches the scheduler): the boot-arg is
 // ignored for this boot, the mode is 0 = what 0.0.818 did (application sessions on the shared kernel ring, SET_HW_RESOURCES unchanged).
 // Why: 13 Nov 2026, the first ADD_QUEUE of an application GFX user queue leaves CP_CPF_STATUS at CPF_BUSY (GUI_ACTIVE never clears

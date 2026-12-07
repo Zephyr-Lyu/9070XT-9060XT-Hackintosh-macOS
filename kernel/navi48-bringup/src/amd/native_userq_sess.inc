@@ -394,7 +394,7 @@ static uint32_t uq_submit(Session *s, const uint64_t *va, const uint32_t *by, ui
     DeviceContext &dev = *gCtx->dev;
     UqBlk &b = gUqBlk[s->slot];
     uint32_t *const job = gUqJob[s->slot];
-    const uint32_t n = n48uqs::job_build(job, n48uqs::kJobMaxDwords, va, by, nIbs);
+    const uint32_t n = n48uqs::job_build(job, n48uqs::kJobMaxDwords, va, by, nIbs, (mes_ws_prio() & 2u) != 0u);
     if (n == 0u) return (uint32_t)kIOReturnInternalError;
     const uint64_t t0 = now_ns();
     for (;;) {   // room in the queue's ring

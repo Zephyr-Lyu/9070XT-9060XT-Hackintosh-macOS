@@ -214,6 +214,7 @@ int dp2Cursor(const ::N48DispCursor *c) {
     default: rc = -1;
     }
     IOLockUnlock(gLock);
+    if (rc == 0) vrr_frame(1u);   // 0.1.149: a cursor step on a still desktop ends the stretched blank of a variable range too
     return rc;
 }
 void dp2CursorTrace(const char *when) { dp2CursorTraceLocked(when); }

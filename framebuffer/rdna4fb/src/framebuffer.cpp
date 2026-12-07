@@ -2694,6 +2694,23 @@ bool RDNA4FB::start(IOService *provider) {
 			rotGate = rSet ? (rv != 0u ? 1u : 0u) : (rdna4_navi48_defaults(provider) ? 1u : 0u);
 			setProperty("RDNA4,RotateGate", rotGate ? (rSet ? "on (rdna4-rotate)" : "on (built-in default)") : (rSet ? "off (rdna4-rotate=0)" : "off (not a Navi 48 default card)"));
 			if (rotGate) rotPublishProbe();
+			// 0.0.58: Variable modes, same rule as the rotation gate (rdna4-vrr=0 turns them off)
+			uint32_t vv = 0; bool vSet = PE_parse_boot_argn("rdna4-vrr", &vv, sizeof(vv));
+			if (!vSet) {
+				if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+					if (OSObject *value = options->copyProperty("rdna4-vrr")) {
+						vSet = true;
+						const char *text = nullptr; unsigned length = 0;
+						if (OSData *data = OSDynamicCast(OSData, value)) { text = static_cast<const char *>(data->getBytesNoCopy()); length = data->getLength(); }
+						else if (OSString *string = OSDynamicCast(OSString, value)) { text = string->getCStringNoCopy(); length = string->getLength(); }
+						vv = rdna4_label_hz(text, length);
+						value->release();
+					}
+					options->release();
+				}
+			}
+			vrrGate = vSet ? (vv != 0u ? 1u : 0u) : (rdna4_navi48_defaults(provider) ? 1u : 0u);
+			setProperty("RDNA4,VrrGate", vrrGate ? (vSet ? "on (rdna4-vrr)" : "on (built-in default)") : (vSet ? "off (rdna4-vrr=0)" : "off (not a Navi 48 default card)"));
 		}
 		hdrSwitch = hdr & rdna4hdr::kSwAll;
 		setProperty("RDNA4,HDRSwitchSource", hdrDefault ? "built-in default" : hdrSet ? "boot-arg / NVRAM" : "absent (off)");
@@ -3129,6 +3146,73 @@ bool RDNA4FB::allow30() {
 	return expected == 2u;
 }
 
+// 0.0.58: Variable modes. Decided once, with the mode list (the HDR decision is forced first there): the gate, the qualified monitor's
+// fixed list with its 160 Hz modes, the timing answers (HDR switch timing bit), and an EDID CoreDisplay counts Adaptive-Sync capable whose
+// range reaches 160 Hz.
+// 0.0.59: ANY DisplayPort monitor: a foreign monitor's own list (mainList) gets Variable copies of its rows at the top of its EDID range
+// (each drawing size), with timing answers built from the row; the range is published for it too (SDR only when HDR is not offered).
+// Undecided (not latched) while a foreign monitor's rows have not arrived: the list is not served before they do or the switch is off.
+bool RDNA4FB::vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r) {
+	const n48mainrates::Row *row = mainRow(rateId);
+	return row && row->pixKhz && row->hTotal > row->width && row->vTotal > row->height && rdna4vrr::copy_rate((row->milliHz + 500u) / 1000u, r) &&
+	       rdna4vrr::extension(static_cast<uint64_t>(row->pixKhz) * 1000ull, row->hTotal, row->vTotal, r.minHz) != 0u;
+}
+bool RDNA4FB::vrrOffered() {
+	uint32_t st = __atomic_load_n(&vrrState, __ATOMIC_ACQUIRE);
+	if (st) return st == 2u;
+	rdna4vrr::Range r{};
+	const bool edid = rdna4vrr::edid_range(edidData, edidLen, &r);
+	const bool mainL = mainList();
+	if (vrrGate && edid && !modeLevel() && !mainL && mainSwitch && !__atomic_load_n(&listServed, __ATOMIC_ACQUIRE)) return false;   // 0.0.59: rows still to come
+	uint32_t rows = 0;
+	if (mainL && edid) { const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE); for (uint32_t i = 0; i < n && i < n48mainrates::kMaxRows; ++i) if (vrrMainRowOk(mainRows[i].id, r)) ++rows; }
+	const bool qual = modeLevel() >= 1u && !mainL && hdrOn(rdna4hdr::kSwTiming) && rdna4vrr::copy_rate(160u, r);
+	const bool ok = vrrGate && edid && (qual || rows != 0u);
+	if (ok) vrrRange = r;   // written before the state is published
+	uint32_t expected = 0;
+	if (!__atomic_compare_exchange_n(&vrrState, &expected, ok ? 2u : 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return expected == 2u;
+	char text[200];
+	snprintf(text, sizeof(text), "%s; EDID range %s %u..%u Hz; gate %u, mode level %u, monitor list %u (%u row(s) at the range's top), timing answers %u",
+	         ok ? (qual ? "offered (Variable copies of the 160 Hz modes)" : "offered (Variable copies of the monitor's top-rate rows)") : "not offered",
+	         edid ? "ok" : "absent / not DisplayPort continuous", (unsigned)r.minHz, (unsigned)r.maxHz, (unsigned)vrrGate, (unsigned)modeLevel(),
+	         mainL ? 1u : 0u, (unsigned)rows, hdrOn(rdna4hdr::kSwTiming) ? 1u : 0u);
+	FBLOG("vrr: %s", text);
+	setProperty("RDNA4,Vrr", text);
+	if (ok) hdrPublishRange();   // 0.0.59: with the VRR flag (again, if the HDR decision published it first)
+	return ok;
+}
+uint32_t RDNA4FB::vrrCopyCount() {
+	if (!vrrOffered()) return 0u;
+	if (mainList()) {   // 0.0.59
+		const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE);
+		uint32_t k = 0;
+		for (uint32_t i = 0; i < n && i < n48mainrates::kMaxRows; ++i) if (vrrMainRowOk(mainRows[i].id, vrrRange)) ++k;
+		return k * (1u + modeSizes());
+	}
+	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
+	uint32_t n = 0;
+	for (uint32_t i = 0; i < l.count; ++i) if (rdna4modes::rate_id(l.ids[i]) == rdna4modes::kId160) ++n;
+	return n;
+}
+bool RDNA4FB::vrrKnown(uint32_t id) {
+	if (!rdna4vrr::is_vrr(id) || !vrrOffered()) return false;
+	if (mainList()) { const uint32_t b = rdna4vrr::strip(id); return !rdna4hdr::is_twin(b) && mainKnown(b) && vrrMainRowOk(rdna4modes::rate_id(b), vrrRange); }   // 0.0.59
+	const uint32_t base = rdna4hdr::base_id(rdna4vrr::strip(id));
+	if (rdna4hdr::is_twin(rdna4vrr::strip(id)) && !hdrOn(rdna4hdr::kSwTwins)) return false;
+	return rdna4modes::rate_id(base) == rdna4modes::kId160 && rdna4modes::known_x(modeLevel(), modeSizes(), base);
+}
+void RDNA4FB::vrrRecord(bool on, uint32_t id) {
+	const uint32_t v = on ? 1u : 0u, was = __atomic_exchange_n(&vrrWanted, v, __ATOMIC_ACQ_REL);
+	if (was == v) return;
+	if (dpProtocolLock) IOLockLock(dpProtocolLock);
+	vrrChangedAtNs = dpProviderNow();
+	__atomic_add_fetch(&vrrChanges, 1u, __ATOMIC_ACQ_REL);
+	if (dpProtocolLock) IOLockUnlock(dpProtocolLock);
+	FBLOG("vrr: macOS selected %s mode 0x%x (range bottom %u Hz); the bring-up kext follows at its next look", v ? "a VARIABLE" : "a fixed", (unsigned)id,
+	      (unsigned)vrrRange.minHz);
+	setProperty("RDNA4,VrrWanted", v ? "on" : "off");
+}
+
 bool RDNA4FB::hdrOn(uint32_t bit) {
 	if (!hdrOffered() || !(hdrSwitch & bit)) return false;
 	if (bit == rdna4hdr::kSwTwins) return (hdrSwitch & rdna4hdr::kSwTiming) != 0;   // a twin is found through its timing
@@ -3170,8 +3254,10 @@ void RDNA4FB::hdrPublishRange() {
 	bzero(&r, sizeof(r));
 	r.version = kIOTimingRangeV2;
 	r.minPixelClock = 25000000ull;   r.maxPixelClock = 1600000000ull;   // the base block's range limit is 1600 MHz
-	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs;
-	r.minFrameRate = 24;   r.maxFrameRate = 165;
+	const bool vrr = vrrOffered();
+	const bool hdr = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE) >= 2u && (hdrSwitch & rdna4hdr::kSwRange);   // 0.0.59: the range may be published for VRR alone
+	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs | (vrr ? rdna4vrr::kRangeSupportsVRR : 0u);   // 0.0.58
+	r.minFrameRate = 24;   r.maxFrameRate = (vrr && vrrRange.maxHz > 165u) ? vrrRange.maxHz + 1u : 165;
 	r.minLineRate = 15000; r.maxLineRate = 400000;
 	r.maxHorizontalTotal = 8192; r.maxVerticalTotal = 8192;
 	r.charSizeHorizontalActive = r.charSizeHorizontalBlanking = r.charSizeHorizontalSyncOffset = r.charSizeHorizontalSyncPulse = 1;
@@ -3188,15 +3274,26 @@ void RDNA4FB::hdrPublishRange() {
 	r.minVerticalPulseWidthClocks = 1;  r.maxVerticalPulseWidthClocks = 4096;
 	r.maxNumLinks = 1; r.minLink0PixelClock = 25000; r.maxLink0PixelClock = 1600000;
 	r.supportedPixelEncoding = kIORangePixelEncodingRGB444;
-	r.supportedBitsPerColorComponent = kIORangeBitsPerColorComponent8 | kIORangeBitsPerColorComponent10;
-	r.supportedColorimetryModes = kIORangeColorimetryNativeRGB | kIORangeColorimetrysRGB | kIORangeColorimetryBT709 | kIORangeColorimetryBT2020;
-	r.supportedDynamicRangeModes = kIORangeDynamicRangeSDR | kIORangeDynamicRangeHDR10;
+	r.supportedBitsPerColorComponent = kIORangeBitsPerColorComponent8 | (hdr ? kIORangeBitsPerColorComponent10 : 0u);
+	r.supportedColorimetryModes = kIORangeColorimetryNativeRGB | kIORangeColorimetrysRGB | kIORangeColorimetryBT709 | (hdr ? kIORangeColorimetryBT2020 : 0u);
+	r.supportedDynamicRangeModes = kIORangeDynamicRangeSDR | (hdr ? kIORangeDynamicRangeHDR10 : 0u);
 	r.maxBandwidth = 25920000000ull;   // DP HBR3 x4 payload
 	setProperty(kIOFBTimingRangeKey, &r, sizeof(r));
-	FBLOG("hdr: IOFBTimingRange published (SDR + HDR10, RGB 8/10 bpc, BT.2020); OS-programmed timings are refused");
+	__atomic_store_n(&vrrRangePublished, 1u, __ATOMIC_RELEASE);
+	FBLOG("hdr: IOFBTimingRange published (%s, VRR %s, max %u Hz); OS-programmed timings are refused", hdr ? "SDR + HDR10, RGB 8/10 bpc, BT.2020" : "SDR only, RGB 8 bpc",
+	      vrr ? "on" : "off", (unsigned)r.maxFrameRate);
 }
 
 IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: a Variable copy = its fixed timing + the blanking extension
+		if (!info || !vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
+		if (mainList()) return vrrMainTiming(static_cast<uint32_t>(displayMode), info);   // 0.0.59
+		const IOReturn rc = getTimingInfoForDisplayMode(static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode))), info);
+		if (rc != kIOReturnSuccess || !(info->flags & kIODetailedTimingValid)) return rc == kIOReturnSuccess ? kIOReturnBadArgument : rc;
+		IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
+		d.verticalBlankingExtension = rdna4vrr::extension(d.pixelClock, d.horizontalActive + d.horizontalBlanking, d.verticalActive + d.verticalBlanking, vrrRange.minHz);
+		return d.verticalBlankingExtension ? kIOReturnSuccess : kIOReturnBadArgument;
+	}
 	if (rotGate && info) {   // 0.0.56: a rotated mode = its base mode's timing with CoreDisplay's rotation and desktop
 		const int r = rotFind(static_cast<uint32_t>(displayMode));
 		if (r >= 0) {
@@ -3238,6 +3335,34 @@ IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTim
 	return kIOReturnSuccess;
 }
 
+// 0.0.59: a foreign monitor's Variable copy. The row carries the raster (pixel clock, totals, active size), not the sync placement:
+// a reduced-blanking placement inside the row's blanking (front porch, pulse), which nothing programs (the OTG keeps the row's timing).
+IOReturn RDNA4FB::vrrMainTiming(uint32_t id, IOTimingInformation *info) {
+	const uint32_t base = rdna4vrr::strip(id);
+	const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(base));
+	if (!info || !row || row->hTotal <= row->width || row->vTotal <= row->height) return kIOReturnBadArgument;
+	const rdna4modes::Size draw = drawSizeOf(rdna4modes::size_index(base));
+	bzero(&info->detailedInfo, sizeof(info->detailedInfo));
+	info->appleTimingID = kIOTimingIDInvalid;
+	info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
+	IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
+	d.horizontalScaled = draw.width ? draw.width : row->width; d.verticalScaled = draw.height ? draw.height : row->height;
+	d.signalConfig = kIODigitalSignal;
+	d.pixelClock = d.minPixelClock = d.maxPixelClock = static_cast<UInt64>(row->pixKhz) * 1000ull;
+	const uint32_t hb = row->hTotal - row->width, vb = row->vTotal - row->height;
+	d.horizontalActive = row->width;  d.horizontalBlanking = hb;
+	d.horizontalSyncOffset = hb >= 80u ? 48u : hb / 4u + 1u;   d.horizontalSyncPulseWidth = hb >= 80u ? 32u : hb / 4u + 1u;
+	d.verticalActive = row->height;   d.verticalBlanking = vb;
+	d.verticalSyncOffset = vb >= 12u ? 3u : 1u;                d.verticalSyncPulseWidth = vb >= 12u ? 5u : 1u;
+	d.horizontalSyncConfig = kIOSyncPositivePolarity; d.verticalSyncConfig = 0;
+	d.pixelEncoding = kIOPixelEncodingRGB444;
+	d.bitsPerColorComponent = kIOBitsPerColorComponent8;
+	d.colorimetry = kIOColorimetrysRGB;
+	d.dynamicRange = kIODynamicRangeSDR;
+	d.verticalBlankingExtension = rdna4vrr::extension(d.pixelClock, row->hTotal, row->vTotal, vrrRange.minHz);
+	return d.verticalBlankingExtension ? kIOReturnSuccess : kIOReturnBadArgument;
+}
+
 // 0.0.56: rotation (see framebuffer.hpp).
 void RDNA4FB::rotPublishProbe() {
 	setProperty(kIOFBProbeOptionsKey, static_cast<unsigned long long>(0x400u), 32);   // kIOFBSetTransform only (no user probe-all)
@@ -3274,6 +3399,7 @@ bool RDNA4FB::rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut
 	if (getDisplayModes(ids) == kIOReturnSuccess) {
 		for (IOItemCount i = 0; i < n && !found; ++i) {
 			if (static_cast<uint32_t>(ids[i]) & 0x80000000u) continue;   // only the driver's own modes
+			if (rdna4vrr::is_vrr(static_cast<uint32_t>(ids[i]))) continue;   // 0.0.58: fixed modes only
 			IOTimingInformation ti; bzero(&ti, sizeof(ti));
 			if (getTimingInfoForDisplayMode(ids[i], &ti) != kIOReturnSuccess || !(ti.flags & kIODetailedTimingValid)) continue;
 			const IODetailedTimingInformationV2 &o = ti.detailedInfo.v2;
@@ -3365,8 +3491,8 @@ IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
 IOItemCount RDNA4FB::getDisplayModeCount() {
 	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);   // 0.0.33: from now on the list never changes
 	const uint32_t extra = (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags)) ? rotCount : 0u;   // 0.0.56
-	if (mainList()) return mainModeCount() + extra;
-	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count;
+	if (mainList()) return mainModeCount() + vrrCopyCount() + extra;   // 0.0.59: + the Variable copies
+	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count + vrrCopyCount();   // 0.0.58: + the Variable copies
 	return (hdrOn(rdna4hdr::kSwTwins) ? count * 2u : count) + extra;   // 0.0.27: an HDR10 twin of every mode
 }
 
@@ -3377,16 +3503,24 @@ IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
 	if (mainList()) {   // 0.0.33: the unqualified monitor's own rates x the drawing sizes (no HDR twins on this list)
 		const uint32_t n = mainModeCount();
 		for (uint32_t i = 0; i < n; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(mainIdAt(i));
+		uint32_t k = n;
+		if (vrrCopyCount()) for (uint32_t i = 0; i < n; ++i) {   // 0.0.59: then the Variable copies of the top-rate rows (each drawing size)
+			const uint32_t id = mainIdAt(i);
+			if (id && vrrMainRowOk(rdna4modes::rate_id(id), vrrRange)) allDisplayModes[k++] = static_cast<IODisplayModeID>(id | rdna4vrr::kVrrBit);
+		}
 		if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56
-			for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[n + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
+			for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[k + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
 		return kIOReturnSuccess;
 	}
 	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
-	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(l.ids[i]);
-	uint32_t k = l.count;
+	const bool vrr = vrrCopyCount() != 0u;   // 0.0.58: the Variable copies first (CoreDisplay restores a saved mode by its look)
+	uint32_t k = 0;
+	if (vrr) for (uint32_t i = 0; i < l.count; ++i) if (rdna4modes::rate_id(l.ids[i]) == rdna4modes::kId160) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4vrr::kVrrBit);
+	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i]);
 	if (hdrOn(rdna4hdr::kSwTwins)) {   // 0.0.27: the twins follow, in the same order
-		for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[l.count + i] = static_cast<IODisplayModeID>(l.ids[i] | rdna4hdr::kHdrTwinBit);
-		k += l.count;
+		if (vrr) for (uint32_t i = 0; i < l.count; ++i) if (rdna4modes::rate_id(l.ids[i]) == rdna4modes::kId160)
+			allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4vrr::kVrrBit | rdna4hdr::kHdrTwinBit);
+		for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4hdr::kHdrTwinBit);
 	}
 	if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56: CoreDisplay's rotated modes
 		for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[k + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
@@ -3407,6 +3541,12 @@ IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
 			info->flags &= ~static_cast<IOOptionBits>(kDisplayModeAcceleratorBackedFlag | kDisplayModeDefaultFlag);
 			return kIOReturnSuccess;
 		}
+	}
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: a Variable copy describes itself like its fixed mode (never the default)
+		if (!info || !vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
+		const IOReturn rc = getInformationForDisplayMode(static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode))), info);
+		if (rc == kIOReturnSuccess) info->flags &= ~static_cast<IOOptionBits>(kDisplayModeDefaultFlag);
+		return rc;
 	}
 	// 0.0.27: an HDR10 twin describes itself exactly like its SDR mode (never the default)
 	const bool twin = rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins);
@@ -3450,6 +3590,10 @@ IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth
                                          IOPixelAperture aperture,
                                          IOPixelInformation *pixelInfo) {
 	if (rotGate) { const int r = rotFind(static_cast<uint32_t>(displayMode)); if (r >= 0) displayMode = static_cast<IODisplayModeID>(rotTab[r].baseId); }   // 0.0.56: raster-sized frames
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: the same pixels as its fixed mode
+		if (!vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
+		displayMode = static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode)));
+	}
 	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && hdrOn(rdna4hdr::kSwTwins))   // 0.0.27: same pixels as its SDR mode
 		displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
 	if (!(mainList() ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode))) ||
@@ -3519,12 +3663,25 @@ IOReturn RDNA4FB::getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *d
 		const int r = rotFind(rotCurrent);
 		if (r >= 0 && rotTab[r].baseId == static_cast<uint32_t>(*displayMode)) *displayMode = static_cast<IODisplayModeID>(rotCurrent);
 	}
+	if (displayMode && __atomic_load_n(&vrrWanted, __ATOMIC_ACQUIRE) && !(static_cast<uint32_t>(*displayMode) & 0x80000000u))   // 0.0.58
+		*displayMode = static_cast<IODisplayModeID>(static_cast<uint32_t>(*displayMode) | rdna4vrr::kVrrBit);
 	return kIOReturnSuccess;
+}
+
+// 0.0.58: a Variable copy selects its fixed mode (every record the bring-up kext reads stays the fixed id) and records that macOS
+// wants variable refresh (Navi48DpVrr.h); the kext turns the range on while the link is live at the mode's rate.
+IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
+	const uint32_t id = static_cast<uint32_t>(displayMode);
+	const bool vrr = rdna4vrr::is_vrr(id);
+	if (vrr && !vrrKnown(id)) { FBLOG("vrr: macOS selected unknown Variable mode 0x%x: refused", (unsigned)id); return kIOReturnBadArgument; }
+	const IOReturn rc = setDisplayModeHdr(static_cast<IODisplayModeID>(rdna4vrr::strip(id)), depth);
+	if (rc == kIOReturnSuccess) vrrRecord(vrr, id);
+	return rc;
 }
 
 // 0.0.27: an HDR10 twin selects its SDR mode (the record the bring-up kext reads stays an SDR id) and records that macOS wants
 // HDR. Nothing on the link changes in stage 1.
-IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
+IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) {
 	if (rotGate) {   // 0.0.56: a rotated mode selects its base mode; the rotated id is what macOS reads back
 		const int r = rotFind(static_cast<uint32_t>(displayMode));
 		if (r >= 0) {

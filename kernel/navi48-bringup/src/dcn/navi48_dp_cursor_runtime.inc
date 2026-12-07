@@ -203,6 +203,7 @@ struct DpCursorRuntime {
    dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,::now_ns()/1000u):
    dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,::now_ns()/1000u));
   if(ok&&!moveOnly){loadedImageSequence=snapshot.frame.imageSequence;loadedClip[0]=clip[0];loadedClip[1]=clip[1];}
+  if(ok)vrr_frame_locked();   // 0.1.148: a cursor change on a still desktop ends the stretched blank too
   IOLockUnlock(gScan.lock);return ok?true:fault(6);
  }
  bool activate(){

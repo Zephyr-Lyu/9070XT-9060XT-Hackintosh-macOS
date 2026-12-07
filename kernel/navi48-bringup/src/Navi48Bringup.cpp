@@ -8733,6 +8733,25 @@ bool Navi48Bringup::start(IOService *provider) {
 			if (::navi48_nvram_u32("navi48-nouserq") == 1u) amdgpu::mes_userq_force_off();
 			setProperty("Navi48,UserQ", amdgpu::mes_userq_forced_off() ? "off for this boot (NVRAM navi48-nouserq=1): the boot-arg navi48-userq is ignored" :
 			            amdgpu::tester_desktop() ? "tester desktop step: every application session on its own queue (mode 3) unless the boot-arg navi48-userq says otherwise" : "as the boot-arg navi48-userq says");
+			{   // 0.1.151: WindowServer first (amd/mes_v12_1.cpp mes_ws_prio). NVRAM navi48-wsprio: 1 = top priority for the kernel ring,
+				// 3 = also preemptible application IBs; THIS boot only (deleted here before anything it selects runs). +16 = every boot.
+				const uint32_t wp = ::navi48_nvram_u32("navi48-wsprio");
+				uint32_t bits = wp & 3u;
+				if (bits && !(wp & 16u)) {
+					bool gone = false;
+					if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+						const bool del = options->setProperty("IONVRAM-DELETE-PROPERTY", "navi48-wsprio");
+						const bool syn = options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-wsprio");
+						gone = del && syn && options->getProperty("navi48-wsprio") == nullptr;
+						options->release();
+					}
+					N48LOG("wsprio: NVRAM navi48-wsprio=%u read and %s for the next boot", wp, gone ? "DELETED" : "NOT deleted (the experiment does not run)");
+					if (!gone) bits = 0u;
+				}
+				amdgpu::mes_ws_prio_set(bits);
+				setProperty("Navi48,WsPrio", bits == 0u ? "off" : bits == 1u ? ((wp & 16u) ? "on: WindowServer's ring at the top queue priority (every boot)" : "on for this boot: WindowServer's ring at the top queue priority")
+				            : ((wp & 16u) ? "on: WindowServer's ring at the top queue priority + preemptible application IBs (every boot)" : "on for this boot: WindowServer's ring at the top queue priority + preemptible application IBs"));
+			}
 			{   // 945: the "wide" user-queue experiment. 1 = THIS boot only: the variable is deleted here, before anything it selects can run
 				// (916's rule: a one-shot switch that cannot be disarmed is not run). 2 = every boot, until the variable is removed.
 				const uint32_t uqw = ::navi48_nvram_u32("navi48-uqwide");
@@ -9818,6 +9837,7 @@ void Navi48Bringup::nativeBoot() {
 	else if (mainHdmi) { }      // 0.1.115: an HDMI main display: nothing to arm (Navi48,BootRates says "unsupported", Navi48,MainRates says why)
 	else if (nb_rates_on() && gS3LightLevel != 6u) n48dcn::dpWantBootArm(hdmi ? 2u : 1u);      // 0.1.24: cold light level 6 = the activation at 60 Hz only
 	else setProperty("Navi48,BootRates", gS3LightLevel == 6u ? "off (cold light level 6)" : "off");
+	n48dcn::vrrArm();      // 0.1.149: variable refresh on every DisplayPort monitor that announces it (navi48_vrr_tick.inc)
 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
 	if (gS3Resume) s3ResumeArm();      // 0.1.29: NVRAM navi48-s3=1: this boot may sleep; the driver brings the card back itself (s3_resume.inc)
 }
@@ -11446,6 +11466,7 @@ void Navi48Bringup::stop(IOService *provider) {
 		N48LOG("EARLY-UCLK stop refused: diagnostic claim and mappings retained until reboot");
 		return;
 	}
+	n48dcn::vrrClose();   // 0.1.149
 	n48dcn::dpWantClose();   // 0.0.834 (A1b): no reconciler tick may run past this point
 	n48dcn::mainRatesClose();   // 0.1.5
 	n48dcn::scanDpHoldClose();

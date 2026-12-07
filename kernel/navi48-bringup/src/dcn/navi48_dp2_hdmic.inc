@@ -79,6 +79,7 @@ uint32_t hdmicAdopt() {
     if (!d2_latched_on() || !gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return n48hdmic::kState;
     if (__atomic_exchange_n(&gBusy, 1u, __ATOMIC_ACQ_REL)) return n48hdmic::kState;
     struct Unbusy { ~Unbusy() { __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unbusy;
+    vrrSuspendPipe(1u, "the HdmiC adoption");   // 0.1.149
     if (gUp || gHdmic || gHdmiLive || gLinkLive) return n48hdmic::kState;
     const n48dp2h::Route &rc = n48dp2h::kRouteC;
     const uint32_t otg = rd(abs2(kOtgControl)), be = rd(rc.beEnCntl);

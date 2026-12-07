@@ -763,6 +763,7 @@ uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu:
     if (__atomic_exchange_n(&dp2e::gBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return 0; }
     if (!dpOperationAcquire()) { __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; if (vcnHoldsDisplay()) dp2e::gOpBusyVcn = 1u; return 0; }   // a 4K transition (or its plan) is running; hp5: or a VCN bracket
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    vrrSuspendPipe(1u, "a second-display operation");   // 0.1.149
     if (op == N48DP2_OP_UFCLEAR) {    // 862: diagnosis of the pipe-3 underflow seen with the second display active. Each register: read, bit 31 = 1, bit 31 = 0, read.
         out->stage = 40;
         static const uint32_t kCntl[3] = { 0x5f4u, 0x6d0u, 0x888u };      // HUBP0 / HUBP1 / HUBP3 _DCHUBP_CNTL (segment 2)

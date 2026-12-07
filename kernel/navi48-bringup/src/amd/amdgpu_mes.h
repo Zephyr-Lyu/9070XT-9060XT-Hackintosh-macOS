@@ -886,6 +886,8 @@ void mes_userq_force_off();      // 903: NVRAM navi48-nouserq=1, before the firs
 bool mes_userq_forced_off();
 void mes_userq_set_wide();       // 0.0.945: NVRAM navi48-uqwide (start(), before any session)
 bool mes_userq_wide();
+void mes_ws_prio_set(uint32_t bits);   // 0.1.151: NVRAM navi48-wsprio (start(), before the kernel ring's MQD is built)
+uint32_t mes_ws_prio();
 bool mes_userq_latched_on();
 // 0.0.820 (C5 / K2): mes_v12_0_reset_hw_queue for a USER queue (not legacy_gfx): RESET { queue_type, reset_queue_only = 1, doorbell_offset }.
 kern_return_t mes_reset_user_queue(const DeviceContext &dev, MESContext &mes, uint32_t queue_type, uint32_t doorbell_offset);

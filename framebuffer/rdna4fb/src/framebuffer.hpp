@@ -31,6 +31,8 @@
 #include "Navi48MainRates.h"                   // 0.0.33: the foreign main monitor's own rates (the bring-up kext's table)
 #include "hdrcaps.hpp"                         // 0.0.27 (HDR stage 1)
 #include "Navi48DpHdr.h"                       // 0.0.28 (HDR stage 2): the private HDR answer to the bring-up kext
+#include "Navi48DpVrr.h"                       // 0.0.58: the private Variable-mode answer to the bring-up kext
+#include "vrrmodes.hpp"                        // 0.0.58: Variable modes
 #include "Navi48FbWriters.h"
 #include "Navi48DpCursor.h"
 #include "Navi48DpMode.h"
@@ -98,6 +100,21 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t fb30State {0};
 	uint32_t fbDepthIndex {0};
 	bool     allow30();
+	// 0.0.58 (Variable modes, src/vrrmodes.hpp): NVRAM / boot-arg rdna4-vrr (absent = on where the Navi 48 defaults apply, 0 = off).
+	// vrrState is decided ONCE with the mode list (0 undecided, 1 not offered, 2 offered); vrrWanted = macOS selected a Variable copy.
+	uint32_t vrrGate {0};
+	uint32_t vrrState {0};
+	rdna4vrr::Range vrrRange {};
+	uint32_t vrrWanted {0}, vrrChanges {0};
+	uint32_t vrrRangePublished {0};   // 0.0.59: IOFBTimingRange is on the framebuffer (from the HDR decision or from vrrOffered)
+	uint64_t vrrChangedAtNs {0};
+	bool     vrrOffered();
+	bool     vrrKnown(uint32_t id);
+	uint32_t vrrCopyCount();
+	void     vrrRecord(bool on, uint32_t id);
+	bool     vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r);   // 0.0.59: a foreign monitor's row at the top of its range
+	IOReturn vrrMainTiming(uint32_t id, IOTimingInformation *info);   // 0.0.59: a foreign monitor's Variable copy, timing from its row
+	IOReturn setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth);
 	uint64_t hdrChangedAtNs {0};
 	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
 	bool     hdrSdpOk {false};

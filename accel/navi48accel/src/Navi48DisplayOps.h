@@ -390,6 +390,8 @@ static inline uint32_t n48disp_mode_options(const struct N48DispOps *o)
 #define N48_DM4_VALID          0x1u                      /* every offered row has it */
 #define N48_DM4_SAFE           0x2u
 #define N48_DM4_DEFAULT        0x4u
+#define N48_DM4_VRR            0x8u                      /* 0.1.149: a Variable (Adaptive-Sync) copy of a fixed row; bits 16..23 = the range's bottom in Hz (aux 0.0.23 answers its timing) */
+#define N48_DM4_VRR_MIN(f)     (((f) >> 16) & 0xffu)
 /* ---- ABI 5 (aux 0.0.13, bring-up 0.0.917; roadmap-4k160 L2: the display CHANGES while macOS runs) -----------------------------------------------------------------------------------------------
    The table keeps its symbol, magic and size: two of the three reserved members get a meaning, `abi` says 5. An aux <= 0.0.12 never reads them (it is aux 0.0.12 byte for byte); an aux 0.0.13
    on a bring-up kext < 0.0.917 finds them NULL and is aux 0.0.12 as well.

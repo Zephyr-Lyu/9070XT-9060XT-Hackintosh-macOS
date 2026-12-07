@@ -30,3 +30,6 @@ navi48-boost=2
 # a finished wake; a boot that reads 3 (forced restart during a sleep) keeps the Mac awake once and arms the sleep again for the next boot.
 # NVRAM navi48-s3one=1 = only one real sleep per boot (the rc5b behaviour). RX 9070 / 9070 XT only: never tested on an RX 9060 XT.
 navi48-s3=2
+# rc7n: WindowServer's ring at the top queue priority (kernel 0.1.151): its frames wait less behind a busy app (worst wait 104 -> 40 ms
+# measured on the reference card under a heavy GPU load). 17 = bit 0 + "every boot" (16); delete the key to turn it off.
+navi48-wsprio=17

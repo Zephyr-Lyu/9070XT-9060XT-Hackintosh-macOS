@@ -169,6 +169,7 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    vrrSuspendPipe(0u, "a foreign monitor's rate change");   // 0.1.149
     const n48dp2::Regs R0 = mainRegs();
     RateRun x{ out, t0 + 6000000ull, false, false, 0u };
     const uint32_t otg = rd(abs2(kOtg0Control)), vs = rd(abs2(R0.kVidStream));

@@ -269,6 +269,24 @@ static void dpHdrTick(bool transition){
  if(__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)==1u)return;          // one started while we waited
  apply();
 }
+// 0.1.148: variable refresh from RDNA4FB's answer (Navi48DpVrr.h); the hardware steps are navi48_vrr.inc's (vrrPermTick).
+static bool dpVrrQuery(n48dpvrr::State*out){
+ if(!out||!gDcn.owner)return false;auto*pci=gDcn.owner->getProvider();if(!pci)return false;
+ auto*it=pci->getChildIterator(gIOServicePlane);if(!it)return false;
+ IOService*fb=nullptr;unsigned found=0;
+ while(auto*o=it->getNextObject())if(auto*s=OSDynamicCast(IOService,o))if(s->metaCast("RDNA4FB")){
+  ++found;if(!fb){fb=s;fb->retain();}}
+ it->release();bool ok=false;
+ if(found==1&&fb&&!fb->isInactive()&&fb->getProvider()==pci){
+  const auto*sym=OSSymbol::withCString(N48_DP_VRR_FUNCTION);
+  if(sym){n48dpvrr::State q{},r{};
+   ok=fb->callPlatformFunction(sym,false,gDcn.owner,&q,&r,nullptr)==kIOReturnSuccess&&n48dpvrr::valid(r)&&
+    !fb->isInactive()&&fb->getProvider()==pci;
+   if(ok)*out=r;sym->release();}
+ }
+ if(fb)fb->release();return ok;   // an RDNA4FB without the function (0.0.57 and older): no Variable mode, nothing turns on
+}
+// 0.1.149: the decision moved to navi48_vrr_tick.inc (its own tick, every main monitor and the second DisplayPort display).
 // 0.1.82 (second sleep of a boot): the cursor engine, and the DMUB inbox pointers of the hardware beside the driver's copies. Log only.
 static void dpCursorDmubTrace(const char*when){
  gDpCursor.trace(when);
@@ -344,7 +362,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
  }
  {const uint32_t op=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
   const bool bootPending=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&(w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u);
-  dpHdrTick(op==1u||bootPending);scanFmtPublishTick();}                                   // 0.0.994: HDR on / off when the link is stable
+  dpHdrTick(op==1u||bootPending);scanFmtPublishTick();}   // 0.1.149: variable refresh has its own tick (navi48_vrr_tick.inc)                                   // 0.0.994: HDR on / off when the link is stable
  if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE)||gDpWant.ended())return;
  uint64_t deadline=0;clock_interval_to_deadline(delayMs,kMillisecondScale,&deadline);
  thread_call_enter_delayed(gDpWantCall,deadline);
@@ -385,7 +403,7 @@ uint32_t dpS3Return60(char*note,size_t cap){
  const bool live=link==n48dpwant::Link::Live160||link==n48dpwant::Link::Live120||link==n48dpwant::Link::Live144;
  if(!live){if(note)snprintf(note,cap,"link \"%s\": nothing to return",dpWantLinkName(link));N48LOG("s3resume: before the sleep: link \"%s\", no return needed",dpWantLinkName(link));
   return link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60?0u:900u;}
- dpHdrSuspend("the system sleep");
+ dpHdrSuspend("the system sleep");vrrSuspendPipe(1u,"the system sleep");   // 0.1.149: the second display's range too
  {static char wnote[260];(void)coldSinkWake(wnote,sizeof wnote);}   // 0.1.41: the monitor out of D3 first (macOS put the displays to sleep before the sleep notice)
  gDpHpdGraceHits=gDpHpdGraceMisses=gDpHpdGraceMaxUs=0;__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // 0.1.43
  uint32_t rc=2u;Navi48Dp160TrialReport out{};

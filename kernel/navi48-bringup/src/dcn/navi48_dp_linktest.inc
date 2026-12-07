@@ -14,7 +14,9 @@ bool dpOperationAcquire() {
 // VCN45-BEGIN
  if(!n48psp::allowOuter(n48psp::Outer::Display))return false;
 // VCN45-END
- return n48auxowner::roundAcquire(gDpLtBusy,[](){return ::now_ns()/1000;},[](unsigned ms){IOSleep(ms);});
+ if(!n48auxowner::roundAcquire(gDpLtBusy,[](){return ::now_ns()/1000;},[](unsigned ms){IOSleep(ms);}))return false;
+ vrrOpWait();   // 0.1.149: a VRR look that uses AUX ends first (navi48_vrr.inc)
+ return true;
 }
 uint32_t gDpLtOperationSeen = 0; // independent of legacy untouched-GO retry policy
 bool dplt_armed() { uint32_t v = 0; return PE_parse_boot_argn("navi48-dp120-linktest", &v, sizeof(v)) && v == 1u; }

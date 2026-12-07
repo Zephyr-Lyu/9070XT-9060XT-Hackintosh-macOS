@@ -89,8 +89,14 @@ inline bool sinkIdentity(const uint8_t*b,size_t n){
 // 8b10b, no MST. Current D0 and no LTTPR are required, not assumed from EDID.
 static constexpr uint8_t baseCaps[16]={0x12,0x14,0xc4,0x81,1,0,1,0x80,2,0,6,0,0,0,0x82,0};
 static constexpr uint8_t extCaps[16] ={0x14,0x1e,0xc4,0x81,1,0,1,0x80,2,0,6,0,0,0,0x82,0};
+// 0.1.147: DOWN_STREAM_PORT_COUNT (byte 7) bit 6 = MSA_TIMING_PAR_IGNORED is the monitor's Adaptive-Sync switch: the XG27UCS
+// reports 0xc0 instead of 0x80 with "Variable Refresh Rate" on in its menu. The same receiver either way: that bit is not compared.
+inline bool equal_caps(const uint8_t*a,const uint8_t*ref){
+ for(unsigned i=0;i<16;i++){const uint8_t m=i==7?(uint8_t)0xbfu:(uint8_t)0xffu;if((a[i]&m)!=(ref[i]&m))return false;}
+ return true;
+}
 inline bool receiver(const uint8_t*b,const uint8_t*e,uint8_t mst,uint8_t power,const uint8_t*lttpr){
- return equal(b,baseCaps,16)&&equal(e,extCaps,16)&&!(mst&1)&&power==1&&
+ return equal_caps(b,baseCaps)&&equal_caps(e,extCaps)&&!(mst&1)&&power==1&&
   lttpr&&lttpr[2]==0&&lttpr[0]!=0xff&&lttpr[1]!=0xff&&lttpr[3]!=0xff;
 }
 // Linux training_wait: 8b10b CR uses100us atDPCD1.4, EQ interval2 is8ms.
@@ -98,8 +104,8 @@ static constexpr uint32_t crUs=100,eqUs=8000;
 // 693: which receiver() condition failed, for the pre-pause log.
 enum ReceiverCheck:uint32_t{RxOk=0,RxBase=1,RxExt=2,RxMst=3,RxPower=4,RxLttpr=5};
 inline ReceiverCheck receiver_check(const uint8_t*b,const uint8_t*e,uint8_t mst,uint8_t power,const uint8_t*lttpr){
- if(!equal(b,baseCaps,16))return RxBase;
- if(!equal(e,extCaps,16))return RxExt;
+ if(!equal_caps(b,baseCaps))return RxBase;
+ if(!equal_caps(e,extCaps))return RxExt;
  if(mst&1)return RxMst;
  if(power!=1)return RxPower;
  if(!lttpr||lttpr[2]!=0||lttpr[0]==0xff||lttpr[1]==0xff||lttpr[3]==0xff)return RxLttpr;

@@ -110,7 +110,8 @@ constexpr uint32_t kMaxIbs = 64u;                 // N48N_MAX_IBS
 constexpr uint32_t job_dwords(uint32_t nIbs) { return 4u * nIbs + 2u; }
 constexpr uint32_t kJobMaxDwords = 4u * kMaxIbs + 2u;
 // Returns the dword count, or 0 (nothing usable): n out of range, a too small buffer, an IB longer than the size field, an unaligned IB.
-inline uint32_t job_build(uint32_t *o, uint32_t cap, const uint64_t *ibVa, const uint32_t *ibBytes, uint32_t n) {
+constexpr uint32_t kIbPreEna = 1u << 21;         // 0.1.151: pre_ena (NVRAM navi48-wsprio bit 1)
+inline uint32_t job_build(uint32_t *o, uint32_t cap, const uint64_t *ibVa, const uint32_t *ibBytes, uint32_t n, bool preempt = false) {
     if (n < 1u || n > kMaxIbs || cap < job_dwords(n)) return 0u;
     uint32_t k = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -119,7 +120,7 @@ inline uint32_t job_build(uint32_t *o, uint32_t cap, const uint64_t *ibVa, const
         o[k++] = n48userq::p3(kOpIndirectBuffer, 2u);
         o[k++] = (uint32_t)(ibVa[i] & 0xFFFFFFFFu);
         o[k++] = (uint32_t)(ibVa[i] >> 32);
-        o[k++] = dw | kIbInheritVmid;
+        o[k++] = dw | kIbInheritVmid | (preempt ? kIbPreEna : 0u);
     }
     o[k++] = n48userq::p3(n48userq::kOpProtectedFenceSignal, 0u);
     o[k++] = 0u;

@@ -137,6 +137,8 @@ static void dpHdrOffLocked(const char *why) {
 }
 // Before every operation that may move the link: the packet off (taking the lock for it), then the hold.
 void dpHdrSuspend(const char *why) {
+ vrrSuspendPipe(0u, why);   // 0.1.148: the variable range off before the link may move (0.1.149: the main display's only; the second display's
+                           // own operations suspend OTG1, the system sleep both: navi48_dp_want_runtime.inc)
  __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
  if (!gDcn.dev || !gDcn.armed) return;
  vividBypass(why);   // 0.1.139: before the operation, lock or not (the operation has not started yet)

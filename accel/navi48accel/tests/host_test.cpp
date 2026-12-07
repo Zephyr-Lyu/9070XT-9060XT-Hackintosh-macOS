@@ -81,6 +81,9 @@ static void a1_source(const std::string &root) {
         { "Navi48DisplayMachine", "displayModeWillChange", "constant true" }, { "Navi48DisplayMachine", "displayModeDidChange", "constant true" },
         { "Navi48DisplayPipe", "_vslot277", "naked tail jump into n48_dp_perform, whose first statement is the kill switch (pinned in A7)" },
         { "Navi48Framebuffer", "stop", "teardown: must always run (aux 0.0.13: withdraws the watcher, then the family's stop)" },
+        { "Navi48Framebuffer", "cursorHook", "aux 0.0.21: helper, called only from getAttribute / setCursorImage / setCursorState after their kill switch" },
+        { "Navi48Framebuffer", "cursorDraw", "aux 0.0.21: helper, as cursorHook" }, { "Navi48Framebuffer", "cursorNote", "aux 0.0.21: helper, as cursorHook" },
+        { "Navi48Framebuffer", "cursorOffer", "aux 0.0.21: helper, called only from getAttribute after its kill switch" },
     };
     int guarded = 0;
     for (const Fn &f : fns) {
@@ -304,7 +307,7 @@ static void a6_plist(const std::string &root, const std::string &bringRoot) {
     const std::string plist = slurp(root + "/Info.plist"), kmod = slurp(root + "/src/kmod_info.c"), mk = slurp(root + "/Makefile");
     expect(plist.find("<key>CFBundleIdentifier</key>\n\t<string>com.navi48.accelprobe</string>") != std::string::npos, "the approved id com.navi48.accelprobe is reused");
     expect_u("version 0.0.9 (short and bundle)", count_of(plist, "<string>0.0.16</string>"), 2);
-    expect(plist.find("0.0.2") == std::string::npos && plist.find("<string>0.0.3</string>") == std::string::npos, "no 0.0.2 / 0.0.3 left in the plist");
+    expect(plist.find("<string>0.0.2</string>") == std::string::npos && plist.find("<string>0.0.3</string>") == std::string::npos, "no 0.0.2 / 0.0.3 left in the plist");
     expect(kmod.find("KMOD_EXPLICIT_DECL(com.navi48.accelprobe, \"0.0.16\", _start, _stop)") != std::string::npos, "kmod_info carries the same id and version");
     expect(plist.find("<key>CFBundleName</key>\n\t<string>Navi48Accel</string>") != std::string::npos, "display name Navi48Accel");
     expect(plist.find("<key>com.apple.iokit.IOAcceleratorFamily2</key>\n\t\t<string>2.0.0</string>") != std::string::npos, "links IOAcceleratorFamily2 2.0.0");
@@ -522,8 +525,9 @@ static void a8_framebuffer(const std::string &root) {
     { size_t p = 0; while ((p = decl.find(" override;", p)) != std::string::npos) { const size_t ls = decl.rfind('\n', p); const std::string line = decl.substr(ls + 1, p - ls - 1); const size_t pr = line.find('('); const size_t sp = line.rfind(' ', pr); std::string nm = line.substr(sp + 1, pr - sp - 1); while (!nm.empty() && nm[0] == '*') nm.erase(0, 1); ovr.push_back(nm); p += 10; } }
     { const char *want[] = { "start", "getApertureRange", "getVRAMRange", "enableController", "getPixelFormats", "getDisplayModeCount", "getDisplayModes", "getInformationForDisplayMode", "getPixelFormatsForDisplayMode", "getPixelInformation",
                              "getCurrentDisplayMode", "setDisplayMode", "getStartupDisplayMode", "setAttribute", "getAttribute", "getConnectionCount", "setAttributeForConnection", "getAttributeForConnection", "hasDDCConnect", "getDDCBlock",
-                             "registerForInterruptType", "unregisterInterrupt", "setInterruptState", "stop" };      // aux 0.0.13 (ABI 5): the connect-change interrupt and the watcher's withdrawal
-      expect_u("exactly 20 overrides (the spec's table: start + enableController + the apertures + the mode / pixel answers + the attributes + the DDC pair)", ovr.size(), 24);
+                             "registerForInterruptType", "unregisterInterrupt", "setInterruptState", "stop",      // aux 0.0.13 (ABI 5): the connect-change interrupt and the watcher's withdrawal
+                             "setCursorImage", "setCursorState" };      // aux 0.0.21: the hardware cursor (kernel >= 0.1.133)
+      expect_u("exactly 20 overrides (the spec's table: start + enableController + the apertures + the mode / pixel answers + the attributes + the DDC pair)", ovr.size(), 26);
       for (const char *w : want) { bool f = false; for (const std::string &o : ovr) if (o == w) f = true; expect(f, (std::string("override present: ") + w).c_str()); }
       for (const std::string &o : ovr) { bool f = false; for (const char *w : want) if (o == w) f = true; expect(f, ("no other override: " + o).c_str()); } }
     expect(decl.find("isConsoleDevice") == std::string::npos && src.find("Navi48Framebuffer::isConsoleDevice") == std::string::npos, "isConsoleDevice is NOT overridden (the base returns 0)");
@@ -544,7 +548,8 @@ static void a8_framebuffer(const std::string &root) {
         struct E { int slot; const char *name; };
         // the spec's gate list (slots 305..348): 305 isConsoleDevice, 310 getVRAMRange, 311 enableController, 309 + 312-318 pure, 319 setDisplayMode, 322 getStartupDisplayMode, 325 / 326 set / getAttribute, 330-332 connection count / set / get, 344 / 345 hasDDCConnect / getDDCBlock, 346-348 interrupts
         const E spec[] = { { 305, "isConsoleDevice" }, { 310, "getVRAMRange" }, { 311, "enableController" }, { 319, "setDisplayMode" }, { 322, "getStartupDisplayMode" }, { 325, "setAttribute" }, { 326, "getAttribute" }, { 330, "getConnectionCount" },
-                           { 331, "setAttributeForConnection" }, { 332, "getAttributeForConnection" }, { 344, "hasDDCConnect" }, { 345, "getDDCBlock" }, { 346, "registerForInterruptType" }, { 347, "unregisterInterrupt" }, { 348, "setInterruptState" } };
+                           { 331, "setAttributeForConnection" }, { 332, "getAttributeForConnection" }, { 344, "hasDDCConnect" }, { 345, "getDDCBlock" }, { 346, "registerForInterruptType" }, { 347, "unregisterInterrupt" }, { 348, "setInterruptState" },
+                           { 334, "setCursorImage" }, { 335, "setCursorState" } };      // aux 0.0.21: the hardware cursor
         for (const E &e : spec) expect(row.count(e.slot) && row[e.slot].first.find(std::string("::") + e.name + "(") != std::string::npos, (std::string("KC slot ") + std::to_string(e.slot) + " is " + e.name).c_str());
         const E pure[] = { { 309, "getApertureRange" }, { 312, "getPixelFormats" }, { 313, "getDisplayModeCount" }, { 314, "getDisplayModes" }, { 315, "getInformationForDisplayMode" }, { 316, "getPixelFormatsForDisplayMode" }, { 317, "getPixelInformation" }, { 318, "getCurrentDisplayMode" } };
         // pure rows show as __cxa_pure_virtual in the listing: the slot numbers are pinned to the 8 PURE rows (309, 312-318) and their names to the SDK header's order
@@ -552,7 +557,7 @@ static void a8_framebuffer(const std::string &root) {
         expect_u("the listing has 8 pure slots (309, 312-318)", np, 8);
         for (const E &e : pure) expect(row.count(e.slot) && row[e.slot].second, (std::string("KC slot ") + std::to_string(e.slot) + " is pure (" + e.name + ")").c_str());
         // leaves.py: FB_EXTRA are exactly the non-pure overrides above, FB_PURE the pure ones
-        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
+        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
         expect(row.count(184) && row[184].first.find("::start(") != std::string::npos, "KC slot 184 is start"); } }
     expect(lv.find("('Navi48Framebuffer',   'IOFramebuffer',            FB_EXTRA)") != std::string::npos && lv.find("FB_LEAF = 'Navi48Framebuffer'") != std::string::npos, "leaves: the framebuffer leaf vs IOFramebuffer and its negative-control class");
     // the start ORDER: kill switch < metal-ws < nub class < ops < snapshot < snapshot check < verdict < IOFramebuffer::start
@@ -1070,7 +1075,7 @@ static void a15_live(const std::string &root) {
     expect(n48disp_ops4_live(&o), "A15: ABI 5 with conn_state and watch is live");
     o.abi = N48_DISP_ABI4; expect(!n48disp_ops4_live(&o), "A15: the hooks of a table that says ABI 4 are not read"); o.abi = N48_DISP_ABI5;
     expect(!n48disp_ops4_live(nullptr), "A15: no table is not live");
-    expect(sizeof(N48DispOps4) == 104 && __builtin_offsetof(N48DispOps4, edid_block) == 72 && __builtin_offsetof(N48DispOps4, conn_state) == 80 && __builtin_offsetof(N48DispOps4, watch) == 88 && __builtin_offsetof(N48DispOps4, rsv1) == 96,
+    expect(sizeof(N48DispOps4) == 104 && __builtin_offsetof(N48DispOps4, edid_block) == 72 && __builtin_offsetof(N48DispOps4, conn_state) == 80 && __builtin_offsetof(N48DispOps4, watch) == 88 && __builtin_offsetof(N48DispOps4, cursor) == 96 && sizeof(N48DispCursor) == 48,
            "A15: the table keeps its size; the two hooks take two of the three reserved members");
     expect(N48_DISP_ABI5 == 5u && N48_DCS_ONLINE == 1u && N48_DTR_CONNECT == 8u, "A15: the ABI's numbers");
     // ---- the connection attributes follow `online`

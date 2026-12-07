@@ -143,6 +143,7 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
     if (!take(&dp2e::gBusy)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }   // a 4K transition (or its plan) is running
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    vrrSuspendPipe(1u, "a second-display rate change");   // 0.1.149
     out->rate_from = gRateMode; out->rate_now = gRateMode;
     RateRun x{ out, t0 + (uint64_t)waitMs * 1000ull + 2500000ull, false, false, 0u };
     const uint32_t hpd = rd(abs2(R.kHpdStatus)), be = rd(abs2(R.kBeEn)), otg = rd(abs2(kOtgControl)), vs = rd(abs2(R.kVidStream));

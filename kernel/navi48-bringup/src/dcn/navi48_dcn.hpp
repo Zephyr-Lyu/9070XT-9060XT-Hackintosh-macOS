@@ -333,6 +333,7 @@ int dp2Cursor(const struct N48DispCursor *c);   // 0.1.133: the second display's
 void dp2CursorSetOff(bool off);                 // 0.1.133: NVRAM navi48-nod2cur=1
 void dp2CursorTrace(const char *when);
 void cursorTest(uint32_t op, uint32_t seconds, uint64_t out[2]);
+uint32_t vrrExperiment(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint64_t out[8]);   // 0.1.145: selector 37
 void cursorCmFixMain();                    // 0.1.135: CM_BYPASS off on the 4K pipes 0/3 (caller holds no gScan.lock)
 void cursorCmRoundBegin();                 // 0.1.137: a rate operation starts: CM_BYPASS back to 1 on pipes 0/3, nobody clears it
 void cursorCmRoundEnd();
@@ -403,6 +404,10 @@ void dp2SetDrawSizes(bool on);          // 884: list the drawing sizes (before t
 void dpSetOneDisplay(bool one);           // 852 (H2): no second display, see navi48_dcn.cpp
 bool dpOneDisplay();
 void dpWantClose();
+void vrrArm();      // 0.1.149: the VRR tick (navi48_vrr_tick.inc), once the native boot is active
+void vrrClose();
+void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // 0.1.149: the nub: macOS selected a Variable (on) or fixed row of the second display
+bool dp2VrrWanted();
 void dp2HotplugPause(bool paused);   // 0.1.29: declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // 0.1.5 (global monitor modes, Navi48MainRates.h): the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS

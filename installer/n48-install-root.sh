@@ -478,6 +478,7 @@ do_plan() {
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && echo "  /Library/Extensions/$(basename "$k")"; done
   echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
+  for a in "$P"/LaunchAgents/*.plist; do [ -e "$a" ] && echo "  /Library/LaunchAgents/$(basename "$a")"; done
   [ -d "$P/navi48/apps" ] && { [ -f "$USER_APPS/allow.txt" ] || [ -f "$USER_APPS/exclude.txt" ]; } && echo "  your application lists from the last uninstall (allow.txt / exclude.txt in $USER_APPS) are merged back"
   echo "  /Applications/RDNA4: RDNA4 Settings, RDNA4 Report, RDNA4 Uninstall$([ -d "$REL/apps/RDNA4 Vulkan Games.app" ] && echo ", RDNA4 Vulkan Games")"
   [ -f "$P/navi48/vulkan/libvulkan_radeon.dylib" ] && echo "  /usr/local/navi48/vulkan: RDNA4's own Vulkan driver (RADV) for the Vulkan games you switch in RDNA4 Vulkan Games (only the game's .app is swapped; the original is kept)"
@@ -610,6 +611,8 @@ N48LINKS
     [ -e "$d" ] && xattr -dr com.apple.quarantine "$d" 2>/dev/null || true
   done
   for d in "$P"/LaunchDaemons/*.plist; do [ -e "$d" ] || continue; mkdir -p "$R/Library/LaunchDaemons"; cp "$d" "$R/Library/LaunchDaemons/"; chmod 644 "$R/Library/LaunchDaemons/$(basename "$d")"; note file "$R/Library/LaunchDaemons/$(basename "$d")"; done
+  # rc7n: agents that run in the user's session (com.navi48.vrrrestore: puts a second display back on its Variable mode after a restart)
+  for d in "$P"/LaunchAgents/*.plist; do [ -e "$d" ] || continue; mkdir -p "$R/Library/LaunchAgents"; cp "$d" "$R/Library/LaunchAgents/"; chmod 644 "$R/Library/LaunchAgents/$(basename "$d")"; note file "$R/Library/LaunchAgents/$(basename "$d")"; done
   # rc4j: the driver's log is saved at every start by com.navi48.bootlog (n48-bootlog.sh); the folder goes with an uninstall
   mkdir -p "$R/Library/Logs/RDNA4"; chmod 755 "$R/Library/Logs/RDNA4"; note file "$R/Library/Logs/RDNA4"
   if [ -s "$P/defaults/$card.always" ]; then   # the boot guard's flags: which one-boot switches it re-arms after a verified boot
@@ -771,6 +774,8 @@ upd_scan() {   # sets UPD_* and prints one line per part that changes (nothing p
   UPD_PY=; [ -d "$P/python" ] && ! same_files "$P/python" "$R/usr/local/navi48/python" && { UPD_PY=1; echo "  /usr/local/navi48/python (the services' Python)"; }
   UPD_LD=
   for d in "$P"/LaunchDaemons/*.plist; do [ -e "$d" ] || continue; b=$(basename "$d"); cmp -s "$d" "$R/Library/LaunchDaemons/$b" || { UPD_LD="$UPD_LD $b"; echo "  /Library/LaunchDaemons/$b"; }; done
+  UPD_LA=
+  for d in "$P"/LaunchAgents/*.plist; do [ -e "$d" ] || continue; b=$(basename "$d"); cmp -s "$d" "$R/Library/LaunchAgents/$b" || { UPD_LA="$UPD_LA $b"; echo "  /Library/LaunchAgents/$b"; }; done
   UPD_APPS=0; : > "$work/apps-changed"
   for a in "$REL"/apps/*.app; do [ -e "$a" ] || continue; b=$(basename "$a"); same_files "$a" "$R/Applications/RDNA4/$b" || { echo "$b" >> "$work/apps-changed"; echo "  /Applications/RDNA4/$b"; }; done
   UPD_APPS=$(wc -l < "$work/apps-changed" | tr -d ' ')
@@ -883,6 +888,7 @@ do_update() {
   apps_lists_restore
   # 7. launch daemons and the small apps
   for b in $UPD_LD; do cp "$P/LaunchDaemons/$b" "$R/Library/LaunchDaemons/$b"; chmod 644 "$R/Library/LaunchDaemons/$b"; note_once file "$R/Library/LaunchDaemons/$b"; log "replaced /Library/LaunchDaemons/$b"; done
+  for b in $UPD_LA; do mkdir -p "$R/Library/LaunchAgents"; cp "$P/LaunchAgents/$b" "$R/Library/LaunchAgents/$b"; chmod 644 "$R/Library/LaunchAgents/$b"; note_once file "$R/Library/LaunchAgents/$b"; log "replaced /Library/LaunchAgents/$b"; done
   while IFS= read -r b; do
     [ -n "$b" ] || continue; a="$R/Applications/RDNA4/$b"; upd_put "$REL/apps/$b" "$a" "apps/$b"
     chown -R 0:0 "$a" 2>/dev/null || true; chmod -R go-w "$a"; chmod -R a+rX "$a"; xattr -dr com.apple.quarantine "$a" 2>/dev/null || true

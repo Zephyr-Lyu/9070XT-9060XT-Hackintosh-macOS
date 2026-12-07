@@ -23,6 +23,7 @@
 #include "dcn/navi48_hdmic_why.h"     // 0.1.118: n48hdmic::aper_len (the aperture length when rows of other sizes are listed)
 #include "dcn/navi48_dispread.h"      // N48DR_ statuses
 #include "dcn/navi48_dp2_modes_pure.h" // 865 (C3 S2c): the mode list / answer codes of the second DisplayPort display
+#include "Navi48VrrEdid.h"            // 0.1.149: the second display's Variable rows
 #include "dcn/navi48_dp2_idle_pure.h"  // hp1 (live hot-plug, stage P1): the stand-in EDID of the slot that came up without a display
 // HDMI47-BEGIN
 #include "dcn/navi48_hdmiretime.h"     // the same-clock HDMI rate engine (navi48-hdmirate=1)
@@ -148,7 +149,7 @@ const N48DispOps gRatesOps={
 // ---- 865 (C3 S2c): the ABI-4 table of the SECOND DisplayPort display (index 2 while the second link is up). An aux kext >= 0.0.10 asks "n48.disp.ops4" first;
 // an older aux never asks and keeps getting gDispOps through the old symbol (mode 1 only), exactly as before.
 bool dp2_nub(void *nub) { return nub != nullptr && nub == (void *)gNub[1] && __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) != 0u && n48dcn::dp2SlotNub(); }      // 0.1.111: or the adopted HdmiC display
-int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+static int op4_mode_at_fixed(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	if (!dp2_nub(nub) || !out) return -1;
 	const uint32_t seq = n48dcn::dp2LiveSeq();                       // 917: never a row of a table that is being replaced
 	if (seq & 1u) return -1;
@@ -156,7 +157,7 @@ int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	if (n48dcn::dp2LiveSeq() != seq) return -1;
 	return have ? 0 : 1;
 }
-int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
+static int op4_set_mode_fixed(void *nub, uint32_t mode, uint32_t *now) {
 	if (!now) return N48_SMR_REFUSED;
 	// 884: a mode id = rate id | drawing-size step << 8 (n48dp2m). The rate part goes to the engine as before; the step is only recorded.
 	const uint32_t rate = n48dp2m::rate_of(mode), step = n48dp2m::size_of(mode);
@@ -180,11 +181,84 @@ int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
 	IODelete(r, Navi48Dp2Report, 1);
 	return rc;
 }
-int op4_mode_state(void *nub, uint32_t *now, uint32_t *flags) {
+static int op4_mode_state_fixed(void *nub, uint32_t *now, uint32_t *flags) {
 	if (!dp2_nub(nub) || !now || !flags) return -1;
 	const uint32_t rnow = n48dcn::dp2RateMode();
 	*now = n48dp2m::mode_id(rnow, n48dcn::dp2DrawSize()); *flags = n48dp2m::mst(rnow, n48dcn::dp2RateBusy());      // 884: rate | step << 8
 	return 0;
+}
+// ---- 0.1.149: Variable (Adaptive-Sync) rows of the second DisplayPort display ------------------------------------------------------------------------------------------------------------
+// When the display's EDID says DisplayPort + continuous frequency + a range (CoreDisplay's rule), every fixed row whose rate is the range's top gets a copy after the fixed rows:
+// id | n48vrredid::kRowBit, flags Valid | N48_DM4_VRR | (range bottom << 16). Selecting one selects its fixed row (the same engine call) and records that macOS wants variable
+// refresh (n48dcn::dp2VrrWant); the VRR tick turns OTG1's range on once the monitor itself announces Adaptive-Sync (DPCD 0x007 bit 6). No DisplayPort EDID (the HDMI row,
+// the HdmiC display) = no Variable rows. NVRAM / boot-arg navi48-vrr=0 = none.
+static bool dp2_vrr_range(n48vrredid::Range *r) {
+	static uint32_t gate = 0;   // 0 unread, 1 on, 2 off
+	if (!gate) { uint32_t v = 1; gate = (PE_parse_boot_argn("navi48-vrr", &v, sizeof(v)) && v == 0u) ? 2u : 1u; }
+	return gate == 1u && n48vrredid::edid_range(gSnap[1].edid, gSnap[1].edidLen, r);
+}
+static bool dp2_vrr_row_ok(const N48DispMode4 &m, const n48vrredid::Range &r) {
+	const uint32_t hz = (m.refresh1616 + 0x8000u) >> 16;
+	return m.id != 0u && m.id < n48vrredid::kRowBit && m.htotal && m.vtotal && m.pixHz && n48vrredid::copy_rate(hz, r) &&
+	       n48vrredid::extension(m.pixHz, m.htotal, m.vtotal, r.minHz) != 0u;
+}
+// The k-th Variable row (k counts from 0), or false.
+static bool dp2_vrr_row(void *nub, uint32_t k, N48DispMode4 *out, uint32_t *fixedCount) {
+	n48vrredid::Range r{};
+	uint32_t ord = 0;
+	N48DispMode4 m{};
+	while (ord < N48_DISP_MODES4_MAX && op4_mode_at_fixed(nub, ord, &m) == 0) ++ord;
+	if (fixedCount) *fixedCount = ord;
+	if (!dp2_vrr_range(&r)) return false;
+	for (uint32_t i = 0; i < ord; ++i) {
+		if (op4_mode_at_fixed(nub, i, &m) != 0 || !dp2_vrr_row_ok(m, r)) continue;
+		if (k-- != 0u) continue;
+		*out = m; out->id = m.id | n48vrredid::kRowBit; out->flags = N48_DM4_VALID | N48_DM4_VRR | ((r.minHz & 0xffu) << 16);
+		return true;
+	}
+	return false;
+}
+// Is `fixedId` a row with a Variable copy? (minHz out)
+static bool dp2_vrr_has(void *nub, uint32_t fixedId, uint32_t *minHz) {
+	N48DispMode4 m{};
+	for (uint32_t k = 0; k < N48_DISP_MODES4_MAX; ++k) {
+		if (!dp2_vrr_row(nub, k, &m, nullptr)) return false;
+		if ((m.id & ~n48vrredid::kRowBit) == fixedId) { if (minHz) *minHz = N48_DM4_VRR_MIN(m.flags); return true; }
+	}
+	return false;
+}
+int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+	const int rc = op4_mode_at_fixed(nub, ordinal, out);
+	if (rc != 1 || !out) return rc;
+	const uint32_t seq = n48dcn::dp2LiveSeq();
+	if (seq & 1u) return -1;
+	uint32_t fixed = 0;
+	N48DispMode4 v{};
+	if (!dp2_vrr_row(nub, 0u, &v, &fixed) || ordinal < fixed) return rc;
+	const bool have = dp2_vrr_row(nub, ordinal - fixed, out, nullptr);
+	if (n48dcn::dp2LiveSeq() != seq) return -1;
+	return have ? 0 : 1;
+}
+int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
+	const bool vrr = (mode & n48vrredid::kRowBit) != 0u;
+	const uint32_t fixed = mode & ~n48vrredid::kRowBit;
+	uint32_t minHz = 0;
+	if (vrr && (!dp2_nub(nub) || !dp2_vrr_has(nub, fixed, &minHz))) {
+		FBLOG("second DisplayPort display: Variable mode %#x REFUSED (no such row)", mode);
+		if (now) { uint32_t fl = 0; if (op4_mode_state_fixed(nub, now, &fl) != 0) *now = 0; }
+		return (now && *now) ? N48_SMR_REFUSED : N48_SMR_FAILED;
+	}
+	const int rc = op4_set_mode_fixed(nub, fixed, now);
+	if (rc == N48_SMR_OK) {
+		n48dcn::dp2VrrWant(vrr, minHz, n48dp2m::rate_of(fixed));
+		if (vrr && now && *now == fixed) *now = mode;
+	}
+	return rc;
+}
+int op4_mode_state(void *nub, uint32_t *now, uint32_t *flags) {
+	const int rc = op4_mode_state_fixed(nub, now, flags);
+	if (rc == 0 && now && *now && n48dcn::dp2VrrWanted() && dp2_vrr_has(nub, *now, nullptr)) *now |= n48vrredid::kRowBit;   // 0.1.149: what macOS selected
+	return rc;
 }
 int op4_edid_block(void *nub, uint32_t block, uint8_t *out128) { (void)nub; (void)block; (void)out128; return -1; }      // the engine keeps two blocks today; the snapshot holds both
 // ---- 917 (live swap, stage L2): ABI 5. conn_state: the generation and N48_DCS_ONLINE as the hot-plug watcher last set them. watch: the aux framebuffer's callback.

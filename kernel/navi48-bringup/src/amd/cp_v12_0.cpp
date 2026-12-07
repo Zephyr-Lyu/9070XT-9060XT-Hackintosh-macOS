@@ -1507,9 +1507,10 @@ cp_gfx_mqd_init(const DeviceContext &dev, CPContext &cp)
     // set up gfx_hqd_vmid with 0x0 to indicate the ring buffer's vmid
     m[GfxMqd::cp_gfx_hqd_vmid] = 0;
 
-    // set up default queue priority level (0x0 = low)
+    // set up default queue priority level (0x0 = low); 0.1.151: NVRAM navi48-wsprio bit 0 = the top level (15, Linux's
+    // AMDGPU_GFX_QUEUE_PRIORITY_MAXIMUM for its high-priority gfx ring): WindowServer's ring goes before application queues
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUEUE_PRIORITY;
-    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, 0);
+    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, (mes_ws_prio() & 1u) ? 15u : 0u);
     m[GfxMqd::cp_gfx_hqd_queue_priority] = tmp;
 
     // set up time quantum
@@ -1728,7 +1729,7 @@ cp_gfx_mqd_init_external(const DeviceContext &dev, CPContext &cp,
     m[GfxMqd::cp_gfx_hqd_vmid] = 0;
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUEUE_PRIORITY;
-    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, 0);
+    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, (mes_ws_prio() & 1u) ? 15u : 0u);   // 0.1.151: as cp_gfx_mqd_init
     m[GfxMqd::cp_gfx_hqd_queue_priority] = tmp;
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUANTUM;

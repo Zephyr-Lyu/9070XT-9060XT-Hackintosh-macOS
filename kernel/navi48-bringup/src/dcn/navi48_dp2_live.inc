@@ -30,6 +30,7 @@ void live_adopt(Navi48Dp2Report *out) {
     if (__atomic_exchange_n(&gBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&gBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; if (vcnHoldsDisplay()) gOpBusyVcn = 1u; return; }   // a 4K transition (or its plan) is running; hp5: or a VCN bracket
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unlock;
+    vrrSuspendPipe(1u, "a second-display live swap");   // 0.1.149
     out->rate_from = gRateMode; out->rate_now = gRateMode;
     RateRun x{ out, t0 + 5000000ull, false, false, 0u };
     const uint32_t hpd = rd(abs2(R.kHpdStatus)), be = rd(abs2(R.kBeEn)), otg = rd(abs2(kOtgControl)), vs = rd(abs2(R.kVidStream));

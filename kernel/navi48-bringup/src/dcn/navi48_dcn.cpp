@@ -88,6 +88,7 @@ extern bool navi48_legacy_scanout_mapping_issued();
 #include "dcn41_dp_profile60.h"
 #include "dcn41_dp_hdr.h"          // 0.0.994: HDR static metadata SDP
 #include "Navi48DpHdr.h"           // 0.0.994: RDNA4FB's HDR answer
+#include "Navi48DpVrr.h"           // 0.1.148: RDNA4FB's Variable-mode answer
 #include "../Navi48UserClientABI.h"
 #include "../Navi48DmubPsp.h"    // 851 (N3): the boot transition calls D2 / D3 itself
 #include "../Navi48DmubBoot.h"
@@ -435,6 +436,7 @@ int lit_otg() {
 }  // namespace
 
 namespace n48dcn {
+#include "navi48_vrr.inc"   // 0.1.145: selector 37, variable refresh experiment on OTG0
 #include "navi48_first_fault.inc"
 
 // build 0.0.515: NO bind dependency. 0.0.514 went through lit_otg(), which answers -1 unless
@@ -1834,6 +1836,7 @@ static bool scanIrq(const struct dcn41_irq &irq, uint64_t nowNs, int *ar) {
 	}
 	if (irq.kind == DCN41_IRQ_VUPDATE_NO_LOCK && irq.inst == 0u) {
 		gScan.vupdates++;
+		vrr_vupdate_locked();   // 0.1.145
 		if (!gScan.restoring && !scan_poll_locked(true)) n48scan::note_vupdate_no_latch(gScan.tbl);
 	}
 	IOLockUnlock(l);
@@ -2236,7 +2239,7 @@ uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,u
    uint64_t target=0;const uint64_t id=gScan.presentSeq+1;
    rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,slot,gScan.pitchPx,id,now_ns(),target);
    if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
-   if(rc==n48scan::kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
+   if(rc==n48scan::kOk){vrr_frame_locked();gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
    else if(fmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"DP frame not submitted",true);   // 0.0.997: the buffer on screen keeps its format
   }
  }
@@ -2936,7 +2939,7 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
             gDcn.tag="dp-pair-flip";
             rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,(uint32_t)slotIn,gScan.pitchPx,id,now_ns(),target);
             if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
-            if(rc==kOk){gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
+            if(rc==kOk){vrr_frame(0u);gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
             else{++gScan.refused;if(wantFmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"pair present not submitted",true);}   // 0.0.997
             break;
         }
@@ -2965,6 +2968,7 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 		if (fr != DCN41_OK) { gScan.tbl = saved; gScan.refused++; N48LOG("n48scan: Present of slot %llu refused by the flip layer (%d)", (unsigned long long)slotIn, fr);
 			if (wantFmt != scan_fmt_effective_locked(gScanFmtLast)) (void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast), false, "present not flipped", true);   // 0.0.997: the buffer on screen keeps its format
 			rc = kNotReady; break; }
+		vrr_frame(0u);   // 0.1.149: a variable range ends its stretched blank here too (a foreign main monitor's frames)
 		gScan.presentSeq = id;
 		gScanFmtLast = reqFmt;   // 0.0.996: what is on screen from now
 		out[0] = id; out[1] = target; out[2] = gScan.vupdates;
@@ -4807,6 +4811,7 @@ bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yie
 #include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
 #include "navi48_dp2_hdmic.inc"   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
 #include "navi48_dp2_cursor.inc"   // 0.1.133: the second display's hardware cursor (the nub's cursor hook)
+#include "navi48_vrr_tick.inc"   // 0.1.149: the VRR decision for every DisplayPort monitor (own tick)
 
 // 0.1.48 (S3 resume): the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
 // on its connector, training, stream) and then the plane on buffer A (`plane`, `show`). The plane record stays HELD for the boot and
@@ -5301,6 +5306,7 @@ uint32_t scanXPresent(uint32_t inst, uint64_t slotId, uint64_t flags, uint64_t o
 	SXEnv env(*d);
 	firstFaultSample(n48firstfault::BeforePresent,inst,slotId,0,0);
 	const uint32_t rc=n48scanx::present(env, *d, gSX[inst], slotId, flags, out);
+	if (rc == 0u && d->otgInst == 1u) vrr_frame(1u);   // 0.1.149: the second DisplayPort display's variable range
 	firstFaultSample(n48firstfault::AfterPresent,inst,slotId,rc==0?out[0]:0,rc);
 	return rc;
 }

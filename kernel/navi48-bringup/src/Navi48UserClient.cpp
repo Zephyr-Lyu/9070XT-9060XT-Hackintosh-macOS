@@ -941,6 +941,7 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 	                                selector != kNavi48SelDmubPspLoad &&   // D2: PSP ring only, no scanout/DCN write
 	                                selector != kNavi48SelDmubBoot &&   // D3: DMCUB windows/mailbox only, no scanout
 	                                selector != kNavi48SelDpTimingKeys &&   // 795: two IORegistry properties, register reads only
+	                                selector != kNavi48SelVrr &&   // 0.1.145: OTG0 V total range only (scan lock)
 	                                selector != kNavi48SelCursorTest &&   // 0.1.134: cursor planes only (own locks)
 	                                selector != kNavi48SelThermalRead &&   // 885: read-only reading under the retained DisplayPort owner (its own single flight)
 	                                selector != kNavi48SelDp2);   // 853: its own single flight (the transition flag); must work while the DisplayPort owner is retained
@@ -955,6 +956,14 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 		if (n48dcn::dp160TransportReadiness(&out)) return kIOReturnBadArgument;
 		memcpy(args->structureOutput, &out, sizeof(out)); args->structureOutputSize = sizeof(out);
 		return kIOReturnSuccess;
+	}
+	case kNavi48SelVrr: {   // 0.1.145
+		if (args->scalarInputCount != 4 || args->structureInputSize || args->scalarOutputCount != 8) return kIOReturnBadArgument;
+		uint64_t out[8] = {};
+		const uint32_t bad = n48dcn::vrrExperiment(static_cast<uint32_t>(args->scalarInput[0]), static_cast<uint32_t>(args->scalarInput[1]),
+		                                           static_cast<uint32_t>(args->scalarInput[2]), static_cast<uint32_t>(args->scalarInput[3]), out);
+		for (int i = 0; i < 8; i++) args->scalarOutput[i] = out[i];
+		return bad == 0u ? kIOReturnSuccess : bad == 2u ? kIOReturnNotReady : bad == 3u ? kIOReturnBusy : kIOReturnBadArgument;
 	}
 	case kNavi48SelCursorTest: {   // 0.1.134
 		if (args->scalarInputCount != 2 || args->structureInputSize || args->scalarOutputCount != 2 || args->scalarInput[0] > 1 ||
