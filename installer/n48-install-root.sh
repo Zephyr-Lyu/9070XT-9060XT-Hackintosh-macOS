@@ -406,6 +406,12 @@ verify_payload() {   # $1 release dir: every file listed in SHA256SUMS must matc
       h=${line%%  *}; f=${line#*  }
       [ "$(openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}')" = "$h" ] || { echo "rdna4: ERROR: $f does not match the release file list" >&2; exit 1; }
     done < SHA256SUMS ) || die "the release files were changed after it was built: refusing"
+  # the install copies by pattern (Extensions/*.kext, LaunchDaemons/*.plist, ...): a payload file the list does not name would be
+  # installed unchecked, so it is refused too (Finder's .DS_Store aside). Every release up to rc7l lists its whole payload.
+  if [ -d "$rel/payload" ]; then
+    extra=$(cd "$rel" && find payload \( -type f -o -type l \) ! -name .DS_Store | awk 'FILENAME == "SHA256SUMS" { listed[substr($0, index($0, "  ") + 2)] = 1; next } !($0 in listed)' SHA256SUMS - | head -5)
+    [ -z "$extra" ] || die "the release has files its file list does not name ($(printf '%s' "$extra" | tr '\n' ' ')): refusing"
+  fi
   log "release files verified"
 }
 preconditions() {   # shared by plan and install; touches nothing
