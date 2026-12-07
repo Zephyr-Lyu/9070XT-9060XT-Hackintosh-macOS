@@ -6924,10 +6924,41 @@ static BOOL n48refl_stage(id dev, id fn, NSArray **bindings, NSArray **arguments
     if (!b) return NO;
     *bindings = b; *arguments = b; return YES;
 }
-static MTLRenderPipelineReflection *n48refl_render(id dev, id vf, id ff) {
+// Metal 285 (7 Dec 2026): League of Legends black / broken picture, real cause. Apple's render pipeline reflection lists the buffers of the
+// pipeline's VERTEX DESCRIPTOR among the vertex arguments / bindings: "vertexBuffer.<n>" (buffer type, index n, read only), one per buffer the
+// descriptor's attributes at the shader's active inputs read. LoL (LeagueofLegends 0x101973570, read offline from the binary) builds a mask
+// from exactly those names (bit n for every active "vertexBuffer." argument) when it creates a pipeline with its dummy loading descriptor,
+// and at draw time removes every attribute whose bit is not set from the mesh's real descriptor. Our reflection had no such entries: mask 0,
+// every attribute removed, the draw-time pipelines had an EMPTY descriptor (Metal 282-284 then borrowed the dummy layouts = blocky picture).
+// Kill: /private/tmp/n48m-novbarg285 (no vertexBuffer entries, as before).
+static NSArray *n48refl285_vbufs(id vf, MTLVertexDescriptor *vd) {
+    if (!vf || !vd || access("/private/tmp/n48m-novbarg285", F_OK) == 0) return nil;
+    uint32_t used = 0; NSUInteger stride[31] = { 0 };
+    @try {
+        for (MTLVertexAttribute *a in [(id<MTLFunction>)vf vertexAttributes]) {
+            if (!a.isActive || a.attributeIndex >= 31) continue;
+            MTLVertexAttributeDescriptor *x = vd.attributes[a.attributeIndex];
+            if (!x || x.format == MTLVertexFormatInvalid || x.bufferIndex >= 31) continue;
+            used |= 1u << x.bufferIndex; stride[x.bufferIndex] = vd.layouts[x.bufferIndex].stride;
+        }
+    } @catch (NSException *e) { N48_ONCE("Metal 285: exception %s reading the vertex attributes; no vertexBuffer entries", e.reason.UTF8String ?: "?"); return nil; }
+    if (!used) return nil;
+    NSMutableArray *out = [NSMutableArray array];
+    for (uint32_t n = 0; n < 31; n++) if (used & (1u << n)) {
+        N48ARBinding *b = [[N48ARBinding alloc] init];
+        b->_n = [NSString stringWithFormat:@"vertexBuffer.%u", n]; b->_idx = n; b->_len = 1; b->_type = MTLBindingTypeBuffer; b->_acc = MTLBindingAccessReadOnly;
+        b->_size = stride[n]; b->_align = 4; b->_bdt = MTLDataTypeNone;
+        [out addObject:b];
+    }
+    static _Atomic int told285; if (atomic_fetch_add(&told285, 1) < 3) N48LOG("Metal 285: reflection lists %lu vertex-descriptor buffer(s) (vertexBuffer.n)", (unsigned long)out.count);
+    return out;
+}
+static MTLRenderPipelineReflection *n48refl_render(id dev, id vf, id ff, MTLVertexDescriptor *vd) {
     if (!n48refl_on()) return nil;
     NSArray *vb = nil, *va = nil, *fb = @[], *fa = @[];
     if (!n48refl_stage(dev, vf, &vb, &va) || (ff && !n48refl_stage(dev, ff, &fb, &fa))) return nil;
+    NSArray *vbuf285 = n48refl285_vbufs(vf, vd);
+    if (vbuf285.count) { va = [va arrayByAddingObjectsFromArray:vbuf285]; vb = [vb arrayByAddingObjectsFromArray:vbuf285]; }
     N48FnReflection *r = [[N48FnReflection alloc] init];
     if (!r) return nil;
     r->_vb = vb; r->_va = va; r->_fb = fb; r->_fa = fa;
@@ -7271,6 +7302,7 @@ static BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL need
     uint32_t _m59PushSize; // indirect draws cannot supply a host-built push block
     BOOL _m3Heap;
     // Metal 52 END rpso_ivar
+    BOOL _b284;   // Metal 284: the vertex layout was borrowed (Metal 282/283)
     VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed;
     VkPipelineColorBlendAttachmentState _cba[8]; uint32_t _na; char _vep[128], _fep[128];
     NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _fallback;
@@ -7296,7 +7328,7 @@ static BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL need
 - (BOOL)n48IndirectReady;
 - (BOOL)n48Heap;
 // Metal 52 END rpso_api
-- (const uint32_t *)needBindings; - (uint32_t)nNeed;
+- (const uint32_t *)needBindings; - (uint32_t)nNeed; - (BOOL)n48Borrowed284;
 - (BOOL)fetch; - (uint32_t)fetchMax;
 - (const char *)n48VName; - (const char *)n48FName;
 @end
@@ -7826,6 +7858,48 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     // Vertex input: for every SPIR-V input Location, the descriptor's attribute of that index (format, offset, bufferIndex) and its
     // buffer layout (stride, step function). A Location without a descriptor attribute reads binding 31 (stride 0, a null buffer).
     MTLVertexDescriptor *vd = d.vertexDescriptor; BOOL dummy = NO;
+    // Metal 282 (7 Dec 2026): LoL black scene. At draw time the game re-creates pipelines whose vertex function has [[stage_in]] inputs
+    // WITHOUT a vertex descriptor (newRenderPipelineStateWithDescriptor:error:), after creating the same vertex function with a full descriptor
+    // during loading. Those inputs were fed zeros = every vertex at the origin = nothing drawn. Remember the last complete descriptor per vertex
+    // function (bitcode sha) and use it when a later pipeline of the same function has none. Kill: /private/tmp/n48m-novd282 (old behaviour).
+    // Metal 283: key by (vertex, fragment) function pair first (LoL builds up to ~200 pipelines per vertex function during loading; "last per
+    // vertex function" picked a wrong layout = tangled geometry), vertex function second; log how many distinct layouts each vertex function had.
+    if (rv && rv->nva > 0 && access("/private/tmp/n48m-novd282", F_OK) != 0) {
+        BOOL complete = vd != nil;
+        for (int i = 0; complete && i < rv->nva; i++) { MTLVertexAttributeDescriptor *a = vd.attributes[rv->va[i].location]; if (!a || a.format == MTLVertexFormatInvalid) complete = NO; }
+        BOOL none = YES;
+        for (int i = 0; vd && none && i < rv->nva; i++) { MTLVertexAttributeDescriptor *a = vd.attributes[rv->va[i].location]; if (a && a.format != MTLVertexFormatInvalid) none = NO; }
+        NSString *vsha = n48_fn_sha(d.vertexFunction), *fsha = d.fragmentFunction ? n48_fn_sha(d.fragmentFunction) : @"-";
+        static NSMutableDictionary<NSString *, MTLVertexDescriptor *> *vd282, *vdpair283; static NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *sig283;
+        static NSLock *lk282; static dispatch_once_t o282;
+        dispatch_once(&o282, ^{ vd282 = [NSMutableDictionary dictionary]; vdpair283 = [NSMutableDictionary dictionary]; sig283 = [NSMutableDictionary dictionary]; lk282 = [NSLock new]; });
+        NSString *(^sigOf)(MTLVertexDescriptor *) = ^NSString *(MTLVertexDescriptor *x) {
+            NSMutableString *g = [NSMutableString string]; uint32_t used = 0;
+            for (int i = 0; i < rv->nva; i++) { MTLVertexAttributeDescriptor *a = x.attributes[rv->va[i].location];
+                [g appendFormat:@"L%u:f%lu/b%lu/o%lu ", rv->va[i].location, (unsigned long)a.format, (unsigned long)a.bufferIndex, (unsigned long)a.offset]; if (a.bufferIndex < 31) used |= 1u << a.bufferIndex; }
+            for (int q = 0; q < 31; q++) if (used & (1u << q)) [g appendFormat:@"B%d:s%lu/f%lu/r%lu ", q, (unsigned long)x.layouts[q].stride, (unsigned long)x.layouts[q].stepFunction, (unsigned long)x.layouts[q].stepRate];
+            return g; };
+        NSString *pk = vsha && fsha ? [vsha stringByAppendingFormat:@"|%@", fsha] : nil;
+        if (vsha && complete) {
+            MTLVertexDescriptor *c = [vd copy]; NSString *g = sigOf(vd);
+            [lk282 lock];
+            if (vd282.count < 8192) vd282[vsha] = c;
+            if (pk && vdpair283.count < 16384) vdpair283[pk] = c;
+            NSMutableSet *ss = sig283[vsha]; if (!ss && sig283.count < 8192) { ss = [NSMutableSet set]; sig283[vsha] = ss; } if (ss.count < 64) [ss addObject:g];
+            [lk282 unlock];
+        } else if (vsha && none) {   // only a pipeline with NO attribute at all borrows: a partial descriptor is the application's own choice
+            [lk282 lock]; MTLVertexDescriptor *b = pk ? vdpair283[pk] : nil; const char *how = "pair"; if (!b) { b = vd282[vsha]; how = "vertex"; }
+            NSSet *ss = [sig283[vsha] copy]; [lk282 unlock];
+            static _Atomic int told282; const int nt = atomic_fetch_add(&told282, 1);
+            if (nt < 60) {
+                NSMutableString *all = [NSMutableString string]; for (NSString *x in ss) [all appendFormat:@"{%@} ", x];
+                N48LOG("Metal 283: %s (%d inputs) no vertex descriptor (desc vd %s %s): %s; borrowed by %s: {%s}; this vertex fn had %lu layout(s): %s",
+                       d.vertexFunction.name.UTF8String ?: "?", rv->nva, vd ? "set-empty" : "nil", vd ? object_getClassName(vd) : "-", b ? "BORROW" : "nothing to borrow", b ? how : "-",
+                       b ? sigOf(b).UTF8String : "", (unsigned long)ss.count, all.UTF8String);
+            }
+            if (b) { vd = b; _b284 = YES; }
+        }
+    }
     for (int i = 0; rv && i < rv->nva; i++) {
         uint32_t loc = rv->va[i].location;
         MTLVertexAttributeDescriptor *a = vd ? vd.attributes[loc] : nil;
@@ -7851,6 +7925,25 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
             _via[_nvia++] = (VkVertexInputAttributeDescription){ loc, (uint32_t)bi, vf, (uint32_t)a.offset };
         } else {
             N48LOG("pipeline: WARN shader input location %u has no vertex-descriptor attribute: reads a zero-stride null binding", loc);
+            // Metal 281 (7 Dec 2026, diagnostic only): LoL black scene. What the descriptor really holds when a shader input has no attribute.
+            if (!dummy) {
+                static _Atomic int told281; const int n281 = atomic_fetch_add(&told281, 1);
+                if (n281 < 40) {
+                    char s281[768]; int o281 = 0;
+                    o281 += snprintf(s281 + o281, sizeof s281 - o281, "vd=%s(%s) vfn=%s", vd ? "set" : "nil", vd ? object_getClassName(vd) : "-", d.vertexFunction.name.UTF8String ?: "?");
+                    for (int q = 0; vd && q < 31 && o281 < (int)sizeof s281 - 64; q++) {
+                        MTLVertexAttributeDescriptor *aq = vd.attributes[q];
+                        if (aq && aq.format != MTLVertexFormatInvalid) o281 += snprintf(s281 + o281, sizeof s281 - o281, " a%d=f%lu/b%lu/o%lu", q, (unsigned long)aq.format, (unsigned long)aq.bufferIndex, (unsigned long)aq.offset);
+                    }
+                    for (int q = 0; vd && q < 31 && o281 < (int)sizeof s281 - 64; q++) {
+                        MTLVertexBufferLayoutDescriptor *lq = vd.layouts[q];
+                        if (lq && lq.stride) o281 += snprintf(s281 + o281, sizeof s281 - o281, " l%d=s%lu/f%lu/r%lu", q, (unsigned long)lq.stride, (unsigned long)lq.stepFunction, (unsigned long)lq.stepRate);
+                    }
+                    o281 += snprintf(s281 + o281, sizeof s281 - o281, " inputs:");
+                    for (int q = 0; q < rv->nva && o281 < (int)sizeof s281 - 24; q++) o281 += snprintf(s281 + o281, sizeof s281 - o281, " %u/vk%d", rv->va[q].location, rv->va[q].format);
+                    N48LOG("Metal 281: missing vertex attribute: %s", s281);
+                }
+            }
             if (!dummy) { _vib[_nvib++] = (VkVertexInputBindingDescription){ 31, 0, VK_VERTEX_INPUT_RATE_VERTEX }; _need[_nneed++] = 31; dummy = YES; }
             _via[_nvia++] = (VkVertexInputAttributeDescription){ loc, 31, rv->va[i].format, 0 };
         }
@@ -7986,7 +8079,7 @@ N48_DNR(N48RenderPipelineState)
 // Metal 52 BEGIN rpso_impl: step E
 - (BOOL)n48Heap { return _m3Heap; }
 // Metal 52 END rpso_impl
-- (const uint32_t *)needBindings { return _need; } - (uint32_t)nNeed { return _nneed; }
+- (const uint32_t *)needBindings { return _need; } - (uint32_t)nNeed { return _nneed; } - (BOOL)n48Borrowed284 { return _b284; }
 - (id)device { return _dev; }
 - (NSString *)label { return _lbl; }
 - (void)setLabel:(NSString *)l { _lbl = [l copy]; }
@@ -8017,6 +8110,13 @@ static N48Buffer *n48_dummy_buffer(id dev) {
         if (!b) { NSError *e = nil; b = [[N48Buffer alloc] initWithDevice:dev length:65536 options:MTLResourceStorageModeShared error:&e];
                   if (b) memset([b contents], 0, 65536); else N48LOG("dummy buffer failed: %s", e.localizedDescription.UTF8String); }
     }
+    return b;
+}
+// Metal 284: 16 MiB of zeros for a borrowed vertex layout whose buffer the application did not bind (strided reads stay in range for
+// up to 1M vertices at 16 bytes).
+static N48Buffer *n48_zero284(id dev) {
+    static N48Buffer *b; static dispatch_once_t o;
+    dispatch_once(&o, ^{ b = (N48Buffer *)[dev newBufferWithLength:16u << 20 options:MTLResourceStorageModeShared]; if (b) memset([b contents], 0, 16u << 20); else N48LOG("Metal 284: zero buffer failed"); });
     return b;
 }
 static N48Texture *n48_dummy_texture(id dev) {
@@ -11349,6 +11449,17 @@ N48_ENCODER_NOOPS
     if (!vkp) { [_cb n48Fail:@"cannot build a pipeline variant for this draw"]; return NO; }
     const uint32_t *need = [_pso needBindings]; uint32_t nn = [_pso nNeed];
     for (uint32_t i = 0; i < nn; i++) if (need[i] != 31 && !_sv.buf[need[i]].b) {
+        // Metal 284 (7 Dec 2026): LoL draws with a borrowed-layout pipeline (282/283) without binding that layout's buffers; failing the
+        // whole command buffer lost every draw of the frame. For a borrowed layout: log what IS bound (first 40) and read zeros instead.
+        if ([_pso n48Borrowed284] && access("/private/tmp/n48m-nozero284", F_OK) != 0) {
+            static _Atomic int told284; if (atomic_fetch_add(&told284, 1) < 40) {
+                char m[512]; int o = 0;
+                for (int q = 0; q < 31 && o < 480; q++) if (_sv.buf[q].b) o += snprintf(m + o, sizeof m - o, " %d:%lu+%lu", q, (unsigned long)[(id<MTLBuffer>)_sv.buf[q].b length], (unsigned long)_sv.buf[q].off);
+                char nd[128]; int p = 0; for (uint32_t k = 0; k < nn && p < 110; k++) p += snprintf(nd + p, sizeof nd - p, " %u", need[k]);
+                N48LOG("Metal 284: borrowed-layout draw: buffer %u not bound; layout needs:%s; bound vertex-stage buffers:%s", need[i], nd, o ? m : " none");
+            }
+            continue;
+        }
         [_cb n48Fail:[NSString stringWithFormat:@"vertex buffer at index %u is read by the vertex descriptor but never bound", need[i]]]; return NO; }
     if (!n48_rt_check(_pso,&_sv,0,_cb) || !n48_rt_check(_pso,&_sf,1,_cb)) return NO; // M72
     if (n48_rt_has_pipeline(_pso)) _dcOn=NO; // mutable table snapshots must be refreshed
@@ -11458,6 +11569,7 @@ N48_ENCODER_NOOPS
     for (uint32_t i = 0; i < nn; i++) {
         N48Buffer *b; NSUInteger off;
         if (need[i] == 31) { b = n48_dummy_buffer(dev); off = 0; if (!b) { [_cb n48Fail:@"no dummy buffer"]; return NO; } [_cb n48Retain:b]; }
+        else if (!_sv.buf[need[i]].b) { b = n48_zero284(dev); off = 0; if (!b) { [_cb n48Fail:@"no zero buffer (284)"]; return NO; } [_cb n48Retain:b]; }   // Metal 284 (borrowed layout only, checked above)
         else { b = _sv.buf[need[i]].b; off = _sv.buf[need[i]].off; }
         VkBuffer vb = [b vkBuffer]; VkDeviceSize vo = off;
         if (!dyc || n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
@@ -13739,7 +13851,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
         MTLRenderPipelineReflection *r85 = (vb && n48glir_is(vb.bytes, vb.length)) ? n48glrefl_make(objc_getAssociatedObject(p85, &n48glrefl_key)) : nil;
         if (r85) *(MTLAutoreleasedRenderPipelineReflection *)refl = r85;
     } else if (p85 && refl) {   // Metal 140: a native Metal pipeline
-        MTLRenderPipelineReflection *r140 = n48refl_render(self, d.vertexFunction, d.fragmentFunction);
+        MTLRenderPipelineReflection *r140 = n48refl_render(self, d.vertexFunction, d.fragmentFunction, d.vertexDescriptor);
         if (r140) *(MTLAutoreleasedRenderPipelineReflection *)refl = r140;
     }
     return p85;
@@ -13753,7 +13865,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
     (void)opts;
     N48LOG("newRenderPipelineStateWithDescriptor:options:completionHandler:");
     NSError *e = nil; id p = [self n48NewPipeline:d error:&e];
-    if (h) h(p, (p && !atomic_load_explicit(&n48gl_live, memory_order_relaxed)) ? n48refl_render(self, d.vertexFunction, d.fragmentFunction) : nil, e);   // Metal 140
+    if (h) h(p, (p && !atomic_load_explicit(&n48gl_live, memory_order_relaxed)) ? n48refl_render(self, d.vertexFunction, d.fragmentFunction, d.vertexDescriptor) : nil, e);   // Metal 140
 }
 
 // Diagnostic: name any selector Metal sends that we (and our superclasses) do not implement, before the

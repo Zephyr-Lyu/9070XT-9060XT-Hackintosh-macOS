@@ -7,7 +7,9 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7l.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7m.dmg`).
+> **New in rc7m:** **League of Legends draws correctly** (Metal 285): pipeline reflection now lists the vertex-descriptor
+> buffers (`vertexBuffer.N`) as Apple's driver does, so the game no longer switches its vertex inputs off. Off: `/private/tmp/n48m-novbarg285`.
 > **New in rc7l:** **Safari uses the card with `authenticated-root` ON**: drawing and H.264 / HEVC decoding work on a sealed
 > system (no Recovery step, no snapshot). Only AV1 / VP9 in Safari still need it disabled. On / off: RDNA4 Settings or RDNA4 Control.
 > **HDR, 10-bit desktop, colours, rotation, fans, switches:** how to turn them on and tune them is in [Settings guide](#settings-guide-what-you-can-change).
@@ -29,6 +31,8 @@
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> **rc7m'de yeni:** **League of Legends doğru çiziliyor** (Metal 285): oyun, Metal'in yansıma (reflection) yanıtında olmayan köşe
+> girdilerini kapatıyordu; artık `vertexBuffer.N` girdileri Apple sürücüsündeki gibi listeleniyor. Kapatmak: `/private/tmp/n48m-novbarg285`.
 > **rc7l'de yeni:** Safari `authenticated-root` açıkken de ekran kartında çizer ve H.264 / HEVC'yi kartta çözer (mühürlü sistem,
 > Kurtarma adımı yok). Aç / kapat: RDNA4 Settings ya da RDNA4 Control.
 > **HDR, 10 bit masaüstü, renkler, döndürme, fanlar, anahtarlar:** nasıl açılıp ayarlandığı [Settings guide](#settings-guide-what-you-can-change) bölümünde (Türkçesi ve Çincesi de var).
@@ -488,6 +492,9 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - Display rotation 90 / 180 / 270 (rc7k; RDNA4FB 0.0.56, 0.0.57).
 - Safari with `authenticated-root` ON (rc7l): drawing and H.264 / HEVC on the card through a second name of the drivers under the
   CoreTypes firmlink (hard links, no copy); installer + boot guard + RDNA4 Settings / Control switch + RDNA4 Report `safari.txt`.
+- League of Legends picture (rc7m; Metal 285): the game builds each pipeline with reflection and keeps only the vertex attributes
+  whose buffer appears as a `vertexBuffer.N` argument; ours listed none, so every attribute was dropped. Reflection now adds one
+  read-only buffer argument per vertex-descriptor buffer the vertex function uses. Off: `/private/tmp/n48m-novbarg285`.
 - A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
   frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
