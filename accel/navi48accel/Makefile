@@ -9,26 +9,29 @@ DEPLOY  := 11.0
 SDK     := $(shell xcrun --sdk macosx --show-sdk-path)
 MKSDK   := ../../../src/RDNA4FB/MacKernelSDK
 LAYOUT  := ../ioaccel-layout
+# ioaccel-layout's output for this Mac (see ../ioaccel-layout/README.md); not in the repository
+LAYOUT_GEN ?= $(LAYOUT)/generated
+export LAYOUT_GEN
 BUILD   := build
 KEXT    := $(BUILD)/$(PRODUCT).kext
 EXEC    := $(KEXT)/Contents/MacOS/$(PRODUCT)
 GEN     := $(BUILD)/gen
-COMMON  := -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) -I$(MKSDK)/Headers -Isrc -I$(GEN) -I$(LAYOUT)/generated \
+COMMON  := -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) -I$(MKSDK)/Headers -Isrc -I$(GEN) -I$(LAYOUT_GEN) \
   -mmacosx-version-min=$(DEPLOY) -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT \
   -D_FORTIFY_SOURCE=0 -nostdinc -fno-builtin -fno-common -fno-stack-protector -mkernel -fapple-kext -Wall -Os -g
 CXXFLAGS := $(COMMON) -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors
 LDFLAGS := -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) \
   -nostdlib -Xlinker -kext -L$(MKSDK)/Library/x86_64 -lkmodc++ -lkmod -Wl,-no_deduplicate
-GENHDR  := $(LAYOUT)/generated/IOAccelFamily2_decl.h
+GENHDR  := $(LAYOUT_GEN)/IOAccelFamily2_decl.h
 
 all: $(KEXT) gates
 
 # the generated declarations must be fresh: gen_header.py output == the committed header (gate C's input)
-$(GEN)/n48_gate.inc: gates/gen_gate.py gates/common.py gates/leaves.py $(LAYOUT)/generated/model.json $(LAYOUT)/generated/forwarded.json
+$(GEN)/n48_gate.inc: gates/gen_gate.py gates/common.py gates/leaves.py $(LAYOUT_GEN)/model.json $(LAYOUT_GEN)/forwarded.json
 	@mkdir -p $(GEN)
 	python3 gates/gen_gate.py $@
 
-$(GEN)/n48_tramp.inc: gates/gen_tramp.py gates/gen_gate.py gates/common.py gates/leaves.py $(LAYOUT)/generated/slots.json $(LAYOUT)/generated/forwarded.json $(LAYOUT)/gen_header.py
+$(GEN)/n48_tramp.inc: gates/gen_tramp.py gates/gen_gate.py gates/common.py gates/leaves.py $(LAYOUT_GEN)/slots.json $(LAYOUT_GEN)/forwarded.json $(LAYOUT)/gen_header.py
 	@mkdir -p $(GEN)
 	python3 gates/gen_tramp.py $@
 
@@ -52,9 +55,11 @@ $(KEXT): $(BUILD)/accel.o $(BUILD)/kmod_info.o Info.plist
 	@echo "Built $(KEXT)"
 
 # gates A and B on the LINKED kext, gate C = the static_asserts already compiled into the object (sizes, slot arithmetic) + the header freshness check
+# Gate B reads the kernel collections' export lists: it needs C64_WORK (see ../ioaccel-layout/README.md). Without it the
+# gates are skipped with a note, and the kext is still built.
 gates: $(KEXT)
-	python3 gates/gate_link.py $(EXEC) $(BUILD)/accel.o
-	python3 gates/layout_gate_host.py $(EXEC)
+	@if [ -z "$$C64_WORK" ]; then echo "gates: skipped (set C64_WORK to check the kext's imports against this Mac's kernel collections)"; else \
+	  python3 gates/gate_link.py $(EXEC) $(BUILD)/accel.o && python3 gates/layout_gate_host.py $(EXEC); fi
 
 test:
 	$(MAKE) -C tests all

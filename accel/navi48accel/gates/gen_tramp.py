@@ -11,7 +11,7 @@ sys.path.insert(0, LAYOUT)
 import gen_header as G
 
 def slots_json():
-    return json.load(open(os.path.join(LAYOUT, 'generated', 'slots.json')))['classes']
+    return json.load(open(os.path.join(GENERATED, 'slots.json')))['classes']
 
 def visible(SJ, c, i):
     while c in SJ:

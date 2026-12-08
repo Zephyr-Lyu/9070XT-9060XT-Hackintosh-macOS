@@ -1,15 +1,18 @@
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAYOUT = os.path.abspath(os.path.join(HERE, '../../ioaccel-layout'))
+# What ioaccel-layout generates from YOUR Mac's kernel collections (Apple-derived: never committed). Default: <layout>/generated;
+# the Makefile passes LAYOUT_GEN when it lives elsewhere.
+GENERATED = os.path.abspath(os.environ.get('LAYOUT_GEN') or os.path.join(LAYOUT, 'generated'))
 sys.path.insert(0, LAYOUT)
 sys.path.insert(0, HERE)
 from leaves import LEAVES, OSDEFINE_SLOTS, TRAMP, HAND, EXPECT_CLASSES, EXPECT_SLOTS, NEGATIVE_CLASS, FB_LEAF, FB_EXTRA, FB_PURE
 
 def model():
-    return json.load(open(os.path.join(LAYOUT, 'generated', 'model.json')))['classes']
+    return json.load(open(os.path.join(GENERATED, 'model.json')))['classes']
 
 def forwarded():
-    return json.load(open(os.path.join(LAYOUT, 'generated', 'forwarded.json')))
+    return json.load(open(os.path.join(GENERATED, 'forwarded.json')))
 
 def override_slots(leaf, parent, extra, C=None, fwd=None):
     """Expected DEFINED (overridden) slots of the leaf's vtable: OSDefine slots + the parent's pure slots + the parent's forwarded slots + extras."""

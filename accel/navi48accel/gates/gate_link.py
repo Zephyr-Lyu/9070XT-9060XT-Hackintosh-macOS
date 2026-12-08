@@ -64,14 +64,14 @@ def gate_c():
     problems = []
     tmp = tempfile.mkdtemp(prefix='n48gen')
     import shutil
-    shutil.copyfile(os.path.join(LAYOUT, 'generated', 'model.json'), os.path.join(tmp, 'model.json'))
+    shutil.copyfile(os.path.join(GENERATED, 'model.json'), os.path.join(tmp, 'model.json'))
     env = dict(os.environ, C64_LAYOUT_OUT=tmp)
     r = subprocess.run([sys.executable, os.path.join(LAYOUT, 'gen_header.py')], env=env, capture_output=True, text=True)
     if r.returncode:
         problems.append('gen_header.py failed: ' + r.stderr[-300:])
     else:
         a = open(os.path.join(tmp, 'IOAccelFamily2_decl.h'), 'rb').read()
-        b = open(os.path.join(LAYOUT, 'generated', 'IOAccelFamily2_decl.h'), 'rb').read()
+        b = open(os.path.join(GENERATED, 'IOAccelFamily2_decl.h'), 'rb').read()
         if a != b:
             problems.append('generated/IOAccelFamily2_decl.h is STALE (regenerating gives a different file): run tools/native/ioaccel-layout/gen_header.py')
         else:

@@ -53,18 +53,33 @@ Run on the 0.1.1 release with the three components above, it reproduces the publ
    `shasum -a 256 RDNA4-macOS-0.1.2.dmg`.
 2. **The installer's files.** Open the DMG and run, inside `RDNA4 Install.app/Contents/Resources/Installer`:
    `shasum -a 256 -c SHA256SUMS` (every line must say OK; the installer does the same before it starts).
-3. **The kernel driver against this source.** Build it at the release's commit and compare the machine code:
+3. **The drivers against this source.** Build them at the release's commit and compare the machine code with the
+   files in the DMG (`P` = `/Volumes/RDNA4 0.1.2/RDNA4 Install.app/Contents/Resources/Installer/payload`):
 
    ```bash
    git checkout v0.1.2
    make -C kernel/navi48-bringup MKSDK=/path/to/MacKernelSDK
-   tools/release/same-code.sh kernel/navi48-bringup/build/Navi48Bringup.kext \
-     "/Volumes/RDNA4 0.1.2/RDNA4 Install.app/Contents/Resources/Installer/payload/EFI-Kexts/Navi48Bringup.kext"
+   tools/release/same-code.sh kernel/navi48-bringup/build/Navi48Bringup.kext "$P/EFI-Kexts/Navi48Bringup.kext"
+   make -C framebuffer/rdna4fb MKSDK=/path/to/MacKernelSDK
+   tools/release/same-code.sh framebuffer/rdna4fb/build/RDNA4FB.kext "$P/Extensions/RDNA4FB.kext"
    ```
 
-   The two files' SHA-256 differ (a kext built with debug information gets a new UUID on every build), so
-   `same-code.sh` compares the disassembled instructions without their addresses. For 0.1.2 the result is `SAME CODE`:
-   the published kernel driver is exactly what this repository's source compiles to.
+   The build files of RDNA4FB and Navi48Accel were fixed after v0.1.2 (they pointed at developer-only folders), and
+   their sources changed since only in comments: for 0.1.2, build those two from `main`.
+
+   Builds with debug information get a new UUID every time, so their SHA-256 never match. `same-code.sh` compares the
+   disassembled instructions without their addresses (and without the build date / time some code embeds);
+   `same-functions.py` does the same function by function and names any function that differs.
+
+   | Binary in 0.1.2 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.158 | `kernel/navi48-bringup` | SAME CODE |
+   | `RDNA4FB.kext` 0.0.60 | `framebuffer/rdna4fb` | SAME CODE (249 / 249 functions) |
+   | `Navi48Accel.kext` 0.0.25 | `accel/navi48accel` (needs the layout of your Mac's Apple accelerator family first: `accel/ioaccel-layout/README.md`) | SAME CODE (343 / 343 functions) |
+   | `Navi48Metal.bundle` executable | `metal/navi48metal` (`clang` line in `build.sh`) | SAME CODE (2762 / 2762 functions) |
+
+   The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
+   `translator/` and are not compared yet.
 
 ## Limits
 

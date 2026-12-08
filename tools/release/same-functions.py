@@ -22,7 +22,7 @@ import sys
 
 ADDR = re.compile(r"0x[0-9a-f]+")
 # __TIME__ / __DATE__ strings that a build embeds: the same source built a minute later differs only there
-STAMP = re.compile(r'"(?:\d\d:\d\d:\d\d|[A-Z][a-z]{2} [ \d]\d \d{4})"')
+STAMP = re.compile(r'"(?:\d\d:\d\d:\d\d|[A-Z][a-z]{2} +\d{1,2} \d{4})"')
 
 
 def binary(path):
