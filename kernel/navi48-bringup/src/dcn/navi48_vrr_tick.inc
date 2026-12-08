@@ -62,9 +62,13 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	if (gDcn.dev && gDcn.armed && amdgpu::native_s1b_state().gate == n48native::kGateOn) {
 		__atomic_store_n(&gVrrProg, 1u, __ATOMIC_SEQ_CST);
-		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); }
-		else ++gVrrBusyLooks;      // an operation holds the display: it turns the ranges off itself; next look
+		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); }   // 0.1.154: hdr2Look = the second display's HDR packet
+		else { ++gVrrBusyLooks;    // an operation holds the display: it turns the ranges off itself; next look
+			if (hdr2InsideVideoHold()) hdr2Look(); }   // 0.1.154: the holder is the video engine: the second display's HDR packet still follows macOS
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
+		// 0.1.154: HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the
+		// VRR bracket: the HDR look takes the display operation lock itself and decides "stable" from the foreign rate engine's state.
+		if (dpMainForeign() && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
 	}
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	uint64_t deadline = 0; clock_interval_to_deadline(500, kMillisecondScale, &deadline);

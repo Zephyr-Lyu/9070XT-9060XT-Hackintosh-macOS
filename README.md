@@ -7,11 +7,17 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.1.dmg`).
+> **New in 0.1.1:** **HDR on every DisplayPort monitor that offers it**, not only on the reference 4K monitor: the **second display**
+> gets its own High Dynamic Range switch (checked on an RX 9070 XT with a DisplayHDR 400 monitor), and **any main monitor** on
+> DisplayPort gets HDR10 modes on its own rate list (built and installed, not yet tried with such a monitor as the main display).
+> The monitor's EDID must announce HDR10; HDMI monitors: not yet. Kernel 0.1.154, RDNA4FB 0.0.60, Navi48Accel 0.0.24.
+> Already on 0.1.0: RDNA4 Install -> Update, restart once.
 > **New in 0.1.0** (the first release without "rc"): **YouTube / browser AV1 video that stuttered or dropped to 480p** is fixed (plug-in 0.2.2 decodes AV1 "intra
 > block copy" pictures instead of refusing them). **The card's real name in Metal** (an RX 9060 XT no longer shows as "RX 9070 XT",
-> Metal 286). The aerial wallpaper / screen saver gets the card. **Sleep, experimental and off by default:** real sleep on an
-> RX 9060 XT (tester: three sleeps in a row in one boot, ~3.5 s each; kernel 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, one boot per try) and an opt-in for an
+> Metal 286). The aerial wallpaper / screen saver gets the card. **RX 9060 XT sleep problems fixed:** real sleep and wake work
+> on an RX 9060 XT (tester: three sleeps in a row in one boot, each wake ~3.5 s; kernel 0.1.152 / 0.1.153). Off by default; turn it on with
+> `sudo nvram navi48-s3=2 navi48-s3foreign=1` and restart (`navi48-s3=1` = one boot only). Also an opt-in for an
 > RX 9070 / 9070 XT whose main monitor is not the reference 4K one (`sudo nvram navi48-s3foreign=1`). Details: READ FIRST on the DMG.
 > **New in rc7n:** **Variable refresh rate (VRR / Adaptive-Sync / FreeSync)** on every DisplayPort monitor that offers it, main and
 > second display, detected from the monitor itself: turn Adaptive-Sync on in the monitor's menu, then System Settings > Displays >
@@ -40,10 +46,16 @@
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> **0.1.1'de yeni:** **HDR'yi sunan her DisplayPort monitörde HDR**, yalnızca referans 4K monitörde değil: **ikinci ekran** kendi
+> Yüksek Dinamik Aralık anahtarını alır (RX 9070 XT'de DisplayHDR 400 bir monitörle denendi), DisplayPort'taki **her ana monitör**
+> kendi hız listesinde HDR10 kiplerini alır (derlendi ve kuruldu, ana ekran olarak böyle bir monitörle henüz denenmedi).
+> Monitörün EDID'i HDR10 bildirmeli; HDMI monitörler: henüz yok. Çekirdek 0.1.154, RDNA4FB 0.0.60, Navi48Accel 0.0.24.
+> 0.1.0 kuruluysa: RDNA4 Install -> Update, bir kez yeniden başlatın.
 > **0.1.0'da yeni** ("rc" olmayan ilk sürüm): **YouTube / tarayıcıda takılan ya da 480p'ye düşen AV1 video** düzeldi (eklenti 0.2.2, AV1 "intra block copy"
 > karelerini reddetmek yerine kartta çözer). **Metal'de kartın gerçek adı** (RX 9060 XT artık "RX 9070 XT" görünmez, Metal 286).
-> Hareketli duvar kâğıdı / ekran koruyucu kartı kullanır. **Uyku, deneysel ve varsayılan kapalı:** RX 9060 XT gerçek uykudan uyanıyor
-> (test: aynı açılışta art arda 3 uyku, her biri ~3,5 sn; çekirdek 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, her deneme bir açılış) ve ana monitörü referans
+> Hareketli duvar kâğıdı / ekran koruyucu kartı kullanır. **RX 9060 XT uyku sorunları giderildi:** RX 9060 XT gerçek uykuya girip
+> uyanıyor (test: aynı açılışta art arda 3 uyku, her uyanış ~3,5 sn; çekirdek 0.1.152 / 0.1.153). Varsayılan kapalı; açmak için
+> `sudo nvram navi48-s3=2 navi48-s3foreign=1` yazıp yeniden başlatın (`navi48-s3=1` = yalnızca bir açılış). Ayrıca ana monitörü referans
 > 4K olmayan RX 9070 / 9070 XT için isteğe bağlı anahtar (`sudo nvram navi48-s3foreign=1`). Ayrıntı: DMG'deki READ FIRST.
 > **rc7n'de yeni:** **Değişken yenileme hızı (VRR / Adaptive-Sync / FreeSync)**: destekleyen her DisplayPort monitörde, ana ve ikinci
 > ekranda, monitörden kendisi algılanır: monitörün menüsünde Adaptive-Sync'i açın, sonra Sistem Ayarları > Ekranlar > Yenileme hızı >
@@ -93,11 +105,11 @@ script) or `vp09`. YouTube live streams have no AV1 version, they always come as
 like (rc5c). **Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz
 come back after about 10 seconds. If a wake ever ends with black screens, hold the power button to restart: that one next boot
 keeps the Mac awake, the boot after it sleeps again. Only one real sleep per boot: `sudo nvram navi48-s3one=1`. Turn sleep off
-with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: no sleep yet (never tested there).
+with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: sleep works since 0.1.0 (off by default; on: `sudo nvram navi48-s3=2 navi48-s3foreign=1`, restart).
 **Real sleep needs the monitor it was written for** (the 3840 x 2160 reference monitor as the main display). With any other main
 monitor the driver cannot light the display again after a sleep, so from rc6z on it does not let the Mac sleep there: Apple menu >
 Sleep turns the displays off, the Mac stays awake, a key or the mouse brings the picture back (before rc6z: black screen after the
-wake). Real sleep on other monitors is not written yet.
+wake). From 0.1.0 `sudo nvram navi48-s3foreign=1` allows real sleep there too (DisplayPort main monitor, HBR2 x 4).
 
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
 
@@ -128,10 +140,10 @@ da `vp09` görürsünüz. YouTube canlı yayınlarının AV1 sürümü yoktur, h
 **Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 10 saniyede geri gelir.
 Bir uyanma kara ekranla biterse güç tuşuna basılı tutup yeniden başlatın: sonraki tek açılış Mac'i uyutmaz, ondan sonraki yine
 uyutur. Açılış başına tek gerçek uyku: `sudo nvram navi48-s3one=1`. Uykuyu kapatmak: `sudo nvram navi48-s3=0` (yeniden başlatın),
-açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç denenmedi).
+açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku 0.1.0'dan beri çalışıyor (varsayılan kapalı; açmak: `sudo nvram navi48-s3=2 navi48-s3foreign=1`, yeniden başlatın).
 **Gerçek uyku, yazıldığı monitörü ister** (ana ekran olarak 3840 x 2160 başvuru monitörü). Başka bir ana monitörde sürücü uykudan
 sonra ekranı yeniden yakamıyor; bu yüzden rc6z'den itibaren orada Mac'i uyutmuyor: Elma menüsü > Uyku ekranları kapatır, Mac uyanık
-kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). Başka monitörlerde gerçek uyku henüz yazılmadı.
+kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). 0.1.0'dan beri `sudo nvram navi48-s3foreign=1` orada da gerçek uykuya izin verir (DisplayPort ana monitör, HBR2 x 4).
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT / RX 9060 XT)
 
@@ -207,8 +219,10 @@ Everything here is optional; the driver works without touching any of it. Comman
 
 ### Display: HDR, 10-bit, colours, rotation (RX 9070 / 9070 XT)
 
-HDR works on the **main DisplayPort monitor** when the monitor reports HDR (ST 2084) in its EDID. It is on by default since rc7k:
-nothing to install (RX 9060 XT: not tested yet).
+HDR works on **every DisplayPort monitor** that reports HDR10 (HDR static metadata with ST 2084) in its EDID: the main display
+(reference 4K monitor since rc7k; any other monitor since 0.1.1, not yet tried on screen) and, since 0.1.1, the **second display**
+(checked with a DisplayHDR 400 monitor). It is on by default: nothing to install. HDMI monitors: no HDR yet. Some monitors need
+HDR allowed in their own menu (OSD). RX 9060 XT: not tested yet.
 
 | What | How |
 |---|---|
@@ -219,6 +233,7 @@ nothing to install (RX 9060 XT: not tested yet).
 | **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
 | **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
 | **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
+| **HDR on the second display** (0.1.1) | Same switch, per display. Its HDR picture is sent as 8 bit; after a refresh-rate change HDR comes back about 5 seconds later. Off for the second display only: `sudo nvram navi48-hdr2=0`, then restart. Undo: `sudo nvram -d navi48-hdr2`. |
 
 **Tip:** a 4K monitor at "looks like 3008 x 1692" makes the desktop far heavier at 160 Hz (WindowServer draws 6016 x 3384 frames,
 more than a 160 Hz frame has time for). If the desktop or HDR stutters, choose the default 4K size in System Settings -> Displays.
@@ -253,8 +268,10 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 `/private/var/tmp/n48m-spv`, so the same app / view is never pink again. It is not a fault and needs no action.
 
 > **Türkçe - Ayarlar rehberi:** hepsi isteğe bağlı; sürücü bunlara dokunmadan da çalışır. Komutlar **Terminal**'e yazılır.
-> - **HDR aç / kapat** (RX 9070 / 9070 XT, ana DisplayPort monitör, monitör HDR bildiriyorsa; rc7k'dan beri varsayılan açık):
+> - **HDR aç / kapat** (RX 9070 / 9070 XT; HDR10 bildiren her DisplayPort monitör: ana ekran ve 0.1.1'den beri ikinci ekran; HDMI'da henüz yok; varsayılan açık):
 >   Sistem Ayarları -> Ekranlar -> monitörü seçin -> **Yüksek Dinamik Aralık**. Video oynarken de çalışır.
+> - **İkinci ekranda HDR** (0.1.1): aynı anahtar, ekran başına. Görüntü 8 bit gönderilir; yenileme hızı değişince HDR ~5 sn sonra geri gelir.
+>   Yalnızca ikinci ekran için kapatmak: `sudo nvram navi48-hdr2=0`, yeniden başlatın (geri almak: `sudo nvram -d navi48-hdr2`).
 > - **HDR renkleri daha canlı:** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. İlk sayı
 >   **doygunluk**, ikincisi **parlaklık** (yüzde; doygunluk 50-200, parlaklık 70-200; `100 100` = macOS'un çizdiği gibi).
 >   2 saniyede etkili olur, yeniden başlatma gerekmez. Normale dönmek: `rm /Users/Shared/RDNA4/hdr-vivid`.
@@ -278,8 +295,10 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 > kaydedilir, aynı uygulama / görünüm bir daha pembe olmaz. Hata değildir, bir şey yapmanız gerekmez.
 
 > **中文 - 设置指南：** 以下全部可选；不做任何更改驱动也能正常工作。命令在 **终端**（应用程序 -> 实用工具）中输入。
-> - **开 / 关 HDR**（RX 9070 / 9070 XT，主 DisplayPort 显示器，且显示器支持 HDR；自 rc7k 起默认开启）：
+> - **开 / 关 HDR**（RX 9070 / 9070 XT；所有声明 HDR10 的 DisplayPort 显示器：主屏，以及自 0.1.1 起的副屏；HDMI 暂不支持；默认开启）：
 >   系统设置 -> 显示器 -> 选择显示器 -> **高动态范围**。播放视频时也可切换。
+> - **副屏 HDR**（0.1.1）：同一个开关，每台显示器单独设置。画面以 8 位发送；更改刷新率后 HDR 约 5 秒后恢复。
+>   仅关闭副屏 HDR：`sudo nvram navi48-hdr2=0`，然后重启（恢复：`sudo nvram -d navi48-hdr2`）。
 > - **HDR 色彩更鲜艳：** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`。第一个数是
 >   **饱和度**，第二个是**亮度**（百分比；饱和度 50-200，亮度 70-200；`100 100` = 与 macOS 原样一致）。2 秒内生效，无需重启。
 >   恢复：`rm /Users/Shared/RDNA4/hdr-vivid`。
@@ -406,6 +425,8 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](#settings-guide-what-you-can-change).
+- HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. HDR with a main monitor other than the reference
+  4K one is built in but has not been tried on screen yet; the second display's HDR is sent as 8 bit. Reports are welcome (RDNA4 Report).
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
@@ -534,6 +555,13 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   on (port exchange), and asks a monitor still in standby again for up to 5 s. RX 9060 XT (tester, one DisplayPort monitor): one sleep
   per boot with `navi48-s3=1`, and three sleeps in a row in one boot with `navi48-s3=2` (each wake ~3.5 s); a second display and an
   HDMI main monitor are untested there.
+- HDR on every DisplayPort monitor (0.1.1; kernel 0.1.154, RDNA4FB 0.0.60, Navi48Accel 0.0.24): CoreDisplay shows the switch when
+  the EDID has an HDR static-metadata block with ST 2084, the framebuffer publishes an `IOFBTimingRange` with HDR10 and each mode
+  has a twin with the same detailed timing and dynamic range HDR10. Main display: a monitor's own list gets a twin per row once
+  its EDID came over AUX (RDNA4FB), and the kernel sends the HDR packet at the depth the link really runs. Second display: the
+  kernel nub lists a twin per row (`N48_DM4_HDR`, id bit 0x2000) once the aux kext says it answers them (`N48_DTR_AUX_HDR`);
+  Navi48Accel answers their timing and the range; the packet goes to the second link's own encoder (`dcn/navi48_dp2_hdr.inc`,
+  state in the kernel property `Navi48,HDR2`), 8 bpc, and is taken down before every operation on that link. Off: `navi48-hdr2=0`.
 - A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
   frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the
@@ -550,11 +578,9 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   the firmware's colour depth or at 8 bits per colour; in the second case the stream is set to 8 bits for that rate (example: a
   2560 x 1440 144 Hz monitor the firmware started at 10 bits on HBR2 now gets 144 Hz at 8 bits). Such rates not listed:
   `sudo nvram navi48-mainnodepth=1`.
-- Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
+- Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: works since 0.1.0, off by default (point 3). With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
-- Live-streaming sites with busy pages (Twitch, Kick: chat, emotes, their own players) still cost a lot of CPU in the browser and
-  in WindowServer, although the video itself is decoded on the card: these pages draw into many new surfaces every second.
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
   your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
   licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still

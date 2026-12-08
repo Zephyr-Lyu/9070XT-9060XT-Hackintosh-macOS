@@ -113,7 +113,6 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t vrrCopyCount();
 	void     vrrRecord(bool on, uint32_t id);
 	bool     vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r);   // 0.0.59: a foreign monitor's row at the top of its range
-	IOReturn vrrMainTiming(uint32_t id, IOTimingInformation *info);   // 0.0.59: a foreign monitor's Variable copy, timing from its row
 	IOReturn setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth);
 	uint64_t hdrChangedAtNs {0};
 	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
@@ -127,6 +126,8 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t hdrDecide(bool force);
 	bool     hdrOffered();
 	bool     hdrOn(uint32_t bit);
+	bool     twinsOn();   // 0.0.60: the HDR10 twins are listed (a foreign monitor's own list: only on DisplayPort)
+	IOReturn mainRowTiming(uint32_t id, bool variable, IOTimingInformation *info);   // 0.0.60: a foreign monitor's mode, timing from its row
 	void     hdrNote(char kind, IOSelect selector, uintptr_t value);
 	void     hdrPublishRange();
 	IOReturn setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth);

@@ -331,6 +331,7 @@ inline void fb4_single(const N48DispSnap *s, Fb4List *l) {
     l->m[0].flags = N48_DM4_VALID | N48_DM4_SAFE | N48_DM4_DEFAULT; l->m[0].htotal = 0u; l->m[0].vtotal = 0u; l->m[0].pixHz = s->pixHz;
 }
 typedef int (*fb4_mode_at_fn)(void *nub, uint32_t ordinal, N48DispMode4 *out);
+inline bool fb4_has_hdr(const Fb4List *l) { for (uint32_t i = 0; l && i < l->n && i < N48_DISP_MODES4_MAX; i++) if (l->m[i].flags & N48_DM4_HDR) return true; return false; }
 // Returns the number of rows the hook offered that were NOT taken (invalid or a repeated id): 0 for a clean list. Row 0 not being the snapshot = the single-mode list and 0xFFFFFFFF.
 inline uint32_t fb4_collect(const N48DispSnap *s, fb4_mode_at_fn at, void *nub, Fb4List *l) {
     fb4_single(s, l);
@@ -345,9 +346,12 @@ inline uint32_t fb4_collect(const N48DispSnap *s, fb4_mode_at_fn at, void *nub, 
         bool dup = false;
         for (uint32_t k = 0; k < l->n; k++) if (l->m[k].id == r.id) dup = true;
         if (dup || !fb4_row_ok(s, &r)) { dropped++; continue; }      // 0.0.11: also a drawing size larger than the plane
-        r.flags &= N48_DM4_VALID;                                                 // never Safe, never Default: macOS keeps starting in id 1
+        r.flags &= (N48_DM4_VALID | N48_DM4_VRR | N48_DM4_HDR | 0x00ff0000u);          // never Safe, never Default: macOS keeps starting in id 1 (0.0.24: the Variable / HDR10 marks stay, see below)
         l->m[l->n++] = r;
     }
+    // aux 0.0.24: the marks are used only when the bring-up kext lists HDR10 twins (it does so only for an aux that asked, N48_DTR_AUX_HDR). A list without one is
+    // answered exactly as aux 0.0.23 did: every extra row a plain row (Valid alone).
+    if (!fb4_has_hdr(l)) for (uint32_t i = 1u; i < l->n && i < N48_DISP_MODES4_MAX; i++) l->m[i].flags &= N48_DM4_VALID;
     return dropped;
 }
 // 0.0.11: does this row need the framebuffer's own aperture (its buffer is larger than the snapshot's)?

@@ -211,16 +211,25 @@ static void dpHdrTick(bool transition){
  const auto link=dpWantLink();
  const bool linkOk=link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60||link==n48dpwant::Link::Live160||
                    link==n48dpwant::Link::Live120||link==n48dpwant::Link::Live144;
- const bool stable=!transition&&linkOk&&__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u&&!__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE)&&
-                   !dpMainForeign()&&hw.video_on;
- const uint32_t vscWanted=(s.flags&n48dphdr::FlagVsc)?1u:0u;   // 0.0.995
- const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0&&gHdrVsc==vscWanted&&hw.vsc_on==(vscWanted!=0u);
+ // 0.1.154: a FOREIGN main monitor (any other DisplayPort monitor, any card). Its stream is the firmware's, on the connector the register
+ // accessors exchange with connector 1 (n48_portswap), so the packet registers are the same; "stable" = no rate change of its own engine
+ // (navi48_main_rate.inc, which turns the packet off itself before a change) and no sleep hold. The VSC SDP names the depth the stream
+ // really runs at (8 bpc after a rate the link carries only at 8, 0.1.116); a depth that is not understood = no VSC SDP.
+ // Before: never on a foreign monitor (macOS could not select HDR there: RDNA4FB listed no HDR10 modes on its list until 0.0.60).
+ const bool foreign=dpMainForeign();
+ uint32_t fBpc=0u;bool fOnePipe=false;
+ const bool fStable=foreign&&mainHdrLook(&fBpc,&fOnePipe);
+ const bool stable=!transition&&(foreign?fStable:linkOk)&&__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u&&!__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE)&&
+                   hw.video_on;
+ const uint32_t vscBpc=foreign?fBpc:10u;
+ const uint32_t vscWanted=((s.flags&n48dphdr::FlagVsc)&&(vscBpc==8u||vscBpc==10u||vscBpc==12u))?1u:0u;   // 0.0.995
+ const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0&&gHdrVsc==vscWanted&&hw.vsc_on==(vscWanted!=0u)&&(!vscWanted||gHdrVscBpc==vscBpc);
  const auto act=n48dphdr::decide(wanted,hwOn,same,stable,::now_ns(),__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE));
  if(have&&!__atomic_exchange_n(&gHdrLogged,1u,__ATOMIC_ACQ_REL))
   dpHdrPublish(wanted?"RDNA4FB answers: macOS wants HDR":"RDNA4FB answers: SDR (no HDR wanted)");
  if(act==n48dphdr::Act::None){gHdrSeenChanges=s.changes;
   // 0.1.139: HDR vividness while the packet is on and the link is stable (lockless look first: the lock only when something changes)
-  if(hwOn&&wanted&&stable&&!gVividDead){
+  if(hwOn&&wanted&&stable&&!gVividDead&&(!foreign||fOnePipe)){   // 0.1.154: a foreign mode on two pipes: no matrix (it would reach one half)
    const bool pair=gScan.dpPair.live;const uint32_t lv=vividLevel(),mask=pair?0x9u:0x1u;
    bool need=lv==kVividIdentity?gVividApplied!=0u:(gVividApplied!=lv||gVividMask!=mask);
    if(!need&&gVividApplied)for(uint32_t m=0;m<4u;++m)if(mask&(1u<<m)){const uint32_t v=dcn_rreg(&gDcn,vividModeReg(m));if(v==UINT32_MAX||(v&3u)!=gVividSet)need=true;}
@@ -238,15 +247,17 @@ static void dpHdrTick(bool transition){
  // 0.1.144: the packet itself (on, reload or off), shared by the video-hold path and the locked path below.
  auto apply=[&](){
   if(act==n48dphdr::Act::Off){dpHdrOffLocked(wanted?"the link is about to change":"macOS turned HDR off");return;}
-  uint8_t vsc[n48dphdr::SdpBytes];n48dphdr::build_vsc(vsc,10u);   // the DP stream is 10 bpc RGB at every rate (MISC0 0x40, DP_PIXEL_FORMAT depth 2)
+  uint8_t vsc[n48dphdr::SdpBytes];n48dphdr::build_vsc(vsc,vscBpc);   // the qualified monitor: 10 bpc RGB at every rate (MISC0 0x40, DP_PIXEL_FORMAT depth 2); 0.1.154: a foreign one: its stream's depth
   const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp,vscWanted?vsc:nullptr);
   if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);(void)dcn41_dp_hdr_off(&kHdrIo);return;}
-  memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrVsc=vscWanted;gHdrSeenChanges=s.changes;++gHdrOns;
+  memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrVsc=vscWanted;gHdrVscBpc=vscBpc;gHdrSeenChanges=s.changes;++gHdrOns;
   char text[280];
   const uint8_t*d=s.sdp+6;
   snprintf(text,sizeof(text),"ON: HDR static metadata SDP (PQ, max %u / min %u.%04u cd/m2, MaxCLL %u, MaxFALL %u)%s on the DisplayPort stream at link %s; on %u / off %u times",
    unsigned(d[18]|d[19]<<8),unsigned((d[20]|d[21]<<8)/10000),unsigned((d[20]|d[21]<<8)%10000),unsigned(d[22]|d[23]<<8),unsigned(d[24]|d[25]<<8),
-   vscWanted?" + VSC SDP (RGB, BT.2020, 10 bpc)":" (no VSC SDP: the sink does not list it)",dpWantLinkName(link),gHdrOns,gHdrOffs);
+   vscWanted?(vscBpc==8u?" + VSC SDP (RGB, BT.2020, 8 bpc)":vscBpc==12u?" + VSC SDP (RGB, BT.2020, 12 bpc)":" + VSC SDP (RGB, BT.2020, 10 bpc)"):
+    (s.flags&n48dphdr::FlagVsc)?" (no VSC SDP: the stream's depth is not understood)":" (no VSC SDP: the sink does not list it)",
+   foreign?"of a foreign monitor (its own mode)":dpWantLinkName(link),gHdrOns,gHdrOffs);
   dpHdrPublish(text);
  };
  if(hdrInsideVideoHold()){
@@ -362,7 +373,8 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
  }
  {const uint32_t op=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
   const bool bootPending=__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&(w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u);
-  dpHdrTick(op==1u||bootPending);scanFmtPublishTick();}   // 0.1.149: variable refresh has its own tick (navi48_vrr_tick.inc)                                   // 0.0.994: HDR on / off when the link is stable
+  if(!dpMainForeign())dpHdrTick(op==1u||bootPending);   // 0.1.154: a foreign monitor's look runs from the VRR tick (this tick may end for a boot)
+  scanFmtPublishTick();}   // 0.1.149: variable refresh has its own tick (navi48_vrr_tick.inc)                                   // 0.0.994: HDR on / off when the link is stable
  if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE)||gDpWant.ended())return;
  uint64_t deadline=0;clock_interval_to_deadline(delayMs,kMillisecondScale,&deadline);
  thread_call_enter_delayed(gDpWantCall,deadline);

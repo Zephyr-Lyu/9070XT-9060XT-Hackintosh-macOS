@@ -154,11 +154,13 @@ static void vrrOpWait() {
 // Before an operation that may move a link: the OTG registers back, no AUX (the link is retrained anyway). No display lock held.
 // The hold is stored before gVrrProg is read and the tick reads it after raising gVrrProg (a Dekker pair): either the look sees the
 // hold and programs nothing, or this waits for the look and turns off what it turned on.
+void dp2HdrSuspend(const char *why);   // 0.1.154: navi48_dp2_hdr.inc (the second display's HDR packet off before its operations)
 static void vrrSuspendPipe(uint32_t p, const char *why) {
 	if (p >= kVrrPipes || !gScan.lock) return;
 	VrrState &v = gVrrP[p];
 	__atomic_store_n(&v.holdUntilNs, now_ns() + 5000000000ull, __ATOMIC_SEQ_CST);
 	vrrOpWait();
+	if (p == 1u) dp2HdrSuspend(why);   // 0.1.154: no look runs now and the hold keeps the packet off
 	if (!__atomic_load_n(&v.on, __ATOMIC_ACQUIRE)) return;
 	IOLockLock(gScan.lock);
 	if (v.on) { char t[80]; snprintf(t, sizeof(t), "suspended: %s", why ? why : "?"); vrr_off_locked(p, t); v.suspends++; }

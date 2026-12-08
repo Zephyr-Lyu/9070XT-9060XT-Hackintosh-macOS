@@ -13,6 +13,7 @@ constexpr uint64_t kHdrHoldNs = 5000000000ull;
 static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
 static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
 static uint32_t gHdrVsc = 0;   // 0.0.995: the VSC SDP was sent with the packet now on
+static uint32_t gHdrVscBpc = 10u;   // 0.1.154: the depth that VSC SDP names (the qualified monitor: always 10)
 static bool hdrAbs(uint32_t off, uint32_t &a) {
  if (!gDcn.dev || !gDcn.armed) return false;
  a = gDcn.seg[2] + off;

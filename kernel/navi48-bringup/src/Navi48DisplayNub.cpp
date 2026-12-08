@@ -24,6 +24,8 @@
 #include "dcn/navi48_dispread.h"      // N48DR_ statuses
 #include "dcn/navi48_dp2_modes_pure.h" // 865 (C3 S2c): the mode list / answer codes of the second DisplayPort display
 #include "Navi48VrrEdid.h"            // 0.1.149: the second display's Variable rows
+#include "Navi48HdrEdid.h"            // 0.1.154: the second display's HDR10 rows
+#include "Navi48DpHdr.h"             // 0.1.154: its HDR static metadata packet
 #include "dcn/navi48_dp2_idle_pure.h"  // hp1 (live hot-plug, stage P1): the stand-in EDID of the slot that came up without a display
 // HDMI47-BEGIN
 #include "dcn/navi48_hdmiretime.h"     // the same-clock HDMI rate engine (navi48-hdmirate=1)
@@ -105,7 +107,9 @@ int op_power(void *nub, uint32_t state) {
 	FBLOG("framebuffer power state %u recorded (M5: no hardware action; the monitor B keeps its last image)", state);
 	return 0;
 }
+volatile uint32_t gAuxHdr = 0;   // 0.1.154: the aux kext answers HDR10 twin rows (aux 0.0.24 says N48_DTR_AUX_HDR before it asks the list)
 void op_trace(uint32_t ev, uint64_t a, uint64_t b) {
+	if (ev == N48_DTR_AUX_HDR) __atomic_store_n(&gAuxHdr, a == 1u ? 1u : 0u, __ATOMIC_RELEASE);
 	FBLOG("framebuffer trace: event %u a %#llx b %#llx", ev, (unsigned long long)a, (unsigned long long)b);
 }
 const N48DispOps gDispOps = {
@@ -227,7 +231,7 @@ static bool dp2_vrr_has(void *nub, uint32_t fixedId, uint32_t *minHz) {
 	}
 	return false;
 }
-int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+static int op4_mode_at_base(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	const int rc = op4_mode_at_fixed(nub, ordinal, out);
 	if (rc != 1 || !out) return rc;
 	const uint32_t seq = n48dcn::dp2LiveSeq();
@@ -239,7 +243,7 @@ int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	if (n48dcn::dp2LiveSeq() != seq) return -1;
 	return have ? 0 : 1;
 }
-int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
+static int op4_set_mode_base(void *nub, uint32_t mode, uint32_t *now) {
 	const bool vrr = (mode & n48vrredid::kRowBit) != 0u;
 	const uint32_t fixed = mode & ~n48vrredid::kRowBit;
 	uint32_t minHz = 0;
@@ -255,9 +259,63 @@ int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
 	}
 	return rc;
 }
-int op4_mode_state(void *nub, uint32_t *now, uint32_t *flags) {
+static int op4_mode_state_base(void *nub, uint32_t *now, uint32_t *flags) {
 	const int rc = op4_mode_state_fixed(nub, now, flags);
 	if (rc == 0 && now && *now && n48dcn::dp2VrrWanted() && dp2_vrr_has(nub, *now, nullptr)) *now |= n48vrredid::kRowBit;   // 0.1.149: what macOS selected
+	return rc;
+}
+// ---- 0.1.154: HDR10 twin rows of the second DisplayPort display ------------------------------------------------------------------------------------------------------------------------------
+// When the display's EDID says DisplayPort and has the HDR static metadata block with ST 2084 (RDNA4FB's rule, Navi48HdrEdid.h) and the aux kext answers twins
+// (N48_DTR_AUX_HDR), every row above (fixed and Variable) gets a copy after them: id | N48_DM4_HDR_ID, flags | N48_DM4_HDR. CoreDisplay offers HDR when the current
+// mode has such a twin with an equal timing (aux 0.0.24 answers both). Selecting one selects its row (the same engine call) and records the wish with the packet built
+// from this EDID (n48dcn::dp2HdrWant); the VRR tick sends it while the link is stable (dcn/navi48_dp2_hdr.inc). NVRAM / boot-arg navi48-hdr2=0 = no twins.
+static bool dp2_hdr_rows(void *nub) {
+	static uint32_t gate = 0;   // 0 unread, 1 on, 2 off
+	if (!gate) { uint32_t v = 1; gate = (PE_parse_boot_argn("navi48-hdr2", &v, sizeof(v)) && v == 0u) ? 2u : 1u; }
+	return gate == 1u && __atomic_load_n(&gAuxHdr, __ATOMIC_ACQUIRE) != 0u && dp2_nub(nub) && n48hdredid::dp_hdr10(gSnap[1].edid, gSnap[1].edidLen);
+}
+static bool dp2_hdr_sdp(uint8_t sdp[n48dphdr::SdpBytes]) {
+	const n48hdredid::Sink k = n48hdredid::parse(gSnap[1].edid, gSnap[1].edidLen);
+	n48dphdr::Meta meta{};
+	if (!k.hdr || !k.pq || !n48dphdr::meta_from_edid(gSnap[1].edid, n48hdredid::max_nits(k.maxLum), n48hdredid::max_nits(k.maxAvg), k.minLum, &meta)) return false;
+	n48dphdr::build(meta, sdp);
+	return n48dphdr::sdp_ok(sdp);
+}
+int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+	const int rc = op4_mode_at_base(nub, ordinal, out);
+	if (rc != 1 || !out || !dp2_hdr_rows(nub)) return rc;
+	const uint32_t seq = n48dcn::dp2LiveSeq();
+	if (seq & 1u) return -1;
+	uint32_t n = 0;
+	N48DispMode4 m{};
+	while (n < N48_DISP_MODES4_MAX && op4_mode_at_base(nub, n, &m) == 0) ++n;
+	if (ordinal < n || ordinal - n >= n) return rc;
+	const int r2 = op4_mode_at_base(nub, ordinal - n, out);
+	if (n48dcn::dp2LiveSeq() != seq) return -1;
+	if (r2 != 0) return r2;
+	out->id |= N48_DM4_HDR_ID;
+	out->flags = (out->flags & ~(N48_DM4_SAFE | N48_DM4_DEFAULT)) | N48_DM4_HDR;
+	return 0;
+}
+int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
+	const bool hdr = (mode & N48_DM4_HDR_ID) != 0u;
+	const uint32_t base = mode & ~N48_DM4_HDR_ID;
+	uint8_t sdp[n48dphdr::SdpBytes] = {};
+	if (hdr && (!dp2_hdr_rows(nub) || !dp2_hdr_sdp(sdp))) {
+		FBLOG("second DisplayPort display: HDR10 mode %#x REFUSED (no HDR10 rows for this display)", mode);
+		if (now) { uint32_t fl = 0; if (op4_mode_state_base(nub, now, &fl) != 0) *now = 0; }
+		return (now && *now) ? N48_SMR_REFUSED : N48_SMR_FAILED;
+	}
+	const int rc = op4_set_mode_base(nub, base, now);
+	if (rc == N48_SMR_OK) {
+		n48dcn::dp2HdrWant(hdr, hdr ? sdp : nullptr);
+		if (hdr && now && *now == base) *now = mode;
+	}
+	return rc;
+}
+int op4_mode_state(void *nub, uint32_t *now, uint32_t *flags) {
+	const int rc = op4_mode_state_base(nub, now, flags);
+	if (rc == 0 && now && *now && n48dcn::dp2HdrWanted() && dp2_hdr_rows(nub)) *now |= N48_DM4_HDR_ID;
 	return rc;
 }
 int op4_edid_block(void *nub, uint32_t block, uint8_t *out128) { (void)nub; (void)block; (void)out128; return -1; }      // the engine keeps two blocks today; the snapshot holds both
@@ -327,6 +385,7 @@ void n48fb_dp2_snap_update(const uint8_t edid[256], uint32_t edidLen, uint32_t r
 	if (!edid || (edidLen != 128u && edidLen != 256u) || __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) == 0u) return;
 	memcpy(gSnap[1].edid, edid, 256u);
 	gSnap[1].edidLen = edidLen; gSnap[1].refresh1616 = refresh1616; gSnap[1].pixHz = pixHz;
+	n48dcn::dp2HdrWant(false, nullptr);   // 0.1.154: another display starts in SDR (macOS selects its HDR10 row again if it wants)
 	FBLOG("second DisplayPort display: the snapshot now carries another display (EDID %u bytes, mode 1 refresh %#x, %llu Hz pixel clock); the plane is unchanged", edidLen, refresh1616, (unsigned long long)pixHz);
 }
 bool n48fb_nub_exists_idx(uint32_t index) { return index >= 1u && index <= kNubs && __atomic_load_n(&gExists[index - 1u], __ATOMIC_ACQUIRE) != 0u; }      // 0.0.658: the nub of ONE display index

@@ -159,6 +159,19 @@ void main_publish_now(uint32_t id, uint32_t milliHz) {
 }  // namespace
 
 bool mainRateBusy() { return __atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) != 0u; }
+// 0.1.154 (navi48_dcn.hpp): read only. The depth comes from the stream's own registers (DP_PIXEL_FORMAT + MSA), whatever set it last.
+bool mainHdrLook(uint32_t *bpc, bool *onePipe) {
+    using namespace dp2e;
+    if (bpc) *bpc = 0u;
+    if (onePipe) *onePipe = gMain.ready != 0u;
+    if (!dpMainForeign() || !gDcn.dev || !gDcn.armed) return false;
+    if (mainRateBusy() || __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE)) return false;
+    const n48dp2::Regs R0 = mainRegs();
+    const uint32_t fmt = rd(abs2(R0.kPixelFormat)), col = rd(abs2(R0.kMsaColorimetry));
+    const uint32_t b = (fmt == UINT32_MAX || col == UINT32_MAX) ? n48maindepth::kUnknown : n48maindepth::stream_bpc(fmt, col);
+    if (bpc && b != n48maindepth::kUnknown) *bpc = b;
+    return true;
+}
 
 // The change. Everything in the report (the second display's report type: its rate_* fields). out->rc 0 = OTG0 scans `mode`.
 void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
@@ -174,6 +187,13 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
     vrrSuspendPipe(0u, "a foreign monitor's rate change");   // 0.1.149
+    // 0.1.154: the HDR packet (a secondary stream) off before the stream stops, as before every rate transition of the qualified monitor;
+    // the HDR look sends it again when the change is over and the hold has passed. Nothing is written while HDR is off.
+    { dcn41_dp_hdr_state hs {};
+      if (dcn41_dp_hdr_read(&kHdrIo, &hs) == 0 && hs.gsp3_on) {
+          dpHdrOffLocked("a foreign monitor's rate change");
+          __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
+      } else vividBypass("a foreign monitor's rate change"); }
     const n48dp2::Regs R0 = mainRegs();
     RateRun x{ out, t0 + 6000000ull, false, false, 0u };
     const uint32_t otg = rd(abs2(kOtg0Control)), vs = rd(abs2(R0.kVidStream));

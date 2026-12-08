@@ -376,9 +376,10 @@ public:
 	IOReturn getStartupDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) override;
 	IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
 	IOReturn getAttribute(IOSelect attribute, uintptr_t *value) override;
-	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;   // aux 0.0.23 (slot 327): the Variable rows only
+	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;   // aux 0.0.23 (slot 327): the Variable rows; aux 0.0.24: every row while the list has HDR10 twins
 	void vrrPublishRange();           // aux 0.0.23: IOFBTimingRange with the VRR flag while the list has Variable rows
 	bool vrrRange = false;
+	bool hdrRows = false;             // aux 0.0.24: the list has HDR10 twins: every row answers a timing, the range says HDR10
 	IOItemCount getConnectionCount() override;
 	IOReturn setAttributeForConnection(IOIndex connectIndex, IOSelect attribute, uintptr_t value) override;
 	IOReturn getAttributeForConnection(IOIndex connectIndex, IOSelect attribute, uintptr_t *value) override;
@@ -894,6 +895,7 @@ bool Navi48Framebuffer::start4(IOService *provider, const N48DispOps4 *o4, bool 
 	if (o4->trace) o4->trace(v4 == kFbStartOk ? N48_DTR_START_OK : N48_DTR_START_REFUSED, (uint64_t)v4, ((uint64_t)4u << 32) | sv4);
 	if (v4 != kFbStartOk) return false;
 	snap = s4; dops = nullptr; dops4 = o4; powerState = 2u; connPower = 1u; curMode = kFbModeId; modeFailed = false; pmRegistered = false;
+	if (o4->trace) o4->trace(N48_DTR_AUX_HDR, 1u, 0u);   // aux 0.0.24: this aux answers HDR10 twin rows (said before the list is asked)
 	uint32_t dropped = fb4_collect(&snap, o4->mode_at, (void *)provider, &list4);
 	// aux 0.0.11: rows larger than the plane need an aperture of our own (RDNA4FB 0.0.14's way); without it they are not offered
 	drawAperture = nullptr;
@@ -1183,10 +1185,17 @@ IOReturn Navi48Framebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
 // Variable when its timing carries verticalBlankingExtension. Only the Variable rows answer a timing (the fixed rows stay the family's answer, as before 0.0.23).
 IOReturn Navi48Framebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
 	N48_AUX_ENTER(kIOReturnNotReady);
-	const N48DispMode4 *m = dops4 ? n48accel::fb4_find(&list4, (uint32_t)displayMode) : nullptr;
-	if (!info || !m || !(m->flags & N48_DM4_VRR)) return IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);
-	const uint32_t minHz = N48_DM4_VRR_MIN(m->flags), aw = snap.w, ah = snap.h;
-	if (!minHz || !m->pixHz || m->htotal <= aw || m->vtotal <= ah) return kIOReturnBadArgument;
+	// aux 0.0.24 (HDR on the second display, kernel 0.1.154): CoreDisplay offers HDR when the EDID has the HDR static metadata block with ST 2084, IOFBTimingRange says HDR10
+	// and the current mode has ANOTHER mode with an equal detailed timing whose dynamicRange is HDR10 (RDNA4FB's hdrcaps.hpp). So with HDR10 twins in the list every row that
+	// names its timing answers one (a twin: 10 bpc, BT.2020, HDR10); a Variable row adds the blanking extension, as before.
+	const N48DispMode4 *row = dops4 ? n48accel::fb4_find(&list4, (uint32_t)displayMode) : nullptr;
+	const bool vrr = row && (row->flags & N48_DM4_VRR), hdr = row && (row->flags & N48_DM4_HDR);
+	if (!info || !row || !(vrr || hdrRows)) return IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);
+	// a twin describes the raster of ITS ROW as this list holds it (row 0 keeps the snapshot's pixel clock: the two answers must be equal field for field)
+	const N48DispMode4 *base = hdr ? n48accel::fb4_find(&list4, (uint32_t)displayMode & ~N48_DM4_HDR_ID) : nullptr;
+	const N48DispMode4 *m = base ? base : row;
+	const uint32_t minHz = N48_DM4_VRR_MIN(row->flags), aw = snap.w, ah = snap.h;
+	if (!m->pixHz || m->htotal <= aw || m->vtotal <= ah || (vrr && !minHz)) return (vrr || hdr) ? kIOReturnBadArgument : IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);
 	bzero(&info->detailedInfo, sizeof(info->detailedInfo));
 	info->appleTimingID = kIOTimingIDInvalid;
 	info->flags = kIODetailedTimingValid | kIOScalingInfoValid;
@@ -1200,24 +1209,37 @@ IOReturn Navi48Framebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayM
 	d.verticalActive = ah; d.verticalBlanking = vb;
 	d.verticalSyncOffset = vb >= 12u ? 3u : 1u; d.verticalSyncPulseWidth = vb >= 12u ? 5u : 1u;
 	d.horizontalSyncConfig = kIOSyncPositivePolarity; d.verticalSyncConfig = 0;
-	d.pixelEncoding = kIOPixelEncodingRGB444; d.bitsPerColorComponent = kIOBitsPerColorComponent8;
-	d.colorimetry = kIOColorimetrysRGB; d.dynamicRange = kIODynamicRangeSDR;
+	d.pixelEncoding = kIOPixelEncodingRGB444;
+	d.bitsPerColorComponent = hdr ? kIOBitsPerColorComponent10 : kIOBitsPerColorComponent8;
+	d.colorimetry = hdr ? kIOColorimetryBT2020 : kIOColorimetrysRGB;
+	d.dynamicRange = hdr ? kIODynamicRangeHDR10 : kIODynamicRangeSDR;
+	if (!vrr) return kIOReturnSuccess;
 	d.verticalBlankingExtension = n48vrredid::extension(m->pixHz, m->htotal, m->vtotal, minHz);
 	return d.verticalBlankingExtension ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 void Navi48Framebuffer::vrrPublishRange() {
-	uint32_t minHz = 0, maxHz = 0;
-	if (dops4) for (uint32_t i = 0; i < list4.n; ++i) if (list4.m[i].flags & N48_DM4_VRR) {
-		minHz = N48_DM4_VRR_MIN(list4.m[i].flags); const uint32_t hz = (list4.m[i].refresh1616 + 0x8000u) >> 16; if (hz > maxHz) maxHz = hz; }
-	if (!minHz || !maxHz) {
-		if (vrrRange) { removeProperty(kIOFBTimingRangeKey); vrrRange = false; setProperty("Navi48,Vrr", "no Variable rows (the monitor's EDID is not DisplayPort Adaptive-Sync)"); }
+	uint32_t minHz = 0, maxHz = 0, topHz = 0, twins = 0;
+	if (dops4) for (uint32_t i = 0; i < list4.n; ++i) {
+		const uint32_t hz = (list4.m[i].refresh1616 + 0x8000u) >> 16;
+		if (hz > topHz) topHz = hz;
+		if (list4.m[i].flags & N48_DM4_HDR) ++twins;
+		if (list4.m[i].flags & N48_DM4_VRR) { minHz = N48_DM4_VRR_MIN(list4.m[i].flags); if (hz > maxHz) maxHz = hz; }
+	}
+	const bool vrr = minHz && maxHz, hdr = twins != 0u;   // aux 0.0.24: the range also for HDR10 twins (CoreDisplay reads supportedDynamicRangeModes from it)
+	hdrRows = hdr;
+	if (!vrr) setProperty("Navi48,Vrr", "no Variable rows (the monitor's EDID is not DisplayPort Adaptive-Sync, or the list is answered as plain rows)");
+	{char h[120]; if (hdr) snprintf(h, sizeof(h), "HDR10 twins offered: %u of %u rows (IOFBTimingRange says HDR10, 10 bpc, BT.2020)", twins, list4.n);
+	 setProperty("Navi48,Hdr2", hdr ? h : "no HDR10 rows (the bring-up kext lists none for this display)");}
+	if (!vrr && !hdr) {
+		if (vrrRange) { removeProperty(kIOFBTimingRangeKey); vrrRange = false; }
 		return;
 	}
+	if (!vrr) maxHz = topHz;
 	IODisplayTimingRangeV2 r;
 	bzero(&r, sizeof(r));
 	r.version = kIOTimingRangeV2;
 	r.minPixelClock = 25000000ull; r.maxPixelClock = 1600000000ull;
-	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs | 0x10u;   // kIORangeSupportsVRR (not in the public SDK)
+	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs | (vrr ? 0x10u : 0u);   // kIORangeSupportsVRR (not in the public SDK)
 	r.minFrameRate = 24; r.maxFrameRate = maxHz + 1u;
 	r.minLineRate = 15000; r.maxLineRate = 400000;
 	r.maxHorizontalTotal = 8192; r.maxVerticalTotal = 8192;
@@ -1235,14 +1257,13 @@ void Navi48Framebuffer::vrrPublishRange() {
 	r.minVerticalPulseWidthClocks = 1;  r.maxVerticalPulseWidthClocks = 4096;
 	r.maxNumLinks = 1; r.minLink0PixelClock = 25000; r.maxLink0PixelClock = 1600000;
 	r.supportedPixelEncoding = kIORangePixelEncodingRGB444;
-	r.supportedBitsPerColorComponent = kIORangeBitsPerColorComponent8;
-	r.supportedColorimetryModes = kIORangeColorimetryNativeRGB | kIORangeColorimetrysRGB | kIORangeColorimetryBT709;
-	r.supportedDynamicRangeModes = kIORangeDynamicRangeSDR;
+	r.supportedBitsPerColorComponent = kIORangeBitsPerColorComponent8 | (hdr ? kIORangeBitsPerColorComponent10 : 0u);
+	r.supportedColorimetryModes = kIORangeColorimetryNativeRGB | kIORangeColorimetrysRGB | kIORangeColorimetryBT709 | (hdr ? kIORangeColorimetryBT2020 : 0u);
+	r.supportedDynamicRangeModes = kIORangeDynamicRangeSDR | (hdr ? kIORangeDynamicRangeHDR10 : 0u);
 	r.maxBandwidth = 25920000000ull;
 	setProperty(kIOFBTimingRangeKey, &r, sizeof(r));
 	vrrRange = true;
-	char t[120]; snprintf(t, sizeof(t), "Variable rows offered: %u..%u Hz (IOFBTimingRange with the VRR flag)", minHz, maxHz);
-	setProperty("Navi48,Vrr", t);
+	if (vrr) { char t[120]; snprintf(t, sizeof(t), "Variable rows offered: %u..%u Hz (IOFBTimingRange with the VRR flag)", minHz, maxHz); setProperty("Navi48,Vrr", t); }
 }
 IOReturn Navi48Framebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
 	N48_AUX_ENTER(kIOReturnNotReady);
@@ -1295,6 +1316,7 @@ void Navi48Framebuffer::takeChange() {
 	const Fb5Take v = fb5_snap_verdict(&snap, &s5, rc5, n48_provider_index4(p));
 	if (v == kFb5NoAnswer) { if (dops4->trace) dops4->trace(N48_DTR_CONNECT, fb5_trace_a(gen, v), fb5_trace_b(flags, list4.n, v)); return; }      // still changing: its next notification brings us back
 	if (v == kFb5Taken) {
+		if (dops4->trace) dops4->trace(N48_DTR_AUX_HDR, 1u, 0u);   // aux 0.0.24
 		uint32_t dropped = fb4_collect(&s5, dops4->mode_at, (void *)p, &listNext);
 		if (fb4_draw_bytes(&s5, &listNext) > drawLen && dropped != 0xFFFFFFFFu) dropped += fb4_drop_draw_rows(&s5, &listNext);      // rows larger than the plane only within the aperture start4 allocated
 		uint32_t gen2 = 0, flags2 = 0;

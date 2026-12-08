@@ -4813,6 +4813,7 @@ bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lane
 #include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
 #include "navi48_dp2_hdmic.inc"   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
 #include "navi48_dp2_cursor.inc"   // 0.1.133: the second display's hardware cursor (the nub's cursor hook)
+#include "navi48_dp2_hdr.inc"   // 0.1.154: HDR on the second DisplayPort display (looked at by the VRR tick)
 #include "navi48_vrr_tick.inc"   // 0.1.149: the VRR decision for every DisplayPort monitor (own tick)
 
 // 0.1.48 (S3 resume): the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link

@@ -411,12 +411,17 @@ void vrrArm();      // 0.1.149: the VRR tick (navi48_vrr_tick.inc), once the nat
 void vrrClose();
 void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // 0.1.149: the nub: macOS selected a Variable (on) or fixed row of the second display
 bool dp2VrrWanted();
+void dp2HdrWant(bool on, const uint8_t *sdp);   // 0.1.154: the nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
+bool dp2HdrWanted();
 void dp2HotplugPause(bool paused);   // 0.1.29: declared here for the S3 resume (navi48_dp2_hotplug.inc)
 // 0.1.5 (global monitor modes, Navi48MainRates.h): the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
 void mainRatesSetLower(bool on);      // 0.1.116: a rate the link carries only at 8 bpc is listed and its change lowers the stream's depth (default on); before mainRatesInit
 void mainRatesClose();
 bool mainRateBusy();
+// 0.1.154 (HDR on a foreign main monitor): true = no rate change of the foreign main display runs and no sleep holds it. bpc = the depth its
+// DisplayPort stream runs at NOW (0 = not understood); onePipe = its rate list is ready (the firmware's mode scans on one pipe).
+bool mainHdrLook(uint32_t *bpc, bool *onePipe);
 // roadmap-4k160 D4 (0.0.780): DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
 // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.

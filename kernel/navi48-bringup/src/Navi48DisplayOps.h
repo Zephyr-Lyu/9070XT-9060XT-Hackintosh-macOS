@@ -73,6 +73,7 @@
 #define N48_DTR_SETMODE_DONE  6u    /* ABI 3: a = mode id, b = the N48_DSM_* verdict (or the hook's N48_SMR_* in the high 32 bits when it ran) */
 #define N48_DTR_MODELIST      7u    /* ABI 4: a = rows taken from mode_at, b = rows dropped (0xFFFFFFFF = row 0 was not the snapshot: the single-mode list) */
 #define N48_DTR_CONNECT       8u    /* ABI 5: a = the generation taken (bit 63: the new snapshot / list was refused and the old one stays), b = N48_DCS_* | rows << 8 | verdict << 32 */
+#define N48_DTR_AUX_HDR       9u    /* aux 0.0.24 -> bring-up 0.1.154, before the mode list is asked: this aux answers HDR10 twin rows (a = 1). Without it the list has none */
 
 /* ABI 3: what set_mode returns. `*modeNow` is ALWAYS written with the mode the display is verified to scan after the call (0 = unknown).
    A success-or-error answer cannot describe a rollback or an unverified restore, so the hook names each outcome. */
@@ -392,6 +393,8 @@ static inline uint32_t n48disp_mode_options(const struct N48DispOps *o)
 #define N48_DM4_DEFAULT        0x4u
 #define N48_DM4_VRR            0x8u                      /* 0.1.149: a Variable (Adaptive-Sync) copy of a fixed row; bits 16..23 = the range's bottom in Hz (aux 0.0.23 answers its timing) */
 #define N48_DM4_VRR_MIN(f)     (((f) >> 16) & 0xffu)
+#define N48_DM4_HDR            0x10u                     /* 0.1.154: an HDR10 twin of a row (fixed or Variable) of a DisplayPort monitor whose EDID has the HDR static metadata block with ST 2084: id | N48_DM4_HDR_ID, the other fields its row's. Listed only after the aux said N48_DTR_AUX_HDR (aux 0.0.24 answers every row's timing and publishes the HDR10 range) */
+#define N48_DM4_HDR_ID         0x2000u                   /* above the Variable bit (0x1000) of Navi48VrrEdid.h */
 /* ---- ABI 5 (aux 0.0.13, bring-up 0.0.917; roadmap-4k160 L2: the display CHANGES while macOS runs) -----------------------------------------------------------------------------------------------
    The table keeps its symbol, magic and size: two of the three reserved members get a meaning, `abi` says 5. An aux <= 0.0.12 never reads them (it is aux 0.0.12 byte for byte); an aux 0.0.13
    on a bring-up kext < 0.0.917 finds them NULL and is aux 0.0.12 as well.
