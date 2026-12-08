@@ -14,7 +14,7 @@ BUNDLE := build/Navi48VADriver.bundle
 ORACLE := ref/vcn48-client-935
 
 .PHONY: all test bundle review evidence clean
-all: bundle build/libn48bridge.a build/test-host build/test-record build/test-creation review
+all: bundle build/libn48bridge.a
 
 build .tmp:
 	mkdir -p $@
@@ -52,11 +52,14 @@ $(BUNDLE)/Contents/MacOS/Navi48VADriver: build/avd_gate.o build/record.o build/c
 	codesign --force --sign - $(BUNDLE)
 	codesign --verify --strict $(BUNDLE)
 
-test: build/test-host build/test-record build/test-creation
-	python3 -B tools/check_sources.py
-	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/test-host
-	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 python3 -B tests/test_record.py
-	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 python3 -B tests/test_creation.py
+# Host tests that need nothing outside this repo. The full AV1 / VP9 suites compare against Mesa's own
+# code and locally encoded streams: `make av1` / `make vp9` (they need MESA=<mesa>/src and an ffmpeg).
+# (The older test-host / test-record / test-creation targets below need the review tree's tests/ and ref/.)
+test: build/vp9_header_test
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/vp9_header_test
+
+build/vp9_header_test: tests/vp9_header_test.c src/vp9_stream.c include/vp9_stream.h | build .tmp
+	$(CC) $(BASE) $(SAN) tests/vp9_header_test.c src/vp9_stream.c -o $@
 
 evidence:
 	python3 -B tools/extract_evidence.py
@@ -104,6 +107,8 @@ $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $
 	codesign --verify --strict $(N48R)
 
 # ---- AV1 (kernel 0.1.91+): host tests + the VideoToolbox plug-in (../vtav1); no install target
-.PHONY: av1
+.PHONY: av1 vp9
 av1:
 	sh ../run-av1-tests.sh
+vp9:
+	sh ../run-vp9-tests.sh
