@@ -49,6 +49,7 @@ fn a_declared_access_the_body_contradicts_is_replaced_by_what_the_body_does() {
 }
 
 #[test]
+#[ignore = "needs the full shader fixture corpus; the app captures it was written against are not published"]
 fn every_public_fixture_reflects_an_access_that_covers_its_module() {
     let mut checked = 0;
     let mut accesses = 0;

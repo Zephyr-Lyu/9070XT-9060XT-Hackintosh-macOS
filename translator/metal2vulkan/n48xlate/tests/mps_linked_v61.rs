@@ -3,6 +3,7 @@ use n48xlate::{n48x_translate_linked, n48x_free, N48xDep};
 use std::{path::PathBuf, fs};
 
 #[test]
+#[ignore = "needs captured app pipelines that are not published"]
 fn captured_linked_pipelines() {
     std::thread::Builder::new().stack_size(64*1024*1024).spawn(check).unwrap().join().unwrap();
 }

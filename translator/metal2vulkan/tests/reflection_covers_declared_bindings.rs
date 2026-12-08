@@ -500,6 +500,7 @@ fn array_lengths_the_module_declares(spirv: &[u8]) -> std::collections::BTreeMap
 }
 
 #[test]
+#[ignore = "needs the full shader fixture corpus; the app captures it was written against are not published"]
 fn every_public_fixture_reflects_every_descriptor_it_declares() {
     let mut declared = 0;
     let mut checked = 0;
@@ -605,6 +606,7 @@ fn constexpr_samplers_are_reported_on_the_bindings_the_module_gives_them() {
 }
 
 #[test]
+#[ignore = "needs the full shader fixture corpus; the app captures it was written against are not published"]
 fn every_public_fixture_reflects_every_descriptor_it_declares_under_a_shifted_layout() {
     let layout = shifted_layout();
     let mut checked = 0;

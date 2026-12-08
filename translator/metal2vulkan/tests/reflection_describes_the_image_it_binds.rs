@@ -117,6 +117,7 @@ fn a_texel_read_cube_reflects_the_two_dimensional_array_it_binds() {
 }
 
 #[test]
+#[ignore = "needs the full shader fixture corpus; the app captures it was written against are not published"]
 fn every_public_fixture_reflects_the_images_it_binds() {
     let mut checked = 0;
     let mut shapes = 0;

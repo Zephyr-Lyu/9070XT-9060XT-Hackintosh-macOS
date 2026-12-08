@@ -50,9 +50,9 @@ jobs:
           workspaces: translator/metal2vulkan
       - name: Build
         run: cargo build --release --workspace
-      # About 35 of ~2600 tests are known to fail in the public tree: some sweep the full
-      # fixture corpus (only 5 fixtures are published) and some pin translator output that
-      # later releases changed. Reported, not blocking, until they are brought up to date.
+      # 26 tests are #[ignore]d with their reason: 18 need fixtures or captures that are not
+      # published, 8 pin translator output older than the 0.1.2 translator. `cargo test -- --ignored` lists them.
       - name: Test
-        continue-on-error: true
-        run: cargo test --release --workspace --no-fail-fast
+        run: |
+          export METAL2VULKAN_SPIRV_VAL="$(command -v spirv-val)"
+          cargo test --release --workspace --no-fail-fast

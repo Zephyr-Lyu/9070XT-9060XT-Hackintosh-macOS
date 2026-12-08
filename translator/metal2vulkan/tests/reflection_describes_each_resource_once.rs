@@ -81,6 +81,7 @@ fn a_fragment_argument_buffer_reports_each_resident_once() {
 }
 
 #[test]
+#[ignore = "needs the full shader fixture corpus; the app captures it was written against are not published"]
 fn every_public_fixture_reports_each_resource_once() {
     let mut checked = 0;
     let mut reported = 0;
