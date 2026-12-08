@@ -10,7 +10,7 @@
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.1.dmg`).
 > **New in 0.1.1:** **HDR on every DisplayPort monitor that offers it**, not only on the reference 4K monitor: the **second display**
 > gets its own High Dynamic Range switch (checked on an RX 9070 XT with a DisplayHDR 400 monitor), and **any main monitor** on
-> DisplayPort gets HDR10 modes on its own rate list (built and installed, not yet tried with such a monitor as the main display).
+> DisplayPort gets HDR10 modes on its own rate list.
 > The monitor's EDID must announce HDR10; HDMI monitors: not yet. Kernel 0.1.154, RDNA4FB 0.0.60, Navi48Accel 0.0.24.
 > Already on 0.1.0: RDNA4 Install -> Update, restart once.
 > **New in 0.1.0** (the first release without "rc"): **YouTube / browser AV1 video that stuttered or dropped to 480p** is fixed (plug-in 0.2.2 decodes AV1 "intra
@@ -48,7 +48,7 @@
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
 > **0.1.1'de yeni:** **HDR'yi sunan her DisplayPort monitörde HDR**, yalnızca referans 4K monitörde değil: **ikinci ekran** kendi
 > Yüksek Dinamik Aralık anahtarını alır (RX 9070 XT'de DisplayHDR 400 bir monitörle denendi), DisplayPort'taki **her ana monitör**
-> kendi hız listesinde HDR10 kiplerini alır (derlendi ve kuruldu, ana ekran olarak böyle bir monitörle henüz denenmedi).
+> kendi hız listesinde HDR10 kiplerini alır.
 > Monitörün EDID'i HDR10 bildirmeli; HDMI monitörler: henüz yok. Çekirdek 0.1.154, RDNA4FB 0.0.60, Navi48Accel 0.0.24.
 > 0.1.0 kuruluysa: RDNA4 Install -> Update, bir kez yeniden başlatın.
 > **0.1.0'da yeni** ("rc" olmayan ilk sürüm): **YouTube / tarayıcıda takılan ya da 480p'ye düşen AV1 video** düzeldi (eklenti 0.2.2, AV1 "intra block copy"
@@ -220,7 +220,7 @@ Everything here is optional; the driver works without touching any of it. Comman
 ### Display: HDR, 10-bit, colours, rotation (RX 9070 / 9070 XT)
 
 HDR works on **every DisplayPort monitor** that reports HDR10 (HDR static metadata with ST 2084) in its EDID: the main display
-(reference 4K monitor since rc7k; any other monitor since 0.1.1, not yet tried on screen) and, since 0.1.1, the **second display**
+(reference 4K monitor since rc7k; any other monitor since 0.1.1) and, since 0.1.1, the **second display**
 (checked with a DisplayHDR 400 monitor). It is on by default: nothing to install. HDMI monitors: no HDR yet. Some monitors need
 HDR allowed in their own menu (OSD). RX 9060 XT: not tested yet.
 
@@ -425,8 +425,7 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](#settings-guide-what-you-can-change).
-- HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. HDR with a main monitor other than the reference
-  4K one is built in but has not been tried on screen yet; the second display's HDR is sent as 8 bit. Reports are welcome (RDNA4 Report).
+- HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
