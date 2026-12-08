@@ -124,12 +124,15 @@ static void budgets() {
     CHECK(admits(0, 0, 0, hevc10_4k17));
     CHECK(admits(1, bytes(hevc10_4k17), visibleBytes(hevc10_4k17), vp9_4k));
     CHECK(admits(2, bytes(hevc10_4k17) + bytes(vp9_4k), visibleBytes(hevc10_4k17) + visibleBytes(vp9_4k), h264_4k17));
-    // Four of the largest sessions fit the total (4 x 447 MiB < 2 GiB) when the visible pool part does.
+    // 0.0.986: 8 session slots and a 4 GiB total. Eight of the largest sessions fit (8 x 447 MiB < 4 GiB, 8 x 41 MiB of the
+    // 512 MiB visible part), so the slot count is what stops a ninth.
+    CHECK(kDecodeSlots == 8u && Budget == 4096ull * 1024 * 1024);
     uint64_t all = 0, vis = 0; unsigned n = 0;
     while (admits(n, all, vis, hevc10_4k17)) { all += bytes(hevc10_4k17); vis += visibleBytes(hevc10_4k17); n++; }
-    CHECK(n == 4);
-    // Never more than four sessions.
-    CHECK(!admits(4, 0, 0, h264_1080));
+    CHECK(n == kDecodeSlots);
+    // Never more sessions than slots, however small.
+    CHECK(admits(kDecodeSlots - 1, 0, 0, h264_1080));
+    CHECK(!admits(kDecodeSlots, 0, 0, h264_1080));
     // The visible budget binds on its own: with the visible pool part used up, nothing is admitted whatever the total.
     CHECK(!admits(1, 100ull << 20, VisibleBudget, h264_1080));
     CHECK(!admits(1, 100ull << 20, VisibleBudget - visibleBytes(h264_1080) + 1, h264_1080));

@@ -35,6 +35,7 @@ TESTS=(
   "tests/boost_test.cpp|"
   "tests/bootarg_cache_test.cpp|"
   "tests/capnotice_test.cpp|"
+  "tests/fairq_test.cpp|"
   "tests/copywait_test.cpp|"
   "tests/ext_slots_test.cpp|"
   "tests/kcprofile_test.cpp|"
@@ -70,7 +71,6 @@ TESTS=(
 # driver has since changed on purpose). They build; their failures are known.
 # Bring one back by updating it, then moving its line up into TESTS.
 STALE=(
-  "tests/fairq_test.cpp|"
   "tests/hp1/observe_test.cpp|"
   "tests/hp2/hdmi_test.cpp|"
   "tests/hp1/idle_test.cpp|DISPLAY"
