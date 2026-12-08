@@ -8,6 +8,8 @@
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.2.dmg`).
+> **macOS 27.2 (Golden Gate, NullMoth Liberator):** the same 0.1.2 driver for the RX 9070 / 9070 XT on macOS 27 is in its own repo:
+> [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 > **New in 0.1.2:** **HDR off really returns the monitor to SDR** (the driver tells the monitor "SDR" for 2 seconds before the HDR
 > packet stops; some monitors stayed in their HDR look with odd contrast), a **third display** on the RX 9070 / 9070 XT (main +
 > second monitor on DisplayPort + a monitor on HDMI; first stage: HDMI at 1920 x 1080 60 Hz, the main display stays at 60 Hz with
@@ -46,6 +48,7 @@
 >
 > **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest)
 > sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun.
+> **macOS 27.2 (Golden Gate):** RX 9070 / 9070 XT için aynı 0.1.2 sürücüsü ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27).
 > RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
 > **rc6b'de yeni:** uygulama izin listesi 128 yerine **1024** uygulama alır ve önceliğe göre dolar; allow / exclude listeleri
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
