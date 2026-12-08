@@ -68,17 +68,35 @@ $(BUILD)/scissorcap: tests/scissorcap.c xlat12_ib.c xlat12_ib.h $(LIBSRC) $(HDRS
 
 scissorcap: $(BUILD)/scissorcap
 
-test: $(BUILD)/test_xlat12 $(BUILD)/fuzz_xlat12 $(BUILD)/test_xlat12_ib $(BUILD)/test_headless $(BUILD)/test_xlat12_b7b
+# The IB-level and headless tests replay captured Apple command buffers (tests/fixture_*.h) and the two Python
+# checks read generator output; none of those inputs ship in the public tree. `make test` runs what it can and
+# says what it skipped; with the inputs present it runs everything, as before.
+HAVE_IB_FIXTURES := $(if $(strip $(foreach f,$(TEST_IB_FIXTURES) tests/fixture_wsgc1_headless.h,$(if $(wildcard $(f)),,$(f)))),,yes)
+TEST_BINS := $(BUILD)/test_xlat12 $(BUILD)/fuzz_xlat12 $(BUILD)/test_xlat12_b7b $(if $(HAVE_IB_FIXTURES),$(BUILD)/test_xlat12_ib $(BUILD)/test_headless)
+
+test: $(TEST_BINS)
 	$(BUILD)/test_xlat12
 	$(BUILD)/fuzz_xlat12 200000
+	$(BUILD)/test_xlat12_b7b
+ifneq ($(HAVE_IB_FIXTURES),)
 	$(BUILD)/test_xlat12_ib 100000
 	$(BUILD)/test_headless
-	$(BUILD)/test_xlat12_b7b
+else
+	@echo "skipped test_xlat12_ib and test_headless: their captured-IB fixtures are not in this tree"
+endif
 	@# an internal design note item 2: tools/gfx-readset.py's generator + xlat12_readset.h regeneration and proof tests.
-	python3 tests/test_xlat12_readset.py
 	@# build 0.0.470 (an internal design note N5): every kDTableAbi row and its ABI-pointer row against
 	@# the program's own ABI JSON and object (the guard on risk R7, a no-sampler row for a program that samples).
+ifneq ($(wildcard ../../tools/gfx-readset.py),)
+	python3 tests/test_xlat12_readset.py
+else
+	@echo "skipped test_xlat12_readset.py: tools/gfx-readset.py is not in this tree"
+endif
+ifneq ($(wildcard ../../re),)
 	python3 tests/test_kdtableabi_rows.py
+else
+	@echo "skipped test_kdtableabi_rows.py: its captured ABI inputs (re/) are not in this tree"
+endif
 
 kextcheck: | $(BUILD)
 	xcrun clang -arch x86_64 -std=c11 -mkernel -ffreestanding -fno-builtin -fno-common \
