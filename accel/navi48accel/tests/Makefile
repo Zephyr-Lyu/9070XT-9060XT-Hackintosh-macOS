@@ -1,6 +1,4 @@
 # host tests of the Navi48Accel aux kext: `make -C accel/navi48accel/tests all`.
-# Known state: about 22 of ~1950 checks are source/version pins written for Navi48Accel 0.0.9-0.0.11 that
-# later releases changed on purpose (boot-args moved into the driver, more framebuffer overrides); they fail.
 #   all       the host test (fast) - BRING_ROOT=<bring-up tree root> compares the two Navi48MetalOps.h copies
 #   plants    the planted breaks of the host test (about 1 minute)
 #   gates     the planted breaks of the link gates A/B/C and of the host twin (about 5 minutes)

@@ -29,9 +29,15 @@ static const uint8_t kGb27[128] = { 0x00,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x34
     0x0e,0x50,0x54,0xa5,0xcb,0x00,0x81,0x80,0x81,0x8f,0x95,0x00,0xa9,0xc0,0xb3,0x00,0x01,0x01,0x01,0x01,0x01,0x01,0x02,0x3a,0x80,0x18,0x71,0x38,0x2d,0x40,0x58,0x2c,
     0x45,0x00,0x55,0x50,0x21,0x00,0x00,0x1a,0x00,0x00,0x00,0xff,0x00,0x0a,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x20,0x00,0x00,0x00,0xfd,0x0c,0x30,
     0xa5,0xf5,0xf5,0x3c,0x01,0x0a,0x20,0x20,0x20,0x20,0x20,0x20,0x00,0x00,0x00,0xfc,0x00,0x47,0x42,0x2d,0x32,0x37,0x31,0x37,0x46,0x46,0x0a,0x20,0x20,0x20,0x01,0x8e };
+// The driver's src folder: argv[1] when given; else looked for from the folder the test is run in (the kext's folder, as run_tests.sh runs it, or the test's own).
+static std::string src_dir(int argc, char **argv) {
+    if (argc > 1) return argv[1];
+    for (const char *d : { "src", "../../src" }) if (std::ifstream(std::string(d) + "/Navi48Dp2ABI.h").good()) return d;
+    return "src";
+}
 using namespace n48dp2i;
 int main(int argc, char **argv) {
-    const std::string src = argc > 1 ? argv[1] : "../../src";
+    const std::string src = src_dir(argc, argv);
     // ---- 1. which boot gets the idle slot
     for (unsigned m = 0; m < 64u; ++m) {
         const uint32_t nv = (m & 3u); const bool allowed = m & 4u, foreign = m & 8u, hdmi = m & 16u, sink = m & 32u;
@@ -127,8 +133,16 @@ int main(int argc, char **argv) {
     }
     // ---- 6. the kext's glue (source scan)
     const std::string dp2 = slurp(src + "/dcn/navi48_dp2.inc"), hp = slurp(src + "/dcn/navi48_dp2_hotplug.inc"), live = slurp(src + "/dcn/navi48_dp2_live.inc"),
-                      nub = slurp(src + "/Navi48DisplayNub.cpp"), br = slurp(src + "/Navi48Bringup.cpp"), abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = slurp(src + "/dcn/navi48_dcn.cpp");
-    CHECK(!dp2.empty() && !hp.empty() && !live.empty() && !nub.empty() && !br.empty() && !abi.empty() && !dcn.empty());
+                      nub = slurp(src + "/Navi48DisplayNub.cpp"), abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = slurp(src + "/dcn/navi48_dcn.cpp");
+    // The bring-up code is one unit kept in several files: a pin on it ("exactly once") counts over all of them.
+    std::string br; bool brAll = true;
+    for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp", "/Navi48BringupInternal.hpp" }) {
+        const std::string text = slurp(src + part);
+        if (text.empty()) { brAll = false; std::printf("FAIL the source file %s%s was not found or is empty\n", src.c_str(), part); }
+        br += text;
+    }
+    CHECK(brAll);
+    CHECK(!dp2.empty() && !hp.empty() && !live.empty() && !nub.empty() && !abi.empty() && !dcn.empty());
     CHECK(count(abi, "N48DP2_OP_UPIDLE = 30,") == 1u);
     CHECK(count(dp2, "bool run_up_idle(Ctx &c) {") == 1u);
     CHECK(count(dp2, "return stage_base(c) && stage_clock(c) && stage_timing(c);") == 1u);                        // `up`'s own three stages, nothing of a link
@@ -146,11 +160,17 @@ int main(int argc, char **argv) {
     CHECK(count(nub, "const bool idleSrc = dpSrc && n48dcn::dp2IdleSlot();") == 1u);
     CHECK(count(nub, "n48dp2i::idle_edid(n48dp2r::kBootTiming, edid);") == 1u);
     CHECK(count(nub, "__atomic_store_n(&gConnFlags, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gConnGen, 1u, __ATOMIC_RELEASE);") == 1u);
-    CHECK(nub.find("if (idleSrc) {      // hp1: what conn_state answers") < nub.find("gSnap[slot] = snap;"));     // before the nub is registered
+    {   // the idle slot's connection state is set before the nub is registered; both statements must be there
+        const size_t idleAt = nub.find("if (idleSrc) {      // hp1: what conn_state answers"), snapAt = nub.find("gSnap[slot] = snap;");
+        CHECK(idleAt != std::string::npos && snapAt != std::string::npos && idleAt < snapAt);
+    }
     CHECK(count(br, "n48dcn::dp2IdleWanted(nb_nvram_u32(\"navi48-dp2idle\"), dp2Allowed, foreign, hdmi, dp2)") == 1u);
     CHECK(count(br, "dp2Idle ? n48dcn::dp2(N48DP2_OP_UPIDLE, N48DP2_MAGIC, lr, bringupContext()) : n48dcn::dp2(N48DP2_OP_UP, N48DP2_MAGIC, lr, bringupContext());") == 1u);
     CHECK(count(br, "N48DP2_OP_UP, N48DP2_MAGIC") == 1u);                                                         // the native boot still has ONE `up` call
-    CHECK(dcn.find("navi48_dp2_idle_pure.h") > dcn.find("navi48_dp2_live_pure.h"));
+    {   // the idle header is included after the live header it builds on; both includes must be there
+        const size_t idleAt = dcn.find("navi48_dp2_idle_pure.h"), liveAt = dcn.find("navi48_dp2_live_pure.h");
+        CHECK(idleAt != std::string::npos && liveAt != std::string::npos && liveAt < idleAt);
+    }
     std::printf("hp1 idle slot: %d checks, %d failed\n", checks, bad);
     return bad ? 1 : 0;
 }

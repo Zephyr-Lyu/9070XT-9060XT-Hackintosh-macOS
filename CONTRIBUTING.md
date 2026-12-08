@@ -26,8 +26,9 @@ make lint              # shell / Python syntax, plus shellcheck when it is insta
 
 GitHub Actions runs the same on every push to `main` and on every pull request. A change that adds pure logic adds a host test next to
 it (`kernel/navi48-bringup/tests/`, `metal/navi48metal/test-*.c`, ...) and lists it in that folder's runner.
-`make test-stale` runs the older suites whose expectations predate later releases; bringing one of them up to date
-and moving it into the maintained list is a welcome contribution.
+Many tests pin source text ("this call stands exactly once, before that one"): a change that moves such code updates
+the pins in the same commit. A test that cannot be kept up at once goes on its runner's `STALE` list (run with `--all`);
+the lists are empty and should stay so.
 
 ## Code style
 

@@ -37,7 +37,7 @@
 #define N48X_NOFLIP2_FILE  "/private/tmp/n48m-noflip2"
 #define N48X_SCANQ_M6FLIP  (1u << 6)       /* == N48N_SCANQ_M6FLIP (n48_scanabi.h); the host test checks the equality */
 #define N48X_SCANQ_M6FLIP1 (1u << 7)       /* == N48N_SCANQ_M6FLIP1: all three kernel latches are on (bundle 15) */
-/* THE DESCRIPTORS: one row per HDMI instance, ONE lookup. slot_bytes = pitch * h rounded up to 64 KiB (the monitor A's 8,323,072 B, the monitor B's 14,745,600 B). */
+/* THE DESCRIPTORS: one row per HDMI instance, ONE lookup. slot_bytes = pitch * h rounded up to 64 KiB (8,323,072 B for the 1920x1080 both rows start with; n48x_desc_set gives a row another size, e.g. 14,745,600 B for 2560x1440). */
 typedef struct { uint32_t inst, tag, w, h, pitch_bytes; uint64_t slot_bytes; const char *killfile, *name; } n48x_desc_t;
 /* Metal 49 (roadmap S3c step 2): the table is DATA. It starts as the 1920x1080 values below and is rewritten ONLY by n48x_desc_set, from what the kernel says the instance's plane is
  * (the Metal nub's "Navi48,XGeom"), and only while the instance holds no slots. SCANX_ACQUIRE's geometry word must then equal it (n48x_acq_geom_ok), as before. */
@@ -127,7 +127,7 @@ typedef struct { uint32_t inst; int kernel_m6, kernel_m6flip, kernel_m6flip1, ha
 /* instance 2 needs the two Stage-1b latches; instance 1 ALSO the third. The plane geometry is the descriptor's (not the DP's scan query); the Acquire cross-checks it (n48x_acq_geom_ok). */
 static inline int n48x_enabled(const n48x_enable_t *e) { return n48x_desc(e->inst) != NULL && e->kernel_m6 && e->kernel_m6flip && (e->inst != N48X_INST_MONA || e->kernel_m6flip1) && e->have_call && e->have_handle && !e->killfile; }
 static inline int n48x_id_ok(uint32_t inst, uint32_t id) { const n48x_desc_t *d = n48x_desc(inst); return d && id >= d->tag && id < d->tag + 3u; }   /* a slot id tagged for THIS instance */
-/* SCANX_ACQUIRE's geometry word (ABI 1.12): w | h << 16 | pitch_px << 32. nout = the number of output words the call returned. The monitor A REQUIRES the fifth word and the match; the monitor B accepts a four-word answer (a 0.0.661 kernel) unchecked. */
+/* SCANX_ACQUIRE's geometry word (ABI 1.12): w | h << 16 | pitch_px << 32. nout = the number of output words the call returned. EVERY instance requires the fifth word and the match: a shorter answer (an older kernel) is refused, so the display stays off instead of being driven with a geometry nobody confirmed. */
 static inline int n48x_acq_geom_ok(const n48x_desc_t *d, uint32_t nout, uint64_t word) {
     if (!d) return 0;
     if (nout < 5u) return 0; /* local geometry requires explicit kernel confirmation */

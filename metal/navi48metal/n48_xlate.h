@@ -1,5 +1,5 @@
 // n48_xlate.h - bundle 14: in-process shader translation for sandboxed applications.
-// Pure C: no Metal, no Foundation, no IOKit. Host test test-xlate.c compiles this very header and drives the very functions the bundle sources call; test-xlate-corpus.sh drives the real
+// Pure C: no Metal, no Foundation, no IOKit. Host test test-xlate.c compiles this very header and drives the very functions the bundle sources call; test-xlate-corpus.c drives the real
 // reader and translator through the real engine over the shader corpus.
 //
 // What it does. A pipeline whose SPIR-V is in neither the bundle's spvcache nor the cache directories is, in an ADMITTED APPLICATION (or an N48M_ALLOW root tool with N48M_TEST_INPROC=1), translated INSIDE
@@ -307,7 +307,7 @@ static inline int n48x_meta_size_ok(size_t n) { return n >= 2 && n <= N48X_MAX_M
 #define N48X_PL_SKIP_CRASH         1   // <sha>.crash: a translation of this sha killed a process before; never again under this key
 #define N48X_PL_SKIP_FAIL          2   // <sha>.fail: the translator refused it before
 #define N48X_PL_SKIP_LIVE          3   // <sha>.inflight of a live process
-#define N48X_PL_PROMOTE_THEN_SKIP  4   // <sha>.inflight of a DEAD process: it becomes <sha>.crash, and the sha is skipped
+#define N48X_PL_PROMOTE_THEN_SKIP  4   // <sha>.inflight of a DEAD process: the first one becomes <sha>.retry (translated once more), a second one <sha>.crash (skipped)
 static inline int n48x_plan(int hasCrash, int hasFail, int hasInflight, int inflightAlive) {
     if (hasCrash) return N48X_PL_SKIP_CRASH;
     if (hasInflight) return inflightAlive ? N48X_PL_SKIP_LIVE : N48X_PL_PROMOTE_THEN_SKIP;
@@ -365,7 +365,7 @@ static inline void n48x_marker_remove(const char *dir, const char *sha) {
     char infl[N48X_PATH_MAX];
     if (n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) (void)unlink(infl);
 }
-// The first miss in a process: every leftover marker in dir whose process is dead becomes <sha>.crash. Returns how many were promoted.
+// The first miss in a process: every leftover marker in dir whose process is dead becomes <sha>.retry (its first) or <sha>.crash (a second one). Returns how many were handled.
 static inline int n48x_sweep(const char *dir) {
     DIR *d = opendir(dir);
     if (!d) return 0;
@@ -1037,7 +1037,7 @@ static inline void *n48x_worker_main(void *arg) {
         }
         else if (j->mode == 2) rc = n48x_airtext_job(&e->deps, j->air, j->airLen, &j->out, &j->outLen, j->err, sizeof j->err);   // Metal 177
         else {
-            if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .crash
+            if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .retry or .crash
             if (j->rsc && !e->deps.set_rsc) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "the translator library cannot take a raster sample count"); }
             else {
                 if (e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);   // On this (worker) thread, for this job only

@@ -55,8 +55,18 @@ static int fk_air(void *c, const uint8_t *air, size_t n, char **t, size_t *l, ch
     *t = strdup(buf); *l = strlen(buf); return 0;
 }
 static void fk_free_text(void *c, char *t) { (void)c; FK.freeCalls++; free(t); }
+// The smallest module the job's integrity check (n48_spv_valid) lets through: the header, OpCapability, OpMemoryModel, OpEntryPoint and one empty function.
+// The job installs nothing less, so the fake translators have to hand out a well-formed module.
+static const uint32_t FK_SPV[] = {
+    0x07230203u, 0x00010000u, 0, 8, 0,   // magic, version 1.0, generator, id bound, schema
+    (2u << 16) | 17u, 1,                 // OpCapability Shader
+    (3u << 16) | 14u, 0, 1,              // OpMemoryModel Logical GLSL450
+    (4u << 16) | 15u, 4, 1, 0x66u,       // OpEntryPoint Fragment %1 "f"
+    (5u << 16) | 54u, 2, 1, 0, 3,        // OpFunction
+    (1u << 16) | 56u,                    // OpFunctionEnd
+};
 static int fk_fill(uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml) {
-    *sl = 64; *spv = calloc(1, 64); (*spv)[0] = 3; (*spv)[1] = 2; (*spv)[2] = 0x23; (*spv)[3] = 7;
+    *sl = sizeof FK_SPV; *spv = malloc(sizeof FK_SPV); memcpy(*spv, FK_SPV, sizeof FK_SPV);
     const char *m = "{\"stage\":\"Fragment\"}"; *ml = strlen(m); *meta = malloc(*ml); memcpy(*meta, m, *ml); return 0;
 }
 static int fk_xl(void *c, const char *ll, size_t llLen, const uint32_t *local, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
@@ -199,7 +209,8 @@ int main(int argc, char **argv) {
             CHECK("pin: the render stages take slots 0 and 1, the kernel slot 2", has(lr, lrEnd, "vf, 0);") && has(lr, lrEnd, "ff, 1);") && has(src, NULL, "cf, 2);"));
             const char *tf = fn_start(src, "BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {");
             const char *tfEnd = tf ? strstr(tf, "\n}\n") : NULL;
-            CHECK("pin: the translation request of a linked stage uses the linked key and sends the dependencies", has(tf, tfEnd, "if (lk) sha = lk->lsha;") && has(tf, tfEnd, "n48x_engine_run_linked(&N48XL.eng") && has(tf, tfEnd, "ld[i].air = (const uint8_t *)[dd[@\"bc\"] bytes]"));
+            // A linked stage is requested under its linked key, with its dependencies and without a raster sample count (the linked key does not name one).
+            CHECK("pin: the translation request of a linked stage uses the linked key and sends the dependencies", has(tf, tfEnd, "if (lk) { sha = lk->lsha; rsc = 0; }") && has(tf, tfEnd, "n48x_engine_run_linked(&N48XL.eng") && has(tf, tfEnd, "ld[i].air = (const uint8_t *)[dd[@\"bc\"] bytes]"));
             const char *sl = fn_start(src, "static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSString **fname, NSDictionary **meta) {");
             const char *slEnd = sl ? strstr(sl, "\n}\n") : NULL;
             CHECK("pin: the lookup tries the LINKED key first, then the entry's own sha", has(sl, slEnd, "(lk ? @[ lk->lsha, sha ] : @[ sha ])"));

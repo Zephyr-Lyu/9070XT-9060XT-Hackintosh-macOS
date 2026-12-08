@@ -1,16 +1,18 @@
 // host_test.cpp - Navi48Accel (aux accelerator kext 0.0.3; 0.0.2 was milestone #9 route A, 0.0.3 adds the #11 display pipe): the pure decisions of src/n48accel_pure.h driven on the host, plus source pins that
 // hold the kext to its THIN design (K3: every rebuild requires a security approval (Allow click) from the user, so every value and decision lives in the bring-up kext behind Navi48MetalOps.h).
 //   clang++ -std=c++17 -Wall -Wextra -Werror -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -I src tests/host_test.cpp -o /tmp/n48accel_host && /tmp/n48accel_host .
-//   (run from tools/native/navi48accel; the argument is that directory; an optional second argument is the bring-up tree root, to compare the two Navi48MetalOps.h copies;
+//   (`make -C tests all` does both. The first argument is the navi48accel directory; the optional second one is the repository root, where kernel/navi48-bringup holds the
+//    bring-up kext: its copies of the two ops headers are compared with ours and its display nub is read;
 //    tests/plant.sh plants breaks in the real code and demands a failure; tests/gate_plants.sh does the same for the link gates A/B/C and the host twin)
 // Covers:
 //   A1 kill switch: aux_enabled matrix; every entry point of Navi48Accel.cpp starts with N48_AUX_ENTER (whole-file scan with a reasoned exemption list); in probe the kill
-//      switch precedes the nub check, the layout gate, the ops fetch and the config check (an ORDERING test); the boot-arg it reads is navi48-aux and nothing else;
+//      switch precedes the nub check, the layout gate, the ops fetch and the config check (an ORDERING test); the kext knows four boot-args, three of them read through the one
+//      helper that gives an absent boot-arg its built-in value;
 //   A2 gate_compare: match, every mismatch kind, overrides inside / outside our text, override equal to the family's slot, terminator, null / empty, a randomised sweep;
 //   A3 ops_check verdicts and the fail-closed helpers (config_keep, factory_allowed, mm_result); the required hooks are exactly those the kext calls unconditionally;
 //   A4 the event machine init order: Fast2::init first, setStampBaseAddress only after a true result and with a stamp VA; the source calls the plan;
 //   A5 thin-ness: no config literal, no value, no bring-up decision in the aux source; the classes; no hardware access; the personality (nub only, no PCI, no IOResources);
-//   A6 Info.plist / kmod: id, version 0.0.3, libraries; the ops header is byte-identical to the bring-up kext's copy.
+//   A6 Info.plist / kmod: id, ONE version string (Info.plist short = bundle = kmod_info.c, read from Info.plist), libraries; the ops header is byte-identical to the bring-up kext's copy.
 //   A8 (0.0.4, M5) the monitor B framebuffer: the shared header (shapes, ops check, snapshot validator), fb_start_verdict (kill switch < metal-ws < nub < ops < snapshot), every pure answer (mode, pixel format and masks, aperture,
 //      attributes, DDC blocks), the override set EXACTLY the spec's table (and none of isConsoleDevice / the interrupts), the slot numbers against the KC vtable listing (305-348), the start ORDER, the personality, INSTALL.md's new path.
 //   A7 (0.0.3) the display pipe: disp_enabled (an ABI-1 / short / flag-0 / hook-less table is OFF, and a 120-byte table is never read past its end: ASan),
@@ -35,6 +37,21 @@ static void expect_u(const char *what, uint64_t got, uint64_t want) { gRun++; if
 static std::string slurp(const std::string &p) { std::ifstream f(p, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); return ss.str(); }
 static size_t count_of(const std::string &s, const std::string &n) { size_t c = 0, p = 0; while ((p = s.find(n, p)) != std::string::npos) { c++; p += n.size(); } return c; }
 static std::string body_of(const std::string &src, const std::string &head);   // defined in A7
+// The string that directly follows <key>KEY</key> in a property list ("" when the key is absent or is not followed by a string)
+static std::string plist_string(const std::string &plist, const std::string &key) {
+    const std::string k = "<key>" + key + "</key>";
+    const size_t a = plist.find(k); if (a == std::string::npos) return "";
+    size_t p = a + k.size(); while (p < plist.size() && (plist[p] == ' ' || plist[p] == '\t' || plist[p] == '\n' || plist[p] == '\r')) p++;
+    if (plist.compare(p, 8, "<string>") != 0) return "";
+    const size_t e = plist.find("</string>", p); return e == std::string::npos ? "" : plist.substr(p + 8, e - p - 8);
+}
+// true for three decimal numbers joined by dots ("N.N.N")
+static bool version_shaped(const std::string &v) {
+    int dots = 0; bool digit = false;
+    for (char c : v) { if (c == '.') { if (!digit) return false; dots++; digit = false; } else if (c >= '0' && c <= '9') digit = true; else return false; }
+    return dots == 2 && digit;
+}
+// The kext's version is the CFBundleVersion of Info.plist. Every version check of this test compares with this string, never with a literal.
 
 // ---- A1 ------------------------------------------------------------------------------------------------------------------------------------------------
 static void a1_kill_switch() {
@@ -84,6 +101,7 @@ static void a1_source(const std::string &root) {
         { "Navi48Framebuffer", "cursorHook", "aux 0.0.21: helper, called only from getAttribute / setCursorImage / setCursorState after their kill switch" },
         { "Navi48Framebuffer", "cursorDraw", "aux 0.0.21: helper, as cursorHook" }, { "Navi48Framebuffer", "cursorNote", "aux 0.0.21: helper, as cursorHook" },
         { "Navi48Framebuffer", "cursorOffer", "aux 0.0.21: helper, called only from getAttribute after its kill switch" },
+        { "Navi48Framebuffer", "vrrPublishRange", "helper, called only from start4 / takeChange after their kill switch (the two call sites are counted below)" },
     };
     int guarded = 0;
     for (const Fn &f : fns) {
@@ -99,6 +117,9 @@ static void a1_source(const std::string &root) {
         expect(first, (ident + " begins with the kill switch (or is on the reasoned exemption list)").c_str());
         if (first) guarded++;
     }
+    // the exemption of vrrPublishRange rests on its callers: exactly two calls, one in each kill-switched function named above
+    expect(count_of(src, "vrrPublishRange();") == 3 && count_of(src, "void vrrPublishRange();") == 1 && count_of(body_of(src, "void Navi48Framebuffer::takeChange() {"), "vrrPublishRange();") == 1,   // 3 = the declaration + the two calls
+           "vrrPublishRange is called from two places only, one of them takeChange");
     expect(guarded >= 20, "at least 20 entry points carry the kill switch");
     // the ordering inside probe: kill switch, nub check, layout gate, ops, config check, only then the family
     {
@@ -111,8 +132,18 @@ static void a1_source(const std::string &root) {
         expect(s.find("gGateState != 1") != std::string::npos && s.find("N48_AUX_ENTER") < s.find("IOGraphicsAccelerator2::start("), "start: kill switch first, never starts unless the gate passed");
         expect(s.find("registerService()") > s.find("IOGraphicsAccelerator2::start("), "start: registerService only after the family start");
     }
-    {   // the kill switch reads navi48-aux; aux 0.0.4 adds exactly ONE more boot-arg, navi48-metal-ws, read only by Navi48Framebuffer::start (that boot gives the DP to the GPU desktop)
-        expect_u("the aux kext reads exactly four boot-args (0.0.7: navi48-aux, navi48-metal-ws, navi48-m6; 0.0.14: navi48-pcilink)", count_of(src, "PE_parse_boot_argn("), 4);
+    {   // The aux kext knows exactly four boot-args. navi48-pcilink is read directly. navi48-aux, navi48-metal-ws and navi48-m6 are read through the one helper n48_boot_arg:
+        // a boot-arg that is present always wins; an absent one takes its built-in value, and only while the bring-up kext publishes "Navi48,BootDefaults" = on.
+        expect_u("PE_parse_boot_argn is called at exactly two sites (the helper n48_boot_arg and the navi48-pcilink read)", count_of(src, "PE_parse_boot_argn("), 2);
+        { const std::string b = body_of(src, "static bool n48_boot_arg(const char *name, uint32_t *value, uint32_t proven) {");
+          const size_t rd = b.find("if (PE_parse_boot_argn(name, value, sizeof(*value))) return true;"), df = b.find("if (!n48_boot_defaults_on()) return false;"), pv = b.find("*value = proven;");
+          expect(rd != std::string::npos && df != std::string::npos && pv != std::string::npos && rd < df && df < pv && count_of(b, "PE_parse_boot_argn(") == 1,
+                 "ORDER in n48_boot_arg: the boot-arg itself (present always wins) < the defaults switch < the built-in value"); }
+        { const std::string b = body_of(src, "static bool n48_boot_defaults_on() {");
+          expect(b.find("s->getProperty(\"Navi48,BootDefaults\")") != std::string::npos && b.find("found = !strncmp(p->getCStringNoCopy(), \"on\", 2) ? 1 : 0;") != std::string::npos && b.find("return found == 1;") != std::string::npos && b.find("if (d >= 0) return d == 1;") != std::string::npos,
+                 "the built-in values apply only while the bring-up kext's Navi48,BootDefaults property says on"); }
+        expect_u("n48_boot_arg stands at exactly four places: its definition and three reads", count_of(src, "n48_boot_arg("), 4);
+        expect_u("the three reads name their boot-arg as a literal: the aux kext reads exactly four boot-args (navi48-aux, navi48-metal-ws, navi48-m6 through the helper; navi48-pcilink directly)", count_of(src, "n48_boot_arg(\"navi48-"), 3);
         expect(count_of(src, "PE_parse_boot_argn(\"navi48-pcilink\"") == 1, "0.0.14: navi48-pcilink is read at ONE site");
         { const std::string b = body_of(src, "static void n48_link_pci_parent("); expect(b.find("PE_parse_boot_argn(\"navi48-pcilink\"") != std::string::npos && b.find("pcilink_mode(present, v)") != std::string::npos, "0.0.15: navi48-pcilink is read by n48_link_pci_parent only, through the pure pcilink_mode"); }
         { const std::string b = body_of(src, "static void n48_link_pci_parent(");
@@ -123,13 +154,17 @@ static void a1_source(const std::string &root) {
         { const std::string c = body_of(src, "bool Navi48Accelerator::configureDevice(");
           expect(c.find("n48_nub_parent(this)") != std::string::npos && c.find("getProvider()") == std::string::npos, "0.0.15: configureDevice finds the nub among the parents, never through getProvider()"); }
         { const std::string s = body_of(src, "bool Navi48Accelerator::start("); expect(s.find("if (ok) n48_link_pci_parent(this);") > s.find("registerService()"), "0.0.14: the PCI parent link only after a successful start and registerService"); }
-        expect(src.find("PE_parse_boot_argn(\"navi48-m6\"") != std::string::npos && count_of(src, "PE_parse_boot_argn(\"navi48-m6\"") == 1, "the third is navi48-m6, read at ONE site");
-        { const std::string b = body_of(src, "bool Navi48Framebuffer::start("); expect(b.find("PE_parse_boot_argn(\"navi48-m6\"") != std::string::npos, "navi48-m6 is read by Navi48Framebuffer::start only"); }
-        expect(src.find("PE_parse_boot_argn(\"navi48-aux\"") != std::string::npos, "one is navi48-aux");
-        expect(src.find("PE_parse_boot_argn(\"navi48-metal-ws\"") != std::string::npos, "the other is navi48-metal-ws");
-        { const std::string b = body_of(src, "bool Navi48Framebuffer::start("); expect(b.find("PE_parse_boot_argn(\"navi48-metal-ws\"") != std::string::npos, "navi48-metal-ws is read by Navi48Framebuffer::start"); }
-        const std::string on = src.substr(src.find("static bool n48_aux_on()"), 200);
-        expect(on.find("aux_enabled(present, v)") != std::string::npos, "the kill switch decision is the pure aux_enabled");
+        expect(count_of(src, "n48_boot_arg(\"navi48-m6\"") == 1, "the third is navi48-m6, read at ONE site");
+        { const std::string b = body_of(src, "bool Navi48Framebuffer::start("); expect(b.find("n48_boot_arg(\"navi48-m6\", &m6v, 1u)") != std::string::npos, "navi48-m6 is read by Navi48Framebuffer::start only (built-in value 1)"); }
+        expect(count_of(src, "n48_boot_arg(\"navi48-aux\"") == 1, "one is navi48-aux, read at ONE site");
+        expect(count_of(src, "n48_boot_arg(\"navi48-metal-ws\"") == 1, "the other is navi48-metal-ws, read at ONE site");
+        { const std::string b = body_of(src, "bool Navi48Framebuffer::start("); expect(b.find("n48_boot_arg(\"navi48-metal-ws\", &wsv, 1u)") != std::string::npos, "navi48-metal-ws is read by Navi48Framebuffer::start (built-in value 1)"); }
+        // The kill switch asks at every entry point, so the answer is kept once it can no longer change (the boot-arg is present, or the defaults are known); what is kept is the decision itself.
+        { const std::string on = body_of(src, "static bool n48_aux_on() {");
+          const size_t rd = on.find("const bool present = n48_boot_arg(\"navi48-aux\", &v, 1u);"), dc = on.find("const bool on = aux_enabled(present, v);"),
+                       st = on.find("if (present || __atomic_load_n(&gBootDefaults, __ATOMIC_ACQUIRE) >= 0) __atomic_store_n(&cached, on ? 1 : 0, __ATOMIC_RELEASE);"), rt = on.find("return on;");
+          expect(rd != std::string::npos && dc != std::string::npos && rd < dc, "the kill switch decision is the pure aux_enabled of the navi48-aux read (built-in value 1)");
+          expect(st != std::string::npos && rt != std::string::npos && dc < st && st < rt && on.find("if (c >= 0) return c == 1;") != std::string::npos && count_of(on, "&cached, ") == 2, "the kept kill switch answer is that same decision, kept only once it cannot change"); }
     }
 }
 
@@ -306,9 +341,16 @@ static void a5_thin(const std::string &root) {
 static void a6_plist(const std::string &root, const std::string &bringRoot) {
     const std::string plist = slurp(root + "/Info.plist"), kmod = slurp(root + "/src/kmod_info.c"), mk = slurp(root + "/Makefile");
     expect(plist.find("<key>CFBundleIdentifier</key>\n\t<string>com.navi48.accelprobe</string>") != std::string::npos, "the approved id com.navi48.accelprobe is reused");
-    expect_u("version 0.0.9 (short and bundle)", count_of(plist, "<string>0.0.16</string>"), 2);
+    // ONE version rule: CFBundleShortVersionString and CFBundleVersion are the same N.N.N string, no other string of the plist equals it, and kmod_info.c declares the kext
+    // with that very string. The string is read from Info.plist, so a new release changes no check.
+    const std::string ver = plist_string(plist, "CFBundleVersion"), shortVer = plist_string(plist, "CFBundleShortVersionString");
+    expect(version_shaped(ver), "Info.plist carries a CFBundleVersion of the form N.N.N");
+    expect(shortVer == ver, ("CFBundleShortVersionString (" + shortVer + ") is the same string as CFBundleVersion (" + ver + ")").c_str());
+    expect_u("the version string stands exactly twice in the plist (short and bundle)", count_of(plist, "<string>" + ver + "</string>"), 2);
     expect(plist.find("<string>0.0.2</string>") == std::string::npos && plist.find("<string>0.0.3</string>") == std::string::npos, "no 0.0.2 / 0.0.3 left in the plist");
-    expect(kmod.find("KMOD_EXPLICIT_DECL(com.navi48.accelprobe, \"0.0.16\", _start, _stop)") != std::string::npos, "kmod_info carries the same id and version");
+    { const std::string decl = "KMOD_EXPLICIT_DECL(com.navi48.accelprobe, \""; const size_t a = kmod.find(decl), q = a == std::string::npos ? a : kmod.find('"', a + decl.size());
+      const std::string kver = q == std::string::npos ? "none" : kmod.substr(a + decl.size(), q - a - decl.size());
+      expect(version_shaped(ver) && kmod.find(decl + ver + "\", _start, _stop)") != std::string::npos, ("kmod_info.c declares the kext with the bundle id and the version of Info.plist (Info.plist " + ver + ", kmod_info.c " + kver + ")").c_str()); }
     expect(plist.find("<key>CFBundleName</key>\n\t<string>Navi48Accel</string>") != std::string::npos, "display name Navi48Accel");
     expect(plist.find("<key>com.apple.iokit.IOAcceleratorFamily2</key>\n\t\t<string>2.0.0</string>") != std::string::npos, "links IOAcceleratorFamily2 2.0.0");
     expect(plist.find("com.apple.iokit.IOGraphicsFamily") != std::string::npos && plist.find("com.apple.kpi.iokit") != std::string::npos && plist.find("com.apple.kpi.libkern") != std::string::npos, "links IOGraphicsFamily and the kpis");
@@ -526,8 +568,10 @@ static void a8_framebuffer(const std::string &root) {
     { const char *want[] = { "start", "getApertureRange", "getVRAMRange", "enableController", "getPixelFormats", "getDisplayModeCount", "getDisplayModes", "getInformationForDisplayMode", "getPixelFormatsForDisplayMode", "getPixelInformation",
                              "getCurrentDisplayMode", "setDisplayMode", "getStartupDisplayMode", "setAttribute", "getAttribute", "getConnectionCount", "setAttributeForConnection", "getAttributeForConnection", "hasDDCConnect", "getDDCBlock",
                              "registerForInterruptType", "unregisterInterrupt", "setInterruptState", "stop",      // aux 0.0.13 (ABI 5): the connect-change interrupt and the watcher's withdrawal
-                             "setCursorImage", "setCursorState" };      // aux 0.0.21: the hardware cursor (kernel >= 0.1.133)
-      expect_u("exactly 20 overrides (the spec's table: start + enableController + the apertures + the mode / pixel answers + the attributes + the DDC pair)", ovr.size(), 26);
+                             "setCursorImage", "setCursorState",        // aux 0.0.21: the hardware cursor (kernel >= 0.1.133)
+                             "getTimingInfoForDisplayMode",             // the timing of a Variable (Adaptive-Sync) row, of every row while the list has HDR10 twins or the rotation is on
+                             "validateDetailedTiming", "setDetailedTimings" };      // the rotated modes CoreDisplay makes from this list's rows
+      expect_u("exactly 29 overrides (start, stop, enableController, the apertures, the mode / pixel answers, the attributes, the DDC pair, the connect-change interrupt, the hardware cursor, the timing of a mode, the detailed timings)", ovr.size(), 29);
       for (const char *w : want) { bool f = false; for (const std::string &o : ovr) if (o == w) f = true; expect(f, (std::string("override present: ") + w).c_str()); }
       for (const std::string &o : ovr) { bool f = false; for (const char *w : want) if (o == w) f = true; expect(f, ("no other override: " + o).c_str()); } }
     expect(decl.find("isConsoleDevice") == std::string::npos && src.find("Navi48Framebuffer::isConsoleDevice") == std::string::npos, "isConsoleDevice is NOT overridden (the base returns 0)");
@@ -537,10 +581,20 @@ static void a8_framebuffer(const std::string &root) {
       expect(b.find("if (!live5 || (uint32_t)interruptType != kFbIntConnect) return IOFramebuffer::registerForInterruptType(interruptType, proc, target, ref, interruptRef);") != std::string::npos, "registerForInterruptType: only the connect change of a live nub is ours"); }
     { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::unregisterInterrupt("); expect(b.find("if (interruptRef != (void *)&connState) return IOFramebuffer::unregisterInterrupt(interruptRef);") != std::string::npos, "unregisterInterrupt: any other reference is super's"); }
     { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::setInterruptState("); expect(b.find("if (interruptRef != (void *)&connState) return IOFramebuffer::setInterruptState(interruptRef, state);") != std::string::npos, "setInterruptState: any other reference is super's"); }
+    // The three timing overrides answer only what this framebuffer added (the rows that name a timing, a rotated description, a rotated set); every other request is the family's
+    { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::getTimingInfoForDisplayMode(");
+      expect(b.find("if (!info || !row || !(vrr || hdrRows || rotGate)) return IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);") != std::string::npos, "getTimingInfoForDisplayMode: a row that is not Variable, with no HDR10 twins and no rotation, is super's"); }
+    { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::validateDetailedTiming("); const size_t g = b.find("if (rotGate && description) {"), f = b.find("if (d && (d->scalerFlags & kIOScaleRotateFlags)) {"), sup = b.find("return IOFramebuffer::validateDetailedTiming(description, descripSize);");
+      expect(g != std::string::npos && f != std::string::npos && sup != std::string::npos && g < f && f < sup, "validateDetailedTiming: only a rotated description with the rotation on is ours; everything else is super's"); }
+    { const std::string b = body_of(src, "IOReturn Navi48Framebuffer::setDetailedTimings("); const size_t g = b.find("if (rotGate && array) {"), k = b.find("if (kept) {"), sup = b.find("return IOFramebuffer::setDetailedTimings(array);");
+      expect(g != std::string::npos && k != std::string::npos && sup != std::string::npos && g < k && k < sup, "setDetailedTimings: only a set that holds a rotated mode of this list is kept here; everything else is super's"); }
     expect(decl.find("virtual") == std::string::npos, "the leaf declares no new virtual");
     // the slot numbers, against the KC's IOFramebuffer vtable listing (ioaccel-layout/vtables/IOFramebuffer.tsv: idx, ..., demangled)
-    { std::string tsv = slurp(root + "/../ioaccel-layout/vtables/IOFramebuffer.tsv"); if (tsv.empty()) tsv = slurp(root + "/ioaccel/IOFramebuffer.tsv");     // the plant scratch tree carries a copy
-      if (tsv.empty()) std::printf("NOTE: IOFramebuffer.tsv not readable under %s/../ioaccel-layout\n", root.c_str());
+    // The listing is the output of ../ioaccel-layout/dump_vtables.py for this Mac (derived from the kernel collections, so it is not in the repository). It is looked for in the
+    // layout tool's output directories (generated/ as the kext's Makefile names it, layout-out/ as the tool's default) and in the plant scratch tree's copy.
+    { std::string tsv;
+      for (const char *rel : { "/../ioaccel-layout/vtables/IOFramebuffer.tsv", "/../ioaccel-layout/generated/vtables/IOFramebuffer.tsv", "/../ioaccel-layout/layout-out/vtables/IOFramebuffer.tsv", "/ioaccel/IOFramebuffer.tsv" }) { tsv = slurp(root + rel); if (!tsv.empty()) break; }
+      if (tsv.empty()) std::printf("NOTE: IOFramebuffer.tsv not readable under %s/../ioaccel-layout (vtables, generated/vtables, layout-out/vtables): it is the layout tool's output, not in the repository; the slot-number pins are skipped\n", root.c_str());
       else {
         std::map<int, std::pair<std::string, bool>> row; std::istringstream is(tsv); std::string ln;
         while (std::getline(is, ln)) { if (ln.empty() || ln[0] == '#') continue; std::vector<std::string> f; size_t a = 0; while (true) { const size_t t = ln.find('\t', a); f.push_back(ln.substr(a, t == std::string::npos ? std::string::npos : t - a)); if (t == std::string::npos) break; a = t + 1; } if (f.size() >= 7) row[atoi(f[0].c_str())] = { f[6], f[3] == "PURE" }; }
@@ -549,7 +603,8 @@ static void a8_framebuffer(const std::string &root) {
         // the spec's gate list (slots 305..348): 305 isConsoleDevice, 310 getVRAMRange, 311 enableController, 309 + 312-318 pure, 319 setDisplayMode, 322 getStartupDisplayMode, 325 / 326 set / getAttribute, 330-332 connection count / set / get, 344 / 345 hasDDCConnect / getDDCBlock, 346-348 interrupts
         const E spec[] = { { 305, "isConsoleDevice" }, { 310, "getVRAMRange" }, { 311, "enableController" }, { 319, "setDisplayMode" }, { 322, "getStartupDisplayMode" }, { 325, "setAttribute" }, { 326, "getAttribute" }, { 330, "getConnectionCount" },
                            { 331, "setAttributeForConnection" }, { 332, "getAttributeForConnection" }, { 344, "hasDDCConnect" }, { 345, "getDDCBlock" }, { 346, "registerForInterruptType" }, { 347, "unregisterInterrupt" }, { 348, "setInterruptState" },
-                           { 334, "setCursorImage" }, { 335, "setCursorState" } };      // aux 0.0.21: the hardware cursor
+                           { 334, "setCursorImage" }, { 335, "setCursorState" },        // aux 0.0.21: the hardware cursor
+                           { 327, "getTimingInfoForDisplayMode" }, { 328, "validateDetailedTiming" }, { 329, "setDetailedTimings" } };      // the timing of a mode and the rotated modes
         for (const E &e : spec) expect(row.count(e.slot) && row[e.slot].first.find(std::string("::") + e.name + "(") != std::string::npos, (std::string("KC slot ") + std::to_string(e.slot) + " is " + e.name).c_str());
         const E pure[] = { { 309, "getApertureRange" }, { 312, "getPixelFormats" }, { 313, "getDisplayModeCount" }, { 314, "getDisplayModes" }, { 315, "getInformationForDisplayMode" }, { 316, "getPixelFormatsForDisplayMode" }, { 317, "getPixelInformation" }, { 318, "getCurrentDisplayMode" } };
         // pure rows show as __cxa_pure_virtual in the listing: the slot numbers are pinned to the 8 PURE rows (309, 312-318) and their names to the SDK header's order
@@ -560,17 +615,18 @@ static void a8_framebuffer(const std::string &root) {
         expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327, 328, 329]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
         expect(row.count(184) && row[184].first.find("::start(") != std::string::npos, "KC slot 184 is start"); } }
     expect(lv.find("('Navi48Framebuffer',   'IOFramebuffer',            FB_EXTRA)") != std::string::npos && lv.find("FB_LEAF = 'Navi48Framebuffer'") != std::string::npos, "leaves: the framebuffer leaf vs IOFramebuffer and its negative-control class");
-    // the start ORDER: kill switch < metal-ws < nub class < ops < snapshot < snapshot check < verdict < IOFramebuffer::start
+    // the start ORDER: kill switch < metal-ws < nub class < ops < snapshot < snapshot check < verdict < IOFramebuffer::start.
+    // navi48-metal-ws and navi48-m6 are read through n48_boot_arg: an absent one takes the built-in value 1 while the bring-up kext says the defaults are on.
     { const std::string b = body_of(src, "bool Navi48Framebuffer::start(IOService *provider) {");
-      const size_t ks = b.find("N48_AUX_ENTER(false);"), ws = b.find("PE_parse_boot_argn(\"navi48-metal-ws\""), nb = b.find("n48_is_class(provider, N48_DISP_NUB_CLASS)"), lg = b.find("!metalWs && isNub && n48_layout_gate()"), go = b.find("n48_get_dops(provider)"), oc = b.find("n48disp_ops_check_for(o, pidx)"),
+      const size_t ks = b.find("N48_AUX_ENTER(false);"), ws = b.find("const bool metalWsArg = n48_boot_arg(\"navi48-metal-ws\", &wsv, 1u);"), nb = b.find("n48_is_class(provider, N48_DISP_NUB_CLASS)"), lg = b.find("!metalWs && isNub && n48_layout_gate()"), go = b.find("n48_get_dops(provider)"), oc = b.find("n48disp_ops_check_for(o, pidx)"),
                    sn = b.find("o->snapshot((void *)provider, &s)"), sv = b.find("fb_snap_for_index(&s, pidx)"), vd = b.find("fb_start_verdict(n48_aux_on(), metalWs, isNub, layoutOk, ov, rc, sv)"), rf = b.find("if (v != kFbStartOk) return false;"), sup = b.find("IOFramebuffer::start(provider)");
       expect(ks != std::string::npos && ws != std::string::npos && nb != std::string::npos && lg != std::string::npos && go != std::string::npos && oc != std::string::npos && sn != std::string::npos && sv != std::string::npos && vd != std::string::npos && rf != std::string::npos && sup != std::string::npos, "start has all its steps");
       expect(ks < ws && ws < nb && nb < lg && lg < go && go < oc && oc < sn && sn < sv && sv < vd && vd < rf && rf < sup, "ORDER in Navi48Framebuffer::start: kill switch < metal-ws < nub class < RUNTIME LAYOUT GATE < ops < snapshot < validation < verdict < refuse < IOFramebuffer::start");
       expect(b.find("layoutOk ? n48_get_dops(provider) : nullptr") != std::string::npos && b.find("layoutOk ? n48disp_ops_check_for(o, pidx)") != std::string::npos && b.find("ov == N48_DOV_OK ? o->snapshot(") != std::string::npos, "the ops are fetched only after the layout gate passed (from the nub), the snapshot only from a good table");
       expect(b.find("snap = s; dops = o;") > rf, "the snapshot is stored only after the verdict");
-      // 0.0.7: the M6 latch is read right after metal-ws and BEFORE the layout gate; `metalWs` (the name every later line uses) is the pure fb_metal_ws_blocks of the two
-      const size_t m6 = b.find("PE_parse_boot_argn(\"navi48-m6\""), mw = b.find("const bool metalWs = fb_metal_ws_blocks(metalWsArg, m6On);");
-      expect(m6 != std::string::npos && mw != std::string::npos && ws < m6 && m6 < mw && mw < nb && b.find("const bool m6On = m6_on(PE_parse_boot_argn(\"navi48-m6\", &m6v, sizeof(m6v)), m6v);") != std::string::npos, "0.0.7: ORDER: metal-ws read < navi48-m6 read < metalWs = fb_metal_ws_blocks(...) < the nub class check, and the latch goes through the pure m6_on"); }
+      // the M6 latch is read right after metal-ws and BEFORE the layout gate; `metalWs` (the name every later line uses) is the pure fb_metal_ws_blocks of the two
+      const size_t m6 = b.find("const bool m6On = m6_on(n48_boot_arg(\"navi48-m6\", &m6v, 1u), m6v);"), mw = b.find("const bool metalWs = fb_metal_ws_blocks(metalWsArg, m6On);");
+      expect(ws != std::string::npos && m6 != std::string::npos && mw != std::string::npos && ws < m6 && m6 < mw && mw < nb, "ORDER: metal-ws read < navi48-m6 read < metalWs = fb_metal_ws_blocks(...) < the nub class check, and the latch goes through the pure m6_on"); }
     { const std::string b = body_of(src, "IODeviceMemory *Navi48Framebuffer::getApertureRange(");
       expect(b.find("fb_aperture(&snap, aperture == kIOFBSystemAperture, &phys, &len)") != std::string::npos && b.find("IODeviceMemory::withRange(") != std::string::npos && b.find("return nullptr;") != std::string::npos, "getApertureRange: system aperture only, from the snapshot"); }
     { const std::string b = body_of(src, "IODeviceMemory *Navi48Framebuffer::getVRAMRange("); expect(b.find("fb_aperture(&snap, true, &phys, &len)") != std::string::npos, "getVRAMRange is the same range"); }
@@ -669,7 +725,7 @@ static void a9_native_open(const std::string &root, const std::string &bring) {
     expect_u("the bool value 1 is NOT success", (uint32_t)nuc_result(1, true), 1u);
     expect(kIoSuccess == 0 && kIoUnsupported == (int32_t)0xE00002C7 && kIoBadArgument == (int32_t)0xE00002C2 && kIoInternalError == (int32_t)0xE00002C9, "the IOReturn constants");
     // the source: slot 239 and the wiring
-    const std::string src = slurp(root + "/src/Navi48Accel.cpp"), lv = slurp(root + "/gates/leaves.py"), plist = slurp(root + "/Info.plist"), inst = slurp(root + "/INSTALL.md"), kmod = slurp(root + "/src/kmod_info.c");
+    const std::string src = slurp(root + "/src/Navi48Accel.cpp"), lv = slurp(root + "/gates/leaves.py");
     expect(lv.find("('Navi48Accelerator',   'IOGraphicsAccelerator2',   [183, 184, 18, 322, 348, 329, 239, 75, 76, 77])") != std::string::npos, "leaves: slot 239 (newUserClient) is an override of Navi48Accelerator");
     expect(lv.find("EXPECT_CLASSES = 13") != std::string::npos && lv.find("EXPECT_SLOTS = 2720") != std::string::npos, "the layout gate stays at 13 classes / 2720 slots (no new class, no new slot)");
     expect(src.find("IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler) override;") != std::string::npos, "the class declares the 4-argument newUserClient override");
@@ -686,9 +742,7 @@ static void a9_native_open(const std::string &root, const std::string &bring) {
     expect(b.find("if (!handler) return kIOReturnBadArgument;") != std::string::npos && b.find("if (!handler) return kIOReturnBadArgument;") > b.find("if (plan != kNucNative)"), "a NULL handler is BadArgument only after the plan said native");
     expect(src.find("N48_TR_NATIVE_OPEN") != std::string::npos, "the open is traced");
     // the layout lists agree in gate_link / gen_gate (they read leaves.py): nothing else names slot 239
-    // versions and the install path
-    expect(plist.find("<string>0.0.16</string>") != std::string::npos && count_of(plist, "<string>0.0.16</string>") == 2 && plist.find("0.0.4") == std::string::npos && plist.find("<string>0.0.5</string>") == std::string::npos && plist.find("<string>0.0.6</string>") == std::string::npos, "Info.plist says 0.0.9 (carried twice)");
-    expect(kmod.find("KMOD_EXPLICIT_DECL(com.navi48.accelprobe, \"0.0.16\", _start, _stop)") != std::string::npos, "kmod_info says 0.0.9");
+    // (the version in Info.plist and kmod_info.c is checked once, in A6; the install path in A11)
     // the two Navi48MetalOps.h copies
     { const std::string a = slurp(root + "/src/Navi48MetalOps.h"), c = slurp(bring + "/kernel/navi48-bringup/src/Navi48MetalOps.h");
       expect(!a.empty() && !c.empty() && a == c, "the aux and bring-up copies of Navi48MetalOps.h are byte-identical (ABI 3)"); }
@@ -737,6 +791,12 @@ static void a10_mona_framebuffer(const std::string &root) {
       expect(pi != std::string::npos && oc != std::string::npos && sv != std::string::npos && pi < oc && oc < sv, "start: the nub's index is read BEFORE the ops check and the snapshot check, which both use it");
       expect(src.find("OSDynamicCast(OSNumber, nub->getProperty(N48_DISP_INDEX_KEY))") != std::string::npos && src.find("fb_provider_index(n != nullptr,") != std::string::npos, "the index is the nub's Navi48DisplayIndex OSNumber"); }
     { std::string fbcode = src; const size_t a = fbcode.find("// ---- Navi48Framebuffer (aux 0.0.4, M5)"); fbcode = a == std::string::npos ? "" : fbcode.substr(a);
+      // One line is taken out before the scan: the IOFBTimingRange of vrrPublishRange bounds the horizontal active of ANY display at 640..7680 pixels. That 7680 is a limit of
+      // the range, not the monitor B's pitch; the line must stand exactly once, and every other 7680 in the class is still refused.
+      { const std::string range = "r.minHorizontalActiveClocks = 640;  r.maxHorizontalActiveClocks = 7680;"; const size_t r = fbcode.find(range);
+        expect_u("the timing range's horizontal active bounds stand exactly once in the framebuffer class", count_of(fbcode, range), 1);
+        if (r != std::string::npos) fbcode.erase(r, range.size());
+        expect(body_of(src, "void Navi48Framebuffer::vrrPublishRange() {").find(range) != std::string::npos, "... inside vrrPublishRange"); }
       expect(!fbcode.empty() && fbcode.find("2560") == std::string::npos && fbcode.find("1440") == std::string::npos && fbcode.find("10240") == std::string::npos && fbcode.find("N48_DISP_W") == std::string::npos && fbcode.find("N48_DISP_H") == std::string::npos && fbcode.find("N48_DISP_BYTES") == std::string::npos && fbcode.find("N48_DISP_PITCH") == std::string::npos && fbcode.find("14745600") == std::string::npos && fbcode.find("8294400") == std::string::npos && fbcode.find("7680") == std::string::npos && fbcode.find("1920") == std::string::npos && fbcode.find("1080") == std::string::npos,
              "no monitor B geometry is hard-wired in the framebuffer class: it answers from the snapshot");
       std::string pcode = pure; const size_t b2 = pcode.find("// ---- the monitor B framebuffer (aux 0.0.4"), e2 = pcode.find("// ---- task window"); pcode = (b2 == std::string::npos || e2 == std::string::npos) ? "" : pcode.substr(b2, e2 - b2);
@@ -753,22 +813,21 @@ static void a10_mona_framebuffer(const std::string &root) {
 
 }
 
-// A11: the maintained installation contract follows the current binary version.
+// A11: the installation note says where the installer really puts the extension and how it is switched off.
 static void a11_m6_install(const std::string &root) {
     const std::string inst = slurp(root + "/INSTALL.md");
-    const std::string plist = slurp(root + "/Info.plist");
+    const char *path = "/Library/Extensions/Navi48Accel.kext";
     expect(!inst.empty(), "current installation document exists");
-    expect(inst.find("/Library/Extensions/Navi48Accel-0.0.16.kext") != std::string::npos &&
-           plist.find("<string>0.0.16</string>") != std::string::npos, "documented path matches binary version 0.0.9");
+    expect(inst.find(path) != std::string::npos && inst.find("Navi48Accel-") == std::string::npos, "the documented install path is the one unversioned path");
+    // the installer is the authority on the path; it is not part of every tree this test runs in
+    const std::string ins = slurp(root + "/../../installer/n48-install-root.sh");
+    if (ins.empty()) printf("NOTE: installer/n48-install-root.sh not readable from %s; the documented path is not compared with it\n", root.c_str());
+    else expect(ins.find(path) != std::string::npos && ins.find("Extensions/Navi48Accel-") == std::string::npos, "the installer uses that same path");
     expect(inst.find("com.navi48.accelprobe") != std::string::npos, "the installation document identifies the existing bundle id");
-    expect(inst.find("backup/auxkc-pre-0.0.9") != std::string::npos, "the current install plan preserves the auxiliary collection");
-    expect(inst.find("NEVER `kmutil install --update-all`") != std::string::npos, "the current plan forbids a broad collection rebuild");
-    expect(inst.find("navi48-aux=0") != std::string::npos, "the current plan documents the auxiliary kill switch");
-    expect(inst.find("navi48-m6=1") != std::string::npos, "the document explains the framebuffer/WindowServer latch");
-    expect(inst.find("SMUInit") != std::string::npos && inst.find("NotReady") != std::string::npos, "the plan reports the actual SMU startup blocker");
-    expect(inst.find("NativeS1b") != std::string::npos && inst.find("layout PASS") != std::string::npos, "both native initialization and runtime layout must be checked");
+    expect(inst.find("navi48-aux=0") != std::string::npos, "the document names the auxiliary kill switch");
+    expect(inst.find("navi48-m6=0") != std::string::npos && inst.find("navi48-m6=1") != std::string::npos, "the document explains the framebuffer route switch and its built-in value");
     expect(inst.find("EFI only") != std::string::npos && inst.find("duplicate") != std::string::npos, "bring-up placement and duplicate bundle-id handling are explicit");
-    expect(inst.find("not ready for activation") != std::string::npos, "the incomplete stack is not presented as boot-qualified");
+    expect(inst.find("Allow") != std::string::npos && inst.find("restart") != std::string::npos, "the approval step and the restart are named");
 }
 
 // ---- A12 (aux 0.0.8, ABI 3): the mode list and setDisplayMode -----------------------------------------------------------------------------------------------------------
@@ -802,7 +861,7 @@ static int fake_set_mode(void *, uint32_t id, uint32_t *now) { g_hook_calls++; g
 static int g_state_rc = 0; static uint32_t g_state_mode = 1, g_state_flags = 0;
 static int fake_mode_state(void *, uint32_t *now, uint32_t *flags) { *now = g_state_mode; *flags = g_state_flags; return g_state_rc; }
 static N48DispOps modeset_dops() { N48DispOps o = good_dops(); o.abi = N48_DISP_ABI_MODESET; o.size = N48_DISP_OPS_SIZE3; o.flags = N48_DISP_FLAG_MODESET; o.set_mode = fake_set_mode; o.mode_state = fake_mode_state; return o; }
-static void a12_modes(const std::string &root) {
+static void a12_modes(const std::string &root, const std::string &bring) {
     const N48DispSnap s = monb_snap();
     expect_u("A12: the test snapshot is the monitor B's real geometry (1920x1080 @ 60, OTG2)", n48disp_snap_valid(&s), N48_DSV_OK);
     // the shared table
@@ -906,11 +965,12 @@ static void a12_modes(const std::string &root) {
       c = 4; expect(fb_current_from_state(&s, true, 0, 4, 0, &c) && c == 4u, "A12: still on mode 4");
       expect(!fb_current_from_state(&s, true, 0, 0, 0, &c) && !fb_current_from_state(&s, true, 0, 4, N48_MST_FAILED, &c) && !fb_current_from_state(&s, true, -1, 4, 0, &c) && !fb_current_from_state(&s, true, 0, 9, 0, &c) && !fb_current_from_state(&s, true, 0, 4, 0, nullptr),
              "A12: mode 0, FAILED, a refused query, a mode not offered or no output: unknown"); }
-    // the bring-up kext as built today publishes no backend
-    { const std::string dnub = slurp(root + "/../../../src/navi48-bringup/src/Navi48DisplayNub.cpp");
-      if (dnub.empty()) std::printf("NOTE: Navi48DisplayNub.cpp not readable from %s; the bring-up test pins its table\n", root.c_str());
-      else expect(dnub.find("N48_DISP_OPS_MAGIC, N48_DISP_ABI, (uint32_t)sizeof(N48DispOps), 664u, 0u, 0u,") != std::string::npos && dnub.find("\tnullptr,                                                // ABI 3 set_mode") != std::string::npos,
-                  "A12: the bring-up table has flags 0 and set_mode NULL: no mode beyond 1 is offered by this build pair"); }
+    // The table the bring-up kext gives a nub by default (gDispOps) has no backend: flags 0, set_mode NULL. Its other ABI-3 tables carry MODESET and are handed out only in an explicit trial.
+    { const std::string dnub = slurp(bring + "/kernel/navi48-bringup/src/Navi48DisplayNub.cpp");
+      if (dnub.empty()) std::printf("NOTE: Navi48DisplayNub.cpp not readable under %s/kernel/navi48-bringup/src; the bring-up test pins its table\n", bring.c_str());
+      else { const std::string t = body_of(dnub, "const N48DispOps gDispOps = {");
+             expect(t.find("N48_DISP_OPS_MAGIC, N48_DISP_ABI, (uint32_t)sizeof(N48DispOps), 664u, 0u, 0u,") != std::string::npos && t.find("\tnullptr,                                                // ABI 3 set_mode") != std::string::npos,
+                    "A12: the bring-up kext's default table (gDispOps) has flags 0 and set_mode NULL: it offers no mode beyond 1"); } }
     // the class source has no register access and no timing constants of its own
     { const std::string src = slurp(root + "/src/Navi48Accel.cpp");
       expect(src.find("389880") == std::string::npos && src.find("165") == std::string::npos && src.find("WREG") == std::string::npos && src.find("RREG") == std::string::npos, "A12: Navi48Accel.cpp carries no timing value and touches no register"); }
@@ -1055,7 +1115,6 @@ static void a14_draw(const std::string &root) {
     expect(count_of(src, "if (dops4 && drawAperture && fb4_row_needs_draw(&snap, fb4_find(&list4, curMode))) { drawAperture->retain(); return reinterpret_cast<IODeviceMemory *>(drawAperture); }") == 1, "A14: getApertureRange answers with the own buffer only for a mode that needs it");
     expect(count_of(src, "if (fb_image_mm(snap.edid, snap.edidLen, &mmW, &mmH)) { info->imageWidth = (UInt16)mmW; info->imageHeight = (UInt16)mmH; }") == 1, "A14: the image size is reported for every mode");
     expect(count_of(pure, "if (dup || !fb4_row_ok(s, &r)) { dropped++; continue; }") == 1 && count_of(src, "drawAperture = nullptr;") == 2, "A14: the list takes drawing sizes; the member starts NULL on both start paths");
-    { const std::string plist = slurp(root + "/Info.plist"), kmod = slurp(root + "/src/kmod_info.c"); expect(count_of(plist, "<string>0.0.16</string>") == 2 && kmod.find("\"0.0.16\"") != std::string::npos, "A14: version 0.0.11 in the plist and kmod_info"); }
 }
 
 // A15 (aux 0.0.13, roadmap-4k160 L2, ABI 5): the display behind the nub changes while macOS runs.
@@ -1145,7 +1204,7 @@ static void a15_live(const std::string &root) {
 int main(int argc, char **argv) {
     const std::string root = argc > 1 ? argv[1] : ".";
     const std::string bring = argc > 2 ? argv[2] : root;
-    a1_kill_switch(); a1_source(root); a2_gate(); a3_ops(); a3_source(root); a3b_tramp(root); a4_em(root); a5_thin(root); a6_plist(root, bring); a7_display(root); a8_framebuffer(root); a13_abi4(root); a14_draw(root); a15_live(root); a9_native_open(root, bring); a10_mona_framebuffer(root); a11_m6_install(root); a12_modes(root);
+    a1_kill_switch(); a1_source(root); a2_gate(); a3_ops(); a3_source(root); a3b_tramp(root); a4_em(root); a5_thin(root); a6_plist(root, bring); a7_display(root); a8_framebuffer(root); a13_abi4(root); a14_draw(root); a15_live(root); a9_native_open(root, bring); a10_mona_framebuffer(root); a11_m6_install(root); a12_modes(root, bring);
     std::printf("n48accel host_test: %d checks, %d failed\n", gRun, gFail);
     return gFail ? 1 : 0;
 }

@@ -13,9 +13,15 @@ static int checks = 0, bad = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++bad; if (bad < 40) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); } } while (0)
 static std::string slurp(const std::string &p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); }
 static size_t count(const std::string &t, const char *n) { size_t c = 0, i = 0; while ((i = t.find(n, i)) != std::string::npos) { ++c; i += std::strlen(n); } return c; }
+// The driver's src folder: argv[1] when given; else looked for from the folder the test is run in (the kext's folder, as run_tests.sh runs it, or the test's own).
+static std::string src_dir(int argc, char **argv) {
+    if (argc > 1) return argv[1];
+    for (const char *d : { "src", "../../src" }) if (std::ifstream(std::string(d) + "/Navi48Dp2ABI.h").good()) return d;
+    return "src";
+}
 using namespace n48dp2i;
 int main(int argc, char **argv) {
-    const std::string src = argc > 1 ? argv[1] : "../../src";
+    const std::string src = src_dir(argc, argv);
     // ---- 1. the decision: every combination; true only for the one case
     unsigned yes = 0;
     for (unsigned m = 0; m < 512u; ++m) {

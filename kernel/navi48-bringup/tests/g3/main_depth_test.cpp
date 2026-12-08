@@ -146,8 +146,9 @@ int main(int argc, char **argv) {
         CHECK(init != np && link != np && fw != np && guard != np && row != np && call != np && keep != np);
         CHECK(link < fw && fw < guard && guard < row && row < call && call < keep);
         CHECK(at(mr, "if (md.t.pixelClockKHz > n48dp2r::link_max_khz(link, lanes)) continue;") == np);      // the old line is gone
-        // the change: depth steps after both plans exist, before the allow-list judges them and before anything is written
-        const size_t set = at(mr, "void mainRateSet("), bld = at(mr, "const n48dp2r::Why whyBack", set), dep = at(mr, "if (gMain.depthMixed && !(", set), allow = at(mr, "out->stage = 53;", set), exec = at(mr, "rate_execute(x, w->plan, 54)", set);
+        // the change: depth steps after both plans exist, before the allow-list judges them and before anything is written.
+        // They run when the rows differ in depth, and also when the depth was taken over across a sleep (s3Depth).
+        const size_t set = at(mr, "void mainRateSet("), bld = at(mr, "const n48dp2r::Why whyBack", set), dep = at(mr, "if ((gMain.depthMixed || gMain.s3Depth) && !(", set), allow = at(mr, "out->stage = 53;", set), exec = at(mr, "rate_execute(x, w->plan, 54)", set);
         CHECK(set != np && bld != np && dep != np && allow != np && exec != np && set < bld && bld < dep && dep < allow && allow < exec);
         CHECK(at(mr, "n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from])", dep) < allow);
         // the switch is set before the list is built

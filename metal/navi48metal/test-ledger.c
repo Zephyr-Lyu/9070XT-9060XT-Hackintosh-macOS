@@ -114,35 +114,46 @@ int main(int argc, char **argv) {
     CHECK("source: the bundle sources and n48_xlate.h are readable", m && xl, "%s", dir);
     if (m && xl) {
         CHECK("source: the headers are included", strstr(m, "#include \"n48_ledger.h\"") && strstr(m, "#include \"n48_ioalias.h\""), "includes");
-        CHECK("source F3: IOSurfaceIncrementUseCount appears exactly once (the per-command-buffer hold callback) and Decrement exactly once", count(m, "IOSurfaceIncrementUseCount(") == 1 && count(m, "IOSurfaceDecrementUseCount(") == 1, "inc %d dec %d", count(m, "IOSurfaceIncrementUseCount("), count(m, "IOSurfaceDecrementUseCount("));
+        // The rule now: two balanced pairs. The per-command-buffer hold callbacks (next check), and WindowServer's read wait (n48rw_wait), which holds one count for the length of its wait and gives it back before it returns.
+        CHECK("source F3: IOSurfaceIncrementUseCount appears exactly twice (the per-command-buffer hold callback, the read wait) and Decrement exactly twice", count(m, "IOSurfaceIncrementUseCount(") == 2 && count(m, "IOSurfaceDecrementUseCount(") == 2, "inc %d dec %d", count(m, "IOSurfaceIncrementUseCount("), count(m, "IOSurfaceDecrementUseCount("));
+        char *rw = body(m, "uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {");
+        const char *rwi = rw ? strstr(rw, "if (!t0) { t0 = n; IOSurfaceIncrementUseCount(s); }") : NULL, *rwz = rwi ? strstr(rwi, "if (!t0) return 0;") : NULL, *rwd = rwz ? strstr(rwz, "IOSurfaceDecrementUseCount(s);") : NULL;
+        CHECK("source F3: the read wait takes its one count at the start of a wait and gives it back once after the loop (no wait, no count)", rwi && rwz && rwd && count(rw, "IOSurfaceIncrementUseCount(") == 1 && count(rw, "IOSurfaceDecrementUseCount(") == 1 && strstr(rwd, "return us ? us : 1;") && count(rwi, "return") == 2, "read wait");   // after the increment the only ways out are "nothing was taken" and the end, which is past the decrement
+        free(rw);
         char *uci = body(m, "void n48_uc_inc("), *ucd = body(m, "void n48_uc_dec(");
         CHECK("source F3: the one increment is in n48_uc_inc, the one decrement in n48_uc_dec", uci && ucd && strstr(uci, "IOSurfaceIncrementUseCount(") && strstr(ucd, "IOSurfaceDecrementUseCount("), "callbacks");
         free(uci); free(ucd);
         char *ft = body(m, "- (BOOL)n48IOFirstTouch:(N48Texture *)t {");
-        CHECK("source F3: the first touch of a texture in a command buffer takes the hold and the ledger touch", ft && strstr(ft, "n48uc_take(&_uc, N48LED.ucMode") && strstr(ft, "n48_led_touch(t, 1)"), "first touch");
+        CHECK("source F3: the first touch of a texture in a command buffer takes the hold and the ledger touch", ft && strstr(ft, "n48uc_take(&_uc, (atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48uc245_off()) ? N48UC_NONE : N48LED.ucMode, (void *)[t n48UCSurface], n48_uc_inc, NULL)") && strstr(ft, "n48_led_touch(t, 1)"), "first touch");   // the hold's mode is the ledger's policy, except: never in a process of the OpenGL renderer (it use-counts itself) and never with the use-count switch file
         free(ft);
         char *ur = body(m, "- (void)n48UCRelease {");
         CHECK("source F3: n48UCRelease releases the holds, gives the ledger touches back, and is idempotent", ur && strstr(ur, "if (!_ucLive) return;") && strstr(ur, "n48uc_release(&_uc, n48_uc_dec") && strstr(ur, "n48_led_touch(t, -1)"), "release");
         free(ur);
-        char *pd = body(m, "- (void)n48PoolDone {"), *cd = body(m, "- (void)dealloc {\n    [self n48UCRelease]");
-        CHECK("source F3: the use counts are given back when the command buffer completes / fails (n48PoolDone) and when it is deallocated", pd && strstr(pd, "[self n48UCRelease]") && cd && strstr(cd, "n48uc_free(&_uc)"), "release sites");
+        char *pd = body(m, "- (void)n48PoolDone {"), *cd = body(m, "- (void)dealloc {\n    free(_rset); _rset = NULL;\n");   // the command buffer's -dealloc
+        CHECK("source F3: the use counts are given back when the command buffer completes / fails (n48PoolDone) and when it is deallocated", pd && strstr(pd, "[self n48UCRelease]") && cd && strstr(cd, "[self n48UCRelease]; n48uc_free(&_uc)") && count(m, "- (void)dealloc {\n    free(_rset); _rset = NULL;\n") == 1, "release sites");
         free(pd); free(cd);
         CHECK("source F3: submit failure and completion both reach n48PoolDone", count(m, "[cb n48PoolDone]") >= 1 && count(m, "[keep n48PoolDone]") >= 1, "sites");
         CHECK("source F3: the texture no longer holds a use count in its life (init, dealloc)", count(m, "n48_led_add(self, s, 0, spf") == 1 && count(m, "n48_led_add(self, s, ialloc, spf") == 1, "ledger entries on both init paths");
         char *td = body(m, "for (NSNumber *lvv in _lvViews.allValues) vkDestroyImageView");
         CHECK("source P5: the texture dealloc leaves the ledger and frees its import (shared: back to the cache; own: vkFreeMemory)", td && strstr(td, "n48_led_del(self)") && strstr(td, "n48_imp_put(_imem)") && strstr(td, "vkFreeMemory(N48R.dev, _imem, NULL)") && strstr(td, "CFRelease(_ios)") && !strstr(td, "IOSurfaceDecrementUseCount"), "dealloc");
         free(td);
-        char *dr = body(m, "static void n48_imp_drain(void) {");
-        CHECK("source P5: the import cache's drain frees what it gave up (vkFreeMemory + the import total + the CF owner)", dr && strstr(dr, "vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL)") && strstr(dr, "N48R.impTotal -= o.size") && strstr(dr, "CFRelease((IOSurfaceRef)o.owner)"), "drain");
-        free(dr);
+        // The drain is now a bounded batch: n48_imp_drain calls n48_imp_drain_some, which does the freeing; n48_imp_drain_bytes (room under the kernel's cap) is the only other place that takes an entry off the release queue, and frees it the same way.
+        char *dr = body(m, "static unsigned n48_imp_drain_some(unsigned max) {"), *db = body(m, "static uint64_t n48_imp_drain_bytes(uint64_t want) {");
+        CHECK("source P5: the import cache's drain frees what it gave up (vkFreeMemory + the import total + the CF owner)", strstr(m, "static void n48_imp_drain(void) { (void)n48_imp_drain_some(N48_IMP_DRAIN_BATCH); }") && count(m, "n48ic_pop(&N48IC.c") == 2
+              && dr && count(dr, "n48ic_pop(&N48IC.c") == 1 && strstr(dr, "vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL)") && strstr(dr, "N48R.impTotal -= o.size") && strstr(dr, "CFRelease((IOSurfaceRef)o.owner)")
+              && db && count(db, "n48ic_pop(&N48IC.c") == 1 && strstr(db, "vkFreeMemory(N48R.dev, (VkDeviceMemory)o.mem, NULL)") && strstr(db, "N48R.impTotal -= o.size") && strstr(db, "CFRelease((IOSurfaceRef)o.owner)"), "drain");
+        free(dr); free(db);
         CHECK("source F2: the cache default comes from n48ic_default_on with the kill file, and the old presence file is not read", strstr(m, "n48ic_default_on(access(N48_IMPCACHE_KILL_FILE, F_OK) == 0)") && strstr(m, "\"/private/tmp/n48m-noimpcache\"") && !strstr(m, "N48_IMPCACHE_FILE"), "default on");
-        CHECK("source F1: the import refusals (alignment, size cap, host-pointer properties, allocation) fall back instead of returning nil", count(m, "N48F1_FALL(@") == 4 && strstr(m, "goto nobase_path") && strstr(m, "nobase_path:") && !strstr(m, "IOSFAIL(80,") && !strstr(m, "IOSFAIL(82,") && !strstr(m, "IOSFAIL(83,") && !strstr(m, "IOSFAIL(84,"), "N48F1_FALL sites %d", count(m, "N48F1_FALL(@"));
+        CHECK("source F1: the import refusals (alignment, size cap, host-pointer properties, no importable memory type, allocation) fall back instead of returning nil", count(m, "N48F1_FALL(@") == 5 && strstr(m, "if (hmt < 0) N48F1_FALL(@") && strstr(m, "goto nobase_path") && strstr(m, "nobase_path:") && !strstr(m, "IOSFAIL(80,") && !strstr(m, "IOSFAIL(82,") && !strstr(m, "IOSFAIL(83,") && !strstr(m, "IOSFAIL(84,"), "N48F1_FALL sites %d", count(m, "N48F1_FALL(@"));
         { const char *mac = strstr(m, "#define N48F1_FALL(...)"); const char *me = mac ? strchr(mac, '\n') : NULL; size_t ml = me ? (size_t)(me - mac) : 0; char mb[2048]; if (ml >= sizeof mb) ml = sizeof mb - 1; if (mac) memcpy(mb, mac, ml); mb[ml] = 0;
           CHECK("source F1: the fallback macro counts the fallback, logs it (limited) and JUMPS to the baseless branch (it never returns nil)", mac && strstr(mb, "atomic_fetch_add(&N48LED.f1Fallbacks, 1)") && strstr(mb, "goto nobase_path; } while (0)") && !strstr(mb, "return"), "macro: %.120s", mb); }
         CHECK("source F1: the hook is wired to n48f1_inject", strstr(m, "n48f1_inject(n48f1_every, &n48f1_ctr)") != NULL, "hook");
         CHECK("source F1: the allocation refusal is decided by n48f1_action and goes through the injectable n48_import_alloc", strstr(m, "n48f1_action((int)r) == N48F1_FALLBACK") && count(m, "n48_import_alloc(") >= 4 && strstr(m, "N48M_TEST_IMPORT_FAIL_EVERY") && strstr(m, "(n48_allow() && e)"), "alloc decision + hook");
         char *ig = body(m, "VkResult n48_imp_get(");
-        CHECK("source F1: a refused import first flushes the cache and retries (before the texture falls back)", ig && strstr(ig, "n48ic_flush(&N48IC.c, st)") && strstr(ig, "r = n48_import_alloc(ma, &mem)") && count(ig, "n48_import_alloc(") == 2, "flush+retry");
+        // The rule now has two steps: give back the oldest unused imports and retry; only if that is refused too, give back every unused import and retry once more.
+        const char *i0 = ig ? strstr(ig, "VkResult r = n48_import_alloc(ma, &mem);") : NULL, *i1 = i0 ? strstr(i0, "n48ic_flush_some(&N48IC.c, st, want)") : NULL, *i2 = i1 ? strstr(i1, "if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }") : NULL;
+        const char *i3 = i2 ? strstr(i2, "k = n48ic_flush(&N48IC.c, st)") : NULL, *i4 = i3 ? strstr(i3, "if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }") : NULL;
+        CHECK("source F1: a refused import first flushes the cache and retries (the oldest part, then all of it), before the texture falls back", ig && i0 && i1 && i2 && i3 && i4 && i2 < i3 && count(ig, "n48_import_alloc(") == 3 && count(ig, "n48ic_flush(&N48IC.c, st)") == 1 && count(ig, "n48ic_flush_some(") == 1, "flush+retry");
         free(ig);
         CHECK("source F1: the fallback keeps the baseless branch's own classification (no edit of the scanout classify lines)", strstr(m, "if (pc <= 1 && _fmt->bpp == 4 && n48s_classify(sw, sh, spf, d.usage, bpr, (size_t)n48df_nobase_alloc(alloc, bpr, sh), IOSurfaceGetID(s), NULL)) {") != NULL, "classify line intact");
         CHECK("source P5: the T1 tick calls the ledger report", strstr(m, "n48_led_report(tick);") != NULL, "tick");

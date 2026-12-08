@@ -7,17 +7,20 @@
 #   tests/run_tests.sh          run the maintained tests (exit 1 if any fails)
 #   tests/run_tests.sh --all    also run the tests listed under STALE below
 #   tests/run_tests.sh -v       print each test's full output
+#   tests/run_tests.sh --only TEXT   run only the tests (of both lists) whose path contains TEXT
 #
 # Needs: clang/clang++ (Xcode Command Line Tools). Run from anywhere.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-ALL=0; VERBOSE=0
-for a in "$@"; do
-  case "$a" in
+ALL=0; VERBOSE=0; ONLY=
+while [ $# -gt 0 ]; do
+  case "$1" in
     --all) ALL=1 ;;
     -v) VERBOSE=1 ;;
-    *) echo "usage: $0 [--all] [-v]" >&2; exit 2 ;;
+    --only) [ $# -ge 2 ] || { echo "$0: --only needs a text" >&2; exit 2; }; ONLY=$2; shift ;;
+    *) echo "usage: $0 [--all] [-v] [--only TEXT]" >&2; exit 2 ;;
   esac
+  shift
 done
 
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/n48-kernel-tests.XXXXXX") || exit 2
@@ -65,12 +68,6 @@ TESTS=(
   "tests/hp2/hdmic_adopt_test.cpp|DISPLAY"
   "tests/hp2/hdmic_sizes_test.cpp|DISPLAY"
   "tests/hp2/hdmi_route_test.cpp|DISPLAY"
-)
-
-# Tests whose expectations predate later driver releases (source pins or rules the
-# driver has since changed on purpose). They build; their failures are known.
-# Bring one back by updating it, then moving its line up into TESTS.
-STALE=(
   "tests/hp1/observe_test.cpp|"
   "tests/hp2/hdmi_test.cpp|"
   "tests/hp1/idle_test.cpp|DISPLAY"
@@ -78,6 +75,14 @@ STALE=(
   "tests/hp3/hdmi_rate_test.cpp|DISPLAY"
   "tests/hp3/idle_base_test.cpp|DISPLAY"
 )
+
+# Tests whose expectations predate later driver releases go here until they are updated
+# (they build; their failures are known). None at present: keep it that way by updating
+# a test's source pins in the same change that moves the code they match.
+STALE=()
+
+# Tests that read driver sources only when they are given the source folder as their argument.
+WANT_SRC=" tests/g3/main_depth_test.cpp tests/mainhdmi/mainhdmi_test.cpp "
 # Not built here: compute_test.cpp (needs kernel headers), av1/av1_test.cpp and
 # av1/wire_test.cpp (need Mesa's AV1 sources), g1/pipe_param_test.cpp (compares
 # against an old header kept outside the tree), vcn_test.cpp (needs the VCN 5.0
@@ -106,7 +111,8 @@ run_one() {   # $1 = "test|extra"
     printf 'BUILD FAIL  %s\n' "$t"; sed 's/^/    /' "$log" | head -20
     fail=$((fail + 1)); failed+=("$t"); return
   fi
-  if "$exe" >> "$log" 2>&1; then   # from navi48-bringup: some tests read sources
+  local arg=(); case "$WANT_SRC" in *" $t "*) arg=(src) ;; esac
+  if "$exe" ${arg[@]+"${arg[@]}"} >> "$log" 2>&1; then   # from navi48-bringup: some tests read sources
     printf 'pass        %s\n' "$t"; pass=$((pass + 1))
   else
     printf 'FAIL        %s\n' "$t"; tail -5 "$log" | sed 's/^/    /'
@@ -116,11 +122,22 @@ run_one() {   # $1 = "test|extra"
   return 0
 }
 
+if [ -n "$ONLY" ]; then
+  sel=(); need_dml=0
+  for e in "${TESTS[@]}" ${STALE[@]+"${STALE[@]}"}; do
+    case "${e%%|*}" in *"$ONLY"*) sel+=("$e"); [ "${e#*|}" = DISPLAY ] && need_dml=1 ;; esac
+  done
+  [ ${#sel[@]} -gt 0 ] || { echo "no test path contains '$ONLY'" >&2; exit 2; }
+  if [ "$need_dml" = 1 ]; then build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }; fi
+  for e in "${sel[@]}"; do run_one "$e"; done
+  echo "kernel host tests: $pass passed, $fail failed"
+  [ "$fail" = 0 ]; exit
+fi
 build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }
 for e in "${TESTS[@]}"; do run_one "$e"; done
 if [ "$ALL" = 1 ]; then
   echo "--- stale tests (known failures) ---"
-  for e in "${STALE[@]}"; do run_one "$e"; done
+  for e in ${STALE[@]+"${STALE[@]}"}; do run_one "$e"; done
 fi
 echo "kernel host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

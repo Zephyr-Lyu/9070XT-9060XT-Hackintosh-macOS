@@ -13,6 +13,12 @@ static int checks = 0, bad = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++bad; if (bad < 40) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); } } while (0)
 static std::string slurp(const std::string &p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); }
 static size_t count(const std::string &t, const char *n) { size_t c = 0, i = 0; while ((i = t.find(n, i)) != std::string::npos) { ++c; i += std::strlen(n); } return c; }
+// The driver's src folder: argv[1] when given; else looked for from the folder the test is run in (the kext's folder, as run_tests.sh runs it, or the test's own).
+static std::string src_dir(int argc, char **argv) {
+    if (argc > 1) return argv[1];
+    for (const char *d : { "src", "../../src" }) if (std::ifstream(std::string(d) + "/Navi48Dp2ABI.h").good()) return d;
+    return "src";
+}
 using namespace n48dp2r;
 static bool starts(const char *s, const char *p) { return s && std::strncmp(s, p, std::strlen(p)) == 0; }
 // an encoder step by its NAME in the builder (modeset.cpp): the stream encoder, its FIFOs, the MSA - never the DTO
@@ -23,11 +29,14 @@ static bool enc_name(const ModeSet::Step &s) {
 static ModeSet::Plan scratch;
 static Plan full, cut;
 int main(int argc, char **argv) {
-    const std::string src = argc > 1 ? argv[1] : "../../src";
+    const std::string src = src_dir(argc, argv);
     Table tb{}; fixed_table(tb);
     CHECK(tb.n == 4u);
     // the 60 Hz image: mode 2's model fields with the boot raster (what rate_capture60 reads from the registers)
-    Image boot = find(tb, 2u)->image;
+    const Mode *m2 = find(tb, 2u);
+    CHECK(m2 != nullptr);
+    if (!m2) { std::printf("hp3 idle base: the fixed table has no mode 2, nothing else can be checked (%d checks, %d failed)\n", checks, bad); return 1; }
+    Image boot = m2->image;
     {   const Edid::DetailedTiming &t = kBootTiming;
         const uint32_t v[12] = { t.hTotal() - 1u, t.vTotal() - 1u, t.vTotal() - 1u, t.vTotal() - 1u, 0u, t.hSyncWidth, 0u, t.vSyncWidth,
                                  (uint32_t)(t.hTotal() - t.hSyncOffset), (uint32_t)(t.hTotal() - t.hSyncOffset - t.hActive), (uint32_t)(t.vTotal() - t.vSyncOffset), (uint32_t)(t.vTotal() - t.vSyncOffset - t.vActive) };

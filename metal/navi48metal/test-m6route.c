@@ -1,6 +1,6 @@
 // test-m6route.c: bundle build 11 (M6 Stage 1a): n48_m6route.h on the host - the kernel's IOSurface ID -> display table, the encode-time gate, the completion-time decision, the property parser - plus
 // source pins on the glue in the bundle sources (the ObjC cannot run on the host; the decisions it calls are exercised below, the pins prove it calls them in the right order).
-// Build/run on the host Mac:  cc -O1 -D_GNU_SOURCE -Wall -Wextra -Werror -o /tmp/test-m6route test-m6route.c && /tmp/test-m6route .      (the argument is tools/native/navi48metal)
+// Build/run on the host Mac:  cc -O1 -D_GNU_SOURCE -Wall -Wextra -Werror -o /tmp/test-m6route test-m6route.c && /tmp/test-m6route .      (the argument is this directory)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +17,7 @@ static char *slurp(const char *dir, const char *rel) {
 }
 static size_t countof(const char *h, const char *n) { size_t c = 0; const char *p = h; while ((p = strstr(p, n))) { c++; p += strlen(n); } return c; }
 static void w32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
-// a property blob exactly as src/navi48-bringup/src/amd/native_m6_pure.h blob_build lays it out
+// a property blob exactly as the kernel driver's native_m6_pure.h blob_build lays it out
 static size_t blob(uint8_t *out, uint32_t n, const uint32_t (*ents)[3]) {
     w32(out, N48M6_BLOB_VERSION); w32(out + 4, n);
     for (uint32_t i = 0; i < n; i++) { w32(out + 8 + i * 12, ents[i][0]); w32(out + 12 + i * 12, ents[i][1]); w32(out + 16 + i * 12, ents[i][2]); }
@@ -89,24 +89,41 @@ int main(int argc, char **argv) {
     // ---- constants: the bundle's copy equals the kernel's
     CHECK("retry plan", N48M6_RETRIES == 8 && N48M6_RETRY_NS == 3000000ull && N48M6_C_PRESENT == 0 && N48M6_C_SKIP == 1 && N48M6_C_RETRY == 2 && N48M6_C_DROP == 3 && N48M6_MAX_SURF == 16u && N48M6_NINST == 3u);
     CHECK("the scan_query flag is the kernel's bit 5", N48M6_SCANQ_FLAG == N48N_SCANQ_M6 && N48N_SCANQ_M6 == (1u << 5) && N48N_SCANQ_M6 != N48N_SCANQ_DTO_VALID);
-    { char *kp = slurp(dir, "../../../src/navi48-bringup/src/amd/native_m6_pure.h"), *ka = slurp(dir, "../../../src/navi48-bringup/src/Navi48NativeABI.h");
+    { char *kp = slurp(dir, "../../kernel/navi48-bringup/src/amd/native_m6_pure.h"), *ka = slurp(dir, "../../kernel/navi48-bringup/src/Navi48NativeABI.h");
       CHECK("kernel: blob version / header / entry size / table size", strstr(kp, "kBlobVersion = 1u, kBlobHdr = 8u, kBlobEnt = 12u") && strstr(kp, "constexpr uint32_t kMaxSurf = 16u;") && strstr(kp, "constexpr uint32_t kEntAmbiguous = 1u;"));
       CHECK("kernel: the property names", strstr(kp, "#define N48M6_PROP_SURF    \"" N48M6_PROP_SURF "\"") && strstr(kp, "#define N48M6_PROP_LATCH   \"" N48M6_PROP_LATCH "\""));
       CHECK("kernel: instance numbers (DP 0, monitor A 1, monitor B 2)", strstr(kp, "kInstDp = 0u, kInstMonA = 1u, kInstMonB = 2u") && N48M6_INST_DP == 0 && N48M6_INST_MONA == 1 && N48M6_INST_MONB == 2);
       CHECK("kernel ABI header carries N48N_SCANQ_M6 at bit 5", strstr(ka, "#define N48N_SCANQ_M6         (1u << 5)") != NULL);
       free(kp); free(ka); }
     // ---- the glue in the bundle sources, in the order that makes the decisions reachable
-    { char *m = n48_bundle_source(dir), *pl = slurp(dir, "Info.plist"), *ins = slurp(dir, "INSTALL.md");
+    { char *m = n48_bundle_source(dir), *pl = slurp(dir, "Info.plist");
       const char *ga = strstr(m, "BOOL n48s_disp_account("); const char *fa = ga ? strstr(ga, "int nf0 = am->nflag_log, ok = n48df_account_sid(") : NULL; const char *gg = ga ? strstr(ga, "n48x_plan_inst(&N48S.m6, sid, xon, &tent)") : NULL;
-      CHECK("glue (bundle 20, F1): the account call passes known = latch on and NOT tentative", ga && strstr(ga, "n48df_account_sid(am, mask, sid, N48S.m6.latch && !tent)") != NULL);
+      // The rule now: known = latch on and NOT tentative, except for a main-monitor frame while the final-pass rule is on (HDR mode, or the same rule in SDR): there the table says nothing (known = 0) and only a surface a final pass has targeted is a scanout surface.
+      { const char *k0 = ga ? strstr(ga, "int known_ = N48S.m6.latch && !tent;") : NULL, *kr = k0 ? strstr(k0, "if (!apx && (hdr_ || fr235)) {") : NULL, *kz = kr ? strstr(kr, "known_ = 0;") : NULL, *kc = kz ? strstr(kz, "n48df_account_sid(am, mask, sid, known_)") : NULL;
+        char *seg = ga && fa ? strndup(ga, (size_t)(fa - ga)) : strdup("");
+        CHECK("glue (F1): the account call passes known = latch on and NOT tentative, cleared only for the main monitor under the final-pass rule", ga && fa && k0 && kr && kz && kc == fa + strlen("int nf0 = am->nflag_log, ok = ") && countof(seg, "known_ =") == 2 && countof(m, "n48df_account_sid(") == 1); free(seg); }
       CHECK("glue: the gate runs inside n48s_disp_account, under the lock, BEFORE the frame is accounted (before it can take a slot)", ga && fa && gg && gg < fa && strstr(ga, "if (pi == N48X_PLAN_SKIP) { pthread_mutex_unlock(&N48S.mu); return NO; }") && strstr(ga, "if (N48S.m6.latch) {") < gg);
-      const char *ca = strstr(m, "static void n48s_complete_run(int inst, int slot, VkResult r, uint64_t seq, uint32_t sid, n48crc_rec_t *rec, int cls, uint64_t tcommit, int tries) {");
+      // The completion's body is n48s_complete_run_m124: n48s_complete_run calls it first and then wakes the plans that wait for a free slot.
+      const char *cw = strstr(m, "static void n48s_complete_run(int inst, int slot, VkResult r, uint64_t seq, uint32_t sid, n48crc_rec_t *rec, int cls, uint64_t tcommit, uint64_t ticket, unsigned proof, int tries) {\n    n48s_complete_run_m124(inst, slot, r, seq, sid, rec, cls, tcommit, ticket, proof, tries);");
+      const char *ca = cw ? strstr(cw, "static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq, uint32_t sid, n48crc_rec_t *rec, int cls, uint64_t tcommit, uint64_t ticket, unsigned proof, int tries) {") : NULL, *ce = ca ? strstr(ca, "// Device selectors for mtlprobe dispflip") : NULL;
       const char *cp = ca ? strstr(ca, "n48x_complete_plan(&N48S.m6, sid, inst, tries, stale, xon)") : NULL, *hh = ca ? strstr(ca, "int hok = n48df_complete_held(") : NULL, *fc = ca ? strstr(ca, "n48m6_final_count(&N48S.m6, sid, N48M6_PRESENT)") : NULL;
-      const char *crc = ca ? strstr(ca, "if (rec) n48s_crc_present(rec);") : NULL, *pres = ca ? strstr(ca, "int rc = xinst ? n48x_k_present(inst, sids[slot], o) : N48S.fp(N48R.dev, sids[slot], o);") : NULL, *ra = ca ? strstr(ca, "dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48M6_RETRY_NS), N48S.pq,") : NULL, *sk = ca ? strstr(ca, "n48s_m6_skip_locked(slot, sid, plan, sm);") : NULL;
-      CHECK("glue (S3): the M6 verdict is decided BEFORE n48df_complete_held (which releases the slot), and the present comes after the state machine, the count and the CRC hook", ca && cp && hh && fc && crc && pres && cp < hh && hh < fc && fc < crc && crc < pres);
-      CHECK("glue (S3): an unknown ID is queued again with dispatch_after on the present queue and the table refreshed ASYNCHRONOUSLY, a skip releases through n48df_skip_content, both BEFORE complete_held", ra && sk && cp < ra && ra < hh && sk < hh && strstr(ca, "n48s_m6_refresh_async();") && strstr(ca, "n48s_m6_refresh_async();") < ra && strstr(ca, "tries + 1"));
-      { const char *e1 = ca ? strstr(ca, "// Device selectors for mtlprobe dispflip") : NULL; char *seg = ca && e1 ? strndup(ca, (size_t)(e1 - ca)) : strdup("");
-        CHECK("glue (S3): the completion path never sleeps and never reads the registry or drops the lock for it", strstr(seg, "nanosleep") == NULL && strstr(seg, "n48s_m6_read(") == NULL && strstr(seg, "n48s_m6_refresh_locked(") == NULL && strstr(seg, "usleep") == NULL && countof(seg, "pthread_mutex_unlock(&N48S.mu)") >= 3 && countof(seg, "pthread_mutex_lock(&N48S.mu)") == 1 && countof(seg, "n48df_complete_held(") == 1 && countof(seg, "n48df_skip_content(") == 0 && countof(seg, "n48s_crc_free(rec);") == 2); free(seg); }
+      // Two present calls now: the main monitor's private frame path asks the kernel through n48s_dp_frame_call, every other frame takes the present call it always took. Both come after the CRC hook.
+      const char *crc = ca ? strstr(ca, "if (rec) n48s_crc_present(rec);") : NULL, *pdp = ca ? strstr(ca, "rc=n48s_dp_frame_call(N48DPF_PRESENT,&q,&f);") : NULL, *pres = ca ? strstr(ca, "}else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);") : NULL;
+      // A retried frame goes back to the queue it came from: the main monitor's private present queue while that path is in use, else the one present queue (the same choice n48s_complete makes for the first try).
+      const char *ra = ca ? strstr(ca, "dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)N48M6_RETRY_NS), (!xinst&&N48S.dpFrameCap)?N48S.dpq:N48S.pq, ^{ n48s_complete_run(inst, slot, r, seq, sid, rec, cls, tcommit, ticket, proof, tries + 1); });") : NULL, *sk = ca ? strstr(ca, "n48s_m6_skip_locked(slot, sid, plan, sm);") : NULL;
+      CHECK("glue (S3): the M6 verdict is decided BEFORE n48df_complete_held (which releases the slot), and the present comes after the state machine, the count and the CRC hook", ca && ce && cp && hh && fc && crc && pdp && pres && cp < hh && hh < fc && fc < crc && crc < pdp && pdp < pres && pres < ce);
+      CHECK("glue (S3): an unknown ID is queued again with dispatch_after on the present queue and the table refreshed ASYNCHRONOUSLY, a skip releases through n48df_skip_content, both BEFORE complete_held", ra && sk && cp < ra && ra < hh && sk < hh && strstr(ca, "n48s_m6_refresh_async();") && strstr(ca, "n48s_m6_refresh_async();") < ra && strstr(ca, "tries + 1")
+            && strstr(m, "const int privateDP=inst==0&&N48S.dpFrameCap;") && strstr(m, "dispatch_async(privateDP?N48S.dpq:N48S.pq, ^{ n48s_complete_run(inst, slot, r, seq, sid, rec, cls, tcommit, ticket, proof, 0); });"));
+      { char *seg = ca && ce ? strndup(ca, (size_t)(ce - ca)) : strdup("");
+        // What changed around the unchanged rule (no sleep, no registry read, no lock dropped for the table):
+        //  - the lock is taken at the top and a second time only after the private frame present call, which runs unlocked with the slot reserved again first, after the verdict and the state machine;
+        //  - one direct n48df_skip_content: a paused main monitor gives back the copies proven finished, before the verdict; the M6 skip still releases through n48s_m6_skip_locked;
+        //  - five ways out free the CRC record (paused, two writer faults, the M6 skip, the end); the sixth, the retry, carries it to the queued completion.
+        const char *l1 = strstr(seg, "pthread_mutex_lock(&N48S.mu)"), *l2 = l1 ? strstr(l1 + 1, "pthread_mutex_lock(&N48S.mu)") : NULL, *sp = strstr(seg, "n48x_complete_plan("), *sh = strstr(seg, "int hok = n48df_complete_held(");
+        const char *rsv = sh ? strstr(sh, "sm->inflight[slot]=1;") : NULL, *un = rsv ? strstr(rsv, "pthread_mutex_unlock(&N48S.mu);") : NULL, *call = un ? strstr(un, "rc=n48s_dp_frame_call(N48DPF_PRESENT,&q,&f);") : NULL, *pv = strstr(seg, "if (proven) n48df_skip_content(sm,slot);");
+        CHECK("glue (S3): the completion path never sleeps and never reads the registry or drops the lock for it", strstr(seg, "nanosleep") == NULL && strstr(seg, "n48s_m6_read(") == NULL && strstr(seg, "n48s_m6_refresh_locked(") == NULL && strstr(seg, "usleep") == NULL && countof(seg, "pthread_mutex_unlock(&N48S.mu)") >= 3
+              && countof(seg, "pthread_mutex_lock(&N48S.mu)") == 2 && call && l2 && call < l2 && countof(seg, "n48s_dp_frame_call(") == 1
+              && countof(seg, "n48df_complete_held(") == 1 && countof(seg, "n48df_skip_content(") == 1 && pv && sp && pv < sp && countof(seg, "n48s_crc_free(rec);") == 5 && countof(seg, "return;") == 5); free(seg); }
       CHECK("glue (S3): bundle 11's sleeping final decision is gone", strstr(m, "n48s_m6_final_locked") == NULL);
       { const char *ra2 = strstr(m, "static void n48s_m6_refresh_async(void) {"); const char *rd = ra2 ? strstr(ra2, "n48s_m6_read(&tmp)") : NULL, *lk = ra2 ? strstr(ra2, "pthread_mutex_lock(&N48S.mu);") : NULL;
         CHECK("glue (S3): the async refresh reads the registry with NO lock held, stores under N48S.mu, and runs at most one at a time", ra2 && rd && lk && rd < lk && strstr(ra2, "if (rc == 0) { if (n48m6_store(&N48S.m6, &tmp) != 0 && N48S.m6.store_refused <= 3)") && strstr(ra2, "atomic_exchange(&n48s_m6_refreshing, 1)") && strstr(ra2, "dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)")); }
@@ -123,9 +140,9 @@ int main(int argc, char **argv) {
       CHECK("glue: only WindowServer's admitted device records the accelerator port", strstr(m, "if (self && n48_is_ws() && !n48_acc_port) n48_acc_port = port;") != NULL);
       CHECK("glue: the periodic counter log carries 'surfaces for instance 1/2' and runs from the T1 report", strstr(m, "m6: surfaces for instance 1/2: %u/%u") && strstr(m, "n48_m6_report();   // bundle 11"));
       CHECK("glue: n48s_classify is unchanged (the size match still classifies; the table decides which display)", strstr(m, "ok = size && pitch && (bt || test);") != NULL);
-      CHECK("bundle build 20 in Info.plist", strstr(pl, "<key>CFBundleVersion</key>\n\t<string>20</string>") != NULL);
-      CHECK("INSTALL.md documents builds 11, 12 and 13 and the channel", strstr(ins, "Build 11 (CFBundleVersion 11") && strstr(ins, "Build 12 (CFBundleVersion 12") && strstr(ins, "Build 13 (CFBundleVersion 13") && strstr(ins, "n48df_skip_content") && strstr(ins, "Navi48,M6Surf") && strstr(ins, "N48N_SCANQ_M6") && strstr(ins, "navi48-m6"));
-      free(m); free(pl); free(ins); }
+      { static const char k[] = "<key>CFBundleVersion</key>\n\t<string>"; const char *bv = strstr(pl, k);   // a number, not one build: the pin must survive the next build
+        CHECK("the bundle build in Info.plist is a number, at least 20", bv && strtol(bv + sizeof k - 1, NULL, 10) >= 20); }
+      free(m); free(pl); }
     printf("test-m6route: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

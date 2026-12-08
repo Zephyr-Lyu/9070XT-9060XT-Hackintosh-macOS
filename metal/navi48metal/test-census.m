@@ -2,7 +2,8 @@
 // Build/run (from this directory):  clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -o /tmp/test-census test-census.m && /tmp/test-census .      (argv[1] = the directory holding the bundle sources)
 //   1. the scan itself, on a FAKE protocol (a required method, an optional one, an inherited one, and a method the class gets from its superclass): exactly the missing ones are reported, required ones marked '!'.
 //   2. the policy pins on the bundle sources: the census runs from +load over all the Metal protocols the bundle's classes claim, is logged once by a process that got a device, the vetted list is exactly the one
-//      selector the evidence names, it is a no-op with a stated reason, and there is NO blanket handler (no forwardInvocation / methodSignatureForSelector / resolveInstanceMethod answers).
+//      selector the evidence names, it is a no-op with a stated reason, and there is NO blanket handler on a Metal object (the only forwarding answers in the bundle sources are the two
+//      pipeline reflection objects', which return nil for a getter they do not know and log it; no resolveInstanceMethod / forwardingTargetForSelector answers at all).
 #import <Foundation/Foundation.h>
 #include "n48_census.h"
 #include "n48_test_source.h"
@@ -37,6 +38,24 @@
 
 static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; printf("%s %s\n", ok_ ? "ok  " : "FAIL", name); if (!ok_) fails++; } while (0)
+// The number of places where `needle` stands in the implementation of a class that is not in `allowed` (the class is the one named by the last "@implementation " before the place).
+static NSUInteger countOutside(NSString *hay, NSString *needle, NSArray<NSString *> *allowed) {
+    NSUInteger n = 0, p = 0;
+    for (;;) {
+        NSRange r = [hay rangeOfString:needle options:0 range:NSMakeRange(p, hay.length - p)]; if (r.location == NSNotFound) break;
+        NSRange im = [hay rangeOfString:@"@implementation " options:NSBackwardsSearch range:NSMakeRange(0, r.location)];
+        BOOL ok = NO;
+        if (im.location != NSNotFound) {
+            NSUInteger a = im.location + im.length, e = a;
+            while (e < hay.length && ([[NSCharacterSet alphanumericCharacterSet] characterIsMember:[hay characterAtIndex:e]] || [hay characterAtIndex:e] == '_')) e++;
+            NSString *body = [hay substringWithRange:NSMakeRange(a, r.location - a)];
+            ok = [allowed containsObject:[hay substringWithRange:NSMakeRange(a, e - a)]] && ![body containsString:@"\n@end"];   // still inside that class
+        }
+        if (!ok) n++;
+        p = r.location + r.length;
+    }
+    return n;
+}
 static NSUInteger count(NSString *hay, NSString *needle) { NSUInteger n = 0, p = 0; for (;;) { NSRange r = [hay rangeOfString:needle options:0 range:NSMakeRange(p, hay.length - p)]; if (r.location == NSNotFound) break; n++; p = r.location + r.length; } return n; }
 
 int main(int argc, char **argv) { @autoreleasepool {
@@ -82,7 +101,15 @@ int main(int argc, char **argv) { @autoreleasepool {
         CHECK("pin: only a process that was NOT declined logs the census (the call comes after the decline's return)", dec.location != NSNotFound && cal.location != NSNotFound && dec.location < cal.location);
         CHECK("pin: the vetted list is exactly ONE selector, setFragmentVisibleFunctionTable:atBufferIndex:", count(src, @"- (void)setFragmentVisibleFunctionTable:(id)t atBufferIndex:(NSUInteger)i {") == 1 && count(src, @"VisibleFunctionTable") >= 1 && count(src, @"- (void)setVertexVisibleFunctionTable") == 0 && count(src, @"- (void)setVisibleFunctionTable") == 0);
         CHECK("pin: the vetted selector is a no-op with a stated reason, logged once", [src containsString:@"N48_ONCE(\"setFragmentVisibleFunctionTable:atBufferIndex: ignored (vetted no-op: pipelines that call through a function table are refused at creation)\")"]);
-        CHECK("pin: NO blanket handler: no forwardInvocation / methodSignatureForSelector / resolveInstanceMethod / forwardingTargetForSelector", count(src, @"forwardInvocation:") == 0 && count(src, @"methodSignatureForSelector:") == 0 && count(src, @"resolveInstanceMethod:") == 0 && count(src, @"forwardingTargetForSelector:") == 0);
+        // The rule now: no Metal object answers an unknown selector. The only forwarding handlers are on the two pipeline reflection objects (plain data objects that stand in
+        // for Apple's reflection classes): each returns nil for a getter it does not know and logs the selector. One definition and one call of super per class, nothing else.
+        NSArray<NSString *> *refl = @[ @"N48FnReflection", @"N48FnComputeReflection" ];
+        CHECK("pin: NO blanket handler on a Metal object: the only forwardInvocation / methodSignatureForSelector answers are the two reflection objects' logged nil; no resolveInstanceMethod / forwardingTargetForSelector",
+              count(src, @"forwardInvocation:") == 2 && countOutside(src, @"forwardInvocation:", refl) == 0 &&
+              count(src, @"methodSignatureForSelector:") == 4 && countOutside(src, @"methodSignatureForSelector:", refl) == 0 &&
+              count(src, @"- (void)forwardInvocation:(NSInvocation *)inv { N48_ONCE(\"native reflection: unanswered selector %s (nil returned)\", sel_getName(inv.selector)); id none = nil; [inv setReturnValue:&none]; }") == 1 &&
+              count(src, @"- (void)forwardInvocation:(NSInvocation *)inv { N48_ONCE(\"native compute reflection: unanswered selector %s (nil returned)\", sel_getName(inv.selector)); id none = nil; [inv setReturnValue:&none]; }") == 1 &&
+              count(src, @"resolveInstanceMethod:") == 0 && count(src, @"forwardingTargetForSelector:") == 0);
         CHECK("pin: everything else keeps the crash, logged first (N48_DNR on every encoder and pipeline class, the device logs too)", count(src, @"N48_DNR(N48RenderEncoder)") == 1 && count(src, @"N48_DNR(N48ComputeEncoder)") == 1 && count(src, @"N48_DNR(N48BlitEncoder)") == 1 && count(src, @"N48_DNR(N48CommandBuffer)") == 1 && [src containsString:@"UNRECOGNIZED selector %{public}s"]);
         CHECK("pin: N48_DNR still ends in the standard exception (no swallowing)", [src containsString:@"N48LOG(\"UNRECOGNIZED selector %s on \" #cls, sel_getName(sel)); \\\n        [super doesNotRecognizeSelector:sel]; }"]);
     }

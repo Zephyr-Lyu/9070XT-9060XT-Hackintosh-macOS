@@ -29,15 +29,14 @@ TESTS=(
   test-dumpacl.c test-fresh250.c test-geom248.c test-geom249.c test-heapalloc.c
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
   test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-rootflag.c test-gate.c
-)
-
-# Tests whose expectations predate later bundle builds (mostly "source pins" that
-# match text in the bundle sources, which have moved on). They build; their failures are
-# known. Bring one back by updating it, then moving it up into TESTS.
-STALE=(
   test-census.m test-intfmt.c test-ioalias.c test-ledger.c
   test-m6route.c test-m6x.c test-occ.c test-xlate.c test-xlate-linked.c
 )
+
+# Tests whose expectations predate later bundle builds go here until they are updated
+# (they build; their failures are known). None at present: keep it that way by updating
+# a test's source pins in the same change that moves the code they match.
+STALE=()
 
 # Not run here:
 #   test-xlate-corpus.c, test-xlate-linked-real.{c,m}  need a built libn48xlate.dylib and AIR inputs
@@ -68,7 +67,7 @@ run_one() {
 for t in "${TESTS[@]}"; do run_one "$t"; done
 if [ "$ALL" = 1 ]; then
   echo "--- stale tests (known failures) ---"
-  for t in "${STALE[@]}"; do run_one "$t"; done
+  for t in ${STALE[@]+"${STALE[@]}"}; do run_one "$t"; done
 fi
 echo "metal host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

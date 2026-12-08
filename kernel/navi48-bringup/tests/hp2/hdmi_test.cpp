@@ -13,10 +13,16 @@ static int checks = 0, bad = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++bad; if (bad < 40) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); } } while (0)
 static std::string slurp(const std::string &p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); }
 static size_t count(const std::string &t, const char *n) { size_t c = 0, i = 0; while ((i = t.find(n, i)) != std::string::npos) { ++c; i += std::strlen(n); } return c; }
+// The driver's src folder: argv[1] when given; else looked for from the folder the test is run in (the kext's folder, as run_tests.sh runs it, or the test's own).
+static std::string src_dir(int argc, char **argv) {
+    if (argc > 1) return argv[1];
+    for (const char *d : { "src", "../../src" }) if (std::ifstream(std::string(d) + "/Navi48Dp2ABI.h").good()) return d;
+    return "src";
+}
 using namespace n48dp2h;
 static uint32_t n48dp2r_link_max(uint32_t k) { return (uint32_t)((uint64_t)k * 4u * 8u / 24u); }      // n48dp2r::link_max_khz(k, 4), restated
 int main(int argc, char **argv) {
-    const std::string src = argc > 1 ? argv[1] : "../../src";
+    const std::string src = src_dir(argc, argv);
     // ---- 1. the HDMI line
     {   State s{};
         for (unsigned i = 0; i < 50; ++i) CHECK(tick(s, true, true, false, false) == Act::None);
@@ -107,7 +113,15 @@ int main(int argc, char **argv) {
     CHECK(count(dp2, "if (gHdmiLive) return stop(c, N48DP2_STATE, 60, 0, 2u);") == 1u);      // relink refuses under HDMI
     CHECK(count(dp2, "if (gHdmiLive) return stop(c, N48DP2_STATE, 70, 0, 2u);") == 1u);      // unlink too
     CHECK(count(rate, "if (gHdmiLive) { dp2HdmiRateSet(mode, waitMs, out); return; }") == 1u);                                       // hp3: the DTO engine never under HDMI: the HDMI row's own modeset
-    CHECK(count(br, "n48dcn::dp2SetHdmiAllowed(nb_nvram_u32(\"navi48-dp2hdmi\") == 1u);") == 1u);
+    // The row's switch is NVRAM navi48-dp2hdmi=1, and it stays off in a boot whose HDMI display is the third display (both use PHY D / DIG3 / PLL3).
+    // One place sets it, after the third display is decided.
+    {   const size_t d3 = br.find("bool hdmi3 = hdmiParked && dp2 &&"), set = br.find("if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32(\"navi48-dp2hdmi\") == 1u && !hdmi3);");
+        CHECK(d3 != std::string::npos && set != std::string::npos && d3 < set);
+        CHECK(count(br, "bool hdmi3 = ") == 1u && count(br, "hdmi3 = ") == 1u);      // decided once, never changed afterwards
+        size_t calls = 0;
+        for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp" }) calls += count(slurp(src + part), "dp2SetHdmiAllowed(");
+        CHECK(calls == 1u);
+    }
     CHECK(count(hdmi, "if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 130);") == 1u);
     // every refusal of run_hdmi_up comes before its first write: the first send is the pixel clock, after the EDID read
     {   const size_t a = hdmi.find("bool run_hdmi_up(Ctx &c) {"), e1 = hdmi.find("n48dcn::hdmiEdidReadNow(gHdmiEdid, &len, hr().ddcLine)", a), w1 = hdmi.find("if (!hdmi_cmd_pclk(c, c.pixKhz)) return false;", a);
@@ -115,13 +129,14 @@ int main(int argc, char **argv) {
         // 0.1.114: the firmware's leftover on the HDMI encoder is taken down (off values only) after every other refusal, right before that first send
         const size_t rl = hdmi.find("if (leftover) {", a), rs = hdmi.find("n48dp2h::raster_ok(gRateMode, c.pixKhz)", a);
         CHECK(rl != std::string::npos && rs != std::string::npos && e1 < rs && rs < rl && rl < w1);
-        const std::string pre = hdmi.substr(a, rl - a);
+        const std::string pre = (a != std::string::npos && rl != std::string::npos && a < rl) ? hdmi.substr(a, rl - a) : hdmi;      // a marker missing (reported above): the whole file is judged, never a throw
         for (const char *w : { "upd(", "wr(", "send(", "hdmi_cmd_", "hdmi_steps(" }) CHECK(count(pre, w) == 0u);
         // the pixel clock comes BEFORE the DTO is taken off (Linux: program_pix_clk, then set_dp_dto)
-        CHECK(hdmi.find("hdmi_cmd_pclk(c, c.pixKhz)", a) < hdmi.find("upd(c, abs1(kRateCntl), kRateDtoEnable | kRateSrcSel, 0u)", a));
+        const size_t pk = hdmi.find("hdmi_cmd_pclk(c, c.pixKhz)", a), dto = hdmi.find("upd(c, abs1(kRateCntl), kRateDtoEnable | kRateSrcSel, 0u)", a);
+        CHECK(a != std::string::npos && pk != std::string::npos && dto != std::string::npos && pk < dto);
         // down: the DTO comes back BEFORE the PLL is released
-        const size_t d = hdmi.find("bool run_hdmi_down(Ctx &c) {");
-        CHECK(d != std::string::npos && hdmi.find("stage_clock(c)", d) < hdmi.find("hdmi_cmd_pclk(c, 0u)", d));
+        const size_t d = hdmi.find("bool run_hdmi_down(Ctx &c) {"), back = hdmi.find("stage_clock(c)", d), rel = hdmi.find("hdmi_cmd_pclk(c, 0u)", d);
+        CHECK(d != std::string::npos && back != std::string::npos && rel != std::string::npos && back < rel);
     }
     CHECK(count(hp, "n48dp2h::tick(gHdmiHp, true, !gLinkLive, gHdmiLive != 0u, hdmi_sense())") == 1u);
     CHECK(count(hp, "if ((gLinkLive || gHdmiLive) && gLiveWant != 0u) {") == 1u);
@@ -132,7 +147,9 @@ int main(int argc, char **argv) {
     CHECK(count(live, "n48dp2l::pipe_action(base, hrun) != n48dp2l::Pipe::Keep") == 1u);
     CHECK(count(edid, "uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {") == 1u);
     CHECK(count(edid, "n48hdmilease::Admission admission(gHdmiLease, true, true);") == 2u);      // EDID read + hp3 SCDC write      // 965: the presentation admission (964 card trial: rc 12)
-    CHECK(dcn.find("#include \"navi48_dp2_hdmi.inc\"") > dcn.find("#include \"navi48_dp2.inc\""));
+    {   const size_t ih = dcn.find("#include \"navi48_dp2_hdmi.inc\""), id = dcn.find("#include \"navi48_dp2.inc\"");
+        CHECK(ih != std::string::npos && id != std::string::npos && ih > id);
+    }
     CHECK(count(hp, "if (n48dp2h::kick_tick(gKick, gSX[1].acquired,") == 1u && count(live, "if (gLive.online) n48dp2h::kick_arm(gKick); else gKick.ticks = 0u;") == 1u);
     CHECK(count(hp, "const bool want = n48dp2h::yield_tick(gYield, busyVcn);") == 1u && count(dp2, "if (vcnHoldsDisplay()) dp2e::gOpBusyVcn = 1u;") == 1u && count(live, "if (vcnHoldsDisplay()) gOpBusyVcn = 1u;") == 1u);
     std::printf("hp2 hdmi row: %d checks, %d failed\n", checks, bad);

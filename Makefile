@@ -5,17 +5,16 @@
 #   make test-translator  the Rust shader translator's test suite (several minutes, needs cargo)
 #   make lint             syntax of every shell and Python file; shellcheck when it is installed
 #   make check            lint + test + test-translator (what CI runs)
-#   make test-stale       tests whose expectations predate later releases (known failures)
 #
 # Building the drivers themselves is described in README.md ("Building").
 
 SHELL := /bin/bash
 TMP   := $(or $(TMPDIR),/tmp)/rdna4-check
 
-.PHONY: test test-kernel test-xlat12 test-metal test-va test-installer test-services \
-        test-translator test-stale lint check
+.PHONY: test test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services \
+        test-translator lint check
 
-test: test-kernel test-xlat12 test-metal test-va test-installer test-services
+test: test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services
 	@echo "all host tests passed"
 
 test-kernel:
@@ -26,6 +25,10 @@ test-xlat12:
 
 test-metal:
 	metal/navi48metal/run-host-tests.sh
+
+test-accel:
+	@mkdir -p $(TMP)
+	$(MAKE) -C accel/navi48accel/tests all HOST_BIN=$(TMP)/n48accel_host
 
 test-va:
 	$(MAKE) -C video/va-bridge test
@@ -40,11 +43,6 @@ test-services:
 
 test-translator:
 	cd translator/metal2vulkan && cargo test --release --workspace
-
-test-stale:
-	-kernel/navi48-bringup/tests/run_tests.sh --all
-	-metal/navi48metal/run-host-tests.sh --all
-	-$(MAKE) -C accel/navi48accel/tests all
 
 # port-0.0.982/ is a historical record and is not linted.
 lint:
