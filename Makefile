@@ -55,7 +55,9 @@ lint:
 	git ls-files '*.py' | grep -v -e '^port-0.0.982/' -e '^mesa/' | \
 	  PYTHONDONTWRITEBYTECODE=1 xargs python3 -c 'import ast,sys; [ast.parse(open(p).read(), p) for p in sys.argv[1:]]' || fail=1; \
 	if command -v shellcheck >/dev/null; then \
-	  git ls-files '*.sh' | grep -v '^port-0.0.982/' | xargs shellcheck --severity=error || fail=1; \
+	  for f in $$(git ls-files '*.sh' | grep -v '^port-0.0.982/'); do \
+	    case "$$(head -1 "$$f")" in *zsh*) ;; *) echo "$$f" ;; esac; \
+	  done | xargs shellcheck --severity=error || fail=1; \
 	else echo "shellcheck not installed: skipped"; fi; \
 	[ $$fail = 0 ] && echo "lint passed"
 

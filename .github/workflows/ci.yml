@@ -20,7 +20,7 @@ jobs:
     env:
       ARCH: arm64          # va-bridge builds its tests for the runner's own architecture
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: make test
         run: make test
 
@@ -28,7 +28,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install shellcheck and zsh
         run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
       - name: make lint
@@ -36,14 +36,14 @@ jobs:
 
   translator:
     name: Shader translator (Rust)
-    runs-on: ubuntu-latest
+    runs-on: macos-latest   # n48xlate links Apple's libcompression (the embedded LLVM module is LZFSE)
     defaults:
       run:
         working-directory: translator/metal2vulkan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install SPIR-V tools
-        run: sudo apt-get update && sudo apt-get install -y spirv-tools
+        run: brew install spirv-tools
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
