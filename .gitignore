@@ -7,4 +7,10 @@ target/
 .DS_Store
 __pycache__/
 *.pre-*
-src/fw/fw_*.c
+# C arrays the kernel build generates from kernel/navi48-bringup/firmware/*.bin (the shader blobs, the shader cache
+# and the VCN firmware array in the same folder are kept in the repository)
+kernel/navi48-bringup/src/fw/fw_gc_*.c
+kernel/navi48-bringup/src/fw/fw_psp_*.c
+kernel/navi48-bringup/src/fw/fw_sdma_*.c
+kernel/navi48-bringup/src/fw/fw_smu_*.c
+kernel/navi48-bringup/src/fw/fw_dcn_*.c
