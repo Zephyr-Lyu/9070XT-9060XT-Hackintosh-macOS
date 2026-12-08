@@ -55,5 +55,7 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   right-click -> Open.
 - Third-party parts (Lilu, AMFIAnchor, OpenShell, rcodesign, Python, SPIR-V Tools) are copied unmodified from their
   releases; see [THIRD-PARTY.md](THIRD-PARTY.md).
-- The driver includes debug and test switches for development. They are being moved behind root-only locations; until
-  that is finished, run only software you trust, as on any Mac with SIP partly off.
+- Switch files in `/private/tmp` that turn one feature back to its older behaviour (`n48m-no...`) can be made by any local
+  user: at worst they make the driver slower or bring back an old fault. The diagnostic switches that record what apps draw
+  or log their work (frame dump, pixel probe, pass timing, command-buffer log, shader dumps) count only when root made the
+  file (`sudo touch ...`), and their output folders are private to the process's user.

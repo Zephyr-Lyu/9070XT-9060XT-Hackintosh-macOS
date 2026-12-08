@@ -41,6 +41,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include "n48_spvrefl.h"
+#include "n48_rootflag.h" // recording switches count only when root made the file
 #include "n48_tess_impl.inc" // M67 declarations
 #include "n48_rt_impl.inc" // M72 declarations
 #include "n48_vft_impl.inc" // M71 declarations
@@ -3648,11 +3649,11 @@ static void n48cbl_sids(char *o, size_t cap, const uint32_t *a, uint32_t k) {
 }
 static uint64_t n48cbl_wall(void) { return clock_gettime_nsec_np(CLOCK_REALTIME); }
 static void n48cbl_poll(void) {   // 1 s timer
-    struct stat sb; int want = stat(N48_CBLOG_FLAG, &sb) == 0;
+    const int want = n48rf_on(N48_CBLOG_FLAG);   // root-made file only (n48_rootflag.h)
     pthread_mutex_lock(&N48CB.mu);
     if (want && !atomic_load(&N48CB.on) && !N48CB.capped) {
         char path[96]; snprintf(path, sizeof path, "/private/var/tmp/n48m-cblog.%d.txt", (int)getpid());
-        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (fd < 0) { static int warned; if (!warned) { warned = 1; N48LOG("cblog: cannot open %s: errno %d", path, errno); } }
         else {
             N48CB.fd = fd; N48CB.bytes = 0; N48CB.inv_logged = 0; N48CB.tick = 0; n48cb_init(&N48CB.trk);
@@ -6568,7 +6569,7 @@ static BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     // M64 (reviewer): with /private/tmp/n48m-xdump present a FAILED in-process translation leaves its exact inputs next to the cache
     // (<cache>/failed-inputs/<key>.<role>.entry.<name>.bc and, for a linked stage, .dep<i>.<symbol>.bc: raw AIR bitcode), so that the
     // failure can be reproduced on the host. Nothing is written without the switch file.
-    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && access("/private/tmp/n48m-xdump", F_OK) == 0) {
+    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && n48rf_on("/private/tmp/n48m-xdump")) {   // root-made file only
         NSString *fd_ = [dir stringByAppendingPathComponent:@"failed-inputs"];
         [[NSFileManager defaultManager] createDirectoryAtPath:fd_ withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *(^safe_)(NSString *) = ^NSString *(NSString *n) { NSMutableString *m = [NSMutableString string];
@@ -10632,6 +10633,30 @@ static VkRenderPass n48_mk_rp_c(const VkAttachmentDescription *ads, uint32_t na,
 // command buffer completes, to /private/var/tmp/n48m-frames/<pid>/pNNNNN-aK-<w>x<h>-pf<format>-<dw>x<dh>.raw (half floats, RGBA, top row
 // first), with one line per dump in index.txt (command buffer, encoder label, texture, min / max / mean of every channel). Touch the file
 // again for another 400. Integer, multisample, 3D and depth attachments are skipped. Nothing here runs without the file.
+// Frames folder <root>/<pid> for the frame dump, pixel probe and pass timing (n48_rootflag.h): a sticky root owned by root or the caller,
+// a per-process folder 0700 owned by the caller; ours with the wrong mode is repaired without following links. 0 = not usable: nothing is armed.
+static int n48_frames_dir(const char *root, char *dir, size_t n) {
+    const uint32_t me = (uint32_t)geteuid();
+    (void)mkdir(root, N48RF_FRAMES_ROOT_MODE);
+    struct stat rs; memset(&rs, 0, sizeof rs); int rrc = lstat(root, &rs);
+    if (rrc == 0 && S_ISDIR(rs.st_mode) && (uint32_t)rs.st_uid == me && (rs.st_mode & 07777u) != N48RF_FRAMES_ROOT_MODE) {
+        (void)fchmodat(AT_FDCWD, root, N48RF_FRAMES_ROOT_MODE, AT_SYMLINK_NOFOLLOW); rrc = lstat(root, &rs);
+    }
+    if (!n48rf_frames_root_ok(rrc, S_ISDIR(rs.st_mode), S_ISLNK(rs.st_mode), (uint32_t)rs.st_uid, (uint32_t)rs.st_mode, me)) {
+        N48_ONCE("frames: %s is not usable (lstat rc %d, owner %u, mode %o, caller %u): nothing dumped", root, rrc, (unsigned)rs.st_uid, (unsigned)(rs.st_mode & 07777), (unsigned)me);
+        return 0;
+    }
+    const int w = snprintf(dir, n, "%s/%d", root, (int)getpid());
+    if (w <= 0 || (size_t)w >= n) return 0;
+    (void)mkdir(dir, 0700);
+    struct stat st; memset(&st, 0, sizeof st); int rc = lstat(dir, &st);
+    if (rc == 0 && S_ISDIR(st.st_mode) && (uint32_t)st.st_uid == me && (st.st_mode & 0077u)) { (void)fchmodat(AT_FDCWD, dir, 0700, AT_SYMLINK_NOFOLLOW); rc = lstat(dir, &st); }
+    if (!n48rf_frames_sub_ok(rc, S_ISDIR(st.st_mode), S_ISLNK(st.st_mode), (uint32_t)st.st_uid, (uint32_t)st.st_mode, me)) {
+        N48_ONCE("frames: %s is not usable (lstat rc %d, owner %u, mode %o, caller %u): nothing dumped", dir, rc, (unsigned)st.st_uid, (unsigned)(st.st_mode & 07777), (unsigned)me);
+        return 0;
+    }
+    return 1;
+}
 #define N48_FD_FLAG "/private/tmp/n48m-framedump"
 static _Atomic int n48fd_left; static _Atomic uint64_t n48fd_next, n48fd_stamp; static _Atomic uint32_t n48fd_seq;
 static BOOL n48fd_on(void) {
@@ -10639,11 +10664,11 @@ static BOOL n48fd_on(void) {
     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48fd_next);
     if (now >= nx && atomic_compare_exchange_strong(&n48fd_next, &nx, now + 500000000ull)) {
         struct stat st;
-        if (stat(N48_FD_FLAG, &st) == 0) {
+        if (n48rf_stat(N48_FD_FLAG, &st) == 0) {   // root-made file only (n48_rootflag.h)
             const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
             if (atomic_exchange(&n48fd_stamp, stamp) != stamp) {
-                char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
-                atomic_store(&n48fd_left, 2400); N48LOG("frame dump: armed for 2400 textures -> %s", dir);
+                char dir[96];
+                if (n48_frames_dir("/private/var/tmp/n48m-frames", dir, sizeof dir)) { atomic_store(&n48fd_left, 2400); N48LOG("frame dump: armed for 2400 textures -> %s", dir); }
             }
         } else { atomic_store(&n48fd_stamp, 0); atomic_store(&n48fd_left, 0); }
     }
@@ -10722,18 +10747,18 @@ static BOOL n48pb_on(void) {
     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&n48pb_next);
     if (now >= nx && atomic_compare_exchange_strong(&n48pb_next, &nx, now + 500000000ull)) {
         struct stat st;
-        if (stat(N48_PB_FLAG, &st) == 0) {
+        if (n48rf_stat(N48_PB_FLAG, &st) == 0) {   // root-made file only (n48_rootflag.h)
             const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
             if (atomic_exchange(&n48pb_stamp, stamp) != stamp) {
-                char b[160] = ""; const int fd = open(N48_PB_FLAG, O_RDONLY); if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); }
+                char b[160] = ""; const int fd = open(N48_PB_FLAG, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); }
                 float r[4] = { 0, 0, 1, 1 }; char fs[64] = ""; unsigned mw = 256;
                 const int got = sscanf(b, "%f %f %f %f %63s %u", &r[0], &r[1], &r[2], &r[3], fs, &mw);
                 if (fs[0] == '-') fs[0] = 0;
                 atomic_store(&n48pb_maxw, mw < 16u ? 16u : mw > 2048u ? 2048u : mw);
                 if (got >= 4 && r[0] >= 0 && r[1] >= 0 && r[2] > 0 && r[3] > 0 && r[0] < 1 && r[1] < 1) {
                     memcpy(n48pb_rc, r, sizeof r); memcpy(n48pb_fs, fs, sizeof fs);
-                    char dir[96]; (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", (int)getpid()); (void)mkdir(dir, 0777);
-                    atomic_store(&n48pb_left, 1600); N48LOG("pixel probe: armed for 1600 dumps of %.3f,%.3f %.3fx%.3f%s%s -> %s", (double)r[0], (double)r[1], (double)r[2], (double)r[3], fs[0] ? ", fragment prefix " : "", fs, dir);
+                    char dir[96];
+                    if (n48_frames_dir("/private/var/tmp/n48m-frames", dir, sizeof dir)) { atomic_store(&n48pb_left, 1600); N48LOG("pixel probe: armed for 1600 dumps of %.3f,%.3f %.3fx%.3f%s%s -> %s", (double)r[0], (double)r[1], (double)r[2], (double)r[3], fs[0] ? ", fragment prefix " : "", fs, dir); }
                 } else N48LOG("pixel probe: %s needs \"x y w h [fragment-prefix]\" (fractions)", N48_PB_FLAG);
             }
         } else { atomic_store(&n48pb_stamp, 0); atomic_store(&n48pb_left, 0); }
@@ -10811,19 +10836,21 @@ static VkQueryPool n48pt_pool; static PFN_vkCmdWriteTimestamp n48pt_wts; static 
 // for <its temporary folder>/n48m-passtime and writes to <its temporary folder>/n48m-frames/<pid>/passtime.txt when the first folder fails.
 static char n48pt_out[512];
 static void n48pt_pick_dir(void) {
-    const int pid = (int)getpid(); char dir[400];
-    (void)mkdir("/private/var/tmp/n48m-frames", 0777); snprintf(dir, sizeof dir, "/private/var/tmp/n48m-frames/%d", pid); (void)mkdir(dir, 0777);
-    snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
-    int fd = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd >= 0) { close(fd); return; }
+    char dir[400]; n48pt_out[0] = 0;
+    if (n48_frames_dir("/private/var/tmp/n48m-frames", dir, sizeof dir)) {
+        snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
+        int fd = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) { close(fd); return; }
+        n48pt_out[0] = 0;
+    }
     char td[300]; td[0] = 0;
     if (confstr(_CS_DARWIN_USER_TEMP_DIR, td, sizeof td) == 0 || !td[0]) return;
-    snprintf(dir, sizeof dir, "%sn48m-frames", td); (void)mkdir(dir, 0777); snprintf(dir, sizeof dir, "%sn48m-frames/%d", td, pid); (void)mkdir(dir, 0777);
-    snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
+    char root[340]; snprintf(root, sizeof root, "%sn48m-frames", td);
+    if (n48_frames_dir(root, dir, sizeof dir)) snprintf(n48pt_out, sizeof n48pt_out, "%s/passtime.txt", dir);
 }
 static int n48pt_flag_stat(struct stat *st) {
-    if (n48_is_ws()) return stat("/private/tmp/n48m-passtime-ws", st);
-    if (stat(N48_PT_FLAG, st) == 0) return 0;
+    if (n48_is_ws()) return n48rf_stat("/private/tmp/n48m-passtime-ws", st);   // root-made file only
+    if (n48rf_stat(N48_PT_FLAG, st) == 0) return 0;   // root-made file only; the per-user temporary folder below is the user's own
     char td[300], p[400]; td[0] = 0;
     if (confstr(_CS_DARWIN_USER_TEMP_DIR, td, sizeof td) == 0 || !td[0]) return -1;
     snprintf(p, sizeof p, "%sn48m-passtime", td); return stat(p, st);
