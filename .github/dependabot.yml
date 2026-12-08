@@ -1,0 +1,12 @@
+# Keeps the CI actions and the shader translator's Rust dependencies up to date (pull requests, never merged automatically).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: cargo
+    directory: /translator/metal2vulkan
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3

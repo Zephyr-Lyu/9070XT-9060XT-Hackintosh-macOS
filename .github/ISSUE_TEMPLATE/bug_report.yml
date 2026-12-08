@@ -1,0 +1,48 @@
+name: Problem report
+description: Something does not work with the driver (black screen, no Metal, a monitor, sleep, an app...)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you start: check [Known issues](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/blob/main/docs/KNOWN_ISSUES.md).
+        A security problem? Do not open an issue: see [SECURITY.md](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/blob/main/SECURITY.md).
+  - type: input
+    id: release
+    attributes:
+      label: Driver release
+      description: RDNA4 Settings shows it; or the DMG name.
+      placeholder: "0.1.2"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card (maker and model)
+      placeholder: "PowerColor RX 9070 XT Hellhound"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "26.7.2"
+    validations:
+      required: true
+  - type: textarea
+    id: monitors
+    attributes:
+      label: Monitors and how they are connected
+      placeholder: "ASUS XG27UCS on DisplayPort 1 (4K 160 Hz), Dell on HDMI"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what happened instead. A photo helps when the Mac does not reach the desktop.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: RDNA4 Report
+      description: Run Applications -> RDNA4 -> RDNA4 Report and attach the zip it puts on the Desktop (drag it here).
