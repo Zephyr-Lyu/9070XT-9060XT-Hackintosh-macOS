@@ -183,7 +183,7 @@ The reflected and non-reflected entry points return identical SPIR-V bytes for i
 
 ## Verification
 
-Match evidence to the claim. The complete developer ladder is in [VALIDATION.md](VALIDATION.md).
+Match evidence to the claim. The complete developer ladder is in the private validation playbook (not published).
 
 | Check | Catches |
 |---|---|

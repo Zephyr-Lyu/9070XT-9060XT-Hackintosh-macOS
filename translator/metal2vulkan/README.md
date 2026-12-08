@@ -127,10 +127,7 @@ cargo run --features serde --example translate_reflected -- \
 | [How to translate and integrate a shader](docs/HOWTO.md) | You want an end-to-end CLI or Rust integration recipe |
 | [Shader reflection](docs/REFLECTION.md) | You need the complete reflection schema and binding contract |
 | [Architecture](docs/ARCHITECTURE.md) | You are changing the emitter, retained module, passes, or retries |
-| [Validation playbook](docs/VALIDATION.md) | You are checking byte stability or authored semantic behavior |
-| [Contributing](CONTRIBUTING.md) | You need the repository layout and required development gates |
-| [Validation crate](validation/README.md) | You are operating the unpublished corpus tooling |
-| [Changelog](CHANGELOG.md) | You need unreleased API and behavior changes |
+| [Repository CONTRIBUTING](../../CONTRIBUTING.md) | You are sending a change (tests: `make test-translator` from the repository root) |
 
 The generated Rust API documentation is available from `cargo doc --all-features --open`.
 
@@ -138,8 +135,10 @@ The generated Rust API documentation is available from `cargo doc --all-features
 
 Grammar and lowering behavior is locked with owned synthetic Rust tests. This repository does not
 ship third-party captured shaders. Optional private system-metallib harvest, authored manifests,
-and dependency-exact evidence stay in the validation workspace and are described in the
-[validation playbook](docs/VALIDATION.md).
+and dependency-exact evidence stay in the private validation workspace (not published here).
+Only five synthetic fixtures are published (`validation/fixtures/public`), so the corpus-wide sweep tests
+report too little coverage in this tree; tests that need the private captures build only with
+`--features reviewer-fixtures` (n48xlate).
 
 Passing `spirv-val` proves structural validity, not agreement with Metal or correct pixels. Use the
 authored validation ladder for semantic claims.
