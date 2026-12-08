@@ -7,8 +7,8 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0-rc7q.dmg`).
-> **New in rc7q:** **YouTube / browser AV1 video that stuttered or dropped to 480p** is fixed (plug-in 0.2.2 decodes AV1 "intra
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0.dmg`).
+> **New in 0.1.0** (the first release without "rc"): **YouTube / browser AV1 video that stuttered or dropped to 480p** is fixed (plug-in 0.2.2 decodes AV1 "intra
 > block copy" pictures instead of refusing them). **The card's real name in Metal** (an RX 9060 XT no longer shows as "RX 9070 XT",
 > Metal 286). The aerial wallpaper / screen saver gets the card. **Sleep, experimental and off by default:** real sleep on an
 > RX 9060 XT (tester: three sleeps in a row in one boot, ~3.5 s each; kernel 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, one boot per try) and an opt-in for an
@@ -40,7 +40,7 @@
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
-> **rc7q'da yeni:** **YouTube / tarayıcıda takılan ya da 480p'ye düşen AV1 video** düzeldi (eklenti 0.2.2, AV1 "intra block copy"
+> **0.1.0'da yeni** ("rc" olmayan ilk sürüm): **YouTube / tarayıcıda takılan ya da 480p'ye düşen AV1 video** düzeldi (eklenti 0.2.2, AV1 "intra block copy"
 > karelerini reddetmek yerine kartta çözer). **Metal'de kartın gerçek adı** (RX 9060 XT artık "RX 9070 XT" görünmez, Metal 286).
 > Hareketli duvar kâğıdı / ekran koruyucu kartı kullanır. **Uyku, deneysel ve varsayılan kapalı:** RX 9060 XT gerçek uykudan uyanıyor
 > (test: aynı açılışta art arda 3 uyku, her biri ~3,5 sn; çekirdek 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, her deneme bir açılış) ve ana monitörü referans
@@ -524,12 +524,12 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - WindowServer queue priority (rc7n; kernel 0.1.151): NVRAM `navi48-wsprio` bit 0 = the kernel ring WindowServer uses gets
   `CP_GFX_HQD_QUEUE_PRIORITY` 15; bit 1 = application IBs marked preemptible (tested: no gain, off by default); 16 = keep every
   boot (without it the value is used once and deleted). Default 17 on RX 9070 / 9070 XT.
-- AV1 intra block copy (rc7q; plug-in 0.2.2): `allow_intrabc` frames were refused ("AV1 frame refused (4: intrabc)" in the
+- AV1 intra block copy (0.1.0; plug-in 0.2.2): `allow_intrabc` frames were refused ("AV1 frame refused (4: intrabc)" in the
   `com.navi48.va` log), browsers then reopened the decoder and lowered the quality. The parser now passes them on (the wire flag
   and the kernel's intrabc CDFs were already there); `video/va-bridge/tests/av1_media_ibc.sh` makes the test clips.
-- Card name (rc7q; Metal 286): `-[MTLDevice name]` takes the product name from the kernel's `model` on `Navi48MetalNub`, fallback
+- Card name (0.1.0; Metal 286): `-[MTLDevice name]` takes the product name from the kernel's `model` on `Navi48MetalNub`, fallback
   graphics core 12.0.0 = RX 9060 XT. Off: `/private/tmp/n48m-noname286`. Non-XT cards still show the XT name.
-- Sleep on other setups (rc7q; kernel 0.1.152 / 0.1.153), off by default: the resume can light a main monitor that is not the
+- Sleep on other setups (0.1.0; kernel 0.1.152 / 0.1.153), off by default: the resume can light a main monitor that is not the
   reference one in its own boot mode (`navi48-s3foreign=1`; DisplayPort, HBR2 x 4), addresses the connector the monitor is really
   on (port exchange), and asks a monitor still in standby again for up to 5 s. RX 9060 XT (tester, one DisplayPort monitor): one sleep
   per boot with `navi48-s3=1`, and three sleeps in a row in one boot with `navi48-s3=2` (each wake ~3.5 s); a second display and an
