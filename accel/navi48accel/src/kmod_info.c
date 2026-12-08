@@ -6,6 +6,6 @@ extern kern_return_t _start(kmod_info_t *ki, void *data);
 extern kern_return_t _stop(kmod_info_t *ki, void *data);
 static kern_return_t accel_start(kmod_info_t *ki, void *data) { (void)ki; (void)data; return KERN_SUCCESS; }
 static kern_return_t accel_stop (kmod_info_t *ki, void *data) { (void)ki; (void)data; return KERN_SUCCESS; }
-KMOD_EXPLICIT_DECL(com.navi48.accelprobe, "0.0.17", _start, _stop)
+KMOD_EXPLICIT_DECL(com.navi48.accelprobe, "0.0.25", _start, _stop)   // the version of Info.plist (tests/host_test.cpp keeps the two the same)
 __private_extern__ kmod_start_func_t *_realmain = accel_start;
 __private_extern__ kmod_stop_func_t  *_antimain = accel_stop;
