@@ -92,7 +92,7 @@ ifneq ($(wildcard ../../tools/gfx-readset.py),)
 else
 	@echo "skipped test_xlat12_readset.py: tools/gfx-readset.py is not in this tree"
 endif
-ifneq ($(wildcard ../../re),)
+ifneq ($(wildcard ../../re/pc-26.6.2),)
 	python3 tests/test_kdtableabi_rows.py
 else
 	@echo "skipped test_kdtableabi_rows.py: its captured ABI inputs (re/) are not in this tree"

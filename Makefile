@@ -1,0 +1,62 @@
+# Top-level checks for this repository. Nothing here touches the GPU, the kernel or an
+# installed driver: every target builds host programs in temporary folders and runs them.
+#
+#   make test             all fast host tests (about a minute)
+#   make test-translator  the Rust shader translator's test suite (several minutes, needs cargo)
+#   make lint             syntax of every shell and Python file; shellcheck when it is installed
+#   make check            lint + test + test-translator (what CI runs)
+#   make test-stale       tests whose expectations predate later releases (known failures)
+#
+# Building the drivers themselves is described in README.md ("Building").
+
+SHELL := /bin/bash
+TMP   := $(or $(TMPDIR),/tmp)/rdna4-check
+
+.PHONY: test test-kernel test-xlat12 test-metal test-va test-installer test-services \
+        test-translator test-stale lint check
+
+test: test-kernel test-xlat12 test-metal test-va test-installer test-services
+	@echo "all host tests passed"
+
+test-kernel:
+	kernel/navi48-bringup/tests/run_tests.sh
+
+test-xlat12:
+	$(MAKE) -C kernel/xlat12 test BUILD=$(TMP)/xlat12
+
+test-metal:
+	metal/navi48metal/run-host-tests.sh
+
+test-va:
+	$(MAKE) -C video/va-bridge test
+
+test-installer:
+	@for t in installer/tests/*.sh; do echo "== $$t"; bash "$$t" || exit 1; done
+
+test-services:
+	python3 -B services/tests/apps2_test.py
+	bash services/tests/vulkan_game_test.sh
+	python3 -B services/navi48/desktop/test_native_state.py services/navi48/desktop
+
+test-translator:
+	cd translator/metal2vulkan && cargo test --release --workspace
+
+test-stale:
+	-kernel/navi48-bringup/tests/run_tests.sh --all
+	-metal/navi48metal/run-host-tests.sh --all
+	-$(MAKE) -C accel/navi48accel/tests all
+
+# port-0.0.982/ is a historical record and is not linted.
+lint:
+	@fail=0; \
+	for f in $$(git ls-files '*.sh' | grep -v '^port-0.0.982/'); do \
+	  case "$$(head -1 "$$f")" in *zsh*) zsh -n "$$f" ;; *) bash -n "$$f" ;; esac || { echo "syntax: $$f"; fail=1; }; \
+	done; \
+	git ls-files '*.py' | grep -v -e '^port-0.0.982/' -e '^mesa/' | \
+	  PYTHONDONTWRITEBYTECODE=1 xargs python3 -c 'import ast,sys; [ast.parse(open(p).read(), p) for p in sys.argv[1:]]' || fail=1; \
+	if command -v shellcheck >/dev/null; then \
+	  git ls-files '*.sh' | grep -v '^port-0.0.982/' | xargs shellcheck --severity=error || fail=1; \
+	else echo "shellcheck not installed: skipped"; fi; \
+	[ $$fail = 0 ] && echo "lint passed"
+
+check: lint test test-translator
