@@ -34,6 +34,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 | [Known issues](docs/KNOWN_ISSUES.md) | something does not work: check here first |
 | [Changelog](CHANGELOG.md) | what each release changed |
 | [Repository layout and building](docs/BUILDING.md) | developers: folders, licences, how to build and test |
+| [Releases: how they are made and checked](docs/RELEASE.md) | what is in the DMG, where each file comes from, how to verify it against this source |
 | [Contributing](CONTRIBUTING.md) | reporting a problem, testing a new card, sending a change |
 
 ## What works (proven on an RX 9070 XT, macOS 26.7.2)

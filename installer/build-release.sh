@@ -1,0 +1,91 @@
+#!/bin/bash
+# Assemble a release DMG from the previous release's tree and freshly built components.
+#
+#   installer/build-release.sh --base "<previous release folder>" --version 0.1.3 --out <dir> \
+#       [--swap <payload path>=<built component>]... [--file <payload path>=<file>]...
+#
+#   --base     the unpacked folder of the previous release DMG ("RDNA4 0.1.2": Install / Report / Uninstall apps,
+#              READ FIRST.txt, README.txt, LICENSES, Tools)
+#   --swap     replace a bundle in the installer payload, e.g.
+#              --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext
+#              The component must carry a valid code signature (ad-hoc is fine); its CFBundleVersion is printed.
+#   --file     replace a single payload file, e.g. --file navi48/desktop/startup.py=services/navi48/desktop/startup.py
+#   --readfirst  a new READ FIRST.txt for the DMG (default: keep the base release's)
+#   --out      where the new release folder, the DMG and SHA256SUMS-<version>.txt go (must not exist yet)
+#
+# What it does, in order (every step stops the build on failure):
+#   1. copies the base tree to <out>/pub/RDNA4 <version> (ditto, .DS_Store removed)
+#   2. applies every --swap / --file and checks each copied bundle's signature
+#   3. sets the version on line 1 of README.txt and puts --readfirst in place
+#   4. rewrites the installer's SHA256SUMS (every payload file; the installer refuses a file that is missing or changed)
+#   5. ad-hoc signs RDNA4 Install.app again and verifies it
+#   6. makes RDNA4-macOS-<version>.dmg (HFS+, UDZO) and its SHA256SUMS-<version>.txt
+#
+# Nothing is uploaded. See docs/RELEASE.md for where every payload file comes from and how to check a release.
+set -euo pipefail
+die() { echo "build-release: $*" >&2; exit 1; }
+
+BASE= VER= OUT= READFIRST=; SWAPS=(); FILES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --base) BASE=${2:?}; shift 2 ;;
+    --version) VER=${2:?}; shift 2 ;;
+    --out) OUT=${2:?}; shift 2 ;;
+    --swap) SWAPS+=("${2:?}"); shift 2 ;;
+    --file) FILES+=("${2:?}"); shift 2 ;;
+    --readfirst) READFIRST=${2:?}; shift 2 ;;
+    *) die "unknown argument: $1 (see the comment at the top)" ;;
+  esac
+done
+[ -n "$BASE" ] && [ -n "$VER" ] && [ -n "$OUT" ] || die "--base, --version and --out are required"
+[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || die "version '$VER' is not like 0.1.3"
+[ -d "$BASE/RDNA4 Install.app" ] || die "$BASE does not look like a release folder (no RDNA4 Install.app)"
+[ ! -e "$OUT" ] || die "$OUT exists; choose a new folder"
+
+DST="$OUT/pub/RDNA4 $VER"
+I="$DST/RDNA4 Install.app/Contents/Resources/Installer"
+mkdir -p "$OUT/pub" "$OUT/rel"
+/usr/bin/ditto "$BASE" "$DST"
+find "$DST" -name .DS_Store -delete
+[ -d "$I/payload" ] || die "no installer payload in the base release"
+
+for s in ${SWAPS[@]+"${SWAPS[@]}"}; do
+  rel=${s%%=*}; src=${s#*=}
+  [ -d "$src" ] || die "--swap $rel: $src is not a bundle folder"
+  [ -e "$I/payload/$rel" ] || die "--swap $rel: the base payload has no such bundle"
+  /usr/bin/codesign --verify --strict "$src" || die "--swap $rel: $src has no valid signature"
+  rm -rf "${I:?}/payload/${rel:?}"
+  /usr/bin/ditto "$src" "$I/payload/$rel"
+  /usr/bin/codesign --verify --strict "$I/payload/$rel" || die "--swap $rel: the copy does not verify"
+  echo "swapped $rel ($(/usr/bin/plutil -extract CFBundleVersion raw "$I/payload/$rel/Contents/Info.plist" 2>/dev/null || echo '?'))"
+done
+for s in ${FILES[@]+"${FILES[@]}"}; do
+  rel=${s%%=*}; src=${s#*=}
+  [ -f "$src" ] || die "--file $rel: $src is not a file"
+  [ -f "$I/payload/$rel" ] || die "--file $rel: the base payload has no such file"
+  mode=$(stat -f %Lp "$I/payload/$rel")
+  cp "$src" "$I/payload/$rel"; chmod "$mode" "$I/payload/$rel"
+  echo "replaced $rel ($(/usr/bin/shasum -a 256 "$I/payload/$rel" | cut -c1-12))"
+done
+
+if [ -n "$READFIRST" ]; then [ -f "$READFIRST" ] || die "--readfirst: $READFIRST not found"; cp "$READFIRST" "$DST/READ FIRST.txt"; fi
+if [ -f "$DST/README.txt" ]; then
+  sed -i '' -E "1s/^(RDNA4 driver )[0-9][^ ]* /\1$VER /" "$DST/README.txt"
+  head -1 "$DST/README.txt" | /usr/bin/grep -qF "$VER" || die "README.txt line 1 does not name $VER"
+fi
+
+( cd "$I" && find . \( -type f -o -type l \) ! -name .DS_Store ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort |
+    while IFS= read -r f; do /usr/bin/shasum -a 256 "$f"; done > "$OUT/SHA256SUMS.new" && mv "$OUT/SHA256SUMS.new" SHA256SUMS )
+echo "installer file list: $(wc -l < "$I/SHA256SUMS" | tr -d ' ') files"
+
+/usr/bin/codesign --force --sign - "$DST/RDNA4 Install.app" >/dev/null 2>&1
+/usr/bin/codesign --verify --strict "$DST/RDNA4 Install.app" || die "RDNA4 Install.app does not verify"
+# the project's own bundles (Lilu and AMFIAnchor ship unsigned from upstream and are copied as they are)
+for k in "$I"/payload/EFI-Kexts/Navi48*.kext "$I"/payload/Extensions/*.kext "$I"/payload/GPUBundles/*.bundle "$I"/payload/VideoPlugIns/*.bundle; do
+  [ -d "$k" ] || continue
+  /usr/bin/codesign --verify --strict "$k" || die "${k#"$I"/payload/} does not verify"
+done
+
+DMG="$OUT/rel/RDNA4-macOS-$VER.dmg"
+/usr/bin/hdiutil create -quiet -volname "RDNA4 $VER" -srcfolder "$DST" -fs HFS+ -format UDZO "$DMG"
+( cd "$OUT/rel" && /usr/bin/shasum -a 256 "RDNA4-macOS-$VER.dmg" | tee "SHA256SUMS-$VER.txt" )
