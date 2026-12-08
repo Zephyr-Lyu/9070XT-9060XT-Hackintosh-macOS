@@ -1037,7 +1037,7 @@ sv_restore() {   # every touched path back to what it held before (a refusal lea
 }
 sv_put() {   # $1 source bundle, $2 system path: replace the copy there; it must equal the source byte for byte and verify
   sv_backup "$2" || return 1
-  t="$SV_MNT$2"
+  t="${SV_MNT:?}${2:?}"   # never the live system path: the mount must exist
   rm -rf "$t" && cp -R "$1" "$t" || return 1
   chown -R 0:0 "$t" 2>/dev/null || true; chmod -R go-w "$t"; chmod -R a+rX "$t"
   diff -rq "$1" "$t" >/dev/null 2>&1 || { log "system volume: the copy of $(basename "$2") differs from its source"; return 1; }
