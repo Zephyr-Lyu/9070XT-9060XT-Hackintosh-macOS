@@ -317,12 +317,12 @@ static void a6_plist(const std::string &root, const std::string &bringRoot) {
            "the Makefile uses the bring-up recipe and runs the gates A/B/C and the host twin");
     const std::string ops = slurp(root + "/src/Navi48MetalOps.h");
     expect(!ops.empty(), "the ops header is present");
-    const std::string bo = slurp(bringRoot + "/src/navi48-bringup/src/Navi48MetalOps.h");
+    const std::string bo = slurp(bringRoot + "/kernel/navi48-bringup/src/Navi48MetalOps.h");
     if (bo.empty()) std::printf("NOTE: the bring-up copy of Navi48MetalOps.h is not readable under %s; compare it with the bring-up test\n", bringRoot.c_str());
     else expect(bo == ops, "Navi48MetalOps.h is byte-identical in the aux kext and the bring-up kext");
     const std::string dops = slurp(root + "/src/Navi48DisplayOps.h");
     expect(!dops.empty(), "the display ops header is present");
-    const std::string bdo = slurp(bringRoot + "/src/navi48-bringup/src/Navi48DisplayOps.h");
+    const std::string bdo = slurp(bringRoot + "/kernel/navi48-bringup/src/Navi48DisplayOps.h");
     if (bdo.empty()) std::printf("NOTE: the bring-up copy of Navi48DisplayOps.h is not readable under %s; compare it with the bring-up test\n", bringRoot.c_str());
     else expect(bdo == dops, "Navi48DisplayOps.h is byte-identical in the aux kext and the bring-up kext");
 }
@@ -690,7 +690,7 @@ static void a9_native_open(const std::string &root, const std::string &bring) {
     expect(plist.find("<string>0.0.16</string>") != std::string::npos && count_of(plist, "<string>0.0.16</string>") == 2 && plist.find("0.0.4") == std::string::npos && plist.find("<string>0.0.5</string>") == std::string::npos && plist.find("<string>0.0.6</string>") == std::string::npos, "Info.plist says 0.0.9 (carried twice)");
     expect(kmod.find("KMOD_EXPLICIT_DECL(com.navi48.accelprobe, \"0.0.16\", _start, _stop)") != std::string::npos, "kmod_info says 0.0.9");
     // the two Navi48MetalOps.h copies
-    { const std::string a = slurp(root + "/src/Navi48MetalOps.h"), c = slurp(bring + "/src/navi48-bringup/src/Navi48MetalOps.h");
+    { const std::string a = slurp(root + "/src/Navi48MetalOps.h"), c = slurp(bring + "/kernel/navi48-bringup/src/Navi48MetalOps.h");
       expect(!a.empty() && !c.empty() && a == c, "the aux and bring-up copies of Navi48MetalOps.h are byte-identical (ABI 3)"); }
 }
 
