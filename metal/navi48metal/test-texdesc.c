@@ -143,15 +143,15 @@ int main(int argc, char **argv) {
             CHECK(!strstr(init, "is1D ? (uint32_t)_layers : 1"), "no hand-written layer count is left in the initialiser");
         }
         CHECK(strstr(m, "- (uint32_t)n48Layers { return _root ? [_root n48Layers] : n48td_nlayers((unsigned)_layers); }") != NULL, "n48Layers is the header's n48td_nlayers (cube 6, array N)");
-        CHECK(strstr(m, "- (MTLTextureType)textureType { return (MTLTextureType)n48td_mtl_type(_tdk); }") != NULL, "textureType comes from the kind");
+        CHECK(strstr(m, "- (MTLTextureType)textureType { return _gl94BufferView ? MTLTextureTypeTextureBuffer : (MTLTextureType)n48td_mtl_type(_tdk); }") != NULL, "textureType comes from the kind");
         CHECK(strstr(m, "- (NSUInteger)arrayLength { return n48td_array_length(_tdk, (unsigned)_layers); }") != NULL, "arrayLength comes from the kind (cube 1)");
         CHECK(count(m, "n48td_base_layer(self->_is3D, slice)") == 2 && strstr(m, "n48td_base_layer(is3, slice)") != NULL, "replaceRegion, getBytes and the blit copies (n48_bic) all use n48td_base_layer(slice) as the base array layer");
         CHECK(!strstr(m, "self->_is3D ? 0 : (uint32_t)slice") && !strstr(m, "is3 ? 0 : (uint32_t)slice"), "no hand-written slice -> layer expression is left");
         CHECK(strstr(m, "n48td_heap_layers((unsigned long)d.textureType, d.arrayLength)") != NULL, "heap texture sizing counts the layers through n48td_heap_layers");
         /* Metal 67 (reviewer): the bound is the slices addressable through the object (a view names one slice; a root texture all of its layers). */
         CHECK(strstr(m, "ca.slice >= [t n48SliceCount]") != NULL && !strstr(m, "ca.slice != 0"), "the render pass refuses slice >= the slices addressable through the texture object (not slice != 0)");
-        CHECK(strstr(m, "[t n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)ca.slice]") != NULL, "the render pass attaches the per-layer view of ca.slice");
-        CHECK(strstr(m, "BOOL wholeImg = [t n48Levels] > 1 || [t n48Layers] > 1;") != NULL, "a layered texture is moved to the attachment layout as a whole");
+        CHECK(strstr(m, "const uint32_t ly0 = [t n48Rt3D] ? (uint32_t)ca.depthPlane : (uint32_t)ca.slice;") != NULL && strstr(m, "[t n48AttViewLevel:(uint32_t)lvl layer:ly0]") != NULL, "the render pass attaches the per-layer view of ca.slice");
+        CHECK(strstr(m, "BOOL wholeImg = [t n48Levels] > 1 || [t n48Layers] > 1 || [t depth] > 1;") != NULL, "a layered texture is moved to the attachment layout as a whole");
         /* Metal 67 (reviewer, 13 Nov 2026): a 2D view of ONE slice of a cube / 2D-array texture exists now; what is refused is a slice outside the texture. */
         CHECK(strstr(m, "if (slice >= (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1)) VFAIL(98") != NULL, "a view names one existing slice of a cube / 2D-array texture (slice 0 of anything else)");
         CHECK(strstr(m, "if (d.textureType != MTLTextureType2D || d.depth != 1 || d.arrayLength != 1 || d.mipmapLevelCount != 1 || d.sampleCount != 1) IOSFAIL(72") != NULL &&
