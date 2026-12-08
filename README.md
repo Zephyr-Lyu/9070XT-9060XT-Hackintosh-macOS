@@ -52,7 +52,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 | Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
 | Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
 | Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
-| RX 9060 XT (Navi 44) | identified by the same kext; bring-up runs in test steps (PSP, engines) on testers' cards; no acceleration yet |
+| RX 9060 XT (Navi 44) | experimental: desktop, Metal and two monitors work on a tester's card; see [Known issues](docs/KNOWN_ISSUES.md) |
 
 Known issues: see [Known issues](docs/KNOWN_ISSUES.md).
 

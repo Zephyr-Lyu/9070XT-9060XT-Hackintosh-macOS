@@ -52,6 +52,8 @@ make test-translator   # the Rust shader translator (needs cargo; SPIR-V Tools' 
 make lint              # shell / Python syntax, plus shellcheck when installed
 ```
 
-GitHub Actions runs the same checks on every push and pull request (`.github/workflows/ci.yml`).
+GitHub Actions runs the same checks on every push to `main` and on every pull request (`.github/workflows/ci.yml`).
 
-Binaries are not stored in this repository (except AMD firmware files); the release DMG carries them.
+Built binaries are not stored in this repository; the release DMG carries them. Exceptions: AMD firmware (as C arrays in
+`kernel/navi48-bringup/src/fw/`), documentation images, and one compressed LLVM module the translator embeds
+(`translator/metal2vulkan/src/mpp267/impl.ll.lzfse`).

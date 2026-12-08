@@ -24,7 +24,7 @@ make test-translator   # the Rust shader translator (needs cargo and SPIR-V Tool
 make lint              # shell / Python syntax, plus shellcheck when it is installed
 ```
 
-GitHub Actions runs the same on every push and pull request. A change that adds pure logic adds a host test next to
+GitHub Actions runs the same on every push to `main` and on every pull request. A change that adds pure logic adds a host test next to
 it (`kernel/navi48-bringup/tests/`, `metal/navi48metal/test-*.c`, ...) and lists it in that folder's runner.
 `make test-stale` runs the older suites whose expectations predate later releases; bringing one of them up to date
 and moving it into the maintained list is a welcome contribution.

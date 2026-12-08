@@ -5,7 +5,8 @@
 ## What is in the DMG
 
 `RDNA4-macOS-<version>.dmg` holds three apps (Install, Report, Uninstall), `READ FIRST.txt`, `README.txt`, `LICENSES` and `Tools`.
-Everything the installer copies is inside `RDNA4 Install.app/Contents/Resources/Installer/`:
+Everything the installer copies is inside `RDNA4 Install.app/Contents/Resources/Installer/payload/` (the installer's own
+scripts, `apps/` and `SHA256SUMS` sit one level up, in `Installer/`):
 
 | Payload path | What | Where it comes from |
 |---|---|---|
@@ -19,7 +20,7 @@ Everything the installer copies is inside `RDNA4 Install.app/Contents/Resources/
 | `navi48/` (scripts, `desktop/`, `nb/`, `apps/`, `vrr/`, `vulkan/`, `gva/`) | boot-time services | `services/navi48`, `tools/vrr`, `tools/n48probe` |
 | `LaunchDaemons/`, `LaunchAgents/` | the services' launchd jobs | `services/` |
 | `defaults/` | boot-args and NVRAM defaults per card | `installer/defaults` |
-| `*.sh`, `apps/`, `rdna4-startup.nsh` | the installer itself | `installer/` |
+| `../*.sh`, `../apps/`, `../rdna4-startup.nsh` (in `Installer/`) | the installer itself | `installer/` |
 | `EFI-Kexts/Lilu.kext`, `EFI-Kexts/AMFIAnchor.kext` | third-party kexts, unmodified | acidanthera / b00t0x releases (see `THIRD-PARTY.md`) |
 | `EFI-Tools/OpenShell.efi` | the boot-menu "remove the driver" entry | the OpenCore release, unmodified |
 | `tools/rcodesign` | signs the GPU bundles with this Mac's own key | rcodesign 0.29.0 (Gregory Szorc), unmodified |

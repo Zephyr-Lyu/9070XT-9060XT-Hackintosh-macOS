@@ -1,6 +1,6 @@
 # metal2vulkan
 
-[![License: LGPL-3.0-or-later](https://img.shields.io/badge/License-LGPL%203.0%20or%20later-blue.svg)](LICENSE)
+[![License: LGPL-3.0-or-later](https://img.shields.io/badge/License-LGPL%203.0%20or%20later-blue.svg)](../../LICENSES/metal2vulkan-LGPL-3.0-LICENSE.txt)
 
 > **Alpha.** The public API, CLI, reflection schema, and emitted SPIR-V may change during the `0.x`
 > series. The project is suitable for experimentation and integration pilots, but consumers should
@@ -145,7 +145,7 @@ authored validation ladder for semantic claims.
 
 ## License
 
-Licensed under the [GNU Lesser General Public License v3.0 or later](LICENSE)
+Licensed under the [GNU Lesser General Public License v3.0 or later](../../LICENSES/metal2vulkan-LGPL-3.0-LICENSE.txt)
 (`LGPL-3.0-or-later`).
 
 Metal is a trademark of Apple Inc. metal2vulkan is an independent project and is not affiliated
