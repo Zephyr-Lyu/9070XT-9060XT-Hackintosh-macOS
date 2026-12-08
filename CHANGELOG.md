@@ -3,6 +3,20 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.1.3 (2026-12-09)
+
+**The same driver, rebuilt from reorganised sources**: nothing on screen changes. The kernel driver (0.1.158) and the Metal
+driver (286) are built from sources split into smaller files (4 and 11); their machine code was compared function by function
+with 0.1.2. The Metal debug **recording** switches (frame dump, pixel probe, pass timing, command-buffer log, shader dump) now
+need a switch file made by root (`sudo touch`); switches that turn a feature off work as before. The installer refuses to write
+to the system volume when its mount point is missing. Every host test runs again (`make test`).
+
+**Türkçe:** **Aynı sürücü, yeniden düzenlenmiş kaynaklardan derlendi**: ekranda bir şey değişmez. Kernel sürücüsü (0.1.158) ve
+Metal sürücüsü (286) küçük dosyalara bölünmüş kaynaklardan derlendi (4 ve 11); makine kodu 0.1.2 ile fonksiyon fonksiyon
+karşılaştırıldı. Metal **kayıt** anahtarları (kare kaydı, piksel ölçümü, geçiş süresi, komut günlüğü, shader dökümü) artık root'un
+oluşturduğu bir dosya ister (`sudo touch`); bir özelliği kapatan anahtarlar eskisi gibi çalışır. Kurulum programı, sistem biriminin
+bağlama noktası yoksa sisteme yazmaz. Bütün testler yeniden çalışıyor (`make test`).
+
 ## 0.1.2 (2026-12-08)
 
 **HDR off really returns the monitor to SDR** (the driver tells the monitor "SDR" for 2 seconds before the HDR packet stops; some monitors stayed in their HDR look with odd contrast), a **third display** on the RX 9070 / 9070 XT (main + second monitor on DisplayPort + a monitor on HDMI; first stage: HDMI at 1920 x 1080 60 Hz, the main display stays at 60 Hz with three displays; old behaviour: `sudo nvram navi48-nohdmi3=1`) and **rotation for the second display**. Kernel 0.1.158, Navi48Accel 0.0.25. Already on 0.1.1 / 0.1.0: RDNA4 Install -> Update, restart once.

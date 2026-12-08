@@ -12,7 +12,7 @@
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.2.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.3.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the same 0.1.2 driver for the RX 9070 / 9070 XT on macOS 27 is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).

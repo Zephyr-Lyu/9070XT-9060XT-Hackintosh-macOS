@@ -46,6 +46,15 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.1" --version 0.1.2 --out /
 It copies the base, swaps the components (each must carry a valid signature), rewrites `SHA256SUMS`, signs
 `RDNA4 Install.app` ad hoc, verifies every bundle of the project and writes the DMG plus `SHA256SUMS-<version>.txt`.
 Run on the 0.1.1 release with the three components above, it reproduces the published 0.1.2 release folder file for file.
+0.1.3 is 0.1.2 with the kernel driver and the Metal bundle built from this repository and the installer script of `main`:
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.2" --version 0.1.3 --out /tmp/rel-0.1.3 \
+  --readfirst "READ FIRST 0.1.3.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap GPUBundles/Navi48Metal.bundle=<the 0.1.2 bundle with Contents/MacOS/Navi48Metal from metal/navi48metal/build.sh> \
+  --file ../n48-install-root.sh=installer/n48-install-root.sh
+```
 
 ## How to check a release yourself
 
@@ -77,6 +86,12 @@ Run on the 0.1.1 release with the three components above, it reproduces the publ
    | `RDNA4FB.kext` 0.0.60 | `framebuffer/rdna4fb` | SAME CODE (249 / 249 functions) |
    | `Navi48Accel.kext` 0.0.25 | `accel/navi48accel` (needs the layout of your Mac's Apple accelerator family first: `accel/ioaccel-layout/README.md`) | SAME CODE (343 / 343 functions) |
    | `Navi48Metal.bundle` executable | `metal/navi48metal` (`clang` line in `build.sh`) | SAME CODE (2762 / 2762 functions) |
+
+   | Binary in 0.1.3 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.158 | `kernel/navi48-bringup` (sources split into four files) | SAME FUNCTIONS (5010 / 5010) |
+   | `Navi48Metal.bundle` executable 286 | `metal/navi48metal/build.sh` (sources split into eleven files) | SAME FUNCTIONS (3309 / 3309) |
+   | `RDNA4FB.kext`, `Navi48Accel.kext` | as in 0.1.2 | unchanged files; `accel/navi48accel` now writes its real version (0.0.25) into the kmod info, the 0.1.2 binary carries 0.0.17 there (data only) |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
    `translator/` and are not compared yet.
