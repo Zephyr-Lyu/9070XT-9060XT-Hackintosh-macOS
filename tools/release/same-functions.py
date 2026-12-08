@@ -23,6 +23,21 @@ import sys
 ADDR = re.compile(r"0x[0-9a-f]+")
 # __TIME__ / __DATE__ strings that a build embeds: the same source built a minute later differs only there
 STAMP = re.compile(r'"(?:\d\d:\d\d:\d\d|[A-Z][a-z]{2} +\d{1,2} \d{4})"')
+# A split into several translation units turns file-static names into shared ones: the symbol loses its
+# internal-linkage mark (__ZL8gBringup -> _gBringup, __ZL12fc_lock_getv -> __Z12fc_lock_getv) and the
+# disassembler's "## name" note may come and go. The instruction is the same, so both spellings compare equal.
+LOCAL = re.compile(r"__ZL(\d+)(\w+)")
+NOTE = re.compile(r"\s*## .*$")
+# otool names a register displacement after any symbol whose address happens to equal it ("sym(%rbx)"); with the
+# addresses moved, that name is noise. A rip-relative operand is a real reference and keeps its name.
+DISP = re.compile(r"[\w$.]+(?=\(%r(?!ip\)))")
+
+
+def unlink(text):
+    def one(m):
+        n, rest = int(m.group(1)), m.group(2)
+        return "_" + rest if len(rest) == n else "__Z" + m.group(1) + rest
+    return LOCAL.sub(one, text)
 
 
 def binary(path):
@@ -33,22 +48,25 @@ def binary(path):
     return path
 
 
-def functions(path):
+def functions(path, bodies=False):
     out = subprocess.run(["otool", "-tvV", binary(path)], check=True, capture_output=True, text=True).stdout
     funcs, name, body = {}, None, []
     for line in out.splitlines()[1:]:
         if line.endswith(":") and not line.startswith(("\t", " ", "0")):
             if name is not None:
                 funcs[name] = body
-            name, body = line[:-1], []
+            name, body = unlink(line[:-1]), []
             continue
         parts = line.split(None, 1)   # address, then the instruction
         if len(parts) == 2:
-            body.append(STAMP.sub('"<stamp>"', ADDR.sub("", parts[1])))
+            body.append(DISP.sub("", NOTE.sub("", unlink(STAMP.sub('"<stamp>"', ADDR.sub("", parts[1]))))))
     if name is not None:
         funcs[name] = body
     # local labels that the compiler numbers per translation unit (ltmp0, l_.str...) are not functions
-    return {n: hashlib.sha256("\n".join(b).encode()).hexdigest() for n, b in funcs.items() if not n.startswith(("ltmp", "l_"))}
+    funcs = {n: b for n, b in funcs.items() if not n.startswith(("ltmp", "l_"))}
+    if bodies:
+        return funcs
+    return {n: hashlib.sha256("\n".join(b).encode()).hexdigest() for n, b in funcs.items()}
 
 
 def main():
@@ -57,7 +75,13 @@ def main():
     ap.add_argument("b")
     ap.add_argument("--allow", action="append", default=[], help="function whose difference is expected")
     ap.add_argument("-v", action="store_true", help="list every difference, not only the first 40")
+    ap.add_argument("--show", metavar="NAME", help="print the address-free diff of one function and exit")
     o = ap.parse_args()
+    if o.show:
+        import difflib
+        ba, bb = functions(o.a, True).get(o.show, []), functions(o.b, True).get(o.show, [])
+        sys.stdout.writelines(l + "\n" for l in difflib.unified_diff(ba, bb, "A", "B", lineterm="", n=2))
+        return 0 if ba == bb else 1
     fa, fb = functions(o.a), functions(o.b)
     only_a = sorted(set(fa) - set(fb))
     only_b = sorted(set(fb) - set(fa))
