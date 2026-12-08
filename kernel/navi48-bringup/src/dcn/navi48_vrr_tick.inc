@@ -68,7 +68,9 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
 		// 0.1.154: HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the
 		// VRR bracket: the HDR look takes the display operation lock itself and decides "stable" from the foreign rate engine's state.
-		if (dpMainForeign() && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
+		// 0.1.158: also when the DP-want tick was never armed for this boot (three displays: no rate round; the rates switched off): without it nobody
+		// looked at the main display's HDR wish at all (no packet on, none off). The link is the boot link there, which the look counts as stable.
+		if ((dpMainForeign() || !__atomic_load_n(&gDpWantArmed, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
 	}
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	uint64_t deadline = 0; clock_interval_to_deadline(500, kMillisecondScale, &deadline);

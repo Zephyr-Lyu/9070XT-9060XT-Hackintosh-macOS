@@ -13,6 +13,8 @@ constexpr uint64_t kHdrHoldNs = 5000000000ull;
 static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
 static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
 static uint32_t gHdrVsc = 0;   // 0.0.995: the VSC SDP was sent with the packet now on
+static uint64_t gHdrSdrUntil = 0;   // 0.1.155: the SDR notice (Navi48DpHdr.h build_sdr) is being sent until then; 0 = none
+static uint32_t gHdrSdrNotices = 0;
 static uint32_t gHdrVscBpc = 10u;   // 0.1.154: the depth that VSC SDP names (the qualified monitor: always 10)
 static bool hdrAbs(uint32_t off, uint32_t &a) {
  if (!gDcn.dev || !gDcn.armed) return false;
@@ -127,6 +129,7 @@ static void vividApplyLocked(bool pair) {
 // The lock is held. Off if on; records the hold.
 static void dpHdrOffLocked(const char *why) {
  vividBypass(why);   // 0.1.139
+ gHdrSdrUntil = 0;   // 0.1.155: whatever was being sent ends here
  dcn41_dp_hdr_state st {};
  if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0) return;
  if (!st.gsp3_on) return;

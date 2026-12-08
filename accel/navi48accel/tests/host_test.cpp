@@ -557,7 +557,7 @@ static void a8_framebuffer(const std::string &root) {
         expect_u("the listing has 8 pure slots (309, 312-318)", np, 8);
         for (const E &e : pure) expect(row.count(e.slot) && row[e.slot].second, (std::string("KC slot ") + std::to_string(e.slot) + " is pure (" + e.name + ")").c_str());
         // leaves.py: FB_EXTRA are exactly the non-pure overrides above, FB_PURE the pure ones
-        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
+        expect(lv.find("FB_EXTRA = [184, 310, 311, 319, 322, 325, 326, 330, 331, 332, 344, 345,\n            185, 346, 347, 348,\n            334, 335, 327, 328, 329]") != std::string::npos && lv.find("FB_PURE = [309, 312, 313, 314, 315, 316, 317, 318]") != std::string::npos, "leaves: the framebuffer's override slots");
         expect(row.count(184) && row[184].first.find("::start(") != std::string::npos, "KC slot 184 is start"); } }
     expect(lv.find("('Navi48Framebuffer',   'IOFramebuffer',            FB_EXTRA)") != std::string::npos && lv.find("FB_LEAF = 'Navi48Framebuffer'") != std::string::npos, "leaves: the framebuffer leaf vs IOFramebuffer and its negative-control class");
     // the start ORDER: kill switch < metal-ws < nub class < ops < snapshot < snapshot check < verdict < IOFramebuffer::start

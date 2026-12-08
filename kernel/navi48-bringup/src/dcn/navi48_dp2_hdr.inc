@@ -11,6 +11,8 @@ namespace {
 volatile uint32_t gHdr2Want = 0, gHdr2Changes = 0, gHdr2Dead = 0;
 uint8_t gHdr2Sdp[n48dphdr::SdpBytes] = {};
 uint8_t gHdr2On[n48dphdr::SdpBytes] = {};   // the packet now sent
+uint64_t gHdr2SdrUntil = 0;   // 0.1.155: the SDR notice is being sent until then; 0 = none
+uint32_t gHdr2SdrNotices = 0;
 uint32_t gHdr2Vsc = 0, gHdr2VscBpc = 0, gHdr2Ons = 0, gHdr2Offs = 0, gHdr2Logs = 0;
 IOLock *gHdr2Lock = nullptr;                 // gHdr2Sdp / gHdr2Want against the nub's writer
 IOLock *hdr2LockGet() {
@@ -37,6 +39,7 @@ void hdr2Fail(const char *what, int rc) {
 }
 void hdr2OffNow(const char *why) {
 	if (!__atomic_load_n(&gHdr2Lock, __ATOMIC_ACQUIRE)) return;   // never wanted in this boot: nothing was sent, no register is read
+	gHdr2SdrUntil = 0;   // 0.1.155: whatever was being sent ends here
 	if (!gDcn.dev || !gDcn.armed || __atomic_load_n(&gHdr2Dead, __ATOMIC_ACQUIRE) || !dp2e::gUp) return;
 	dcn41_dp_hdr_state st {};
 	if (dcn41_dp_hdr_read(&kHdr2Io, &st) != 0 || !st.gsp3_on) return;
@@ -62,7 +65,23 @@ void hdr2Look() {
 	const bool same = memcmp(sdp, gHdr2On, sizeof(sdp)) == 0;
 	const auto act = n48dphdr::decide(want && n48dphdr::sdp_ok(sdp), st.gsp3_on, same, stable, now, hold);
 	if (act == n48dphdr::Act::None) return;
-	if (act == n48dphdr::Act::Off) { hdr2OffNow(want ? "the link is not stable" : "macOS selected an SDR mode"); return; }
+	if (act == n48dphdr::Act::Off) {
+		// 0.1.155: macOS selected an SDR row on a stable link: the SDR notice for 2 s first (Navi48DpHdr.h), then the packet stops
+		const bool after = gHdr2SdrUntil != 0u;
+		if (!want && stable && hdrSdrNoticeOn()) {
+			if (after && now < gHdr2SdrUntil) return;   // the notice is on the wire: wait
+			if (!after) {
+				uint8_t sdr[n48dphdr::SdpBytes]; n48dphdr::build_sdr(sdr);
+				if (dcn41_dp_hdr_on(&kHdr2Io, sdr, nullptr) == 0) {   // slot 3 = the notice, the VSC SDP off, the colorimetry back in MISC0
+					memcpy(gHdr2On, sdr, sizeof(sdr)); gHdr2Vsc = 0u; gHdr2VscBpc = 0u; gHdr2SdrUntil = now + n48dphdr::kSdrNoticeNs; ++gHdr2SdrNotices;
+					char t[160]; snprintf(t, sizeof(t), "leaving HDR: SDR notice (EOTF 0) for 2 s, then the packet stops; notice %u, on %u / off %u times this boot", gHdr2SdrNotices, gHdr2Ons, gHdr2Offs);
+					hdr2Publish(t); return;
+				}
+			}
+		}
+		hdr2OffNow(want ? "the link is not stable" : after ? "macOS selected an SDR mode, after the SDR notice" : "macOS selected an SDR mode"); return;
+	}
+	gHdr2SdrUntil = 0;   // on / reload: HDR again
 	// On / Reload: the VSC SDP when the sink lists BT.2020 RGB colorimetry over VSC (DPCD 0x2210 bit 3), at the stream's real depth
 	gVrrP[1].auxDelta = dp2e::R.kAuxDelta;   // the link's AUX line (vrrLookDp2 sets the same; it does not run inside a video hold)
 	uint8_t b2210 = 0; const bool sinkVsc = vrr_dpcd(1u, false, 0x2210u, &b2210) == DCN41_AUX_OK && (b2210 & 0x08u);

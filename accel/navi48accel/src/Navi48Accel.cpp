@@ -403,6 +403,24 @@ public:
 	void cursorNote(const char *what);
 	IOReturn setCursorImage(void *cursorImage) override;
 	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;
+	// aux 0.0.25: ROTATION of this display (RDNA4FB 0.0.56 / 0.0.57's way for the main display). CoreDisplay offers the Rotation menu when IOFBProbeOptions has
+	// kIOFBSetTransform (0x400) and the framebuffer publishes no IOFBScalerInfo; it then turns every mode that answers a detailed timing into a rotated one (same raster,
+	// desktop swapped at 90 / 270, rotate bits in scalerFlags, id 0x80000000|seed), asks validateDetailedTiming (slot 328) and hands the kept ones to
+	// setDetailedTimings (slot 329). kDisplayModeAcceleratorBackedFlag on the validated description = WindowServer turns the desktop itself and presents
+	// raster-sized frames, so the bring-up kext never sees a rotated mode: a rotated id selects its base row. The choice is read from IOFBTransform (set by
+	// IOFramebuffer on this object). While rotated the hardware pointer is hidden and refused (macOS draws the pointer). Off: NVRAM navi48-rotate2=0 (or rdna4-rotate=0).
+	struct RotMode { uint32_t coreId, baseId, flags, dw, dh; };
+	static constexpr unsigned kRotMax = 96;
+	RotMode rotTab[kRotMax] {};
+	uint32_t rotCount = 0, rotCurrent = 0, rotValidOk = 0, rotValidNo = 0, rotSets = 0, rotCurHides = 0;
+	bool rotGate = false;
+	uint32_t rotTransform();                    // kIOScaleRotateFlags form of IOFBTransform (0 = standard)
+	bool rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut);
+	int rotFind(uint32_t id) const;
+	void rotPublishState(const char *why);
+	bool rotCursorOff();                        // rotated: hide the hardware pointer once, true = refuse the call
+	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;   // aux 0.0.25 (slot 328)
+	IOReturn setDetailedTimings(OSArray *array) override;                                    // aux 0.0.25 (slot 329)
 };
 
 #define N48_META(C, S) OSDefineMetaClassAndStructors(C, S) \
@@ -907,6 +925,11 @@ bool Navi48Framebuffer::start4(IOService *provider, const N48DispOps4 *o4, bool 
 	}
 	if (o4->trace) o4->trace(N48_DTR_MODELIST, (uint64_t)list4.n, (uint64_t)dropped);
 	vrrPublishRange();   // aux 0.0.23
+	// aux 0.0.25: rotation gate (default on) and the probe option CoreDisplay asks for before it offers the Rotation menu
+	rotGate = !(n48_nvram_present("navi48-rotate2") && n48_nvram_decimal("navi48-rotate2") == 0u) && !(n48_nvram_present("rdna4-rotate") && n48_nvram_decimal("rdna4-rotate") == 0u);
+	rotCount = 0; rotCurrent = 0;
+	if (rotGate) setProperty(kIOFBProbeOptionsKey, 0x400ull, 32);   // kIOFBSetTransform only (no user probe-all)
+	rotPublishState(rotGate ? "on" : "off (NVRAM navi48-rotate2=0 or rdna4-rotate=0)");
 	// aux 0.0.13 (ABI 5): the generation the answers above belong to; the watcher is registered only after IOFramebuffer::start succeeded
 	live5 = false; online = true; takenGen = 0u; connState = 0u; connProc = nullptr; connTarget = nullptr; connRef = nullptr; drawLen = drawAperture ? drawBytes : 0u;
 	if (n48disp_ops4_live(o4)) {
@@ -1005,19 +1028,37 @@ const char *Navi48Framebuffer::getPixelFormats() {
 }
 IOItemCount Navi48Framebuffer::getDisplayModeCount() {
 	N48_AUX_ENTER(0);
+	if (dops4 && rotGate && rotTransform()) return list4.n + rotCount;   // aux 0.0.25: + CoreDisplay's rotated modes while rotated
 	if (dops4) return list4.n;
 	return fb_mode_count(&snap, n48disp_mode_options(dops));
 }
 IOReturn Navi48Framebuffer::getDisplayModes(IODisplayModeID *allDisplayModes) {
 	N48_AUX_ENTER(kIOReturnNotReady);
 	if (!allDisplayModes) return kIOReturnBadArgument;
-	if (dops4) { for (uint32_t i = 0; i < list4.n; i++) allDisplayModes[i] = (IODisplayModeID)list4.m[i].id; return kIOReturnSuccess; }
+	if (dops4) {
+		for (uint32_t i = 0; i < list4.n; i++) allDisplayModes[i] = (IODisplayModeID)list4.m[i].id;
+		if (rotGate && rotTransform()) for (uint32_t i = 0; i < rotCount; i++) allDisplayModes[list4.n + i] = (IODisplayModeID)rotTab[i].coreId;   // aux 0.0.25
+		return kIOReturnSuccess;
+	}
 	const FbModes l = fb_modes(&snap, n48disp_mode_options(dops));     // the same list getDisplayModeCount counted
 	for (uint32_t i = 0; i < l.n; i++) allDisplayModes[i] = (IODisplayModeID)l.ids[i];
 	return kIOReturnSuccess;
 }
 IOReturn Navi48Framebuffer::getInformationForDisplayMode(IODisplayModeID displayMode, IODisplayModeInformation *info) {
 	N48_AUX_ENTER(kIOReturnNotReady);
+	if (rotGate && info) {   // aux 0.0.25: a rotated mode = its base row's answer with the rotated desktop size
+		const int r = rotFind((uint32_t)displayMode);
+		if (r >= 0) {
+			const RotMode rm = rotTab[r];
+			const IOReturn rc = getInformationForDisplayMode((IODisplayModeID)rm.baseId, info);
+			if (rc != kIOReturnSuccess) return rc;
+			info->nominalWidth = rm.dw; info->nominalHeight = rm.dh;
+			// never Default (nor AcceleratorBacked) on a rotated id: a Default without AcceleratorBacked makes CoreDisplay's commit hand the rotation to the
+			// hardware (RDNA4FB 0.0.57: 90 / 270 were black in 0.0.56)
+			info->flags &= ~(IOOptionBits)(kDisplayModeAcceleratorBackedFlag | kDisplayModeDefaultFlag);
+			return kIOReturnSuccess;
+		}
+	}
 	FbModeInfo m;
 	if (!info || !(dops4 ? fb4_mode_info(&list4, (uint32_t)displayMode, &m) : fb_mode_info(&snap, (uint32_t)displayMode, &m, n48disp_mode_options(dops)))) return kIOReturnBadArgument;
 	bzero(info, sizeof(*info));
@@ -1035,6 +1076,7 @@ UInt64 Navi48Framebuffer::getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex
 IOReturn Navi48Framebuffer::getPixelInformation(IODisplayModeID displayMode, IOIndex depth, IOPixelAperture aperture, IOPixelInformation *pixelInfo) {
 	N48_AUX_ENTER(kIOReturnNotReady);
 	FbPixel p;
+	if (rotGate) { const int r = rotFind((uint32_t)displayMode); if (r >= 0) displayMode = (IODisplayModeID)rotTab[r].baseId; }   // aux 0.0.25: raster-sized frames
 	if (!pixelInfo || depth < 0) return kIOReturnBadArgument;
 	if (!(dops4 ? fb4_pixel_info(&list4, (uint32_t)displayMode, (uint32_t)depth, aperture == kIOFBSystemAperture, &p)
 	            : fb_pixel_info(&snap, (uint32_t)displayMode, (uint32_t)depth, aperture == kIOFBSystemAperture, &p, n48disp_mode_options(dops)))) return kIOReturnBadArgument;
@@ -1058,6 +1100,10 @@ IOReturn Navi48Framebuffer::getCurrentDisplayMode4(IODisplayModeID *displayMode,
 	}
 	if (modeFailed) return kIOReturnNotReady;
 	if (displayMode) *displayMode = (IODisplayModeID)curMode;
+	if (rotGate && rotCurrent && displayMode && rotTransform()) {   // aux 0.0.25: the rotated mode while its base row is the one running
+		const int r = rotFind(rotCurrent);
+		if (r >= 0 && rotTab[r].baseId == curMode) *displayMode = (IODisplayModeID)rotCurrent;
+	}
 	if (depth) *depth = 0;
 	return kIOReturnSuccess;
 }
@@ -1085,6 +1131,19 @@ IOReturn Navi48Framebuffer::getStartupDisplayMode(IODisplayModeID *displayMode, 
 // aux 0.0.10 (ABI 4): the same contract as ABI 3 (verdict, the current mode succeeds, one hook call, its answer through fb4_setmode_after, an unknown state latches), over the list of start4
 IOReturn Navi48Framebuffer::setDisplayMode4(IODisplayModeID displayMode, IOIndex depth) {
 	N48_AUX_ENTER(kIOReturnNotReady);
+	if (rotGate) {   // aux 0.0.25: a rotated mode selects its base row; the rotated id is what macOS reads back
+		const int r = rotFind((uint32_t)displayMode);
+		if (r >= 0) {
+			const RotMode rm = rotTab[r];
+			const IOReturn rc = setDisplayMode4((IODisplayModeID)rm.baseId, depth);
+			if (rc == kIOReturnSuccess) rotCurrent = rm.coreId;
+			char t[120]; snprintf(t, sizeof t, "rotated mode 0x%x selected (base 0x%x, rotation 0x%x, desktop %ux%u) -> 0x%x", rm.coreId, rm.baseId, rm.flags, rm.dw, rm.dh, (unsigned)rc);
+			rotPublishState(t);
+			return rc;
+		}
+		if ((uint32_t)displayMode & 0x80000000u) return kIOReturnBadArgument;
+		if (rotCurrent) { rotCurrent = 0; rotPublishState("driver mode selected"); }
+	}
 	if (dops4->trace) dops4->trace(N48_DTR_SETMODE, (uint64_t)displayMode, (uint64_t)(int64_t)depth);
 	if (modeFailed) return kIOReturnUnsupported;
 	const uint32_t v4 = fb4_setmode_verdict(&list4, curMode, (uint32_t)displayMode, (int64_t)depth);
@@ -1150,6 +1209,7 @@ bool Navi48Framebuffer::cursorOffer() {
 IOReturn Navi48Framebuffer::setCursorImage(void *cursorImage) {
 	N48_AUX_ENTER(kIOReturnNotReady);
 	if (curClaim != 1) return IOFramebuffer::setCursorImage(cursorImage);
+	if (rotCursorOff()) return kIOReturnUnsupported;   // aux 0.0.25
 	IOHardwareCursorDescriptor desc {};
 	desc.majorVersion = kHardwareCursorDescriptorMajorVersion; desc.minorVersion = kHardwareCursorDescriptorMinorVersion;
 	desc.height = N48_DCUR_MAX; desc.width = N48_DCUR_MAX; desc.bitDepth = 32;      // direct ARGB, as RDNA4FB
@@ -1171,6 +1231,7 @@ IOReturn Navi48Framebuffer::setCursorImage(void *cursorImage) {
 IOReturn Navi48Framebuffer::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	N48_AUX_ENTER(kIOReturnNotReady);
 	if (curClaim != 1) return IOFramebuffer::setCursorState(x, y, visible);
+	if (rotCursorOff()) return kIOReturnUnsupported;   // aux 0.0.25
 	N48DispCursor c {};
 	c.size = sizeof c; c.op = N48_DCUR_STATE; c.x = x; c.y = y; c.visible = visible ? 1u : 0u;
 	cursorDraw(&c.drawW, &c.drawH);
@@ -1188,9 +1249,22 @@ IOReturn Navi48Framebuffer::getTimingInfoForDisplayMode(IODisplayModeID displayM
 	// aux 0.0.24 (HDR on the second display, kernel 0.1.154): CoreDisplay offers HDR when the EDID has the HDR static metadata block with ST 2084, IOFBTimingRange says HDR10
 	// and the current mode has ANOTHER mode with an equal detailed timing whose dynamicRange is HDR10 (RDNA4FB's hdrcaps.hpp). So with HDR10 twins in the list every row that
 	// names its timing answers one (a twin: 10 bpc, BT.2020, HDR10); a Variable row adds the blanking extension, as before.
+	if (rotGate && info) {   // aux 0.0.25: a rotated mode = its base row's timing with CoreDisplay's rotation and desktop
+		const int r = rotFind((uint32_t)displayMode);
+		if (r >= 0) {
+			const RotMode rm = rotTab[r];
+			const IOReturn rc = getTimingInfoForDisplayMode((IODisplayModeID)rm.baseId, info);
+			if (rc != kIOReturnSuccess) return rc;
+			IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
+			d.scalerFlags = (d.scalerFlags & ~(UInt32)kIOScaleRotateFlags) | rm.flags; d.horizontalScaled = rm.dw; d.verticalScaled = rm.dh;
+			d.__reservedA[0] = rm.coreId; info->flags |= kIODetailedTimingValid | kIOScalingInfoValid;
+			return kIOReturnSuccess;
+		}
+	}
 	const N48DispMode4 *row = dops4 ? n48accel::fb4_find(&list4, (uint32_t)displayMode) : nullptr;
 	const bool vrr = row && (row->flags & N48_DM4_VRR), hdr = row && (row->flags & N48_DM4_HDR);
-	if (!info || !row || !(vrr || hdrRows)) return IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);
+	// aux 0.0.25: with the rotation on every row answers its timing (CoreDisplay rotates only modes that have one)
+	if (!info || !row || !(vrr || hdrRows || rotGate)) return IOFramebuffer::getTimingInfoForDisplayMode(displayMode, info);
 	// a twin describes the raster of ITS ROW as this list holds it (row 0 keeps the snapshot's pixel clock: the two answers must be equal field for field)
 	const N48DispMode4 *base = hdr ? n48accel::fb4_find(&list4, (uint32_t)displayMode & ~N48_DM4_HDR_ID) : nullptr;
 	const N48DispMode4 *m = base ? base : row;
@@ -1265,9 +1339,101 @@ void Navi48Framebuffer::vrrPublishRange() {
 	vrrRange = true;
 	if (vrr) { char t[120]; snprintf(t, sizeof(t), "Variable rows offered: %u..%u Hz (IOFBTimingRange with the VRR flag)", minHz, maxHz); setProperty("Navi48,Vrr", t); }
 }
+// aux 0.0.25: rotation (see the class)
+uint32_t Navi48Framebuffer::rotTransform() {
+	N48_AUX_ENTER(0u);
+	const OSNumber *n = OSDynamicCast(OSNumber, getProperty("IOFBTransform"));
+	const uint32_t v = n ? (uint32_t)n->unsigned64BitValue() : 0u;
+	return ((v & kIOScaleRotateFlags) | ((v & 0xfu) << 4)) & kIOScaleRotateFlags;
+}
+int Navi48Framebuffer::rotFind(uint32_t id) const {
+	N48_AUX_ENTER(-1);
+	if (!(id & 0x80000000u)) return -1;
+	const uint32_t n = rotCount < kRotMax ? rotCount : kRotMax;
+	for (uint32_t i = 0; i < n; ++i) if (rotTab[i].coreId == id) return (int)i;
+	return -1;
+}
+void Navi48Framebuffer::rotPublishState(const char *why) {
+	N48_AUX_ENTER_V();
+	char t[260];
+	snprintf(t, sizeof t, "0.0.25: %s; gate %u transform 0x%x, %u rotated mode(s), current 0x%x; validate ok %u / refused %u; sets %u; pointer hidden %u",
+	         why, rotGate ? 1u : 0u, rotGate ? rotTransform() : 0u, rotCount, rotCurrent, rotValidOk, rotValidNo, rotSets, rotCurHides);
+	setProperty("Navi48,Rotate", t);
+}
+// A rotated description CoreDisplay made from one of this list's fixed rows: the same raster, pixel clock and dynamic range, and its desktop the row's drawing
+// size (swapped at 90 / 270). Only the three real rotations (no mirrors); Variable rows are not rotated.
+bool Navi48Framebuffer::rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut) {
+	N48_AUX_ENTER(false);
+	const uint32_t f = d.scalerFlags & kIOScaleRotateFlags;
+	if (f != kIOScaleRotate90 && f != kIOScaleRotate180 && f != kIOScaleRotate270) return false;
+	if (!dops4 || !d.horizontalScaled || !d.verticalScaled || d.horizontalScaledInset || d.verticalScaledInset) return false;
+	const bool swap = (f & kIOScaleSwapAxes) != 0;
+	for (uint32_t i = 0; i < list4.n; ++i) {
+		const N48DispMode4 &row = list4.m[i];
+		if (row.flags & N48_DM4_VRR) continue;
+		IOTimingInformation ti; bzero(&ti, sizeof ti);
+		if (getTimingInfoForDisplayMode((IODisplayModeID)row.id, &ti) != kIOReturnSuccess || !(ti.flags & kIODetailedTimingValid)) continue;
+		const IODetailedTimingInformationV2 &o = ti.detailedInfo.v2;
+		if (o.horizontalActive != d.horizontalActive || o.verticalActive != d.verticalActive || o.pixelClock != d.pixelClock) continue;
+		if ((o.dynamicRange == kIODynamicRangeHDR10) != (d.dynamicRange == kIODynamicRangeHDR10)) continue;
+		const uint32_t ow = o.horizontalScaled ? o.horizontalScaled : o.horizontalActive, oh = o.verticalScaled ? o.verticalScaled : o.verticalActive;
+		if (d.horizontalScaled != (swap ? oh : ow) || d.verticalScaled != (swap ? ow : oh)) continue;
+		*baseOut = row.id; return true;
+	}
+	return false;
+}
+IOReturn Navi48Framebuffer::validateDetailedTiming(void *description, IOByteCount descripSize) {
+	N48_AUX_ENTER(kIOReturnNotReady);
+	if (rotGate && description) {
+		IODetailedTimingInformationV2 *d = nullptr; IODisplayModeInformation *mi = nullptr;
+		if (descripSize == sizeof(IOFBDisplayModeDescription)) { IOFBDisplayModeDescription *m = (IOFBDisplayModeDescription *)description; d = &m->timingInfo.detailedInfo.v2; mi = &m->info; }
+		else if (descripSize == sizeof(IODetailedTimingInformationV2)) d = (IODetailedTimingInformationV2 *)description;
+		if (d && (d->scalerFlags & kIOScaleRotateFlags)) {
+			uint32_t base = 0; const bool ok = rotMatch(*d, &base);
+			if (ok) { ++rotValidOk; if (mi) { mi->flags |= kDisplayModeAcceleratorBackedFlag; mi->nominalWidth = d->horizontalScaled; mi->nominalHeight = d->verticalScaled; } }
+			else ++rotValidNo;
+			rotPublishState("validate");
+			return ok ? kIOReturnSuccess : kIOReturnUnsupportedMode;
+		}
+	}
+	return IOFramebuffer::validateDetailedTiming(description, descripSize);
+}
+IOReturn Navi48Framebuffer::setDetailedTimings(OSArray *array) {
+	N48_AUX_ENTER(kIOReturnNotReady);
+	if (rotGate && array) {   // keep CoreDisplay's rotated modes (mapped to this list's rows); the rest goes to IOFramebuffer as before 0.0.25
+		RotMode tmp[kRotMax]; uint32_t kept = 0;
+		for (unsigned i = 0; i < array->getCount(); ++i) {
+			OSData *data = OSDynamicCast(OSData, array->getObject(i));
+			const IODetailedTimingInformationV2 *d = nullptr;
+			if (data && data->getLength() == sizeof(IODetailedTimingInformationV2)) d = (const IODetailedTimingInformationV2 *)data->getBytesNoCopy();
+			else if (data && data->getLength() == sizeof(IOFBDisplayModeDescription)) d = &((const IOFBDisplayModeDescription *)data->getBytesNoCopy())->timingInfo.detailedInfo.v2;
+			uint32_t base = 0;
+			if (d && (d->scalerFlags & kIOScaleRotateFlags) && kept < kRotMax && rotMatch(*d, &base))
+				tmp[kept++] = RotMode{ d->__reservedA[0], base, d->scalerFlags & kIOScaleRotateFlags, d->horizontalScaled, d->verticalScaled };
+		}
+		++rotSets;
+		if (kept) { memcpy(rotTab, tmp, kept * sizeof(RotMode)); rotCount = kept; rotPublishState("detailed timings set"); return kIOReturnSuccess; }
+		rotPublishState("detailed timings: none rotated");
+	}
+	return IOFramebuffer::setDetailedTimings(array);
+}
+// Rotated: the kernel's pointer is hidden once and every cursor call is refused, so WindowServer draws the pointer into the (rotated) desktop.
+bool Navi48Framebuffer::rotCursorOff() {
+	N48_AUX_ENTER(false);
+	if (!rotGate || !rotTransform()) return false;
+	if (curVis) {
+		N48DispCursor c {};
+		c.size = sizeof c; c.op = N48_DCUR_STATE; c.visible = 0u;
+		cursorDraw(&c.drawW, &c.drawH);
+		if (dops4->cursor((void *)getProvider(), &c) != 0) curFails++;
+		curVis = 0u; ++rotCurHides;
+		rotPublishState("rotated: hardware pointer hidden");
+	}
+	return true;
+}
 IOReturn Navi48Framebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
 	N48_AUX_ENTER(kIOReturnNotReady);
-	if ((uint32_t)attribute == kFbAttrCursor && cursorOffer()) { if (value) *value = 1; return kIOReturnSuccess; }   // 0.0.21: the kernel draws this display's pointer
+	if ((uint32_t)attribute == kFbAttrCursor && !(rotGate && rotTransform()) && cursorOffer()) { if (value) *value = 1; return kIOReturnSuccess; }   // aux 0.0.25: not while rotated   // 0.0.21: the kernel draws this display's pointer
 	const FbAttr a = fb_attr((uint32_t)attribute);              // 'crsr' = 0: the software cursor (no hardware cursor plane in M5)
 	if (a.rc == kFbRcSuper) return IOFramebuffer::getAttribute(attribute, value);
 	if (a.hasValue && value) *value = a.value;
@@ -1327,6 +1493,7 @@ void Navi48Framebuffer::takeChange() {
 		if (!fb4_current_from_state(&list4, rcm, now5, mst5, &curMode)) curMode = kFbModeId;      // an adopted display scans its mode 1
 		if (dops4->trace) dops4->trace(N48_DTR_MODELIST, (uint64_t)list4.n, (uint64_t)dropped);
 		vrrPublishRange();   // aux 0.0.23: another monitor, another range (or none)
+		if (rotCount || rotCurrent) { rotCount = 0; rotCurrent = 0; rotPublishState("another mode list: rotated modes dropped"); }   // aux 0.0.25
 	}
 	takenGen = gen; online = (flags & N48_DCS_ONLINE) != 0u;
 	if (dops4->trace) dops4->trace(N48_DTR_CONNECT, fb5_trace_a(gen, v), fb5_trace_b(flags, list4.n, v));

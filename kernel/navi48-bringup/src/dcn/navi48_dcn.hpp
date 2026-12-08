@@ -368,6 +368,7 @@ void dp2SwapForget();   // 876 (live swap): the user chose a mode: nothing is re
 void dp2SetLiveOff(uint32_t bits);   // 917 (stage L2): NVRAM navi48-dp2liveoff (bit 0: never report "offline"; bit 1: no table change)
 uint32_t dp2LiveSeq();               // 917: odd while the second display's mode table and snapshot change (the nub's hooks answer "not now")
 void dp2SetBaseVic(uint32_t vic);   // 873 (S3c step 3): the base-timing trial switch (a CTA video code; 0 = the EDID's preferred timing)
+uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx);   // 0.1.157: the boot HDMI stage's firmware commands under the loaded DAL firmware
 void dp2BaseInfo(uint32_t v[6]);   // 873: what the last `up` decided (w, h, kHz, source, verdict, model fields)
 bool dp2BaseRaster(uint32_t v[9]);   // 873: instance 1's raster when it is not the table's 1920x1080@60
 uint32_t xgeomBlob(uint8_t *out, uint32_t cap);   // 872 (S3c step 2): the Metal nub's "Navi48,XGeom" bytes

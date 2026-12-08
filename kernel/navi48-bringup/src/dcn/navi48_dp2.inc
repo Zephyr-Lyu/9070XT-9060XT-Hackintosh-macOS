@@ -743,7 +743,8 @@ void dp2SetBaseOnly(bool on) { dp2e::gBaseOnly = on ? 1u : 0u; }
 // what the last `up` decided: the geometry's w, h, the base timing's pixel clock (kHz), n48dp2m::pick_base's source, n48dp2r::BaseWhy, the number of model fields
 void dp2BaseInfo(uint32_t v[6]) { v[0] = gD1Geom.surf.w; v[1] = gD1Geom.surf.h; v[2] = dp2e::gBase.pixelClockKHz; v[3] = dp2e::gBaseSrc; v[4] = dp2e::gBaseWhy; v[5] = gD1Geom.n_ovr; }
 // Selector 34. Returns non-zero only for a malformed call; everything else is in the report (rc).
-uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) {
+// 0.1.157: `tpl` != 0 = one firmware command template (navi48_dmubcmd.h) instead of the op's own work: dp2ThirdTemplate below.
+uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx, uint32_t tpl) {
     using namespace dp2e;
     if (!out || op > N48DP2_OP_LAST) return 1;
     memset(out, 0, sizeof(*out));
@@ -815,7 +816,19 @@ uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu:
     if (!dp2e::gModes.n) n48dp2r::fixed_table(dp2e::gModes);      // 869: before the first `up` built the real table
     (void)ctx_mode(*c, 1u);      // `up` always starts the pipe at 60 Hz
     bool ok = false;
-    if (op == N48DP2_OP_PROBE) ok = preconditions(*c, false) && stage_pad(*c) && stage_caps(*c);
+    if (tpl) {      // 0.1.157 (third display): the monitor B's template through THIS sender (the ring of whichever firmware runs)
+        const n48dm_tpl *t = n48dm_tpl_get(tpl);
+        out->stage = 240u + (tpl & 15u);
+        if (!t) ok = stop(*c, N48DP2_BAD_ARG, 247, tpl);
+        else if (disp2Held() || dp2e::gHdmiLive) ok = stop(*c, N48DP2_STATE, 248, tpl, dp2e::gHdmiLive);      // the monitor B's plane is held, or the slot's HDMI row owns PHY D / DIG3 / PLL3
+        else {
+            dcn41_dmub_cmd cmd; dcn41_dmub_cmd_zero(&cmd);
+            cmd.header = t->dw[0]; memcpy(cmd.payload, &t->dw[1], 16);
+            ok = send(*c, cmd, 249);
+            N48LOG("DP2 engine: template %s (%08x %08x %08x %08x %08x) %s, firmware mode %u", t->name, t->dw[0], t->dw[1], t->dw[2], t->dw[3], t->dw[4], ok ? "sent and consumed" : "NOT sent", c->mode);
+        }
+    }
+    else if (op == N48DP2_OP_PROBE) ok = preconditions(*c, false) && stage_pad(*c) && stage_caps(*c);
     else if (op == N48DP2_OP_EDID) { ok = preconditions(*c, false) && stage_pad(*c) && read_edid(*c); if (!ok && !out->rc) { out->rc = N48DP2_AUX; out->reason = 151; out->value = dp2e::gEdidStatus; } }
     else if (op == N48DP2_OP_UP) {
         ok = run_up(*c);
@@ -864,4 +877,11 @@ uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu:
     IODelete(c, Ctx, 1);
     if (ownFlag) __atomic_store_n(&gDmBusy, 0u, __ATOMIC_RELEASE);
     return 0;
+}
+uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) { return dp2x(op, magic, out, ctx, 0u); }
+// 0.1.157 (third display, stage 1): the three firmware commands of the boot HDMI stage (pixel clock for OTG2 on PLL3, PHY D on, DIG3 stream setup; 1920x1080@60 DVI)
+// when the second DisplayPort display's firmware is already loaded: verb 95 speaks the pre-OS ring only and refuses there (status 22). 1 = bad template.
+uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) {
+    if (tpl != N48DM_TPL_PCLK_OTG2_ON && tpl != N48DM_TPL_PHYD_ENABLE_DVI && tpl != N48DM_TPL_DIGD_SETUP_DVI) return 1;
+    return dp2x(N48DP2_OP_PROBE, N48DP2_MAGIC, out, ctx, tpl);
 }

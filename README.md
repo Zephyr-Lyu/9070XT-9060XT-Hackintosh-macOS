@@ -7,7 +7,12 @@
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.1.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.2.dmg`).
+> **New in 0.1.2:** **HDR off really returns the monitor to SDR** (the driver tells the monitor "SDR" for 2 seconds before the HDR
+> packet stops; some monitors stayed in their HDR look with odd contrast), a **third display** on the RX 9070 / 9070 XT (main +
+> second monitor on DisplayPort + a monitor on HDMI; first stage: HDMI at 1920 x 1080 60 Hz, the main display stays at 60 Hz with
+> three displays; old behaviour: `sudo nvram navi48-nohdmi3=1`) and **rotation for the second display**.
+> Kernel 0.1.158, Navi48Accel 0.0.25. Already on 0.1.1 / 0.1.0: RDNA4 Install -> Update, restart once.
 > **New in 0.1.1:** **HDR on every DisplayPort monitor that offers it**, not only on the reference 4K monitor: the **second display**
 > gets its own High Dynamic Range switch (checked on an RX 9070 XT with a DisplayHDR 400 monitor), and **any main monitor** on
 > DisplayPort gets HDR10 modes on its own rate list.
@@ -46,6 +51,11 @@
 > kaldır/kur sırasında korunur; kurulum OpenCore'da `ResizeAppleGpuBars = 10` yapar (0 olunca AV1 / VP9 video yazılıma düşüyordu).
 > **rc6a'dan beri:** donanım **AV1** çözme ve **Safari ekran kartında** (çizim + AV1 / VP9 / YouTube canlı yayın / H.264 / HEVC);
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
+> **0.1.2'de yeni:** **HDR kapatılınca monitör gerçekten SDR'ye döner** (sürücü, HDR paketi durmadan önce 2 saniye boyunca monitöre
+> "SDR" bildirir; bazı monitörler tuhaf kontrastla HDR görünümünde kalıyordu), RX 9070 / 9070 XT'de **üçüncü ekran** (DisplayPort'ta
+> ana + ikinci monitör + HDMI'da bir monitör; ilk aşama: HDMI 1920 x 1080 60 Hz, üç ekranda ana ekran 60 Hz'de kalır; eski davranış:
+> `sudo nvram navi48-nohdmi3=1`) ve **ikinci ekranda döndürme**.
+> Çekirdek 0.1.158, Navi48Accel 0.0.25. 0.1.1 / 0.1.0 kuruluysa: RDNA4 Install -> Update, bir kez yeniden başlatın.
 > **0.1.1'de yeni:** **HDR'yi sunan her DisplayPort monitörde HDR**, yalnızca referans 4K monitörde değil: **ikinci ekran** kendi
 > Yüksek Dinamik Aralık anahtarını alır (RX 9070 XT'de DisplayHDR 400 bir monitörle denendi), DisplayPort'taki **her ana monitör**
 > kendi hız listesinde HDR10 kiplerini alır.
@@ -229,7 +239,8 @@ HDR allowed in their own menu (OSD).
 | **Turn HDR on / off** | System Settings -> Displays -> choose the monitor -> **High Dynamic Range**. Works while a video plays too. |
 | **HDR colours stronger** (optional) | `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. The two numbers are **saturation** and **brightness** in percent (saturation 50-200, brightness 70-200; `100 100` = exactly as macOS draws it). Takes effect within 2 seconds, no restart. Back to normal: `rm /Users/Shared/RDNA4/hdr-vivid`. |
 | **10-bit desktop** (SDR, smoother gradients) | Run `Tools/depth 30` from the DMG once (drag `depth` from the DMG's `Tools` folder into Terminal, type ` 30`, press Enter). `depth` alone lists the modes, `depth 24` goes back to 8-bit. macOS keeps the choice after a restart. |
-| **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. |
+| **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. Main display, and since 0.1.2 the second display (off for the second display: `sudo nvram navi48-rotate2=0`, then restart). |
+| **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display (1920 x 1080, 60 Hz; the main display stays at 60 Hz with three displays). Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
 | **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
 | **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
 | **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
@@ -277,7 +288,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   2 saniyede etkili olur, yeniden başlatma gerekmez. Normale dönmek: `rm /Users/Shared/RDNA4/hdr-vivid`.
 > - **10 bit masaüstü:** DMG'deki `Tools` klasöründen `depth`'i Terminal'e sürükleyin, ` 30` yazıp Enter'a basın (bir kez yeter).
 >   `depth` modları listeler, `depth 24` 8 bite döner. Seçim yeniden başlatmadan sonra da kalır.
-> - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**.
+> - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**. Ana ekran ve 0.1.2'den beri ikinci ekran (ikinci ekran için kapatmak: `sudo nvram navi48-rotate2=0`, yeniden başlatın).
+> - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır (1920 x 1080, 60 Hz; üç ekranda ana ekran 60 Hz'de kalır). Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
 > - **Giriş ekranı** giriş penceresinden ~6 sn sonra 10 bit / HDR olur.
 > - **10 biti tamamen kapatmak:** `sudo nvram rdna4-10bit=0`; **HDR'yi tamamen kapatmak:** `sudo nvram rdna4-hdr=0` (geri almak:
 >   `sudo nvram -d rdna4-hdr`); ikisinden sonra yeniden başlatın.
@@ -304,7 +316,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   恢复：`rm /Users/Shared/RDNA4/hdr-vivid`。
 > - **10 位桌面：** 将 DMG 中 `Tools` 文件夹里的 `depth` 拖入终端，输入 ` 30` 后回车（只需一次）。`depth` 列出模式，
 >   `depth 24` 切回 8 位。重启后仍保留。
-> - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。
+> - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。主屏，以及自 0.1.2 起的副屏（仅关闭副屏旋转：`sudo nvram navi48-rotate2=0`，然后重启）。
+> - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮（1920 x 1080，60 Hz；三屏时主屏保持 60 Hz）。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。
 > - **登录界面**在登录窗口出现约 6 秒后进入 10 位 / HDR。
 > - **完全关闭 10 位：** `sudo nvram rdna4-10bit=0`；**完全关闭 HDR：** `sudo nvram rdna4-hdr=0`（恢复：`sudo nvram -d rdna4-hdr`）；
 >   之后重启。
@@ -426,6 +439,10 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](#settings-guide-what-you-can-change).
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
+- Three displays (0.1.2, first stage, RX 9070 / 9070 XT with the reference 4K monitor as the main display): the HDMI monitor runs
+  at 1920 x 1080, 60 Hz only; the main display stays at 60 Hz (its 120 / 144 / 160 Hz round is not run with three displays);
+  pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays is not
+  tried. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
@@ -561,6 +578,17 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   kernel nub lists a twin per row (`N48_DM4_HDR`, id bit 0x2000) once the aux kext says it answers them (`N48_DTR_AUX_HDR`);
   Navi48Accel answers their timing and the range; the packet goes to the second link's own encoder (`dcn/navi48_dp2_hdr.inc`,
   state in the kernel property `Navi48,HDR2`), 8 bpc, and is taken down before every operation on that link. Off: `navi48-hdr2=0`.
+- HDR off with an SDR notice (0.1.2; kernel 0.1.155): when macOS turns HDR off, the HDR static-metadata packet first carries
+  EOTF 0 (SDR) for 2 s and only then stops, on the main display (SDP on the DisplayPort stream) and on the second display; a
+  monitor that keeps its last HDR state when the packet just disappears goes back to SDR this way.
+- Third display (0.1.2; kernel 0.1.156-0.1.158, desktop service): with the second DisplayPort display live, the boot HDMI stage
+  (pipe 2 / OTG2 / PHY D, typed 1920 x 1080 at 60 Hz, display index 1) runs on top of it; its firmware command templates go
+  through the second display engine's sender because the DAL firmware is already loaded. Three framebuffers are adopted; the
+  main display's rate round is not armed in this layout (`Navi48,BootRates` says so), and the main display's HDR look is driven
+  from the VRR tick then (0.1.158; not tried with three displays yet). `startup.py` accepts three displays for the boot receipt.
+  Off: NVRAM `navi48-nohdmi3=1`.
+- Rotation on the second display (0.1.2; Navi48Accel 0.0.25): the second display's framebuffer answers the rotation calls the
+  way RDNA4FB does for the main display; while rotated the hardware pointer is off (macOS draws it). Off: NVRAM `navi48-rotate2=0`.
 - A 4K monitor at "looks like 3008 x 1692" makes WindowServer draw 6016 x 3384 FP16 frames at 160 Hz (about 11 ms of GPU time per
   frame, more than the 6.25 ms a 160 Hz frame has): the desktop can stutter. The default 4K size is far lighter.
 - Metal 4 queue `signalEvent` (rc7g; Metal 270): was dropped when the work took longer than 250 ms (a first pipeline compile), and the

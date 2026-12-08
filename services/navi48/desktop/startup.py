@@ -138,7 +138,7 @@ class Startup:
 
     def healthy_registry(self):
         s = self.h.snapshot()
-        second = 1 if self.displays == 2 else 0   # 850 (H1): one display = no second-display nub and no second framebuffer
+        second = self.displays - 1 if self.displays in (2, 3) else 0   # 850 (H1): one display = no second-display nub and no second framebuffer; 0.1.157: three displays = two nubs, two framebuffers
         require(s['stage_ok'] and s['nub'] == 1 and s['accel'] == 1 and
                 s['display_nub'] == second and s['secondary'] == second and s['ready'] == 1 and not s['auto_disarmed'],
                 'GPU registry readiness/topology changed')
@@ -361,7 +361,11 @@ class Startup:
         self.h.log('Native boot: the kernel activated the displays before WindowServer; verification only, no restart')
         native_displays = getattr(self.h, 'native_displays', None)
         self.displays = native_displays() if native_displays else 2
-        require(self.displays in (1, 2), 'kernel native boot reports an unknown display count')
+        require(self.displays in (1, 2, 3), 'kernel native boot reports an unknown display count')
+        if self.displays == 3:   # 0.1.157: main DisplayPort + second DisplayPort (pipe 1) + HDMI (pipe 2)
+            self.h.require_hdmi = False
+            self.h.log('Native boot with THREE displays (second DisplayPort display and the HDMI display): three displays in the registry; '
+                       'the presentation proof is the main DisplayPort output')
         if self.displays == 1:   # 850 (H1)
             self.h.require_hdmi = False
             self.h.log('Native boot with ONE display (no HDMI display connected): the DisplayPort output alone is verified')

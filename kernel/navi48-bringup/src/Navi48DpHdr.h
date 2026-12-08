@@ -85,6 +85,16 @@ inline void build_vsc(uint8_t out[SdpBytes], uint32_t bpc) {
  out[4 + 17] = bpc == 8u ? 0x01 : bpc == 12u ? 0x03 : bpc == 16u ? 0x04 : 0x02;
  out[4 + 18] = 0x00;
 }
+// 0.1.155: LEAVING HDR. CTA-861-G 6.9.1: a source that ends HDR sends the Dynamic Range and Mastering InfoFrame with EOTF = traditional
+// gamma, SDR luminance range (0) for 2 seconds and only then stops sending it; a monitor that never sees it may stay in its HDR picture
+// mode (PQ contrast on an SDR signal) after the packet simply stops. Same header, EOTF 0, descriptor 0, the metadata zero.
+constexpr uint64_t kSdrNoticeNs = 2000000000ull;
+inline void build_sdr(uint8_t out[SdpBytes]) {
+ for (size_t i = 0; i < SdpBytes; ++i) out[i] = 0;
+ out[0] = 0x00; out[1] = 0x87; out[2] = 0x1D; out[3] = 0x4C;
+ out[4] = 0x01; out[5] = 0x1A;
+}
+inline bool is_sdr_notice(const uint8_t *s) { return s && s[0] == 0x00 && s[1] == 0x87 && s[2] == 0x1D && s[3] == 0x4C && s[4] == 0x01 && s[5] == 0x1A && s[6] == 0x00; }
 // ---- the kext's decision, per tick -----------------------------------------------------------------------------------------
 // stable = no rate transition running or about to run this tick, and the link is in a state the engines leave alone.
 // holdUntilNs: packets stay off until then after anything turned them off for a transition (a tool's operation may follow).

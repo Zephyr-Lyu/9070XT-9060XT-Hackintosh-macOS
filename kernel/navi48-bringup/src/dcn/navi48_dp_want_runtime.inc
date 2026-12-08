@@ -196,6 +196,12 @@ static bool hdrPktUnderVideoOn(){
  if(!cached){uint32_t v=1;cached=(PE_parse_boot_argn("navi48-hdrpkt",&v,sizeof(v))&&v==0u)?2u:1u;}
  return cached==1u;
 }
+// 0.1.155: the SDR notice before the HDR packet stops (Navi48DpHdr.h). Boot-arg navi48-hdrsdr=0 = the 0.1.154 behaviour (the packet just stops).
+static bool hdrSdrNoticeOn(){
+ static uint32_t cached=0;
+ if(!cached){uint32_t v=1;cached=(PE_parse_boot_argn("navi48-hdrsdr",&v,sizeof(v))&&v==0u)?2u:1u;}
+ return cached==1u;
+}
 static bool hdrInsideVideoHold(){
  return n48vcnrt::powerReserved()&&hdrPktUnderVideoOn()&&__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE)!=1u;
 }
@@ -225,6 +231,11 @@ static void dpHdrTick(bool transition){
  const uint32_t vscWanted=((s.flags&n48dphdr::FlagVsc)&&(vscBpc==8u||vscBpc==10u||vscBpc==12u))?1u:0u;   // 0.0.995
  const bool same=hwOn&&memcmp(gHdrSdp,s.sdp,sizeof(gHdrSdp))==0&&gHdrVsc==vscWanted&&hw.vsc_on==(vscWanted!=0u)&&(!vscWanted||gHdrVscBpc==vscBpc);
  const auto act=n48dphdr::decide(wanted,hwOn,same,stable,::now_ns(),__atomic_load_n(&gHdrHoldUntil,__ATOMIC_ACQUIRE));
+ // 0.1.155: macOS turned HDR off on a stable link: first the SDR notice for 2 s (the monitor leaves its HDR picture mode), then the packet stops.
+ // Anything that must stop the packet at once (a link operation, an unstable link) still does: dpHdrOffLocked / dpHdrSuspend.
+ const bool sdrCase=act==n48dphdr::Act::Off&&!wanted&&stable&&hdrSdrNoticeOn();
+ if(sdrCase&&gHdrSdrUntil&&::now_ns()<gHdrSdrUntil){gHdrSeenChanges=s.changes;return;}   // the notice is on the wire: wait
+ const bool sdrSend=sdrCase&&!gHdrSdrUntil;
  if(have&&!__atomic_exchange_n(&gHdrLogged,1u,__ATOMIC_ACQ_REL))
   dpHdrPublish(wanted?"RDNA4FB answers: macOS wants HDR":"RDNA4FB answers: SDR (no HDR wanted)");
  if(act==n48dphdr::Act::None){gHdrSeenChanges=s.changes;
@@ -246,7 +257,17 @@ static void dpHdrTick(bool transition){
  // Boot-arg navi48-hdryield=0 = the 0.1.142 behaviour (wait for the engine).
  // 0.1.144: the packet itself (on, reload or off), shared by the video-hold path and the locked path below.
  auto apply=[&](){
-  if(act==n48dphdr::Act::Off){dpHdrOffLocked(wanted?"the link is about to change":"macOS turned HDR off");return;}
+  if(act==n48dphdr::Act::Off){
+   if(sdrSend){
+    uint8_t sdr[n48dphdr::SdpBytes];n48dphdr::build_sdr(sdr);
+    vividBypass("macOS turned HDR off");
+    if(dcn41_dp_hdr_on(&kHdrIo,sdr,nullptr)==0){   // slot 3 = the SDR notice, the VSC SDP off, the colorimetry back in MISC0
+     memcpy(gHdrSdp,sdr,sizeof(gHdrSdp));gHdrVsc=0u;gHdrSeenChanges=s.changes;gHdrSdrUntil=::now_ns()+n48dphdr::kSdrNoticeNs;++gHdrSdrNotices;
+     char t[160];snprintf(t,sizeof(t),"leaving HDR: SDR notice (EOTF 0) for 2 s, then the packet stops; notice %u, on %u / off %u times",gHdrSdrNotices,gHdrOns,gHdrOffs);
+     dpHdrPublish(t);return;}
+   }   // the notice could not be sent: the packet just stops, as before
+   dpHdrOffLocked(wanted?"the link is about to change":(gHdrSdrUntil?"macOS turned HDR off, after the SDR notice":"macOS turned HDR off"));return;}
+  gHdrSdrUntil=0;   // on / reload: HDR again
   uint8_t vsc[n48dphdr::SdpBytes];n48dphdr::build_vsc(vsc,vscBpc);   // the qualified monitor: 10 bpc RGB at every rate (MISC0 0x40, DP_PIXEL_FORMAT depth 2); 0.1.154: a foreign one: its stream's depth
   const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp,vscWanted?vsc:nullptr);
   if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);(void)dcn41_dp_hdr_off(&kHdrIo);return;}

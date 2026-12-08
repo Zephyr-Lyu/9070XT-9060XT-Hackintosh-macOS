@@ -9452,7 +9452,13 @@ void Navi48Bringup::nativeBoot() {
 	setProperty("Navi48,HdmiAtBoot", !hdmiPlug ? "empty" : hdmiParked ? "plugged, EDID read: recorded only, the second display is the DisplayPort one (navi48-hdmi2nd=1 = HDMI first)" :
 	                                 hdmiSlot ? "plugged, EDID read: lit on the second display's slot by the watcher, with its EDID's rates and sizes (navi48-hdmiboot=1 = the boot HDMI stage)" :
 	                                 hdmi ? "plugged, EDID read: the second display" : foreign ? "plugged: not used beside a foreign main display" : "plugged, no EDID");
-	if (hdmiParked) N48LOG("native-boot: HDMI display plugged (EDID read) and a second DisplayPort display found: the DisplayPort display keeps the second display, HDMI recorded only");
+	// 0.1.156 (third display, stage 1): the parked HDMI display is no longer recorded only. After the second DisplayPort display is up and published,
+	// the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60, display index 1) runs on top of it: three framebuffers are adopted.
+	// The main display's rate round is not armed in this layout yet (no three-pipe profile): it stays at its firmware mode. RX 9070 / 9070 XT only,
+	// never beside a foreign main display (hdmi is false there). NVRAM navi48-nohdmi3=1 = as before (recorded only); unplugging the HDMI monitor is the same.
+	bool hdmi3 = hdmiParked && dp2 && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card() && nb_nvram_u32("navi48-nohdmi3") != 1u;
+	uint32_t third = 0u;      // 0 = none, 1 = lit and published, 2 = stopped after a change (pipe 2 touched, no framebuffer)
+	if (hdmiParked) N48LOG("native-boot: HDMI display plugged (EDID read) and a second DisplayPort display found: the DisplayPort display keeps the second display, %s", hdmi3 ? "the HDMI display becomes the THIRD display (pipe 2, 1920x1080@60)" : "HDMI recorded only");
 	if (!hdmi && dp2Allowed) findDp2();
 	// hp1 (live hot-plug, stage P1; dcn/navi48_dp2_idle_pure.h): NO second display at boot and the trial switch NVRAM navi48-dp2idle=1: the second display's slot
 	// comes up anyway - pipe 1 without a link, its plane, the nub published OFFLINE - so that a monitor plugged into a free DisplayPort connector later is lit and
@@ -9523,7 +9529,7 @@ void Navi48Bringup::nativeBoot() {
 		setProperty("Navi48,RevokeMark", rlate ? "late (NVRAM navi48-norevokemark=1): marked after the restore, as before 0.1.124" : "early: a size change is marked as taken back before its restore begins");
 		setProperty("Navi48,RingCarry", off ? "off (NVRAM navi48-noringcarry=1): a transaction that does not fit the firmware ring is refused" : "on: the firmware ring is carried over its end before a transaction that would not fit");
 	}
-	if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32("navi48-dp2hdmi") == 1u);
+	if (dp2) n48dcn::dp2SetHdmiAllowed(nb_nvram_u32("navi48-dp2hdmi") == 1u && !hdmi3);      // 0.1.156: the slot's HDMI row and the third display share PHY D / DIG3 / PLL3
 	if (dp2) n48dcn::dp2SetHdmiBootRelease(hdmiSlot);      // 0.1.114
 	// 0.1.105: HDMI 4K60 on the slot's HDMI row (RX 9070 / 9070 XT, with the HDMI row): its table lists the monitor's other sizes and the idle slot's
 	// plane gets 4K buffers. Built in; NVRAM navi48-nohdmisizes=1 = off (the HDMI row of 0.1.104: the plane's own size only).
@@ -9728,6 +9734,55 @@ void Navi48Bringup::nativeBoot() {
 		bool dclient = false;
 		for (unsigned i = 0; i < 80 && dnub; ++i) { if ((dclient = dnub->getClient() != nullptr)) break; IOSleep(100); }
 		if (!dclient) { fail("display-nub-client", dnub != nullptr, 0, 0); return; }
+		// 0.1.156 (third display, stage 1): the boot HDMI stage on top of the live second DisplayPort display. Its status pages are reads and its first
+		// verb refuses before writing: a refusal there leaves two displays, unchanged. A stop after a change leaves pipe 2 without a framebuffer (two
+		// displays adopted, the main rate round not armed). Once the nub exists there is no way back this boot: its framebuffer must attach.
+		if (hdmi3 && dp2) {
+			const char *stop = nullptr; uint64_t sv = 0; bool changed = false;
+			static const uint64_t pages3[3] = { 0x204ull, 0x205ull, 0x206ull };
+			for (uint64_t page : pages3) {
+				const IOReturn kr = accelExperiment(98, nullptr, nullptr, nullptr, x, page);
+				if (kr != kIOReturnSuccess || !verb_ok(98)) { stop = "status page"; sv = x[0]; break; }
+			}
+			bool published3 = false;
+			for (size_t i = 0; !stop && i < sizeof(seq) / sizeof(seq[0]); ++i) {
+				const auto &s = seq[i];
+				if (i != 0) changed = true;
+				bool ok = false;
+				if (s.action == 95) {      // 0.1.157: the firmware commands go through the second-display engine's sender (verb 95 is the pre-OS ring protocol only: status 22 under the loaded DAL firmware)
+					Navi48Dp2Report *tr = IONew(Navi48Dp2Report, 1);
+					if (!tr) { stop = s.name; sv = 0xffull; break; }
+					const uint32_t bad = n48dcn::dp2ThirdTemplate((uint32_t)(s.arg >> 32), tr, bringupContext());
+					ok = !bad && tr->rc == 0u;
+					x[0] = (uint64_t)tr->rc | ((uint64_t)tr->reason << 8) | ((uint64_t)tr->stage << 16) | ((uint64_t)tr->value << 32);
+					if (i == 0 && tr->commands != 0u) changed = true;
+					IODelete(tr, Navi48Dp2Report, 1);
+				} else {
+					const IOReturn kr = accelExperiment(s.action, nullptr, nullptr, nullptr, x, s.arg);
+					ok = kr == kIOReturnSuccess && verb_ok(s.action);
+				}
+				if (i == 0 && ok) changed = true;
+				if (!ok) { stop = s.name; sv = x[0]; break; }
+				if (s.action == 105) published3 = true;
+				IOSleep(100);
+			}
+			char t3[200];
+			if (!stop && published3) {
+				IOService *n3 = Navi48DisplayNub::published();      // slot 0 first: display index 1, the HDMI display's nub
+				bool c3 = false;
+				for (unsigned i = 0; i < 80 && n3; ++i) { if ((c3 = n3->getClient() != nullptr)) break; IOSleep(100); }
+				if (!c3) { setProperty("Navi48,ThirdDisplay", "published, but no framebuffer attached to its nub: the activation stops (unplug the HDMI monitor and restart)"); fail("display-nub-client-3", n3 != nullptr, 0, 0); return; }
+				third = 1u; displays = 3u;
+				setProperty("Navi48,NativeBootDisplays", displays, 32);
+				snprintf(t3, sizeof t3, "lit: HDMI on pipe 2 at 1920x1080@60, display index 1, after %llu ms (the main display's rate round is not armed with three displays)", ms());
+				N48LOG("native-boot: THIRD display (HDMI, pipe 2) prepared and published after %llu ms", ms());
+			} else {
+				third = changed ? 2u : 0u;
+				snprintf(t3, sizeof t3, "not lit: stopped at %s (%#llx), %s", stop ? stop : "?", (unsigned long long)sv, changed ? "after a change to pipe 2: two displays, the main rate round is not armed this boot" : "nothing changed: two displays as before");
+				N48LOG("native-boot: third display %s", t3);
+			}
+			setProperty("Navi48,ThirdDisplay", t3);
+		}
 	} else mutated = true;   // 850: with one display the first changing step is the Metal nub below; from here on a stop is a "failed", not a "skipped"
 
 	// 880 (route J stage 2a, amd/n48_foreign_clock_pure.h): beside a foreign main display, the DISPCLK / DPPCLK floor of 720 MHz through the
@@ -9792,7 +9847,7 @@ void Navi48Bringup::nativeBoot() {
 	setProperty("Navi48,NativeBootMs", static_cast<uint64_t>(ms()), 32);
 	// 851 (N3): the rates come from the driver too. Nothing is started here: the reconciler's deferred call looks twice a second
 	// and starts the first transition when macOS has selected a high rate and the engine's own plan shows the ready boot state.
-	n48dcn::dpSetOneDisplay(!hdmi);   // 852 (H2): without the HDMI display the transition engines' second-display (pipe 2) parts are vacuous (858: also in the DisplayPort layout)
+	n48dcn::dpSetOneDisplay(!hdmi);   // 852 (H2); 0.1.156: unchanged with the third display (stage 1): no rate round is armed there, the second display's and the video paths keep today's layout: without the HDMI display the transition engines' second-display (pipe 2) parts are vacuous (858: also in the DisplayPort layout)
 	// 858: with the second DisplayPort display the 4K stays at 60 Hz (pipe 1 holds detile buffer the high-rate profiles take; the rounds refuse)
 	// 859 (C3 M-D): the rate engines know that pipe 1 is the second display (its three "unused pipe" rows are vacuous), so the 4K's rates work
 	// in this layout too. For the engines this is the no-HDMI case: armed with 1 (the plan's HDMI rows do not exist).
@@ -9835,6 +9890,7 @@ void Navi48Bringup::nativeBoot() {
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition
 	else if (mainHdmi) { }      // 0.1.115: an HDMI main display: nothing to arm (Navi48,BootRates says "unsupported", Navi48,MainRates says why)
+	else if (third != 0u) setProperty("Navi48,BootRates", third == 1u ? "not armed: three displays (stage 1: no three-pipe rate profile yet; the main display keeps its firmware mode)" : "not armed: the third display's stage stopped after a change to pipe 2");      // 0.1.156
 	else if (nb_rates_on() && gS3LightLevel != 6u) n48dcn::dpWantBootArm(hdmi ? 2u : 1u);      // 0.1.24: cold light level 6 = the activation at 60 Hz only
 	else setProperty("Navi48,BootRates", gS3LightLevel == 6u ? "off (cold light level 6)" : "off");
 	n48dcn::vrrArm();      // 0.1.149: variable refresh on every DisplayPort monitor that announces it (navi48_vrr_tick.inc)
