@@ -3,6 +3,7 @@
 # Usage: av1_media.sh <ffmpeg> <out dir>. Existing files are kept. Lines of streams.txt: name flags (u = must be refused).
 set -eu
 FF=$1; OUT=$2
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
 cd "$OUT"
 src() { echo "testsrc2=s=$1:r=30"; }
@@ -44,6 +45,8 @@ if [ ! -s aom10.av1C ]; then
   python3 -B -c "
 import sys; d=open('aom10.mp4','rb').read(); i=d.find(b'av1C'); n=int.from_bytes(d[i-4:i],'big'); open('aom10.av1C','wb').write(d[i+4:i-4+n])"
 fi
+# intra block copy (decoded since plug-in 0.2.2)
+sh "$HERE/av1_media_ibc.sh" "$FF" "$OUT" >/dev/null
 cat > streams.txt <<'LIST'
 aom8 -
 aom10 c
@@ -62,6 +65,11 @@ svt_4k -
 svt_4k10 -
 rav1e8 -
 rav1e10 -
+aom_ibc -
+aom_ibc10 -
+aom_ibc480 -
+aom_ibc1080 -
+aom_ibc4k -
 aom444 u
 svt_superres u
 aom12 u

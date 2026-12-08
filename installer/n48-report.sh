@@ -89,6 +89,9 @@ ls /Library/GPUBundles 2>/dev/null > "$out/gpubundles.txt"
 printf "navi48-n44=%s\n" "$(nvram navi48-n44 2>/dev/null | cut -f2-)" > "$out/test-step.txt"
 # a step that stopped the previous boot: its kernel lines (if they reached the disk) and the newest panic of the last day
 /usr/bin/log show --style compact --last 6h --predicate 'eventMessage CONTAINS "Navi48Bringup: card:" OR eventMessage CONTAINS "Navi48Bringup: stages:" OR eventMessage CONTAINS "Navi48Bringup: psp"' 2>/dev/null | tail -800 | scrub > "$out/earlier-boots.txt"
+# rc7o-test: the sleep / wake lines of this AND the previous boots (a failed wake ends in a forced restart: its lines are only here)
+/usr/bin/log show --style compact --last 12h --predicate 'eventMessage CONTAINS "s3resume" OR eventMessage CONTAINS "coldlight" OR eventMessage CONTAINS "main rates" OR eventMessage CONTAINS "bootcap" OR eventMessage CONTAINS "RDNA4FB: power" OR eventMessage CONTAINS "Navi48Bringup: dmub"' 2>/dev/null | tail -3000 | scrub > "$out/sleep-wake.txt"
+ioreg -r -c Navi48Bringup -l 2>/dev/null | grep -E '"Navi48,(S3|MainRates)' | cut -c1-400 | scrub > "$out/sleep-state.txt"
 p=$(find /Library/Logs/DiagnosticReports -name "*.panic" -mtime -1 2>/dev/null | sort | tail -1); [ -n "$p" ] && scrub < "$p" > "$out/last-panic.txt"
 # ---- rc4l: WindowServer on the card (a tester's 19 Nov boot: native boot ACTIVE, then WindowServer restarted in a loop and the
 # driver disarmed the display path; the report could not show why) ----

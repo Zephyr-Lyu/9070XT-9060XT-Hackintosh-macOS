@@ -23,7 +23,7 @@ enum {
     N48_AV1_DECODE = 1,      /* a frame to decode: request / message / seg+fg / tiles are ready; then commit or cancel */
     N48_AV1_SHOW = 2,        /* show_existing_frame: nothing to decode, info names the stored picture; state already advanced */
     N48_AV1_END = 3,         /* the temporal unit has no further frame */
-    N48_AV1_UNSUPPORTED = 4, /* valid AV1 the service does not decode (superres, scaling, intrabc, 4:4:4, mono, 12-bit, ...) */
+    N48_AV1_UNSUPPORTED = 4, /* valid AV1 the service does not decode (superres, scaling, 4:4:4, mono, 12-bit, ...) */
     N48_AV1_MISSING = 5,     /* a reference (or the frame to show) was never decoded in this stream */
 };
 

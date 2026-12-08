@@ -21,3 +21,5 @@ PhoneCam
 # Safari's GPU process: draws Safari's pages with Metal and decodes its video (AV1, VP9, H.264, HEVC) on the card. The driver keys on
 # the first 16 characters of the process name, so this one entry also covers Safari's other WebKit helpers ("com.apple.WebKit").
 com.apple.WebKit.GPU
+# Aerial wallpaper / screen saver (4K 10-bit HEVC videos): its extension draws and decodes them on the card
+WallpaperAerialsExtension

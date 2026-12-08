@@ -176,7 +176,14 @@ void Navi48Bringup::s3Teardown() {
 void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Resume || s3SleepNotifier) return;
 	// 0.1.119: the resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
-	if (const n48s3arm::Arm arm = n48s3arm::decide(n48dcn::dpMainForeign(), nb_nvram_u32("navi48-s3foreign")); arm != n48s3arm::Arm::Yes) { s3VetoSleep(n48s3arm::why(arm)); return; }
+	// 0.1.152: a foreign DisplayPort main display in its own boot mode, opt-in (NVRAM navi48-s3foreign=1) and only when its rate engine runs.
+	const bool foreign = n48dcn::dpMainForeign();
+	// Ready = the display side can do it (mainS3Ready) AND the VBIOS window is kept: with one monitor this driver's DAL firmware never
+	// started in this boot, so nobody kept the copy its start after the wake needs (the firmware's own window is gone after S3).
+	const bool foreignOn = foreign && nb_nvram_u32("navi48-s3foreign") == 1u;
+	const bool foreignReady = foreignOn && n48dcn::mainS3Ready() && n48_bootcap_keep_vbios();
+	if (const n48s3arm::Arm arm = n48s3arm::decide(foreign, foreignOn ? 1u : 0u, foreignReady); arm != n48s3arm::Arm::Yes) { s3VetoSleep(n48s3arm::why(arm)); return; }
+	if (foreign) N48LOG("s3resume: foreign main display: the resume lights it in its own boot mode (NVRAM navi48-s3foreign=1, 0.1.152)");
 	auto &ctx = gBringup;
 	if (!pciDevice || !ctx.dev || !ctx.gmc.inited || !ctx.sdma.instance_present[0]) { s3VetoSleep("NOT armed: the ladder did not reach SDMA"); return; }
 	gS3RebarArm = readRebarCensus(pciDevice);
@@ -223,7 +230,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 		if (self->s3Phase == 0u || self->s3Phase == 3u) {
 			n48_s3_mark(true);      // 0.1.80
 			const bool ok = self->s3Save();
-			if (!ok) { n48dcn::scanS3Hold(false); (void)amdgpu::n1c_s3_redirect(false); (void)amdgpu::n1c_s3_hold(false, 0u); }      // 0.1.40: a failed save leaves nobody waiting
+			if (!ok) { n48dcn::scanS3Hold(false); (void)amdgpu::n1c_s3_redirect(false); (void)amdgpu::n1c_s3_hold(false, 0u); n48dcn::mainS3Hold(false, false, 0u, 0u); }      // 0.1.40: a failed save leaves nobody waiting
 			self->s3Phase = ok ? 1u : 9u;
 			self->setProperty("Navi48,S3ResumeState", ok ? "asleep: video memory saved, registers fenced" : "asleep: the save FAILED (see the log)");
 		}
@@ -236,6 +243,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			n48dcn::dp2HotplugPause(false);
 			n48dcn::scanS3Hold(false);
 			n48dcn::dpWantS3Hold(false);      // 0.1.31: macOS still wants its rate: the reconciler starts the next round itself
+			n48dcn::mainS3Hold(false, false, 0u, 0u);      // 0.1.152: nothing was lit again: the foreign rate engine goes on where it was
 			n48dcn::vcnDisplayYield(false);   // 0.1.68
 			(void)amdgpu::n1c_s3_redirect(false);
 			(void)amdgpu::n1c_s3_hold(false, 0u);
@@ -272,6 +280,7 @@ bool Navi48Bringup::s3Save() {
 	// 0.1.31: the rate reconciler stands still. 0.1.32: NO return to 60 Hz here any more: at the sleep notice the monitor already sleeps and
 	// does not answer AUX (0.1.31, first try: DPCD 0x102 write failed, return rc 3 after 508 ms, the engines left "not actionable").
 	n48dcn::dpWantS3Hold(true);
+	if (n48dcn::dpMainForeign()) n48dcn::mainS3Hold(true, false, 0u, 0u);      // 0.1.152: no rate change of the foreign main display until the resume ends
 	gS3Return60Rc = 0xffffu;      // not tried
 	// 0.1.68: the video engine goes down FIRST. With a video playing the return to 60 Hz below was refused ("DP160 refused: VCN powered",
 	// rc 2) and the link stayed at 160 Hz through the sleep; the resume then stopped at the DAL firmware load (black screen, manual run
@@ -379,6 +388,7 @@ void Navi48Bringup::s3Resume() {
 		n48dcn::scanS3Hold(false);
 		(void)amdgpu::n1c_s3_redirect(false);      // 0.1.40: never leave a task waiting in a page fault
 		(void)amdgpu::n1c_s3_hold(false, 0u);      // 0.1.32: the sessions meet a card that is not back; their own stall handling takes over
+		n48dcn::mainS3Hold(false, false, 0u, 0u);   // 0.1.152
 	};
 	if (!ctx.dev || !pciDevice || !gS3Saved) { stopAt("start (no device or no saved memory)"); return; }
 	if (ctx.dev != &dev) { stopAt("start (the bring-up context is not this driver's device)"); return; }
@@ -589,6 +599,8 @@ void Navi48Bringup::s3Resume() {
 		(void)n48dcn::s3PolicyReacquire(pnote, sizeof pnote);
 		setProperty("Navi48,S3ResumePolicy", pnote);
 	}
+	// 0.1.152: BEFORE the VRR / rate ticks run again: the foreign rate engine learns that the boot mode scans (the tick then brings macOS's rate back)
+	if (n48dcn::dpMainForeign()) n48dcn::mainS3Hold(false, true, n48dcn::coldLinkKhz(), 4u);
 	n48dcn::dpWantS3Hold(false);
 	n48dcn::vcnDisplayYield(false);      // 0.1.68: the video engine may start again
 	snprintf(why, sizeof why, "resumed after %llu ms: card, memory and both displays back (return before the sleep rc %u); the main display's rate follows macOS again", (unsigned long long)s3_ms(t0), gS3Return60Rc);

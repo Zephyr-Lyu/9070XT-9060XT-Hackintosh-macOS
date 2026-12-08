@@ -23,11 +23,21 @@ namespace dp2e { namespace cold {
 using n48coldplan::Step;
 constexpr uint32_t kPlanPixKhz = 533250u;
 struct Stat { uint32_t run, writes, waits, timeouts, aux, auxFail, fwWords; int32_t failStep; char failOp; uint32_t failReg, failGot, failWant; };
-struct Exec { Ctx *c; Regs r; uint32_t conn; Stat st; uint64_t surface; bool haveSurface, hpdSeen; };
+// 0.1.152: foreign = a foreign DisplayPort main display (dpMainForeign): its own boot mode instead of the plan's 3840x2160. pixKhz = the
+// pixel clock of the mode lit (the plan's for the reference monitor), dpgDim = its active size for the pattern generator, fwLinkKhz /
+// fwLanes = the link the firmware trained (report only: the link here is trained at HBR2 x 4, the rate engine is told what it got).
+struct Exec { Ctx *c; Regs r; uint32_t conn; Stat st; uint64_t surface; bool haveSurface, hpdSeen, foreign; uint32_t pixKhz, dpgDim, fwLinkKhz, fwLanes, fgn, fgnMiss; };
 Exec *gX;      // single flight: the late start runs once
+uint32_t gColdLinkKhz = 0;      // 0.1.152: the link the last cold light trained (x 4 lanes); 0 = none
 inline uint32_t A(uint32_t seg, uint32_t off) { return gDcn.seg[seg] + off; }
-inline uint32_t R32(uint32_t a) { return amdgpu::RREG32(*gDcn.dev, a); }
-inline void W32(uint32_t a, uint32_t v) { amdgpu::WREG32(*gDcn.dev, a, v); }
+// 0.1.153: RAW register access. Everything in this file is written for the REAL main connector (main_real, the plan of that
+// connector, regs(conn), the raw boot capture, the _raw firmware commands). The driver's ordinary accessors exchange connector 1 with
+// the monitor's connector when the monitor is not on connector 1 (amdgpu_regs.h, "virtual port"): through them every per-connector
+// write of this file landed on the OTHER connector's registers and the AUX read asked a line with no monitor (tester RX 9060 XT,
+// monitor on connector 0: "DPCD 0x000 not readable", black after the wake). With the monitor on connector 1 the exchange is off
+// and both accessors are the same two lines: nothing changes there.
+inline uint32_t R32(uint32_t a) { return amdgpu::RREG32_raw(*gDcn.dev, a); }
+inline void W32(uint32_t a, uint32_t v) { amdgpu::WREG32_raw(*gDcn.dev, a, v); }
 inline void U32(uint32_t a, uint32_t mask, uint32_t bits) { W32(a, (R32(a) & ~mask) | (bits & mask)); }
 bool capWord(uint32_t seg, uint32_t off, uint32_t &v) {      // the firmware-lit word of this boot, from the witness's boot capture
     const auto &st = n48bootcap::gStore;
@@ -59,15 +69,44 @@ bool cLanes(void *p, uint8_t v, uint8_t e) {
 bool cWait(void *p, uint32_t us) { pause_us(us); return alive(*static_cast<Ctx *>(p)); }
 bool cHealthy(void *p) { return alive(*static_cast<Ctx *>(p)) && (!gX->hpdSeen || (R32(A(2, gX->r.kHpdStatus)) & 2u) != 0u); }
 
+// 0.1.153: the sink's wake. After a real S3 the monitor has been without a source for the whole sleep and may still be in its own
+// standby when the link is due: its first AUX replies do not come. One probe read with a state of its own (a failed transfer poisons
+// its state; the link's own state stays clean); a monitor that answers it costs nothing more. One that does not is asked again every
+// 100 ms for at most 5 s, each time after a DPCD 0x600 = 1 (D0) write as the wake request (Linux: wake_up_aux_channel). The time spent
+// here is added to the cold light's deadline. false = it never answered: the caller's own read then fails and reports as before.
+bool sinkWake(Exec &x) {
+    Ctx &c = *x.c; const Regs &r = x.r;
+    const uint64_t t0 = us_now(), d0 = c.deadline; uint32_t tries = 0; int shown = -1;
+    for (;;) {
+        c.deadline = d0 + (us_now() - t0);
+        dcn41_aux1_state probe{}; uint8_t caps[16] = {};
+        if (tries) { dcn41_aux1_state w{}; uint8_t d0v = 1; (void)dcn41_aux1_transfer(&c.link.aux_io, &w, true, true, 0x600u, &d0v, 1); pause_us(1000); }
+        const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &probe, true, false, 0x000u, caps, 16); tries++;
+        const uint32_t ms = (uint32_t)((us_now() - t0) / 1000ull), hpd = R32(A(2, r.kHpdStatus));
+        if (rc == DCN41_AUX_OK) {
+            if (tries > 1u) N48LOG("cold link: the sink answers after %u ms (%u tries): DPCD rev 0x%02x; hot-plug status 0x%08x", ms, tries, caps[0], hpd);
+            c.deadline = d0 + (us_now() - t0); return true;
+        }
+        if ((int)probe.last_class != shown) {
+            shown = (int)probe.last_class;
+            N48LOG("cold link: the sink does not answer (try %u at %u ms): AUX result %d class %u status 0x%08x stage %u; hot-plug status 0x%08x; AUX_CONTROL 0x%08x; asking again for up to 5 s",
+                   tries, ms, rc, (unsigned)probe.last_class, probe.status, probe.stage, hpd, R32(A(2, r.kAuxControl)));
+        }
+        if (us_now() - t0 >= 5000000ull) { N48LOG("cold link: the sink did not answer in %u ms (%u tries)", ms, tries); c.deadline = d0 + (us_now() - t0); return false; }
+        IOSleep(100);
+    }
+}
 // The link: sink capabilities, lanes, transmitter ENABLE, sink setup, training, training exit. The plan's 't' step.
 bool link(Exec &x) {
     Ctx &c = *x.c; const Regs &r = x.r;
+    (void)sinkWake(x);
     const uint32_t hpd = R32(A(2, r.kHpdStatus));
     x.hpdSeen = hpd != 0xffffffffu && (hpd & 2u) != 0u;
     if (!dpcd_read(c, 0x000, c.r->dpcd, 16)) { N48LOG("cold link: DPCD 0x000 not readable (AUX rc in reason %u)", c.r->reason); return false; }
     Caps caps = decode(c.r->dpcd);
     if (caps.extended) { if (!dpcd_read(c, 0x2200, c.r->ext, 16)) return false; c.r->have_ext = 1; caps = decode(c.r->ext); }
     c.plan = plan(caps);
+    if (x.foreign) N48LOG("cold link: foreign main display: the firmware had trained %u kHz x %u lanes; this light trains %u kHz x 4 (plan ok %u)", x.fwLinkKhz, x.fwLanes, c.plan.link_khz, c.plan.ok);
     N48LOG("cold link: connector %u (PHY %u, hot-plug select %u, hot-plug status 0x%08x%s): DPCD rev 0x%02x max rate 0x%02x lanes %u TPS3 %u TPS4 %u; plan ok %u, %u kHz, TPS%u",
            x.conn, x.conn, x.conn + 1u, hpd, x.hpdSeen ? "" : " NOT sensed: not required during training", caps.rev, caps.rate, caps.lanes, caps.tps3, caps.tps4, c.plan.ok, c.plan.link_khz, c.plan.eq_pattern);
     if (!c.plan.ok) return stop(c, N48DP2_CAPS, 1, 0x80000000u, ((uint32_t)caps.rev << 16) | (caps.rate << 8) | caps.lanes);
@@ -103,6 +142,40 @@ bool link(Exec &x) {
     return ((s[0] & 0x77) == 0x77 && (s[1] & 0x77) == 0x77 && (s[2] & 1) && s[0] != 255) || stop(c, N48DP2_TRAINING, 2, 0x80000202u, ((uint32_t)s[0] << 16) | ((uint32_t)s[1] << 8) | s[2]);
 }
 
+// 0.1.152: a plan step whose value belongs to the reference monitor's 3840x2160 mode, on a foreign main display. The plan already takes
+// the firmware's word for the timing generator's totals / blanking / sync, the pixel clock DTO, the hub's request parameters and the
+// surface ('X' / 'Y' steps); these few still carry Linux's numbers for 4K: the global sync (VSTARTUP / VUPDATE / VREADY, P-state, the
+// vertical timing generator, interrupt 2 position: a VSTARTUP of 61 lines does not fit a 1440p blanking of 41), V_TOTAL_MIN / MAX while
+// the timing is programmed, the DP stream's MSA timing words, and the pattern generator's size. Each is written as the firmware had it
+// in this boot (the boot capture, under the step's own mask); the pattern generator gets the mode's active size. A register the
+// capture does not hold keeps the plan's value (counted; coldForeignCheck refuses to arm such a display). true = handled here.
+// NOT taken from the firmware: the stream's depth. The plan's DP_PIXEL_FORMAT (8 bpc) and MSA MISC0 (8 bpc) stay as recorded, one
+// consistent pair (a firmware depth of 10 bpc with the plan's MISC0 of 8 would be a stream the monitor reads wrongly); the rate engine
+// writes the row's own depth with its next change (mainS3Hold). And VID_N stays the plan's 0x8000, the N this file's VID_M is computed for.
+bool nameHas(const char *n, const char *w) {      // no strstr in the kernel's headers
+    if (!n) return false;
+    for (; *n; ++n) { const char *p = n, *q = w; while (*p && *q && *p == *q) { ++p; ++q; } if (!*q) return true; }
+    return false;
+}
+bool foreignStep(Exec &x, const Step &e, uint32_t a) {
+    if (e.seg != 2u) return false;
+    if (e.op == 'Y' && nameHas(e.name, "_DP_VID_N")) { U32(a, e.mask, e.value); x.st.writes++; x.fgn++; return true; }
+    if (!(e.op == 'W' || e.op == 'U' || e.op == 'M')) return false;
+    if (e.off == 0x1856u) { W32(a, x.dpgDim); x.st.writes++; x.fgn++; return true; }      // DPG0_DPG_DIMENSIONS: (width << 16) | height
+    bool mode = false;
+    switch (e.off) {
+    case 0x1b30u: case 0x1b31u: mode = e.value != 0u; break;                              // OTG0_OTG_V_TOTAL_MIN / MAX with the plan's 4K total
+    case 0x1b85u: case 0x1b86u: case 0x1b87u: case 0x1b9fu: case 0x1b63u: mode = true; break;   // VSTARTUP / VUPDATE / VREADY / PSTATE / VINT2
+    case 0x0530u: mode = (e.mask & 0x7fff7fffu) == 0x7fff7fffu; break;                    // VTG0_CONTROL's timing fields
+    default: mode = nameHas(e.name, "_DP_MSA_TIMING_PARAM"); break;
+    }
+    if (!mode) return false;
+    uint32_t fw = 0;
+    if (!capWord(e.seg, e.off, fw)) { x.fgnMiss++; return false; }
+    if (e.op == 'U') W32(a, (R32(a) & ~e.mask) | (fw & e.mask)); else W32(a, fw);
+    x.st.writes++; x.st.fwWords++; x.fgn++;
+    return true;
+}
 // One list, steps [from, to). init: 'C' copies a register of the same segment (the init recording); in the plan 'C' copies from
 // another lit pipe and is left out (there is none). A failed require, an unknown step or a failed link stops the run.
 bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const char *what) {
@@ -115,6 +188,7 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
         if (reg && a >= gDcn.dev->rmmioSize / 4) { st.failStep = (int32_t)i; st.failOp = e.op; st.failReg = a; return false; }
         if (!alive(*x.c)) { st.failStep = (int32_t)i; st.failOp = '!'; return false; }
         st.run++;
+        if (x.foreign && foreignStep(x, e, a)) continue;      // 0.1.152
         switch (e.op) {
         case '1': case '2': case '3': case 'O': break;
         case 'R': { const uint32_t v = R32(a); if (v == 0xffffffffu || (v & e.mask) != e.value) { st.failStep = (int32_t)i; st.failOp = 'R'; st.failReg = a; st.failGot = v; st.failWant = e.value;
@@ -125,7 +199,7 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
                     if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'Y'; st.failReg = a; st.failGot = v; return false; }
                     W32(a, (v & ~e.mask) | ((cap ? fw : e.value) & e.mask)); st.writes++; if (cap) st.fwWords++; break; }
         case 'U': { const uint32_t v = R32(a); if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'U'; st.failReg = a; st.failGot = v; return false; } W32(a, (v & ~e.mask) | e.value); st.writes++; break; }
-        case 'm': { const uint32_t m = vid_m(kPlanPixKhz, x.c->plan.link_khz); U32(a, e.mask, m); st.writes++; break; }
+        case 'm': { const uint32_t m = vid_m(x.pixKhz, x.c->plan.link_khz); U32(a, e.mask, m); st.writes++; break; }
         case 'T': { uint32_t v = 0, t = 0; st.waits++;
                     for (;; t += 10u) { v = R32(a); if ((v & e.mask) == e.value) break; if (t >= e.arg) { if (st.timeouts++ < 6u) N48LOG("cold %s: step %u wait timed out after %u us: %s: reads 0x%08x, mask 0x%08x, wanted 0x%08x (continuing, as Linux does)", what, i, e.arg, e.name, v, e.mask, e.value); break; } dcn_udelay(nullptr, 10); }
                     break; }
@@ -233,6 +307,13 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
     memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep); bzero(x, sizeof *x);
     c->r = rep; c->start = us_now(); c->deadline = c->start + 8000000ull; c->faulted = false;
     x->c = c; x->r = rr; x->conn = conn; x->st.failStep = -1; gX = x;
+    x->pixKhz = kPlanPixKhz; x->dpgDim = (3840u << 16) | 2160u;
+    if (dpMainForeign()) {      // 0.1.152: the monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
+        Edid::DetailedTiming bt{}; uint32_t lk = 0, ln = 0;
+        if (!mainS3BootTiming(bt, lk, ln)) { gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1); return say(6, "foreign main display without a boot timing from the rate engine: not lit"); }
+        x->foreign = true; x->pixKhz = bt.pixelClockKHz; x->dpgDim = ((uint32_t)bt.hActive << 16) | bt.vActive; x->fwLinkKhz = lk; x->fwLanes = ln;
+        N48LOG("coldlight: foreign main display: boot mode %ux%u, %u kHz (totals %u x %u); the firmware's link %u kHz x %u", bt.hActive, bt.vActive, bt.pixelClockKHz, bt.hTotal(), bt.vTotal(), lk, ln);
+    }
     c->link.aux_io = dcn41_aux1_io{ c, cAuxRead, cAuxWrite, cAuxGuard, cAuxDelay };
     uint32_t lo = 0, hi = 0;
     if (capWord(2u, 0x060au, lo) && capWord(2u, 0x060bu, hi)) {
@@ -292,11 +373,53 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
         if (asked >= 6u) { where = "idle pipes"; idleRestore(); }
     } while (false);
     const Stat st = x->st;
+    char fgnNote[120] = "";
+    if (x->foreign) snprintf(fgnNote, sizeof fgnNote, "; foreign mode: %u step(s) as the firmware had them, %u not in the capture; trained %u kHz", x->fgn, x->fgnMiss, c->plan.link_khz);
+    gColdLinkKhz = c->plan.ok ? c->plan.link_khz : 0u;
     const uint32_t r0 = rep->rc, r1 = rep->reason, r2 = rep->reg, r3 = rep->value, r4 = rep->expect;
     gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1);
     if (rc) return say(rc, "level %u FAILED in '%s' (code %u): step %d op '%c' register 0x%x read 0x%08x wanted 0x%08x; link engine rc %u reason %u reg 0x%x value 0x%x expect 0x%x; %u steps run, %u writes, %u waits (%u timed out)",
                        level, where, rc, st.failStep, st.failOp ? st.failOp : '-', st.failReg, st.failGot, st.failWant, r0, r1, r2, r3, r4, st.run, st.writes, st.waits, st.timeouts);
-    return say(0, "level %u reached ('%s'): %u steps run, %u writes (%u firmware words), %u waits (%u timed out), main connector %u", level, where, st.run, st.writes, st.fwWords, st.waits, st.timeouts, conn);
+    return say(0, "level %u reached ('%s'): %u steps run, %u writes (%u firmware words), %u waits (%u timed out), main connector %u%s", level, where, st.run, st.writes, st.fwWords, st.waits, st.timeouts, conn,
+               fgnNote);
+}
+
+uint32_t coldLinkKhz() { return dp2e::cold::gColdLinkKhz; }
+
+// 0.1.152: may the resume light THIS foreign main display? Asked once, when the sleep is armed (nothing is written). 0 = yes:
+// the main connector has a recorded plan, the boot capture holds the firmware's word for every step the foreign light takes from it
+// (all but the one register no card reads back, HUBP0_DCHUBP_MCACHEID_CONFIG), and that capture IS the boot timing the rate engine
+// found in the EDID: totals, pixel clock, the stream's MSA totals and active size, and a console surface.
+uint32_t coldForeignCheck(const Edid::DetailedTiming &t, char *why, size_t cap) {
+    using namespace dp2e; using namespace dp2e::cold;
+    auto no = [&](uint32_t rc, const char *fmt, ...) -> uint32_t { if (why && cap) { va_list ap; va_start(ap, fmt); vsnprintf(why, cap, fmt, ap); va_end(ap); } return rc; };
+    if (why && cap) why[0] = 0;
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return no(1, "the display layer is not armed");
+    if (!(n48bootcap::gStore.colValid & (1u << n48bootcap::ColArm))) return no(2, "no boot capture of the firmware-lit display");
+    const uint32_t conn = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    const Step *plan = conn == 0u ? n48coldplan::kPipe0Dig0 : conn == 1u ? n48coldplan::kPipe0Dig1 : nullptr;
+    if (!plan) return no(3, "no recorded plan for the main connector %u", conn);
+    const Regs rr = regs(conn);
+    uint32_t ht = 0, vt = 0, ph = 0, m1 = 0, m4 = 0, lo = 0, hi = 0;
+    if (!capWord(2u, 0x1b2au, ht) || !capWord(2u, 0x1b2fu, vt) || !capWord(1u, 0x0081u, ph) || !capWord(2u, rr.kMsa1, m1) || !capWord(2u, rr.kMsa4, m4) ||
+        !capWord(2u, 0x060au, lo) || !capWord(2u, 0x060bu, hi)) return no(4, "the boot capture lacks a timing word (totals, pixel clock, MSA or surface)");
+    if (ht != t.hTotal() - 1u || vt != t.vTotal() - 1u) return no(5, "the firmware's totals %u x %u are not the boot timing's %u x %u", ht + 1u, vt + 1u, t.hTotal(), t.vTotal());
+    if ((uint64_t)ph != (uint64_t)t.pixelClockKHz * 1000ull) return no(6, "the firmware's pixel clock %u Hz is not the boot timing's %u kHz", ph, t.pixelClockKHz);
+    if (m1 != ((t.hTotal() << 16) | t.vTotal()) || m4 != (((uint32_t)t.hActive << 16) | t.vActive))
+        return no(7, "the firmware stream's MSA (totals 0x%08x, active 0x%08x) is not the boot timing %ux%u in %ux%u", m1, m4, t.hActive, t.vActive, t.hTotal(), t.vTotal());
+    uint32_t miss = 0, firstSeg = 0, firstOff = 0;
+    for (uint32_t i = 0; i < n48coldplan::kSteps; i++) {
+        const Step &e = plan[i];
+        if (e.seg < 1u || e.seg > 3u || (e.seg == 2u && e.off == 0x05fbu)) continue;
+        bool need = e.op == 'X' || e.op == 'Y' || e.op == 'C';
+        if (!need && e.seg == 2u && (e.op == 'W' || e.op == 'U' || e.op == 'M'))
+            need = (e.off == 0x1b30u || e.off == 0x1b31u) ? e.value != 0u : (e.off == 0x1b85u || e.off == 0x1b86u || e.off == 0x1b87u || e.off == 0x1b9fu || e.off == 0x1b63u) ? true :
+                   e.off == 0x0530u ? (e.mask & 0x7fff7fffu) == 0x7fff7fffu : nameHas(e.name, "_DP_MSA_TIMING_PARAM");
+        uint32_t fw = 0;
+        if (need && !capWord(e.seg, e.off, fw)) { if (!miss) { firstSeg = e.seg; firstOff = e.off; } miss++; }
+    }
+    if (miss) return no(8, "%u plan step(s) have no firmware word in the boot capture (first: seg %u off 0x%04x)", miss, firstSeg, firstOff);
+    return 0u;
 }
 
 // 0.1.41 (S3 resume): the main monitor back to D0 before the return to 60 Hz that runs at the sleep notice. By then macOS has put the

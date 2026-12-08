@@ -21,7 +21,7 @@ struct MainRates {
     n48dp2r::Table tb{};
     n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
     Edid::DetailedTiming base{};
-    uint32_t fwBpc = 0, depthMixed = 0;              // 0.1.116: the firmware stream's depth (0 = not understood); 1 = some row runs at another depth
+    uint32_t fwBpc = 0, depthMixed = 0, s3Depth = 0;              // 0.1.116: the firmware stream's depth (0 = not understood); 1 = some row runs at another depth
     uint8_t bpc[n48mainrates::kMaxRows + 1u] = {};   // per rate id: the depth its stream runs at
 };
 MainRates gMain;
@@ -29,6 +29,8 @@ uint32_t gMainLower = 1u;                            // 0.1.116: a rate that fit
 volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
 thread_call_t gMainCall = nullptr;
 volatile uint32_t gMainClosing = 0;
+volatile uint32_t gMainS3Hold = 0;                   // 0.1.152: a system sleep / resume runs: the tick changes nothing (mainS3Hold)
+uint32_t gMainS3ClockLow = 0;                        // 0.1.152: after a resume the display clocks came back lower than at boot: the boot mode stays
 constexpr uint32_t kMainConn = 1u;                   // the main display's VIRTUAL connector (n48_portswap exchanges it with the real one)
 constexpr uint32_t kOtg0Control = 0x1b43u, kOtg0Frame = 0x1b4du, kHubp0Cntl = 0x05f4u, kDto0Modulo = 0x82u;
 inline n48dp2::Regs mainRegs() { return n48dp2::regs(kMainConn); }
@@ -167,6 +169,8 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (!gMain.ready || !dpMainForeign() || !n48dp2r::find(gMain.tb, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }
     if (mode == gMain.rate) { out->rc = N48DP2_OK; return; }
     if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
+    // 0.1.152: the Dekker pair of mainS3Hold (it raises the hold, then waits for busy to fall; this raises busy, then reads the hold)
+    if (__atomic_load_n(&gMainS3Hold, __ATOMIC_SEQ_CST) || gMainS3ClockLow) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = gMainS3ClockLow ? 4u : 3u; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
     vrrSuspendPipe(0u, "a foreign monitor's rate change");   // 0.1.149
@@ -193,7 +197,7 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     }
     // 0.1.116: the depth of the target's stream (and of the mode the way back returns to), written while the stream is off. Only for a table in
     // which some rate runs at another depth than the firmware's: every other monitor's plans are the ones of before, step for step.
-    if (gMain.depthMixed && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
+    if ((gMain.depthMixed || gMain.s3Depth) && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
                               n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from]))) {
         out->rc = N48DP2_RATE; out->reason = 68;
         N48LOG("main rates: mode %u -> %u: the plan has no place for the stream's depth (%u -> %u bpc): refused, nothing written", from, mode,
@@ -213,7 +217,7 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (out->rc) { N48LOG("main rates: mode %u -> %u refused by the write allow-list (step %u, reg 0x%x)", from, mode, out->rate_step, out->reg); IOFree(w, sizeof(Work)); return; }
     N48LOG("main rates: mode %u -> %u (%u kHz, %u x %u total, %u.%03u Hz); %u steps; DP DTO0 reference %u Hz, link %u kHz x %u lanes", from, mode, w->plan.pix_khz, w->plan.htotal, w->plan.vtotal,
            n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) / 1000u, n48dp2r::milli_hz(w->plan.pix_khz, w->plan.htotal, w->plan.vtotal) % 1000u, w->plan.count, modulo, gMain.linkKhz, gMain.lanes);
-    if (gMain.depthMixed) N48LOG("main rates: mode %u -> %u: the stream's depth %u -> %u bpc (the firmware's: %u bpc)", from, mode, gMain.bpc[from], gMain.bpc[mode], gMain.fwBpc);
+    if (gMain.depthMixed || gMain.s3Depth) N48LOG("main rates: mode %u -> %u: the stream's depth %u -> %u bpc (the firmware's: %u bpc)", from, mode, gMain.bpc[from], gMain.bpc[mode], gMain.fwBpc);
     auto measure = [&](const n48dp2r::Plan &p, uint32_t stage, RateRun &run) -> bool {
         const uint32_t expect = n48dp2r::milli_hz(p.pix_khz, p.htotal, p.vtotal);
         IOSleep(30);
@@ -269,14 +273,15 @@ namespace {
 void mainRatesTick(thread_call_param_t, thread_call_param_t) {
     if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
     uint32_t delayMs = 500u;
-    auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
+    const bool held = __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE) != 0u;      // 0.1.152: registers fenced or the resume runs
+    auto *q = held ? nullptr : IONew(n48mainrates::Msg, 1), *r = held ? nullptr : IONew(n48mainrates::Msg, 1);
     if (q && r) {
         *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
         if (main_call(*q, *r) && r->wanted >= 1u && r->wanted <= n48mainrates::kMaxRows) {
             const uint64_t now = ::now_ns();
             if (r->changes != gMain.seenChanges) { gMain.seenChanges = r->changes; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u; }
             const bool settled = now >= r->changedAtNs && now - r->changedAtNs >= n48mainrates::SettleNs && now >= gMain.nextAtNs;
-            if (r->wanted != gMain.rate && gMain.rate != 0u && !gMain.gaveUp && settled && n48dp2r::find(gMain.tb, r->wanted)) {
+            if (r->wanted != gMain.rate && gMain.rate != 0u && !gMain.gaveUp && !gMainS3ClockLow && settled && n48dp2r::find(gMain.tb, r->wanted)) {
                 Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
                 if (rep) {
                     N48LOG("main rates: macOS selected mode %u (change %u); OTG0 scans %u: changing", r->wanted, r->changes, gMain.rate);
@@ -418,6 +423,65 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     if (r) IODelete(r, n48mainrates::Msg, 1);
     IOFree(tb, sizeof(n48dp2r::Table));
     return rc;
+}
+// 0.1.152 (S3 resume of a foreign main display): what the cold light needs to light pipe 0 in the monitor's own boot mode (the EDID
+// timing OTG0 scanned at boot = rate id 1, the link the firmware trained). false = mainRatesInit did not get as far as understanding
+// the boot timing and the link. A monitor with ONE mode has both (the rate engine itself is then not ready: nothing follows the light).
+bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes) {
+    if (!gMain.linkKhz || !gMain.lanes || !gMain.base.pixelClockKHz || !gMain.base.hActive || !gMain.base.vActive) return false;
+    t = gMain.base; linkKhz = gMain.linkKhz; lanes = gMain.lanes;
+    return true;
+}
+uint32_t coldForeignCheck(const Edid::DetailedTiming &t, char *why, size_t cap);   // navi48_coldlight.inc
+// May the resume be armed for this foreign main display? Every reason for a no is logged (and published) once, here.
+//  - the boot timing and link are understood (mainS3BootTiming);
+//  - the firmware's link is HBR2 x 4 lanes, the one the cold light trains (every listed rate then fits the link after the wake as before);
+//  - the boot capture is complete and is that timing (coldForeignCheck).
+bool mainS3Ready() {
+    char why[200] = ""; Edid::DetailedTiming t{}; uint32_t l = 0, n = 0;
+    if (!dpMainForeign()) snprintf(why, sizeof why, "the main display is the reference monitor");
+    else if (!mainS3BootTiming(t, l, n)) snprintf(why, sizeof why, "the boot timing / link of the main display is not understood (HDMI, or see Navi48,MainRates)");
+    else if (l != 540000u || n != 4u) snprintf(why, sizeof why, "the firmware's link is %u kHz x %u lanes; the resume trains 540000 kHz x 4", l, n);
+    else if (amdgpu::gPortsIrregular) snprintf(why, sizeof why, "this board gives a DisplayPort connector an AUX line of another number; the resume addresses AUX by connector");
+    else (void)coldForeignCheck(t, why, sizeof why);
+    const bool ok = why[0] == 0;
+    char text[280]; snprintf(text, sizeof text, "NOT ready: %s", why);
+    if (ok) snprintf(text, sizeof text, "ready: boot mode %ux%u, %u kHz, link %u kHz x %u, %s", t.hActive, t.vActive, t.pixelClockKHz, l, n, gMain.ready ? "rates follow macOS after the wake" : "one mode");
+    if (gDcn.owner) gDcn.owner->setProperty("Navi48,S3Foreign", text);
+    N48LOG("s3resume: foreign main display: %s", text);
+    return ok;
+}
+// 0.1.152: the sleep notice (on = true): no rate change from here to the end of the resume; a change that is running finishes first.
+// After the resume (on = false, lit = true): the cold light lit pipe 0 in the boot mode (id 1) on the link it trained (linkKhz x lanes),
+// so that is what scans now; the tick then sees macOS's rate differ and changes to it as after any mode change.
+void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
+    if (on) {
+        __atomic_store_n(&gMainS3Hold, 1u, __ATOMIC_SEQ_CST);
+        if (gMain.ready) vrrSuspendPipe(0u, "the system sleep");      // the OTG0 range off before the registers are fenced (the VRR tick programs it again)
+        uint32_t waited = 0;
+        while (__atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) && waited < 3000u) { IOSleep(10); waited += 10u; }
+        N48LOG("main rates: S3 hold ON at rate %u (a running change %s after %u ms)", gMain.rate, __atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) ? "STILL RUNS" : "is done", waited);
+        return;
+    }
+    if (gMain.ready && lit) {
+        const uint32_t before = gMain.rate, oldLink = gMain.linkKhz, oldLanes = gMain.lanes;
+        if (linkKhz && lanes) { gMain.linkKhz = linkKhz; gMain.lanes = lanes; }
+        gMain.rate = 1u;
+        gMain.seenChanges = 0u; gMain.tries = 0u; gMain.nextAtNs = 0u; gMain.gaveUp = 0u;
+        // The cold light's stream is 8 bpc (the plan's own consistent pair). With a firmware depth above that, every change from here on
+        // writes its row's depth (the 0.1.116 steps), so the first change after the wake brings the depth of before the sleep back.
+        if (gMain.fwBpc != n48maindepth::kUnknown && (gMain.fwBpc != 8u || gMain.depthMixed)) gMain.s3Depth = 1u;
+        // The display clocks belong to a new PMFW start. The table's images were modelled at the boot's clocks: lower clocks now (more than
+        // 5 %) = no rate change in this boot after this wake; the boot mode the cold light lit stays (a restart brings the rates back).
+        uint32_t disp = 0, dpp = 0; const bool ck = mainClocks(disp, dpp);
+        gMainS3ClockLow = (!ck || (uint64_t)disp * 100ull < (uint64_t)gMain.dispKhz * 95ull || (uint64_t)dpp * 100ull < (uint64_t)gMain.dppKhz * 95ull) ? 1u : 0u;
+        N48LOG("main rates: after the resume: clocks disp %u / dpp %u kHz (%s; boot %u / %u): %s; depth: firmware %u bpc, lit 8 bpc, changes %s", disp, dpp, ck ? "read" : "NOT readable",
+               gMain.dispKhz, gMain.dppKhz, gMainS3ClockLow ? "LOWER than at boot: the boot mode stays, no rate change until a restart" : "rate changes allowed", gMain.fwBpc, (gMain.depthMixed || gMain.s3Depth) ? "write the row's depth" : "leave the depth");
+        if (gMainS3ClockLow && gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", "after a wake the display clocks are lower than at boot: the boot mode stays until a restart");
+        N48LOG("main rates: after the resume pipe 0 scans the boot mode (rate 1, was %u before the sleep); link %u kHz x %u (boot %u kHz x %u); macOS's rate follows by the tick",
+               before, gMain.linkKhz, gMain.lanes, oldLink, oldLanes);
+    }
+    __atomic_store_n(&gMainS3Hold, 0u, __ATOMIC_RELEASE);
 }
 void mainRatesSetLower(bool on) { __atomic_store_n(&gMainLower, on ? 1u : 0u, __ATOMIC_RELEASE); }      // 0.1.116: before mainRatesInit
 void mainRatesClose() {

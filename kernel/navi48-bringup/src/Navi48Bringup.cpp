@@ -11756,6 +11756,38 @@ void n48_bootcap_normal_boot(Navi48Bringup *drv) {
 	N48LOG("bootcap: normal boot: firmware-lit display state captured before the ladder: %u rows, %u unreadable, fnv 0x%08x (OTG0 control 0x%08x)",
 	       n48bootcap::kCensusRows, bad, fnv, gBringup.dev->rmmio[0x34c0u + 0x1b43u]);
 }
+// 0.1.152: the VBIOS window for a DAL firmware start after S3, kept NOW when nobody kept it yet. A boot with one foreign monitor never
+// starts this driver's DAL firmware (the firmware's own DMUB serves the display), so navi48_dmub_boot never kept its copy; after a wake
+// the firmware's CW3 window is gone and the start would stop at "DAL firmware start". Read only (the same read the start does: CW3's
+// base / top / offset registers, then the window through MM_INDEX), twice, compared, validated. true = the store holds a VBIOS.
+bool n48_bootcap_keep_vbios() {
+	auto &st = n48bootcap::gStore;
+	if (st.vbios && st.vbiosSize) return true;
+	if (!gBringup.dev || !gBringup.dev->rmmio || !gBringup.gmc.inited) { N48LOG("bootcap: VBIOS window NOT kept: no device / memory controller"); return false; }
+	if (__atomic_load_n(&gDmubBootRan, __ATOMIC_ACQUIRE) != 0u) { N48LOG("bootcap: VBIOS window NOT kept: this driver's DAL firmware start ran without keeping one"); return false; }
+	const uint32_t cap = n48bootcap::kVbiosMax;
+	uint8_t *a = static_cast<uint8_t *>(IOMalloc(cap)), *b = static_cast<uint8_t *>(IOMalloc(cap));
+	bool ok = false; uint32_t size = 0, len = 0; const char *why = "no memory";
+	for (unsigned k = 0; a && b && k < 3u && !ok; k++) {
+		Navi48DmubBootReport ra {}, rb {};
+		if (!dmubReadVbios(ra, a, cap) || !dmubReadVbios(rb, b, cap)) { why = "the firmware's CW3 window is not a readable VBIOS image"; continue; }
+		if (ra.vbiosSize != rb.vbiosSize || memcmp(a, b, ra.vbiosSize) != 0) { why = "two reads of the window differ"; continue; }
+		size = ra.vbiosSize;
+		if (!n48bootcap::vbios_valid(a, size, &len)) { why = "the window does not hold a valid VBIOS image"; continue; }
+		ok = true;
+	}
+	if (ok) {
+		if (uint8_t *keep = static_cast<uint8_t *>(IOMalloc(size))) {
+			memcpy(keep, a, size);
+			st.vbiosSize = size; st.vbiosLen = len; st.vbiosFnv = n48bootcap::fnv1a(keep, size); st.vbiosSrc = 3u; st.vbios = keep;
+			N48LOG("bootcap: VBIOS window kept for a DAL firmware start after S3 (%u bytes, image %u, fnv %#x; read at the sleep arming)", size, len, st.vbiosFnv);
+		} else { ok = false; why = "no memory"; }
+	}
+	if (!ok) N48LOG("bootcap: VBIOS window NOT kept: %s", why);
+	if (a) IOFree(a, cap);
+	if (b) IOFree(b, cap);
+	return ok;
+}
 // 0.1.20: the census column taken after our ladder and the PSP load, directly before the DAL firmware start: reset column -> this
 // one = what the ladder (PSP, SMU, GMC, rings) changed; this one -> the next = the DAL start. Read only; late start only.
 void n48_coldlight_before_dal(Navi48Bringup *drv) {

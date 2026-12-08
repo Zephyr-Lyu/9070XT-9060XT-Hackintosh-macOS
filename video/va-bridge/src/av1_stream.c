@@ -1297,7 +1297,9 @@ static int frame_supported(struct n48_av1 *v) {
     const char *why = seq_unsupported(&v->next.seq);
     if (why) { REFUSE(v, why); return 0; }
     if (h->use_superres || h->UpscaledWidth != h->FrameWidth) { REFUSE(v, "superres"); return 0; }
-    if (h->allow_intrabc) { REFUSE(v, "intrabc"); return 0; }
+    /* 0.2.2: intra block copy is decoded. The frame header flag (RDECODE_FRAME_HDR_INFO_AV1_ALLOW_INTRABC) was always sent, the
+     * loop filter / CDEF / restoration parameters of such a frame are already forced off above (as the syntax says), and Mesa
+     * sends nothing else for it. Until 0.2.1 the frame was refused: a browser then reopened the decoder on every such frame. */
     if (h->TileCols * h->TileRows > (int)MAX_TILES) { REFUSE(v, "more than 256 tiles"); return 0; }
     if (!h->FrameIsIntra)
         for (int i = 0; i < 7; i++) {

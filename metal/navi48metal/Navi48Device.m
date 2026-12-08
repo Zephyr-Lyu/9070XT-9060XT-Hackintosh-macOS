@@ -475,6 +475,9 @@ static long long n48_exe_age_s(void) {
     if (_NSGetExecutablePath(path, &size) != 0 || stat(path, &st) != 0) return -1;
     return (long long)time(NULL) - (long long)st.st_ctime;
 }
+// Metal 286: what the card is, for -productName (below): the graphics core version of QueryInfo (n48n_info.gc_version at 20: major << 16 | minor << 8 | rev;
+// 12.0.0 = Navi 44, 12.0.1 = Navi 48) as the probe read it, and the accelerator port of this process.
+static _Atomic uint32_t n48_card_gc, n48_name_port;
 static const char *n48_app_probe(uint32_t port) {
     io_service_t svc = (io_service_t)port;   // G6: the accelerator port (0 = none); never released here
     io_connect_t conn = 0; kern_return_t kr = KERN_FAILURE, hk = KERN_FAILURE, ik = KERN_FAILURE; uint32_t infoFlags = 0, budgetFlags = 0, capLo = 0, capHi = 0; uint64_t gttMaxBo = 0;   // Metal 264
@@ -493,7 +496,7 @@ static const char *n48_app_probe(uint32_t port) {
             if (hk == KERN_SUCCESS) {
                 uint8_t info[N48G_INFO_SIZE]; size_t isz = sizeof info; memset(info, 0, sizeof info);
                 ik = IOConnectCallStructMethod(conn, N48G_SEL_QUERYINFO, NULL, 0, info, &isz);
-                if (ik == KERN_SUCCESS && isz == sizeof info) { memcpy(&infoFlags, info + N48G_INFO_FLAGS_OFF, sizeof infoFlags); memcpy(&budgetFlags, info + N48G_INFO_BUDGET_OFF, sizeof budgetFlags); memcpy(&gttMaxBo, info + N48L_INFO_GTT_MAX_BO_OFF, sizeof gttMaxBo); memcpy(&capLo, info + N48L_INFO_BUDGET_CAP_OFF, sizeof capLo); memcpy(&capHi, info + N48L_INFO_BUDGET_CAP_OFF + 4u, sizeof capHi); } else if (ik == KERN_SUCCESS) ik = KERN_FAILURE;
+                if (ik == KERN_SUCCESS && isz == sizeof info) { uint32_t gcv = 0; memcpy(&gcv, info + 20, sizeof gcv); if (gcv) atomic_store(&n48_card_gc, gcv); memcpy(&infoFlags, info + N48G_INFO_FLAGS_OFF, sizeof infoFlags); memcpy(&budgetFlags, info + N48G_INFO_BUDGET_OFF, sizeof budgetFlags); memcpy(&gttMaxBo, info + N48L_INFO_GTT_MAX_BO_OFF, sizeof gttMaxBo); memcpy(&capLo, info + N48L_INFO_BUDGET_CAP_OFF, sizeof capLo); memcpy(&capHi, info + N48L_INFO_BUDGET_CAP_OFF + 4u, sizeof capHi); } else if (ik == KERN_SUCCESS) ik = KERN_FAILURE;
             }
             IOServiceClose(conn);   // the session is released at once; Mesa opens its own later
         }
@@ -13879,6 +13882,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 - (instancetype)initWithAcceleratorPort:(uint32_t)port {
     os_log(OS_LOG_DEFAULT, "Navi48Metal: initWithAcceleratorPort 0x%x", port);
     if (n48_stderr_on()) fprintf(stderr, "Navi48Metal: initWithAcceleratorPort 0x%x\n", port);
+    if (port) atomic_store(&n48_name_port, port);   // Metal 286
     const char *why = n48_admit(port);   // 11b: process filter, kill file, Ready, crash counter
     self = [super initWithAcceleratorPort:port];
     if (why) {
@@ -13902,10 +13906,43 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 - (BOOL)supportLazyInitialization { return N48_LAZY ? YES : NO; }
 
 // _MTLDevice -name composes vendorName/familyName/productName, skipping empty parts, joined by " "
-// (SUSPECTED from -[_MTLDevice name] at 0x7ff80f49a2f6; fallback string "Unnamed_GPU") -> "AMD Radeon RX 9070 XT".
+// (SUSPECTED from -[_MTLDevice name] at 0x7ff80f49a2f6; fallback string "Unnamed_GPU") -> "AMD Radeon RX 9070 XT" / "... RX 9060 XT".
 - (NSString *)vendorName  { n48gl109_early(__builtin_return_address(0)); return @"AMD"; }
 - (NSString *)familyName  { return @"Radeon"; }
-- (NSString *)productName { return @"RX 9070 XT"; }
+// Metal 286 (8 Dec 2026, a tester's RX 9060 XT: Geekbench listed the device as "AMD Radeon RX 9070 XT"): the product name is the card's own.
+// First the kernel's answer: the "model" string of the Navi48MetalNub above this accelerator ("AMD Radeon RX 9060 XT" on a Navi 44; the PCI
+// device's own "model" is not asked, a boot loader may have written anything there). A sandbox that hides the property leaves the graphics
+// core version the probe read (12.0.0 = Navi 44). Neither = the name until 285. Kill file: /private/tmp/n48m-noname286.
+static NSString *n48_product_name(void) {
+    static NSString *name; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *n = nil; int src = 0;
+        const io_service_t acc = (io_service_t)atomic_load(&n48_name_port);
+        if (access("/private/tmp/n48m-noname286", F_OK) != 0) {
+            io_iterator_t it = 0;
+            if (acc && IORegistryEntryGetParentIterator(acc, kIOServicePlane, &it) == KERN_SUCCESS && it) {
+                io_registry_entry_t p;
+                while ((p = IOIteratorNext(it))) {
+                    if (!n && IOObjectConformsTo(p, "Navi48MetalNub")) {
+                        CFTypeRef m = IORegistryEntryCreateCFProperty(p, CFSTR("model"), kCFAllocatorDefault, 0);
+                        if (m && CFGetTypeID(m) == CFStringGetTypeID()) {
+                            NSString *s = (__bridge NSString *)m;
+                            if ([s hasPrefix:@"AMD Radeon "] && s.length > 11 && s.length <= 48) { n = [s substringFromIndex:11]; src = 1; }
+                        }
+                        if (m) CFRelease(m);
+                    }
+                    IOObjectRelease(p);
+                }
+                IOObjectRelease(it);
+            }
+            if (!n && atomic_load(&n48_card_gc) == 0x0c0000u) { n = @"RX 9060 XT"; src = 2; }
+        }
+        name = n ?: @"RX 9070 XT";
+        os_log(OS_LOG_DEFAULT, "Navi48Metal: Metal 286 product name \"%{public}s\" (source %d: 1 kernel model, 2 graphics core %#x, 0 default)", name.UTF8String, src, atomic_load(&n48_card_gc));
+    });
+    return name;
+}
+- (NSString *)productName { return n48_product_name(); }
 // Metal 145 (tests/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none): storage images are read and
 // written without a format qualifier (shaderStorageImageRead/WriteWithoutFormat), which is what tier 2 asks for. WindowServer keeps its answer.
 - (NSUInteger)readWriteTextureSupport {

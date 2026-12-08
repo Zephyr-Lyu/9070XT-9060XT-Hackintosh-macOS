@@ -378,6 +378,9 @@ void dpWantArm();
 void dpWantBootArm(uint32_t displays);   // 851 (N3)
 void scanS3Hold(bool on);                // 0.1.41 (S3 resume): the scan watchdogs stand still / run again (navi48_dcn.cpp)
 uint32_t coldSinkWake(char *note, size_t cap);   // 0.1.41: the main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
+uint32_t coldLinkKhz();   // 0.1.152: the link (x 4 lanes) the last cold light trained; 0 = none (navi48_coldlight.inc)
+bool mainS3Ready();   // 0.1.152: a foreign DisplayPort main display the cold light can light in its own boot mode (navi48_main_rate.inc)
+void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes);   // 0.1.152: the foreign rate engine around a system sleep
 void dpWantS3Hold(bool on);              // 0.1.31 (S3 resume): the rate reconciler and the HDR tick stand still
 uint32_t dpS3Return60(char *note, size_t cap);   // 0.1.31: a live high-rate pair back to 60 Hz before the sleep (op 7)
 uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast = true);

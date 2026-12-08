@@ -3489,7 +3489,8 @@ uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
 	// flip below. Bars seen = link, stream and plane work and only the content was missing; no bars = the output itself is dark.
 	if (gDcn.dev) {
 		uint64_t c = 0;
-		if (dcn41_hubp_read_primary_addr(&gDcn.d, 0u, &c) == DCN41_OK && c >= gDcn.dev->vramMcBase &&
+		if (!dpMainForeign() &&      // 0.1.152: the bars assume the reference monitor's 3840-pixel rows
+		    dcn41_hubp_read_primary_addr(&gDcn.d, 0u, &c) == DCN41_OK && c >= gDcn.dev->vramMcBase &&
 		    (c - gDcn.dev->vramMcBase) + 3840ull * 2160ull * 4ull <= gDcn.dev->bar0Size) {
 			static const uint32_t kBars[8] = { 0xffffffffu, 0xffffff00u, 0xff00ffffu, 0xff00ff00u, 0xffff00ffu, 0xffff0000u, 0xff0000ffu, 0xff404040u };
 			const uint64_t off = c - gDcn.dev->vramMcBase;
@@ -4803,6 +4804,7 @@ bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yie
 #include "navi48_dp2_hdmi.inc"   // hp2: the slot's HDMI row (hp3: after the rate engine, whose RateRun / rate_capture60 it uses)
 #include "navi48_dp2_live.inc"   // 0.0.917 (live swap, stage L2)
 #include "navi48_dp2_hotplug.inc"
+bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes);   // 0.1.152: navi48_main_rate.inc (the cold light of a foreign main display)
 #include "navi48_coldlight.inc"   // 0.1.24 (S3 step 2): pipe 0 + the main link lit from nothing, late start with the cold light only
    // 0.0.866
 #include "navi48_mainmove.inc"   // 0.0.877 (H-B): the main display's move to another connector
