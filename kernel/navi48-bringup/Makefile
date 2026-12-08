@@ -1,14 +1,20 @@
 # Makefile — cross-compile Navi48Bringup.kext for x86_64 from any host.
-# Reuses RDNA4FB's MacKernelSDK. Targets macOS 11 ABI (loads on 11+, incl. Tahoe).
-#   make          build build/Navi48Bringup.kext
+# Targets the macOS 11 ABI (loads on 11+, incl. Tahoe). Needs acidanthera's MacKernelSDK:
+#   make MKSDK=/path/to/MacKernelSDK          build build/Navi48Bringup.kext
 #   make clean
+# Host unit tests: tests/run_tests.sh (or `make test` at the repository root).
 
 PRODUCT   := Navi48Bringup
 BUNDLE_ID := com.navi48.bringup
 ARCH      := x86_64
 DEPLOY    := 11.0
 SDK       := $(shell xcrun --sdk macosx --show-sdk-path)
-MKSDK     := ../RDNA4FB/MacKernelSDK
+MKSDK     ?= ../RDNA4FB/MacKernelSDK
+ifeq ($(wildcard $(MKSDK)/Headers),)
+  ifeq ($(filter clean,$(MAKECMDGOALS)),)
+    $(error MacKernelSDK not found at '$(MKSDK)': pass MKSDK=/path/to/MacKernelSDK (https://github.com/acidanthera/MacKernelSDK))
+  endif
+endif
 
 BUILD := build
 KEXT  := $(BUILD)/$(PRODUCT).kext
@@ -64,17 +70,16 @@ $(FW_STUB_SRCS): src/fw/fw_%.c: Makefile
 	  'const uint8_t fw_$*[64] __attribute__((aligned(64))) = { 0 };' > $@
 	@echo "note: firmware/$*.bin absent - embedded an empty blob (optional, fail-closed)"
 # xlat12 (the gfx10.3->gfx12 render-state translator) is one source of truth in ../xlat12,
-# tested by `make -C src/xlat12`; compiled into the kext here with an explicit rule so it is not
+# tested by `make -C ../xlat12 test`; compiled into the kext here with an explicit rule so it is not
 # duplicated. Plain C, no libc beyond stdint (MacKernelSDK provides <stdint.h>).
 XLAT12_DIR := ../xlat12
 # shadercache (the hash-keyed gfx1201 shader cache, milestone 3) is the same arrangement as
-# xlat12: one source of truth in ../shadercache, tested by `make -C src/shadercache test` and
-# `kextcheck`, compiled in here with an explicit rule rather than duplicated.
+# xlat12: one source of truth in ../shadercache (its host tests are not in this tree),
+# compiled in here with an explicit rule rather than duplicated.
 SHADERCACHE_DIR := ../shadercache
 # dcn41 (the DCN 4.1 display register layer and its write allowlist) is the same arrangement
-# as xlat12 and shadercache: one source of truth in ../dcn41, tested on the host Mac by
-# `python3 tools/dcn41/build.py all` (unit + planted-defect control + C++17 + kextcheck),
-# compiled in here rather than duplicated. Plain C11, no libc beyond stdint/stdbool/stddef.
+# as xlat12 and shadercache: one source of truth in ../dcn41 (its host test driver,
+# tools/dcn41/build.py, is not in this tree), compiled in here rather than duplicated. Plain C11, no libc beyond stdint/stdbool/stddef.
 DCN41_DIR := ../dcn41
 DCN41_SRCS := $(wildcard $(DCN41_DIR)/*.c)
 DCN41_OBJS := $(patsubst $(DCN41_DIR)/%.c,$(BUILD)/dcn41/%.o,$(DCN41_SRCS))

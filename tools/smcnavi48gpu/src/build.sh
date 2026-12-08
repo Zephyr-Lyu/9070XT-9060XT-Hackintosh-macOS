@@ -3,7 +3,8 @@
 set -eu
 cd "$(dirname "$0")"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-MK=$HOME/rdna4-build/src/kernel/RDNA4FB/MacKernelSDK
+MK=${MKSDK:?set MKSDK=/path/to/MacKernelSDK (https://github.com/acidanthera/MacKernelSDK)}
+[ -d ../deps/Lilu/Lilu ] && [ -d ../deps/VirtualSMC ] || { echo "build.sh: put the Lilu and VirtualSMC sources in tools/smcnavi48gpu/deps (see README.md)" >&2; exit 1; }
 OUT=../build; K=$OUT/SMCNavi48GPU.kext
 mkdir -p $OUT
 COMMON="-arch x86_64 -target x86_64-apple-macos11.0 -isysroot $SDK -I$MK/Headers -I../deps/Lilu/Lilu -I../deps/VirtualSMC -mmacosx-version-min=11.0 -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -D_FORTIFY_SOURCE=0 -nostdinc -fno-builtin -fno-common -fno-stack-protector -mkernel -Wall -Os -g -DPRODUCT_NAME=SMCNavi48GPU -DMODULE_VERSION=1.1.2"
