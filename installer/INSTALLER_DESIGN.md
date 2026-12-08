@@ -61,7 +61,7 @@ installer adds it) or simply restarts: the boot guard clears one-boot switches b
 
 The owner's machine: AMFIAnchor (b00t0x, BSD-3, published Lilu plugin) + a codeless anchor kext with the owner's CA public
 key; the GPU bundles are signed by that CA. Other users get **the same setup with their own CA**, made on their machine by
-`n48_local_signing.py`, following AMFIAnchor's own "sign your own modules" guide (`third_party/amfianchor`, unmodified
+`n48_local_signing.py` (since replaced by the shell port `n48-sign.sh`, which is what the installer runs), following AMFIAnchor's own "sign your own modules" guide (`third_party/amfianchor`, unmodified
 `signing-ca.cnf` + `make_injector.py`, BSD-3 licence kept):
 
 ```
@@ -98,9 +98,9 @@ Note: copy bundles out of `/Library/GPUBundles` with `cp -R`, not `ditto` (`ditt
 | `apps/settings.applescript` -> **RDNA4 Settings.app** | runs `n48-settings.sh` (fan presets) |
 | `apps/report.applescript` -> **RDNA4 Report.app** | runs `n48-report.sh`, shows the zip in Finder |
 | `n48-install-root.sh` | the privileged part: find-efi / install / uninstall, receipt-driven |
-| `n48-sign.sh` | the shell port of `n48_local_signing.py` (no Python on a clean macOS) |
+| `n48-sign.sh` | the shell port of `n48_local_signing.py` (no Python on a clean macOS; the Python original is not in this repository) |
 | `n48-report.sh` | privacy-safe report (allow-listed registry keys, scrubbed log lines) |
-| `build-release.sh` | assembles `RDNA4-Driver-<ver>/` (the app with everything inside, README.txt, LICENSES) |
+| `build-release.sh` | (not in this repository) assembles `RDNA4-Driver-<ver>/` (the app with everything inside, README.txt, LICENSES); releases are currently assembled by the maintainer from the built components |
 
 Tests (all passed): anchor kext from the shell tool == AMFIAnchor's own make_injector.py output; both GPU bundles signed by the shell
 tool, every nested file matches its seal, `codesign --verify --deep --strict` clean; install on a fake EFI: kext order Lilu ->
