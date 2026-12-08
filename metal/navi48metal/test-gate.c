@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <errno.h>
 #include "n48_gate.h"
-#include "../../../src/navi48-bringup/src/Navi48NativeABI.h"
+#include "../../kernel/navi48-bringup/src/Navi48NativeABI.h"
 
 static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; if (!ok_) { fails++; printf("FAIL: %s\n", name); } } while (0)
