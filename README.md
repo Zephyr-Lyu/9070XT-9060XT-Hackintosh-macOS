@@ -10,9 +10,8 @@
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.0.dmg`).
 > **New in 0.1.0** (the first release without "rc"): **YouTube / browser AV1 video that stuttered or dropped to 480p** is fixed (plug-in 0.2.2 decodes AV1 "intra
 > block copy" pictures instead of refusing them). **The card's real name in Metal** (an RX 9060 XT no longer shows as "RX 9070 XT",
-> Metal 286). The aerial wallpaper / screen saver gets the card. **RX 9060 XT sleep problems fixed:** real sleep and wake work
-> on an RX 9060 XT (tester: three sleeps in a row in one boot, each wake ~3.5 s; kernel 0.1.152 / 0.1.153). Off by default; turn it on with
-> `sudo nvram navi48-s3=2 navi48-s3foreign=1` and restart (`navi48-s3=1` = one boot only). Also an opt-in for an
+> Metal 286). The aerial wallpaper / screen saver gets the card. **Sleep, experimental and off by default:** real sleep on an
+> RX 9060 XT (tester: three sleeps in a row in one boot, ~3.5 s each; kernel 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, one boot per try) and an opt-in for an
 > RX 9070 / 9070 XT whose main monitor is not the reference 4K one (`sudo nvram navi48-s3foreign=1`). Details: READ FIRST on the DMG.
 > **New in rc7n:** **Variable refresh rate (VRR / Adaptive-Sync / FreeSync)** on every DisplayPort monitor that offers it, main and
 > second display, detected from the monitor itself: turn Adaptive-Sync on in the monitor's menu, then System Settings > Displays >
@@ -43,9 +42,8 @@
 > YouTube'da Safari'nin yükü ~%100'den %2-4'e iner. AV1 / VP9 için `authenticated-root` kapalı olmalı (aşağıda AV1 bölümü).
 > **0.1.0'da yeni** ("rc" olmayan ilk sürüm): **YouTube / tarayıcıda takılan ya da 480p'ye düşen AV1 video** düzeldi (eklenti 0.2.2, AV1 "intra block copy"
 > karelerini reddetmek yerine kartta çözer). **Metal'de kartın gerçek adı** (RX 9060 XT artık "RX 9070 XT" görünmez, Metal 286).
-> Hareketli duvar kâğıdı / ekran koruyucu kartı kullanır. **RX 9060 XT uyku sorunları giderildi:** RX 9060 XT gerçek uykuya girip
-> uyanıyor (test: aynı açılışta art arda 3 uyku, her uyanış ~3,5 sn; çekirdek 0.1.152 / 0.1.153). Varsayılan kapalı; açmak için
-> `sudo nvram navi48-s3=2 navi48-s3foreign=1` yazıp yeniden başlatın (`navi48-s3=1` = yalnızca bir açılış). Ayrıca ana monitörü referans
+> Hareketli duvar kâğıdı / ekran koruyucu kartı kullanır. **Uyku, deneysel ve varsayılan kapalı:** RX 9060 XT gerçek uykudan uyanıyor
+> (test: aynı açılışta art arda 3 uyku, her biri ~3,5 sn; çekirdek 0.1.152 / 0.1.153; `sudo nvram navi48-s3=1 navi48-s3foreign=1`, her deneme bir açılış) ve ana monitörü referans
 > 4K olmayan RX 9070 / 9070 XT için isteğe bağlı anahtar (`sudo nvram navi48-s3foreign=1`). Ayrıntı: DMG'deki READ FIRST.
 > **rc7n'de yeni:** **Değişken yenileme hızı (VRR / Adaptive-Sync / FreeSync)**: destekleyen her DisplayPort monitörde, ana ve ikinci
 > ekranda, monitörden kendisi algılanır: monitörün menüsünde Adaptive-Sync'i açın, sonra Sistem Ayarları > Ekranlar > Yenileme hızı >
@@ -95,11 +93,11 @@ script) or `vp09`. YouTube live streams have no AV1 version, they always come as
 like (rc5c). **Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz
 come back after about 10 seconds. If a wake ever ends with black screens, hold the power button to restart: that one next boot
 keeps the Mac awake, the boot after it sleeps again. Only one real sleep per boot: `sudo nvram navi48-s3one=1`. Turn sleep off
-with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: sleep works since 0.1.0 (off by default; on: `sudo nvram navi48-s3=2 navi48-s3foreign=1`, restart).
+with `sudo nvram navi48-s3=0` (restart), back on with `sudo nvram navi48-s3=2`. RX 9060 XT: no sleep yet (never tested there).
 **Real sleep needs the monitor it was written for** (the 3840 x 2160 reference monitor as the main display). With any other main
 monitor the driver cannot light the display again after a sleep, so from rc6z on it does not let the Mac sleep there: Apple menu >
 Sleep turns the displays off, the Mac stays awake, a key or the mouse brings the picture back (before rc6z: black screen after the
-wake). From 0.1.0 `sudo nvram navi48-s3foreign=1` allows real sleep there too (DisplayPort main monitor, HBR2 x 4).
+wake). Real sleep on other monitors is not written yet.
 
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
 
@@ -130,10 +128,10 @@ da `vp09` görürsünüz. YouTube canlı yayınlarının AV1 sürümü yoktur, h
 **Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 10 saniyede geri gelir.
 Bir uyanma kara ekranla biterse güç tuşuna basılı tutup yeniden başlatın: sonraki tek açılış Mac'i uyutmaz, ondan sonraki yine
 uyutur. Açılış başına tek gerçek uyku: `sudo nvram navi48-s3one=1`. Uykuyu kapatmak: `sudo nvram navi48-s3=0` (yeniden başlatın),
-açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku 0.1.0'dan beri çalışıyor (varsayılan kapalı; açmak: `sudo nvram navi48-s3=2 navi48-s3foreign=1`, yeniden başlatın).
+açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku henüz yok (o kartta hiç denenmedi).
 **Gerçek uyku, yazıldığı monitörü ister** (ana ekran olarak 3840 x 2160 başvuru monitörü). Başka bir ana monitörde sürücü uykudan
 sonra ekranı yeniden yakamıyor; bu yüzden rc6z'den itibaren orada Mac'i uyutmuyor: Elma menüsü > Uyku ekranları kapatır, Mac uyanık
-kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). 0.1.0'dan beri `sudo nvram navi48-s3foreign=1` orada da gerçek uykuya izin verir (DisplayPort ana monitör, HBR2 x 4).
+kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). Başka monitörlerde gerçek uyku henüz yazılmadı.
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT / RX 9060 XT)
 
@@ -552,9 +550,11 @@ Binaries are not stored in this repository (except AMD firmware files); the rele
   the firmware's colour depth or at 8 bits per colour; in the second case the stream is set to 8 bits for that rate (example: a
   2560 x 1440 144 Hz monitor the firmware started at 10 bits on HBR2 now gets 144 Hz at 8 bits). Such rates not listed:
   `sudo nvram navi48-mainnodepth=1`.
-- Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: works since 0.1.0, off by default (point 3). With two monitors of the SAME size a
+- Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: no sleep yet. With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
 - Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
+- Live-streaming sites with busy pages (Twitch, Kick: chat, emotes, their own players) still cost a lot of CPU in the browser and
+  in WindowServer, although the video itself is decoded on the card: these pages draw into many new surfaces every second.
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
   your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
   licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still
