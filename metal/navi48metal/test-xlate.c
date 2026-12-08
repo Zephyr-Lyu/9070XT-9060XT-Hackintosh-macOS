@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
     CHECK("caps: bitcode 4 bytes .. 4 MiB", !n48x_air_size_ok(0) && !n48x_air_size_ok(3) && n48x_air_size_ok(4) && n48x_air_size_ok(4u << 20) && !n48x_air_size_ok((4u << 20) + 1));
     CHECK("caps: LLVM text 1 .. 64 MiB", !n48x_ll_size_ok(0) && n48x_ll_size_ok(1) && n48x_ll_size_ok(64u << 20) && !n48x_ll_size_ok((64u << 20) + 1));
     CHECK("caps: SPIR-V >= 20 bytes, word aligned, <= 16 MiB", !n48x_spv_size_ok(16) && !n48x_spv_size_ok(22) && n48x_spv_size_ok(20) && n48x_spv_size_ok(16u << 20) && !n48x_spv_size_ok((16u << 20) + 4));
-    CHECK("caps: the documented sizes", N48X_MAX_AIR == 4u << 20 && N48X_MAX_LL == 64u << 20 && N48X_MAX_SPV == 16u << 20 && N48X_CACHE_CAP == 256ull << 20 && N48X_WORKER_STACK == (size_t)64u << 20);
+    CHECK("caps: the documented sizes", N48X_MAX_AIR == 4u << 20 && N48X_MAX_LL == 64u << 20 && N48X_MAX_SPV == 16u << 20 && N48X_CACHE_CAP == 4096ull << 20 && N48X_WORKER_STACK == (size_t)64u << 20);
 
     // ===== T1.5 the plan table =====
     {
@@ -220,11 +220,17 @@ int main(int argc, char **argv) {
         int stt = 0; waitpid(c, &stt, 0);
         char pid[32]; snprintf(pid, sizeof pid, "%d\n", (int)c); touch_file(p, pid);
         CHECK("pid_alive: a reaped child is dead, this process is alive, junk is dead", !n48x_pid_alive((long)c) && n48x_pid_alive((long)getpid()) && !n48x_pid_alive(-1) && !n48x_pid_alive(0));
-        CHECK("probe: a marker of a DEAD process is promoted to .crash and the sha is skipped", n48x_probe(D, SHA_A) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        // Metal 165: the FIRST leftover marker of a sha becomes <sha>.retry and the sha is translated once more (a quit or killed app
+        // leaves one too); a SECOND leftover marker of the same sha becomes <sha>.crash.
+        CHECK("probe: the first marker of a DEAD process becomes .retry and the sha is translated again", n48x_probe(D, SHA_A) == N48X_PL_TRANSLATE && file_exists(D, SHA_A, N48X_EXT_RETRY) && !file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        touch_file(p, pid);
+        CHECK("probe: a second dead marker of the same sha is promoted to .crash and the sha is skipped", n48x_probe(D, SHA_A) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
         CHECK("probe: afterwards the sha stays skipped (the .crash)", n48x_probe(D, SHA_A) == N48X_PL_SKIP_CRASH);
         touch_file(p, "not a number");   // reuse: an unreadable marker counts as dead
         n48x_file_path(p, sizeof p, D, SHA_B, N48X_EXT_INFLIGHT); touch_file(p, "junk\n");
-        CHECK("probe: a marker with no pid counts as dead -> promoted", n48x_probe(D, SHA_B) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_B, N48X_EXT_CRASH));
+        CHECK("probe: a marker with no pid counts as dead -> .retry first", n48x_probe(D, SHA_B) == N48X_PL_TRANSLATE && file_exists(D, SHA_B, N48X_EXT_RETRY));
+        touch_file(p, "junk\n");
+        CHECK("probe: ... and the second one -> promoted to .crash", n48x_probe(D, SHA_B) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_B, N48X_EXT_CRASH));
         n48x_file_path(p, sizeof p, D, SHA_C, N48X_EXT_FAIL); touch_file(p, "refused");
         CHECK("probe: a .fail is skipped", n48x_probe(D, SHA_C) == N48X_PL_SKIP_FAIL);
         CHECK("probe: an unusable sha is never translated", n48x_probe(D, "zz") == N48X_PL_SKIP_CRASH);
@@ -236,7 +242,9 @@ int main(int argc, char **argv) {
         char p[1100], pid[32]; snprintf(pid, sizeof pid, "%d\n", (int)c);
         n48x_file_path(p, sizeof p, sd, SHA_A, N48X_EXT_INFLIGHT); touch_file(p, pid);          // dead
         n48x_marker_create(sd, SHA_B);                                                          // live (this process)
-        CHECK("sweep: dead markers become .crash, live ones stay, the count is right", n48x_sweep(sd) == 1 && file_exists(sd, SHA_A, N48X_EXT_CRASH) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
+        CHECK("sweep: a first dead marker becomes .retry (not counted), live ones stay", n48x_sweep(sd) == 0 && file_exists(sd, SHA_A, N48X_EXT_RETRY) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
+        touch_file(p, pid);   // the same sha left behind again
+        CHECK("sweep: a second dead marker becomes .crash, live ones stay, the count is right", n48x_sweep(sd) == 1 && file_exists(sd, SHA_A, N48X_EXT_CRASH) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
         n48x_marker_remove(sd, SHA_B);
     }
 
@@ -299,7 +307,9 @@ int main(int argc, char **argv) {
     {
         char *txt = slurp(".", ovrPath);
         if (!txt) { char alt[1100]; snprintf(alt, sizeof alt, "%s/%s", dir, ovrPath); txt = slurp(".", alt); }
-        CHECK("overrides.txt is readable", txt != NULL);
+        // overrides.txt (the autotranslate tool's list) is not part of this repository: without it the table cannot be compared, and
+        // the test says so instead of failing.
+        if (!txt) printf("skip: %s not found: the override table is not compared with it\n", ovrPath);
         size_t found = 0, lines = 0; int allMatch = 1;
         if (txt) {
             for (char *l = strtok(txt, "\n"); l; l = strtok(NULL, "\n")) {
@@ -313,8 +323,8 @@ int main(int argc, char **argv) {
                 if (!o || o[0] != a || o[1] != b || o[2] != c) allMatch = 0; else found++;
             }
             free(txt);
+            CHECK("override table: every line of overrides.txt is in the table with the same size, and the table has no extra", allMatch && found == lines && lines == N48X_NOVERRIDES);
         }
-        CHECK("override table: every line of overrides.txt is in the table with the same size, and the table has no extra", allMatch && found == lines && lines == N48X_NOVERRIDES);
         CHECK("override table: an unlisted kernel gets none", n48x_local_for("some_kernel") == NULL && n48x_local_for(NULL) == NULL && n48x_local_for("") == NULL);
     }
 
@@ -360,6 +370,11 @@ int main(int argc, char **argv) {
         int stt = 0; waitpid(c, &stt, 0);
         CHECK("T4: the child died mid-translation (the test hook's exit code)", WIFEXITED(stt) && WEXITSTATUS(stt) == 77);
         CHECK("T4: it left its marker behind", file_exists(cd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(cd, SHA_A, N48X_EXT_SPV) && !file_exists(cd, SHA_A, N48X_EXT_META));
+        // Metal 165: the first leftover marker earns the sha one more try (<sha>.retry); that try dies the same way.
+        c = fork();
+        if (c == 0) { setenv("N48X_TEST_EXIT_AFTER_MARKER", "1", 1); char e2[100]; (void)fk_job(cd, SHA_A, "k", e2, sizeof e2); _exit(0); }
+        waitpid(c, &stt, 0);
+        CHECK("T4: the first leftover marker earned one more try (.retry), which died the same way", WIFEXITED(stt) && WEXITSTATUS(stt) == 77 && file_exists(cd, SHA_A, N48X_EXT_RETRY) && file_exists(cd, SHA_A, N48X_EXT_INFLIGHT));
         char err[256]; fk_reset();
         int rc = fk_job(cd, SHA_A, "k", err, sizeof err);
         CHECK("T4: the next run skips that sha (E_SKIP_CRASH) and never calls the reader or the translator", rc == N48X_E_SKIP_CRASH && FK.airCalls == 0 && FK.xlCalls == 0);
