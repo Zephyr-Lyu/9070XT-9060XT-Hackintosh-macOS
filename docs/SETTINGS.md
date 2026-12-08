@@ -1,0 +1,176 @@
+# Settings guide
+
+[← Back to the README](../README.md)
+
+## Settings guide: what you can change
+
+Everything here is optional; the driver works without touching any of it. Commands go into **Terminal** (Applications -> Utilities).
+
+### Display: HDR, 10-bit, colours, rotation (RX 9070 / 9070 XT)
+
+HDR works on **every DisplayPort monitor** that reports HDR10 (HDR static metadata with ST 2084) in its EDID: the main display
+(reference 4K monitor since rc7k; any other monitor since 0.1.1) and, since 0.1.1, the **second display**
+(checked with a DisplayHDR 400 monitor). It is on by default: nothing to install. HDMI monitors: no HDR yet. Some monitors need
+HDR allowed in their own menu (OSD).
+
+| What | How |
+|---|---|
+| **Turn HDR on / off** | System Settings -> Displays -> choose the monitor -> **High Dynamic Range**. Works while a video plays too. |
+| **HDR colours stronger** (optional) | `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. The two numbers are **saturation** and **brightness** in percent (saturation 50-200, brightness 70-200; `100 100` = exactly as macOS draws it). Takes effect within 2 seconds, no restart. Back to normal: `rm /Users/Shared/RDNA4/hdr-vivid`. |
+| **10-bit desktop** (SDR, smoother gradients) | Run `Tools/depth 30` from the DMG once (drag `depth` from the DMG's `Tools` folder into Terminal, type ` 30`, press Enter). `depth` alone lists the modes, `depth 24` goes back to 8-bit. macOS keeps the choice after a restart. |
+| **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. Main display, and since 0.1.2 the second display (off for the second display: `sudo nvram navi48-rotate2=0`, then restart). |
+| **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display (1920 x 1080, 60 Hz; the main display stays at 60 Hz with three displays). Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
+| **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
+| **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
+| **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
+| **HDR on the second display** (0.1.1) | Same switch, per display. Its HDR picture is sent as 8 bit; after a refresh-rate change HDR comes back about 5 seconds later. Off for the second display only: `sudo nvram navi48-hdr2=0`, then restart. Undo: `sudo nvram -d navi48-hdr2`. |
+
+**Tip:** a 4K monitor at "looks like 3008 x 1692" makes the desktop far heavier at 160 Hz (WindowServer draws 6016 x 3384 frames,
+more than a 160 Hz frame has time for). If the desktop or HDR stutters, choose the default 4K size in System Settings -> Displays.
+
+### Safari, fans, clocks
+
+| What | How |
+|---|---|
+| **Safari on the card** (on by default since rc7l) | RDNA4 Settings -> "Safari on the card", or RDNA4 Control -> Video. Quit Safari and open it again. |
+| **Fans** (Automatic / Quiet / Cool / always on) | RDNA4 Settings (in Applications -> RDNA4). Your own curve: **RDNA4 Control** (separate DMG on the Releases page) -> Fans. Takes effect after a restart. |
+| **Busy boost, GPU clock floor** | RDNA4 Control, see [Busy boost](INSTALL.md#busy-boost-speed-or-a-cooler-card-your-choice). |
+
+### If something goes wrong: switches back to the older behaviour
+
+Each new fix has a switch that turns it off, so you can tell whether it is the cause. Send **RDNA4 Report** (zip) either way.
+
+- **boot-arg** switches: open `EFI/OC/config.plist` (mount the EFI partition first), go to NVRAM -> Add ->
+  `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args`, add the word at the end with a space before it, save, restart.
+  Remove the word again to undo.
+- **file** switches (`/private/tmp/...`): `touch /private/tmp/<name>`, then quit and reopen the app. They are gone after a restart.
+
+| Problem since | Switch (turns the fix off) |
+|---|---|
+| HDR off / on while a video plays (rc7k) | boot-args `navi48-hdryield=0` and / or `navi48-hdrpkt=0` |
+| Login screen in 10-bit / HDR (rc7k) | boot-arg `navi48-loginfast=0` |
+| Photoshop 4K picture freeze after a pointer update (rc7k) | boot-arg `navi48-curgrace=0` |
+| Text moved on the Photoshop canvas (rc7k, Metal 280) | file `/private/tmp/n48m-nowr280` |
+| HDR colour strength (rc7k) | file `/private/tmp/n48m-nohdrvivid278` (or remove `/Users/Shared/RDNA4/hdr-vivid`) |
+
+**A short pink flash is normal.** In a newly opened app (more often with HDR on) a window or part of it can be pink for a moment.
+The first time a shader is needed, it is translated for the card and drawn pink until then; the result is saved in
+`/private/var/tmp/n48m-spv`, so the same app / view is never pink again. It is not a fault and needs no action.
+
+> **Türkçe - Ayarlar rehberi:** hepsi isteğe bağlı; sürücü bunlara dokunmadan da çalışır. Komutlar **Terminal**'e yazılır.
+> - **HDR aç / kapat** (RX 9070 / 9070 XT; HDR10 bildiren her DisplayPort monitör: ana ekran ve 0.1.1'den beri ikinci ekran; HDMI'da henüz yok; varsayılan açık):
+>   Sistem Ayarları -> Ekranlar -> monitörü seçin -> **Yüksek Dinamik Aralık**. Video oynarken de çalışır.
+> - **İkinci ekranda HDR** (0.1.1): aynı anahtar, ekran başına. Görüntü 8 bit gönderilir; yenileme hızı değişince HDR ~5 sn sonra geri gelir.
+>   Yalnızca ikinci ekran için kapatmak: `sudo nvram navi48-hdr2=0`, yeniden başlatın (geri almak: `sudo nvram -d navi48-hdr2`).
+> - **HDR renkleri daha canlı:** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. İlk sayı
+>   **doygunluk**, ikincisi **parlaklık** (yüzde; doygunluk 50-200, parlaklık 70-200; `100 100` = macOS'un çizdiği gibi).
+>   2 saniyede etkili olur, yeniden başlatma gerekmez. Normale dönmek: `rm /Users/Shared/RDNA4/hdr-vivid`.
+> - **10 bit masaüstü:** DMG'deki `Tools` klasöründen `depth`'i Terminal'e sürükleyin, ` 30` yazıp Enter'a basın (bir kez yeter).
+>   `depth` modları listeler, `depth 24` 8 bite döner. Seçim yeniden başlatmadan sonra da kalır.
+> - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**. Ana ekran ve 0.1.2'den beri ikinci ekran (ikinci ekran için kapatmak: `sudo nvram navi48-rotate2=0`, yeniden başlatın).
+> - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır (1920 x 1080, 60 Hz; üç ekranda ana ekran 60 Hz'de kalır). Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
+> - **Giriş ekranı** giriş penceresinden ~6 sn sonra 10 bit / HDR olur.
+> - **10 biti tamamen kapatmak:** `sudo nvram rdna4-10bit=0`; **HDR'yi tamamen kapatmak:** `sudo nvram rdna4-hdr=0` (geri almak:
+>   `sudo nvram -d rdna4-hdr`); ikisinden sonra yeniden başlatın.
+> - **İpucu:** 4K monitör "3008 x 1692 gibi görünür" ayarında masaüstü 160 Hz'de çok ağırlaşır; takılma olursa Ekranlar'dan
+>   varsayılan 4K boyutunu seçin.
+> - **Safari ekran kartında** (rc7l'den beri varsayılan açık): RDNA4 Settings -> "Safari on the card" ya da RDNA4 Control -> Video.
+> - **Fanlar:** RDNA4 Settings (Uygulamalar -> RDNA4); kendi eğriniz için **RDNA4 Control** -> Fans; yeniden başlatınca etkili olur.
+> - **Sorun olursa** yeni düzeltmeleri kapatan anahtarlar (yukarıdaki tablo): boot-arg olanlar `EFI/OC/config.plist` -> NVRAM -> Add ->
+>   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` satırının sonuna boşlukla eklenir, kaydedilip yeniden başlatılır; dosya
+>   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.
+>   Her durumda **RDNA4 Report** (zip) gönderin.
+>
+> **Kısa bir pembe ekran normaldir.** Yeni açılan bir uygulamada (HDR açıkken daha sık) pencere ya da bir kısmı bir an pembe
+> olabilir. Bir shader ilk kez gerektiğinde kart için çevrilir, o sırada pembe çizilir; sonuç `/private/var/tmp/n48m-spv` içine
+> kaydedilir, aynı uygulama / görünüm bir daha pembe olmaz. Hata değildir, bir şey yapmanız gerekmez.
+
+> **中文 - 设置指南：** 以下全部可选；不做任何更改驱动也能正常工作。命令在 **终端**（应用程序 -> 实用工具）中输入。
+> - **开 / 关 HDR**（RX 9070 / 9070 XT；所有声明 HDR10 的 DisplayPort 显示器：主屏，以及自 0.1.1 起的副屏；HDMI 暂不支持；默认开启）：
+>   系统设置 -> 显示器 -> 选择显示器 -> **高动态范围**。播放视频时也可切换。
+> - **副屏 HDR**（0.1.1）：同一个开关，每台显示器单独设置。画面以 8 位发送；更改刷新率后 HDR 约 5 秒后恢复。
+>   仅关闭副屏 HDR：`sudo nvram navi48-hdr2=0`，然后重启（恢复：`sudo nvram -d navi48-hdr2`）。
+> - **HDR 色彩更鲜艳：** `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`。第一个数是
+>   **饱和度**，第二个是**亮度**（百分比；饱和度 50-200，亮度 70-200；`100 100` = 与 macOS 原样一致）。2 秒内生效，无需重启。
+>   恢复：`rm /Users/Shared/RDNA4/hdr-vivid`。
+> - **10 位桌面：** 将 DMG 中 `Tools` 文件夹里的 `depth` 拖入终端，输入 ` 30` 后回车（只需一次）。`depth` 列出模式，
+>   `depth 24` 切回 8 位。重启后仍保留。
+> - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。主屏，以及自 0.1.2 起的副屏（仅关闭副屏旋转：`sudo nvram navi48-rotate2=0`，然后重启）。
+> - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮（1920 x 1080，60 Hz；三屏时主屏保持 60 Hz）。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。
+> - **登录界面**在登录窗口出现约 6 秒后进入 10 位 / HDR。
+> - **完全关闭 10 位：** `sudo nvram rdna4-10bit=0`；**完全关闭 HDR：** `sudo nvram rdna4-hdr=0`（恢复：`sudo nvram -d rdna4-hdr`）；
+>   之后重启。
+> - **提示：** 4K 显示器设为"看起来像 3008 x 1692"时，160 Hz 下桌面负担大得多；如有卡顿，请在显示器设置中选择默认 4K 尺寸。
+> - **Safari 使用显卡**（自 rc7l 起默认开启）：RDNA4 Settings -> "Safari on the card"，或 RDNA4 Control -> Video。
+> - **风扇：** RDNA4 Settings（应用程序 -> RDNA4）；自定义曲线用 **RDNA4 Control** -> Fans；重启后生效。
+> - **出现问题时**可关闭新修复的开关（见上表）：boot-arg 类在 `EFI/OC/config.plist` -> NVRAM -> Add ->
+>   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` 末尾加一个空格后添加，保存并重启；文件类用 `touch /private/tmp/<名称>`
+>   开启，重新打开应用后生效，重启后自动消失。无论如何请发送 **RDNA4 Report**（zip）。
+>
+> **短暂显示粉色属正常现象。** 新打开的应用（开启 HDR 时更常见）中，窗口或其一部分可能短暂显示为粉色。着色器第一次被使用时
+> 需要为显卡转换，转换完成前显示为粉色；结果保存在 `/private/var/tmp/n48m-spv`，同一应用 / 画面以后不会再变粉。
+> 这不是故障，无需任何操作。
+
+### AV1 hardware decoding (YouTube, Safari, Edge)
+
+Kernel driver 0.1.91 decodes AV1 on the RX 9070 XT's video engine (VCN 5.0): 8-bit and 10-bit, film grain, up to 4096x2304.
+macOS sees it through our VideoToolbox plug-in `Navi48AV1Decoder.bundle` (0.2.1) in `/System/Library/Video/Plug-Ins`, so every
+app that asks VideoToolbox for AV1 gets the card. The same plug-in carries a second decoder for **VP9** (profile 0 / 2, 8- and
+10-bit): Safari decodes VP9 inside its GPU process, where Apple's own VP9 path does not reach our card.
+
+**Safari decodes AV1, VP9 (YouTube live included) and H.264 / HEVC on the card with nothing extra.** Since rc7l, drawing and
+H.264 / HEVC need nothing on the system volume; AV1 and VP9 in Safari need `authenticated-root` disabled (see below).
+
+Measured on the developers' RX 9070 XT:
+
+| | |
+|---|---|
+| Correctness | AV1: 17 test streams bit-exact against dav1d; VP9: 11 streams, every picture bit-exact against FFmpeg |
+| Speed | one 4K picture in 2.6 ms (AV1 8-bit) / 3.8 ms (AV1 10-bit) / 2.4 ms (VP9 8-bit) |
+| YouTube in Safari (AV1) | Safari's GPU process ~100 % -> 2.6 % CPU, WindowServer 30-46 % -> 11 %, AV1 plug-in ~0.6-1.5 % |
+| YouTube live in Safari (VP9) | Safari's GPU process 62-100 % -> ~4 % CPU |
+| 4K60 H.264 in Safari | ~4 % CPU, decoded on the card (no software decoder in Safari's GPU process) |
+
+**Safari's GPU path (rc7l, works with the system sealed).** Safari's GPU process loads code only from a few system folders, never
+from `/Library/GPUBundles`, where Metal looks the drivers up. The drivers get a second name in
+`/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/RDNA4` (a macOS firmlink into the Data volume, written with the
+installer's SIP setting `03000000`): hard links, the same files, no copy. `/Library/GPUBundles/Navi48Metal.bundle` and
+`Navi48VADriver.bundle` link there. The installer makes it, the boot guard checks it at every start (`nb/gpubundle-links.sh`);
+off: RDNA4 Settings -> "Safari on the card" or RDNA4 Control -> Video (file `/usr/local/navi48/nb/no-safari-gpu`).
+
+**Requirement for AV1 / VP9: `authenticated-root` disabled.** The plug-in must live in `/System/Library/Video/Plug-Ins` on the
+system volume (macOS loads third-party video decoders only from there), and macOS lets anything be written there only while
+`authenticated-root` is disabled. The installer never changes this setting: it adds the plug-in only when it finds
+`authenticated-root` already disabled (and says so in its plan otherwise). To disable it: in OpenCore add bit `0x800`
+(`CSR_ALLOW_UNAUTHENTICATED_ROOT`) to `csr-active-config` (the installer's `03000000` becomes `03080000`) and restart. Without it
+AV1 videos are decoded in software and Safari decodes VP9 in software; everything else works as before.
+
+- **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
+- **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
+  these browsers **AV1** instead of VP9:
+  1. install the **Tampermonkey** extension ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo));
+  2. open the extension page (Edge: `edge://extensions`, Chrome / Brave / Opera: `chrome://extensions`) -> Tampermonkey ->
+     **Details** -> turn on **Allow user scripts**;
+  3. open [youtube-prefer-av1.user.js](https://raw.githubusercontent.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/main/tools/youtube-av1/youtube-prefer-av1.user.js)
+     and click **Install** in Tampermonkey (RDNA4 Control 1.2 has a button for this under **Video**).
+- **YouTube live streams have no AV1**: they stay VP9 in every browser (on the card, as above).
+- **Check:** right-click the video -> **Stats for nerds**: the codec line shows `av01` (or `vp09`). RDNA4 Control -> Video shows
+  whether hardware AV1, the plug-in, Metal for Safari and the video driver for Safari are on.
+- **Limits:** at most 4096x2304; AV1 12-bit, 4:4:4 and superres streams, VP9 profile 1 / 3 (4:2:2, 4:4:4) and 12-bit go to software
+  decoding.
+- **Undo:** Applications -> RDNA4 -> **RDNA4 Uninstall** removes the plug-in and the Safari copies along with the rest of the driver.
+
+Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 decoder's) and the user script come from
+[wh0ami7/vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) (MIT, DrogaBox & Izzy).
+
+> **Türkçe:** Çekirdek sürücüsü 0.1.91 ile RX 9070 XT, AV1'i (8/10-bit, film grain, en fazla 4096x2304) kartta çözer; aynı eklenti
+> (`Navi48AV1Decoder.bundle` 0.2.1) VP9'u da (profil 0 / 2, 8/10-bit) Safari'nin GPU işleminde kartta çözer. `authenticated-root`
+> kapalıysa **Safari AV1, VP9 (YouTube canlı yayınları dahil) ve H.264 / HEVC'yi hiçbir ek şey gerekmeden kartta çözer.** Ölçümler:
+> YouTube'da (AV1) Safari'nin GPU işlemi ~%100'den %2,6 CPU'ya, WindowServer %30-46'dan %11'e; YouTube canlı yayında (VP9) GPU işlemi
+> %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
+> (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür, Safari
+> yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da VP9 zaten kartta çözülür; kullanıcı betiği yalnızca
+> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), eklenti sayfasında (Edge: `edge://extensions`, Chrome:
+> `chrome://extensions`) Tampermonkey -> Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
+> yayınlarında AV1 yoktur, VP9 kalır (o da kartta). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
+> 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.
