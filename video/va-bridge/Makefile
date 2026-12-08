@@ -4,7 +4,8 @@ export CLANG_MODULE_CACHE_PATH := $(TMPDIR)/clang-module-cache
 CC := xcrun clang
 # kernel ABI headers (vcn_service_abi.h): ref/kernel in the review tree, else the kernel source in this repo (AV1: 0.1.91+)
 KAMD ?= $(CURDIR)/../../kernel/navi48-bringup/src/amd
-BASE := -arch x86_64 -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -Iinclude -Iref/kernel -I$(KAMD)
+ARCH ?= x86_64
+BASE := -arch $(ARCH) -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -Iinclude -Iref/kernel -I$(KAMD)
 CFLAGS := $(BASE) -O2 -g -fvisibility=hidden
 SAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 CORE := h264_stream vp9_stream hevc_stream av1_stream av1_grain validate nv12 bridge
