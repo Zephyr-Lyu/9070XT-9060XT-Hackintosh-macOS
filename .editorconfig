@@ -1,0 +1,35 @@
+# https://editorconfig.org - the conventions the existing files already follow.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# C, C++ and Objective-C files mix tabs (older kernel files) and 4 spaces: keep each file's own.
+
+[*.{sh,py,rs,toml,yml,yaml,json}]
+indent_style = space
+
+[*.py]
+indent_size = 4
+
+[*.rs]
+indent_size = 4
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Imported code keeps its upstream formatting.
+[{kernel/dml/vendor/**,mesa/**,installer/third_party/**,port-0.0.982/**}]
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset
+insert_final_newline = unset
