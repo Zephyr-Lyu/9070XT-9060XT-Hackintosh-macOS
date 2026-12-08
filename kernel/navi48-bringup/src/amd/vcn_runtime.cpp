@@ -94,8 +94,8 @@ static void armTimerIn(uint32_t ms) {
 }
 static void armTimerSoon(){armTimerIn(5);}   // the first yield attempt
 static void armTimerRetry(){armTimerIn(50);}  // a yield that could not finish yet
-void yieldSet(bool on){
- if(on){
+void yieldSet(bool enable){
+ if(enable){
   if(!__atomic_exchange_n(&gYield,1u,__ATOMIC_ACQ_REL)){__atomic_store_n(&gYieldSince,nowUs(),__ATOMIC_RELEASE);AMDGPU_LOG("vcnrt","yield: requested by a display change");}
   armTimerSoon();
  }else if(__atomic_exchange_n(&gYield,0u,__ATOMIC_ACQ_REL)){__atomic_store_n(&gYieldReleasedUs,nowUs(),__ATOMIC_RELEASE);AMDGPU_LOG("vcnrt","yield: released");}

@@ -666,7 +666,7 @@ IOReturn dal_read_dpm_diag(const DeviceContext &dev, Navi48DpmDiag *out) {
             DalMsg m{};
             auto rc=dal_send_checked(dev,msg,param,&m,true,deadline);
             if(rc!=kIOReturnSuccess) {
-                result.rc=rc; result.fail_message=msg; result.fail_param=param; result.response=m.resp;
+                result.rc=(uint32_t)rc; result.fail_message=msg; result.fail_param=param; result.response=m.resp;
                 gDal.latch.stopped=true;
                 return false;
             }
@@ -678,7 +678,7 @@ IOReturn dal_read_dpm_diag(const DeviceContext &dev, Navi48DpmDiag *out) {
         cached.status=0; cached.channels=raw.channels;
         static_assert(sizeof(cached.rows)==sizeof(raw.rows),"DPM rows ABI");
         memcpy(cached.rows,raw.rows,sizeof(raw.rows));
-    } else if(!cached.rc) cached.rc=kIOReturnError;
+    } else if(!cached.rc) cached.rc=(uint32_t)kIOReturnError;
     *out=cached;
     return kIOReturnSuccess;
 }

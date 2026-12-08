@@ -72,8 +72,8 @@ struct Engine {
         out.error=RingError::Owner; return false;
     }
 // VCN45-BEGIN
-    bool checkedRead(uint32_t a,uint32_t *v){bool ok=io.read(io.ctx,a,v)&&*v!=UINT32_MAX;if(!ok)failed=true;return ok;}
-    bool checkedWrite(uint32_t a,uint32_t v){bool ok=io.write(io.ctx,a,v);if(!ok)failed=true;return ok;}
+    bool checkedRead(uint32_t addr,uint32_t *v){bool ok=io.read(io.ctx,addr,v)&&*v!=UINT32_MAX;if(!ok)failed=true;return ok;}
+    bool checkedWrite(uint32_t addr,uint32_t v){bool ok=io.write(io.ctx,addr,v);if(!ok)failed=true;return ok;}
 // VCN45-END
     bool read(R r,uint32_t &v) {
         if (!current()) return false;

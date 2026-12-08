@@ -32075,7 +32075,6 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // the identity read this switch retimes was already read-only, and OFF is 0.0.433's gfxsrc_pgm_profile byte
         // for byte apart from the always-on counters (`pgmid:`, printed on every read of this report whatever M is).
         const uint32_t m = (uint32_t)(arg >> 8);
-        int changed = 0;
         uint32_t mode = gXdPgmIdMode;
         const char *why = " (read only, unchanged)";
         // SMALLER (0.0.461 review) — ANY CHANGE REFUSED WHILE A CONTINUOUS ARM STANDS, the same reasoning as
@@ -32089,7 +32088,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             why = " *** REFUSED: a continuous arm stands ***";
         } else if (m == N48_PGMID_MODE_T || m == N48_PGMID_MODE_TM || m == N48_PGMID_MODE_SHADOW ||
                    m == N48_PGMID_MODE_SHADOW_M || m == N48_PGMID_MODE_OFF) {
-            mode = m; gXdPgmIdMode = m; changed = 1;
+            mode = m; gXdPgmIdMode = m;
             why = " - CHANGED BY THIS VERB";
         } else {
             st = 7;
@@ -34106,9 +34105,9 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // the counts. Both keep the `fence828:` prefix so a grep for either still finds both.
         {
             const n48_f828_watch &w = gXdF828.watch;
-            const uint32_t st = n48_f828_state(gXdF828.enabled, gXdF828.committed, &w);
-            HWLOG("fence828: VERDICT - %s.%s", n48_f828_state_name(st),
-                  st == N48_F828_ST_MATCHED || st == N48_F828_ST_MATCHED_REVERTED
+            const uint32_t verdict = n48_f828_state(gXdF828.enabled, gXdF828.committed, &w);
+            HWLOG("fence828: VERDICT - %s.%s", n48_f828_state_name(verdict),
+                  verdict == N48_F828_ST_MATCHED || verdict == N48_F828_ST_MATCHED_REVERTED
                       ? " EVER equalled ours: YES." : " EVER equalled ours: no.");
             HWLOG("fence828: VERDICT detail - owned slot %u VA %#llx (vram+%#llx), ours %#x, before the commit %#x, "
                   "Apple's own DATA_LO %#x; first match at poll %u of %u, %u match(es); reverted at poll %u; last read "

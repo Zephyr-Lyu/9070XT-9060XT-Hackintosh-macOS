@@ -64,5 +64,5 @@ int hdmi_edid_watch(void *nub,N48DispWatchFn,void *) {
 const N48DispOps4 gHdmiEdidOps={
     N48_DISP_OPS4_MAGIC,N48_DISP_ABI5,(uint32_t)sizeof(N48DispOps4),921u,0u,0u,
     op_snapshot,op_power,op_trace,hdmi_edid_row,hdmi_edid_set,hdmi_edid_state,
-    nullptr,hdmi_edid_conn,hdmi_edid_watch,{nullptr}
+    nullptr,hdmi_edid_conn,hdmi_edid_watch,nullptr
 };

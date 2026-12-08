@@ -4882,10 +4882,10 @@ uint32_t navi48_scanout_control(uint64_t arg, uint64_t *out, unsigned count) {
 			       cols, rows, cw, chh, g.width, g.height);
 			for (uint32_t r = 0; r < rows; r++) {
 				char hex[cols * 6 + 1];
-				for (uint32_t c = 0; c < cols; c++) {
+				for (uint32_t col = 0; col < cols; col++) {
 					uint64_t sr = 0, sg = 0, sb = 0, n = 0;
 					for (uint32_t y = r * chh; y < (r + 1) * chh; y += 3)
-						for (uint32_t x = c * cw; x < (c + 1) * cw; x += 3) {
+						for (uint32_t x = col * cw; x < (col + 1) * cw; x += 3) {
 							const uint32_t px = amdgpu::RBAR0_32(dev, fbOff + (uint64_t)y * g.rowBytes + (uint64_t)x * 4u);
 							sr += (px >> 16) & 0xffu; sg += (px >> 8) & 0xffu; sb += px & 0xffu; n++;
 						}
@@ -4897,7 +4897,7 @@ uint32_t navi48_scanout_control(uint64_t arg, uint64_t *out, unsigned count) {
 					if (cell) lit++;
 					if (luma > maxLuma) maxLuma = luma;
 					static const char hx[] = "0123456789abcdef";
-					for (unsigned k = 0; k < 6; k++) hex[c * 6 + k] = hx[(cell >> (20 - 4 * k)) & 0xfu];
+					for (unsigned k = 0; k < 6; k++) hex[col * 6 + k] = hx[(cell >> (20 - 4 * k)) & 0xfu];
 				}
 				hex[cols * 6] = 0;
 				N48LOG("scanout-thumb: #%llu row %02u %s", (unsigned long long)thumbSeq, r, hex);
@@ -8016,12 +8016,12 @@ void Navi48Bringup::runStages(uint32_t target) {
 		setProperty("Navi48,BoardBootState", static_cast<uint64_t>(board->state), 32);
 		setProperty("Navi48,BoardBootObservation", static_cast<uint64_t>(board->observation), 32);
 		setProperty("Navi48,BoardBootThermalReady", false);
-	} else if (const auto *board = amdgpu::smu_board_boot_series_record()) {
-		auto *data = OSData::withBytes(board, sizeof(*board));
+	} else if (const auto *seriesBoard = amdgpu::smu_board_boot_series_record()) {
+		auto *data = OSData::withBytes(seriesBoard, sizeof(*seriesBoard));
 		if (data) { setProperty("Navi48,BoardBootRecord", data); data->release(); }
 		setProperty("Navi48,BoardBootExport", data ? "copied-to-registry" : "allocation-failed");
-		setProperty("Navi48,BoardBootState", static_cast<uint64_t>(board->state), 32);
-		setProperty("Navi48,BoardBootObservation", static_cast<uint64_t>(board->observation), 32);
+		setProperty("Navi48,BoardBootState", static_cast<uint64_t>(seriesBoard->state), 32);
+		setProperty("Navi48,BoardBootObservation", static_cast<uint64_t>(seriesBoard->observation), 32);
 		setProperty("Navi48,BoardBootThermalReady", false);
 	}
 	setProperty("Navi48,SMU704CompatibilityResult",dev.smuOnline ? "mailbox-online-see-stage-result" : "offline-see-stage-result");
@@ -8191,7 +8191,7 @@ void Navi48Bringup::handleInterrupt(int count) {
 			switch (e[i].src_id) {
 			case 181: irqEop++;
 				sawEop = true; eopClient = e[i].client_id;
-				amdgpu::n1c_userq_eop(e[i].ring_id, e[i].src_data[0]);   // roadmap-4k160 0.0.819 (C5 / K1): counted only while the user-queue experiment runs
+				amdgpu::n1c_userq_eop((uint8_t)e[i].ring_id, e[i].src_data[0]);   // roadmap-4k160 0.0.819 (C5 / K1): counted only while the user-queue experiment runs
 				break;   // CP end-of-pipe
 			case 49:  irqOther++;
 				if (e[i].client_id == 0x0a) { sawTrap = true; trapClient = e[i].client_id; }
@@ -9488,11 +9488,11 @@ void Navi48Bringup::nativeBoot() {
 		if (want && c && plug && !hdmi && !dp2 && !mainOnC)
 			for (unsigned i = 0; i < 30 && !edid; ++i) { if ((edid = nb_framebuffer_ready(pci, "EDID,DDC2"))) break; IOSleep(100); }
 		hdmic = want && c && plug && edid && !hdmi && !dp2 && !mainOnC;
-		const char *why = !c ? "no HDMI connector on PHY C / ddc 2 / hpd 3 in the route table" : !plug ? "the connector is empty" :
+		const char *hdmicWhy = !c ? "no HDMI connector on PHY C / ddc 2 / hpd 3 in the route table" : !plug ? "the connector is empty" :
 		                  mainOnC ? "the main display is on that link" : (hdmi || dp2) ? "another second display was chosen" :
 		                  !want ? "off (NVRAM navi48-hdmic=1 turns it on; on by default with the RX 9060 XT desktop step unless navi48-nohdmic=1)" : !edid ? "plugged, but no EDID read over DDC2" : "the second display";
-		setProperty("Navi48,HdmiC", why);
-		if (c) N48LOG("native-boot: HDMI on PHY C (ddc 2, hpd 3): %s", why);
+		setProperty("Navi48,HdmiC", hdmicWhy);
+		if (c) N48LOG("native-boot: HDMI on PHY C (ddc 2, hpd 3): %s", hdmicWhy);
 	}
 	setProperty("Navi48,SecondSlot", dp2Idle ? "idle at boot: no display; published offline, lit at the first hot-plug (navi48-dp2idle=1)" : dp2 ? "a display at boot" : "none");
 	if (dp2) {      // 873 / 874 (S3c step 3): the base-timing switch (NVRAM navi48-dp2base = a CTA video code, e.g. 4 = 1280x720@60; 254 = the typed 1080p60 bring-up; absent / 0 = the EDID's preferred timing)
@@ -9669,9 +9669,9 @@ void Navi48Bringup::nativeBoot() {
 			// 0.1.24, levels 3..5: pipe 0 raster / the main link / the plane, lit by us (dcn/navi48_coldlight.inc). Always a stop:
 			// the activation on top of the re-created state is the next increment.
 			{
-				static char note[420];      // single flight: the late start runs once
-				const uint32_t crc = n48dcn::coldLightRun(gS3LightLevel, note, sizeof note);
-				setProperty("Navi48,ColdLightPipe", note);
+				static char lightNote[420];      // single flight: the late start runs once
+				const uint32_t crc = n48dcn::coldLightRun(gS3LightLevel, lightNote, sizeof lightNote);
+				setProperty("Navi48,ColdLightPipe", lightNote);
 				setProperty("Navi48,ColdLightStop", crc ? "levels 3..5: the cold light stopped with an error (Navi48,ColdLightPipe)" : "levels 3..5: stopped after the requested level, as planned");
 				if (crc != 0u || gS3LightLevel <= 5u) {
 					N48LOG("coldlight: STOPPED after level %u (result %u)", gS3LightLevel, crc);

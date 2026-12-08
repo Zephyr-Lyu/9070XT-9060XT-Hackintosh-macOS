@@ -1097,7 +1097,7 @@ uint32_t vbl(uint64_t arg, uint64_t *out, unsigned outCount) {
 		                             (uint64_t)gDcn.srcKind << 4 | (uint64_t)gDcn.srcInst;
 		if (outCount > 12) out[12] = gDcn.srcEnabled ? gDcn.enabledAtNs : 0;
 	}
-	return (rc == DCN41_OK) ? 0u : (uint32_t)(0x80u | (uint32_t)(-rc & 0x7fu));
+	return (rc == DCN41_OK) ? 0u : (uint32_t)(0x80u | ((uint32_t)-rc & 0x7fu));
 }
 
 

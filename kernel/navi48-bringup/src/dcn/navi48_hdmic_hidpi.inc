@@ -65,5 +65,5 @@ int hdmic_state(void *nub, uint32_t *now, uint32_t *flags) {
 }
 const N48DispOps4 gHdmicOps4 = {
     N48_DISP_OPS4_MAGIC, N48_DISP_ABI4, (uint32_t)sizeof(N48DispOps4), 1105u, 0u, 0u,
-    op_snapshot, op_power, op_trace, hdmic_row, hdmic_set, hdmic_state, nullptr, nullptr, nullptr, { nullptr }
+    op_snapshot, op_power, op_trace, hdmic_row, hdmic_set, hdmic_state, nullptr, nullptr, nullptr, nullptr
 };

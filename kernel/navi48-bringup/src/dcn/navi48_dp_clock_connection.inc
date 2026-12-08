@@ -131,7 +131,7 @@ struct Dp160ClockConnection {
   N48LOG("DP160 clock cancel: ok %u state %u first %u cancel-first %u complete %u rest DISP %u DPP %u kHz floor/dto %u/%u reply 0x%x",
    ok,(unsigned)report.state,(unsigned)report.first,(unsigned)report.cancelFirst,report.cancelComplete,
    report.restDispKHz,report.restDppKHz,report.cancelFloorAttempts,report.cancelDtoAttempts,report.lastRawReply);
-  if(ok)gDpTransport.modes.qualifications&=~DCN41_DP_MS_Q_CLOCKS;
+  if(ok)gDpTransport.modes.qualifications&=~(uint32_t)DCN41_DP_MS_Q_CLOCKS;
   else if(!failed)fault(this,n48shared::Fault::Return60);
   return ok;
  }
