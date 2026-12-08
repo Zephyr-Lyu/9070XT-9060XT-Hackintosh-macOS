@@ -9,7 +9,7 @@ API_AVAILABLE(macos(26.0))
 - (NSString *)name {return binaryName;}
 - (MTLFunctionType)functionType {return function.functionType;}
 @end
-static NSString *n48_mesh_air(id fn,NSError **error);
+N48_SHARED NSString *n48_mesh_air(id fn,NSError **error);
 typedef struct {const void *request;size_t length;uint8_t *blob,*meta;size_t blobLen,metaLen;int rc;char why[512];} N48M102BinaryJob;
 static n48x_xlib n48_m102_binary_lib;
 static int (*n48_m102_binary_translate)(const uint8_t *,size_t,uint8_t **,size_t *,uint8_t **,size_t *,char *,size_t);

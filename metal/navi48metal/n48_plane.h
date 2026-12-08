@@ -1,5 +1,5 @@
 // n48_plane.h: P2 "multi-plane IOSurface textures" - the pure geometry / validation of one plane of an IOSurface (host-testable, no Apple or Vulkan types).
-// Navi48Device.m's -[N48Texture initWithDevice:descriptor:iosurface:plane:error:] feeds it the plane's own geometry (IOSurfaceGet*OfPlane) and the plane's byte
+// Navi48Texture.m's -[N48Texture initWithDevice:descriptor:iosurface:plane:error:] feeds it the plane's own geometry (IOSurfaceGet*OfPlane) and the plane's byte
 // offset inside the imported allocation (IOSurfaceGetBaseAddressOfPlane - IOSurfaceGetBaseAddress). Test: test-plane.c.
 //   pc 0 : a surface that reports no planes (the plane-0 geometry is the surface's own); pc 1 : a one-plane surface; both accept only plane 0 (today's rule).
 //   pc >= 2: bi-planar / tri-planar; plane p < pc is accepted when its geometry matches the descriptor.

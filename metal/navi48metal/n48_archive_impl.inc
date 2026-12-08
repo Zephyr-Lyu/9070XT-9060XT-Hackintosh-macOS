@@ -76,7 +76,7 @@ static NSData *n48ar_key(id descriptor) {
 }
 @property(atomic,copy) NSString *label;
 @end
-static BOOL n48ar_check(id dev,id descriptor,NSUInteger options,NSError **error) {
+BOOL n48ar_check(id dev,id descriptor,NSUInteger options,NSError **error) {
     if (!(options & MTLPipelineOptionFailOnBinaryArchiveMiss)) return YES;
     NSData *key=n48ar_key(descriptor);
     NSArray *archives=descriptor && [descriptor respondsToSelector:@selector(binaryArchives)] ? [descriptor binaryArchives] : nil;

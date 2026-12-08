@@ -44,6 +44,34 @@ make -C kernel/navi48-bringup all BUILD=build MKSDK=/path/to/MacKernelSDK
 Each component folder has its own `Makefile` or `build.sh` (the Metal bundle: `metal/navi48metal/build.sh`,
 which builds `libn48xlate.dylib` from `translator/metal2vulkan` and takes the RADV library from `N48_RADV_LIB`).
 
+### Sources of the Metal bundle
+
+`metal/navi48metal/SOURCES` lists the Objective-C files of `Navi48Metal.bundle` in link order; `build.sh`
+compiles each to an object and links them.
+
+| File | What it holds |
+|---|---|
+| `Navi48Internal.h` | every declaration the files share: includes, macros, types, class interfaces, and the declaration of each name that more than one file uses (`N48_SHARED` = visible inside the bundle only) |
+| `Navi48Core.m` | shared helpers and state: logging, switches, the RADV device, queues, pools, caches, the display path |
+| `Navi48Buffer.m`, `Navi48Texture.m` | `MTLBuffer`; `MTLTexture` and the IOSurface imports |
+| `Navi48HeapSampler.m` | `MTLHeap`, `MTLSamplerState`, `MTLDepthStencilState`, fences |
+| `Navi48Pipelines.m` | shader translation, linked functions, libraries, reflection, render and compute pipeline states |
+| `Navi48CommandBuffer.m` | `MTLCommandQueue` and `MTLCommandBuffer` (encode, commit, present) |
+| `Navi48RenderEncoder.m`, `Navi48ComputeBlit.m` | the render encoder; the compute and blit encoders |
+| `Navi48Metal4.m` | Metal 4 objects: registry, argument tables, residency sets |
+| `Navi48Device.m` | the `MTLDevice` itself (the bundle's principal class) and argument encoders |
+| `Navi48Features.m` | feature modules implemented in `.inc` files (mesh, tessellation, ray tracing, counters) |
+
+Two rules keep the files one program:
+
+- A function or variable used by more than one file is defined once, without `static`, and declared in
+  `Navi48Internal.h` with `N48_SHARED`.
+- State must have one copy. A `static` variable in a header that every file includes would exist once per file,
+  and a file that only reads it would never see another file's write. Such a variable is declared
+  `N48_SHARED extern` under `#ifdef N48_SHARED` (with the `static` form under `#else`, for a host test that
+  includes the header alone) and defined in one file. `make lint` checks the sources for this
+  (`tools/dev/check-metal-state.py`), and `build.sh` checks the objects (`metal/navi48metal/check-parts.sh`).
+
 Tests run on any Mac and never touch the GPU:
 
 ```bash

@@ -1,5 +1,5 @@
 // n48_gate.h - the pure half of the bundle's load policy outside WindowServer (GPU-apps stage G4, kext 0.0.640).
-// No Metal, no IOKit, no I/O: host test test-gate.c compiles this very header and drives the very functions Navi48Device.m calls (n48_admit, n48_pc_open, n48_fallback_ok).
+// No Metal, no IOKit, no I/O: host test test-gate.c compiles this very header and drives the very functions the bundle sources call (n48_admit, n48_pc_open, n48_fallback_ok).
 //
 // Three kinds of process load the bundle (every Metal-enumerating process does):
 //   WS    WindowServer (getprogname() == "WindowServer"). Today's rules, bit for bit: the safety gates only decline on a POSITIVE reading.

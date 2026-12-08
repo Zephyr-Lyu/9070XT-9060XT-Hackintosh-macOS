@@ -1,4 +1,4 @@
-// n48_pool.h: P1 "memory pooling" decisions as plain C (no Vulkan, no Foundation; host test: test-pool.c). Navi48Device.m does the Vulkan calls and holds ONE mutex
+// n48_pool.h: P1 "memory pooling" decisions as plain C (no Vulkan, no Foundation; host test: test-pool.c). Navi48Core.m does the Vulkan calls and holds ONE mutex
 // around every call into this header. Time is a parameter (ns) so the tests control it.
 //
 //  (a) FENCE.  `submitted` is a monotonic serial taken when a command buffer is handed to vkQueueSubmit; `completed` is the highest S such that every command buffer

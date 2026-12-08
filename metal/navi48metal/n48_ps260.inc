@@ -7,11 +7,11 @@
 // Page sizes 16 / 64 / 256 KiB (the kernel maps 4 KiB pages; RADV binds any range). Textures are not covered here.
 // Off: /private/tmp/n48m-nops260 (the device is then created without the sparse features and supportsPlacementSparse answers NO).
 
-static NSUInteger n48ps_page_bytes(NSInteger p) {
+NSUInteger n48ps_page_bytes(NSInteger p) {
     switch (p) { case 101: return 16384; case 102: return 65536; case 103: return 262144; default: return 0; }
 }
 // The device has the features and the kernel maps PRT ranges: a 64 KiB sparse buffer can be created. Asked once.
-static BOOL n48ps_ok(void) {
+BOOL n48ps_ok(void) {
     static _Atomic int v = -1;
     int cur = atomic_load(&v);
     if (cur >= 0) return cur == 1;
@@ -66,7 +66,7 @@ static N48PSState *n48ps_state(id buf) { return [buf isKindOfClass:[N48Buffer cl
 }
 @end
 
-static id<MTLBuffer> n48ps_new_buffer(id dev, NSUInteger length, MTLResourceOptions options, NSInteger ps) {
+id<MTLBuffer> n48ps_new_buffer(id dev, NSUInteger length, MTLResourceOptions options, NSInteger ps) {
     const NSUInteger page = n48ps_page_bytes(ps);
     const unsigned sm = (unsigned)((options >> 4) & 0xF);
     if (!length || !page || sm != 2 || length > ((NSUInteger)1 << 38)) {
@@ -114,7 +114,7 @@ static void n48ps_on_schedule(dispatch_queue_t schedule, dispatch_group_t pendin
     });
 }
 // Validation on the caller's thread (a refusal returns the reason); the binding itself on the schedule.
-static NSString *n48ps_update_buffer(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLBuffer> buffer, id<MTLHeap> heap,
+NSString *n48ps_update_buffer(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLBuffer> buffer, id<MTLHeap> heap,
                                      const MTL4UpdateSparseBufferMappingOperation *ops, NSUInteger count) API_AVAILABLE(macos(26.0)) {
     N48PSState *st = n48ps_state(buffer);
     if (!st) return @"updateBufferMappings: not a placement sparse buffer of this device";
@@ -162,7 +162,7 @@ static NSString *n48ps_update_buffer(dispatch_queue_t schedule, dispatch_group_t
     });
     return nil;
 }
-static NSString *n48ps_copy_buffer(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLBuffer> src, id<MTLBuffer> dst,
+NSString *n48ps_copy_buffer(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLBuffer> src, id<MTLBuffer> dst,
                                    const MTL4CopySparseBufferMappingOperation *ops, NSUInteger count) API_AVAILABLE(macos(26.0)) {
     N48PSState *ss = n48ps_state(src), *ds = n48ps_state(dst);
     if (!ss || !ds) return @"copyBufferMappings: not placement sparse buffers of this device";
@@ -212,10 +212,10 @@ static NSString *n48ps_copy_buffer(dispatch_queue_t schedule, dispatch_group_t p
 typedef struct { VkDeviceMemory mem; uint64_t off; } n48pst_ent;
 static const char n48pst_key = 0;
 static N48PSTex *n48pst_state(id t) { return t ? objc_getAssociatedObject(t, &n48pst_key) : nil; }
-static NSUInteger n48pst_first_tail(id t) { N48PSTex *s = n48pst_state(t); return s ? MIN(s->tailFirst, s->levels) : 0; }
-static NSUInteger n48pst_tail_size(id t) { N48PSTex *s = n48pst_state(t); return s && s->tailFirst < s->levels ? (NSUInteger)s->tailSize : 0; }
-static BOOL n48pst_is(id t) { return n48pst_state(t) != nil; }
-static NSString *n48pst_check(NSUInteger page, unsigned long type, unsigned samples, BOOL isDS, BOOL bc) {
+NSUInteger n48pst_first_tail(id t) { N48PSTex *s = n48pst_state(t); return s ? MIN(s->tailFirst, s->levels) : 0; }
+NSUInteger n48pst_tail_size(id t) { N48PSTex *s = n48pst_state(t); return s && s->tailFirst < s->levels ? (NSUInteger)s->tailSize : 0; }
+BOOL n48pst_is(id t) { return n48pst_state(t) != nil; }
+NSString *n48pst_check(NSUInteger page, unsigned long type, unsigned samples, BOOL isDS, BOOL bc) {
     (void)bc;
     if (access("/private/tmp/n48m-nopst261", F_OK) == 0) return @"placement sparse textures are off (/private/tmp/n48m-nopst261)";
     if (page != 65536 && page != 262144) return @"placement sparse textures take 64 KiB or 256 KiB pages here (the GPU's sparse block is 64 KiB)";
@@ -227,7 +227,7 @@ static NSString *n48pst_check(NSUInteger page, unsigned long type, unsigned samp
 static uint64_t n48pst_key_of(NSUInteger level, NSUInteger slice, NSUInteger x, NSUInteger y, NSUInteger z) {
     return ((uint64_t)level << 58) | ((uint64_t)(slice & 0x3FFF) << 44) | ((uint64_t)(x & 0x3FFF) << 30) | ((uint64_t)(y & 0x7FFF) << 15) | (uint64_t)(z & 0x7FFF);
 }
-static BOOL n48pst_setup(id tex, VkImage img, NSUInteger page, NSUInteger w, NSUInteger h, NSUInteger depth, NSUInteger levels, NSUInteger layers) {
+BOOL n48pst_setup(id tex, VkImage img, NSUInteger page, NSUInteger w, NSUInteger h, NSUInteger depth, NSUInteger levels, NSUInteger layers) {
     PFN_vkGetImageSparseMemoryRequirements req = vkGetDeviceProcAddr ? (PFN_vkGetImageSparseMemoryRequirements)vkGetDeviceProcAddr(N48R.dev, "vkGetImageSparseMemoryRequirements") : NULL;
     if (!req) return NO;
     uint32_t n = 4; VkSparseImageMemoryRequirements r[4]; req(N48R.dev, img, &n, r);
@@ -286,7 +286,7 @@ static NSString *n48pst_region_ok(N48PSTex *s, MTLRegion rg, NSUInteger level, N
         return [NSString stringWithFormat:@"tile region outside level %lu's %lux%lux%lu tiles", (unsigned long)level, (unsigned long)g.width, (unsigned long)g.height, (unsigned long)g.depth];
     return nil;
 }
-static NSString *n48pst_update(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLTexture> texture, id<MTLHeap> heap,
+NSString *n48pst_update(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLTexture> texture, id<MTLHeap> heap,
                                const MTL4UpdateSparseTextureMappingOperation *ops, NSUInteger count) API_AVAILABLE(macos(26.0)) {
     N48PSTex *s = n48pst_state(texture);
     if (!s) return @"updateTextureMappings: not a placement sparse texture of this device (views are refused)";
@@ -335,7 +335,7 @@ static NSString *n48pst_update(dispatch_queue_t schedule, dispatch_group_t pendi
     });
     return nil;
 }
-static NSString *n48pst_copy(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLTexture> src, id<MTLTexture> dst,
+NSString *n48pst_copy(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLTexture> src, id<MTLTexture> dst,
                              const MTL4CopySparseTextureMappingOperation *ops, NSUInteger count) API_AVAILABLE(macos(26.0)) {
     N48PSTex *ss = n48pst_state(src), *ds = n48pst_state(dst);
     if (!ss || !ds) return @"copyTextureMappings: not placement sparse textures of this device";

@@ -31,6 +31,12 @@ NOTE = re.compile(r"\s*## .*$")
 # otool names a register displacement after any symbol whose address happens to equal it ("sym(%rbx)"); with the
 # addresses moved, that name is noise. A rip-relative operand is a real reference and keeps its name.
 DISP = re.compile(r"[\w$.]+(?=\(%r(?!ip\)))")
+# The compiler numbers local data per translation unit ("_useHeap:.once_.3065", l_.str.12, _OBJC_SELECTOR_REFERENCES_.35).
+# After a split the numbers change although the data is the same; where the disassembler says what the operand is
+# (a selector, a string, a class), that is what gets compared, and the number is dropped.
+KEEP = re.compile(r"## (Objc cfstring ref: |Objc class ref: |literal pool for: )(.*)$")
+RIP = re.compile(r"(?<![\w$.])(0x[0-9a-f]+)\(%rip\)")
+NUMBERED = re.compile(r"(?<![0-9a-fx$-])(?<!cold)\.\d+(?=\W|$)")
 
 
 def unlink(text):
@@ -48,18 +54,55 @@ def binary(path):
     return path
 
 
+def selectors(path):
+    """address of every Objective-C selector reference -> the selector (empty for a binary without them)"""
+    out = subprocess.run(["otool", "-l", path], check=True, capture_output=True, text=True).stdout
+    segs = [(int(a, 16), int(z, 16), int(o)) for a, z, o in re.findall(r"cmd LC_SEGMENT_64.*?vmaddr (0x[0-9a-f]+)\s+vmsize (0x[0-9a-f]+)\s+fileoff (\d+)", out, flags=re.S)]
+    m = re.search(r"sectname __objc_selrefs.*?addr (0x[0-9a-f]+)\s+size (0x[0-9a-f]+)\s+offset (\d+)", out, flags=re.S)
+    if not m:
+        return {}
+    addr, size, off = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3))
+    with open(path, "rb") as f:
+        data = f.read()
+    refs = {}
+    for k in range(0, size, 8):
+        v = int.from_bytes(data[off + k:off + k + 8], "little")
+        v &= 0xFFFFFFFFF if v >> 36 else 0xFFFFFFFFFFFFFFFF      # a chained fixup keeps the target in its low 36 bits
+        for a, z, o in segs:
+            if a <= v < a + z:
+                at = o + v - a
+                refs[addr + k] = data[at:data.index(b"\0", at)].decode("utf-8", "replace")
+    return refs
+
+
 def functions(path, bodies=False):
-    out = subprocess.run(["otool", "-tvV", binary(path)], check=True, capture_output=True, text=True).stdout
+    path = binary(path)
+    sel = selectors(path)
+    lines = subprocess.run(["otool", "-tvV", path], check=True, capture_output=True, text=True).stdout.splitlines()[1:]
+    if sel:    # a selector is loaded by address: put its name there, so that the name is what gets compared
+        nxt = None
+        for k in range(len(lines) - 1, -1, -1):
+            parts = lines[k].split(None, 1)
+            if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{16}", parts[0]):
+                m = RIP.search(parts[1]) if nxt is not None else None
+                if m and nxt + int(m.group(1), 16) in sel:
+                    lines[k] = parts[0] + "\t" + parts[1][:m.start()] + "<selector " + sel[nxt + int(m.group(1), 16)] + ">(%rip)" + parts[1][m.end():]
+                nxt = int(parts[0], 16)
     funcs, name, body = {}, None, []
-    for line in out.splitlines()[1:]:
+    for line in lines:
         if line.endswith(":") and not line.startswith(("\t", " ", "0")):
             if name is not None:
                 funcs[name] = body
-            name, body = unlink(line[:-1]), []
+            name, body = NUMBERED.sub("", unlink(line[:-1])), []
             continue
         parts = line.split(None, 1)   # address, then the instruction
         if len(parts) == 2:
-            body.append(DISP.sub("", NOTE.sub("", unlink(STAMP.sub('"<stamp>"', ADDR.sub("", parts[1]))))))
+            ins = unlink(STAMP.sub('"<stamp>"', ADDR.sub("", parts[1])))
+            what = KEEP.search(ins)
+            ins = NUMBERED.sub("", DISP.sub("", NOTE.sub("", ins)))
+            if what:   # the operand's label is a per-file number: compare what it refers to
+                ins = re.sub(r"[\w$.]+\(%rip\)", "<" + what.group(1).rstrip(": ") + ">(%rip)", ins) + "  ## " + what.group(2)
+            body.append(ins)
     if name is not None:
         funcs[name] = body
     # local labels that the compiler numbers per translation unit (ltmp0, l_.str...) are not functions

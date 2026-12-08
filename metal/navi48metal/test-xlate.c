@@ -1,13 +1,13 @@
-// test-xlate.c: n48_xlate.h (bundle 14, in-process shader translation; an internal design note section 1) on the host, plus source pins that tie the REAL Navi48Device.m to it.
-// Build/run on the host Mac (from this directory; argv[1] = the directory holding Navi48Device.m and n48_xlate.h, default "."; argv[2] = autotranslate/overrides.txt, default ../autotranslate/overrides.txt):
+// test-xlate.c: n48_xlate.h (bundle 14, in-process shader translation; an internal design note section 1) on the host, plus source pins that tie the REAL bundle sources to it.
+// Build/run on the host Mac (from this directory; argv[1] = the directory holding the bundle sources and n48_xlate.h, default "."; argv[2] = autotranslate/overrides.txt, default ../autotranslate/overrides.txt):
 //   cc -O1 -Wall -Wextra -Werror -DN48X_TESTHOOKS -o /tmp/test-xlate test-xlate.c && /tmp/test-xlate .
-// test-b14-plant.sh plants breaks in the REAL n48_xlate.h, Navi48Device.m and the fork's Rust and demands that this suite (or the fork's cargo tests) FAIL on each.
+// test-b14-plant.sh plants breaks in the REAL n48_xlate.h, the bundle sources and the fork's Rust and demands that this suite (or the fork's cargo tests) FAIL on each.
 // Covers:
 //   T1  every combination of n48x_applies; the kill-file and environment readers; the side-directory rule; the cache key (every part of it matters) and the path builders; the size caps; the crash-marker
 //       plan table and the real marker files (create, probe, promote, sweep); the least-recently-used trim (the pure decision and the real directory); the override table against overrides.txt;
 //       the Mach-O UUID reader; the reader's candidate order; the worker thread's stack; one job's order of operations (marker, meta before spv, .fail, caps); the engine (timeout, sharing, late install)
 //   T4  crash guard: a child process that dies mid-translation (the test-only _exit hook) leaves the marker; the next run skips the sha and never calls the translator; a new key retries
-//   G   source pins on Navi48Device.m: the gate call, the lookup order, the side-directory skip, the worker stack, the order of the miss branches, the LINKAGE IGNORED lines
+//   G   source pins on the bundle sources: the gate call, the lookup order, the side-directory skip, the worker stack, the order of the miss branches, the LINKAGE IGNORED lines
 // (T2/T3/T5 are the fork's cargo tests and test-xlate-corpus.sh.)
 #define _DARWIN_C_SOURCE
 #include <stdio.h>
@@ -20,6 +20,7 @@
 #include <sys/time.h>
 #include <mach-o/dyld.h>
 #include "n48_xlate.h"
+#include "n48_test_source.h"
 
 static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; if (!ok_) { fails++; printf("FAIL: %s\n", name); } } while (0)
@@ -505,12 +506,12 @@ int main(int argc, char **argv) {
         CHECK("spawn: the default secondary-thread stack is far smaller (this is what the 64 MiB avoids)", def < (size_t)8u << 20);
     }
 
-    // ===== G source pins on Navi48Device.m =====
+    // ===== G source pins on the bundle sources =====
     {
-        char *src = slurp(dir, "Navi48Device.m");
-        CHECK("Navi48Device.m is readable", src != NULL);
+        char *src = n48_bundle_source(dir);
+        CHECK("the bundle sources are readable", src != NULL);
         if (src) {
-            const char *act = fn_start(src, "static BOOL n48x_active(void) {");
+            const char *act = fn_start(src, "BOOL n48x_active(void) {");
             const char *actEnd = act ? strstr(act, "\n}\n") : NULL;
             CHECK("G: n48x_active calls n48x_applies with WindowServer first, then admitted, the root-allow tool, N48M_TEST_INPROC, the kill file and the environment",
                   has(act, actEnd, "n48x_applies(n48_is_ws(), atomic_load(&n48_app_admitted), n48_allow(), n48x_test_inproc(), N48XL.killed, N48XL.envDirty)"));
@@ -533,7 +534,7 @@ int main(int argc, char **argv) {
                   has(su, suEnd, "n48x_file_uuid(n48x_xlib_path().fileSystemRepresentation, xl)") && has(su, suEnd, "n48x_override_hash(ov)") && has(su, suEnd, "n48x_key(key, xl, rd, ov, osv)") && has(su, suEnd, "_dyld_get_shared_cache_uuid(cu)") &&
                   has(su, suEnd, "sysctlbyname(\"kern.osversion\""));
             CHECK("G: the user cache directory is set up by n48x_user_dir after admission, not inside n48_spv_dirs' dispatch_once", has(src, NULL, "static NSString *n48x_user_dir(void) {\n    if (!n48x_active()) return nil;") && !has(dirs, strstr(dirs, "dispatch_once(&o, ^{"), "n48x_user_dir"));
-            const char *tf = fn_start(src, "static BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {");
+            const char *tf = fn_start(src, "BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {");
             const char *tfEnd = tf ? strstr(tf, "\n}\n") : NULL;
             CHECK("G: the engine's worker gets N48X_WORKER_STACK (64 MiB)", has(tf, tfEnd, "n48x_engine_init(&N48XL.eng, NULL, NULL, rl, n48x_xlib_path().fileSystemRepresentation, N48X_WORKER_STACK);"));
             CHECK("G: the wait obeys the 3-strike rule of n48_gate.h", has(tf, tfEnd, "n48g_sync_allowed(&N48XL.sw)") && has(tf, tfEnd, "n48g_sync_result(&N48XL.sw, 1)") && has(tf, tfEnd, "n48g_sync_result(&N48XL.sw, 0)") && has(tf, tfEnd, "N48G_SYNC_WAIT_MS"));

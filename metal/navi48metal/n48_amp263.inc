@@ -10,7 +10,7 @@ static void *n48amp263_worker(void *opaque) {
     job->rc = n48amp263_translate(job->request, job->length, &job->blob, &job->blobLen, &job->meta, &job->metaLen, job->why, sizeof job->why);
     return NULL;
 }
-static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error) {
+N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error) {
 #define AMP_BAD(msg) do { if (error) *error = n48_err(263, (msg)); return nil; } while (0)
     MTLRenderPipelineDescriptor *d = objc_getAssociatedObject(base, &n48amp263_key);
     if (!d || d.maxVertexAmplificationCount < count) AMP_BAD(@"pipeline maxVertexAmplificationCount below the encoder's count");

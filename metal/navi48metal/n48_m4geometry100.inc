@@ -15,7 +15,7 @@ static id n48_m100_matrix_pipeline(id device,NSString **reason) {
         objc_setAssociatedObject(device,&n48_m100_matrix_key,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return p;
     }
 }
-static id n48_m100_geometry_plan(id device,id value,BOOL encode,id cb,NSString **reason) {
+id n48_m100_geometry_plan(id device,id value,BOOL encode,id cb,NSString **reason) {
     if(@available(macOS 26.0,*)) {
         N48M100Geometry *d=value;
         // Size/shape metadata includes transform presence. NO never snapshots a

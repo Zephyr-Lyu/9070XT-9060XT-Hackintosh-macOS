@@ -13,21 +13,30 @@
 #define N48CRC_MAXROWS 64
 #define N48CRC_DEFAULT_STEP 64
 
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern uint32_t n48crc_tab[8][256];
+#else
+static uint32_t n48crc_tab[8][256];   // slicing-by-8 tables, filled on first use
+#endif
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern int n48crc_init;
+#else
+static int n48crc_init;
+#endif
 static inline uint32_t n48crc32(uint32_t crc, const void *p, size_t n) {   // incremental: pass 0 first, feed the result back. Slicing-by-8 (little-endian hosts only: x86_64, arm64)
-    static uint32_t tab[8][256]; static int init;
-    if (!init) {
-        for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; tab[0][i] = c; }
-        for (uint32_t i = 0; i < 256; i++) for (int t = 1; t < 8; t++) tab[t][i] = (tab[t - 1][i] >> 8) ^ tab[0][tab[t - 1][i] & 0xFF];
-        init = 1;
+    if (!n48crc_init) {
+        for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; n48crc_tab[0][i] = c; }
+        for (uint32_t i = 0; i < 256; i++) for (int t = 1; t < 8; t++) n48crc_tab[t][i] = (n48crc_tab[t - 1][i] >> 8) ^ n48crc_tab[0][n48crc_tab[t - 1][i] & 0xFF];
+        n48crc_init = 1;
     }
     const uint8_t *b = (const uint8_t *)p; crc = ~crc;
     while (n >= 8) {
         uint32_t lo, hi; memcpy(&lo, b, 4); memcpy(&hi, b + 4, 4); lo ^= crc;
-        crc = tab[7][lo & 0xFF] ^ tab[6][(lo >> 8) & 0xFF] ^ tab[5][(lo >> 16) & 0xFF] ^ tab[4][lo >> 24] ^
-              tab[3][hi & 0xFF] ^ tab[2][(hi >> 8) & 0xFF] ^ tab[1][(hi >> 16) & 0xFF] ^ tab[0][hi >> 24];
+        crc = n48crc_tab[7][lo & 0xFF] ^ n48crc_tab[6][(lo >> 8) & 0xFF] ^ n48crc_tab[5][(lo >> 16) & 0xFF] ^ n48crc_tab[4][lo >> 24] ^
+              n48crc_tab[3][hi & 0xFF] ^ n48crc_tab[2][(hi >> 8) & 0xFF] ^ n48crc_tab[1][(hi >> 16) & 0xFF] ^ n48crc_tab[0][hi >> 24];
         b += 8; n -= 8;
     }
-    while (n--) crc = tab[0][(crc ^ *b++) & 0xFF] ^ (crc >> 8);
+    while (n--) crc = n48crc_tab[0][(crc ^ *b++) & 0xFF] ^ (crc >> 8);
     return ~crc;
 }
 

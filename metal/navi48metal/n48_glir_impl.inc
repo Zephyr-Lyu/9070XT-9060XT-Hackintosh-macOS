@@ -27,9 +27,21 @@ typedef struct {
     int ready;
     char error[256];
 } n48glir_api;
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern n48glir_api n48glir_lib;
+#else
 static n48glir_api n48glir_lib;
+#endif
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern pthread_once_t n48glir_once;
+#else
 static pthread_once_t n48glir_once = PTHREAD_ONCE_INIT;
+#endif
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern pthread_mutex_t n48glir_mu;
+#else
 static pthread_mutex_t n48glir_mu = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static void n48glir_load(void) {
     n48glir_api *a = &n48glir_lib;
     a->llvm = dlopen(N48GLIR_LLVM, RTLD_NOW | RTLD_LOCAL);

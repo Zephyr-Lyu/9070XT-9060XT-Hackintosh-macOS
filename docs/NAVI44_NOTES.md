@@ -341,7 +341,7 @@ A user's report with rc6x-test (Sapphire RX 9060 XT, 2560 x 1440 main on Display
   - Metal 249: after a revoke whose re-read shows no change, the table is pending for at most 3 s; while pending a surface of no
     known display size re-reads it after 20 ms instead of 500 ms. The first read that shows a change ends the pending state
     (`n48x_geom_pending`, `n48x_geom_refresh_due_p`, `n48x_geom_pend_next` in `n48_m6x.h`; `n48x_revoke_finish_locked` and
-    `n48x_geom_refresh_locked` in `Navi48Device.m`). Test `metal/navi48metal/test-geom249.c`.
+    `n48x_geom_refresh_locked` in `Navi48Core.m`). Test `metal/navi48metal/test-geom249.c`.
   - With Metal 248 the way round is 2560 x 1440 first, then 3840 x 2400.
 - Fault 2, AV1 and the other codecs decoded in software, graphics slow. NOT the size of the second plane: the 1080p plane check
   named as a known gap above belongs to the RX 9070 XT's 160 Hz power bracket (`amd/vcn55_dcn.inc`, `amd/vcn60_dcn.inc`). A card

@@ -1,13 +1,3 @@
-/* M95: opaque API table IDs. These identify direct M4 table bindings, not BDA
- * pointers that a shader may load from arbitrary argument-buffer memory. */
-API_AVAILABLE(macos(26.0))
-@interface N48M95FunctionTable : NSObject {
-@public id table; BOOL intersection,acceleration; uint64_t token;
-}
-+ (instancetype)wrap:(id)table intersection:(BOOL)intersection;
-+ (instancetype)lookup:(uint64_t)token device:(id)device;
-- (MTLResourceID)gpuResourceID;
-@end
 static NSMapTable *n48_m95_tables;
 @implementation N48M95FunctionTable
 + (instancetype)wrap:(id)value intersection:(BOOL)isIntersection {

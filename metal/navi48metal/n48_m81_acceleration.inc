@@ -1,14 +1,14 @@
 /* M81: only triangle geometry has a direct address-range -> M72 mapping here.
  * No AS IDs are invented: M72 deliberately exports gpuResourceID == 0. */
 API_AVAILABLE(macos(26.0))
-static N48Buffer *n48_m81_buffer_range(MTL4BufferRange range,id device,uint64_t *offset,uint64_t *length) {
+N48Buffer *n48_m81_buffer_range(MTL4BufferRange range,id device,uint64_t *offset,uint64_t *length) {
     uint64_t off=0;
     N48Buffer *buffer=[[N48M4Registry shared] bufferAtAddress:range.bufferAddress length:range.length==UINT64_MAX?0:range.length device:device offset:&off];
     if(!buffer)return nil;
     if(offset)*offset=off;if(length)*length=range.length==UINT64_MAX?buffer.length-off:range.length;
     return buffer;
 }
-static id n48_m81_acceleration_descriptor(id input,id device,NSString **reason) {
+id n48_m81_acceleration_descriptor(id input,id device,NSString **reason) {
     if(@available(macOS 26.0,*)) {
 #define M81_AS_BAD(why) do{if(reason)*reason=(why);return nil;}while(0)
         if(n48_m4_status()!=N48M4_ENABLED || n48_m3_status()!=N48M3_ENABLED)M81_AS_BAD(@"M81 acceleration adaptation requires both Metal 4 and real Metal 3");

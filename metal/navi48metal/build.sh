@@ -30,16 +30,23 @@ cp "$D/Info.plist" "$APP/Contents/Info.plist"
 cp "$RADV" "$APP/Contents/Resources/libvulkan_radeon.dylib"
 cp "$XL" "$APP/Contents/Resources/libn48xlate.dylib"
 mkdir -p "$APP/Contents/Resources/spvcache"; for f in "$D"/spvcache/*.spv(N) "$D"/spvcache/*.meta.json(N); do cat "$f" > "$APP/Contents/Resources/spvcache/${f:t}"; done   # cat, not cp: cp(1) hung forever in lseek on spvcache/eee33f36...meta.json   # 10d SPIR-V cache
-clang $VKINC -arch x86_64 -mmacosx-version-min=12.0 -fobjc-arc -O2 -Wall -Wextra -Werror \
-      -DN48_LAZY=$LAZY -DN48_9D=$F9D -I"$D" -bundle -framework Foundation -framework Metal -framework IOKit -framework IOSurface \
-      -o "$APP/Contents/MacOS/Navi48Metal" "$D/Navi48Device.m"
+# The bundle is built from the files of SOURCES (one object each, three at a time), linked in that order.
+SRCS=(${(f)"$(/usr/bin/grep -v -e '^#' -e '^$' "$D/SOURCES")"})
+build_bundle() {   # build_bundle <object dir> <output> <arch flags...>
+  local odir="$1" out="$2"; shift 2
+  mkdir -p "$odir"
+  print -l $SRCS | xargs -P 3 -I{} clang ${=VKINC} "$@" -fobjc-arc -O2 -Wall -Wextra -Werror -DN48_LAZY=$LAZY -DN48_9D=$F9D -I"$D" -c "$D/{}" -o "$odir/{}.o"
+  local objs=(); for s in $SRCS; do objs+=("$odir/$s.o"); done
+  clang "$@" -fobjc-arc -bundle -framework Foundation -framework Metal -framework IOKit -framework IOSurface -o "$out" $objs
+}
+build_bundle "$W/obj-x86_64" "$APP/Contents/MacOS/Navi48Metal" -arch x86_64 -mmacosx-version-min=12.0
+"$D/check-parts.sh" "$W/obj-x86_64" "$APP/Contents/MacOS/Navi48Metal"
 xattr -cr "$APP"
 codesign --force --sign - "$APP/Contents/Resources/libvulkan_radeon.dylib"
 codesign --force --sign - "$APP/Contents/Resources/libn48xlate.dylib"
 codesign --force --sign - "$APP"
 # arm64 build of the same source: compile/link sanity only (there is no Rosetta here to load x86_64); never install it.
-clang $VKINC -arch arm64 -fobjc-arc -O2 -Wall -Wextra -Werror -DN48_LAZY=$LAZY -DN48_9D=$F9D \
-      -I"$D" -bundle -framework Foundation -framework Metal -framework IOKit -framework IOSurface -o "$B/sanity/Navi48Metal-arm64.NOT-SHIPPED" "$D/Navi48Device.m"
+build_bundle "$W/obj-arm64" "$B/sanity/Navi48Metal-arm64.NOT-SHIPPED" -arch arm64 -mmacosx-version-min=12.0   # the shipped deployment target (a newer one turns deprecations into errors)
 codesign --verify --strict -v "$APP"
 tar --no-xattrs --no-mac-metadata -C "$W" -cf "$B/Navi48Metal.bundle.tar" Navi48Metal.bundle 2>/dev/null || \
   tar --no-xattrs -C "$W" -cf "$B/Navi48Metal.bundle.tar" Navi48Metal.bundle

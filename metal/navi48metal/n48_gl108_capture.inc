@@ -6,7 +6,7 @@ static BOOL n48gl108_capture(void) {
     dispatch_once(&once,^{ const char *v=getenv("N48_GL108_CAPTURE"); on=v && !strcmp(v,"1"); });
     return on;
 }
-static void n48gl108_descriptor(id d, const char *kind) {
+void n48gl108_descriptor(id d, const char *kind) {
     if (!n48gl108_capture()) return;
     fprintf(stderr,"N48GL108 %s %p",kind,(__bridge void *)d);
     for (NSString *name in @[@"isPointCoordLowerLeft",@"isPointSizeOutputVS",@"pointCoordYFlipEnabled",@"sampleCoverageInvert",@"isAlphaToCoverageEnabled"]) {

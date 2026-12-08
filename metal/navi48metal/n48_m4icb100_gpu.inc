@@ -26,7 +26,7 @@ static N48Buffer *n48_m100_range_copy(N48CommandBuffer *cb,N48Buffer *source,NSU
     vkCmdCopyBuffer([cb vk],[source vkBuffer],[copy vkBuffer],1,&region);n48_full_barrier([cb vk]);
     [cb n48Retain:source];[cb n48Retain:copy];return copy;
 }
-static N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger index,NSUInteger count,const uint32_t *words,NSUInteger wordCount) {
+N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger index,NSUInteger count,const uint32_t *words,NSUInteger wordCount) {
     if(!range || index>UINT32_MAX || count>UINT32_MAX || !wordCount || wordCount>24){[cb n48Fail:@"M100 invalid range selection parameters"];return nil;}
     NSError *error=nil;id pipeline=n48_m100_select_pipeline([cb device],&error);
     N48Buffer *input=[[N48Buffer alloc]initWithDevice:[cb device] length:wordCount*4 options:0 error:&error];

@@ -6,7 +6,7 @@ static NSMapTable *n48_m81_addresses(void) {
     static NSMapTable *map; static dispatch_once_t once;
     dispatch_once(&once,^{map=[NSMapTable strongToWeakObjectsMapTable];});return map;
 }
-static uint64_t n48_m81_export_address(id resource,uint64_t address) {
+uint64_t n48_m81_export_address(id resource,uint64_t address) {
     NSMapTable *map=n48_m81_addresses();
     @synchronized(map){
         // Identity in the key preserves distinct live placement aliases. Never

@@ -1,4 +1,4 @@
-// n48_icb_impl.inc — roadmap-4k160 "Metal 61": indirect command buffers. Included once by Navi48Device.m after the three encoders.
+// n48_icb_impl.inc — roadmap-4k160 "Metal 61": indirect command buffers. Included once by Navi48Metal4.m after the three encoders.
 // The contract is in n48_icb.h: commands are recorded on the CPU and REPLAYED at encode time through the encoder's own direct
 // draw / dispatch methods; nothing here talks to Vulkan. Not behind a switch: the code runs only when an application creates an
 // indirect command buffer (WindowServer never does).
@@ -291,7 +291,7 @@ static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSR
         } else if (!_pso) { [_cb n48Fail:@"executeCommandsInBuffer: the buffer inherits the pipeline state but the encoder has none"]; break; }
         if (![_pso supportIndirectCommandBuffers]) { [_cb n48Fail:@"M77 ICB requires a real replay-capable compute pipeline"]; break; }
         if (!b->_inhBuf) {
-            // A command that names its arguments by position (see n48icbpos_key in Navi48Device.m)
+            // A command that names its arguments by position (see n48icbpos_key in Navi48Texture.m)
             N48ComputePipelineState *rp_ = [_pso n48Real] ?: _pso; const uint8_t *ak_ = NULL, *ai_ = NULL; uint32_t nt_ = 0; const uint32_t na_ = [rp_ n48ArgKinds:&ak_ idx:&ai_ texArgs:&nt_];
             BOOL pos_ = nt_ && na_ && na_ <= b->_maxV && !n48icbpos_off() && c->buf[0][na_ - 1];
             for (uint32_t q = 0; q < na_ && pos_; q++) if (ak_[q] == 't' && !n48icbpos_linear(c->buf[0][q])) pos_ = NO;

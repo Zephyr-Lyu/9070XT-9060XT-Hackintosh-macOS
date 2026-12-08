@@ -6,7 +6,7 @@
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 
-// a stage signature like Navi48Device.m builds: layout, dsl, then buffer (handle, offset), texture (object, view), sampler
+// a stage signature like the bundle builds: layout, dsl, then buffer (handle, offset), texture (object, view), sampler
 static void mk(n48dc_sig *s, uint64_t layout, uint64_t dsl, uint64_t buf, uint64_t off, uint64_t tex, uint64_t view, uint64_t smp) {
     n48dc_sig_begin(s, layout, dsl); n48dc_sig_push(s, buf); n48dc_sig_push(s, off); n48dc_sig_push(s, tex); n48dc_sig_push(s, view); n48dc_sig_push(s, smp);
 }

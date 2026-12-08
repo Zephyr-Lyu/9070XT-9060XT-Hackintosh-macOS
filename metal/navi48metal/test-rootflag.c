@@ -4,16 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "n48_test_source.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
-static char *slurp(const char *path) {
-    FILE *f = fopen(path, "rb"); if (!f) return NULL;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    char *b = malloc((size_t)n + 1); if (!b) { fclose(f); return NULL; }
-    size_t got = fread(b, 1, (size_t)n, f); b[got] = 0; fclose(f); return b;
-}
 
 int main(void) {
     // pure rule
@@ -44,7 +39,7 @@ int main(void) {
     unlink(lnk); unlink(mine); rmdir(dir);
 
     // wiring: every recording switch goes through n48rf_*, and no frames folder is made world-writable
-    char *src = slurp("Navi48Device.m"); CHECK(src != NULL);
+    char *src = n48_bundle_source("."); CHECK(src != NULL);
     if (src) {
         CHECK(strstr(src, "n48rf_stat(N48_FD_FLAG") != NULL);
         CHECK(strstr(src, "n48rf_stat(N48_PB_FLAG") != NULL);

@@ -2,16 +2,17 @@
 #ifndef N48_TESS_DECLARED
 #define N48_TESS_DECLARED
 #include "n48_tess.h"
-static BOOL n48_tess_enabled;
-static BOOL n48_tess_hidden_selector(Class cls,SEL sel);
-static BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *d,NSError **error);
-static BOOL n48_tess_reflect(id p,N48sRefl *r,NSError **error);
-static VkShaderStageFlags n48_tess_flags(id p);
-static BOOL n48_tess_graphics(id p,VkGraphicsPipelineCreateInfo *g,VkPipelineShaderStageCreateInfo stages[4],VkPipelineTessellationStateCreateInfo *t);
-static BOOL n48_tess_draw_allowed(id p,VkPrimitiveTopology t);
+N48_SHARED extern BOOL n48_tess_enabled;
+N48_SHARED BOOL n48_tess_hidden_selector(Class cls,SEL sel);
+N48_SHARED BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *d,NSError **error);
+N48_SHARED BOOL n48_tess_reflect(id p,N48sRefl *r,NSError **error);
+N48_SHARED VkShaderStageFlags n48_tess_flags(id p);
+N48_SHARED BOOL n48_tess_graphics(id p,VkGraphicsPipelineCreateInfo *g,VkPipelineShaderStageCreateInfo stages[4],VkPipelineTessellationStateCreateInfo *t);
+N48_SHARED BOOL n48_tess_draw_allowed(id p,VkPrimitiveTopology t);
 #else
+BOOL n48_tess_enabled;
 static char n48t_pipeline_key,n48t_encoder_key;
-static BOOL n48_tess_hidden_selector(Class cls,SEL sel) {
+BOOL n48_tess_hidden_selector(Class cls,SEL sel) {
     if(strcmp(class_getName(cls),"N48RenderEncoder"))return NO;
     const char *n=sel_getName(sel);
     BOOL added=!strncmp(n,"drawPatches:",12) || !strncmp(n,"drawIndexedPatches:",19) || !strcmp(n,"setTessellationFactorScale:") || !strcmp(n,"setTessellationFactorBuffer:offset:instanceStride:");
@@ -33,8 +34,8 @@ VkShaderModule tc,te; uint32_t cp; BOOL quad;
 - (instancetype)init { self=[super init];if(self)scale=1;return self; }
 @end
 static N48TessPipeline *n48_tess_state(id p) { return n48_m3_status()==N48M3_ENABLED?objc_getAssociatedObject(p,&n48t_pipeline_key):nil; }
-static VkShaderStageFlags n48_tess_flags(id p) { return n48_tess_state(p)?VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT:VK_SHADER_STAGE_VERTEX_BIT; }
-static BOOL n48_tess_draw_allowed(id p,VkPrimitiveTopology t) { return n48t_draw_kind(n48_tess_state(p)!=nil,t==VK_PRIMITIVE_TOPOLOGY_PATCH_LIST); }
+VkShaderStageFlags n48_tess_flags(id p) { return n48_tess_state(p)?VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT|VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT:VK_SHADER_STAGE_VERTEX_BIT; }
+BOOL n48_tess_draw_allowed(id p,VkPrimitiveTopology t) { return n48t_draw_kind(n48_tess_state(p)!=nil,t==VK_PRIMITIVE_TOPOLOGY_PATCH_LIST); }
 static n48x_xlib n48t_xlib;
 static int (*n48t_translate)(const uint8_t *,size_t,uint8_t **,size_t *,uint8_t **,size_t *,char *,size_t);
 static void *n48_tess_worker(void *opaque) {
@@ -57,7 +58,7 @@ static NSData *n48_tess_stage(NSData *blob,NSDictionary *range) {
     if(!n || (o|n)&3 || !n48t_range(o,n,blob.length))return nil;
     NSData *d=[blob subdataWithRange:NSMakeRange(o,n)];return n48_spv_valid(d.bytes,d.length,why,sizeof why)?d:nil;
 }
-static BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *desc,NSError **error) {
+BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *desc,NSError **error) {
     if(n48_m3_status()!=N48M3_ENABLED)return YES;
     MTLRenderPipelineDescriptor *d=*desc;id fn=d.vertexFunction;
     if(!fn || [fn patchType]==MTLPatchTypeNone)return YES;
@@ -92,7 +93,7 @@ static BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __stron
     objc_setAssociatedObject(p,&n48t_pipeline_key,t,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return YES;
 #undef N48T_REFUSE
 }
-static BOOL n48_tess_reflect(id p,N48sRefl *r,NSError **error) {
+BOOL n48_tess_reflect(id p,N48sRefl *r,NSError **error) {
     N48TessPipeline *t=n48_tess_state(p);if(!t)return YES;
     if(!r){if(error)*error=n48_err(N48T_ERROR,@"Metal 67: no fallback patch pipeline");return NO;}
     for(NSData *d in @[t->control,t->evaluation]) {N48sMod m={0};N48sRefl *extra=calloc(1,sizeof *extra);char why[256]="";
@@ -112,7 +113,7 @@ static BOOL n48_tess_reflect(id p,N48sRefl *r,NSError **error) {
     if(storage>N48R.lim.maxPerStageDescriptorStorageBuffers || uniform>N48R.lim.maxPerStageDescriptorUniformBuffers || sampled>N48R.lim.maxPerStageDescriptorSampledImages || images>N48R.lim.maxPerStageDescriptorStorageImages || samplers>N48R.lim.maxPerStageDescriptorSamplers || storage+uniform+sampled+images>N48R.lim.maxPerStageResources){if(error)*error=n48_err(N48T_ERROR,@"Metal 67: tessellation descriptor union exceeds per-stage device limits");return NO;}
     return YES;
 }
-static BOOL n48_tess_graphics(id p,VkGraphicsPipelineCreateInfo *g,VkPipelineShaderStageCreateInfo stages[4],VkPipelineTessellationStateCreateInfo *tess) {
+BOOL n48_tess_graphics(id p,VkGraphicsPipelineCreateInfo *g,VkPipelineShaderStageCreateInfo stages[4],VkPipelineTessellationStateCreateInfo *tess) {
     N48TessPipeline *t=n48_tess_state(p);if(!t)return NO;
     memcpy(stages,g->pStages,2*sizeof *stages);
     stages[2]=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,.module=t->tc,.pName="main"};

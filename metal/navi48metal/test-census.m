@@ -1,10 +1,11 @@
 // test-census.m: the unimplemented-selector census (build 18, n48_census.h) and the vetted-list policy.
-// Build/run (from this directory):  clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -o /tmp/test-census test-census.m && /tmp/test-census .      (argv[1] = the directory holding Navi48Device.m)
+// Build/run (from this directory):  clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -o /tmp/test-census test-census.m && /tmp/test-census .      (argv[1] = the directory holding the bundle sources)
 //   1. the scan itself, on a FAKE protocol (a required method, an optional one, an inherited one, and a method the class gets from its superclass): exactly the missing ones are reported, required ones marked '!'.
-//   2. the policy pins on Navi48Device.m: the census runs from +load over all the Metal protocols the bundle's classes claim, is logged once by a process that got a device, the vetted list is exactly the one
+//   2. the policy pins on the bundle sources: the census runs from +load over all the Metal protocols the bundle's classes claim, is logged once by a process that got a device, the vetted list is exactly the one
 //      selector the evidence names, it is a no-op with a stated reason, and there is NO blanket handler (no forwardInvocation / methodSignatureForSelector / resolveInstanceMethod answers).
 #import <Foundation/Foundation.h>
 #include "n48_census.h"
+#include "n48_test_source.h"
 
 @protocol FakeBase
 - (void)baseRequired;
@@ -36,7 +37,6 @@
 
 static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; printf("%s %s\n", ok_ ? "ok  " : "FAIL", name); if (!ok_) fails++; } while (0)
-static NSString *slurp(NSString *dir, NSString *name) { return [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil]; }
 static NSUInteger count(NSString *hay, NSString *needle) { NSUInteger n = 0, p = 0; for (;;) { NSRange r = [hay rangeOfString:needle options:0 range:NSMakeRange(p, hay.length - p)]; if (r.location == NSNotFound) break; n++; p = r.location + r.length; } return n; }
 
 int main(int argc, char **argv) { @autoreleasepool {
@@ -61,8 +61,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     // a long list is continued on further lines, never truncated
     { NSMutableString *p = [NSMutableString string]; (void)p; }
 
-    NSString *src = slurp(dir, @"Navi48Device.m");
-    CHECK("pin: Navi48Device.m is readable", src.length > 0);
+    char *src_c = n48_bundle_source(dir.fileSystemRepresentation); NSString *src = src_c ? @(src_c) : nil;
+    CHECK("pin: the bundle sources are readable", src.length > 0);
     if (src.length) {
         NSRange l = [src rangeOfString:@"+ (void)load {"], lEnd = [src rangeOfString:@"// lazyInitialize: log, then run the base"];
         NSString *load = (l.location != NSNotFound && lEnd.location > l.location) ? [src substringWithRange:NSMakeRange(l.location, lEnd.location - l.location)] : @"";

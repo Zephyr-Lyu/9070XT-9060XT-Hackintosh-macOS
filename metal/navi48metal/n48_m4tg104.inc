@@ -1,7 +1,7 @@
 /* Only M4 dispatch snapshots reach this specialization/cache. */
 #include "n48_m4tg104.h"
-static NSString *n48_mesh_air(id,NSError **);
-static id n48_mesh_function(id,NSString *,NSData *,NSDictionary *,MTLFunctionType);
+N48_SHARED NSString *n48_mesh_air(id,NSError **);
+N48_SHARED id n48_mesh_function(id,NSString *,NSData *,NSDictionary *,MTLFunctionType);
 typedef struct {const void *request;size_t length;uint8_t *blob,*meta;size_t blobLen,metaLen;int rc;char why[512];} N48M104TGJob;
 static const char n48_m104_tg_cache_key;
 static n48x_xlib n48_m104_tg_lib;
@@ -27,7 +27,7 @@ static NSString *n48tg215_key(MTLComputePipelineDescriptor *d,N48ComputePipeline
     return k;
 }
 static NSMutableDictionary *n48tg215_g;
-static N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base,const uint32_t lengths[31],NSError **error) {
+N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base,const uint32_t lengths[31],NSError **error) {
 #define M104_TG_BAD(s) do{if(error)*error=n48_err(104,(s));return nil;}while(0)
     if(!base)return nil;
     if(!n48m104_threadgroup_total(lengths,0,N48R.lim.maxComputeSharedMemorySize))M104_TG_BAD(@"M104 threadgroup allocations exceed device memory limit");

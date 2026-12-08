@@ -2,7 +2,7 @@
 # Host unit tests of the Navi48 Metal bundle.
 #
 # Each test-*.c / test-*.m here includes the bundle's n48_*.h logic (and some read
-# Navi48Device.m to check how it is wired) and runs on any Mac, without the GPU.
+# bundle sources (SOURCES, through n48_test_source.h) to check how they are wired) and runs on any Mac, without the GPU.
 #
 #   ./run-host-tests.sh          run the maintained tests (exit 1 if any fails)
 #   ./run-host-tests.sh --all    also run the tests listed under STALE below
@@ -32,7 +32,7 @@ TESTS=(
 )
 
 # Tests whose expectations predate later bundle builds (mostly "source pins" that
-# match text in Navi48Device.m, which has moved on). They build; their failures are
+# match text in the bundle sources, which have moved on). They build; their failures are
 # known. Bring one back by updating it, then moving it up into TESTS.
 STALE=(
   test-census.m test-intfmt.c test-ioalias.c test-ledger.c

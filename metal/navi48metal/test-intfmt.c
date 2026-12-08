@@ -1,11 +1,12 @@
-// test-intfmt.c: host test of n48_intfmt.h (bundle 19, missing menus: RG16Uint) plus source pins on Navi48Device.m that prove REACHABILITY and ORDER of the glue, not just the text.
-// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-intfmt test-intfmt.c && /tmp/test-intfmt .      (argv[1] = the directory holding Navi48Device.m, default ".")
+// test-intfmt.c: host test of n48_intfmt.h (bundle 19, missing menus: RG16Uint) plus source pins on the bundle sources that prove REACHABILITY and ORDER of the glue, not just the text.
+// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-intfmt test-intfmt.c && /tmp/test-intfmt .      (argv[1] = the directory holding the bundle sources, default ".")
 // The clear table below is what Apple's Metal did on the M4 (test-intclear-semantics.m repeats it live against the real Metal and against this header).
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
 #include "n48_intfmt.h"
+#include "n48_test_source.h"
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 
@@ -32,8 +33,8 @@ int main(int argc, char **argv) {
     int ok = 1; for (unsigned wm = 0; wm < 16; wm++) { ok &= n48if_write_mask(1, 1, wm) == 0; ok &= n48if_write_mask(1, 0, wm) == wm; ok &= n48if_write_mask(0, 1, wm) == wm; ok &= n48if_write_mask(0, 0, wm) == wm; }
     CHECK("write mask: 0 only for (fallback AND integer attachment); every other case keeps the descriptor's mask", ok, "16 masks x 4 cases");
 
-    // ---- source pins on the REAL Navi48Device.m ----
-    char *m_ = slurp(dir, "Navi48Device.m"); if (!m_) { printf("FAIL: cannot read Navi48Device.m in %s\n", dir); return 2; }
+    // ---- source pins on the REAL bundle sources ----
+    char *m_ = n48_bundle_source(dir); if (!m_) { printf("FAIL: cannot read the bundle sources in %s\n", dir); return 2; }
     CHECK("pin: flag bit 4u, distinct from N48F_A8 1u and N48F_DS 2u", count(m_, "#define N48F_UINT 4u") == 1 && count(m_, "#define N48F_A8 1u") == 1 && count(m_, "#define N48F_DS 2u") == 1, "one definition each");
     CHECK("pin: table entry RG16Uint -> VK_FORMAT_R16G16_UINT, 4 bytes, N48F_UINT (not 2u, not UNORM)", count(m_, "{ MTLPixelFormatRG16Uint,        VK_FORMAT_R16G16_UINT,              4, N48F_UINT }") == 1 && count(m_, "VK_FORMAT_R16G16_UINT,              4, N48F_UINT") == 1, "one entry (the vertex-format use of VK_FORMAT_R16G16_UINT is separate)");
     const char *tab = at(m_, "static const N48Fmt n48_fmts[] = {"), *tabend = tab ? at(tab, "\n};") : NULL, *ent = at(m_, "{ MTLPixelFormatRG16Uint,");
@@ -41,7 +42,7 @@ int main(int argc, char **argv) {
     CHECK("pin: kill file /private/tmp/n48m-nouint, one definition, one stat(), read through dispatch_once", count(m_, "#define N48_NOUINT_FILE \"/private/tmp/n48m-nouint\"") == 1 && count(m_, "stat(N48_NOUINT_FILE, &st)") == 1 && count(m_, "n48m-nouint\"") >= 1, "latched once per process");
     const char *nu = at(m_, "static BOOL n48_nouint(void) {"), *nuo = nu ? at(nu, "dispatch_once(&once") : NULL, *nus = nu ? at(nu, "stat(N48_NOUINT_FILE") : NULL;
     CHECK("pin: the stat() lives inside the dispatch_once block of n48_nouint()", nu && nuo && nus && nuo < nus && nus - nu < 400, "once-only");
-    const char *fm = at(m_, "static const N48Fmt *n48_fmt(MTLPixelFormat f) {"), *fme = fm ? at(fm, "\n}") : NULL, *fmk = fm ? at(fm, "N48F_UINT) && n48_nouint()") : NULL;
+    const char *fm = at(m_, "const N48Fmt *n48_fmt(MTLPixelFormat f) {"), *fme = fm ? at(fm, "\n}") : NULL, *fmk = fm ? at(fm, "N48F_UINT) && n48_nouint()") : NULL;
     CHECK("pin: n48_fmt() (the one colour lookup) answers NULL for an N48F_UINT entry when the kill file exists", fm && fme && fmk && fmk < fme, "the kill file restores today's nil everywhere n48_fmt is used");
     // clear site
     const char *cl = at(m_, "MTLClearColor c = ca.clearColor;"), *cu = cl ? at(cl, "if ([t n48IsUInt]) {") : NULL, *cu32 = cl ? at(cl, ".uint32 = { n48if_clear_u(c.red, 16)") : NULL, *cf = cl ? at(cl, ".float32 = { (float)c.red") : NULL;

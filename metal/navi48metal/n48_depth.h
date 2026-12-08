@@ -1,6 +1,6 @@
 // n48_depth.h (bundle 10): the pure decisions for depth/stencil textures, depth/stencil pipeline state, MSAA and multisample resolve.
-// Pure C (no Metal / Vulkan headers): the numeric values are asserted against the real enums in Navi48Device.m with _Static_assert, and the header is host-tested by test-depth.c
-// (tables, plus source pins that tie the REAL Navi48Device.m to these functions) and used by test-vkimage.c (the MoltenVK call-shape tests) and by the bundle itself.
+// Pure C (no Metal / Vulkan headers): the numeric values are asserted against the real enums in Navi48Buffer.m with _Static_assert, and the header is host-tested by test-depth.c
+// (tables, plus source pins that tie the REAL bundle sources to these functions) and used by test-vkimage.c (the MoltenVK call-shape tests) and by the bundle itself.
 // an internal design note, "App crash study" (2) Risk and "Safari study" W6: depth/stencil attachments and MSAA are the next walls after the cube texture.
 //
 // Rule that binds this file: nothing a build-9 client could do changes.  A colour-only pipeline gets the key 0 (no depth/stencil state), the same three dynamic states,
@@ -10,7 +10,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// ---- Metal pixel formats and the Vulkan formats they map to (asserted in Navi48Device.m) ----
+// ---- Metal pixel formats and the Vulkan formats they map to (asserted in Navi48Buffer.m) ----
 enum { N48DP_MTL_DEPTH16 = 250, N48DP_MTL_DEPTH32 = 252, N48DP_MTL_STENCIL8 = 253, N48DP_MTL_D24S8 = 255, N48DP_MTL_D32S8 = 260, N48DP_MTL_X32S8 = 261, N48DP_MTL_X24S8 = 262 };
 enum { N48DP_VK_D16 = 124, N48DP_VK_D32 = 126, N48DP_VK_S8 = 127, N48DP_VK_D32S8 = 130 };
 enum { N48DP_ASP_COLOR = 1, N48DP_ASP_DEPTH = 2, N48DP_ASP_STENCIL = 4 };                     // VkImageAspectFlagBits
@@ -137,7 +137,7 @@ static inline void n48rp_ds_fresh(unsigned texAspects, int hasDepthDesc, unsigne
 }
 
 // ---- depth/stencil pipeline state ----
-// MTLCompareFunction -> VkCompareOp and MTLStencilOperation -> VkStencilOp (written out, not assumed equal; the numbering is asserted in Navi48Device.m).
+// MTLCompareFunction -> VkCompareOp and MTLStencilOperation -> VkStencilOp (written out, not assumed equal; the numbering is asserted in Navi48Buffer.m).
 enum { N48DS_CMP_NEVER = 0, N48DS_CMP_LESS = 1, N48DS_CMP_EQUAL = 2, N48DS_CMP_LE = 3, N48DS_CMP_GREATER = 4, N48DS_CMP_NE = 5, N48DS_CMP_GE = 6, N48DS_CMP_ALWAYS = 7 };
 enum { N48DS_OP_KEEP = 0, N48DS_OP_ZERO = 1, N48DS_OP_REPLACE = 2, N48DS_OP_INC_CLAMP = 3, N48DS_OP_DEC_CLAMP = 4, N48DS_OP_INVERT = 5, N48DS_OP_INC_WRAP = 6, N48DS_OP_DEC_WRAP = 7 };
 static inline unsigned n48ds_cmp(unsigned long m) {

@@ -1,6 +1,6 @@
 #include "n48_m4map105.inc"
 #include "n48_m4visibility106.inc"
-static id n48_m103_specialize(id,MTLRenderPipelineDescriptor *,id,NSError **);
+N48_SHARED id n48_m103_specialize(id,MTLRenderPipelineDescriptor *,id,NSError **);
 // M103: a dedicated M4 encoder reuses legacy attachment/descriptor/query handling.
 // The extra pipeline and draw operations are unreachable from an M3 encoder.
 typedef struct { uint32_t count,line,clamp;float lo,hi; VkRenderPass pass105;uint64_t compatibility105;uint32_t viewMask105; } n48m103_raster;

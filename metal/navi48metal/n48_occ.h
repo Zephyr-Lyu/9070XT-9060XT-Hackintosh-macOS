@@ -1,6 +1,6 @@
 // n48_occ.h: bundle build 18, app-fix round 2, P2. Pure C (host test: test-occ.c).
 //
-// THE MODEL (what the Vulkan side does with it is in Navi48Device.m, N48RenderEncoder; this file is only the bookkeeping and the arithmetic, so a host test can drive it).
+// THE MODEL (what the Vulkan side does with it is in Navi48RenderEncoder.m, N48RenderEncoder; this file is only the bookkeeping and the arithmetic, so a host test can drive it).
 //   * -setVisibilityResultMode:offset: only RECORDS the mode and offset (after the checks in n48occ_set).
 //   * the first draw after a (mode, offset) is set BEGINS a Vulkan occlusion query (n48occ_draw); the query is ENDED when the mode or offset changes and at every place the Vulkan render pass ends
 //     (n48occ_end, called through the one n48EndPass helper), because a query must end in the render pass it began in. Each begin/end is an INTERVAL of one offset.

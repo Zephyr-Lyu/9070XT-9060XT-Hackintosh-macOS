@@ -2,7 +2,7 @@
  * BUNDLE 15 (M6 Stage 2, "Stage 2 build contract (monitor A, instance 1)" item 12): the same decisions PER INSTANCE. The state is an array over the kernel instance numbers [DP, monitor A, monitor B]; every constant that was the monitor B's is a field of an
  * n48x_desc_t (n48x_desc(inst)): the slot size, the plane geometry (and so the copy rectangle), the slot tag, the kill file. The plan / completion functions are THREE-way (DP, monitor A, monitor B) over an enable MASK (bit i = instance i is enabled and
  * not OFF). The monitor A's enable comes from ITS constants and the Acquire's returned geometry (n48x_acq_geom_ok), never from the DP's scan query. A surface the table maps to instance i whose size is not geom(i) takes no slot (inst_geom_mismatch).
- * No Vulkan, no ObjC, no locking: the DECISIONS the glue in Navi48Device.m calls, so test-m6x.c drives them on the host.
+ * No Vulkan, no ObjC, no locking: the DECISIONS the glue in the bundle sources calls, so test-m6x.c drives them on the host.
  *
  * The scanout state is an array over INSTANCES [DP, monitor B] (instance 0 = the DP display, 2 = the monitor B; the monitor A, instance 1, is Stage 2). Instance 2 is enabled ONLY when ALL hold:
  *   - the kernel reports both latches (scan_query.flags N48N_SCANQ_M6 and N48N_SCANQ_M6FLIP),
@@ -41,10 +41,14 @@
 typedef struct { uint32_t inst, tag, w, h, pitch_bytes; uint64_t slot_bytes; const char *killfile, *name; } n48x_desc_t;
 /* Metal 49 (roadmap S3c step 2): the table is DATA. It starts as the 1920x1080 values below and is rewritten ONLY by n48x_desc_set, from what the kernel says the instance's plane is
  * (the Metal nub's "Navi48,XGeom"), and only while the instance holds no slots. SCANX_ACQUIRE's geometry word must then equal it (n48x_acq_geom_ok), as before. */
+#ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Core.m */
+N48_SHARED extern n48x_desc_t n48x_descs[3];
+#else
 static n48x_desc_t n48x_descs[3] = {
     { 0, 0, 0, 0, 0, 0, NULL, "DP" },
     { N48X_INST_MONA, 0x10u, 1920u, 1080u, 7680u,  8323072ull,  N48X_NOFLIP1_FILE, "monitor A" },
     { N48X_INST_MONB, 0x20u, 1920u, 1080u, 7680u,  8323072ull, N48X_NOFLIP2_FILE, "monitor B" } };
+#endif
 static inline const n48x_desc_t *n48x_desc(uint32_t inst) { return (inst == N48X_INST_MONA || inst == N48X_INST_MONB) ? &n48x_descs[inst] : NULL; }
 static inline uint64_t n48x_frame_bytes(const n48x_desc_t *d) { return (uint64_t)d->pitch_bytes * d->h; }   /* the copy size and rectangle: the INSTANCE'S, never the DP's */
 /* ---- Metal 49: THE INSTANCE GEOMETRY FROM THE KERNEL -----------------------------------------------------------------------------------------------------------------------------------------------------

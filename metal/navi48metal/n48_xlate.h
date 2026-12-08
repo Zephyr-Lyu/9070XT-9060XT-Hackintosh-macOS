@@ -1,5 +1,5 @@
 // n48_xlate.h - bundle 14: in-process shader translation for sandboxed applications.
-// Pure C: no Metal, no Foundation, no IOKit. Host test test-xlate.c compiles this very header and drives the very functions Navi48Device.m calls; test-xlate-corpus.sh drives the real
+// Pure C: no Metal, no Foundation, no IOKit. Host test test-xlate.c compiles this very header and drives the very functions the bundle sources call; test-xlate-corpus.sh drives the real
 // reader and translator through the real engine over the shader corpus.
 //
 // What it does. A pipeline whose SPIR-V is in neither the bundle's spvcache nor the cache directories is, in an ADMITTED APPLICATION (or an N48M_ALLOW root tool with N48M_TEST_INPROC=1), translated INSIDE
@@ -1063,7 +1063,7 @@ static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, co
 static inline int n48x_engine_run_linked(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int waitMs, char *err, size_t errn) {
     return n48x_engine_run_linked_rsc(e, dir, sha, fname, air, airLen, ld, nld, 0, waitMs, err, errn);
 }
-// The same with a raster sample count (rsc 0 = none). The caller's sha must already include rsc (Navi48Device.m n48_rsc_key).
+// The same with a raster sample count (rsc 0 = none). The caller's sha must already include rsc (Navi48Pipelines.m n48_rsc_key).
 static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, uint32_t rsc, int waitMs, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (nld > N48X_MAX_DEPS || (nld && !ld)) { n48x_set_err(err, errn, "too many linked dependencies%s", ""); return N48X_E_CAP; }

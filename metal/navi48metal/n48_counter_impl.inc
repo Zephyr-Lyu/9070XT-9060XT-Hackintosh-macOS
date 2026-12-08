@@ -5,14 +5,15 @@
 #include <mach/mach_time.h>
 #include "n48_counter_spv.h"
 #include "n48_m77.h"
-static _Atomic unsigned n48ctr_live;
-static void n48ctr_prepare_device(VkDeviceCreateInfo *,const char **);
-static void n48ctr_begin(id,id,id,int);
-static void n48ctr_end(id,id);
-static void n48ctr_complete(id);
-static void n48ctr_keep_uncertain(id,VkResult);
-static BOOL n48m77_external_write(id,id);
+N48_SHARED extern _Atomic unsigned n48ctr_live;
+N48_SHARED void n48ctr_prepare_device(VkDeviceCreateInfo *,const char **);
+N48_SHARED void n48ctr_begin(id,id,id,int);
+N48_SHARED void n48ctr_end(id,id);
+N48_SHARED void n48ctr_complete(id);
+N48_SHARED void n48ctr_keep_uncertain(id,VkResult);
+N48_SHARED BOOL n48m77_external_write(id,id);
 #else
+_Atomic unsigned n48ctr_live;
 _Static_assert(sizeof(MTLCounterResultTimestamp)==8 && MTLCounterErrorValue==N48CTR_ERROR && MTLCounterDontSample==UINT64_MAX,"M77 timestamp ABI");
 _Static_assert(MTLCounterSamplingPointAtStageBoundary==0 && MTLCounterSamplingPointAtDrawBoundary==1 && MTLCounterSamplingPointAtDispatchBoundary==2 && MTLCounterSamplingPointAtTileDispatchBoundary==3 && MTLCounterSamplingPointAtBlitBoundary==4,"M77 sampling-point table");
 static char n48ctr_cb_key,n48ctr_attachments_key;
@@ -26,7 +27,7 @@ static uint32_t n48ctr_bits;
 static VkDescriptorSetLayout n48ctr_dsl;
 static VkPipelineLayout n48ctr_layout;
 static VkPipeline n48ctr_pipeline;
-static void n48ctr_prepare_device(VkDeviceCreateInfo *ci,const char **names) {
+void n48ctr_prepare_device(VkDeviceCreateInfo *ci,const char **names) {
     if(n48_is_ws() || n48_m3_status()!=N48M3_ENABLED)return;
     uint32_t n=0;if(vkEnumerateDeviceExtensionProperties(N48R.pd,NULL,&n,NULL)!=VK_SUCCESS || n>4096)return;
     VkExtensionProperties *p=calloc(n?n:1,sizeof *p);if(!p)return;
@@ -84,7 +85,9 @@ static BOOL n48ctr_ready(void) {
 // only when nothing references it any more (its command buffer and every sample ticket are gone, i.e. the GPU finished and the results
 // were dropped); the next user resets it in its own command buffer as before. Off: /private/tmp/n48m-noqpoolreuse.
 #define N48CTR_FREE_MAX 32
-static VkQueryPool n48ctr_free[N48CTR_FREE_MAX]; static int n48ctr_nfree; static pthread_mutex_t n48ctr_fmu=PTHREAD_MUTEX_INITIALIZER;
+static VkQueryPool n48ctr_free[N48CTR_FREE_MAX];
+static int n48ctr_nfree;
+static pthread_mutex_t n48ctr_fmu=PTHREAD_MUTEX_INITIALIZER;
 static BOOL n48ctr_reuse_on(void) { static _Atomic int st; int s=atomic_load(&st); if(!s){s=access("/private/tmp/n48m-noqpoolreuse",F_OK)==0?2:1;atomic_store(&st,s);} return s==1; }
 static VkQueryPool n48ctr_take_free(void) { VkQueryPool q=VK_NULL_HANDLE; pthread_mutex_lock(&n48ctr_fmu); if(n48ctr_nfree)q=n48ctr_free[--n48ctr_nfree]; pthread_mutex_unlock(&n48ctr_fmu); return q; }
 @implementation N48CounterPool
@@ -142,7 +145,7 @@ static void n48ctr_sample(N48CommandBuffer *cb,id buffer,NSUInteger index,BOOL e
      * inside a render pass and adds no barrier command / pass split. */
     n48ctr_write([cb vk],VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,p->pool,query);
 }
-static void n48ctr_begin(id encoder,id commandBuffer,id descriptor,int kind) {
+void n48ctr_begin(id encoder,id commandBuffer,id descriptor,int kind) {
     if(!atomic_load(&n48ctr_live))return;
     N48CommandBuffer *cb=commandBuffer;if(!n48ctr_pool(cb,YES))return;
     if(!descriptor)return;
@@ -161,13 +164,13 @@ static void n48ctr_begin(id encoder,id commandBuffer,id descriptor,int kind) {
     }
     if(end.count)objc_setAssociatedObject(encoder,&n48ctr_attachments_key,end,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static void n48ctr_end(id encoder,id cb) {
+void n48ctr_end(id encoder,id cb) {
     if(!atomic_load(&n48ctr_live))return;
     NSArray *end=objc_getAssociatedObject(encoder,&n48ctr_attachments_key);
     for(NSArray *a in end)for(NSUInteger i=1;i<a.count;i++)n48ctr_sample(cb,a[0],[a[i] unsignedIntegerValue],NO,NO);
     objc_setAssociatedObject(encoder,&n48ctr_attachments_key,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static void n48ctr_keep_uncertain(id cb,VkResult result) {
+void n48ctr_keep_uncertain(id cb,VkResult result) {
     if(result==VK_SUCCESS || result==VK_ERROR_DEVICE_LOST || !atomic_load(&n48ctr_live) || !objc_getAssociatedObject(cb,&n48ctr_cb_key))return;
     // An exhausted fence wait is not completion. Keep the entire CB (queries,
     // resolver scratch/destinations and VkCommandBuffer) until process teardown.
@@ -175,7 +178,7 @@ static void n48ctr_keep_uncertain(id cb,VkResult result) {
     @synchronized([N48CounterBuffer class]) { if(!holds)holds=[NSMutableArray array];if(![holds containsObject:cb])[holds addObject:cb]; }
     N48LOG("M77 counter command buffer retained: GPU completion uncertain (%d)",result);
 }
-static void n48ctr_complete(id obj) {
+void n48ctr_complete(id obj) {
     if(!atomic_load(&n48ctr_live))return;
     N48CommandBuffer *cb=obj;N48CounterPool *p=n48ctr_pool(cb,NO);
     if(p && [cb fence] && vkGetFenceStatus(N48R.dev,[cb fence])==VK_SUCCESS)atomic_store(&p->complete,YES);

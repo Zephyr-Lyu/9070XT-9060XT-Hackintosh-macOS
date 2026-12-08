@@ -1,10 +1,11 @@
-// test-cienv.c: host test of n48_cienv.h (bundle 9, CI_USE_MTL_DAG_FOR_CIKL_SRC), plus source pins that tie the REAL Navi48Device.m to it.
+// test-cienv.c: host test of n48_cienv.h (bundle 9, CI_USE_MTL_DAG_FOR_CIKL_SRC), plus source pins that tie the REAL bundle sources to it.
 // Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-cienv test-cienv.c && /tmp/test-cienv .
-//   argv[1] = the directory holding Navi48Device.m and n48_cienv.h (default ".").
+//   argv[1] = the directory holding the bundle sources and n48_cienv.h (default ".").
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "n48_cienv.h"
+#include "n48_test_source.h"
 static int fails, checks;
 #define CHECK(c, ...) do { int ok_ = (c) ? 1 : 0; checks++; printf("%s: ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 // a fake environment: the test never touches the real one
@@ -12,9 +13,6 @@ static char *fake_val; static int fake_set_calls, fake_last_overwrite = -1, fake
 static const char *fgetenv(const char *n) { return strcmp(n, N48CE_VAR) == 0 ? fake_val : NULL; }
 static int fsetenv(const char *n, const char *v, int ow) { fake_set_calls++; fake_last_overwrite = ow; if (fake_set_rc) return fake_set_rc; if (strcmp(n, N48CE_VAR)) return -1; if (!ow && fake_val) return 0; free(fake_val); fake_val = strdup(v); return 0; }
 static void reset(const char *pre) { free(fake_val); fake_val = pre ? strdup(pre) : NULL; fake_set_calls = 0; fake_last_overwrite = -1; fake_set_rc = 0; }
-static char *slurp(const char *dir, const char *name) {
-    char p[1024]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "rb"); if (!f) return NULL;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = calloc(1, (size_t)n + 1); if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; } fclose(f); return b; }
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : ".";
     CHECK(strcmp(N48CE_VAR, "CI_USE_MTL_DAG_FOR_CIKL_SRC") == 0, "the variable is CI_USE_MTL_DAG_FOR_CIKL_SRC");
@@ -39,14 +37,14 @@ int main(int argc, char **argv) {
     CHECK(r == N48CE_SET && getenv(N48CE_VAR) && !strcmp(getenv(N48CE_VAR), "0"), "real getenv/setenv: unset -> \"0\"");
     setenv(N48CE_VAR, "1", 1); r = n48ce_apply((n48ce_getenv_fn)getenv, setenv);
     CHECK(r == N48CE_ALREADY_SET && !strcmp(getenv(N48CE_VAR), "1"), "real getenv/setenv: preset \"1\" survives");
-    // ---- source pins on the REAL Navi48Device.m ----
-    char *m = slurp(dir, "Navi48Device.m");
-    CHECK(m != NULL, "Navi48Device.m is readable");
+    // ---- source pins on the REAL bundle sources ----
+    char *m = n48_bundle_source(dir);
+    CHECK(m != NULL, "the bundle sources are readable");
     if (m) {
         const char *inc = strstr(m, "#include \"n48_cienv.h\"");
         const char *ctor = strstr(m, "__attribute__((constructor)) static void n48_cienv_ctor(void)");
-        CHECK(inc != NULL, "Navi48Device.m includes n48_cienv.h");
-        CHECK(ctor != NULL, "Navi48Device.m has the constructor n48_cienv_ctor");
+        CHECK(inc != NULL, "the bundle includes n48_cienv.h");
+        CHECK(ctor != NULL, "the bundle sources has the constructor n48_cienv_ctor");
         if (ctor) {
             const char *end = strstr(ctor, "\n}\n");
             const char *call = strstr(ctor, "n48ce_apply((n48ce_getenv_fn)getenv, setenv)");

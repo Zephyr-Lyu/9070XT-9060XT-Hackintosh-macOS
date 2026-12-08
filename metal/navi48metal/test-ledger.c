@@ -1,9 +1,10 @@
-// test-ledger.c: host test of n48_ledger.h (P5 Step 0 ledger + F3 use-count policy, build 16) plus source pins on Navi48Device.m for the P5 / P4 glue.
-// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-ledger test-ledger.c && /tmp/test-ledger .      (argv[1] = the directory holding Navi48Device.m and n48_xlate.h, default ".")
+// test-ledger.c: host test of n48_ledger.h (P5 Step 0 ledger + F3 use-count policy, build 16) plus source pins on the bundle sources for the P5 / P4 glue.
+// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-ledger test-ledger.c && /tmp/test-ledger .      (argv[1] = the directory holding the bundle sources and n48_xlate.h, default ".")
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "n48_ledger.h"
+#include "n48_test_source.h"
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 #define SEC 1000000000ULL
@@ -108,13 +109,13 @@ int main(int argc, char **argv) {
         CHECK("pool: with the lifetime hold of build 14 all 20 surfaces would have stayed in use; now at most the in-flight ones are", maxInFlightSurfaces <= 20 && lifetimeHold == 20, "max in flight %ld", maxInFlightSurfaces);
     }
 
-    // ---- 4. source pins on Navi48Device.m / n48_xlate.h ---------------------------------------------------------------------------------------------------
-    char *m = slurp(dir, "Navi48Device.m"), *xl = slurp(dir, "n48_xlate.h");
-    CHECK("source: Navi48Device.m and n48_xlate.h are readable", m && xl, "%s", dir);
+    // ---- 4. source pins on the bundle sources / n48_xlate.h ---------------------------------------------------------------------------------------------------
+    char *m = n48_bundle_source(dir), *xl = slurp(dir, "n48_xlate.h");
+    CHECK("source: the bundle sources and n48_xlate.h are readable", m && xl, "%s", dir);
     if (m && xl) {
         CHECK("source: the headers are included", strstr(m, "#include \"n48_ledger.h\"") && strstr(m, "#include \"n48_ioalias.h\""), "includes");
         CHECK("source F3: IOSurfaceIncrementUseCount appears exactly once (the per-command-buffer hold callback) and Decrement exactly once", count(m, "IOSurfaceIncrementUseCount(") == 1 && count(m, "IOSurfaceDecrementUseCount(") == 1, "inc %d dec %d", count(m, "IOSurfaceIncrementUseCount("), count(m, "IOSurfaceDecrementUseCount("));
-        char *uci = body(m, "static void n48_uc_inc("), *ucd = body(m, "static void n48_uc_dec(");
+        char *uci = body(m, "void n48_uc_inc("), *ucd = body(m, "void n48_uc_dec(");
         CHECK("source F3: the one increment is in n48_uc_inc, the one decrement in n48_uc_dec", uci && ucd && strstr(uci, "IOSurfaceIncrementUseCount(") && strstr(ucd, "IOSurfaceDecrementUseCount("), "callbacks");
         free(uci); free(ucd);
         char *ft = body(m, "- (BOOL)n48IOFirstTouch:(N48Texture *)t {");
@@ -140,7 +141,7 @@ int main(int argc, char **argv) {
           CHECK("source F1: the fallback macro counts the fallback, logs it (limited) and JUMPS to the baseless branch (it never returns nil)", mac && strstr(mb, "atomic_fetch_add(&N48LED.f1Fallbacks, 1)") && strstr(mb, "goto nobase_path; } while (0)") && !strstr(mb, "return"), "macro: %.120s", mb); }
         CHECK("source F1: the hook is wired to n48f1_inject", strstr(m, "n48f1_inject(n48f1_every, &n48f1_ctr)") != NULL, "hook");
         CHECK("source F1: the allocation refusal is decided by n48f1_action and goes through the injectable n48_import_alloc", strstr(m, "n48f1_action((int)r) == N48F1_FALLBACK") && count(m, "n48_import_alloc(") >= 4 && strstr(m, "N48M_TEST_IMPORT_FAIL_EVERY") && strstr(m, "(n48_allow() && e)"), "alloc decision + hook");
-        char *ig = body(m, "static VkResult n48_imp_get(");
+        char *ig = body(m, "VkResult n48_imp_get(");
         CHECK("source F1: a refused import first flushes the cache and retries (before the texture falls back)", ig && strstr(ig, "n48ic_flush(&N48IC.c, st)") && strstr(ig, "r = n48_import_alloc(ma, &mem)") && count(ig, "n48_import_alloc(") == 2, "flush+retry");
         free(ig);
         CHECK("source F1: the fallback keeps the baseless branch's own classification (no edit of the scanout classify lines)", strstr(m, "if (pc <= 1 && _fmt->bpp == 4 && n48s_classify(sw, sh, spf, d.usage, bpr, (size_t)n48df_nobase_alloc(alloc, bpr, sh), IOSurfaceGetID(s), NULL)) {") != NULL, "classify line intact");

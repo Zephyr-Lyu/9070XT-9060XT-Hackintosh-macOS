@@ -1,5 +1,5 @@
-static NSString *n48_mesh_air(id,NSError **);
-static id n48_mesh_function(id,NSString *,NSData *,NSDictionary *,MTLFunctionType);
+N48_SHARED NSString *n48_mesh_air(id,NSError **);
+N48_SHARED id n48_mesh_function(id,NSString *,NSData *,NSDictionary *,MTLFunctionType);
 /* Separate ABI and pipeline cache: ordinary shader lookups never inspect views. */
 static const char n48_m105_views_cache_key,n48_m105_amplification_key;
 static n48x_xlib n48_m105_views_lib;

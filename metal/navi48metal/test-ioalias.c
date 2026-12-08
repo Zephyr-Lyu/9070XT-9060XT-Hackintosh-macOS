@@ -1,13 +1,14 @@
-// test-ioalias.c: host test of n48_ioalias.h (P1, build 16) plus source pins on Navi48Device.m for the glue.
-// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-ioalias test-ioalias.c && /tmp/test-ioalias .      (argv[1] = the directory holding Navi48Device.m, default ".")
+// test-ioalias.c: host test of n48_ioalias.h (P1, build 16) plus source pins on the bundle sources for the glue.
+// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-ioalias test-ioalias.c && /tmp/test-ioalias .      (argv[1] = the directory holding the bundle sources, default ".")
 //
 // The core is a DIFFERENTIAL test: random sequences of touches (object, path a/b, needs contents, writes, range) are replayed twice, once against an ideal single-truth model and once through a tiny executor that does
-// exactly what Navi48Device.m's n48_ios_touch does with the decisions (flush = copy the writer's image into the pages and drop it from the write-back list; upload = copy the pages into the image; end of the
+// exactly what the bundle's n48_ios_touch does with the decisions (flush = copy the writer's image into the pages and drop it from the write-back list; upload = copy the pages into the image; end of the
 // command buffer = write back every object still in the list, in list order). Every read must see the newest value, and the pages at the end must hold it.
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "n48_ioalias.h"
+#include "n48_test_source.h"
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 #define NR 3          // ranges: (sid 7, off 0), (sid 7, off 65536) = the second plane of the same surface, (sid 9, off 0)
@@ -43,10 +44,6 @@ static void finish(world *w) { for (int i = 0; i < w->niow; i++) { int o = w->io
 static unsigned rng = 12345;
 static unsigned rnd(void) { rng = rng * 1103515245u + 12345u; return (rng >> 16) & 0x7fff; }
 
-static char *slurp(const char *dir, const char *name) {
-    char p[1024]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "rb"); if (!f) return NULL;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = (char *)malloc((size_t)n + 1); if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; } b[n] = 0; fclose(f); return b;
-}
 static int count(const char *h, const char *needle) { int k = 0; for (const char *p = h; (p = strstr(p, needle)); p += strlen(needle)) k++; return k; }
 
 int main(int argc, char **argv) {
@@ -129,15 +126,15 @@ int main(int argc, char **argv) {
         CHECK("differential: the random run exercised flushes and re-uploads", totalFlush > 5000 && totalUp > 5000, "flushes %d uploads %d", totalFlush, totalUp);
     }
 
-    // ---- 5. glue pins on Navi48Device.m ---------------------------------------------------------------------------------------------------------------
-    char *m = slurp(dir, "Navi48Device.m");
-    CHECK("source: Navi48Device.m is readable", m != NULL, "%s/Navi48Device.m", dir);
+    // ---- 5. glue pins on the bundle sources ---------------------------------------------------------------------------------------------------------------
+    char *m = n48_bundle_source(dir);
+    CHECK("source: the bundle sources are readable", m != NULL, "%s/Navi48*.m", dir);
     if (m) {
         CHECK("source: the P1 header is included", strstr(m, "#include \"n48_ioalias.h\"") != NULL, "include");
         CHECK("source: the gate is n48ia_enabled(n48_is_ws(), <kill file>)", strstr(m, "n48ia_enabled(n48_is_ws() ? 1 : 0, ") != NULL && strstr(m, "/private/tmp/n48m-noioalias") != NULL, "gate + kill file");
         CHECK("source: both render-encoder sampling sites and the generic site go through n48_ios_touch", count(m, "n48_ios_touch(") >= 4, "%d call sites/definition", count(m, "n48_ios_touch("));
         CHECK("source: neither render-encoder site still uploads on the bare first-touch test", count(m, "if ([t n48IsIOS] && [_cb n48IOFirstTouch:t]) {") == 0 && count(m, "if ([t n48IsIOS] && [self->_cb n48IOFirstTouch:t]) {") == 0, "legacy first-touch upload blocks");
-        const char *f = strstr(m, "static BOOL n48_ios_touch(");
+        const char *f = strstr(m, "BOOL n48_ios_touch(");
         const char *fe = f ? strstr(f, "\n}\n") : NULL;
         CHECK("source: n48_ios_touch exists", f && fe, "found");
         if (f && fe) {

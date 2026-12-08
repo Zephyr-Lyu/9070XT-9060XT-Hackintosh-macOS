@@ -8,7 +8,7 @@ static NSMapTable *n48_m99_as_registry(void) {
 static void n48_m99_as_words(N48AccelerationStructure *as,uint64_t words[3]) {
     N48RTStorage *v=as->storage;words[0]=v?n48_rt_address(v,NO):0;words[1]=v&&v->primitive?n48_rt_address(v,YES):0;words[2]=v?[v->users n48M3Address]:0;
 }
-static uint64_t n48_m99_as_id(id value) {
+uint64_t n48_m99_as_id(id value) {
     if(n48_m4_status()!=N48M4_ENABLED || ![value isKindOfClass:[N48AccelerationStructure class]])return 0;
     N48AccelerationStructure *as=value;
     @synchronized(as) {
@@ -23,15 +23,15 @@ static uint64_t n48_m99_as_id(id value) {
         return [record n48M3Address];
     }
 }
-static id n48_m99_as_lookup(uint64_t token,id device) {
+id n48_m99_as_lookup(uint64_t token,id device) {
     NSMapTable *map=n48_m99_as_registry();@synchronized(map){id as=[map objectForKey:@(token)];return [as device]==device?as:nil;}
 }
-static void n48_m99_as_publish(id value,id cb) {
+void n48_m99_as_publish(id value,id cb) {
     N48AccelerationStructure *as=value;n48_m102_as_observe(as);N48Buffer *record=objc_getAssociatedObject(as,&n48_m99_as_key);if(!record)return;
     uint64_t words[3];n48_m99_as_words(as,words);n48_rt_barrier(cb);
     n48rt_vkCmdUpdateBuffer([cb vk],[record vkBuffer],0,sizeof words,words);[cb n48Retain:record];[cb n48Retain:as];n48_rt_barrier(cb);
 }
-static id n48_m99_instance_descriptor(id value,id device,NSString **reason) {
+id n48_m99_instance_descriptor(id value,id device,NSString **reason) {
     if(@available(macOS 26.0,*)) {
 #define M99_BAD(s) do{if(reason)*reason=(s);return nil;}while(0)
         _Static_assert(sizeof(MTLIndirectAccelerationStructureInstanceDescriptor)==72 && offsetof(MTLIndirectAccelerationStructureInstanceDescriptor,accelerationStructureID)==64 && offsetof(MTLIndirectAccelerationStructureInstanceDescriptor,userID)==60,"M99 SDK instance wire ABI");
@@ -70,7 +70,7 @@ static id n48_m99_converter(id device,NSString **reason) {
         objc_setAssociatedObject(device,&n48_m99_conversion_key,pipeline,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return pipeline;
     }
 }
-static id n48_m99_instance_plan(id dev,id descriptor,BOOL encode,id cb,NSString **reason) {
+id n48_m99_instance_plan(id dev,id descriptor,BOOL encode,id cb,NSString **reason) {
     if(@available(macOS 26.0,*)) {
 #define M99_BAD(s) do{if(reason)*reason=(s);return nil;}while(0)
         if([descriptor isKindOfClass:[N48M102RepairInstances class]])return n48_m102_as_repair_plan(dev,descriptor,encode,cb,reason);

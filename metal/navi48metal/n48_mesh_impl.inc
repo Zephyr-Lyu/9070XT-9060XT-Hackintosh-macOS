@@ -24,17 +24,17 @@ NSUInteger maxMesh, maxObject; BOOL meshMultiple, objectMultiple;
 }
 @end
 @implementation N48MeshBindings @end
-static NSData *n48_mesh_spv(id fn, NSString **name, NSDictionary **meta) {
+NSData *n48_mesh_spv(id fn, NSString **name, NSDictionary **meta) {
     if (![fn isKindOfClass:[N48MeshFunction class]]) return nil;
     NSDictionary *d=objc_getAssociatedObject(fn,&n48mesh_function_key);
     if(name) *name=[fn name]; if(meta) *meta=d[@"meta"]; return d[@"spv"];
 }
-static BOOL n48_mesh_draw_allowed(id encoder,id pipeline) {
+BOOL n48_mesh_draw_allowed(id encoder,id pipeline) {
     if(!objc_getAssociatedObject(pipeline,&n48mesh_pipeline_key)) return YES;
     N48MeshBindings *b=objc_getAssociatedObject(encoder,&n48mesh_encoder_key);
     return b && b->drawing;
 }
-static id n48_mesh_function(id dev,NSString *name,NSData *blob,NSDictionary *stage,MTLFunctionType type) {
+id n48_mesh_function(id dev,NSString *name,NSData *blob,NSDictionary *stage,MTLFunctionType type) {
     uint64_t off=[stage[@"offset"] unsignedLongLongValue],len=[stage[@"length"] unsignedLongLongValue];
     if(!n48mesh_range(off,len,blob.length) || !len || (off|len)&3) return nil;
     N48MeshFunction *f=[N48MeshFunction new]; f.name=name; f.device=dev; f.functionType=type;
@@ -43,7 +43,7 @@ static id n48_mesh_function(id dev,NSString *name,NSData *blob,NSDictionary *sta
     objc_setAssociatedObject(f,&n48mesh_function_key,@{@"spv":spv,@"meta":stage[@"meta"]},OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return f;
 }
-static NSString *n48_mesh_air(id fn,NSError **error) {
+NSString *n48_mesh_air(id fn,NSError **error) {
     SEL sel=sel_registerName("bitcodeData");
     NSData *bc=[fn respondsToSelector:sel]?((id(*)(id,SEL))objc_msgSend)(fn,sel):nil;
     if(![bc isKindOfClass:[NSData class]] || !n48x_air_size_ok(bc.length)) { if(error)*error=n48_err(N48MESH_ERROR,@"Metal 60: function has no usable AIR"); return nil; }

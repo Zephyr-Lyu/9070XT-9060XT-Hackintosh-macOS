@@ -1,11 +1,12 @@
 // test-m6route.c: bundle build 11 (M6 Stage 1a): n48_m6route.h on the host - the kernel's IOSurface ID -> display table, the encode-time gate, the completion-time decision, the property parser - plus
-// source pins on the glue in Navi48Device.m (the ObjC cannot run on the host; the decisions it calls are exercised below, the pins prove it calls them in the right order).
+// source pins on the glue in the bundle sources (the ObjC cannot run on the host; the decisions it calls are exercised below, the pins prove it calls them in the right order).
 // Build/run on the host Mac:  cc -O1 -D_GNU_SOURCE -Wall -Wextra -Werror -o /tmp/test-m6route test-m6route.c && /tmp/test-m6route .      (the argument is tools/native/navi48metal)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "n48_scanabi.h"
 #include "n48_m6route.h"
+#include "n48_test_source.h"
 static int fails, checks;
 #define CHECK(name, cond) do { checks++; if (!(cond)) { fails++; printf("FAIL: %s\n", name); } } while (0)
 static char *slurp(const char *dir, const char *rel) {
@@ -94,9 +95,9 @@ int main(int argc, char **argv) {
       CHECK("kernel: instance numbers (DP 0, monitor A 1, monitor B 2)", strstr(kp, "kInstDp = 0u, kInstMonA = 1u, kInstMonB = 2u") && N48M6_INST_DP == 0 && N48M6_INST_MONA == 1 && N48M6_INST_MONB == 2);
       CHECK("kernel ABI header carries N48N_SCANQ_M6 at bit 5", strstr(ka, "#define N48N_SCANQ_M6         (1u << 5)") != NULL);
       free(kp); free(ka); }
-    // ---- the glue in Navi48Device.m, in the order that makes the decisions reachable
-    { char *m = slurp(dir, "Navi48Device.m"), *pl = slurp(dir, "Info.plist"), *ins = slurp(dir, "INSTALL.md");
-      const char *ga = strstr(m, "static BOOL n48s_disp_account("); const char *fa = ga ? strstr(ga, "int nf0 = am->nflag_log, ok = n48df_account_sid(") : NULL; const char *gg = ga ? strstr(ga, "n48x_plan_inst(&N48S.m6, sid, xon, &tent)") : NULL;
+    // ---- the glue in the bundle sources, in the order that makes the decisions reachable
+    { char *m = n48_bundle_source(dir), *pl = slurp(dir, "Info.plist"), *ins = slurp(dir, "INSTALL.md");
+      const char *ga = strstr(m, "BOOL n48s_disp_account("); const char *fa = ga ? strstr(ga, "int nf0 = am->nflag_log, ok = n48df_account_sid(") : NULL; const char *gg = ga ? strstr(ga, "n48x_plan_inst(&N48S.m6, sid, xon, &tent)") : NULL;
       CHECK("glue (bundle 20, F1): the account call passes known = latch on and NOT tentative", ga && strstr(ga, "n48df_account_sid(am, mask, sid, N48S.m6.latch && !tent)") != NULL);
       CHECK("glue: the gate runs inside n48s_disp_account, under the lock, BEFORE the frame is accounted (before it can take a slot)", ga && fa && gg && gg < fa && strstr(ga, "if (pi == N48X_PLAN_SKIP) { pthread_mutex_unlock(&N48S.mu); return NO; }") && strstr(ga, "if (N48S.m6.latch) {") < gg);
       const char *ca = strstr(m, "static void n48s_complete_run(int inst, int slot, VkResult r, uint64_t seq, uint32_t sid, n48crc_rec_t *rec, int cls, uint64_t tcommit, int tries) {");

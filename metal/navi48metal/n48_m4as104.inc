@@ -1,6 +1,6 @@
 /* M104: M4 copy replacement uses immutable generations and repairs the same
  * retained GPU instance records as build/refit. No readback of instance input. */
-static void n48_m104_as_copy(id source,id destination,BOOL compact,id encoder,id cb) {
+void n48_m104_as_copy(id source,id destination,BOOL compact,id encoder,id cb) {
     if(@available(macOS 26.0,*)) {
         if(![source isKindOfClass:[N48AccelerationStructure class]] || ![destination isKindOfClass:[N48AccelerationStructure class]] || source==destination || [source device]!=[cb device] || [destination device]!=[cb device]){[cb n48Fail:@"M104 AS copy needs distinct local source and destination"];return;}
         N48AccelerationStructure *src=source,*dst=destination;

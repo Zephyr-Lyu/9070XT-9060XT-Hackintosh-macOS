@@ -1,5 +1,5 @@
 // n48_dispflip.h: the pure state machine of the S5.2a D-copy present, no Vulkan, no ObjC, no locking.
-// The bundle (Navi48Device.m) keeps ONE n48df_t under its scanout mutex and drives it; test-dispflip.c exercises it on the host.
+// The bundle (Navi48Core.m) keeps ONE n48df_t under its scanout mutex and drives it; test-dispflip.c exercises it on the host.
 //
 //   UNBOUND --activate--> ACTIVE --fail--> OFF          (OFF is final for the process: kill switch, missing exports, ENOSYS, any scanout error)
 //   pick(): a slot that is registered, NOT in flight, and marked REUSABLE by a FRESH kernel status; marks it in flight, or counts a drop.

@@ -27,7 +27,7 @@ static inline int n48m4d_family_trial(int enabled,int trial_file) { return enabl
 /* Metal 129 (17 Nov 2026, the user: "Metal 4'ü kalıcı yap"): KEPT switches. The two /private/tmp files end at a restart; these two
  * live beside the bundle, are honoured only when ROOT owns them (as N48M4D_DEFAULT_OFF_PATH) and are readable wherever the bundle is:
  *   N48M4D_KEEP_ON_PATH      = the layer switch: while it exists, the bundle puts /private/tmp/n48m-metal4 back at load
- *                              (Navi48Device.m n48_m4_keep; the line that reads the /private/tmp file is not changed)
+ *                              (Navi48Core.m n48_m4_keep; the line that reads the /private/tmp file is not changed)
  *   N48M4D_KEEP_FAMILY_PATH  = the family answer, same meaning as N48M4D_FAMILY_TRIAL_PATH
  * Everything else is unchanged: never WindowServer, Metal 3 needed, the kill file and the off list still win. */
 #define N48M4D_KEEP_ON_PATH     "/Library/GPUBundles/Navi48Metal.metal4-on"

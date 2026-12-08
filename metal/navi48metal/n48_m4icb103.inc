@@ -1,6 +1,6 @@
 /* M103: GPU range selection for CPU-authored mesh/patch commands. This is
  * called only from the M4 journal executor; no legacy method is replaced. */
-static id n48_m103_specialize(id value,MTLRenderPipelineDescriptor *descriptor,id device,NSError **error) {
+id n48_m103_specialize(id value,MTLRenderPipelineDescriptor *descriptor,id device,NSError **error) {
     N48TessPipeline *t=n48_tess_state(value);
     MTLRenderPipelineDescriptor *d=t?[t->descriptor copy]:[descriptor copy];
     d.depthAttachmentPixelFormat=descriptor.depthAttachmentPixelFormat;d.stencilAttachmentPixelFormat=descriptor.stencilAttachmentPixelFormat;

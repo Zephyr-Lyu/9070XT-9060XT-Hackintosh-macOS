@@ -1,6 +1,6 @@
-// test-depth.c: host test of n48_depth.h (bundle 10: depth/stencil textures and pipeline state, MSAA, multisample resolve), plus source pins that tie the REAL Navi48Device.m to it.
+// test-depth.c: host test of n48_depth.h (bundle 10: depth/stencil textures and pipeline state, MSAA, multisample resolve), plus source pins that tie the REAL bundle sources to it.
 // Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-depth test-depth.c && /tmp/test-depth .
-//   argv[1] = the directory holding Navi48Device.m and the headers (default ".").
+//   argv[1] = the directory holding the bundle sources and the headers (default ".").
 // The rule this file enforces: nothing a build-9 client could do changes.  A colour-only, single-sample pipeline keeps key 0, the three old dynamic states, one sample and no bias
 // (swept below); the colour table never answers for a depth format; D24S8 is never supported; and the pieces that make depth work (the aspect of every barrier / view / copy, the depth write bit,
 // the stencil operations, the resolve) are pinned both as pure tables and as text in the real source.
@@ -8,13 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "n48_depth.h"
+#include "n48_test_source.h"
 static int fails, checks;
 #define CHECK(c, ...) do { int ok_ = (c) ? 1 : 0; checks++; printf("%s: ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 #define QUIET(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-static char *slurp(const char *dir, const char *name) {
-    char p[1024]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "rb"); if (!f) return NULL;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = calloc(1, (size_t)n + 1); if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; } fclose(f); return b; }
 static int count(const char *hay, const char *needle) { int n = 0; for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle)) n++; return n; }
 static const n48ds_face_in_t DEF = { N48DS_CMP_ALWAYS, 0, 0, 0 };
 
@@ -94,7 +92,7 @@ int main(int argc, char **argv) {
       CHECK(o.undefinedInitial && o.depthLoad == N48VK_CLEAR && o.stencilLoad == N48VK_CLEAR, "D32S8: both Clear -> may start UNDEFINED");
       n48rp_ds(N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, 1, N48LA_CLEAR, 0, 0, 0, &o);
       CHECK(o.stencilLoad == N48VK_LOAD && !o.undefinedInitial && o.stencilStore == N48VK_STORE, "D32S8 attached as depth only: the stencil aspect is preserved (LOAD / STORE), never discarded"); }
-    // ---- compare / stencil operation maps (written out; the numbering is asserted against the real enums in Navi48Device.m) ----
+    // ---- compare / stencil operation maps (written out; the numbering is asserted against the real enums in the bundle sources) ----
     { static const unsigned expc[8] = { 0, 1, 2, 3, 4, 5, 6, 7 }, expo[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };   // VK_COMPARE_OP_NEVER..ALWAYS, VK_STENCIL_OP_KEEP..DECREMENT_AND_WRAP
       int okc = 1, oko = 1; for (unsigned long m = 0; m < 8; m++) { if (n48ds_cmp(m) != expc[m]) okc = 0; if (n48ds_op(m) != expo[m]) oko = 0; }
       CHECK(okc, "MTLCompareFunction Never..Always -> VkCompareOp NEVER, LESS, EQUAL, LESS_OR_EQUAL, GREATER, NOT_EQUAL, GREATER_OR_EQUAL, ALWAYS");
@@ -139,11 +137,11 @@ int main(int argc, char **argv) {
       CHECK(n48pc_config(0, 0, 4, 0, 0xF, &c, &why) && c.samples == 4 && c.alphaToCoverage == 0 && c.ndyn == 3, "a 4-sample colour-only pipeline keeps the three dynamic states");
       CHECK(!n48pc_config(0, 0, 4, 0, 0x3, &c, &why) && why && strstr(why, "does not support"), "4 samples on a device whose mask lacks 4 -> refused (\"%s\")", why ? why : "");
       CHECK(!n48pc_config(0, 0, 3, 0, 0xF, &c, &why) && !n48pc_config(0, 0, 16, 0, 0xFF, &c, &why) && !n48pc_config(1, 0, 6, 0, 0xFF, &c, &why), "rasterSampleCount 3, 6 and 16 -> refused"); }
-    // ---- source pins on the REAL Navi48Device.m ----
-    char *m = slurp(dir, "Navi48Device.m");
-    CHECK(m != NULL, "Navi48Device.m is readable");
+    // ---- source pins on the REAL bundle sources ----
+    char *m = n48_bundle_source(dir);
+    CHECK(m != NULL, "the bundle sources are readable");
     if (m) {
-        CHECK(strstr(m, "#include \"n48_depth.h\"") != NULL, "Navi48Device.m includes n48_depth.h");
+        CHECK(strstr(m, "#include \"n48_depth.h\"") != NULL, "the bundle includes n48_depth.h");
         CHECK(strstr(m, "- (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }") != NULL && !strstr(m, "isDepth24Stencil8PixelFormatSupported { return YES; }"), "isDepth24Stencil8PixelFormatSupported answers NO");
         CHECK(strstr(m, "n48dp_barrier_aspect([t n48Aspects]), 0, [t n48Levels], 0, [t n48Layers] } };") != NULL, "every layout barrier (n48_tex_to) names the texture's own aspects, not COLOR");
         CHECK(strstr(m, "n48dp_barrier_aspect(_aspects), lv, 1, av.baseLayer, av.layerCount }") != NULL, "the attachment view carries every aspect of a depth/stencil format");

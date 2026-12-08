@@ -1,6 +1,6 @@
 /* M101: all dispatch work below is called exclusively by the M4 adapters. */
 #include "n48_m4dispatch101.h"
-static const char n48_m101_descriptor_key,n48_m101_limits_key,n48_m101_shader_key;
+const char n48_m101_descriptor_key,n48_m101_limits_key,n48_m101_shader_key;
 @interface N48M101Shader : NSObject {
 @public VkShaderModule module; NSMutableDictionary *variants;
 }

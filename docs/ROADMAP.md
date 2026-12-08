@@ -87,7 +87,7 @@ Chrome and in Safari. The exact target numbers come from the first measurement b
    line, GPU raster may be off for this device), video frames taking the canvas / compositor path instead of a CoreAnimation video
    layer, YouTube's own script work (the same in every browser: Safari gives the comparison).
 3. *Edge's GPU process.* Suspects: per-frame texture work on the decoded surface (the plane textures cannot bind the surface's pages:
-   path (b) upload in `metal/navi48metal/Navi48Device.m`), ANGLE-on-Metal features this device reports as missing.
+   path (b) upload in `metal/navi48metal/Navi48Texture.m`), ANGLE-on-Metal features this device reports as missing.
 4. *WindowServer.* Suspects: the GPU upload of every video picture (the consumer-side item of the section below), compositing the
    whole screen for every video frame at 160 Hz instead of only the video layer, HDR / EDR passes when HDR is on, no hardware overlay
    plane (a real Mac hands a full-screen or eligible video layer to the display pipe; here every frame goes through the compositor).
@@ -153,7 +153,7 @@ YouTube VP9 stream at 60 fps: 4K 12.5 % -> 2.9 %, 1080p 3.1 % -> 2.1 %; decode-o
    wrong pictures at such a pitch. They are small pictures; a decoder target with its own pitch plus an SDMA sub-window copy would cover them.
 3. *The consumer side.* WindowServer's Metal texture of a video plane cannot bind the surface's pages linearly (the luma plane starts
    32 bytes into its page, the image alignment is 256), so every picture is uploaded into VRAM by the GPU (path (b) in
-   `metal/navi48metal/Navi48Device.m`). No CPU work, but a PCIe round trip per picture. Removing it means the decoder's target is VRAM
+   `metal/navi48metal/Navi48Texture.m`). No CPU work, but a PCIe round trip per picture. Removing it means the decoder's target is VRAM
    and the plane textures bind that picture (the shadow record, `N48N_SEL_SHADOW_BIND` / `SHADOW_SEED`), with a write-back to the
    surface's pages only for CPU readers.
 

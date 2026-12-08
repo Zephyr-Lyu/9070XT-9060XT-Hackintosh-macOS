@@ -1,5 +1,5 @@
 // test-vkdepth.c (bundle 10): checks the Vulkan call shapes the bundle's depth/stencil and MSAA code uses, on ANY Vulkan device (the host Mac: MoltenVK over the Apple GPU; no RADV is reachable here).
-// Everything the bundle DECIDES comes from n48_depth.h, the same header Navi48Device.m uses: the Vulkan format and aspects of a depth format (n48dp_fmt), the barrier aspect (n48dp_barrier_aspect), the
+// Everything the bundle DECIDES comes from n48_depth.h, the same header the bundle uses: the Vulkan format and aspects of a depth format (n48dp_fmt), the barrier aspect (n48dp_barrier_aspect), the
 // load / store operations of a depth attachment (n48rp_ds), the pipeline's samples and dynamic states (n48pc_config), the depth/stencil state (n48ds_key -> n48ds_decode) and the multisample
 // resolve (vkCmdResolveImage after the pass).  So this proves the call parameters and the data movement, not RADV.
 //   1. each depth/stencil format: an image, a render pass that CLEARS it (n48rp_ds), the clear value read back per aspect

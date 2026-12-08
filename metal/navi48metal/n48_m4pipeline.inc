@@ -3,7 +3,7 @@
 #include "n48_m4pipeline.h"
 #include "n48_m4strides.inc"
 static const char n48_m4_render_pipeline_key;
-static void n48_m4_note_render_pipeline(N48RenderPipelineState *pipeline, MTLRenderPipelineDescriptor *descriptor) {
+void n48_m4_note_render_pipeline(N48RenderPipelineState *pipeline, MTLRenderPipelineDescriptor *descriptor) {
     if (n48_m4_status() != N48M4_ENABLED) return;
     if (@available(macOS 26.0, *)) {
         if (pipeline && descriptor) objc_setAssociatedObject(pipeline, &n48_m4_render_pipeline_key, [descriptor copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);

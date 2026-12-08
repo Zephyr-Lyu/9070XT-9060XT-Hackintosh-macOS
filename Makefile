@@ -60,6 +60,7 @@ lint:
 	  done | xargs shellcheck --severity=error || fail=1; \
 	else echo "shellcheck not installed: skipped"; fi; \
 	python3 tools/dev/list-switches.py --check || fail=1; \
+	python3 tools/dev/check-metal-state.py || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 
 check: lint test test-translator

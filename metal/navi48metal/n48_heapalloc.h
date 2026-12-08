@@ -1,4 +1,4 @@
-// n48_heapalloc.h: the offset allocator of N48Heap (Navi48Device.m) as plain C, so it can be tested without Vulkan (test-heapalloc.c, run on the host Mac against
+// n48_heapalloc.h: the offset allocator of N48Heap (Navi48HeapSampler.m) as plain C, so it can be tested without Vulkan (test-heapalloc.c, run on the host Mac against
 // numbers measured on an Apple-silicon Mac by `mtlprobe heap`). First fit by offset; a block is (offset, requested size); the next block may start at the first
 // `align`-aligned offset at or after the previous block's end; usedSize is the sum of the requested sizes (not rounded).
 #ifndef N48_HEAPALLOC_H

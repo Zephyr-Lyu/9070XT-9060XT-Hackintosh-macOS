@@ -4,7 +4,7 @@ static const char n48_m102_as_recipe_key;
 static NSMapTable *n48_m102_built_structures(void) {
     static NSMapTable *map;static dispatch_once_t once;dispatch_once(&once,^{map=[NSMapTable strongToWeakObjectsMapTable];});return map;
 }
-static void n48_m102_as_observe(id value) {
+void n48_m102_as_observe(id value) {
     NSMapTable *map=n48_m102_built_structures();@synchronized(map){[map setObject:value forKey:@((uintptr_t)(__bridge void *)value)];}
 }
 static BOOL n48_m102_storage_depends(N48RTStorage *parent,N48RTStorage *child) {
@@ -28,7 +28,7 @@ static NSArray *n48_m102_as_dependents(id device,N48RTStorage *old,NSString **re
     }}
     return ordered;
 }
-static void n48_m102_as_build(id value,id descriptor,id scratch,id encoder,NSUInteger offset,id cb) {
+void n48_m102_as_build(id value,id descriptor,id scratch,id encoder,NSUInteger offset,id cb) {
     if(@available(macOS 26.0,*)) {
         if(![value isKindOfClass:[N48AccelerationStructure class]]){[cb n48Fail:@"M102 invalid AS destination"];return;}
         N48AccelerationStructure *as=value;N48RTStorage *old=as->storage;
@@ -58,7 +58,7 @@ static void n48_m102_as_build(id value,id descriptor,id scratch,id encoder,NSUIn
     }
 }
 static const char n48_m102_repair_pipeline_key;
-static id n48_m102_as_repair_plan(id device,id value,BOOL encode,id cb,NSString **reason) {
+id n48_m102_as_repair_plan(id device,id value,BOOL encode,id cb,NSString **reason) {
     if(@available(macOS 26.0,*)) {
         N48M102RepairInstances *d=value;N48RTPlan *old=d->plan;
         if(!old || old->primitive || !old->instances){if(reason)*reason=@"M102 repair needs the retained built instance plan";return nil;}
@@ -82,7 +82,7 @@ static id n48_m102_as_repair_plan(id device,id value,BOOL encode,id cb,NSString 
         [cb n48Retain:old];objc_setAssociatedObject(d,&n48_m102_plan_key,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return p;
     }return nil;
 }
-static void n48_m102_as_refit(id source,id descriptor,id destination,id scratch,id encoder,NSUInteger offset,NSUInteger options,id cb) {
+void n48_m102_as_refit(id source,id descriptor,id destination,id scratch,id encoder,NSUInteger offset,NSUInteger options,id cb) {
     if(@available(macOS 26.0,*)) {
         if(![source isKindOfClass:[N48AccelerationStructure class]] || [source device]!=[cb device] || (options&~MTLAccelerationStructureRefitOptionVertexData)){[cb n48Fail:@"M102 invalid refit source/options"];return;}
         N48RTStorage *storage=((N48AccelerationStructure *)source)->storage;NSString *reason=nil;

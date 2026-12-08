@@ -1,13 +1,14 @@
-// test-texdesc.c: host test of n48_texdesc.h (bundle 9, app crash study item 2: cube and 2D-array textures), plus source pins that tie the REAL Navi48Device.m to it.
+// test-texdesc.c: host test of n48_texdesc.h (bundle 9, app crash study item 2: cube and 2D-array textures), plus source pins that tie the REAL bundle sources to it.
 // Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-texdesc test-texdesc.c && /tmp/test-texdesc .
-//   argv[1] = the directory holding Navi48Device.m and n48_texdesc.h (default ".").
+//   argv[1] = the directory holding the bundle sources and n48_texdesc.h (default ".").
 // The rule this file enforces: every descriptor the bundle accepted BEFORE build 9 (2D, 1D, 1DArray, 3D) maps EXACTLY as before.  The old mapping is reproduced below
-// VERBATIM from build 8 (Navi48Device.m N48Texture initWithDevice:descriptor:error:, the check, VkImageType, arrayLayers, view type, _layers, textureType, arrayLength, heap layers)
+// VERBATIM from build 8 (Navi48Texture.m N48Texture initWithDevice:descriptor:error:, the check, VkImageType, arrayLayers, view type, _layers, textureType, arrayLength, heap layers)
 // and a grid over every field is compared with the new function.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "n48_texdesc.h"
+#include "n48_test_source.h"
 static int fails, checks;
 #define CHECK(c, ...) do { int ok_ = (c) ? 1 : 0; checks++; printf("%s: ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 #define QUIET(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -32,9 +33,6 @@ static old_t old_map(unsigned long tt, unsigned long w, unsigned long h, unsigne
 }
 static int cube_ok(unsigned long w, unsigned long h, unsigned long dd, unsigned long al, unsigned long sc, unsigned long use, n48td_t *o) { return n48td_map(N48TD_MTL_CUBE, w, h, dd, al, sc, 1, use, o); }
 
-static char *slurp(const char *dir, const char *name) {
-    char p[1024]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "rb"); if (!f) return NULL;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = calloc(1, (size_t)n + 1); if (fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; } fclose(f); return b; }
 static int count(const char *hay, const char *needle) { int n = 0; for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle)) n++; return n; }
 
 int main(int argc, char **argv) {
@@ -120,11 +118,11 @@ int main(int argc, char **argv) {
     CHECK(n48td_map(7, 8, 8, 4, 1, 1, 2, 1, &t) && t.viewType == 2 && t.imageType == 2 && t.layers == 1 && t.layersIvar == 0 && t.depth == 4, "3D 8x8x4 mips 2: VkImageType 3D, view 3D, 1 layer");
     CHECK(!n48td_map(0, 100, 1, 1, 1, 1, 2, 1, &t) && !n48td_map(2, 8, 8, 1, 2, 1, 1, 1, &t) && !n48td_map(2, 8, 8, 2, 1, 1, 1, 1, &t) && !n48td_map(2, 8, 8, 1, 1, 4, 1, 1, &t), "still refused: 1D with mips, 2D with arrayLength 2, 2D with depth 2, 2D with MSAA");
 
-    // ---- source pins on the REAL Navi48Device.m ----
-    char *m = slurp(dir, "Navi48Device.m");
-    CHECK(m != NULL, "Navi48Device.m is readable");
+    // ---- source pins on the REAL bundle sources ----
+    char *m = n48_bundle_source(dir);
+    CHECK(m != NULL, "the bundle sources are readable");
     if (m) {
-        CHECK(strstr(m, "#include \"n48_texdesc.h\"") != NULL, "Navi48Device.m includes n48_texdesc.h");
+        CHECK(strstr(m, "#include \"n48_texdesc.h\"") != NULL, "the bundle includes n48_texdesc.h");
         const char *init = strstr(m, "- (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d error:(NSError **)err {\n    self = [super init];\n    if (!self) return nil;\n    _dev = dev; _w = d.width;");
         const char *init_end = init ? strstr(init, "\n// A single-level, identity-swizzle view") : NULL;
         CHECK(init && init_end, "the N48Texture descriptor initialiser is found");

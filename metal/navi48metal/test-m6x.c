@@ -1,5 +1,5 @@
 // test-m6x.c: bundle build 13 (M6 Stage 1b) + 15 (M6 Stage 2): n48_m6x.h on the host - the HDMI scanout decisions PER INSTANCE (the monitor B, and the monitor A since bundle 15) (enable, pool budget, the acquire sequence with failure injection, encode-time and completion-time routing, the 1 s keep-alive tick,
-// the re-copy memory, R6) - plus the review items R2 (property generation, never an older read over a newer one), R3 (bundle half) and R6, plus source pins on the glue in Navi48Device.m and the kernel / Mesa mirrors.
+// the re-copy memory, R6) - plus the review items R2 (property generation, never an older read over a newer one), R3 (bundle half) and R6, plus source pins on the glue in the bundle sources and the kernel / Mesa mirrors.
 // Build/run on the host Mac:  cc -O1 -D_GNU_SOURCE -Wall -Wextra -Werror -o /tmp/test-m6x test-m6x.c && /tmp/test-m6x .      (the argument is tools/native/navi48metal)
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +8,7 @@
 #include "n48_m6route.h"
 #include "n48_dispflip.h"
 #include "n48_m6x.h"
+#include "n48_test_source.h"
 static int fails, checks;
 #define CHECK(name, cond) do { checks++; if (!(cond)) { fails++; printf("FAIL: %s\n", name); } } while (0)
 static char *slurp(const char *dir, const char *rel) {
@@ -212,13 +213,13 @@ int main(int argc, char **argv) {
           n48df_t q2; n48df_init(&q2, 0); n48df_activate(&q2, 3); q2.damage = 1; int bq = n48df_plan_ex(&q2, fl, N48DF_K_PART, part, 0, &pb); a == bq && pa.kind == pb.kind && q.head == q2.head; }));
       CHECK("R6: the pure helpers", n48x_kind_for(1, N48DF_K_FULL, N48DF_K_PART) == N48DF_K_FULL && n48x_kind_for(0, N48DF_K_FULL, N48DF_K_PART) == N48DF_K_PART && !n48x_may_chain(1) && n48x_may_chain(0)); }
     // ---- source pins on the glue
-    { char *m = slurp(dir, "Navi48Device.m"), *pl = slurp(dir, "Info.plist"), *ins = slurp(dir, "INSTALL.md"), *abi = slurp(dir, "n48_scanabi.h"), *kp = slurp(dir, "../../../src/navi48-bringup/src/amd/native_m6_pure.h"), *ka = slurp(dir, "../../../src/navi48-bringup/src/Navi48NativeABI.h"), *xh = slurp(dir, "n48_m6x.h");
+    { char *m = n48_bundle_source(dir), *pl = slurp(dir, "Info.plist"), *ins = slurp(dir, "INSTALL.md"), *abi = slurp(dir, "n48_scanabi.h"), *kp = slurp(dir, "../../../src/navi48-bringup/src/amd/native_m6_pure.h"), *ka = slurp(dir, "../../../src/navi48-bringup/src/Navi48NativeABI.h"), *xh = slurp(dir, "n48_m6x.h");
       // the state: an array over the instance numbers, one descriptor lookup
-      CHECK("glue: the HDMI state is an ARRAY over the kernel instance numbers (N48X.i[inst]); no singleton N48X.sm / .enabled remains", strstr(m, "n48xi_t i[3]; } N48X;") && strstr(m, "#define N48XI(inst) (N48X.i[(inst)])") && !strstr(m, "N48X.sm") && !strstr(m, "N48X.enabled") && !strstr(m, "N48X.xs") && !strstr(m, "N48X.sid") && !strstr(m, "N48X.buf") && !strstr(m, "N48X.mem") && !strstr(m, "N48X_PLAN_MONB ? &N48X"));
+      CHECK("glue: the HDMI state is an ARRAY over the kernel instance numbers (N48X.i[inst]); no singleton N48X.sm / .enabled remains", strstr(m, "n48xi_t i[3]; };") && strstr(m, "struct N48X_s N48X;") && strstr(m, "#define N48XI(inst) (N48X.i[(inst)])") && !strstr(m, "N48X.sm") && !strstr(m, "N48X.enabled") && !strstr(m, "N48X.xs") && !strstr(m, "N48X.sid") && !strstr(m, "N48X.buf") && !strstr(m, "N48X.mem") && !strstr(m, "N48X_PLAN_MONB ? &N48X"));
       // enable at bind, per instance
       CHECK("glue: each HDMI instance is enabled ONLY through n48x_enabled, at bind, from the kernel latches (the third for the monitor A), both exports, ITS kill file - with NO dependence on the DP's plane geometry", strstr(m, "N48XI(xi).enabled = n48x_enabled(&xe);") && strstr(m, "radv_darwin_n48n_call") && strstr(m, "radv_darwin_n48n_bo_handle") && strstr(m, ".killfile = stat(d->killfile, &xs_) == 0") && strstr(m, ".kernel_m6flip = (q.flags & N48X_SCANQ_M6FLIP) != 0, .kernel_m6flip1 = (q.flags & N48X_SCANQ_M6FLIP1) != 0") && !strstr(m, "n48x_geom_ok(q.plane_w"));
       // acquire: the driver, no DP operation
-      { const char *a = after(m, "static BOOL n48x_acquire_locked(int inst) {"); const char *e = a ? strstr(a, "static int n48s_damage_on(void)") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
+      { const char *a = after(m, "static BOOL n48x_acquire_locked(int inst) {"); const char *e = a ? strstr(a, "int n48s_damage_on(void)") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
         CHECK("glue: the acquire is n48x_acquire_run over the real operations, including the geometry cross-check", strstr(seg, "n48x_acquire_run(&ops) == 0") && strstr(seg, ".pool_verdict = n48x_op_pool") && strstr(seg, ".geom_verdict = n48x_op_geom") && strstr(seg, ".off = n48x_op_off"));
         CHECK("glue: the acquire body never fails the DP closed and never releases it (only instance 0's own acquire runs first)", strstr(seg, "n48s_off_locked(") == NULL && strstr(seg, "N48S.fr(") == NULL && strstr(seg, "n48s_do_release_locked(") == NULL && strstr(seg, "N48S.sm.state = N48DF_OFF") == NULL);
         CHECK("glue: the DP must already be ACTIVE (the kernel needs the session to hold instance 0)", strstr(seg, "if (N48S.sm.state != N48DF_ACTIVE) { n48x_off_locked(inst,") != NULL); free(seg); }
@@ -238,13 +239,13 @@ int main(int argc, char **argv) {
       CHECK("glue: the submit-time bookkeeping goes to the instance's own machine", strstr(m, "n48df_t *const dsm = n48x_desc((uint32_t)_dinst) ? &N48XI(_dinst).sm : &N48S.sm; if (_dsid) n48df_submit(dsm, _dslot, _dsid, _dseq); n48df_chain_submit(dsm, _dslot, _dcid, _dbid);") != NULL);
       CHECK("glue: the CRC diagnostic is the DP's alone", strstr(m, "if (n48s_crc_on() && pinst == N48X_PLAN_DP && !scaled) { _dcrc = YES; _dtex = dt; }") && strstr(m, "&& _dtex && _dinst == 0) ? n48s_crc_check("));
       // THE COPY RECTANGLE (S8): the instance's
-      { const char *a = after(m, "static void n48s_record_copy(VkCommandBuffer cmd, VkBuffer src, const n48df_plan_t *pl) {"); const char *e = a ? strstr(a, "// ---- opt-in per-frame CRC diagnostic") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
+      { const char *a = after(m, "void n48s_record_copy(VkCommandBuffer cmd, VkBuffer src, const n48df_plan_t *pl) {"); const char *e = a ? strstr(a, "// ---- opt-in per-frame CRC diagnostic") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
         CHECK("glue (S8): the buffer copy of an HDMI plan is the INSTANCE'S frame (pitch x height of its descriptor), into ITS slot buffers", strstr(seg, "const n48x_desc_t *const xd = n48x_desc((uint32_t)pl->inst);") && strstr(seg, "VkDeviceSize all = xd ? (VkDeviceSize)n48x_frame_bytes(xd) : (VkDeviceSize)N48S.pitch * N48S.ph;") && strstr(seg, "VkBuffer *const dstv = xd ? N48XI(pl->inst).buf : N48S.buf;") && strstr(seg, "vkCmdCopyBuffer(cmd, src, dstv[slot], 1, &bc)")); free(seg); }
       { const char *a = after(m, "static void n48s_record_copy_img(VkCommandBuffer cmd, N48Texture *t, const n48df_plan_t *pl) {"); const char *e = a ? strstr(a, "// Call OUTSIDE a render pass.") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
         CHECK("glue (S8): the image copy uses the instance's rectangle (width, height, pitch) and slot buffer", strstr(seg, "const uint32_t gw = xd ? xd->w : N48S.pw, gh = xd ? xd->h : N48S.ph, gp = xd ? xd->pitch_bytes : N48S.pitch;") && strstr(seg, "n48df_img_region(pl->base >= 0 ? pl->rect : full, gw, gh, gp, 4, &g)") && strstr(seg, "xd ? N48XI(pl->inst).buf[slot] : N48S.buf[slot]")); free(seg); }
       CHECK("glue (S8): the image-source precheck is judged on the PLANNED instance's geometry", strstr(m, "const uint32_t gw_ = pxd ? pxd->w : N48S.pw, gh_ = pxd ? pxd->h : N48S.ph, gp_ = pxd ? pxd->pitch_bytes : N48S.pitch;") && strstr(m, "[dt width] == gw_ && [dt height] == gh_"));
       // the plan
-      { const char *a = after(m, "static int n48s_plan(const n48df_wr_t *wr, int inst, int tent, n48df_plan_t *pl) {"); const char *e = a ? strstr(a, "static void n48s_record_copy(") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
+      { const char *a = after(m, "static int n48s_plan(const n48df_wr_t *wr, int inst, int tent, n48df_plan_t *pl) {"); const char *e = a ? strstr(a, "void n48s_record_copy(") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
         const char *dp = strstr(seg, "if (inst == N48X_PLAN_MONA || inst == N48X_PLAN_MONB) {"), *xa = strstr(seg, "n48x_acquire_locked(inst)"), *xs = strstr(seg, "n48x_status_locked(inst, &X->st)"), *pe = strstr(seg, "n48df_plan_ex(&X->sm, fl, N48DF_K_FULL, r, 0, pl)"), *dpa = strstr(seg, "n48s_acquire_locked()");
         CHECK("glue: an HDMI plan acquires lazily, reads Status (flags AND the table generation), plans a FULL copy on its own machine - all before the DP's code", dp && xa && xs && pe && dpa && dp < xa && xa < xs && xs < pe && pe < dpa);
         CHECK("glue: the plan's rectangle is the instance's", strstr(seg, "const n48df_rect_t r = { 0, 0, (int32_t)d->w, (int32_t)d->h };") != NULL);
@@ -252,7 +253,7 @@ int main(int argc, char **argv) {
         CHECK("glue: the HDMI plan indexes the kernel's slots by the tagged id minus THE INSTANCE'S tag", strstr(seg, "X->st.slot[X->sid[i] - d->tag].flags") != NULL);
         CHECK("glue (R6): a tentative frame is a FULL copy on the DP's machine and not the chain head", strstr(seg, "k = n48x_kind_for(tent, N48DF_K_FULL, k);") && strstr(seg, "n48df_plan_ex(&N48S.sm, fl, k, r, tent, pl)")); free(seg); }
       // the gate
-      { const char *a = after(m, "static BOOL n48s_disp_account("); const char *e = a ? strstr(a, "static void n48s_dirty_summary_locked") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
+      { const char *a = after(m, "BOOL n48s_disp_account("); const char *e = a ? strstr(a, "static void n48s_dirty_summary_locked") : NULL; char *seg = a && e ? strndup(a, (size_t)(e - a)) : strdup("");
         CHECK("glue: an HDMI plan comes ONLY from n48x_plan_inst over the enable mask (unknown never reaches an HDMI instance)", strstr(seg, "pi = n48x_plan_inst(&N48S.m6, sid, xon, &tent);") && strstr(seg, "const uint32_t xon = n48x_onmask_locked();") && strstr(seg, "pi = N48X_PLAN_MONB") == NULL && strstr(seg, "pi = N48X_PLAN_MONA") == NULL);
         CHECK("glue (test 12): the SIZE GATE: an HDMI-planned surface whose size is not the instance's takes no slot and is counted (inst_geom_mismatch)", strstr(seg, "!n48x_plan_geom_ok_s(N48S.scaleOn, pi, gw, gh, gb, N48S.pw, N48S.ph, N48S.pitch)) { N48XI(pi).xs.inst_geom_mismatch++;") && strstr(seg, "if (pi != N48X_PLAN_DP) N48XI(pi).plan_count++;") && strstr(seg, "if (pi == N48X_PLAN_DP || pi == N48X_PLAN_MONA || pi == N48X_PLAN_MONB) {") && strstr(seg, "pi = n48x_plan_inst(&N48S.m6, sid, xon, &tent);\n        if (pi == N48X_PLAN_DP || pi == N48X_PLAN_MONA") && strstr(seg, "if (tent) N48XI(0).xs.tentative_frames++;"));
         CHECK("glue (R-B1): the gate sits BEFORE the SKIP return and covers the DP's (tentative) plan", ({ const char *g = strstr(seg, "n48x_plan_geom_ok_s(N48S.scaleOn, pi, gw"); const char *sk = strstr(seg, "if (pi == N48X_PLAN_SKIP)"); g && sk && g < sk; }));

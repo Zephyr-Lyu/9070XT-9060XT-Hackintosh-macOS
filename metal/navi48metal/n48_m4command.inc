@@ -7,7 +7,7 @@
 #include "n48_m81_feedback.inc"
 #include "n48_m4present.inc"
 static const char n48_m4_pool_key;
-static NSRecursiveLock *n48_m4_pool_lock(id queue) { return objc_getAssociatedObject(queue, &n48_m4_pool_key); }
+NSRecursiveLock *n48_m4_pool_lock(id queue) { return objc_getAssociatedObject(queue, &n48_m4_pool_key); }
 
 API_AVAILABLE(macos(26.0))
 @interface N48M4CommandAllocator : NSObject <MTL4CommandAllocator> {

@@ -1,7 +1,7 @@
-// test-gate.c: n48_gate.h (GPU-apps G4, kext 0.0.640: the bundle's load policy outside WindowServer) on the host, plus source pins that tie the REAL Navi48Device.m to it.
-// Build/run on the host Mac (from this directory; argv[1] = the directory holding Navi48Device.m and n48_gate.h, default "."):
+// test-gate.c: n48_gate.h (GPU-apps G4, kext 0.0.640: the bundle's load policy outside WindowServer) on the host, plus source pins that tie the REAL bundle sources to it.
+// Build/run on the host Mac (from this directory; argv[1] = the directory holding the bundle sources and n48_gate.h, default "."):
 //   cc -O1 -Wall -Wextra -Werror -o /tmp/test-gate test-gate.c && /tmp/test-gate .
-// tests/../test-gate-plant.sh plants breaks in the REAL n48_gate.h and Navi48Device.m and demands that this suite FAILS on each.
+// tests/../test-gate-plant.sh plants breaks in the REAL n48_gate.h and the bundle sources and demands that this suite FAILS on each.
 // Covers:
 //   G1  process classes (WindowServer / N48M_ALLOW root / other);
 //   G2  the kill file: ENOENT / ENOTDIR = absent, EPERM / EACCES / anything else = UNREADABLE; WindowServer keeps today's rule (only a present file declines), everyone else FAILS CLOSED;
@@ -10,7 +10,7 @@
 //   G5  the pipeline-cache path: WindowServer / root keep /private/var/tmp (or /private/tmp, or the test directory); an application gets its own file under the user cache dir, none without it;
 //   G6  the spvcache-miss fallback: now also for an admitted application, still not for an unadmitted process;
 //   G7  constants agree with the kernel ABI header (type, selectors, info size / flags offset);
-//   G8  source pins on Navi48Device.m: reachability and order of the gates, the probe last and OTHER-only, the admitted flag set only after the probe;
+//   G8  source pins on the bundle sources: reachability and order of the gates, the probe last and OTHER-only, the admitted flag set only after the probe;
 //   G9  (0.0.641, G4 review HIGH 2) the probe runs only for euid >= 501: root / daemons are declined by class, first, with 0.0.632's text and no kernel open;
 //   G10 (0.0.641, G4 review LOW) the AIR dump directory: mkdir 0700, lstat, a real directory owned by the caller, never a chmod that follows a link.
 #include <stdio.h>
@@ -20,6 +20,7 @@
 #include <errno.h>
 #include "n48_gate.h"
 #include "../../kernel/navi48-bringup/src/Navi48NativeABI.h"
+#include "n48_test_source.h"
 
 static int fails, runs;
 #define CHECK(name, cond) do { int ok_ = (cond) ? 1 : 0; runs++; if (!ok_) { fails++; printf("FAIL: %s\n", name); } } while (0)
@@ -105,11 +106,11 @@ int main(int argc, char **argv) {
     CHECK("G7: ExclusiveAccess is the IOReturn value", N48G_KR_EXCLUSIVE == 0xe00002c5u);
     CHECK("G7: ABI minor is 12", N48N_ABI_MINOR == 12u);
     // ---- G8 ----
-    char *m = slurp(dir, "Navi48Device.m");
-    CHECK("G8: Navi48Device.m is readable", m != NULL);
+    char *m = n48_bundle_source(dir);
+    CHECK("G8: the bundle sources are readable", m != NULL);
     if (m) {
-        const char *adm = fn_start(m, "static const char *n48_admit(uint32_t port) {");
-        const char *adm_end = adm ? strstr(adm, "\nstatic BOOL n48_headless(void)") : NULL;
+        const char *adm = fn_start(m, "const char *n48_admit(uint32_t port) {");
+        const char *adm_end = adm ? strstr(adm, "\nBOOL n48_headless(void)") : NULL;
         CHECK("G8: n48_admit is found", adm && adm_end);
         if (adm && adm_end) {
             const char *kill = strstr(adm, "n48g_kill_declines(isWs, ks, killIgnored)"), *rdy = strstr(adm, "n48g_ready_declines_cls(cls, rdy)"), *ad = strstr(adm, "n48g_autodisarm_declines(isWs"),
@@ -159,11 +160,11 @@ int main(int argc, char **argv) {
           else { probed++; CHECK("G9: class OTHER with euid >= 501 is not declined by class and IS probed (reachable)", !d && probe); }
       }
       CHECK("G9: both branches were reached", declined > 0 && probed > 0); }
-    char *m2 = slurp(dir, "Navi48Device.m");
-    CHECK("G9: Navi48Device.m is readable", m2 != NULL);
+    char *m2 = n48_bundle_source(dir);
+    CHECK("G9: the bundle sources are readable", m2 != NULL);
     if (m2) {
-        const char *adm = fn_start(m2, "static const char *n48_admit(uint32_t port) {");
-        const char *adm_end = adm ? strstr(adm, "\nstatic BOOL n48_headless(void)") : NULL;
+        const char *adm = fn_start(m2, "const char *n48_admit(uint32_t port) {");
+        const char *adm_end = adm ? strstr(adm, "\nBOOL n48_headless(void)") : NULL;
         if (adm && adm_end) {
             const char *dec = strstr(adm, "if (n48g_declined_by_class(cls, (uint32_t)geteuid())) return N48G_DECLINE_BY_CLASS_TEXT;"), *stt = strstr(adm, "stat(N48_KILL_FILE, &st)"), *pr = strstr(adm, "n48_app_probe(port)"), *gate = strstr(adm, "if (cls == N48G_CLASS_OTHER) {");
             CHECK("G9: n48_admit declines by class FIRST: before the kill file, before any nub read, before the probe", dec && stt && pr && gate && before(dec, stt) && before(dec, pr) && before(dec, gate));
@@ -206,8 +207,8 @@ int main(int argc, char **argv) {
             CHECK("G12: no stat() (it follows links), no plain chmod, and no path-based ACL call in the helper", !has(rd, rd_end, " stat(N48G_DUMP_DIR") && !has(rd, rd_end, " stat(sub") && !has(rd, rd_end, " chmod(") && !has(rd, rd_end, "acl_set_file") && !has(rd, rd_end, "acl_set_link_np"));
             CHECK("G12: the 0.0.641 narrowing of the parent is gone (the parent MUST stay sticky 1777)", !has(rd, rd_end, "fchmodat(AT_FDCWD, N48G_DUMP_DIR, 0700"));
         }
-        const char *df = fn_start(m2, "static void n48_dump_function(");
-        const char *df_end = df ? strstr(df, "\nstatic NSError *n48_dump_pipeline(") : NULL;
+        const char *df = fn_start(m2, "void n48_dump_function(");
+        const char *df_end = df ? strstr(df, "\nNSError *n48_dump_pipeline(") : NULL;
         CHECK("G10: n48_dump_function is found", df && df_end);
         if (df && df_end) {
             const char *rdy = strstr(df, "if (!n48_dump_dir_ready(sub, sizeof sub)) {"), *sd = strstr(df, "n48_dump_write(side.UTF8String, js)"), *wr = strstr(df, "n48_dump_write(air.UTF8String, bc)");
@@ -248,8 +249,8 @@ int main(int argc, char **argv) {
       CHECK("G13: strikes count CONSECUTIVE timeouts only", n48g_sync_allowed(&st) && st.strikes == 2); }
     CHECK("G13: budget constants: 3000 ms wait, 50 ms poll, 3 strikes", N48G_SYNC_WAIT_MS == 3000 && N48G_SYNC_POLL_MS == 50 && N48G_SYNC_STRIKES == 3);
     if (m2) {
-        const char *sw = fn_start(m2, "static BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL needMeta) {");
-        const char *sw_end = sw ? strstr(sw, "\n// ---------------------------------------------------------------------------------------------------------------\n// N48RenderPipelineState (10d/11e)") : NULL;
+        const char *sw = fn_start(m2, "BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL needMeta) {");
+        const char *sw_end = sw ? strstr(sw, "\n// Returns the cached SPIR-V for fn")   /* the next definition in its file */ : NULL;
         CHECK("G13: n48_sync_wait is found", sw && sw_end);
         if (sw && sw_end) {
             CHECK("G13: the wait is gated by the pure rule with the admitted flag (WindowServer returns at once)", has(sw, sw_end, "n48g_syncwait_applies(n48_is_ws(), atomic_load(&n48_app_admitted), n48_force_fallback(), n48_test_fb_as_ws())"));
@@ -298,8 +299,8 @@ int main(int argc, char **argv) {
     CHECK("G15: an application (CLASS_OTHER) opens on Navi48Accelerator", n48g_mesa_service_for_class(N48G_CLASS_OTHER) && !strcmp(n48g_mesa_service_for_class(N48G_CLASS_OTHER), "Navi48Accelerator"));
     CHECK("G15: no other class value selects the accelerator", n48g_mesa_service_for_class(-1) == NULL && n48g_mesa_service_for_class(3) == NULL && n48g_mesa_service_for_class(99) == NULL);
     CHECK("G15: the setter's export name", !strcmp(N48G_MESA_SETTER, "radv_darwin_set_service_class"));
-    { char *m5 = slurp(dir, "Navi48Device.m");
-      CHECK("G15: Navi48Device.m is readable", m5 != NULL);
+    { char *m5 = n48_bundle_source(dir);
+      CHECK("G15: the bundle sources are readable", m5 != NULL);
       if (m5) {
         const char *probe = fn_start(m5, "static const char *n48_app_probe(uint32_t port) {");
         const char *probe_end = probe ? strstr(probe, "\n// NULL = admit, else the reason") : NULL;
@@ -342,7 +343,7 @@ int main(int argc, char **argv) {
     CHECK("G16: bounded: at most N48G_LATE_TRIES repeats, none for an old program", n48g_late_retry(N48G_PROBE_OPEN, N48G_LATE_TRIES - 1, N48G_LATE_TRIES) && !n48g_late_retry(N48G_PROBE_OPEN, N48G_LATE_TRIES, N48G_LATE_TRIES) &&
           !n48g_late_retry(N48G_PROBE_OPEN, 0, 0));
     CHECK("G16: the whole wait is under one second", N48G_LATE_TRIES * N48G_LATE_STEP_MS <= 1000);
-    { char *m6 = slurp(dir, "Navi48Device.m");
+    { char *m6 = n48_bundle_source(dir);
       const char *pb = m6 ? fn_start(m6, "static const char *n48_app_probe(uint32_t port) {") : NULL, *pe = pb ? strstr(pb, "\n// NULL = admit, else the reason") : NULL;
       CHECK("G16: n48_app_probe is found", pb && pe);
       if (pb && pe) {

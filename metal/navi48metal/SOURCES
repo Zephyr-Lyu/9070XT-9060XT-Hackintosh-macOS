@@ -1,0 +1,13 @@
+# The Objective-C sources of Navi48Metal.bundle, in link order (build.sh, the host tests and the tools read this list).
+# The order is the order of the constructors and of the +load methods: keep it.
+Navi48Core.m
+Navi48Buffer.m
+Navi48Texture.m
+Navi48HeapSampler.m
+Navi48Pipelines.m
+Navi48CommandBuffer.m
+Navi48RenderEncoder.m
+Navi48ComputeBlit.m
+Navi48Metal4.m
+Navi48Device.m
+Navi48Features.m

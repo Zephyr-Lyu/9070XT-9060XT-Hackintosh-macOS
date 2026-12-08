@@ -10,11 +10,11 @@
 // device (-singleFPConfig sets n48gl_live) keep the metadata on a pipeline, and only GLIR functions get a reflection.
 #ifndef N48_GLREFL_IMPL
 #define N48_GLREFL_IMPL
-static _Atomic int n48gl_live;      // set once by -[Navi48Device singleFPConfig] (n48_gl_impl.inc): only gldCreateDevice sends it
-static char n48glrefl_key;          // associated object of a pipeline state: @[vertex meta, fragment meta]
+_Atomic int n48gl_live;      // set once by -[Navi48Device singleFPConfig] (n48_gl_impl.inc): only gldCreateDevice sends it
+char n48glrefl_key;          // associated object of a pipeline state: @[vertex meta, fragment meta]
 static char n48glclip_key;          // Associated @YES on a pipeline whose vertex function is GLIR (OpenGL clip space)
 // Is this MTLFunction one of the OpenGL renderer's (its "bitcode" is GLIR)?
-static BOOL n48glrefl_is_gl(id fn) {
+BOOL n48glrefl_is_gl(id fn) {
     SEL bc = NSSelectorFromString(@"bitcodeData");
     NSData *b = [fn respondsToSelector:bc] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, bc) : nil;
     return b && n48glir_is(b.bytes, b.length);
@@ -117,7 +117,7 @@ static NSArray *n48glrefl_args(NSDictionary *meta, const char *prefix) {
     return out;
 }
 // metas = @[vertex meta, fragment meta] kept on the pipeline state; nil when nothing can be said.
-static MTLRenderPipelineReflection *n48glrefl_make(NSArray *metas) {
+MTLRenderPipelineReflection *n48glrefl_make(NSArray *metas) {
     if (metas.count != 2) return nil;
     NSArray *va = n48glrefl_args(metas[0], "vs_"), *fa = n48glrefl_args(metas[1], "fs_");
     if (!va || !fa) return nil;

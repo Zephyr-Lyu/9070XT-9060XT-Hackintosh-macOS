@@ -17,12 +17,13 @@ typedef struct {
     unsigned storage;
     MTLSizeAndAlign answer;
 } N48HeapContext;
-static __thread N48HeapContext *n48_heap_context;
-static int n48_heap_memory_type(unsigned storage);
-static BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r, void **map);
-static BOOL n48_heap_touch(N48Heap *heap, uint64_t bid);
-static void n48_heap_alias(id resource, N48Heap *heap);
+N48_SHARED extern __thread N48HeapContext *n48_heap_context;
+N48_SHARED int n48_heap_memory_type(unsigned storage);
+N48_SHARED BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r, void **map);
+N48_SHARED BOOL n48_heap_touch(N48Heap *heap, uint64_t bid);
+N48_SHARED void n48_heap_alias(id resource, N48Heap *heap);
 #else
+__thread N48HeapContext *n48_heap_context;
 // Query required (not preferred) dedicated allocation independently of the pool
 // switch. A dedicated-only resource cannot legally be placed in this heap.
 static BOOL n48_heap_requirements(VkBuffer b, VkImage i, VkMemoryRequirements *r) {
@@ -43,7 +44,7 @@ static BOOL n48_heap_requirements(VkBuffer b, VkImage i, VkMemoryRequirements *r
 }
 // Stable type for each storage mode, selected from BOTH a buffer and an optimal
 // image. Actual resources must also admit this type; no hidden second block.
-static int n48_heap_memory_type(unsigned storage) {
+int n48_heap_memory_type(unsigned storage) {
     if ((storage != 0 && storage != 2) || !n48_radv_open(NULL)) return -1;
     static int types[3] = {-2, -2, -2};
     @synchronized ([N48MemoryHeap class]) {
@@ -73,7 +74,7 @@ static int n48_heap_memory_type(unsigned storage) {
 static BOOL n48_heap_texture_fields(MTLTextureDescriptor *d) {
     return d && n48hm_texture_fields(d.width, d.height, d.depth, d.arrayLength, d.mipmapLevelCount, d.sampleCount);
 }
-static MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger options, MTLTextureDescriptor *td) {
+MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger options, MTLTextureDescriptor *td) {
     N48HeapContext c = { .query = YES, .storage = td ? (unsigned)td.storageMode : (unsigned)((options >> 4) & 15) };
     NSUInteger opts = td ? td.resourceOptions : options;
     if ((opts & 15) > 1 || ((opts >> 8) & 3) > 2 || (!td && (!length || length > n48_max_buffer_len())) || (td && !n48_heap_texture_fields(td)) || n48_heap_memory_type(c.storage) < 0) return (MTLSizeAndAlign){0, 1};
@@ -177,7 +178,7 @@ static MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger
 // completion path stops waiting after 60s; releasing their images/memory then is
 // unsafe. Exceptional retention is process-lifetime (no polling or GPU work).
 static char n48_heap_cb_key;
-static void n48_heap_note_reference(id cb, id resource) {
+void n48_heap_note_reference(id cb, id resource) {
     id heap = nil;
     if ([resource isKindOfClass:[N48MemoryHeap class]]) heap = resource;
     else if ([resource isKindOfClass:[N48Buffer class]]) heap = [resource heap];
@@ -188,7 +189,7 @@ static void n48_heap_note_reference(id cb, id resource) {
     if ([heap isKindOfClass:[N48MemoryHeap class]]) objc_setAssociatedObject(cb, &n48_heap_cb_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 __attribute__((unused)) /* reviewer: its only caller, the per-draw pass split, was removed */ static BOOL n48_heap_commands(id cb) { return objc_getAssociatedObject(cb, &n48_heap_cb_key) != nil; }
-static void n48_heap_keep_uncertain(id cb, VkResult result) {
+void n48_heap_keep_uncertain(id cb, VkResult result) {
     if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST || !objc_getAssociatedObject(cb, &n48_heap_cb_key)) return;
     static NSMutableArray *holds;
     @synchronized ([N48MemoryHeap class]) {
@@ -197,7 +198,7 @@ static void n48_heap_keep_uncertain(id cb, VkResult result) {
     }
     N48LOG("heap memory retained: GPU completion uncertain (%d)", result);
 }
-static BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r, void **map) {
+BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r, void **map) {
     N48HeapContext *c = n48_heap_context;
     if (!n48_heap_requirements(b, i, &r)) { n48_heap_context = NULL; return NO; }
     BOOL ok = NO;
@@ -210,13 +211,13 @@ static BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequire
     // Nested staging allocations (if any) must never inherit heap placement.
     n48_heap_context = NULL; return ok;
 }
-static BOOL n48_heap_touch(N48Heap *heap, uint64_t bid) {
+BOOL n48_heap_touch(N48Heap *heap, uint64_t bid) {
     return [heap isKindOfClass:[N48MemoryHeap class]] && [(N48MemoryHeap *)heap n48Activate:bid];
 }
 @implementation N48Texture (HeapMemory)
 - (void)n48HeapDiscardLayout { _layout = VK_IMAGE_LAYOUT_UNDEFINED; }
 @end
-static void n48_heap_alias(id resource, N48Heap *heap) {
+void n48_heap_alias(id resource, N48Heap *heap) {
     if ([heap isKindOfClass:[N48MemoryHeap class]] && [resource isKindOfClass:[N48Texture class]])
         [(N48Texture *)resource n48HeapDiscardLayout];
     // Do NOT retire or rewrite published M3 descriptors here: already encoded

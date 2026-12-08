@@ -1,13 +1,14 @@
-// test-occ.c: host test of n48_occ.h (P2, build 18) plus source pins on Navi48Device.m for the glue.
-// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-occ test-occ.c && /tmp/test-occ .      (argv[1] = the directory holding Navi48Device.m, default ".")
+// test-occ.c: host test of n48_occ.h (P2, build 18) plus source pins on the bundle sources for the glue.
+// Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-occ test-occ.c && /tmp/test-occ .      (argv[1] = the directory holding the bundle sources, default ".")
 //
 // The first half REPLAYS THE MEASUREMENTS made on the host Mac's real Apple Metal (test-occlusion-semantics.m, experiments E1..E9) through a tiny executor that does what N48RenderEncoder does with the
 // decisions (set -> maybe end the query; draw -> maybe begin a query and count samples into the newest open interval; pass end -> end the query; resolve -> n48occ_final per used offset into the buffer),
-// and demands Apple's numbers. The second half is the fail-safe and the arithmetic; the third half pins the glue in Navi48Device.m (ordering and reachability, not just text).
+// and demands Apple's numbers. The second half is the fail-safe and the arithmetic; the third half pins the glue in the bundle sources (ordering and reachability, not just text).
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "n48_occ.h"
+#include "n48_test_source.h"
 static int fails;
 #define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
 
@@ -142,10 +143,8 @@ int main(int argc, char **argv) {
     p_begin(&p, 64, 0); p_set(&p, N48OCC_COUNTING, 8); p_draw(&p, 1); p_set(&p, N48OCC_COUNTING, 16); p_draw(&p, 1); p_set(&p, N48OCC_BOOLEAN, 16); p_draw(&p, 1);
     CHECK("a change of offset or of mode ends the interval", p.begun == 3 && p.ended == 2, "begun %d ended %d", p.begun, p.ended);
 
-    // ---- source pins on the glue (Navi48Device.m): ordering and reachability
-    char path[512]; snprintf(path, sizeof path, "%s/Navi48Device.m", dir);
-    FILE *f = fopen(path, "rb"); if (!f) { printf("FAIL: cannot open %s\n", path); return 2; }
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *src = malloc((size_t)n + 1); if (fread(src, 1, (size_t)n, f) != (size_t)n) return 2; src[n] = 0; fclose(f);
+    // ---- source pins on the glue (the bundle sources): ordering and reachability
+    char *src = n48_bundle_source(dir); if (!src) { printf("FAIL: cannot read the bundle sources in %s\n", dir); return 2; }
     #define COUNT(needle) ({ int c_ = 0; for (const char *q_ = src; (q_ = strstr(q_, needle)); q_++) c_++; c_; })
     #define FIND(needle, from) ({ const char *r_ = strstr((from), (needle)); r_ ? r_ : NULL; })
     CHECK("pin: vkCmdEndRenderPass( is called from n48EndPass only", COUNT("vkCmdEndRenderPass(") == 1, "%d", COUNT("vkCmdEndRenderPass("));
