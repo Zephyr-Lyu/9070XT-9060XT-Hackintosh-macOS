@@ -59,6 +59,7 @@ lint:
 	    case "$$(head -1 "$$f")" in *zsh*) ;; *) echo "$$f" ;; esac; \
 	  done | xargs shellcheck --severity=error || fail=1; \
 	else echo "shellcheck not installed: skipped"; fi; \
+	python3 tools/dev/list-switches.py --check || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 
 check: lint test test-translator
