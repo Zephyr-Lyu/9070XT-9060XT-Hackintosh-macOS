@@ -222,7 +222,7 @@ Everything here is optional; the driver works without touching any of it. Comman
 HDR works on **every DisplayPort monitor** that reports HDR10 (HDR static metadata with ST 2084) in its EDID: the main display
 (reference 4K monitor since rc7k; any other monitor since 0.1.1) and, since 0.1.1, the **second display**
 (checked with a DisplayHDR 400 monitor). It is on by default: nothing to install. HDMI monitors: no HDR yet. Some monitors need
-HDR allowed in their own menu (OSD). RX 9060 XT: not tested yet.
+HDR allowed in their own menu (OSD).
 
 | What | How |
 |---|---|
