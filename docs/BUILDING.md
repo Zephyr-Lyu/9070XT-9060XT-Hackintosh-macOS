@@ -57,3 +57,6 @@ GitHub Actions runs the same checks on every push to `main` and on every pull re
 Built binaries are not stored in this repository; the release DMG carries them. Exceptions: AMD firmware (as C arrays in
 `kernel/navi48-bringup/src/fw/`), documentation images, and one compressed LLVM module the translator embeds
 (`translator/metal2vulkan/src/mpp267/impl.ll.lzfse`).
+
+Comments that mention unpublished design notes (`D4-PRIME-FIXES.md`, `notes/*.md`, "an internal design note"): see
+[DESIGN-NOTES.md](DESIGN-NOTES.md).
