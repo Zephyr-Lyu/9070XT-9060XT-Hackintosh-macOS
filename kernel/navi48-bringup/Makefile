@@ -120,8 +120,9 @@ COMMON := -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) \
   -I$(MKSDK)/Headers -Isrc -Isrc/amd -I$(XLAT12_DIR) -I$(SHADERCACHE_DIR) -I$(DCN41_DIR) -I$(DML_DIR) -mmacosx-version-min=$(DEPLOY) \
   -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT \
   -D_FORTIFY_SOURCE=0 -nostdinc -fno-builtin -fno-common -fno-stack-protector \
-  -mkernel -fapple-kext -Wall -Os -g
-CXXFLAGS := $(COMMON) -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors -fstack-usage
+  -mkernel -Wall -Os -g
+# -fapple-kext is C++-only (clang ignores it for C, with a warning per file)
+CXXFLAGS := $(COMMON) -fapple-kext -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors -fstack-usage
 # 0.0.948: every PE_parse_boot_argn of the driver reads through the cache (src/n48_bootarg_cache.h)
 CXXFLAGS += -include src/n48_bootarg_cache.h
 CFLAGS   := $(COMMON)
