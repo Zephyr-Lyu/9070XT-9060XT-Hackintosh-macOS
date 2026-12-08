@@ -9178,12 +9178,12 @@ void Navi48Bringup::nativeBoot() {
 	const bool switchOn = nb_nvram_on();
 	const uint64_t t0 = n48::hw_hook_uptime_us();
 	auto ms = [&]() { return (unsigned long long)((n48::hw_hook_uptime_us() - t0) / 1000ull); };
-	char why[96], note[160];
+	char why[96], bootNote[160];
 	bool mutated = false;      // 845: set right before the first verb that changes anything
 	bool foreign = false;      // 879: the native boot of a display that is not the qualified one (set by the role check below)
 	auto fail = [&](const char *step, unsigned a, unsigned long long v0, unsigned long long v1) {
-		snprintf(note, sizeof(note), "%s:%s a=%u v0=%#llx v1=%#llx ms=%llu", mutated ? "failed" : "skipped", step, a, v0, v1, ms());
-		setProperty("Navi48,NativeBootNote", note);
+		snprintf(bootNote, sizeof(bootNote), "%s:%s a=%u v0=%#llx v1=%#llx ms=%llu", mutated ? "failed" : "skipped", step, a, v0, v1, ms());
+		setProperty("Navi48,NativeBootNote", bootNote);
 		// 879: with a foreign display a stop is never "off" (the old userland activation knows nothing of it) and never a step the service resumes
 		if (foreign) { snprintf(why, sizeof(why), "%s%s", n48role::kForeignStop, step); setProperty("Navi48,NativeBoot", why); }
 		else if (mutated) { snprintf(why, sizeof(why), "failed:%s", step); setProperty("Navi48,NativeBoot", why); }
@@ -9341,8 +9341,8 @@ void Navi48Bringup::nativeBoot() {
 		N48LOG("native-boot: the display the firmware lit is %s -> %s", md, role == n48role::Boot::Native ? "the native boot" : foreign ? "the native boot of the FOREIGN display (its firmware mode, no rate engines)" : role == n48role::Boot::Off ? "off (the old path)" : n48role::refusal(role));
 	}
 	if (const char *refused = n48role::refusal(role)) {      // nothing was asked for, nothing was changed: macOS keeps the firmware's picture through the framebuffer driver
-		snprintf(note, sizeof(note), "%s: %s display %ux%u %u kHz, %u DisplayPort sink(s); nothing changed", refused, n48role::main_name(mainKind), mainInfo.w, mainInfo.h, mainInfo.khz, dpSinks);
-		setProperty("Navi48,NativeBootNote", note);
+		snprintf(bootNote, sizeof(bootNote), "%s: %s display %ux%u %u kHz, %u DisplayPort sink(s); nothing changed", refused, n48role::main_name(mainKind), mainInfo.w, mainInfo.h, mainInfo.khz, dpSinks);
+		setProperty("Navi48,NativeBootNote", bootNote);
 		setProperty("Navi48,NativeBoot", refused);
 		return;
 	}
@@ -9669,9 +9669,9 @@ void Navi48Bringup::nativeBoot() {
 			// 0.1.24, levels 3..5: pipe 0 raster / the main link / the plane, lit by us (dcn/navi48_coldlight.inc). Always a stop:
 			// the activation on top of the re-created state is the next increment.
 			{
-				static char lightNote[420];      // single flight: the late start runs once
-				const uint32_t crc = n48dcn::coldLightRun(gS3LightLevel, lightNote, sizeof lightNote);
-				setProperty("Navi48,ColdLightPipe", lightNote);
+				static char note[420];      // single flight: the late start runs once
+				const uint32_t crc = n48dcn::coldLightRun(gS3LightLevel, note, sizeof note);
+				setProperty("Navi48,ColdLightPipe", note);
 				setProperty("Navi48,ColdLightStop", crc ? "levels 3..5: the cold light stopped with an error (Navi48,ColdLightPipe)" : "levels 3..5: stopped after the requested level, as planned");
 				if (crc != 0u || gS3LightLevel <= 5u) {
 					N48LOG("coldlight: STOPPED after level %u (result %u)", gS3LightLevel, crc);
@@ -9839,9 +9839,9 @@ void Navi48Bringup::nativeBoot() {
 	// tolerates every WindowServer client close for 15 s. The same window here, right after the arm (the service's result check). A refusal
 	// is not fatal for the desktop (it is 848's state), so it is recorded and the activation still counts.
 	if (!verb(90, 0) || x[0] != 0 || x[1] != 1 || x[2] == 0 || x[2] > 15000 || x[7] != 1 || x[8] != 0) {
-		snprintf(note, sizeof(note), "restart-window refused v0=%#llx v1=%#llx v7=%#llx: the first WindowServer client close will disarm the pipes", (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[7]);
-		setProperty("Navi48,NativeBootNote", note);
-		N48LOG("native-boot: %s", note);
+		snprintf(bootNote, sizeof(bootNote), "restart-window refused v0=%#llx v1=%#llx v7=%#llx: the first WindowServer client close will disarm the pipes", (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)x[7]);
+		setProperty("Navi48,NativeBootNote", bootNote);
+		N48LOG("native-boot: %s", bootNote);
 	}
 	setProperty("Navi48,NativeBoot", "active");
 	setProperty("Navi48,NativeBootMs", static_cast<uint64_t>(ms()), 32);
