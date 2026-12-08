@@ -95,7 +95,7 @@ public:
   __atomic_store_n(&word_,0u,__ATOMIC_RELEASE);return owns(t);
  }
  bool blocked()const{return presentation_only()||(__atomic_load_n(&word_,__ATOMIC_ACQUIRE)&Closed)!=0;}
- // 0.1.129: closed()  = presentations are closed right now (a return in progress, or one that did not hand the desktop back).
+ // closed()  = presentations are closed right now (a return in progress, or one that did not hand the desktop back).
  bool closed()const{return (__atomic_load_n(&word_,__ATOMIC_ACQUIRE)&Closed)!=0;}
 };
 class Admission {

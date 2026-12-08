@@ -120,7 +120,7 @@ constexpr uint32_t kSDMAWBCSFenceOffset = 0xC0;
 // colliding with the writeback slots of the ring we are actively running.
 constexpr uint32_t kSDMAWBExtRptrOffset = 0x100;
 constexpr uint32_t kSDMAWBExtWptrOffset = 0x140;
-// 0.0.185: a third EXTERNAL slot, for the QUEUE1 routing self-test's FENCE.
+// A third EXTERNAL slot, for the QUEUE1 routing self-test's FENCE.
 // QUEUE0 owns 0x00/0x40/0x80/0xC0 and the external rptr/wptr take 0x100/0x140,
 // so 0x180 is the next free 64-byte slot in the same already-bound 16 KiB page.
 constexpr uint32_t kSDMAWBExtFenceOffset = 0x180;
@@ -153,7 +153,7 @@ constexpr uint32_t kSDMAWBExtFenceOffset = 0x180;
 // Every delta is 0x58, with no exception and no gap.
 constexpr uint32_t kQueue0ToQueue1Stride = 0x58;
 
-// 0.0.185 — the doorbell DWORD index the SDMA takeover gives Apple's ring on
+// The doorbell DWORD index the SDMA takeover gives Apple's ring on
 // SDMA0 QUEUE1. Inside the routed S2A window 0x200..0x213 (: ENTRY_2 =
 // 0x3029001d, RANGE_OFFSET=0x200 RANGE_SIZE=0x14), unassigned in our own map
 // (sdma_engine[0]<<1 = 0x200 is our QUEUE0, sdma_engine[1]<<1 = 0x214 is SDMA1
@@ -161,7 +161,7 @@ constexpr uint32_t kQueue0ToQueue1Stride = 0x58;
 // two queues on one engine is the open question the boot-time self-test settles.
 constexpr uint32_t kSDMAQ1AppleDoorbellIndex = 0x202;
 
-// 0.0.196 — HOW MANY QUEUES EACH SDMA INSTANCE HAS.
+// HOW MANY QUEUES EACH SDMA INSTANCE HAS.
 //
 // CONFIRMED from ref/linux-asic-reg/gc_12_0_0_offset.h: QUEUE0..QUEUE7 exist on
 // both instances, at a flat 0x58 dword stride and nothing beyond QUEUE7.
@@ -180,7 +180,7 @@ constexpr uint32_t kSDMAQ1AppleDoorbellIndex = 0x202;
 // QUEUE0 on BOTH instances stays OURS; queues 1..7 are the takeover's to spend.
 constexpr uint32_t kSDMAQueuesPerInstance = 8;
 
-// 0.0.196 — the hardware queues `sdmamap` is allowed to hand out, in the order
+// The hardware queues `sdmamap` is allowed to hand out, in the order
 // it hands them out.
 //
 // Doorbell dword indices all sit inside the ONE routed S2A window this card has
@@ -414,7 +414,7 @@ static inline uint32_t SDMA_PKT_INDIRECT_HEADER_PRIV(uint32_t v) {
 
 constexpr uint32_t SDMA_SUBOP_COPY_LINEAR = 0;
 
-// 0.0.345 — COPY_TILED_SUB_WINDOW, sub-opcode 5 of SDMA_OP_COPY.
+// COPY_TILED_SUB_WINDOW, sub-opcode 5 of SDMA_OP_COPY.
 // THE DETILE PACKET. The composited surface Apple hands the pipe shim is TILED
 // (: res+0x1dc = 0x3b, SW_MODE 27, 2D, 32 bpp, no DCC), so a row-by-row
 // COPY_LINEAR can never produce a correct frame from it.
@@ -536,7 +536,7 @@ struct SDMAInstance {
     uint64_t  wptr_poll_gpu_addr;// wb_bus + 0x40
     volatile uint32_t *rptr_cpu; // nullptr when wb_in_vram
 
-    // 0.0.343 — FREE-RUNNING, NOT a ring index. Upstream keeps TWO masks per ring
+    // FREE-RUNNING, NOT a ring index. Upstream keeps TWO masks per ring
     // (ref/linux-amdgpu/amdgpu_ring.c:347-349): buf_mask = ring_size/4 - 1 masks the INDEX into the
     // ring buffer, ptr_mask masks the POINTER handed to the hardware, and for SDMA v7
     // (.support_64bit_ptrs = true, ref/linux-amdgpu/sdma_v7_0.c:1676) ptr_mask is 0xffffffffffffffff,
@@ -655,7 +655,7 @@ kern_return_t sdma_program_external_queue(const DeviceContext &dev,
                                           uint32_t doorbell_index,
                                           bool enable_ring);
 
-// 0.0.185 — the same programming with the two write-back addresses supplied by
+// The same programming with the two write-back addresses supplied by
 // the caller instead of carved from our own WB page.
 //
 // The SDMA takeover ( / notes/re/sdma-takeover-design.md) has to hand the
@@ -725,7 +725,7 @@ struct SDMAQ1TestResult {
     bool     doorbell_ok    { false };  // the doorbell-only kick fenced
     bool     mmio_ok        { false };  // the MMIO RB_WPTR write fenced
     uint32_t doorbell_index { 0 };
-    uint32_t instance       { 0 };      // 0.0.196: which (instance, queue) was tested
+    uint32_t instance       { 0 };      // Which (instance, queue) was tested
     uint32_t queue          { 1 };
     uint64_t ring_gpu_va    { 0 };
     uint32_t ring_dwords    { 0 };
@@ -752,7 +752,7 @@ kern_return_t sdma_q1_selftest(DeviceContext &dev, GMCContext &gmc,
                                SDMAQ1TestResult *out, uint32_t queue = 1);
 
 //------------------------------------------------------------------
-// 0.0.191 — SRBM_WRITE self-test (navi48-srbm-test=1).
+// SRBM_WRITE self-test (navi48-srbm-test=1).
 //
 // ONE question: does an SDMA_OP_SRBM_WRITE packet from OUR SDMA0 QUEUE0 change
 // a register on this card, (i) directly in the ring and (ii) from an
@@ -809,7 +809,7 @@ kern_return_t sdma_srbm_selftest(DeviceContext &dev, GMCContext &gmc,
                                  SDMAInstance &inst,
                                  SDMASRBMTestResult *out);
 
-// 0.0.193 — COPY_LINEAR executed from an INDIRECT_BUFFER under `vmid`, so `src`
+// COPY_LINEAR executed from an INDIRECT_BUFFER under `vmid`, so `src`
 // and `dst` are VIRTUAL addresses walked through that VMID's page table. The
 // IB's 8 dwords are staged into `ib_vram_off` through BAR0 and the IB is
 // submitted from the ring at `ib_gpu_va` (32-byte aligned, MC). The FENCE stays
@@ -872,7 +872,7 @@ void     sdma_wb_write32(const DeviceContext &dev, const SDMAInstance &inst,
 // src/dst are GPU-visible addresses (VRAM MC addresses, or GART MC
 // addresses for bound sysmem). byte_count must be ≤
 // kSDMACopyLinearMaxBytes.
-// 0.0.339: `cpv` selects the packet's HEADER_CPV bit. CPV=1 (the
+// `cpv` selects the packet's HEADER_CPV bit. CPV=1 (the
 // default, and what every pre-existing caller gets byte-for-byte) declares
 // "compression parameters valid" and APPENDS an 8th dword; CPV=0 emits the
 // 7-dword packet with no compression dword at all. It exists so the sweep can
@@ -939,7 +939,7 @@ kern_return_t sdma_vram_copy_test(DeviceContext &dev, GMCContext &gmc,
                                   SDMAInstance &inst, uint32_t bytes,
                                   SDMAVRAMCopyResult *out);
 
-// 0.0.339 — the SWEEP. sdma_vram_copy_test PASSES at 4 KiB in
+// The SWEEP. sdma_vram_copy_test PASSES at 4 KiB in
 // every boot in which the scanout pre-flight's 64 KiB copy fails, so the fault
 // is in SIZE, in the ADDRESS PAIR, or in the packet header — not in
 // COPY_LINEAR. This walks all three axes inside ONE 256 KiB VRAM region (so an

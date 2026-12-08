@@ -19,11 +19,11 @@ struct N48DispSnap; struct N48DispMode4; struct N48DispCursor;   // Navi48Displa
 struct Navi48Dp120Report;   // Navi48UserClientABI.h
 
 class Navi48Bringup;
-namespace amdgpu { struct BringupContext; }   // 0.0.635: disp2's plane op
-struct n48_sf_dcn;   // build 0.0.542: apple/scanout_full.h
-struct n48n_scan_query;    // build 0.0.603: Navi48NativeABI.h
+namespace amdgpu { struct BringupContext; }   // Disp2's plane op
+struct n48_sf_dcn;   // Apple/scanout_full.h
+struct n48n_scan_query;    // Navi48NativeABI.h
 struct n48n_scan_status;
-struct n48n_mode_result;   // build 0.0.605: Navi48NativeABI.h
+struct n48n_mode_result;   // Navi48NativeABI.h
 
 namespace n48hdmiregs { struct Image; }
 
@@ -75,13 +75,13 @@ bool ihEntry(uint32_t clientId, uint32_t srcId, uint32_t srcData0);
 uint32_t liveRaster(uint32_t *hAct, uint32_t *vAct, uint32_t *hTot, uint32_t *vTot, uint32_t *hFront, uint32_t *hSync,
                     uint32_t *vFront, uint32_t *vSync, uint64_t *pixelClockHz);
 
-// build 0.0.515: build the READ-ONLY raster device liveRaster reads through (navi48_liveraster.h),
+// Build the READ-ONLY raster device liveRaster reads through (navi48_liveraster.h),
 // once, from the device context and the IP-discovery DMU bases. No register is read or written here, and nothing is armed:
 // liveRaster no longer depends on bind() (DCN verbs 74-77). Called from Navi48Bringup::start, before any hook can call
 // liveRaster. Idempotent.
 void attach(Navi48Bringup *owner);
 
-// build 0.0.518: flip mode's HUBP0 access, all through the BOUND device (bind() must have
+// Flip mode's HUBP0 access, all through the BOUND device (bind() must have
 // succeeded; every function answers DCN41_E_UNINIT otherwise). fmHubpGeom reads HUBP0's viewport, pitch, format and SW_MODE
 // (refuses unless OTG0 is the lit OTG); fmReadFront = dcn41_hubp_is_flip_pending(0); fmReadPrimary = the programmed address;
 // fmFlip = dcn41_hubp_program_flip(0, mc, vmid 0, tmz 0, immediate false) under `tag`; fmSetExact restricts flips to {a, b}
@@ -107,14 +107,14 @@ int fmFlip(const FmAdmission &, uint64_t mc, const char *tag);
 int fmSetExact(const FmAdmission &, uint64_t a, uint64_t b, uint32_t n);
 int fmFrameCount(uint32_t *fc);
 uint64_t fmAllowCounts(uint64_t *refused);
-// build 0.0.519: the A/B test's witness, dcnflip's own OTG CRC on OTG0 (refused unless
+// The A/B test's witness, dcnflip's own OTG CRC on OTG0 (refused unless
 // OTG0 is the lit OTG): fmCrcBegin enables it over the active raster (crc_enable, the same writes dcnflip makes) and waits 3
 // frames; fmCrcRead waits `frames` frames (bounded, wait_frames) then reads CRC0 R/G and B; fmCrcEnd disables it (crc_disable).
 int fmCrcBegin(const FmAdmission &);
 int fmCrcRead(uint32_t frames, uint32_t *rg, uint32_t *b);
 void fmCrcEnd(const FmAdmission &);
 
-// build 0.0.542 (apple/scanout_full.h, `accel scanout full`): what HUBP0 is scanning out, through the READ-ONLY device attach()
+// (apple/scanout_full.h, `accel scanout full`) what HUBP0 is scanning out, through the READ-ONLY device attach()
 // built at start() (navi48_liveraster.h n48lr_scan_surface; no register is written, no bind() needed). 1 = every read made.
 uint32_t roScanSurface(n48_sf_dcn *s);
 
@@ -141,8 +141,8 @@ bool scanDpPauseReserve(uint32_t generation, uint32_t leaseToken);
 bool scanDpHoldBegin(uint32_t generation, uint32_t leaseToken, bool *pendingOnly = nullptr, bool round = false);   // 827: round = take the hold again after a completed return
 bool scanDpHoldMarkMutation(uint32_t generation);
 bool scanDpHoldHealthy(uint32_t generation);
-uint32_t coldLightRun(uint32_t level, char *note, size_t cap);   // 0.1.24: navi48_coldlight.inc (levels 3..5 of the cold light)
-uint32_t coldLightGoldenRetake();   // 0.1.24: golden copies again after the cold light (navi48_dcn.cpp); bit 0 timing, bit 1 mode trial
+uint32_t coldLightRun(uint32_t level, char *note, size_t cap);   // Navi48_coldlight.inc (levels 3..5 of the cold light)
+uint32_t coldLightGoldenRetake();   // Golden copies again after the cold light (navi48_dcn.cpp); bit 0 timing, bit 1 mode trial
 // Kernel-only proof that both frozen ODM halves fetch the private snapshot.
 // pitch is bytes; this does not resume the main producer or perform a flip.
 bool scanDpSnapshotCurrent(uint32_t generation,uint64_t leaseToken,uint64_t mc,
@@ -156,13 +156,13 @@ bool scanDpPrivatePrepare(uint32_t generation,uint32_t lease,const uint64_t mc[3
 bool scanDpPrivateActivate(uint32_t generation,uint32_t lease);
 bool scanDpPrivateHealthy(uint32_t generation,uint32_t lease);
 uint32_t scanDpPrivateHealthMask(uint32_t generation,uint32_t lease);   // 804 (A1/K1): read-only reason bits after a failure
-uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3],uint32_t fmt=0u);   // 0.0.996: fmt 10; 0.0.997: 0 / 8 = the slot's noted format
-uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]);   // 0.0.997: the bundle's note of a DP slot's format (word 0x100 | 1 = ARGB2101010)
-void scanFmtHoldBegin(const char *why);   // 0.0.996: the rate-engine format hold (counted)
+uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3],uint32_t fmt=0u);   // Fmt 10; 0.0.997: 0 / 8 = the slot's noted format
+uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]);   // The bundle's note of a DP slot's format (word 0x100 | 1 = ARGB2101010)
+void scanFmtHoldBegin(const char *why);   // The rate-engine format hold (counted)
 void scanFmtHoldEnd(const char *why);
-void scanFmtPreHold(const char *why);   // 0.1.138: ask the bundle for an 8-bit frame before the hold (waits up to 300 ms)
+void scanFmtPreHold(const char *why);   // Ask the bundle for an 8-bit frame before the hold (waits up to 300 ms)
 void scanFmtBootHold(bool on, const char *why);
-bool hdrDeepAdvertise();               // 0.0.996: advertise ARGB2101010 to IOPresentment (RDNA4FB switch)
+bool hdrDeepAdvertise();               // Advertise ARGB2101010 to IOPresentment (RDNA4FB switch)
 uint32_t scanDpPrivateStatus(uint32_t generation,uint32_t lease,struct n48n_scan_status *out);
 // Internal manual-return adapters; native copy admission must be closed first.
 bool scanDpPrivateReturnEnd(uint32_t generation,uint32_t lease,bool *pending);
@@ -197,59 +197,59 @@ uint32_t scanRelease(const char *why, uint64_t out[2]);
 uint32_t scanBoGone(uint32_t pinMask, uint32_t pinGen, bool alwaysFull, uint64_t *out);
 // Kext stop: the restore, then a bounded wait for the watchdog threads to finish (call BEFORE the registers are unmapped).
 void scanShutdown();
-// build 0.0.605 (native S2d, ABI 1.3; 0.0.606 ABI 1.4: rows 1 / 2 and the flags word): the timed mode trial behind N48N selector 16. Runs one trial (row 1, 2, 50 or 120, dwell ms, N48N_MODE_TF_* flags), blocking, and always fills *o (the verdict word is inside);
+// (native S2d, ABI 1.3; 0.0.606 ABI 1.4: rows 1 / 2 and the flags word) the timed mode trial behind N48N selector 16. Runs one trial (row 1, 2, 50 or 120, dwell ms, N48N_MODE_TF_* flags), blocking, and always fills *o (the verdict word is inside);
 // returns 0 or an IOReturn only for a null out / no lock. Needs bind() and a native boot (else DENIED). Everything it writes is inside the DCN allowlist; nothing it writes stays: see
 // dcn/navi48_modetrial_pure.h. `dcnmode 0` and the kext stop restore the same golden copy.
 uint32_t modeTrial(uint64_t row, uint64_t dwellMs, uint64_t flags, struct n48n_mode_result *o);
 // True while a mode trial runs (the DAL step refuses to start then).
 bool modeTrialBusy();
-// build 0.0.609 (ABI 1.7): the HELD mode of row 120 (selectors 17 / 18) and the session hook. modeHold runs the row-120 trial on a kernel thread and returns with the mode UP (*o = the entry snapshot, verdict HELD) or, when the trial
+// (ABI 1.7) the HELD mode of row 120 (selectors 17 / 18) and the session hook. modeHold runs the row-120 trial on a kernel thread and returns with the mode UP (*o = the entry snapshot, verdict HELD) or, when the trial
 // was denied or failed, with its ordinary result; modeRelease ends the hold and returns the final result. Both return 0 or an IOReturn-like n48scan code only for a null out / no lock / a timeout; the verdict is inside *o.
 // modeHoldSessionClosed(seq): a native session closed (called by n1c_close after its console restore); atomic words only.
 uint32_t modeHold(uint32_t sess, uint64_t maxMs, uint64_t flags, struct n48n_mode_result *o);
 uint32_t modeRelease(uint64_t flags, struct n48n_mode_result *o);
 void modeHoldSessionClosed(uint32_t sess);
-// 0.0.614 (native AGDC, amd/native_agdc_pure.h): true while a row-120 hold is launching or up (the claim to the runner's end). ONE atomic load of each word: no lock, no register, callable from anywhere.
+// (native AGDC, amd/native_agdc_pure.h) true while a row-120 hold is launching or up (the claim to the runner's end). ONE atomic load of each word: no lock, no register, callable from anywhere.
 bool modeHoldActive();
 uint32_t scanGeneration();
-// build 0.0.622 (multi-monitor track, stage M1; dcn/navi48_dispread.h, an internal design note): the three instruments behind accel verbs 91 / 92 / 93. Each fills out[0..12] (13 scalars) and returns the
+// (multi-monitor track, stage M1; dcn/navi48_dispread.h) the three instruments behind accel verbs 91 / 92 / 93. Each fills out[0..12] (13 scalars) and returns the
 // N48DR_ status (out[0]'s low byte). ddcRead needs bind() (its writes go through the DCN allowlist); dmubRing and dispCensus read through the read-only device attach() built and need nothing else.
 uint32_t ddcRead(uint64_t arg, uint64_t *out, unsigned outCount);
 uint32_t scdcRead(uint64_t arg, uint64_t *out, unsigned outCount);
-uint32_t ufClear(uint64_t arg, uint64_t *out, unsigned outCount);   // 0.0.665: verb 109, the ODM0 / ODM2 OPTC underflow clear strobe (dcn/navi48_ufclear_pure.h); needs bind()   // 0.0.633: verb 99, READ-ONLY SCDC read over the same DC_I2C engine as ddcRead (same busy flag)
+uint32_t ufClear(uint64_t arg, uint64_t *out, unsigned outCount);   // Verb 109, the ODM0 / ODM2 OPTC underflow clear strobe (dcn/navi48_ufclear_pure.h); needs bind()   // 0.0.633: verb 99, READ-ONLY SCDC read over the same DC_I2C engine as ddcRead (same busy flag)
 uint32_t dmubRing(uint64_t arg, uint64_t *out, unsigned outCount);
 uint32_t dispCensus(uint64_t arg, uint64_t *out, unsigned outCount);
-// build 0.0.624 (stage M1.5; dcn/navi48_dispread.h): verb 94 `region4read`. READ-ONLY: DMCUB register reads (dcn41_dmub_probe) for the window base, then navi48_vram_read_mm. Same 13-scalar contract.
+// (stage M1.5; dcn/navi48_dispread.h) verb 94 `region4read`. READ-ONLY: DMCUB register reads (dcn41_dmub_probe) for the window base, then navi48_vram_read_mm. Same 13-scalar contract.
 uint32_t region4Read(uint64_t arg, uint64_t *out, unsigned outCount);
-// build 0.0.625 (stages M2 / M3; dcn/navi48_dmubcmd.h): verbs 95 `dmubsend`, 96 `dmubmode`, 97 `dmubctx`. The FIRST code that sends to the display firmware; ALL behind boot-arg navi48-dmubcmd=1 (default OFF: N48DR_CMD_OFF,
+// (stages M2 / M3; dcn/navi48_dmubcmd.h) verbs 95 `dmubsend`, 96 `dmubmode`, 97 `dmubctx`. The FIRST code that sends to the display firmware; ALL behind boot-arg navi48-dmubcmd=1 (default OFF: N48DR_CMD_OFF,
 // nothing touched). Same 13-scalar contract. dmubSend needs bind() (its one register write, DMCUB_INBOX1_WPTR, goes through the DCN write allowlist); VRAM only through navi48_vram_write_mm.
-bool dmubCmdLatchedOn();   // 0.0.626 (F4): the navi48-dmubcmd latch; the dispatcher asks it before bind()
+bool dmubCmdLatchedOn();   // (F4) the navi48-dmubcmd latch; the dispatcher asks it before bind()
 uint32_t dmubSend(uint64_t arg, uint64_t *out, unsigned outCount);
 uint32_t dmubMode(uint64_t arg, uint64_t *out, unsigned outCount);
 uint32_t dmubCtx(uint64_t arg, uint64_t *out, unsigned outCount);
-// build 0.0.631 (stage M4d; dcn/navi48_disp2.h): verb 98 `disp2 timing|connect|off|status` - the OTG1 -> DIG2 test pattern. Behind boot-arg navi48-disp2=1 (default OFF: N48D2_OFF, nothing touched).
+// (stage M4d; dcn/navi48_disp2.h) verb 98 `disp2 timing|connect|off|status` - the OTG1 -> DIG2 test pattern. Behind boot-arg navi48-disp2=1 (default OFF: N48D2_OFF, nothing touched).
 // Same 13-scalar contract. Needs bind() (every write: the instance guard, then the DCN write allowlist).
 bool disp2LatchedOn();     // the navi48-disp2 latch; the dispatcher asks it before bind()
-uint32_t disp2(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu::BringupContext *ctx = nullptr);   // 0.0.635: ctx = the bring-up context (the plane op's buffers come from its VRAM allocator, through amdgpu::n1c_d2_alloc / n1c_d2_free)
-// build 0.0.652 (M5): what `fbpublish 2` (Navi48DisplayNub.cpp) reads from the display layer. disp2Held: the plane is HELD (stage HELD or the pair pinned): atomic loads only. fbView: the software facts (NO register is read).
+uint32_t disp2(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu::BringupContext *ctx = nullptr);   // Ctx = the bring-up context (the plane op's buffers come from its VRAM allocator, through amdgpu::n1c_d2_alloc / n1c_d2_free)
+// What `fbpublish 2` (Navi48DisplayNub.cpp) reads from the display layer. disp2Held: the plane is HELD (stage HELD or the pair pinned): atomic loads only. fbView: the software facts (NO register is read).
 // fbLive: the plane's live gates, READS ONLY (the busy flag of disp2): returns N48D2_OK / N48D2_BUSY / N48D2_NO_DEVICE; *holdBad = n48d2_hold_verdict over them (0 = buffer A is the front buffer and the plane is healthy), gates = the N48D2_GATES dwords.
 // fbEdid: a display's EDID blocks 0 and 1 (256 bytes) over its DDC line (the monitor B: 3; 0.0.658: the monitor A: 2) through the same engine sequence as `accel ddcread` (the DC_I2C engine's registers only, via the DCN allowlist); returns an N48DR_ status.
-// 0.0.658: fbView / fbLive take the disp2 INSTANCE (2 = the monitor B, 1 = the monitor A): the software facts and the live gates of THAT instance's plane; fbEdid takes the DDC line (the caller got it from n48disp_geom_for_index).
-struct FbView { bool held, pinned, devOk; uint64_t mc[2]; uint64_t offA, bar0Phys, bar0Size; uint32_t cur; uint64_t bufBytes; };      // bufBytes (0.0.658): the plane buffer's allocation size of the instance (the aperture must lie inside it)
+// fbView / fbLive take the disp2 INSTANCE (2 = the monitor B, 1 = the monitor A): the software facts and the live gates of THAT instance's plane; fbEdid takes the DDC line (the caller got it from n48disp_geom_for_index).
+struct FbView { bool held, pinned, devOk; uint64_t mc[2]; uint64_t offA, bar0Phys, bar0Size; uint32_t cur; uint64_t bufBytes; };      // bufBytes: the plane buffer's allocation size of the instance (the aperture must lie inside it)
 bool disp2Held();
-bool disp2HeldInst(uint32_t inst);      // 0.0.655: HELD is per instance (disp2Held() = the monitor B's)
+bool disp2HeldInst(uint32_t inst);      // HELD is per instance (disp2Held() = the monitor B's)
 void fbView(FbView *v, uint32_t inst);
 uint32_t fbLive(uint32_t inst, uint32_t *holdBad, uint32_t *gates);
 uint32_t fbEdid(uint32_t ddcLine, uint8_t out[256]);
-// 0.0.617 (K6): true from a native client's scanout Acquire until the console restore completed (release, watchdog, IRQ storm guard, N48N close). ONE atomic load: no lock, no register, callable from the display
+// (K6) true from a native client's scanout Acquire until the console restore completed (release, watchdog, IRQ storm guard, N48N close). ONE atomic load: no lock, no register, callable from the display
 // pipe's hooks (the transaction path); it never waits on the scanout lock.
 bool scanActive();
-// 0.0.618 (V1): ONE read-only timing sample of the lit OTG for the display pipe's vblank timestamps. No register is written; nothing is armed (it reads through the read-only device attach() built, like liveRaster).
+// (V1) ONE read-only timing sample of the lit OTG for the display pipe's vblank timestamps. No register is written; nothing is armed (it reads through the read-only device attach() built, like liveRaster).
 // *periodNs = the refresh period (hTotal * vTotal / pixel clock), *delayNs = nanoseconds from the sample to the next start of vertical blank, *nowAbs = mach_absolute_time at the position read.
 // The totals, blank start and pixel clock are re-read at most every 250 ms (cached); the position is read on every call. false = no coherent sample (no device, no lit OTG, a mode trial running, a
 // position outside the raster, a period outside 1 ms .. 100 ms): the caller writes nothing.
 bool vblSample(uint64_t *periodNs, uint64_t *delayNs, uint64_t *nowAbs);
-// 0.0.659 (M6 Stage 1a): the same sample for the monitor A (inst 1, OTG1) / the monitor B (inst 2, OTG2) from THAT display's own OTG; w, h, pixHz are the geometry table's (the raster must be lit with exactly that active size). Reads only.
+// (M6 Stage 1a) the same sample for the monitor A (inst 1, OTG1) / the monitor B (inst 2, OTG2) from THAT display's own OTG; w, h, pixHz are the geometry table's (the raster must be lit with exactly that active size). Reads only.
 bool vblSampleInst(uint32_t inst, uint32_t w, uint32_t h, uint64_t pixHz, uint64_t *periodNs, uint64_t *delayNs, uint64_t *nowAbs);
 // ---- 0.0.661 (M6 Stage 1b, ABI 1.11, behind the latches navi48-m6=1 AND navi48-m6flip=1) + 0.0.662 (M6 Stage 2, ABI 1.12, instance 1 also behind navi48-m6flip1=1): the HDMI displays' scanout - INSTANCE 2 = the monitor B (HUBP2 / OTG2) and
 // INSTANCE 1 = the monitor A (HUBP1 / OTG1), poll-only. The sequences are dcn/navi48_scanx_flow.h (host-tested over a fake HUBPn, one XDesc per instance). Every function takes the INSTANCE (1 or 2; anything else is BadArgument).
@@ -316,9 +316,9 @@ uint32_t hdmiLeaseReserve(); // DP firmware qualification: admission stays open
 bool hdmiLeaseClose(uint32_t token); // same reservation, after query success
 bool hdmiLeaseKeepOpen(uint32_t token); // no mutation/pause; retain mailbox owner
 uint32_t hdmiLeaseBegin();
-// 0.0.673: selector 21, the one-shot DP 4K120 link test (navi48_dp_linktest.inc). Always fills *out; returns 0 unless out is null.
+// Selector 21, the one-shot DP 4K120 link test (navi48_dp_linktest.inc). Always fills *out; returns 0 unless out is null.
 uint32_t dp160Trial(uint32_t op, uint64_t magic, struct ::Navi48Dp160TrialReport *out);
-// 0.0.835 (A3): the same entry with the pair rate of an op 6 round (160 or 120); everything else requires 160.
+// (A3) the same entry with the pair rate of an op 6 round (160 or 120); everything else requires 160.
 uint32_t dp160TrialRate(uint32_t op, uint64_t magic, uint32_t hz, struct ::Navi48Dp160TrialReport *out);
 // 853 (C3, M-A): the second DisplayPort link (connector 2, pipe 1): navi48_dp2.inc. Non-zero only for a malformed call; the rest is in the report.
 uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx);   // 856: ctx = the allocator of the plane's two buffers (plane ops only)
@@ -328,31 +328,31 @@ void dpSetSecondPipe1(bool on); bool dpSecondPipe1();   // 859 (C3 M-D)
 uint32_t dpClockPlanOwners(); bool dpClockOwnersOk(uint32_t *enabledOut);   // 861
 bool dp2Edid256(uint8_t out[256]);   // 863 (S2): the EDID read over AUX2 (first two blocks)
 bool dp2LinkUp();   // 858: `up` completed this boot (and no `down` since)
-bool dp2SlotNub();  // 0.1.111: the slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
-int dp2Cursor(const struct N48DispCursor *c);   // 0.1.133: the second display's hardware cursor (Navi48DisplayOps.h); 0 = done
-void dp2CursorSetOff(bool off);                 // 0.1.133: NVRAM navi48-nod2cur=1
+bool dp2SlotNub();  // The slot's table answers the nub: `up` completed, or the HdmiC display was adopted by the HDMI row
+int dp2Cursor(const struct N48DispCursor *c);   // The second display's hardware cursor (Navi48DisplayOps.h); 0 = done
+void dp2CursorSetOff(bool off);                 // NVRAM navi48-nod2cur=1
 void dp2CursorTrace(const char *when);
 void cursorTest(uint32_t op, uint32_t seconds, uint64_t out[2]);
-uint32_t vrrExperiment(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint64_t out[8]);   // 0.1.145: selector 37
-void cursorCmFixMain();                    // 0.1.135: CM_BYPASS off on the 4K pipes 0/3 (caller holds no gScan.lock)
-void cursorCmRoundBegin();                 // 0.1.137: a rate operation starts: CM_BYPASS back to 1 on pipes 0/3, nobody clears it
+uint32_t vrrExperiment(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint64_t out[8]);   // Selector 37
+void cursorCmFixMain();                    // CM_BYPASS off on the 4K pipes 0/3 (caller holds no gScan.lock)
+void cursorCmRoundBegin();                 // A rate operation starts: CM_BYPASS back to 1 on pipes 0/3, nobody clears it
 void cursorCmRoundEnd();
-void cursorCmSetOff(bool off);              // 0.1.135: NVRAM navi48-nocmfix=1   // 0.1.134: selector 36 (Navi48UserClientABI.h)          // 0.1.133: one log line
-bool hdmicBigPlane(bool on);   // 0.1.118: before `disp2c-plane`: buffers for the monitor's own sizes (3840 x 2400); false = the plane's own buffers
-uint64_t dp2AperBytes();       // 0.1.118: instance 1's buffers when the HDMI row lists rows of other sizes, else 0
-uint32_t hdmicAdopt();   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row; 0 = adopted, else n48hdmic::Why
+void cursorCmSetOff(bool off);              // NVRAM navi48-nocmfix=1   // 0.1.134: selector 36 (Navi48UserClientABI.h)          // 0.1.133: one log line
+bool hdmicBigPlane(bool on);   // Before `disp2c-plane`: buffers for the monitor's own sizes (3840 x 2400); false = the plane's own buffers
+uint64_t dp2AperBytes();       // Instance 1's buffers when the HDMI row lists rows of other sizes, else 0
+uint32_t hdmicAdopt();   // The HdmiC display (RX 9060 XT) adopted by the HDMI row; 0 = adopted, else n48hdmic::Why
 // hp1 (live hot-plug, stage P1; navi48_dp2_idle_pure.h): the second display's slot without a display at boot. dp2IdleWanted: this boot gets it (n48dp2i::wanted);
 // dp2IdleConnector: the connector it is parked on (kDp2NoConnector = none may carry a second link); dp2IdleSlot: it came up idle and no display has been adopted yet.
 constexpr uint32_t kDp2NoConnector = 0xffffffffu;
 bool dp2IdleWanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink);
 bool dp2IdleSlot(); uint32_t dp2IdleConnector();
-// 0.1.114: an HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
+// An HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
-void dp2SetHdmiBootRelease(bool on);   // 0.1.114: the boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
-void scanXSetRevokeLate(bool late);   // 0.1.124: NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
-void dp2SetRingCarryOff(bool off); uint32_t dp2RingCarries();   // 0.1.122: the pre-OS firmware ring is carried over its end before a transaction (NVRAM navi48-noringcarry=1 = off)
-void dp2SetHdmiSizes(bool on);   // 0.1.105: the HDMI row may change the plane's size (4K60) and the idle slot gets 4K buffers   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
+void dp2SetHdmiBootRelease(bool on);   // The boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
+void scanXSetRevokeLate(bool late);   // NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
+void dp2SetRingCarryOff(bool off); uint32_t dp2RingCarries();   // The pre-OS firmware ring is carried over its end before a transaction (NVRAM navi48-noringcarry=1 = off)
+void dp2SetHdmiSizes(bool on);   // The HDMI row may change the plane's size (4K60) and the idle slot gets 4K buffers   // hp2 (stage P3 / H1): NVRAM navi48-dp2hdmi; OTG1 drives the HDMI connector now
 // 864 (C3 S2b): the second DisplayPort display's refresh rate. mode 1..4 = 60 / 120 / 144 / 165 Hz; waitMs = how long to wait for a running 4K transition.
 void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);
 uint32_t dp2RateMode();   // the verified mode (0 = unknown after a failed change)
@@ -368,33 +368,33 @@ void dp2SwapForget();   // 876 (live swap): the user chose a mode: nothing is re
 void dp2SetLiveOff(uint32_t bits);   // 917 (stage L2): NVRAM navi48-dp2liveoff (bit 0: never report "offline"; bit 1: no table change)
 uint32_t dp2LiveSeq();               // 917: odd while the second display's mode table and snapshot change (the nub's hooks answer "not now")
 void dp2SetBaseVic(uint32_t vic);   // 873 (S3c step 3): the base-timing trial switch (a CTA video code; 0 = the EDID's preferred timing)
-uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx);   // 0.1.157: the boot HDMI stage's firmware commands under the loaded DAL firmware
+uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx);   // The boot HDMI stage's firmware commands under the loaded DAL firmware
 void dp2BaseInfo(uint32_t v[6]);   // 873: what the last `up` decided (w, h, kHz, source, verdict, model fields)
 bool dp2BaseRaster(uint32_t v[9]);   // 873: instance 1's raster when it is not the table's 1920x1080@60
 uint32_t xgeomBlob(uint8_t *out, uint32_t cap);   // 872 (S3c step 2): the Metal nub's "Navi48,XGeom" bytes
 const ::n48d1_geom *dp2Geom();   // 871 (S3c step 1): the geometry instance 1's pipe was brought up with (navi48_disp2.h); changes only while that instance has no plane
 bool dp2RateBusy();
-// 0.0.834 (A1b): the link follows the mode macOS selects (navi48_dp_want_runtime.inc). Arm: idempotent, after a successful op 6.
+// (A1b) the link follows the mode macOS selects (navi48_dp_want_runtime.inc). Arm: idempotent, after a successful op 6.
 void dpWantArm();
 void dpWantBootArm(uint32_t displays);   // 851 (N3)
-void scanS3Hold(bool on);                // 0.1.41 (S3 resume): the scan watchdogs stand still / run again (navi48_dcn.cpp)
-uint32_t coldSinkWake(char *note, size_t cap);   // 0.1.41: the main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
-uint32_t coldLinkKhz();   // 0.1.152: the link (x 4 lanes) the last cold light trained; 0 = none (navi48_coldlight.inc)
-bool mainS3Ready();   // 0.1.152: a foreign DisplayPort main display the cold light can light in its own boot mode (navi48_main_rate.inc)
-void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes);   // 0.1.152: the foreign rate engine around a system sleep
-void dpWantS3Hold(bool on);              // 0.1.31 (S3 resume): the rate reconciler and the HDR tick stand still
-uint32_t dpS3Return60(char *note, size_t cap);   // 0.1.31: a live high-rate pair back to 60 Hz before the sleep (op 7)
+void scanS3Hold(bool on);                // (S3 resume) the scan watchdogs stand still / run again (navi48_dcn.cpp)
+uint32_t coldSinkWake(char *note, size_t cap);   // The main monitor back to D0 by one raw AUX write (navi48_coldlight.inc)
+uint32_t coldLinkKhz();   // The link (x 4 lanes) the last cold light trained; 0 = none (navi48_coldlight.inc)
+bool mainS3Ready();   // A foreign DisplayPort main display the cold light can light in its own boot mode (navi48_main_rate.inc)
+void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes);   // The foreign rate engine around a system sleep
+void dpWantS3Hold(bool on);              // (S3 resume) the rate reconciler and the HDR tick stand still
+uint32_t dpS3Return60(char *note, size_t cap);   // A live high-rate pair back to 60 Hz before the sleep (op 7)
 uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast = true);
 void s3ScanTrace(const char *when);
-void s3CursorTrace(const char *when);      // 0.1.82: the 160 Hz cursor engine + the DMUB inbox pointers (log only)
-void s3DcnSnapshot(uint32_t which);         // 0.1.45: all display registers, 0 = before the sleep (returned 60 Hz), 1 = after the resume
+void s3CursorTrace(const char *when);      // The 160 Hz cursor engine + the DMUB inbox pointers (log only)
+void s3DcnSnapshot(uint32_t which);         // All display registers, 0 = before the sleep (returned 60 Hz), 1 = after the resume
 void s3DcnDiff();
 uint32_t s3DcnRestorePipe0();
 uint32_t s3DcnRestoreCursor0(char *note, size_t cap);
-void s3RoundCapture();                      // 0.1.52: before the sleep (working 60 Hz): power-domain configs + boot-proof registers
+void s3RoundCapture();                      // Before the sleep (working 60 Hz): power-domain configs + boot-proof registers
 uint32_t s3RoundPrep(char *note, size_t cap);
-uint32_t s3PolicyReacquire(char *note, size_t cap);   // 0.1.55: memory hold + DCF policy again on the new SMU epoch   // 0.1.52: after the resume: those + the round's saved 60 Hz words written back
-uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // 0.1.48: the second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
+uint32_t s3PolicyReacquire(char *note, size_t cap);   // Memory hold + DCF policy again on the new SMU epoch   // 0.1.52: after the resume: those + the round's saved 60 Hz words written back
+uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // The second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
 uint32_t thermalMonitorRead(struct ::Navi48ThermalReading *out);   // roadmap-4k160 885 (selector 35): one temperature / fan reading, read-only
 uint32_t foreignClockRun(bool second, char *text, uint32_t cap);   // 880: the 720 MHz clock floor beside a foreign main (native boot only)
 void dpSetMainForeign(bool on);         // 879: pipe 0 carries a display the rate engines are not qualified on: they refuse
@@ -403,34 +403,34 @@ void dp2SetBaseOnly(bool on);
 uint32_t dp2DrawSize();                 // 884: the second display's drawing-size step (0 = the plane's size)
 void dp2SetDrawSize(uint32_t step);
 void dp2SetSizes(bool on);              // 919 (resolution change): NVRAM navi48-dp2sizes=1, before `up`
-void dp2SetDownSizes(bool on);          // 0.1.112: list the smaller drawing sizes (built in)
+void dp2SetDownSizes(bool on);          // List the smaller drawing sizes (built in)
 void dp2SetDrawSizes(bool on);          // 884: list the drawing sizes (before the display nub is published: the aux kext asks the list once)           // 879: the second display's mode table keeps its base mode only
 void dpSetOneDisplay(bool one);           // 852 (H2): no second display, see navi48_dcn.cpp
 bool dpOneDisplay();
 void dpWantClose();
-void vrrArm();      // 0.1.149: the VRR tick (navi48_vrr_tick.inc), once the native boot is active
+void vrrArm();      // The VRR tick (navi48_vrr_tick.inc), once the native boot is active
 void vrrClose();
-void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // 0.1.149: the nub: macOS selected a Variable (on) or fixed row of the second display
+void dp2VrrWant(bool on, uint32_t minHz, uint32_t rate);   // The nub: macOS selected a Variable (on) or fixed row of the second display
 bool dp2VrrWanted();
-void dp2HdrWant(bool on, const uint8_t *sdp);   // 0.1.154: the nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
+void dp2HdrWant(bool on, const uint8_t *sdp);   // The nub: macOS selected an HDR10 twin (on, its 36-byte packet) or an SDR row / another display (off)
 bool dp2HdrWanted();
-void dp2HotplugPause(bool paused);   // 0.1.29: declared here for the S3 resume (navi48_dp2_hotplug.inc)
-// 0.1.5 (global monitor modes, Navi48MainRates.h): the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
+void dp2HotplugPause(bool paused);   // Declared here for the S3 resume (navi48_dp2_hotplug.inc)
+// (global monitor modes, Navi48MainRates.h) the main display's rates beside a FOREIGN main monitor, behind NVRAM navi48-mainrates=1.
 uint32_t mainRatesInit(const uint8_t *edid, uint32_t len);   // 0 = the list is published and the rate follows macOS
-void mainRatesSetLower(bool on);      // 0.1.116: a rate the link carries only at 8 bpc is listed and its change lowers the stream's depth (default on); before mainRatesInit
+void mainRatesSetLower(bool on);      // A rate the link carries only at 8 bpc is listed and its change lowers the stream's depth (default on); before mainRatesInit
 void mainRatesClose();
 bool mainRateBusy();
-// 0.1.154 (HDR on a foreign main monitor): true = no rate change of the foreign main display runs and no sleep holds it. bpc = the depth its
+// (HDR on a foreign main monitor) true = no rate change of the foreign main display runs and no sleep holds it. bpc = the depth its
 // DisplayPort stream runs at NOW (0 = not understood); onePipe = its rate list is ready (the firmware's mode scans on one pipe).
 bool mainHdrLook(uint32_t *bpc, bool *onePipe);
-// roadmap-4k160 D4 (0.0.780): DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
+// roadmap-4k160 D4: DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
 // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.
 uint32_t dmubMode();
 void dmubDalRing(uint64_t *mc, uint32_t *size);
 bool dmubExclusiveBegin();
 void dmubExclusiveEnd();
-uint32_t dmubS3Takeover();   // 0.1.32 (S3 resume): the firmware-command flag and mode back to "no firmware" (navi48_dp160_trial.inc)
+uint32_t dmubS3Takeover();   // (S3 resume) the firmware-command flag and mode back to "no firmware" (navi48_dp160_trial.inc)
 void dmubSetMode(uint32_t mode, uint64_t ringMc, uint32_t ringSize);
 uint32_t dp160TransportReadiness(struct ::Navi48DpReadinessReport *out);   // roadmap-4k160 E13 (selector 30, read-only)
 uint32_t dpTimingKeys(uint32_t op, uint64_t magic, struct ::Navi48DpTimingKeysReport *out);   // roadmap-4k160 795 (selector 33)

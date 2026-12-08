@@ -7,8 +7,8 @@
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLHeapDescriptor *)d;
 - (BOOL)n48Bind:(id)resource buffer:(VkBuffer)b image:(VkImage)i requirements:(VkMemoryRequirements)r map:(void **)map;
 - (BOOL)n48Activate:(uint64_t)bid;
-- (VkDeviceMemory)n48PSMemory;   // Metal 260: the heap's Vulkan memory (placement sparse binds)
-- (BOOL)n48PSPlacement;          // Metal 260: a Placement heap
+- (VkDeviceMemory)n48PSMemory;   // The heap's Vulkan memory (placement sparse binds)
+- (BOOL)n48PSPlacement;          // A Placement heap
 @end
 typedef struct {
     __unsafe_unretained N48MemoryHeap *heap;

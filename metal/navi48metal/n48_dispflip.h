@@ -1,4 +1,4 @@
-// n48_dispflip.h: the pure state machine of the S5.2a D-copy present (an internal design note section 3), no Vulkan, no ObjC, no locking.
+// n48_dispflip.h: the pure state machine of the S5.2a D-copy present, no Vulkan, no ObjC, no locking.
 // The bundle (Navi48Device.m) keeps ONE n48df_t under its scanout mutex and drives it; test-dispflip.c exercises it on the host.
 //
 //   UNBOUND --activate--> ACTIVE --fail--> OFF          (OFF is final for the process: kill switch, missing exports, ENOSYS, any scanout error)
@@ -137,7 +137,7 @@ static inline void n48df_submit(n48df_t *s, int slot, uint32_t sid, uint64_t seq
     }
 }
 static inline int n48df_is_superseded(const n48df_t *s, int slot) { return slot >= 0 && slot < N48DF_MAX_SLOTS && s->sup_n[slot] > 0; }
-// Metal 238: a LATER presentable frame of surface `sid` was submitted WITHOUT a slot (dropped: none was free). Every frame of that surface still
+// A LATER presentable frame of surface `sid` was submitted WITHOUT a slot (dropped: none was free). Every frame of that surface still
 // in flight is as unsafe to show as under n48df_submit: it holds the surface BEFORE the later command buffer's passes (CoreDisplay's GPUPass image
 // without the composite that follows it: the glass strips at the top of the screen dark for one refresh, RX 9060 XT tester 29 Nov 2026; seen once
 // in 14 s on the RX 9070 XT too). The marks cannot be taken back (the dropped frame owns no slot): the caller shows the surface again through
@@ -202,7 +202,7 @@ static inline int n48df_complete_held(n48df_t *s, int slot, int vkres, uint64_t 
 }
 // In-order caller (host tests of the plain machine): the next sequence number is implied.
 static inline int n48df_complete(n48df_t *s, int slot, int vkres) { return n48df_complete_seq(s, slot, vkres, s->last_seq + 1); }
-// CoreDisplay's final display pass is the render pass whose FRAGMENT function is GPUPass (any specialisation keeps the function name; an internal design note).
+// CoreDisplay's final display pass is the render pass whose FRAGMENT function is GPUPass (any specialisation keeps the function name).
 static inline int n48df_fn_is_final(const char *fragment_name) { return fragment_name && strstr(fragment_name, "GPUPass") != 0; }
 static inline int n48df_class(uint32_t m) {
     if (m & N48DF_W_DRAW_FINAL) return N48DF_C_FINAL;

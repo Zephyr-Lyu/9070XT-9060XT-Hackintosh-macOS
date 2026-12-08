@@ -1,4 +1,4 @@
-// gfx_memdst.h — R1: THE MEMORY-DESTINATION RUNG (an internal design note Q2). Pure C++ header (value
+// gfx_memdst.h — R1: THE MEMORY-DESTINATION RUNG. Pure C++ header (value
 // initialisation, like gfx_cp_build.h); host-tested by tests/gfx_memdst_test.cpp; the kext compiles the SAME header.
 //
 // WHAT THIS CLOSES. Ancestors: gfx_dep.h's n48_cp_scan_frame (R5') and xlat12_ib.c's r4_waits/r4_memwrites both COUNT
@@ -8,7 +8,7 @@
 // correct rule per packet kind; this header is that rule, over the FINAL CANDIDATE (gXdNew) the frame is about to
 // commit - not Apple's input, and not a held-back frame (that is R5', a different scan for a different purpose).
 //
-// 0.0.441 ( (B), — nine changes over 0.0.440's first cut):
+// ((B), — nine changes over 0.0.440's first cut)
 //   R1 the fence828 exemption is now a TIGHTENED IDENTITY (kind RELEASE_MEM, VA == slot, DATA == want, Apple's OWN
 //       INPUT holds the buried NOP9-then-RELEASE_MEM bytes at that offset, and there is EXACTLY ONE such row) and
 //       exempts that one row from OWN-REGION, the page walk and COUNT's write total — not just ORIGIN.
@@ -339,7 +339,7 @@ static inline uint32_t n48_md_scan(const uint32_t *out, uint32_t n, const uint32
     r->walkOk = (i == n) ? 1u : 0u;
 
     // -----------------------------------------------------------------------------------------------------------
-    // R1 (0.0.441): THE TIGHTENED FENCE828 IDENTITY. A row is a fence828 candidate only if it is a RELEASE_MEM,
+    // R1: THE TIGHTENED FENCE828 IDENTITY. A row is a fence828 candidate only if it is a RELEASE_MEM,
     // its VA equals the caller's slot VA, its DATA dword (header+5) equals `want`, AND Apple's OWN INPUT holds the
     // buried NOP9-then-RELEASE_MEM bytes at that SAME offset (gfx_fence828.h's own nop_at/rel_at: nop_at == dwOff-1,
     // rel_at == dwOff). The exemption is granted only when EXACTLY ONE row meets all four - "exactly one fence row"
@@ -365,7 +365,7 @@ static inline uint32_t n48_md_scan(const uint32_t *out, uint32_t n, const uint32
     }
 
     // -----------------------------------------------------------------------------------------------------------
-    // R2 (0.0.441): ORIGIN, region by region. Apple's own input's live packets (n48_md_list_live, the SAME
+    // R2: ORIGIN, region by region. Apple's own input's live packets (n48_md_list_live, the SAME
     // classifier) must equal the output's live packets (minus the exempt fence row) one-to-one, in order, byte for
     // byte, WITHIN each inter-draw region - a segment's own compaction never reaches into another segment's rows.
     //

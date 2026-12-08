@@ -20,13 +20,13 @@
 #pragma once
 #include "AmdTtlServicesABI.h"
 #include "../amd/amdgpu_sysmem.h"
-#include "gfx_mmprio.h"   // 0.0.433 (an internal design note): n48_mmprio_stats, the pure decision logic
+#include "gfx_mmprio.h"   // N48_mmprio_stats, the pure decision logic
 #include "gfx_mmhold.h"    // build 0.0.514 A3: the gVramMmLock hold-time taker tags (N48_MMT_*)
-#include "gfx_perf540.h"   // build 0.0.540: switch 96, perf540 (the ext accumulators' type, n48_pf_ext)
-#include "gfx_copyguard.h" // 0.0.435 (an internal design note Part 2): the copy-overlap refusal's pure logic
-#include "gfx_sk82.h"      // build 0.0.527 (an internal design note): switch 82, the byte-identical re-copy skip (pure)
-#include "gfx_cg84.h"      // build 0.0.529 (an internal design note): switch 84, the granule copy guard + delta write (pure)
-#include "gfx_wc98.h"      // build 0.0.541: switch 98, the provenance-ask walk cache (pure): the generation
+#include "gfx_perf540.h"   // Switch 96, perf540 (the ext accumulators' type, n48_pf_ext)
+#include "gfx_copyguard.h" // The copy-overlap refusal's pure logic
+#include "gfx_sk82.h"      // Switch 82, the byte-identical re-copy skip (pure)
+#include "gfx_cg84.h"      // Switch 84, the granule copy guard + delta write (pure)
+#include "gfx_wc98.h"      // Switch 98, the provenance-ask walk cache (pure): the generation
 
 namespace amdgpu { struct DeviceContext; struct BringupContext; }
 class Navi48Bringup;
@@ -70,12 +70,12 @@ bool navi48_doorbell_dword_ptr(uint32_t index, void **ptrOut, uint64_t *byteOffO
 // (dwords 0xe17 <- 1 / 0xe08 <- 0), so the GPU sees Apple's CPU writes.
 bool navi48_hdp_flush_now(void);
 // Clear-state buffer for TTL slot 13: one GART page of 1-dword NOPs, 64 bytes reported
-// (0.0.181). Returns false and 0/0 if the GART is not ready.
+// . Returns false and 0/0 if the GART is not ready.
 bool navi48_csb_publish(uint64_t *mcOut, uint32_t *sizeOut);
-// 0.0.359: a READ-ONLY view of that page for the render drain's arm-time walk - its GART MC address, the 64 bytes
+// A READ-ONLY view of that page for the render drain's arm-time walk - its GART MC address, the 64 bytes
 // reported to Apple, and our own CPU mapping of it. Never publishes, never writes; false when nothing was published.
 bool navi48_csb_peek(uint64_t *mcOut, uint32_t *sizeOut, const volatile uint32_t **cpuOut, uint32_t *pageDwordsOut);
-// 0.0.368: RULE E1's hardware proof - the GART PTE the GPU walks for the clear-state page, read back out of
+// RULE E1's hardware proof - the GART PTE the GPU walks for the clear-state page, read back out of
 // the page table, and the value gmc_bind_existing wrote (our bus address | PTEFlags::SYSMEM_RW). Read-only; false when the
 // page was never published or the entry could not be read, which refuses.
 bool navi48_csb_pte_read(uint64_t *pteOut, uint64_t *wantOut);
@@ -116,19 +116,19 @@ bool navi48_gfx_remove_queue(uint32_t doorbellIndex, int32_t &krOut);
 
 // GC IP base (BASE_IDX 0) from IP discovery; 0 if unresolved.
 uint32_t navi48_gc_base(void);
-// 0.0.194: GC IP base for an arbitrary register segment (BASE_IDX); 0 if the
+// GC IP base for an arbitrary register segment (BASE_IDX); 0 if the
 // segment is absent. BASE_IDX 1 holds the CP IB registers.
 uint32_t navi48_gc_base_seg(uint8_t seg);
 //: absolute-dword MMIO register access, for callers with no DeviceContext.
 uint32_t navi48_reg_read32(uint32_t reg);
 void     navi48_reg_write32(uint32_t reg, uint32_t value);
-// 0.0.193: read `dwords` dwords of VRAM at `vramOffset` (0-based, the same
+// Read `dwords` dwords of VRAM at `vramOffset` (0-based, the same
 // address space Apple's arena lives in) through the MM_INDEX/MM_DATA window —
 // the GPU's own view, not a CPU copy, and the only way to see a page-table
 // entry Apple wrote with SDMA. READ-ONLY, bounds-checked against the measured
 // VRAM size, and capped at 64 dwords. Defined in Navi48Bringup.cpp.
 bool navi48_vram_read_mm(uint64_t vramOffset, uint32_t *dst, uint32_t dwords);
-// 0.0.201: WRITE up to 64 dwords at a 0-based VRAM offset through the same window,
+// WRITE up to 64 dwords at a 0-based VRAM offset through the same window,
 // serialised with the read above. Only the residency copy calls it, after
 // navi48_vram_apple_dest_check. Defined in Navi48Bringup.cpp.
 bool navi48_vram_write_mm(uint64_t vramOffset, const uint32_t *src, uint32_t dwords);
@@ -136,19 +136,19 @@ bool navi48_vram_write_mm(uint64_t vramOffset, const uint32_t *src, uint32_t dwo
 // surface (GPU VA, extent, its first page's VRAM when resolved); 1 = added. navi48_c88_copy_note: the residency copier, after its
 // COPIED line, names its destination (GPU VA, bytes, VRAM, copy number) - one line when it overlaps a watch. navi48_c88_watch_state:
 // the report's numbers. The MM-window writes are watched inside navi48_vram_write_mm itself. Defined in Navi48Bringup.cpp.
-// build 0.0.546: navi48_c88_watch_add takes the surface's context sequence (0 = unknown); navi48_c88_unmap, called by
+// Navi48_c88_watch_add takes the surface's context sequence (0 = unknown); navi48_c88_unmap, called by
 // hook_unmapVA for every recorded context, turns a watch whose VA range that context unmapped DEAD (one line), so a later resource at
 // the same VA is never reported as a HIT on it. Log only.
 uint32_t navi48_c88_watch_add(uint32_t ctx, uint64_t va, uint64_t len, uint64_t vram, uint32_t vramOk, uint32_t *idx);
 void navi48_c88_unmap(uint32_t ctx, uint64_t va, uint64_t size);
 void navi48_c88_copy_note(uint64_t dVa, uint32_t dVaOk, uint64_t bytes, uint64_t vram, uint64_t copyNo);
 void navi48_c88_watch_state(uint32_t *n, uint64_t *va0, uint64_t *va1, uint32_t *lines, uint64_t *unlogged);
-// build 0.0.524 item 7 (an internal design note): resources of a SECOND, different resource class that hook_new_resource left
+// build 0.0.524 item 7: resources of a SECOND, different resource class that hook_new_resource left
 // alone (they keep Apple's own pageTexture). A count, read-only; the class is named once per boot by Navi48AccelPeer.cpp.
 uint64_t navi48_peer_res2_count(void);
 // build 0.0.535 item 3: the residency copies COMPLETED so far (the `COPIED #` counter, read-only; Navi48AccelPeer.cpp).
 uint64_t navi48_peer_copy_seq(void);
-// 0.0.433 (an internal design note) — MM-WINDOW PRIORITY FOR THE POLICY PASS. Opens/closes the
+// MM-WINDOW PRIORITY FOR THE POLICY PASS. Opens/closes the
 // scope that marks which thread owns gVramMmLock priority; nesting/owner arithmetic is gfx_mmprio.h's pure,
 // host-tested functions. Called ONLY by Navi48MmPrioScope's ctor/dtor below, and (build 0.0.550, switch 108) by
 // Navi48MmPrioRelease's ctor/dtor below, in the reverse order. Defined in Navi48Bringup.cpp.
@@ -161,7 +161,7 @@ uint32_t navi48_mm_prio_switch(uint32_t mode);
 // Defined in Navi48Bringup.cpp.
 void navi48_mm_prio_snapshot(n48_mmprio_stats *out);
 
-// 0.0.433 — gfxsrc_policy's ENTIRE scope (AppleHardwareHook.cpp), constructed as that function's FIRST statement so
+// gfxsrc_policy's ENTIRE scope (AppleHardwareHook.cpp), constructed as that function's FIRST statement so
 // nesting/owner are exact across every return path, including the early `if (!gXdOut) return;`, as well as the
 // normal fall-through. RAII rather than manual enter/exit calls so a future early return can never leave the scope
 // open. Not copyable: two scopes must never alias one nesting count.
@@ -171,7 +171,7 @@ struct Navi48MmPrioScope {
     Navi48MmPrioScope(const Navi48MmPrioScope &) = delete;
     Navi48MmPrioScope &operator=(const Navi48MmPrioScope &) = delete;
 };
-// build 0.0.550 (switch 108, gfx_cgw108.h) - THE INVERSE, for ONE bounded wait inside gfxsrc_policy's scope: the ctor closes
+// (switch 108, gfx_cgw108.h) THE INVERSE, for ONE bounded wait inside gfxsrc_policy's scope: the ctor closes
 // the pass's MM-window priority (nesting -> 0: no caller yields while it stands) and the dtor re-opens it (0 -> 1: the owner is
 // this thread again, exactly as at the pass's top). Used ONLY around switch 108's IN_FLIGHT wait (gfxsrc_cg_redo), so a copier the
 // pass is waiting on is not made to yield to the pass. It takes no lock and touches only the nesting/owner pair. Not copyable.
@@ -209,13 +209,13 @@ struct Navi48MmSubScope {
 private:
     uint32_t tok_;
 };
-// build 0.0.540 (T9; gfx_perf540.h) — SWITCH 96, perf540. gN48Pf540On: the switch (written ONLY by the
+// (T9; gfx_perf540.h) SWITCH 96, perf540. gN48Pf540On: the switch (written ONLY by the
 // `gfxneuter 96` verb in AppleHardwareHook.cpp; OFF at boot). navi48_mm_taker_now: the calling thread's open MM tag (read-only).
 // navi48_pf540_ext_snapshot: a copy of navi48_vram_read_mm's per-tag call time (T5) and n48_logf's split (T9).
 // navi48_pf540_hook_enter/exit: while ON, the GFX hook's thread is registered so n48_logf can tell a hook thread's lines from
 // others'. navi48_pf540_log_note: n48_logf's three phases (amd/n48log.cpp; ON only). All defined in Navi48Bringup.cpp.
 extern volatile uint32_t gN48Pf540On;
-// build 0.0.541 (gfx_wc98.h) — SWITCH 98's GENERATION: moved by every bump site (hook_unmapVA / hook_mapVA brackets,
+// (gfx_wc98.h) SWITCH 98's GENERATION: moved by every bump site (hook_unmapVA / hook_mapVA brackets,
 // navi48_cg_open / navi48_cg_close, the keystone's root[511] writes, rebinds, context releases, the ws-valid base write, the SDMA
 // submit). Defined in Navi48Bringup.cpp; read by AppleHardwareHook.cpp's gfxc_page_wc. Moving it only ever invalidates.
 extern n48_wc_gen gN48WcGen;
@@ -234,7 +234,7 @@ private:
     uint32_t tok_;
 };
 
-// 0.0.435 (an internal design note Part 2) — THE COPY-OVERLAP REFUSAL. Open/close one residency
+// THE COPY-OVERLAP REFUSAL. Open/close one residency
 // copy's scope over [lo, hi): claims a slot, publishes BEGIN, and on close publishes END, poisons on failure/
 // mismatch (a later clean covering copy clears it) and releases the slot — see gfx_copyguard.h for the pure
 // arithmetic and the binding order this depends on. Returns the slot index (>= 0), or -1 (UNTRACKED: no slot was
@@ -249,7 +249,7 @@ void navi48_cg_close(int32_t slot, uint64_t lo, uint64_t hi, bool wrote, bool fa
 // and substitute_blit_kernel_at. Call markFailed()/markMismatch() before returning on either condition so CLOSE
 // poisons the range; not copyable, so two scopes can never alias one slot. `wrote` defaults true for every real
 // caller; only navi48_cg_phantom_scope passes false.
-// build 0.0.495 (switch 62, gfx_heapgen.h): the copy scope's close is also the in-copy substitution's completion - the
+// (switch 62, gfx_heapgen.h) the copy scope's close is also the in-copy substitution's completion - the
 // post-copy substitution and kernsub have run inside the scope by then. navi48_cg_close_scope = navi48_cg_close, then
 // navi48_ic_scope_closed: one call from the destructor (two inlined calls grew hook_page_texture's frame by 0x20). The latter is
 // a no-op for every scope but the one a residency copy opened on this thread while 62 was ON (the standalone kernsub scope, the
@@ -262,7 +262,7 @@ struct Navi48CopyScope {
     ~Navi48CopyScope() { navi48_cg_close_scope(slot_, lo_, hi_, wrote_, failed_, mismatch_); }
     void markFailed()   { failed_ = true; }
     void markMismatch() { mismatch_ = true; }
-    // 0.0.438: a refusal at pos == 0 - nothing this copy has written yet - must close with
+    // A refusal at pos == 0 - nothing this copy has written yet - must close with
     // wrote = false, exactly like the switch-39 phantom scope, so CLOSE neither marks nor clears poison over a
     // range this scope never touched. Callable any time before destruction; only a refusal that landed before the
     // first byte ever hit VRAM should use it.
@@ -284,7 +284,7 @@ private:
 void navi48_cg_seg_begin(void);
 n48_cg_pagerec *navi48_cg_active_recorder(void);
 uint32_t navi48_cg_seg_check(void);
-// build 0.0.523 (switch 78, gfx_copyguard.h n48_cg_redo_*): what the last counted check refused on; the uncounted peek;
+// (switch 78, gfx_copyguard.h n48_cg_redo_*) what the last counted check refused on; the uncounted peek;
 // the recorder's count and the pass mark; the ring (read-only, for n48_cg_redo_seq's mark); the IN_FLIGHT wait's poll.
 const n48_cg_why *navi48_cg_last_why(void);
 uint32_t navi48_cg_seg_peek(n48_cg_why *why);
@@ -300,7 +300,7 @@ void navi48_cg_snapshot(n48_cg_stats *out);
 // whole duration and returns to baseline the moment it closes ("confirm free by census"). Blocking; an explicit
 // verb call, never a per-frame path. Defined in Navi48Bringup.cpp.
 void navi48_cg_phantom_scope(void);
-// 0.0.436 (an internal design note Part 1, design "2. M") — THE PER-PASS PROGRAM-IDENTITY
+// (design "2. M") THE PER-PASS PROGRAM-IDENTITY
 // MEMO'S OWN VALIDITY READS. gfx_pgmid.h's n48_pm needs the copy-guard ring's CURRENT position and a poison-overlap
 // answer for a single 4 KiB page, at arbitrary points within a pass (not only at navi48_cg_seg_begin's per-segment
 // mark) — these two thin reads are all it needs of this file's otherwise-private gCgRing/gCgPoison state. Defined
@@ -308,7 +308,7 @@ void navi48_cg_phantom_scope(void);
 uint64_t navi48_cg_ring_mark_now(void);
 int navi48_cg_poison_overlaps_page(uint64_t page);
 
-// 0.0.201: 0 when VRAM [off, off+len) lies inside our unused device-only hi pool,
+// 0 when VRAM [off, off+len) lies inside our unused device-only hi pool,
 // else a reason code (see the definition in Navi48Bringup.cpp).
 uint32_t navi48_vram_apple_dest_check(uint64_t off, uint64_t len);
 // 0.0.201, action 44 `pagecopy [1]`: arm (arm=true) the residency copy for this boot
@@ -316,7 +316,7 @@ uint32_t navi48_vram_apple_dest_check(uint64_t off, uint64_t len);
 // 2 skip-pagecopy hook active, 4 a resource vtable is patched). Defined in
 // Navi48AccelPeer.cpp.
 uint32_t navi48_pagecopy_control(bool arm, uint64_t *out, unsigned count);
-// 0.0.284: mode 0 read, 1 arm the page-in copy, 2 arm page-in AND page-out copies.
+// Mode 0 read, 1 arm the page-in copy, 2 arm page-in AND page-out copies.
 uint32_t navi48_pagecopy_control2(uint32_t mode, uint64_t *out, unsigned count);
 // 0.0.239, action 51 `shadercache [1|2]`: MILESTONE 3 step 2. Arm (mode 1) the
 // hash-keyed substitution of gfx1201 code for Apple's GFX10 shaders at the residency
@@ -348,18 +348,18 @@ uint32_t navi48_pairing_control(uint64_t arg, uint64_t *out, unsigned count);
 // scratch VRAM buffers -> SDMA0 QUEUE0 copy into a 256x64 scanout rectangle -> every pixel read back through BAR0);
 // 2 restores the rectangle the positive control overwrote. out[0..12] as the definition documents. Defined in
 // Navi48Bringup.cpp.
-// 0.0.416 (an internal design note): the argument is the ONE ABI scalar, not just the mode. Modes 0..6 pass
+// The argument is the ONE ABI scalar, not just the mode. Modes 0..6 pass
 // scalar == mode (unchanged); mode 7 packs the mode, the GCR flag and the source VRAM offset into it
 // (sdma_gcr.h's n48_scanout7_scalar). Any other scalar with high bits set is refused as before.
 uint32_t navi48_scanout_control(uint64_t arg, uint64_t *out, unsigned count);
-// action 82 `sdmadcc [0|1|2]` (0.0.417, an internal design note, D1): SDMA0_DCC_CNTL's no-PTE read
+// action 82 `sdmadcc [0|1|2]`: SDMA0_DCC_CNTL's no-PTE read
 // decompression / write compression. 0 reads SDMA0 (offset 0x0034) and SDMA1 (0x0634) raw and decoded per set;
 // 1 CAPTURES SDMA0's value on first use, writes `captured & ~0x00015554`, reads back and reports (idempotent);
 // 2 writes the captured value back. Any other argument, and 2 before a capture, is REFUSED. SDMA1 is never
 // written and SDMA0_DCC_CNTL is the only register this verb writes. out[0..8]; the argument rules and the mask
 // are src/apple/sdma_dcc.h, host-tested by tests/sdma_dcc_test.cpp. Defined in Navi48Bringup.cpp.
 uint32_t navi48_sdmadcc_control(uint64_t arg, uint64_t *out, unsigned count);
-// build 0.0.496 (an internal design note,), switch 63 (DEFAULT OFF): the residency copy through SDMA. The pure
+// build 0.0.496, switch 63 (DEFAULT OFF): the residency copy through SDMA. The pure
 // half is src/apple/fastcopy.h. navi48_fc_set: `gfxneuter 63 | M << 8` for M 1 (sampled verify), 2 (OFF), 3 (full verify); the
 // first ON binds the staging buffer and runs the positive control (0 done, 9 no lock, 12 set but the path cannot copy).
 // navi48_fc_chunk: one chunk of residency_copy_to_vram, AFTER that loop's own VRAM-guard check of [dAt, dAt + n); `fill`
@@ -369,7 +369,7 @@ uint32_t navi48_sdmadcc_control(uint64_t arg, uint64_t *out, unsigned count);
 // `via SDMA` line after its COPIED line. navi48_fc_report: the bare `gfxneuter 63` lines. Defined in Navi48Bringup.cpp.
 typedef int (*N48FcFillFn)(void *ctx, uint8_t *dst, uint64_t off, uint32_t take);
 uint32_t navi48_fc_set(uint32_t m);
-// build 0.0.511 (LOW-3 of the 0.0.510 review): `cgLo`/`cgHi` = the copy's whole VRAM range (the pre-flight's
+// (LOW-3 of the 0.0.510 review) `cgLo`/`cgHi` = the copy's whole VRAM range (the pre-flight's
 // bounding [cgLo, cgHi), the copy guard's scope), asked at the first chunk for live copy-guard poison.
 // build 0.0.521 Part D: `rpCand` 1 = the copy is a resprov candidate (the copier's `retile`): latched FULL.
 uint64_t navi48_fc_chunk(uint64_t pos, uint64_t wBytes, uint64_t dAt, uint64_t n, N48FcFillFn fill, void *fillCtx,
@@ -386,7 +386,7 @@ uint32_t navi48_fc89_set(uint32_t m);
 void navi48_fc89_report(const char *why);
 // build 0.0.531 item 4 (log-only): the three mmhold lines, once, at a continuous arm's START and STOP. Defined in Navi48Bringup.cpp.
 void navi48_mmhold_snapshot(const char *where);
-// build 0.0.509: navi48_fc_scope_closed - the copy scope's close (navi48_cg_close_scope) asks whether THIS thread's copy
+// Navi48_fc_scope_closed - the copy scope's close (navi48_cg_close_scope) asks whether THIS thread's copy
 // ran any chunk through SDMA under sampled verify (1; F-3: it then neither clears poison nor completes clean) and releases the
 // copy's slot (0.0.496 released it at navi48_fc_copy_report). Defined in Navi48Bringup.cpp. navi48_ic_bumped_mine - this
 // thread's copy bumped switch 62's heap generation (it overlaps a range 62 registered): its sampled verify is upgraded to full.
@@ -395,7 +395,7 @@ void navi48_mmhold_snapshot(const char *where);
 uint32_t navi48_fc_scope_closed(uint64_t lo, uint64_t hi);
 uint32_t navi48_ic_bumped_mine(void);
 void navi48_ic_chunk_dead(uint64_t pos, uint64_t dAt, uint64_t n);
-// build 0.0.527 (an internal design note; gfx_sk82.h) — SWITCH 82. gN48Sk82Live: 1 once its memory exists (sticky; the event
+// (gfx_sk82.h) SWITCH 82. gN48Sk82Live: 1 once its memory exists (sticky; the event
 // sites' one load). navi48_sk82_ev: one invalidation event (AppleHardwareHook.cpp; any thread, no lock). navi48_sk82_try: the
 // copier's decision before rp_lin_prepare and the scope (1 = skip). navi48_sk82_result: the copy's result before its scope closes;
 // navi48_sk82_taint_mine: a write inside the copy's scope that is not the source (shadercache, kernsub); navi48_sk82_cand_mine:
@@ -412,11 +412,11 @@ void navi48_sk82_taint_mine(void);
 uint32_t navi48_sk82_cand_mine(void);
 void navi48_sk82_closed(uint64_t lo, uint64_t hi, const n48_sk82_snap *sn);
 uint32_t navi48_sk82_switch(uint32_t m, uint32_t contRefused, uint32_t *st);
-// build 0.0.528 (; gfx_tlb83.h) — SWITCH 83: `gfxneuter 83 | M << 8` (AppleHardwareHook.cpp's selector computes the
+// (gfx_tlb83.h) SWITCH 83: `gfxneuter 83 | M << 8` (AppleHardwareHook.cpp's selector computes the
 // continuous-arm guard). Writes amdgpu::gTlb83On (the ONLY writer) and prints the two bare-83 lines. Defined in Navi48Bringup.cpp.
 uint32_t navi48_tlb83_switch(uint32_t m, uint32_t contRefused, uint32_t *st);
 uint32_t navi48_fc_mode_now(void);
-// build 0.0.529 (an internal design note; gfx_cg84.h) — SWITCH 84. gN48D84Live: 1 once the keys' memory exists (sticky; the
+// (gfx_cg84.h) SWITCH 84. gN48D84Live: 1 once the keys' memory exists (sticky; the
 // copier's and the event sites' one load). gN48D84SrcThr: the thread whose ON copy writes from the scratch (0 = none; ic_read's and
 // fc_copy_chunk's one load). navi48_d84_plan: G0, before the copy's scope (returns the packed ON delta, 0 = the copy is 0.0.528's);
 // navi48_d84_result: the copy's result before its scope closes; navi48_d84_census: shadercache's programs for the copy;
@@ -442,28 +442,28 @@ void navi48_d84_unknown(void);   // MF-1 / S3: Apple SDMA or an un-NOPed client 
 uint32_t navi48_d84_programs_in(void *ctx, const uint8_t *img, uint64_t bytes, uint64_t ds, uint64_t de);
 uint32_t navi48_cg84_switch(uint32_t m, uint32_t contRefused, uint32_t *st);
 uint32_t navi48_cg84_mode(void);
-// 0.0.272: copy the rectangle (0,0,w,h) of a VRAM buffer into the scanout at (dstX,dstY) on SDMA0 QUEUE0 and read
+// Copy the rectangle (0,0,w,h) of a VRAM buffer into the scanout at (dstX,dstY) on SDMA0 QUEUE0 and read
 // it back. REFUSES (status 13) until the positive control passed this boot, and on any plan refusal (overlap with
 // the scanout, stride, range). Called by the flush hook. out[0..10]. Defined in Navi48Bringup.cpp.
-// 0.0.288: `verify` false skips the BAR0 readback ( measured a BAR0 read at ~0.57 MiB/s, so verifying two 1920-pixel
+// `verify` false skips the BAR0 readback ( measured a BAR0 read at ~0.57 MiB/s, so verifying two 1920-pixel
 // rows costs tens of milliseconds - affordable for a verb, not for a per-frame present). The copy, the plan, the per-row
 // destination check and the fence are UNCHANGED; only the comparison after them is skipped. Everything but the flush hook
 // and the pipe shim's present passes true.
 uint32_t navi48_scanout_copy_vram(uint64_t srcOff, uint64_t srcLen, uint32_t srcW, uint32_t srcH, uint32_t srcStride,
                                   uint32_t dstX, uint32_t dstY, uint32_t w, uint32_t h, uint64_t *out, unsigned count,
                                   bool verify = true);
-// 0.0.345: the TILED source. Same interlock, lock, geometry, plan-then-check and fence as the row copy
+// The TILED source. Same interlock, lock, geometry, plan-then-check and fence as the row copy
 // above, but ONE COPY_TILED_SUB_WINDOW packet for the whole frame - CONFIRMED the composited surface is tiled, so
 // srcStride is not a row pitch into it and no row address can be right. `swizzle` is the GFX12 ADDR3 enum (only 3,
 // ADDR3_64KB_2D, is accepted) and surfW/surfH are Apple's CB_COLOR0_ATTRIB2 MIP0_WIDTH/HEIGHT + 1, both read from the
 // resource by the caller. Defined in Navi48Bringup.cpp. out[0..10].
-// 0.0.416 (an internal design note G3): `gcr` prepends the SDMA GCR_REQ (GL2 write-back + invalidate) to the
+// `gcr` prepends the SDMA GCR_REQ (GL2 write-back + invalidate) to the
 // same submission as the tiled copy. false is the 0.0.415 behaviour, byte for byte; pipeshim ARG 5 passes true.
 uint32_t navi48_scanout_copy_tiled(uint64_t srcOff, uint64_t srcLen, uint32_t surfW, uint32_t surfH, uint32_t swizzle,
                                    uint32_t dstX, uint32_t dstY, uint32_t w, uint32_t h, uint64_t *out, unsigned count,
                                    bool verify = true, bool gcr = false);
 bool navi48_scanout_pc_passed(void);
-// build 0.0.518: FLIP MODE, switch 74 (apple/gfx_flipmode.h; defined in Navi48Bringup.cpp).
+// FLIP MODE, switch 74 (apple/gfx_flipmode.h; defined in Navi48Bringup.cpp).
 // navi48_fm_on: the switch (lock-free). navi48_fm_present: dpg_perform's per-present question, asked only while ON and only after
 // switch 73's hold check - 0 = a copy was made into the back buffer (*cstOut its scanout status) and flipped (or the copy failed
 // and the flip was held), 1 = held (no copy). navi48_fm_note_withdrawal: a withdrawal asks for a restore (a flag only).
@@ -474,16 +474,16 @@ uint32_t navi48_fm_present(uint64_t phys, uint64_t len, uint32_t surfW, uint32_t
                            bool linear, bool verify, bool gcr, uint64_t presentNo, uint64_t *cv, unsigned cvCount,
                            uint32_t *cstOut);
 void navi48_fm_note_withdrawal(void);
-// build 0.0.525 (switch 80): which buffer the last present's copy went into, for the cyc80 copy ring (read-only, no lock):
+// (switch 80) which buffer the last present's copy went into, for the cyc80 copy ring (read-only, no lock):
 // 0 = flip mode OFF (the console copy), 1 = A, 2 = B (the buffer the display was NOT scanning at the last latch), 3 = unknown.
 uint32_t navi48_fm_copy_buf(void);
-// build 0.0.538 (switch 95, gfx_p95.h): 1 while flip mode must not take a replayed present - a restore is requested, a failed
+// (switch 95, gfx_p95.h) 1 while flip mode must not take a replayed present - a restore is requested, a failed
 // restore's A copy is pending, or A/B are engaged with flip mode OFF (a failed restore awaiting 842). Read-only and lock-free.
 uint32_t navi48_fm_replay_blocked(void);
 void navi48_fm_disarm(void);
 uint32_t navi48_fm_control(uint32_t m, uint32_t contRefused);
 uint32_t navi48_fm_test(uint32_t n, uint64_t *out, unsigned count);
-// 0.0.276: the AMDGraphicsAccelerator whose vtable the stop() patch copied, or null. Defined in
+// The AMDGraphicsAccelerator whose vtable the stop() patch copied, or null. Defined in
 // Navi48AccelPeer.cpp; lets read-only verbs avoid a registry walk on a boot where WindowServer may hold registry work.
 void *navi48_accel_object(void);
 // 0.0.286, DisplayPipeGuard.cpp: the display-pipe safety core (action 66), the AGDC nub (67), the in-kernel
@@ -502,7 +502,7 @@ void navi48_fbwc_boot(void);
 // action 71 `pipemode [0|1]` - route B readiness (write the fields init_framebuffer_resource would and set pipe+0x298).
 uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count);
 uint32_t navi48_pipemode_control(uint64_t arg, uint64_t *out, unsigned count);
-// action 72 `emcensus [0|1|2]` (0.0.291): the event-machine census policy toggle (1 arm, 2 disarm, 0/none
+// action 72 `emcensus [0|1|2]`: the event-machine census policy toggle (1 arm, 2 disarm, 0/none
 // read) - disarms only the accel+0x380 pass-through counters, leaving every safety-core refusal and the WRITE_DATA guard
 // armed, to isolate cause 2 of. Must precede pipeguard arming. Reads also report the per-slot census hit breakdown.
 uint32_t navi48_emcensus_control(uint64_t arg, uint64_t *out, unsigned count);
@@ -518,12 +518,12 @@ uintptr_t navi48_x6000_slide(uint32_t *reason);
 class IOService;
 IOService *navi48_bringup_pci(void);
 IOService *navi48_bringup_service(void);
-// 0.0.276: the read-only 2D-context observe hook (new2DContext slot 327, blitCopy/blitFill 360/361). Folded into
+// The read-only 2D-context observe hook (new2DContext slot 327, blitCopy/blitFill 360/361). Folded into
 // action 61 with the GFX census. Defined in Navi48AccelPeer.cpp.
 uint32_t navi48_ctx2d_control(uint64_t arg, uint64_t *out, unsigned count);
 // 0.0.279, action 63 `finishread`: the 2D context's user-client method counters (set_surface, finish, blit per pid).
 uint32_t navi48_ctx2d_calls(uint64_t *out, unsigned count);
-// 0.0.273: the same copy when the surface's pixels are in its system-memory BACKING (an IOMemoryDescriptor,
+// The same copy when the surface's pixels are in its system-memory BACKING (an IOMemoryDescriptor,
 // prepared): rows staged by the CPU into a BAR0-pool VRAM buffer, then SDMA0 QUEUE0 into the scanout, read back against the
 // backing. Status 17 = backing unprepared or too short. Defined in Navi48Bringup.cpp.
 class IOMemoryDescriptor;
@@ -542,7 +542,7 @@ uint32_t navi48_flushhook_control(uint64_t arg, uint64_t *out, unsigned count);
 // Chains to Apple unconditionally; writes no register. 1 install+log, 2 stop logging, 0 read. Defined in
 // Navi48AccelPeer.cpp.
 uint32_t navi48_ucprobe_control(uint64_t arg, uint64_t *out, unsigned count);
-// build 0.0.503 (an internal design note H1): switch 68, the hybrid refusal inside the slot-239 hook (installed at the
+// Switch 68, the hybrid refusal inside the slot-239 hook (installed at the
 // accelerator's start). get/set the switch (hw_hook_gfx_neuter's `68 | M << 8` owns the verb and its mid-arm guard) and print
 // the `hybrid68:` report line with `how` appended. Defined in Navi48AccelPeer.cpp.
 uint32_t navi48_hybrid_get(void);
@@ -553,14 +553,14 @@ void navi48_hybrid_report(const char *how);
 // guarded by an exact match on Apple's original bytes, and substitute immediately
 // if a copy has already run this boot. 0.0.206: mode 1 = blit_copy_gfx1201 (the
 // copy), 2 = blit_diag_gfx1201 (INSTRUMENT, section 328), 3 = blit_diagmin_gfx1201
-// (INSTRUMENT), 4 (0.0.207) = blit_copy_offen_gfx1201 (the copy by byte offset,
+// (INSTRUMENT), 4 = blit_copy_offen_gfx1201 (the copy by byte offset,
 // section 329); any other mode only reads the counters; one mode per boot.
 // out[0]=status (0 refused, 1 substituted, 2 already ours, 3 read-back mismatch),
 // out[1]=VRAM address, out[2]=kernel bytes, out[3]=read-back mismatches,
 // out[4]=substitutions, out[5]=last reason, out[6]=armed, out[7]=copy lastDst,
 // out[8]=armed mode, out[9]=kernel dwords. Defined in Navi48AccelPeer.cpp.
 uint32_t navi48_kernelsub_control(uint32_t mode, uint64_t *out, unsigned count);
-// 0.0.193: pulse GCVM/MMVM_L2_PROTECTION_FAULT_CNTL bit 0 on both hubs so the
+// Pulse GCVM/MMVM_L2_PROTECTION_FAULT_CNTL bit 0 on both hubs so the
 // first-fault-latched status registers start fresh (gmc_clear_vm_faults).
 // False if the bring-up context is not ready. Defined in Navi48Bringup.cpp.
 bool navi48_vm_fault_clear(void);
@@ -581,7 +581,7 @@ bool navi48_console_size(uint32_t &w, uint32_t &h);
 // False when the GMC is not initialised or the pool was never created. Defined in
 // Navi48Bringup.cpp.
 bool navi48_vram_hi_pool(uint64_t &base, uint64_t &size, uint64_t &used);
-// 0.0.244: invalidate the GFXHUB TLB and walker cache for ONE VMID (engine 17,
+// Invalidate the GFXHUB TLB and walker cache for ONE VMID (engine 17,
 // L2_PTES + L2_PDE0/1/2 + L1_PTES, bounded 100 ms ACK poll). gmc_flush_gpu_tlb is
 // declared in amd/amdgpu_gmc.h, which this layer does not include, so it is the one
 // accessor the mapping work was actually missing - the HDP flush it also needs
@@ -711,7 +711,7 @@ public:
     uint32_t totalCalls() const { return mTotalCalls; }
     int      firstUnsupported() const { return mFirstUnsupported; }
 
-    // 0.0.367 — X9's C13 OBSERVER. Slot 36 is the only route by which Apple can put a ring on a hardware
+    // X9's C13 OBSERVER. Slot 36 is the only route by which Apple can put a ring on a hardware
     // queue, so it is the one place that can say "a queue nobody of ours watches was started". Classified HERE, at the
     // call, into exactly two buckets: a type one of our observers covers (7/10 the SDMA drain, 8 the KIQ emulator,
     // 9 the source hook and the ring walk) and anything else. `starts == known + unknown` is X9's N48_DEP_ID_QUEUE
@@ -822,7 +822,7 @@ private:
     mutable uint32_t mTotalCalls { 0 };
     mutable int      mFirstUnsupported { -1 };
 
-    // 0.0.367 — the C13 census, written only by startEngineQueue (see queueCensus above).
+    // The C13 census, written only by startEngineQueue (see queueCensus above).
     uint64_t mQStarts { 0 }, mQKnown { 0 }, mQUnknown { 0 };
     uint32_t mQTallyOk { 1 };
 };

@@ -40,7 +40,7 @@ static_assert(room_for_return(8192,960)&&room_for_return(8192,2752)&&room_for_re
 static_assert(room_for_forward(8192,64)&&room_for_forward(8192,1856)&&room_for_forward(8192,3648)&&room_for_forward(8192,5440)&&!room_for_forward(8192,7232),"rounds per boot");
 // A new bounded transaction inherits the exact consumed cursor. It never
 // resets RPTR/WPTR or pretends an old, expired transport became healthy again.
-// roadmap-4k160 D4 (0.0.780): the firmware rule is per DMUB mode (navi48_dmub_mode.h); PreOs is the old rule.
+// roadmap-4k160 D4: the firmware rule is per DMUB mode (navi48_dmub_mode.h); PreOs is the old rule.
 inline bool continuation(const dcn41_dmub_state&old,const dcn41_dmub_state&live,const dcn41_dmub_ring&ring,
                          uint32_t mode=n48dmubmode::PreOs){
  if(!n48dmubmode::firmware(mode,live)||!live.enabled||live.soft_reset||

@@ -1,4 +1,4 @@
-// Metal 51: command adapters replay immutable calls into ONE legacy recording in
+// Command adapters replay immutable calls into ONE legacy recording in
 // commit order. No Vulkan submission or encoder implementation is duplicated.
 #include "n48_m4cmd.h"
 #include "n48_m4completion.h"
@@ -22,7 +22,7 @@ API_AVAILABLE(macos(26.0))
 }
 - (id<MTLDevice>)device { N48_M4_GUARD(nil); return _dev; }
 - (NSString *)label { N48_M4_GUARD(nil); return _lbl; }
-- (uint64_t)allocatedSize { N48_M4_GUARD(0); return 0; } // Metal 51: queue owns Vulkan heaps; this allocator owns no command heap bytes.
+- (uint64_t)allocatedSize { N48_M4_GUARD(0); return 0; } // Queue owns Vulkan heaps; this allocator owns no command heap bytes.
 - (void)reset {
     N48_M4_GUARD((void)0);
     @synchronized(self) { enum n48m4cmd_error e=n48m4allocator_reset(&_allocation); if(e) N48_ONCE("Metal 51 allocator reset refused: %s",n48m4cmd_reason(e)); }
@@ -59,7 +59,7 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
 }
 @implementation N48M4Context
 + (instancetype)contextForDevice:(id<MTLDevice>)device {
-    // Metal 51: weak cache prevents device -> context -> queue -> device cycles.
+    // Weak cache prevents device -> context -> queue -> device cycles.
     // Live queues, buffers and in-flight records retain their shared context.
     static NSMapTable *contexts; static dispatch_once_t once;
     dispatch_once(&once, ^{ contexts=[[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsWeakMemory capacity:0]; });
@@ -84,7 +84,7 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
     return buffer;
 }
 - (void)submitRecords:(NSArray *)records completion:(void (^)(double,double,NSError *))completion {
-    // Metal 51: one serial task per batch preserves its array order across app queues.
+    // One serial task per batch preserves its array order across app queues.
     dispatch_async(_work, ^{
         dispatch_group_t retired=dispatch_group_create();
         NSObject *aggregate=[NSObject new];
@@ -100,7 +100,7 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
                 if(failure) [legacy n48Fail:failure.localizedDescription];
                 else for(id entry265 in commands) {
                     if(![entry265 isKindOfClass:[N48ML265Job class]]) { ((void (^)(N48CommandBuffer *))entry265)(legacy); continue; }
-                    // Metal 265: a network run. Everything recorded before it is committed and waited for, the network runs (MPSGraph
+                    // A network run. Everything recorded before it is committed and waited for, the network runs (MPSGraph
                     // commits to its own queue and waits), and what follows goes into a fresh legacy buffer: the record's order holds.
                     if([legacy n48Error]) continue;
                     NSError *splitError=nil; (void)[legacy n48Finish:&splitError];
@@ -166,7 +166,7 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
     return self;
 }
 - (void)dealloc {
-    // Metal 51: unsubmitted recordings release their own pin; submitted records are
+    // Unsubmitted recordings release their own pin; submitted records are
     // held by the context's inflight list or conservative failure quarantine.
     @synchronized(_allocator) { if(_state.holds_allocator && !_state.submitted) (void)n48m4cmd_abort(&_state); }
 }
@@ -182,7 +182,7 @@ static void n48_m81_use_residency(id encoder,N48M4Record *record) {
     @synchronized(self) {
         @synchronized(_allocator) { n48m4cmd_complete(&_state,error?N48M4CMD_COMPLETE_UNKNOWN:N48M4CMD_COMPLETE_OK); }
         if(error && !_error) _error=error;
-        // Metal 51: success breaks ownership independently of framework handler
+        // Success breaks ownership independently of framework handler
         // storage. The context owns inflight tokens and handlers capture them weakly.
         if(!error) _legacy=nil;
     }
@@ -218,9 +218,9 @@ API_AVAILABLE(macos(26.0))
 - (BOOL)n48Texture:(id)texture;
 @end
 
-// Metal 51: every unsupported void entry reports once and poisons its recording.
+// Every unsupported void entry reports once and poisons its recording.
 #define N48_M4_COMMAND_REFUSE(reason) do { N48_M4_GUARD((void)0); N48_ONCE("Metal 51 %s refused: %s",sel_getName(_cmd),[(reason) UTF8String]); [self n48Fail:(reason) selector:_cmd]; return; } while(0)
-// Metal 51: render implementation is included below after the shared command classes.
+// Render implementation is included below after the shared command classes.
 API_AVAILABLE(macos(26.0))
 static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,N48M4Record *record,MTL4RenderPassDescriptor *descriptor,NSString **reason);
 #include "n48_ml265_encoder.inc"   // Metal 265
@@ -321,7 +321,7 @@ static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,
     N48_M4_GUARD((void)0); if(count&&!residencySets) { N48_M4_COMMAND_REFUSE(@"null residency-set array"); }
     for(NSUInteger i=0;i<count;i++) [self useResidencySet:residencySets[i]];
 }
-- (void)pushDebugGroup:(NSString *)string { N48_M4_GUARD((void)0); (void)string; } // Metal 51: optional diagnostic metadata, no GPU effect.
+- (void)pushDebugGroup:(NSString *)string { N48_M4_GUARD((void)0); (void)string; } // Optional diagnostic metadata, no GPU effect.
 - (void)popDebugGroup { N48_M4_GUARD((void)0); }
 - (void)writeTimestampIntoHeap:(id<MTL4CounterHeap>)counterHeap atIndex:(NSUInteger)index {
     N48_M4_GUARD((void)0);
@@ -344,7 +344,7 @@ static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,
         @synchronized(record) { @synchronized(record->_allocator) {
             if(error) [record fail:error.localizedDescription selector:_cmd];
             if(![record check:n48m4cmd_commit(&record->_state) selector:_cmd]) {
-                // Metal 51: no submission took place; preserve sticky error in the
+                // No submission took place; preserve sticky error in the
                 // legacy error path, then release only this unsubmitted pin.
                 if(!record->_state.submitted) { [record->_legacy n48Fail:record->_error.localizedDescription]; n48m4cmd_abort(&record->_state); }
                 N48_ONCE("Metal 51 commit refused: %s",record->_error.localizedDescription.UTF8String); return nil;
@@ -356,7 +356,7 @@ static id<MTL4RenderCommandEncoder> n48_m4_new_render(N48M4CommandBuffer *owner,
 }
 @end
 
-// Metal 51: translate metadata into pure validation inputs before replaying the
+// Translate metadata into pure validation inputs before replaying the
 // existing blit selectors. Only object ownership and message dispatch live here.
 static n48m4blit_tex n48_m4_texture_info(N48Texture *t) {
     MTLTextureType type=t.textureType;
@@ -389,7 +389,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
 - (void)n48Fail:(NSString *)reason selector:(SEL)selector { [_record fail:reason selector:selector]; }
 - (BOOL)n48Buffer:(id)buffer { return [buffer isKindOfClass:[N48Buffer class]] && [buffer device]==_record->_context->_device; }
 - (BOOL)n48Texture:(id)texture {
-    // Metal 51: external image aliases and optional DS transfer usage need a
+    // External image aliases and optional DS transfer usage need a
     // stronger proof than object identity. Restrict this adapter to owned colour
     // images in the existing uncompressed format table, with known transfer usage.
     return [texture isKindOfClass:[N48Texture class]] && [texture device]==_record->_context->_device &&
@@ -411,7 +411,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
         if(!n48m4encoder_usable(&_record->_state,&_encoder)) {
             [_record fail:@"dispatch requires an active encoder" selector:selector]; N48_ONCE("Metal 51: dispatch on an ended/invalid encoder refused"); return;
         }
-        // Metal 51: freeze the published real pipeline now. A placeholder cannot
+        // Freeze the published real pipeline now. A placeholder cannot
         // silently skip work or turn into different metadata before deferred replay.
         N48ComputePipelineState *pipeline=[self n48MemoryPipeline104];
         if(!pipeline || [pipeline noop] || [(id<MTLComputePipelineState>)pipeline device]!=_record->_context->_device) {
@@ -431,7 +431,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
         N48M4ReplaySlot *slot=_slot; __weak N48M4Record *residentRecord=_record;
         [self n48Append:^(N48CommandBuffer *legacy,id<MTLBlitCommandEncoder> blit) {
             if(!work) return;
-            // Metal 51: close each native encoder before changing kind. Each
+            // Close each native encoder before changing kind. Each
             // dispatch gets its captured table via the existing state setters.
             [blit endEncoding]; slot->blit=nil;
             if([legacy n48Error]) return;
@@ -467,7 +467,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
     N48_M4_GUARD((void)0); (void)afterQueueStages;(void)beforeStages;
     if(!n48m4blit_barrier(visibilityOptions)) { N48_M4_COMMAND_REFUSE(@"resource-alias visibility is not implemented"); }
     [self n48Append:^(N48CommandBuffer *legacy,id<MTLBlitCommandEncoder> blit) { (void)legacy;(void)blit; } stage:0 selector:_cmd];
-    // Metal 51: every forwarded blit and preceding encoder ends with a full barrier.
+    // Every forwarded blit and preceding encoder ends with a full barrier.
 }
 - (void)barrierAfterStages:(MTLStages)afterStages beforeQueueStages:(MTLStages)beforeQueueStages visibilityOptions:(MTL4VisibilityOptions)visibilityOptions {
     N48_M4_GUARD((void)0); (void)afterStages;(void)beforeQueueStages;
@@ -546,13 +546,13 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
     if(![self n48Texture:texture] || [(N48Texture *)texture n48Base]!=(id)texture || [(N48Texture *)texture n48IsDS] || texture.sampleCount!=1) { N48_M4_COMMAND_REFUSE(@"mip generation requires a root, single-sample colour texture"); }
     [self n48Append:^(N48CommandBuffer *legacy,id<MTLBlitCommandEncoder> blit) { (void)legacy; [blit generateMipmapsForTexture:texture]; } stage:texture.mipmapLevelCount>1?MTLStageBlit:0 selector:_cmd];
 }
-// Metal 51: state setters are local; each consuming dispatch freezes its complete
+// State setters are local; each consuming dispatch freezes its complete
 // state and replays through a temporary legacy encoder, sharing its backend path.
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)state {
     N48_M4_GUARD((void)0);
     @synchronized(_record) { @synchronized(_record->_allocator) {
         if(!n48m4encoder_usable(&_record->_state,&_encoder)) { N48_M4_COMMAND_REFUSE(@"pipeline setter requires an active encoder"); }
-        // Metal 51: unwrap only our inspected facade class; arbitrary objects
+        // Unwrap only our inspected facade class; arbitrary objects
         // cannot inject a native pipeline by implementing a look-alike selector.
         N48ComputePipelineState *legacy=[state isKindOfClass:[N48M4ComputePipelineState class]] ? [(N48M4ComputePipelineState *)state n48M4LegacyComputePipeline] : ([state isKindOfClass:[N48ComputePipelineState class]] ? (N48ComputePipelineState *)state : nil);
         if(!legacy || [(id<MTLComputePipelineState>)legacy device]!=_record->_context->_device) { N48_M4_COMMAND_REFUSE(@"invalid compute pipeline class or device"); }
@@ -734,7 +734,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
 }
 @end
 
-// Metal 51: render adapters share the immutable recording and replay machinery.
+// Render adapters share the immutable recording and replay machinery.
 #include "n48_m4render.inc"
 
 API_AVAILABLE(macos(26.0))
@@ -912,7 +912,7 @@ API_AVAILABLE(macos(26.0))
     if(!cls || ![event isKindOfClass:cls] || ![event respondsToSelector:@selector(setSignaledValue:)]) {
         N48_M4_COMMAND_REFUSE(@"M81 queue signal requires a framework CPU-signalable shared event");
     }
-    // Metal 270: the signal follows the committed work however long that takes (a first-use pipeline compile at replay can pass
+    // The signal follows the committed work however long that takes (a first-use pipeline compile at replay can pass
     // 250 ms: the signal was dropped and the queue marked failed); it gives up after 30 s. Kill: /private/tmp/n48m-nosigwait270.
     uint64_t waitMS=access("/private/tmp/n48m-nosigwait270",F_OK)==0 ? N48M4D_WAIT_MS : 30000u;
     @synchronized(self) { dispatch_async(_schedule,^{
@@ -927,7 +927,7 @@ API_AVAILABLE(macos(26.0))
     }); }
 }
 - (void)updateTextureMappings:(id<MTLTexture>)texture heap:(id<MTLHeap>)heap operations:(const MTL4UpdateSparseTextureMappingOperation [])operations count:(NSUInteger)count {
-    N48_M4_GUARD((void)0);   // Metal 261: n48_ps260.inc
+    N48_M4_GUARD((void)0);   // N48_ps260.inc
     if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
     NSString *why; @synchronized(self) { why = n48pst_update(_schedule, _pending, texture, heap, operations, count); }
     if (why) N48_M4_COMMAND_REFUSE(why);
@@ -939,7 +939,7 @@ API_AVAILABLE(macos(26.0))
     if (why) N48_M4_COMMAND_REFUSE(why);
 }
 - (void)updateBufferMappings:(id<MTLBuffer>)buffer heap:(id<MTLHeap>)heap operations:(const MTL4UpdateSparseBufferMappingOperation [])operations count:(NSUInteger)count {
-    N48_M4_GUARD((void)0);   // Metal 260: n48_ps260.inc
+    N48_M4_GUARD((void)0);   // N48_ps260.inc
     if (!n48ps_ok()) N48_M4_COMMAND_REFUSE(@"placement-sparse mappings need kernel 0.1.126+ and the sparse device features");
     NSString *why; @synchronized(self) { why = n48ps_update_buffer(_schedule, _pending, buffer, heap, operations, count); }
     if (why) N48_M4_COMMAND_REFUSE(why);

@@ -34,7 +34,7 @@ struct Snapshot {
     uint32_t dto[Pipes]{};
     uint32_t knownMask = 0, enabledMask = 0;
     uint32_t dprefKHz = 0, dcfKHz = 0, dtbKHz = 0;
-    uint32_t dentist = 0;   // 0.1.63: the raw DENTIST_DISPCLK_CNTL word of the first sample (log / S3 cold-dentist rule only)
+    uint32_t dentist = 0;   // The raw DENTIST_DISPCLK_CNTL word of the first sample (log / S3 cold-dentist rule only)
 };
 struct Plan {
     // Physical mapping must come from the owned plane/BO state, not DML's
@@ -144,12 +144,12 @@ class Controller {
     // roadmap-4k160 827 (D1b-2): the rest clocks a raise starts from. 600000 at boot; a completed return leaves what PMFW gave for
     // the 600 MHz floor (600000 or 620689, restKHz) and the next raise of the same boot must start from exactly that.
     uint32_t baseDispKHz=600000,baseDppKHz=600000;
-    // 0.1.62 (S3 resume): after a system sleep the card starts cold and no UEFI/VBIOS display init runs: DENTIST_DISPCLK_CNTL keeps its
+    // (S3 resume) after a system sleep the card starts cold and no UEFI/VBIOS display init runs: DENTIST_DISPCLK_CNTL keeps its
     // reset dividers (0.1.61: 0x64190064) while the DFS dividers PMFW gave read 0x1e/0x1e (600 MHz). At boot the UEFI init had written
     // DENTIST to match; PMFW rewrites it with every DFS change (boot log: 0x1e7f1e1e -> 0x1e1f1818 -> 0x18791818 on the 720/750 raise).
     // So ONLY a rest snapshot taken before the first DFS change after a resume may show the two disagree; every later check keeps
     // the full rule (after the raise PMFW has written DENTIST again).
-    // 0.1.63: PMFW rewrites only the W field of the domain it changed (0.1.62: the DISP floor to 720 left DENTIST's DPP field at the
+    // PMFW rewrites only the W field of the domain it changed (0.1.62: the DISP floor to 720 left DENTIST's DPP field at the
     // cold 0x64 -> the floor's own check refused after the mark). Each field must equal its DFS divider OR still hold the cold value
     // recorded at the resume; the rule ends by itself once a snapshot agrees fully (both fields written by PMFW).
     bool s3ColdDentist=false;
@@ -212,7 +212,7 @@ class Controller {
         end = deadline < begin + BudgetUs ? deadline : begin + BudgetUs;
         return true;
     }
-    Snapshot lastRead{};uint32_t lastReadOk=0;   // 0.1.63: log only (the last snapshot any step read)
+    Snapshot lastRead{};uint32_t lastReadOk=0;   // Log only (the last snapshot any step read)
     bool read(Snapshot &s) {
         if (!alive()) return false;
         const bool ok = io.snapshot(io.ctx, &s);
@@ -326,7 +326,7 @@ public:
         targetEnabledMask = 0; heldDispKHz = heldDppKHz = 0; prefixKnown = false; begin = last = end = 0;
         return true;
     }
-    // 0.1.60 (S3 resume): after a system sleep PMFW starts again and the rest clocks are whatever it gave then (0.1.59: the round's
+    // (S3 resume) after a system sleep PMFW starts again and the rest clocks are whatever it gave then (0.1.59: the round's
     // raise refused its first snapshot against the pre-sleep base). Only from Restored (the return before the sleep completed), only to
     // a known rest clock; the next rearm_after_restored then starts the raise from exactly these. The VCN57 DCF record follows the
     // DCF policy acquired again after the resume.
@@ -346,7 +346,7 @@ public:
     uint32_t cold_disp_w() const { return coldDispW; }
     uint32_t cold_dpp_w() const { return coldDppW; }
     uint32_t vcn57_dcf_khz() const { return __atomic_load_n(&vcn57DcfKHz, __ATOMIC_ACQUIRE); }
-    // 0.1.61: the raise's first-snapshot rules, read only, BEFORE a round's mark (0.1.59 / 0.1.60: a raise that refused its first
+    // The raise's first-snapshot rules, read only, BEFORE a round's mark (0.1.59 / 0.1.60: a raise that refused its first
     // snapshot after the mark left the desktop frozen until a restart). 0 = the raise would accept it; 1 DCF record, 2 clocks, 3 mask.
     uint32_t round_precheck(const Snapshot &s, bool dcf750Plan) const {
         const uint32_t d = result.state == State::Restored ? result.restDispKHz : baseDispKHz;

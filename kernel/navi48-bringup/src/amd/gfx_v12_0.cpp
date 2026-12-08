@@ -157,7 +157,7 @@ gfx_probe_gc_bases(const DeviceContext &dev, GFXConfig &cfg)
             kGFXRegBaseIdx_GRBM_STATUS, st_reg, v_st);
 
     // Cross-check read of GRBM_GFX_INDEX at the OTHER segment — pure
-    // diagnostics, kept so the log still shows both (PORTING.md rule 6).
+    // diagnostics, kept so the log still shows both.
     if (dev.ip.isResolved(IPBlock::GC, GFXRegBaseIdx::kProbeAlternate)) {
         const uint32_t idx_alt = SOC15_REG_OFFSET_BIDX(
             dev, IPBlock::GC, GFXRegBaseIdx::kProbeAlternate,
@@ -395,7 +395,7 @@ gfx_gpu_early_init(const DeviceContext &dev, GFXConfig &cfg)
             cfg.sc_prim_fifo_size_frontend, cfg.sc_prim_fifo_size_backend,
             cfg.sc_hiz_tile_fifo_size, cfg.sc_earlyz_tile_fifo_size);
 
-    // UNI: the card's own GC table (discovery). Navi 48 keeps the hard-coded layout above (0.0.969) and only
+    // UNI: the card's own GC table (discovery). Navi 48 keeps the hard-coded layout above and only
     // cross-checks; any other card takes the table's layout, and without a valid table it is refused.
     const CardGcInfo &gi = card_gc_info();
     if (card().kind == CardKind::Navi48) {

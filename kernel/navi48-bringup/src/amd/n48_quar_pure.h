@@ -22,7 +22,7 @@ constexpr uint64_t kCanary = 0x4E34385155415221ull;   // "N48QUAR!"
 constexpr uint32_t kLateLogMax = 32;
 constexpr uint64_t kSummaryNs = 60000000000ull;
 
-// 0.1.125 (diagnostic, pmap_page_protect panics of 28 Nov / 5 Dec): the WIDE quarantine, built in; NVRAM navi48-quarnarrow=1 = 0.1.124's.
+// (diagnostic, pmap_page_protect panics of 28 Nov / 5 Dec) the WIDE quarantine, built in; NVRAM navi48-quarnarrow=1 = 0.1.124's.
 // 0.1.124 saw 917 buffers (7.6 GB) in 200 s, checked 42 with a canary and released 257 at once (cap): the panics came with no LATE WRITE logged.
 // Wide = WindowServer's buffers too, 15 s hold, 3 GiB / 4096 buffers before an early release, canary up to 32 MiB; what still escapes is counted.
 constexpr uint64_t kHoldWideNs = 15000000000ull;

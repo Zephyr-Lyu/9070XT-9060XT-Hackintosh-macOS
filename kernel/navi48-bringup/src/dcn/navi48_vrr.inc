@@ -1,21 +1,21 @@
-// 0.1.145: variable refresh (DisplayPort Adaptive-Sync) EXPERIMENT on the main DisplayPort display (OTG0), selector 37.
+// Variable refresh (DisplayPort Adaptive-Sync) EXPERIMENT on the main DisplayPort display (OTG0), selector 37.
 // The register steps are amdgpu's on DCN 4.01 (dcn10_set_drr -> optc1_set_vtotal_min_max, optc401_setup_manual_trigger,
 // optc1_set_static_screen_control; after a flip optc2_program_manual_trigger), as RX4Darwin's pipegen captured them from Linux
 // (AMDRadeonRDNA4.kext src/drr_linux.inc, BSD-3). Nothing runs unless root asks: op 1 turns it on for 1..120 s, then it turns
 // itself off at the next VUPDATE (or op 2 at once). While on, every DP frame the kernel latches (scan present) ends the
 // stretched blank with the manual trigger, so the display refreshes when a frame arrives, between the mode's rate and minHz.
-// 0.1.146: before the range is programmed the sink is told to ignore the MSA timing (DPCD 0x107 DOWNSPREAD_CTRL bit 7, Linux's
+// Before the range is programmed the sink is told to ignore the MSA timing (DPCD 0x107 DOWNSPREAD_CTRL bit 7, Linux's
 // enable_stream_features for a variable stream) over the main connector's AUX1 (the engine the cold light uses: raw BAR5, delta 0),
 // and the old 0x107 byte is written back at op 2. 0.1.145 without it: the XG27UCS went black / flickered while the range was on.
 // The auto-off at VUPDATE only restores the OTG registers (no AUX in the interrupt path); the byte stays until op 2 (harmless with a
 // fixed timing).
-// 0.1.148: the PERMANENT path. RDNA4FB 0.0.58 lists Variable copies of its 160 Hz modes; when macOS selects one, the DP-want tick
+// The PERMANENT path. RDNA4FB 0.0.58 lists Variable copies of its 160 Hz modes; when macOS selects one, the DP-want tick
 // (navi48_dp_want_runtime.inc, dpVrrTick) turns the range on with no time limit while the link is live at the mode's rate and nothing
 // moves the link, and off when macOS selects a fixed mode. dpHdrSuspend (before every operation that may move the link, the system
 // sleep included) turns it off first (vrrSuspend); the tick turns it on again after the HDR hold. A cursor move on a still desktop
 // ends the stretched blank too (the cursor engine's step). The sink must announce DPCD 0x007 bit 6 (its own VRR switch on).
 // Boot-arg navi48-vrr=0 = never on (the selector 37 experiment stays).
-// 0.1.149: GENERIC. Every DisplayPort monitor that announces Adaptive-Sync gets it, not only the qualified XG27UCS: the state is per
+// GENERIC. Every DisplayPort monitor that announces Adaptive-Sync gets it, not only the qualified XG27UCS: the state is per
 // pipe (gVrrP[0] = OTG0, the main display, whichever monitor it is; gVrrP[1] = OTG1, the second DisplayPort display), the OTG registers
 // are the pipe's (+0x80 per OTG instance) and the AUX line is the pipe's virtual connector through the exchanging accessors (the main
 // display = virtual connector 1, so a board whose monitor sits on another connector is addressed right). The decision of each pipe
@@ -31,16 +31,16 @@ struct VrrState {
 	uint32_t savedMin, savedMax, savedCtl, savedStatic;
 	uint64_t deadlineNs, triggers, onCount;
 	uint32_t dpcd107Saved, dpcd107Now, dpcdRc, msaSet;
-	uint32_t perm;               // 0.1.148: on because macOS selected a Variable mode (no time limit)
+	uint32_t perm;               // On because macOS selected a Variable mode (no time limit)
 	uint64_t permOns, permOffs, suspends, sinkRefusals, msaRepairs;
 	uint64_t sinkRetryNs, msaCheckNs;
-	uint32_t auxDelta;           // 0.1.149: the pipe's virtual connector's AUX offset (0 = virtual connector 1, the main display)
-	uint32_t minHz, modeMilliHz; // 0.1.149: what is programmed
-	uint64_t holdUntilNs;        // 0.1.149: after a suspension: no new range before this
+	uint32_t auxDelta;           // The pipe's virtual connector's AUX offset (0 = virtual connector 1, the main display)
+	uint32_t minHz, modeMilliHz; // What is programmed
+	uint64_t holdUntilNs;        // After a suspension: no new range before this
 };
 VrrState gVrrP[kVrrPipes];
 VrrState &gVrr = gVrrP[0];
-volatile uint32_t gVrrProg = 0;  // 0.1.149: a look of the VRR tick is reading the state / using AUX / programming (vrrOpBegin waits for it)
+volatile uint32_t gVrrProg = 0;  // A look of the VRR tick is reading the state / using AUX / programming (vrrOpBegin waits for it)
 constexpr uint32_t kVrrOtgStride = 0x80u;
 inline uint32_t vrr_reg(uint32_t p, uint32_t off) { return N48D2_R(off + kVrrOtgStride * p); }
 constexpr uint32_t kOffVTotal = 0x1b2fu, kOffVMin = 0x1b30u, kOffVMax = 0x1b31u, kOffVCtl = 0x1b33u, kOffTrig = 0x1b3cu, kOffStatic = 0x1b80u, kOffFrames = 0x1b4du;
@@ -52,7 +52,7 @@ constexpr uint32_t kVrrStatic  = N48D2_R(0x1b80u);   // OTG0_OTG_STATIC_SCREEN_C
 constexpr uint32_t kVrrFrames  = N48D2_R(0x1b4du);   // OTG0_OTG_FRAME_COUNT
 struct VrrAux { dcn41_aux1_io io; dcn41_aux1_state st; uint32_t delta; };
 inline bool vrr_dw_ok(uint32_t dw) { return gDcn.dev && gDcn.dev->rmmio && (size_t)dw * 4u + 4u <= gDcn.dev->rmmioSize; }
-// 0.1.149: through the exchanging accessors (n48_portswap): virtual connector 1 is the main display's REAL AUX line on every board
+// Through the exchanging accessors (n48_portswap): virtual connector 1 is the main display's REAL AUX line on every board
 bool vrrAuxRead(void *p, uint32_t off, uint32_t *v) { const uint32_t dw = 0x34c0u + off + static_cast<VrrAux *>(p)->delta; if (!vrr_dw_ok(dw)) return false; *v = amdgpu::RREG32(*gDcn.dev, dw); return *v != 0xffffffffu; }
 bool vrrAuxWrite(void *p, uint32_t off, uint32_t v) { const uint32_t dw = 0x34c0u + off + static_cast<VrrAux *>(p)->delta; if (!vrr_dw_ok(dw)) return false; amdgpu::WREG32(*gDcn.dev, dw, v); return true; }
 bool vrrAuxGuard(void *) { return true; }
@@ -144,7 +144,7 @@ static int vrr_msa_restore(uint32_t p) {
 	return rc;
 }
 
-// 0.1.149: a look of the VRR tick that is reading the state / using AUX / programming ends first. Every display operation waits here
+// A look of the VRR tick that is reading the state / using AUX / programming ends first. Every display operation waits here
 // (dpOperationAcquire, after it holds the display): the tick takes no display admission itself (an operation that found it held would
 // fail BUSY); it raises gVrrProg and THEN checks that no operation holds the display (vrrQuiet), so an AUX transfer of a look never
 // runs beside an operation's.
@@ -154,13 +154,13 @@ static void vrrOpWait() {
 // Before an operation that may move a link: the OTG registers back, no AUX (the link is retrained anyway). No display lock held.
 // The hold is stored before gVrrProg is read and the tick reads it after raising gVrrProg (a Dekker pair): either the look sees the
 // hold and programs nothing, or this waits for the look and turns off what it turned on.
-void dp2HdrSuspend(const char *why);   // 0.1.154: navi48_dp2_hdr.inc (the second display's HDR packet off before its operations)
+void dp2HdrSuspend(const char *why);   // Navi48_dp2_hdr.inc (the second display's HDR packet off before its operations)
 static void vrrSuspendPipe(uint32_t p, const char *why) {
 	if (p >= kVrrPipes || !gScan.lock) return;
 	VrrState &v = gVrrP[p];
 	__atomic_store_n(&v.holdUntilNs, now_ns() + 5000000000ull, __ATOMIC_SEQ_CST);
 	vrrOpWait();
-	if (p == 1u) dp2HdrSuspend(why);   // 0.1.154: no look runs now and the hold keeps the packet off
+	if (p == 1u) dp2HdrSuspend(why);   // No look runs now and the hold keeps the packet off
 	if (!__atomic_load_n(&v.on, __ATOMIC_ACQUIRE)) return;
 	IOLockLock(gScan.lock);
 	if (v.on) { char t[80]; snprintf(t, sizeof(t), "suspended: %s", why ? why : "?"); vrr_off_locked(p, t); v.suspends++; }
@@ -255,7 +255,7 @@ uint32_t vrrExperiment(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint64_t
 	IOLock *l = gScan.lock;
 	if (!l || !gDcn.dev || !gDcn.dev->rmmio) return 2u;
 	uint32_t bad = 0u;
-	if (op == 1u && !__atomic_load_n(&gVrr.on, __ATOMIC_ACQUIRE)) {   // 0.1.146: the sink ignores the MSA timing first
+	if (op == 1u && !__atomic_load_n(&gVrr.on, __ATOMIC_ACQUIRE)) {   // The sink ignores the MSA timing first
 		const int rc = vrr_msa_set(0u);
 		N48LOG("vrr: DPCD 0x107 (MSA timing ignored): rc %d, was %#x, now %#x", rc, gVrr.dpcd107Saved, gVrr.dpcd107Now);
 		if (rc != DCN41_AUX_OK) return 6u;
@@ -272,7 +272,7 @@ uint32_t vrrExperiment(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint64_t
 	out[4] = dcn_rreg(&gDcn, kVrrVCtl); out[5] = dcn_rreg(&gDcn, kVrrStatic); out[6] = dcn_rreg(&gDcn, kVrrFrames); out[7] = gVrr.triggers;
 	out[0] = gVrr.on | (gVrr.dpcd107Saved << 8) | (gVrr.dpcd107Now << 16) | ((gVrr.dpcdRc & 0xffu) << 24);
 	IOLockUnlock(l);
-	if (op == 2u && gVrr.msaSet) {   // 0.1.146: the old 0x107 byte back
+	if (op == 2u && gVrr.msaSet) {   // The old 0x107 byte back
 		const int rc = vrr_msa_restore(0u);
 		out[0] = (out[0] & ~0xffff0000ull) | ((uint64_t)gVrr.dpcd107Now << 16) | ((uint64_t)(rc & 0xff) << 24);
 	}

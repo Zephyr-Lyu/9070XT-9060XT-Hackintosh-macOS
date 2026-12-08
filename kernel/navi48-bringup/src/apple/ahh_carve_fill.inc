@@ -3,7 +3,7 @@
 // original single file). Not compiled on its own.
 
 // =====================================================================================================================
-// 0.0.385 — (a) THE PRE-ARM CARVE FILL. `accel gfxneuter 23 | 1 << 8`, OFF BY DEFAULT AND OFF AT BOOT.
+// (a) THE PRE-ARM CARVE FILL. `accel gfxneuter 23 | 1 << 8`, OFF BY DEFAULT AND OFF AT BOOT.
 // =====================================================================================================================
 // WHAT IT WRITES, AND WHOSE MEMORY IT IS. It writes VRAM WE OWN: the GE ring carve [ringBase, +XLAT12_GE_RING_TOTAL),
 // the region `ringmap` reserves and proves ours STRUCTURALLY on every call — above vram_hi_base + vram_hi_size where no
@@ -47,7 +47,7 @@ static void ca_fill_line(const char *how) {
           gCaFill.lastWant, gCaFill.lastGot, (unsigned long long)gCaFill.vaBase);
 }
 
-// 0.0.259 — THE ARENA CENSUS. READ-ONLY, and it writes nothing anywhere.
+// THE ARENA CENSUS. READ-ONLY, and it writes nothing anywhere.
 //
 // r93 found a stale entry of ours in an arena page and G4 refused, correctly. Before any
 // decision depends on that, this turns "is a stale entry present?" from an inference into
@@ -59,7 +59,7 @@ static void ca_fill_line(const char *how) {
 // Counts add up by construction (rule 72): pages = ours + foreign + zero, and the caller
 // logs all four. 17,408 two-dword MM-window reads on the same path ringmap already uses;
 // its cost is reported rather than assumed.
-// 0.0.260: the census now keeps WITNESSES, not just counts.
+// The census now keeps WITNESSES, not just counts.
 //
 // r94 reported "1 OURS + 17 foreign" and that was all it could say: no address, no
 // value, no page. A count is not a finding - it cannot distinguish stale bytes from a
@@ -331,7 +331,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
     gRingMap.base = ringBase; gRingMap.bytes = kRingRegionBytes;
     gRingMap.l1Off = l1Off;   gRingMap.vaBase = vaBase;
 
-    // 0.0.259: the census, in BOTH modes, before anything depends on it.
+    // The census, in BOTH modes, before anything depends on it.
     ArenaCensus cen;
     ringmap_arena_census(arenaBot, arenaTop, ringBase, ringBase + total, cen);
     HWLOG("ringmap: ARENA CENSUS (read-only, nothing written) - %u page(s) of Apple's arena "
@@ -345,7 +345,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
           (cen.zero + cen.ours + cen.foreign == cen.pages) ? "= pages, ADD UP" : "!= pages, DO NOT ADD UP",
           cen.unread, (unsigned long long)ringBase, (unsigned long long)(ringBase + total),
           (unsigned long long)cen.firstOurs, (unsigned long long)cen.firstOursPage);
-    // 0.0.260: print the WITNESSES. r94 reported "1 OURS + 17 foreign" and could
+    // Print the WITNESSES. r94 reported "1 OURS + 17 foreign" and could
     // say nothing more - no address, no value, no page - which left the one question the
     // run turned on unanswerable without another boot. A logger that is defined but never
     // called is the same defect as a guard that is enforced-looking and enforces nothing.
@@ -363,7 +363,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
         if (count > 9)  out[9] = vaBase;
         if (count > 10) out[10] = kRingRootSlot;
         if (count > 11) out[11] = roSlot;
-        // 0.0.260: the SAME packing as the build exit below. r94's read-only line
+        // The SAME packing as the build exit below. r94's read-only line
         // set out[12] to an unpacked freeSz while the build exit packed it, so the CLI -
         // which can only decode one layout - printed "197132288 page(s) = 0xbc00000000
         // bytes" and "0 OURS, 0 foreign" for a call whose own log line said 1 and 17. Two
@@ -528,7 +528,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
     gRingMap.descOk = descOk ? 1u : 0u;
     gRingMap.descBad = descBad;
 
-    // --- (4c) 0.0.413 (an internal design note,) — ZERO THE FENCE828 OWNED SLOT PAGE, AND STAMP THE
+    // --- (4c) 0.0.413 — ZERO THE FENCE828 OWNED SLOT PAGE, AND STAMP THE
     // PER-BOOT EPOCH. The page is the LAST 4 KiB of the relocation arena, [ringBase + XLAT12_FENCE_PAGE_OFF,
     // +0x1000), immediately above the shortened arena and below the L1 block. VRAM IS NOT ZEROED AT BOOT and
     // it SURVIVES a warm reboot, so a stale value from a previous boot could otherwise sit in a slot: zeroing
@@ -573,7 +573,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
     probe[3].what = "the primitive ring, mid-page";
     probe[4].va = vaBase + (uint64_t)(kRingLeafCount - 1) * kRingLeafBytes + 0xfffc;
     probe[4].mapped = true; probe[4].what = "the last mapped page, last dword";
-    // 0.0.255 — THIS EXPECTATION IS DELIBERATELY INVERTED. Every boot from r82 to
+    // THIS EXPECTATION IS DELIBERATELY INVERTED. Every boot from r82 to
     // r90 required this page NOT to resolve, because the region stopped one leaf short of
     // it. The region now includes it, so it MUST resolve - and the probe is kept rather
     // than deleted precisely so the inversion is measured instead of assumed. A 5/6 here,
@@ -664,7 +664,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
     if (count > 9)  out[9] = vaBase;
     if (count > 10) out[10] = kRingRootSlot;
     if (count > 11) out[11] = appleSlot;
-    // 0.0.259: the census rides PACKED WITH freeSz, because ringmap has no free
+    // The census rides PACKED WITH freeSz, because ringmap has no free
     // out-scalar and kAccelExtraScalars is a hard ceiling (a 14th is dropped silently).
     //
     // An earlier version of this line wrote the census into out[11] two lines above the
@@ -679,7 +679,7 @@ uint32_t hw_hook_ring_map(uint64_t arg, uint64_t *out, unsigned count) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.247 — `vmctx` (54). MILESTONE 3 step 4, the OBSERVE BOOT of
+// `vmctx` (54). MILESTONE 3 step 4, the OBSERVE BOOT of
 // notes/an internal review note.1. READ-ONLY in the strongest sense: it
 // writes nothing into Apple's page tables, nothing into Apple's objects, no
 // register and no VRAM. Everything it reports it read.
@@ -781,7 +781,7 @@ uint32_t hw_hook_vm_context_observe(uint64_t arg, uint64_t *out, unsigned count)
                   i, e.seq, e.ctx, e.task, e.relSeq, e.createsAtRelease,
                   (unsigned long long)e.rootAtCreate,
                   (unsigned long long)e.rootAtRelease);
-            // 0.0.248 — vmctx-recycle-check. r80/ found Apple reallocating a dead
+            // Vmctx-recycle-check. r80/ found Apple reallocating a dead
             // client's root page as an ordinary PTE page inside one boot, but that was
             // read through vmroots, which can only see the page the SDMA stream names.
             // Here we know the exact page a released context USED to own, so read it
@@ -899,7 +899,7 @@ uint32_t hw_hook_vm_context_observe(uint64_t arg, uint64_t *out, unsigned count)
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.250 — `rootwrite` (55). MILESTONE 3 step 4 increment (iii): THE SINGLE
+// `rootwrite` (55). MILESTONE 3 step 4 increment (iii): THE SINGLE
 // 8-BYTE ROOT PDE WRITE, the first write this project has ever made into a live
 // Apple VM page table.
 //
@@ -918,7 +918,7 @@ static uint32_t rootwrite_pending_ptepde(uint64_t rootPage, uint32_t &ibsOverCap
                                          uint32_t &ringsWalkedOut, uint32_t &pageWideOut) {
     ibsOverCapOut = 0; ringsWalkedOut = 0; pageWideOut = 0;
     if (!rootPage) return 0;
-    // 0.0.251 — r88 refused here, and the refusal was our defect, not Apple's doing.
+    // R88 refused here, and the refusal was our defect, not Apple's doing.
     //
     // The original test was the whole 4 KiB page, which is what review.2 literally
     // specifies. It hit on a PTEPDE writing ONE entry at [root, root+8) - that is
@@ -1003,7 +1003,7 @@ static uint32_t rootwrite_pending_ptepde(uint64_t rootPage, uint32_t &ibsOverCap
     return hits;
 }
 
-// 0.0.257 — THE ARM, defined ONCE and called by both the `rootwrite` verb and
+// THE ARM, defined ONCE and called by both the `rootwrite` verb and
 // the mapVA hook. Everything from "read the two entries the guards judge" to the
 // two-call write lives here, so there is exactly one piece of code in this project
 // that writes into a live Apple page table.
@@ -1018,7 +1018,7 @@ struct RootPageScan {
     uint32_t rings, ibs, ibsOverCap;
     uint32_t pkts, overlap, elsewhereAddr, noAddr, unknownStride;
     uint32_t ctrlRoot0;     // POSITIVE CONTROL: PTEPDEs landing exactly at root[0]
-    // 0.0.356: of the packets touching the page, which can reach OUR slot 511.
+    // Of the packets touching the page, which can reach OUR slot 511.
     uint32_t slotDecoded;   // WRITE/COPY/PTEPDE whose DECODED range covers [slot, slot+8) - G5 refuses
     uint32_t slotFill;      // CONST_FILL starting at or below the slot inside the page; its length
                             // unit is NOT established, so it MAY reach the slot. Reported:
@@ -1027,13 +1027,13 @@ struct RootPageScan {
 };
 static void rootpage_packet_scan(uint64_t rootPage, RootPageScan &s);
 
-// 0.0.356: what only the owner-selected verb mode supplies. Every other caller
+// What only the owner-selected verb mode supplies. Every other caller
 // passes nullptr and gets the pre-0.0.356 inputs for these clauses (neutral).
 struct RootArmExtra {
     uint32_t ownerRequired, ownerOk;   // G1 owner clause
     uint32_t ctx2Required, ctx2Agrees; // G1 VMID-2 clause
     uint32_t measurePower;             // G8: read RLC_GPM_STAT / RLC_PG_CNTL at the write
-    // 0.0.374: WHOSE TLB the post-write invalidate is for. ZERO means NOT SUPPLIED, and the
+    // WHOSE TLB the post-write invalidate is for. ZERO means NOT SUPPLIED, and the
     // write path then issues exactly the call it has issued since 0.0.244 - navi48_gmc_flush_tlb_vmid(2, 0).
     // Every caller that passes nullptr (hook_mapVA, `rearmdrain`, render_drain_keystone) and the `rootwrite`
     // verb (whose `ex` is memset to 0 and which sets only the four fields above) are therefore bit-for-bit
@@ -1045,7 +1045,7 @@ struct RootArmExtra {
 };
 // What the write path invalidates when nobody says otherwise. This IS the historical hard-coded 2.
 static constexpr uint32_t kRootArmDefaultTlbVmid = 2u;
-// 0.0.374: hook_unmapVA's withdraw/re-arm sit ~9600 lines ABOVE this declaration and so spell the
+// hook_unmapVA's withdraw/re-arm sit ~9600 lines ABOVE this declaration and so spell the
 // fallback as the literal 2u. This pins the pair: if the default ever moves, that literal stops matching here.
 static_assert(kRootArmDefaultTlbVmid == 2u,
               "hook_unmapVA's withdraw/re-arm fallback is spelled 2u and must equal this default");
@@ -1055,8 +1055,8 @@ struct RootArmResult {
     uint32_t status;  // 0 refused, 1 permitted but not performed, 2 written+verified, 3 mismatch
     uint64_t root, ent0, ent511, want, back, at;
     uint32_t hdp, tlb, fault, pending, ringsWalked, overCap, pageWide;
-    uint32_t tlbVmid;                  // 0.0.374: the VMID the post-write invalidate was issued for
-    // 0.0.356: the new evidence, kept in the result so the verb can return it.
+    uint32_t tlbVmid;                  // The VMID the post-write invalidate was issued for
+    // The new evidence, kept in the result so the verb can return it.
     uint32_t idNow;                    // G1 identity RE-READ at the write (vtable, task, root)
     uint32_t witness;                  // G5 block-clear witness known for THIS root
     uint64_t xEnt0;                    // root[0] as read at the transition
@@ -1066,7 +1066,7 @@ struct RootArmResult {
 };
 static RootArmResult gLastArm {};
 
-// 0.0.356 (review change 4): read-only RLC power status, GC BASE_IDX 1 (in-tree
+// (review change 4) read-only RLC power status, GC BASE_IDX 1 (in-tree
 // ref/linux-asic-reg/gc_12_0_0_offset.h: regRLC_GPM_STAT 0x4e6c, regRLC_PG_CNTL 0x4c43).
 // Returns false when the segment is unresolved. NOTHING is written.
 static bool rootwrite_read_rlc_power(uint32_t &gpm, uint32_t &pg) {
@@ -1132,7 +1132,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
           overCap ? "An over-cap IB was NOT scanned, so these counts are a LOWER BOUND."
                   : "Every IB in range was scanned.");
 
-    // 0.0.356 (review change 3): the SAME full-vocabulary walk instrument D uses
+    // (review change 3) the SAME full-vocabulary walk instrument D uses
     // (sdma_pkt_stride / sdma_pkt_dest - it sees past NOP padding and the opcodes the
     // narrow table stops on), now also classifying what can reach OUR slot. It ADDS to the
     // narrow scan above; the narrow scan's refusals are kept, so nothing is relaxed.
@@ -1142,7 +1142,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     r.scanStops = ps.unknownStride; r.scanOverCap = ps.ibsOverCap; r.scanIbs = ps.ibs;
     r.scanCtrl = ps.ctrlRoot0;
 
-    // 0.0.356 (review change 1): G1's identity clause is EVALUATED here, at the write,
+    // (review change 1) G1's identity clause is EVALUATED here, at the write,
     // instead of being asserted. Until 0.0.355 this line read `in.ctxIdentityOk = 1; //
     // vmctx_read_root already passed for this record` - true of every caller at the moment it
     // selected the record, never re-checked here, and so inert in the tested predicate.
@@ -1151,11 +1151,11 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     const bool idNow = vmctx_read_root(*target, rootReRead, &idWhy) && rootReRead == targetRoot;
     r.idNow = idNow ? 1u : 0u;
 
-    // 0.0.356: the block-clear witness, from the mapVA hook's record of THIS context.
+    // The block-clear witness, from the mapVA hook's record of THIS context.
     const bool witness = target->xSeen && target->xEnt0Read;
     r.witness = witness ? 1u : 0u; r.xEnt0 = target->xEnt0;
 
-    // 0.0.356 (review change 4): gfx power, read at the write, when the caller asks.
+    // (review change 4) gfx power, read at the write, when the caller asks.
     if (extra && extra->measurePower) {
         uint32_t gpm = 0, pg = 0;
         const bool okp = rootwrite_read_rlc_power(gpm, pg);
@@ -1166,7 +1166,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     RootWriteInputs in;
     memset(&in, 0, sizeof(in));
     in.ctxState        = target->state;
-    in.ctxIdentityOk   = idNow ? 1u : 0u;   // 0.0.356: RE-READ above, no longer asserted
+    in.ctxIdentityOk   = idNow ? 1u : 0u;   // RE-READ above, no longer asserted
     in.ctxSeq          = target->seq;
     in.alreadyWrote    = target->wrote;
     in.root            = targetRoot;
@@ -1219,7 +1219,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
           (unsigned long long)in.rootEnt511, in.pendingPtepdeHits,
           in.ringMapBuilt, in.ringMapMismatched, in.ringMapProbes, in.ringMapProbeBad,
           (unsigned long long)in.l1Off);
-    // 0.0.356: the evidence behind the four review changes, one line each, every call.
+    // The evidence behind the four review changes, one line each, every call.
     HWLOG("rootwrite-arm: G1 IDENTITY RE-READ AT THE WRITE (review change 1) - vmctx_read_root: %s; "
           "ctx+0x98+0x20 now %#llx vs target %#llx -> ctxIdentityOk %u. Owner clause: required %u, "
           "evidence %u. VMID-2 clause: required %u, CONTEXT2 agrees %u. Record: pid %d (%s), create "
@@ -1252,7 +1252,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
               (r.gpmBefore >> 1) & 1u, (r.gpmBefore >> 2) & 1u, r.pgCntl, r.pgCntl & 1u,
               r.powerOn ? "ON (or RLC power gating disabled)" : "OFF or unknown - G8 refuses");
 
-    // 0.0.259 — RE-ADOPTION, and ONLY where G4 was the objection.
+    // RE-ADOPTION, and ONLY where G4 was the objection.
     //
     // r93 refused because root[511] already held our own PDE from r92, which no teardown
     // withdrew and which survived the reboot. G4's default is unchanged - "must read
@@ -1265,7 +1265,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     // are safe to overwrite (M3-ENTRY-LIFETIME). Value equality is deliberately NOT the
     // test: our L1 address is stable across boots, so that value is predictable.
     bool adopted = false;
-    // 0.0.356: adoption used to bypass everything AFTER G4 - G5 (pending PTEPDE, and
+    // Adoption used to bypass everything AFTER G4 - G5 (pending PTEPDE, and
     // now the block-clear witness), G6's probe clauses and G8 were never evaluated on the
     // adoption path. It now requires the whole predicate to pass with slot 511 read as the
     // zero it must be for an ordinary arm. REFUSE-ONLY: it can only remove adoptions.
@@ -1334,8 +1334,8 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     // page held - a wrong mapping, live, in another process's table.
     const uint32_t hiDw = (uint32_t)(want >> 32);
     const uint32_t loDw = (uint32_t)(want & 0xffffffffull);
-    r.faultBefore = navi48_reg_read32(gcBase + 0x15d0);   // 0.0.356: the before-half of "no new fault"
-    // 0.0.356: RECORD FIRST. Until 0.0.355 the record was set only after the write, the
+    r.faultBefore = navi48_reg_read32(gcBase + 0x15d0);   // The before-half of "no new fault"
+    // RECORD FIRST. Until 0.0.355 the record was set only after the write, the
     // read-back, the HDP flush and the invalidate - a window in which the entry was LIVE in the
     // page but unknown to the withdrawal, so an unmapVA arriving on the client's own thread in
     // that window could free the root with our entry in it (a dangling PDE). Recorded before the
@@ -1344,12 +1344,12 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     target->wrote           = 1;
     target->rootWritten     = want;
     target->rootPageAtWrite = targetRoot;
-    // 0.0.374: the invalidate has NOT happened yet, so what the TLB knows about this entry is NOT
+    // The invalidate has NOT happened yet, so what the TLB knows about this entry is NOT
     // KNOWN until it does. Clearing here rather than leaving the previous arm's values is what makes a write that
     // faults between this line and the invalidate refuse later instead of inheriting an older acknowledgement.
     target->tlbVmidAtWrite  = 0;
     target->tlbAckAtWrite   = 0;
-    n48_wc_bump(&gN48WcGen, N48_WC_B_KS_ARM);   // build 0.0.541 (switch 98): the keystone's root[511] write (every caller)
+    n48_wc_bump(&gN48WcGen, N48_WC_B_KS_ARM);   // (switch 98) the keystone's root[511] write (every caller)
     const bool wHi = navi48_vram_write_mm(r.at + 4, &hiDw, 1);
     const bool wLo = navi48_vram_write_mm(r.at,     &loDw, 1);
 
@@ -1358,7 +1358,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     r.back = rb ? (((uint64_t)b[1] << 32) | b[0]) : 0;
 
     const bool hdp = navi48_hdp_flush_now();
-    // 0.0.374: the VMID comes from the caller when the caller knows it. Both `extra == nullptr`
+    // The VMID comes from the caller when the caller knows it. Both `extra == nullptr`
     // and `extra->tlbVmid == 0` evaluate to the literal 2 this line has always passed, so the four callers that
     // do not supply it are unchanged in VMID, in flush type and in where this call sits. Out-of-range values
     // cannot get here: gfx_keystone.h clause 8 refuses vmid > N48_KS_MAX_INVALIDATE_VMID before the write, and
@@ -1366,13 +1366,13 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
     const uint32_t tlbVmid = (extra && extra->tlbVmid) ? extra->tlbVmid : kRootArmDefaultTlbVmid;
     const bool tlb = navi48_gmc_flush_tlb_vmid(tlbVmid, 0);
     r.hdp = hdp ? 1u : 0u; r.tlb = tlb ? 1u : 0u; r.tlbVmid = tlbVmid;
-    // 0.0.374: RECORD IT ON THE ENTRY, not only in gLastArm. gLastArm is one global holding the LAST
+    // RECORD IT ON THE ENTRY, not only in gLastArm. gLastArm is one global holding the LAST
     // arm by ANY caller, so a later reader asking "was THIS entry's invalidate acknowledged" would be reading
     // another context's, or another VMID's, answer. The pair below is per-entry and is the only thing the
     // keystone's idempotent path and hook_unmapVA's re-arm are allowed to believe.
     target->tlbVmidAtWrite = tlbVmid;
     target->tlbAckAtWrite  = tlb ? 1u : 0u;
-    // 0.0.356 (review change 4): the power state AFTER the invalidate as well, so the
+    // (review change 4) the power state AFTER the invalidate as well, so the
     // write is bracketed. The invalidate's own ACK (tlb above: engine 17, the tlbVmid bit, 100 ms
     // bound) is the functional evidence that the GFXHUB processed it. 0.0.374: that bracket is
     // the SAME length and in the SAME place - one call, one flush type, one 100 ms bound; only which
@@ -1410,7 +1410,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.261 — INSTRUMENT D: every pending packet whose destination touches the
+// INSTRUMENT D: every pending packet whose destination touches the
 // root page, with NO opcode filter.
 //
 // G5 could never see the packet that wipes our entry. `rootwrite_pending_ptepde` walks
@@ -1433,7 +1433,7 @@ static uint32_t rootwrite_arm_context(VmCtxObs *target, uint64_t targetRoot, boo
 // REG_WRITE carries a register DWORD INDEX in [1] and DATA in [2] (Apple writes
 // 0x3d6c00000 there as a lo/hi pair -), and op 8 POLL_REGMEM carries a memory
 // address only in its MEM_POLL form. Both are reported as decoded-but-not-an-address.
-// 0.0.261 — INSTRUMENTS A and B: what root[511] reads either side of the whole
+// INSTRUMENTS A and B: what root[511] reads either side of the whole
 // sdmamap pass. Declared far above, at hw_hook_sdma_map; defined here because it reads
 // gRingMap, which does not exist yet at that point in the file.
 //
@@ -1577,7 +1577,7 @@ static void rootpage_packet_scan(uint64_t rootPage, RootPageScan &s) {
                     if (dst < hi && end > lo) {
                         s.overlap++;
                         if (op == 12 && dst == rootPage) s.ctrlRoot0++;   // positive control
-                        // 0.0.356: can it reach OUR slot? Decoded writers by their
+                        // Can it reach OUR slot? Decoded writers by their
                         // decoded range; a CONST_FILL by position alone (length unit not
                         // established,); a memory POLL only reads.
                         {
@@ -1599,7 +1599,7 @@ static void rootpage_packet_scan(uint64_t rootPage, RootPageScan &s) {
                               (dst < lo + kRingRootSlot * 8ull + 8ull &&
                                end > lo + kRingRootSlot * 8ull)
                                   ? " *** AND IT COVERS OUR SLOT ***" : "");
-                        // 0.0.262 — READ the packet's own dwords instead of assuming
+                        // READ the packet's own dwords instead of assuming
                         // its layout. r96 left the CONST_FILL's span SUSPECTED because D
                         // refuses to assert a length for opcode 11: the units of its count
                         // dword are not established in our code and guessing them is the exact
@@ -1651,7 +1651,7 @@ static void rootpage_scan_and_report(uint64_t rootPage, uint64_t *out, unsigned 
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.261 — `rearmdrain` (56): RE-ARM AFTER APPLE'S DEFERRED CLEAR HAS RUN.
+// `rearmdrain` (56): RE-ARM AFTER APPLE'S DEFERRED CLEAR HAS RUN.
 //
 // notes/re/review-vmid2-teardown.md: prepareVmBlockForUpdate @0xbe11e5a queues a
 // clearWithDMA of the freshly allocated root block, inside the very mapVA call our arm
@@ -1720,7 +1720,7 @@ uint32_t hw_hook_rearm_after_drain(uint64_t arg, uint64_t *out, unsigned count) 
           (unsigned long long)(want & N48_PTE_ADDR_MASK), regionOk ? "INSIDE" : "OUTSIDE",
           (unsigned long long)resLo, (unsigned long long)resHi);
 
-    // 0.0.264 — THE BOUNDED POLL. One refusal becomes a bounded wait; nothing else
+    // THE BOUNDED POLL. One refusal becomes a bounded wait; nothing else
     // moves. No new hook, no new write path, no new guard.
     //
     // notes/M3-REARM-SITE.md settles that `programAndInvalidateVM` is a DEAD site: our own
@@ -1774,7 +1774,7 @@ uint32_t hw_hook_rearm_after_drain(uint64_t arg, uint64_t *out, unsigned count) 
     if (count > 2) out[2] = slot;
     if (count > 3) out[3] = e->rootPageAtWrite;
     if (count > 4) out[4] = ctx2Root;
-    // 0.0.264 — gMapFires and gUnmapFires SURFACED as totals.
+    // gMapFires and gUnmapFires SURFACED as totals.
     //
     // The review could not say whether mapVA fires in the window, because gMapFires was
     // incremented but never packed into any out-param while its log lines were capped at
@@ -1847,10 +1847,10 @@ uint32_t hw_hook_rearm_after_drain(uint64_t arg, uint64_t *out, unsigned count) 
     return (g == kRootWriteOk) ? ar.status : 0;
 }
 
-// 0.0.356: walk the ring VA and the ring-descriptor page through ONE given root (not through
+// Walk the ring VA and the ring-descriptor page through ONE given root (not through
 // whatever CONTEXT2 names), with CONTEXT2's START as the VA base the selected root is bound to. READ-ONLY.
 // Returns bit 0 = ring VA resolves to our region, bit 1 = descriptor page resolves.
-// 0.0.373: ONE VA, walked through ONE root, LIFTED VERBATIM out of rootwrite_walk_selected so that the
+// ONE VA, walked through ONE root, LIFTED VERBATIM out of rootwrite_walk_selected so that the
 // COMMIT-time keystone (commit_keystone_arm) and the `rootwritews` verb share ONE walk instead of growing two that can
 // drift. The log line is byte-for-byte the one the verb has printed since 0.0.356; the only addition is the
 // caller-supplied `label`, which names WHAT the VA is (the attribute ring base, the GE position ring base, ...) and is
@@ -1915,7 +1915,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
     if (!out) count = 0;
     for (unsigned i = 0; i < count; i++) out[i] = 0;
 
-    // 0.0.254 — pack the counters HERE, before any early return can skip them.
+    // Pack the counters HERE, before any early return can skip them.
     //
     // r90 printed "withdrawals / re-arms : 0 / 0 (balanced)" for two calls made after
     // the client exited, because those take an early return that sets only out[0] and
@@ -1940,8 +1940,8 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
         if (count > 12) out[12] = (f << 48) | (fr << 32) | (sv << 16) | z;
     }
 
-    // 0 report only, 1 perform - target: the live context whose root equals CONTEXT2 (0.0.250).
-    // 0.0.356 (review change 1): 2 report only, 3 perform - target: WINDOWSERVER'S context,
+    // 0 report only, 1 perform - target: the live context whose root equals CONTEXT2.
+    // (review change 1) 2 report only, 3 perform - target: WINDOWSERVER'S context,
     // selected BY OWNER (the creator pid/name recorded at createVMContext, alive now under that
     // name, the ONLY such live context with a root). CONTEXT2 agreement is then a VETO for the
     // VMID-2 invalidate, never the selector. Modes 2/3 also measure gfx power at the write (G8)
@@ -1966,7 +1966,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
           byOwner ? "WindowServer's context BY OWNER (0.0.356)" : "the live root CONTEXT2 names",
           (unsigned long long)arenaBot, (unsigned long long)arenaTop);
 
-    // 0.0.253 — mode 1 is available again, because the withdrawal now EXISTS.
+    // Mode 1 is available again, because the withdrawal now EXISTS.
     //
     // 0.0.252 refused it outright: it hooked slot 37 only to measure, and arming an
     // entry we had no code to take back is the one outcome this design must never
@@ -2016,7 +2016,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
         target = &e; targetRoot = rootNow; break;
     }
     } else {
-        // 0.0.356 (review change 1): BY OWNER. Every live record is listed, so the log
+        // (review change 1) BY OWNER. Every live record is listed, so the log
         // shows the whole field the selection was made from, not just the winner.
         static const char kOwner[] = "WindowServer";
         uint32_t nLive = 0, nNamed = 0, nNamedDead = 0, nCand = 0;
@@ -2084,21 +2084,21 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
         return 0;
     }
 
-    // 0.0.257: the guards and the write now live in rootwrite_arm_context, which
+    // The guards and the write now live in rootwrite_arm_context, which
     // the mapVA hook calls too - one implementation, so the two callers cannot drift.
     // fromHook=false, deliberately and explicitly: the verb's target selection only picks
     // a live context whose root agrees with CONTEXT2, which is NOT evidence that Apple
     // just allocated that page. Re-adoption requires the mapVA transition, so the verb can
     // never adopt a stale entry no matter what root[511] holds (M3-ENTRY-LIFETIME.5).
     uint32_t walkBefore = 0;
-    if (byOwner && target)   // 0.0.356: the same-boot NEGATIVE control - must NOT resolve yet
+    if (byOwner && target)   // The same-boot NEGATIVE control - must NOT resolve yet
         walkBefore = rootwrite_walk_selected(targetRoot, fbStart, vramSize, gcBase, "BEFORE the arm");
     const uint32_t guard = rootwrite_arm_context(target, targetRoot, perform,
                                                  /*fromHook=*/false, byOwner ? &ex : nullptr);
     const RootArmResult ar = gLastArm;
     const uint64_t want = ar.want;
 
-    // 0.0.356: in the by-owner modes, walk the ring VA through the SELECTED root AFTER the
+    // In the by-owner modes, walk the ring VA through the SELECTED root AFTER the
     // arm (report mode included). The BEFORE walk ran above - the same-boot negative control. READ-ONLY.
     // `accel vmib` is the independent witness, and it walks through whatever CONTEXT2 names.
     uint32_t walkBits = 0;
@@ -2117,7 +2117,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
     if (count > 7)  out[7] = gRingMap.vaBase;
     if (count > 8)  out[8] = (uint64_t)((ar.hdp ? 2u : 0u) | (ar.tlb ? 1u : 0u));
     if (count > 9)  out[9] = ar.fault;
-    // 0.0.356: the by-owner evidence rides in the spare high bits (13 extras is a hard
+    // The by-owner evidence rides in the spare high bits (13 extras is a hard
     // ceiling and all are taken): out[7] |= owner pid << 40; out[8] |= walk bits << 4 | walk-before bits << 6 |
     // witness << 8 | identity re-read << 9 | owner evidence << 10 | CONTEXT2 agrees << 11 |
     // power measured << 12 | power on << 13 | RLC_GPM_STAT before << 32; out[9] |= RLC_GPM_STAT
@@ -2136,7 +2136,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
           "withdraw/re-arm invalidates with NO ACK %u.",
           gUnmapFires, gUnmapRootFreed, gUnmapRootSurvived, gWithdrawals, gRearms, gWithdrawRefusals,
           gRearmRefusals, gRearmSkippedFreed, gSlotTlbNoAck);
-    ks_defer_line("rootwrite report");   // 0.0.384: read-only, beside the counters it belongs with
+    ks_defer_line("rootwrite report");   // Read-only, beside the counters it belongs with
     if (guard != kRootWriteOk)
         HWLOG("rootwrite: REFUSED at guard G%u. NOTHING was written into Apple's page table.",
               guard);
@@ -2148,7 +2148,7 @@ uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count) {
 
 
 // ---------------------------------------------------------------------------
-// 0.0.206 — `vmpage` (47). READ-ONLY. The decode of blit_diag_gfx1201's records
+// `vmpage` (47). READ-ONLY. The decode of blit_diag_gfx1201's records
 // . The diagnostic kernel stores 16-byte records
 // {d0, d1, d2, d3} whose d3 is a sentinel: 0x600d600d (record A: ttmp9, s8, v0)
 // or 0x600d0b0b (record B: ttmp7, ttmp8, v0). The decoder does NOT assume the
@@ -2270,7 +2270,7 @@ uint32_t hw_hook_vm_page_scan(uint64_t va, uint64_t *out, unsigned count) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.202 — `flushdrop` (action 45). AN INSTRUMENT, labelled as one (rule 43): it
+// `flushdrop` (action 45). AN INSTRUMENT, labelled as one (rule 43): it
 // must not survive into a real driver.
 //
 //: the ME executes Apple's VMID-2 blit IB through DISPATCH_DIRECT and then
@@ -2309,7 +2309,7 @@ struct FlushDropPte {
     uint64_t value { 0 };
     uint32_t lo { 0 }, hi { 0 }, incr { 0 }, count { 0 };
 };
-static constexpr uint32_t kFlushDropMaxPte      = 8192;   // 0.0.217: was 2048 (0.0.212), 512 before (review report 7)
+static constexpr uint32_t kFlushDropMaxPte      = 8192;   // Was 2048, 512 before (review report 7)
 static constexpr uint32_t kFlushDropNop         = 0xFFFF1000u;  // PACKET3(NOP, 0x3FFF): one dword
 static constexpr uint32_t kFlushDropCtxControl  = 0xC0012800u;  // CONTEXT_CONTROL, count 1
 static constexpr uint32_t kFlushDropEventWrite  = 0xC0004600u;  // EVENT_WRITE, count 0
@@ -2335,7 +2335,7 @@ static uint32_t flushdrop_lookup(uint32_t n, uint64_t slot, uint64_t &value,
     return hits ? 1u : 0u;
 }
 
-// 0.0.203: classify a CPU copy `c` of a candidate IB. 0 = not Apple's blit IB shape,
+// Classify a CPU copy `c` of a candidate IB. 0 = not Apple's blit IB shape,
 // 1 = the flush after the dispatch is present, 2 = already rewritten. With exactLen the
 // walk must end exactly at `len` (the ring told us the IB's size); without it (a whole
 // host page whose IB length is unknown) the walk stops right after the packet that

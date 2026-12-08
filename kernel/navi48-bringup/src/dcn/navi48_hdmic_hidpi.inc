@@ -1,4 +1,4 @@
-// 0.1.105: an HDMI second monitor gets the second DisplayPort display's DRAWING SIZES (884, n48dp2m::draw_size: 5120x2880, 6016x3384,
+// An HDMI second monitor gets the second DisplayPort display's DRAWING SIZES (884, n48dp2m::draw_size: 5120x2880, 6016x3384,
 // 6720x3780 over a 3840x2160 plane; 4480x2520 over 2560x1440). Garnet (InSnh-Gd/Garnet, MIT) lists HiDPI sizes on an HDMI 4K60 monitor; before
 // this such a nub answered only the old ABI-1 table (mode 1: the plane's own size).
 // Which nubs: slot 1 (display index 2: the RX 9060 XT's HDMI monitor on PHY C, DDC 2) while no DisplayPort link owns it, and slot 0 (display index 1:
@@ -15,7 +15,7 @@ int hdmic_slot(void *nub) {
     int slot = -1;
     // slot 1 only on the RX 9060 XT with the HDMI monitor on PHY C (DDC line 2): on the RX 9070 XT slot 1 is the second DisplayPort display, also while
     // it waits idle for a hot-plug without a link (navi48-dp2idle), and that slot keeps its own table
-    if (nub == (void *)gNub[1] && !n48dcn::dp2SlotNub() && amdgpu::tester_desktop() && gSnap[1].ddcLine == 2u) slot = 1;      // 0.1.111: an adopted HdmiC display has the rate table
+    if (nub == (void *)gNub[1] && !n48dcn::dp2SlotNub() && amdgpu::tester_desktop() && gSnap[1].ddcLine == 2u) slot = 1;      // An adopted HdmiC display has the rate table
     else if (nub == (void *)gNub[0] && !gTrialLifetimeHeld) slot = 0;
     if (slot < 0 || !__atomic_load_n(&gHaveSnap[slot], __ATOMIC_ACQUIRE)) return -1;
     uint32_t off = __atomic_load_n(&gHdmicHidpiOff, __ATOMIC_ACQUIRE);

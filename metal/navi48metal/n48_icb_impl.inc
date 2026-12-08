@@ -14,7 +14,7 @@
     MTLIndexType indexType; id indexBuffer; NSUInteger indexOffset;
     MTLSize grid, tpt;
     id dss; BOOL hasDss, hasBias, hasClip, hasCull, hasWind, hasFill; float bias[3]; NSUInteger clip, cull, wind, fill;
-    uint32_t tgm[31]; BOOL hasTgm;   // Metal 208: per-command threadgroup memory lengths (compute)
+    uint32_t tgm[31]; BOOL hasTgm;   // Per-command threadgroup memory lengths (compute)
 }
 - (instancetype)initWithTypes:(uint64_t)t maxVertex:(uint32_t)mv maxFragment:(uint32_t)mf;
 - (N48ICBCommand *)n48Copy;
@@ -103,7 +103,7 @@ N48_DNR(N48ICBCommand)
 - (void)concurrentDispatchThreadgroups:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { if ([self n48Kind:N48ICB_DISPATCH_GROUPS what:"concurrentDispatchThreadgroups"]) { grid = g; tpt = t; } }
 - (void)concurrentDispatchThreads:(MTLSize)g threadsPerThreadgroup:(MTLSize)t { if ([self n48Kind:N48ICB_DISPATCH_THREADS what:"concurrentDispatchThreads"]) { grid = g; tpt = t; } }
 - (void)setImageblockWidth:(NSUInteger)w height:(NSUInteger)h { (void)w; (void)h; N48_ONCE("indirect command setImageblockWidth:height: imageblocks are not implemented; ignored"); }
-// Metal 208 (22 Nov 2026): kept per command and applied when the command is replayed (it was ignored: Geekbench 7's ICB kernels then ran
+// Kept per command and applied when the command is replayed (it was ignored: Geekbench 7's ICB kernels then ran
 // with no threadgroup memory). Metal rounds to 16 bytes; the encoder checks the device limit when the command is replayed.
 - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i {
     if (i >= 31) { N48_ONCE("indirect command setThreadgroupMemoryLength: index >= 31 ignored"); return; }
@@ -214,7 +214,7 @@ static N48IndirectCommandBuffer *n48_icb_checked(N48CommandBuffer *cb, id icb, N
 }
 // The execution range stored in a buffer: its CPU contents at encode time (see n48_icb.h).
 static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSRange *out) {
-    if (![cb n48M77CPUIndirect] || n48m77_external_write(cb,buf)) N48_ONCE("M77 ICB indirect execution range after earlier GPU work in this command buffer: the range is read from the buffer's CPU contents (stale if a GPU pass wrote it)");   // Metal 76 (reviewer): logged, not refused (see the ThreadsDynamic dispatch)
+    if (![cb n48M77CPUIndirect] || n48m77_external_write(cb,buf)) N48_ONCE("M77 ICB indirect execution range after earlier GPU work in this command buffer: the range is read from the buffer's CPU contents (stale if a GPU pass wrote it)");   // Logged, not refused (see the ThreadsDynamic dispatch)
     uint32_t loc = 0, len = 0;
     if (![buf isKindOfClass:[N48Buffer class]] || [buf device]!=[cb device] || !n48m77_range_buffer([(N48Buffer *)buf length],off) || !n48icb_exec_range([(N48Buffer *)buf contents], [(N48Buffer *)buf length], off, &loc, &len)) {
         [cb n48Fail:@"executeCommandsInBuffer:indirectBuffer: the range buffer is not a CPU-readable buffer of this device, or the offset is outside it"]; return NO; }
@@ -281,7 +281,7 @@ static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSR
     N48IndirectCommandBuffer *b = n48_icb_checked(_cb, icb, r, N48ICB_COMPUTE, _ended); if (!b) return;
     N48ComputePipelineState *pso0 = _pso; N48BufSlot k0[N48ICB_MAX_BUFFERS]; memcpy(k0, _st.buf, sizeof k0);
     uint32_t tg0[31]; memcpy(tg0, _tg195, sizeof tg0); const BOOL tgAny0 = _tg195Any; N48ComputePipelineState *tgUser0 = _tg195User;   // Metal 208
-    __unsafe_unretained N48Texture *tex0_[128]; BOOL texSaved_ = NO;   // Metal 212: the encoder's textures come back after positional commands
+    __unsafe_unretained N48Texture *tex0_[128]; BOOL texSaved_ = NO;   // The encoder's textures come back after positional commands
     NSUInteger ran = 0;
     for (NSUInteger i = r.location; i < r.location + r.length && ![_cb n48Error]; i++) {
         N48ICBCommand *c = [b n48Command:i create:NO]; if (!c || c->kind == N48ICB_EMPTY) continue;
@@ -291,7 +291,7 @@ static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSR
         } else if (!_pso) { [_cb n48Fail:@"executeCommandsInBuffer: the buffer inherits the pipeline state but the encoder has none"]; break; }
         if (![_pso supportIndirectCommandBuffers]) { [_cb n48Fail:@"M77 ICB requires a real replay-capable compute pipeline"]; break; }
         if (!b->_inhBuf) {
-            // Metal 212: a command that names its arguments by position (see n48icbpos_key in Navi48Device.m)
+            // A command that names its arguments by position (see n48icbpos_key in Navi48Device.m)
             N48ComputePipelineState *rp_ = [_pso n48Real] ?: _pso; const uint8_t *ak_ = NULL, *ai_ = NULL; uint32_t nt_ = 0; const uint32_t na_ = [rp_ n48ArgKinds:&ak_ idx:&ai_ texArgs:&nt_];
             BOOL pos_ = nt_ && na_ && na_ <= b->_maxV && !n48icbpos_off() && c->buf[0][na_ - 1];
             for (uint32_t q = 0; q < na_ && pos_; q++) if (ak_[q] == 't' && !n48icbpos_linear(c->buf[0][q])) pos_ = NO;
@@ -307,7 +307,7 @@ static BOOL n48_icb_range_from(N48CommandBuffer *cb, id buf, NSUInteger off, NSR
             } else
             for (uint32_t k = 0; k < b->_maxV; k++) [self setBuffer:c->buf[0][k] offset:c->off[0][k] atIndex:k];
         }
-        memset(_tg195, 0, sizeof _tg195); _tg195Any = NO;   // Metal 208: a command's threadgroup lengths are its own (not inherited)
+        memset(_tg195, 0, sizeof _tg195); _tg195Any = NO;   // A command's threadgroup lengths are its own (not inherited)
         if (c->hasTgm) for (uint32_t k = 0; k < 31; k++) if (c->tgm[k]) [self setThreadgroupMemoryLength:c->tgm[k] atIndex:k];
         if (c->kind == N48ICB_DISPATCH_GROUPS) [self dispatchThreadgroups:c->grid threadsPerThreadgroup:c->tpt];
         else if (c->kind == N48ICB_DISPATCH_THREADS) [self dispatchThreads:c->grid threadsPerThreadgroup:c->tpt];

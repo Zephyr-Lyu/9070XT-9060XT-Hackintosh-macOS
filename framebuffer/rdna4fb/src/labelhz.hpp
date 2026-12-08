@@ -1,4 +1,4 @@
-// 0.0.5 (roadmap-4k160): parse the NVRAM refresh-label value. Pure; host-tested (tests/labelhz_test.cpp).
+// (roadmap-4k160) parse the NVRAM refresh-label value. Pure; host-tested (tests/labelhz_test.cpp).
 // Accepts exactly the decimal digits of the rate, optionally followed by NUL bytes or one trailing newline (how
 // `nvram name=value` stores strings). Anything else, an empty value or more than 3 digits gives 0.
 #pragma once

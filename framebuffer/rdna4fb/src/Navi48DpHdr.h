@@ -14,11 +14,11 @@ struct State {
  uint32_t wanted = 0;      // 1 = macOS selected an HDR10 mode and the HDR signal switch is on
  uint32_t changes = 0;     // a new number = a new request (or new metadata)
  uint8_t  sdp[SdpBytes] = {};   // header 00 87 1D 4C + payload (01 1A + the 26 CTA-861.3 bytes), valid when wanted
- uint32_t flags = 0;      // 0.0.29 / 0.0.995: bit 0 = also send the VSC SDP with BT.2020 RGB colorimetry (the sink sets DPCD 0x2210 bit 3)
+ uint32_t flags = 0;      // Bit 0 = also send the VSC SDP with BT.2020 RGB colorimetry (the sink sets DPCD 0x2210 bit 3)
  uint64_t changedAtNs = 0;
 };
 constexpr uint32_t FlagVsc = 1u;
-constexpr uint32_t Flag10Bit = 2u;   // 0.0.30 / 0.0.996: advertise ARGB2101010 for the DP desktop (the 10-bit scanout path)
+constexpr uint32_t Flag10Bit = 2u;   // Advertise ARGB2101010 for the DP desktop (the 10-bit scanout path)
 static_assert(sizeof(State) == 64, "private HDR ABI");
 inline bool sdp_ok(const uint8_t *s) {
  // DP SDP header (Linux fill_hdr_info_packet, SIGNAL_TYPE_DISPLAY_PORT), InfoFrame version 1 / length 26, EOTF 2 (SMPTE ST 2084),
@@ -75,7 +75,7 @@ inline void build(const Meta &m, uint8_t out[SdpBytes]) {
  put16(d + 14, m.white[0]); put16(d + 16, m.white[1]);
  put16(d + 18, m.maxLum); put16(d + 20, m.minLum); put16(d + 22, m.maxCll); put16(d + 24, m.maxFall);
 }
-// 0.0.995: the DP 1.4 VSC SDP, revision 5 (pixel encoding / colorimetry format), as Linux mod_build_vsc_infopacket builds it for
+// The DP 1.4 VSC SDP, revision 5 (pixel encoding / colorimetry format), as Linux mod_build_vsc_infopacket builds it for
 // COLOR_SPACE_2020_RGB_FULLRANGE: header 00 07 05 13, DB16 = RGB (0) << 4 | ITU-R BT.2020 RGB (6), DB17 = VESA full range (bit 7 = 0) |
 // component depth code (1 = 8 bpc, 2 = 10 bpc), DB18 = content type 0 (not defined).
 inline void build_vsc(uint8_t out[SdpBytes], uint32_t bpc) {

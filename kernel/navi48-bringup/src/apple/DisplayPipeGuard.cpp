@@ -44,11 +44,11 @@
 #include "AppleHardwareHook.hpp"
 #include "display_pipe_guard.h"
 #include "../dcn/navi48_dcn.hpp"   // build 0.0.514 B2: n48dcn::liveRaster (read-only)
-#include "../amd/native_disp.h"      // 0.0.614: n48disp_latched_on (the native AGDC route is behind boot-arg navi48-metal-disp=1)
-#include "../amd/native_agdc_flow.h"  // 0.0.614: the native publish sequence (host-tested, tests/native_agdc_test.cpp)
-#include "../Navi48DisplayNub.hpp"       // 0.0.659 (M6): framebufferOf(index)
-#include "../amd/native_m6_pure.h"    // 0.0.659 (M6 Stage 1a): the AGDC list of several framebuffers and the per-endpoint 0x921 / 0x711 answers
-#include "sdma_gcr.h"   // 0.0.416 (an internal design note): the GCR_REQ dword count for the control line (G3)
+#include "../amd/native_disp.h"      // N48disp_latched_on (the native AGDC route is behind boot-arg navi48-metal-disp=1)
+#include "../amd/native_agdc_flow.h"  // The native publish sequence (host-tested, tests/native_agdc_test.cpp)
+#include "../Navi48DisplayNub.hpp"       // framebufferOf(index)
+#include "../amd/native_m6_pure.h"    // (M6 Stage 1a) the AGDC list of several framebuffers and the per-endpoint 0x921 / 0x711 answers
+#include "sdma_gcr.h"   // The GCR_REQ dword count for the control line (G3)
 
 #define DPGLOG(fmt, ...) ::amdgpu::n48_logf("DisplayPipeGuard: " fmt "\n", ##__VA_ARGS__)
 
@@ -171,7 +171,7 @@ static struct {
     EmEnStFn origEnSt;
 } gEm {};
 
-// 0.0.291 (this session's brief): DISARM the event-machine census only. When set, dpg_arm_locked leaves
+// (this session's brief) DISARM the event-machine census only. When set, dpg_arm_locked leaves
 // accel+0x380 carrying its NATIVE IAF2 vtable (no counting trampolines on slots 40/41/48/54/55/74/75) while the safety
 // core - the pipe/display vtable swaps, the initFramebufferResource/validate/perform/submit refusals, the FLIPS refusal
 // and the GFX-ring WRITE_DATA->DCN guard - stays FULLY armed. It isolates cause 2: whether the census
@@ -242,7 +242,7 @@ static bool dpg_em_verified(void) {
 }
 
 // =====================================================================================================================
-// E. The pipe SHIM (0.0.288) - the same guarded vtable copy, but PARTICIPATING instead of refusing.
+// E. The pipe SHIM - the same guarded vtable copy, but PARTICIPATING instead of refusing.
 //
 // The safety core's leaves refuse every transaction. The shim is a mode flag on those same functions: with gSh.mode 0
 // (the default) nothing changes and the machine still refuses; with mode >= 1 the leaves let IOAcceleratorFamily2's own
@@ -304,7 +304,7 @@ static struct {
     uint32_t mode, lastStatus;
     uint64_t validate, perform, submit, isComplete, census, planes;
     uint64_t copyOk, copyRefused, lastCopySt, lastPlaneW, lastPlaneH, lastPhys, lastLen, lastUs;
-    // 0.0.373 - THE READBACK BUCKET. Through 0.0.372 a present whose status was kScanStReadback (11) was
+    // THE READBACK BUCKET. Through 0.0.372 a present whose status was kScanStReadback (11) was
     // counted in copyRefused, and it is NOT a refusal: the copy was built, submitted and FENCED, the pixels reached
     // the scanout, and what disagreed was OUR OWN detile-equation verification of rows 0 and h-1 afterwards. arm3
     // paid for that: the run reported "presents ok 6 / refused 1" against fifteen real SDMA tiled copies,
@@ -312,31 +312,31 @@ static struct {
     // own name and its own counter; `delivered` is copyOk + copyReadback, and copyRefused means what it says - the
     // copy was never made. ('s defect, closed.)
     uint64_t copyReadback;
-    // 0.0.412: force a swizzle-3 plane down the EXISTING linear row path (the one swizzle 0 already
+    // Force a swizzle-3 plane down the EXISTING linear row path (the one swizzle 0 already
     // uses). DEFAULT 0, set only by `pipeshim 4`, cleared by every other argument, so 0.0.411's tiled call is untouched.
     uint32_t forceLinear;
-    // 0.0.416 (an internal design note, G3): prepend the SDMA GCR_REQ (GL2 write-back + invalidate) to the same
+    // (G3) prepend the SDMA GCR_REQ (GL2 write-back + invalidate) to the same
     // submission as the tiled copy. DEFAULT 0, set only by `pipeshim 5`, cleared by every other argument, so ARG 2
     // (and every pre-0.0.416 caller) emits exactly the 0.0.415 packet.
     uint32_t gcr;
-    // 0.0.412: how many map lines this boot has printed, and the content token of the last one. The
+    // How many map lines this boot has printed, and the content token of the last one. The
     // token is the presented plane's VRAM offset (`phys`), which the present path already reads. Bounded by the pure
     // N48_DPG_VERIFY_BUDGET; a re-assert of the same mode does NOT reset either field.
     uint32_t verifyRuns;
     uint64_t lastVerifyToken;
     uint32_t logged;
-    uint32_t descLogged;       // 0.0.345: the arrangement line, first four presents only
-    uint32_t beats;            // 0.0.348: the HEARTBEAT, one line every 25th present, budget 40 - see dpg_perform
-    // 0.0.373: what the LAST heartbeat printed, so `pipeshimread` can say what it is - a snapshot taken at the instant
+    uint32_t descLogged;       // The arrangement line, first four presents only
+    uint32_t beats;            // The HEARTBEAT, one line every 25th present, budget 40 - see dpg_perform
+    // What the LAST heartbeat printed, so `pipeshimread` can say what it is - a snapshot taken at the instant
     // of the read - and print the boot's own last word beside it instead of in place of it.
     uint64_t beatUs, beatPerform, beatOk, beatRefused, beatReadback;
 } gSh {};
 
-// 0.0.373: the bucketing rule itself is display_pipe_guard.h's n48_dpg_present_bucket - pure, host-tested
+// The bucketing rule itself is display_pipe_guard.h's n48_dpg_present_bucket - pure, host-tested
 // with a planted defect (tests/gfx_keystone_test.cpp), and the SAME header the kext compiles. This file only counts.
 
 // =====================================================================================================================
-// G. Route A (0.0.295) — the kext object slot 267 returns + the identity-gated resource slot-46 (prepare) guard.
+// G. Route A — the kext object slot 267 returns + the identity-gated resource slot-46 (prepare) guard.
 //    DEFAULT OFF (gRa.mode 0 = exactly 0.0.294): allocates nothing and swaps nothing until `routea 1`. See
 //    display_pipe_guard.h for the CONFIRMED field/slot spec and an internal review note for why.
 //
@@ -360,7 +360,7 @@ typedef bool     (*RaPrepareFn)(void *self);                          // AMDAcce
 typedef uint64_t (*RaPhysSegFn)(void *self, uint64_t idx, uint64_t *span);
 
 static struct {
-    uint32_t armed, mode, lastStatus;                                 // mode 0 off (0.0.294), 1 route A active
+    uint32_t armed, mode, lastStatus;                                 // mode 0 off, 1 route A active
     uintptr_t slide;
     uint32_t pipes;
     uint64_t phys, len;                                               // scanout placement the object advertises (Console,*)
@@ -477,7 +477,7 @@ static bool shim_plane_placement(void *res, uint64_t *physOut, uint64_t *lenOut,
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 0.0.344  — THE SOURCE ARRANGEMENT PROBE. ONE SHOT, LOG ONLY, and it runs BEFORE the copy, so it
+// THE SOURCE ARRANGEMENT PROBE. ONE SHOT, LOG ONLY, and it runs BEFORE the copy, so it
 // cannot change one byte of what the copy moves. It answers one question: is WindowServer's composited surface LINEAR
 // (what our row-by-row COPY_LINEAR assumes) or TILED (swizzled) — and if tiled, which mode.
 //
@@ -562,7 +562,7 @@ static void dpg_probe_row(const char *what, uint64_t off, uint32_t dwords) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 0.0.348 (notes sections 722-723) — THE LAYOUT DISCRIMINATOR. ONE 64 KiB block of the LIVE composited surface, read
+// (notes sections 722-723) THE LAYOUT DISCRIMINATOR. ONE 64 KiB block of the LIVE composited surface, read
 // through the MM window and analysed for WHICH ADDRESS BIT IS WHICH IMAGE STEP. Read-only, before the copy, no new
 // packet, no new register write, nothing about the copy changed.
 //
@@ -747,7 +747,7 @@ static void dpg_tv_scan(void) {
            b1a, b1b, (unsigned long long)b1v, b2a, b2b, (unsigned long long)b2v, b3a, b3b, (unsigned long long)b3v);
 }
 
-// 0.0.349  — THE BLOCK CENSUS, and it exists because `lay1` measured something nobody predicted:
+// THE BLOCK CENSUS, and it exists because `lay1` measured something nobody predicted:
 // the 4 KiB of the live surface it dumped is EXACTLY an affine function of its own address over GF(2) — 0 of 1024
 // dwords mismatch the prediction v[i] = v[0] XOR (bit k of i) . (v[1<<k] XOR v[0]). No photograph, no desktop, no
 // composited window is an affine function of its address. So block 67 of Apple's surface held a synthetic,
@@ -939,7 +939,7 @@ static void dpg_probe_layout(uint64_t phys, uint64_t len, uint32_t surfW, uint32
 }
 
 static bool gProbeDone = false;
-// 0.0.344: the shim's present asked for the readback exactly once. 0.0.412: replaced by the per-content
+// The shim's present asked for the readback exactly once. 0.0.412: replaced by the per-content
 // token gate below (`gSh.verifyRuns` / `gSh.lastVerifyToken`), bounded by N48_DPG_VERIFY_BUDGET; see display_pipe_guard.h.
 static void dpg_probe_source(void *res, uint64_t phys, uint64_t len, uint32_t pw, uint32_t ph, uint32_t stride) {
     if (gProbeDone || !dpg_kptr(res) || !pw || !ph || !stride) return;
@@ -999,7 +999,7 @@ static void dpg_probe_source(void *res, uint64_t phys, uint64_t len, uint32_t pw
            okB ? "ok" : "REFUSED", diff, a[0], b[0]);
 }
 
-// 0.0.345 — THE ARRANGEMENT, read from the resource exactly the way Apple's own setupHwCBRegs reads it,
+// THE ARRANGEMENT, read from the resource exactly the way Apple's own setupHwCBRegs reads it,
 // so the numbers we hand SDMA are the numbers the CB was programmed with and nothing is guessed.
 //
 // CONFIRMED from com.apple.kext.AMDRadeonX6000 (addresses + bytes), AMDGFX10Resource::setupHwCBRegs @0xbdf90c6:
@@ -1059,7 +1059,7 @@ static void *dpg_initFb(void *self, uint32_t idx, void *res) {
     gPg.initFb++;
     // Route A (active only when armed): return the kext-owned object and set readiness ourselves, but ONLY for a guarded
     // pipe whose +0xe0 is exactly the resource init just handed us. Anything unexpected falls through to the safety
-    // core's NULL, which is the default (0.0.294) behaviour.
+    // core's NULL, which is the default behaviour.
     if (gRa.mode) {
         for (unsigned i = 0; i < kDpgMaxPipes; i++) {
             if (gPg.pipe[i] == self && gRa.obj[i] && res == gRa.res[i] &&
@@ -1087,7 +1087,7 @@ static void dpg_destroyFb(void *self, uint32_t idx, void *res) {
     gPg.destroyFb++;
     if (gPg.origDestroy) gPg.origDestroy(self, idx, res);
 }
-// 0.0.329 : these two were counting stubs that NEVER called Apple's original. Slot 273 is what arms
+// These two were counting stubs that NEVER called Apple's original. Slot 273 is what arms
 // the interrupt driving IOAccelDisplayPipe::event_interrupt_gated (0x145ce7ea) - the only path that reaches
 // validateTransaction/performTransaction. Swallowing it would have hidden the first call we ever received. The chain is
 // address-guarded exactly like every other Apple function we call; a failed guard counts and does NOT call.
@@ -1147,7 +1147,7 @@ static uint32_t dpg_perform(void *self, void *txn) {
                opts, arr, kShimPlaneStride);
     uint64_t phys = 0, len = 0; uint32_t pw = 0, ph = 0, stride = 0; const char *why = "no plane";
     bool have = false;
-    void *planeRes = nullptr;                 // 0.0.344: entry 0's IOAccelResource2, for the arrangement probe
+    void *planeRes = nullptr;                 // Entry 0's IOAccelResource2, for the arrangement probe
     for (uint32_t i = 0; i < n; i++) {
         const char *e = static_cast<const char *>(arr) + (size_t)i * kShimPlaneStride;
         void *res = *reinterpret_cast<void *const *>(e + 0x30);
@@ -1168,8 +1168,8 @@ static uint32_t dpg_perform(void *self, void *txn) {
         }
     }
     gSh.lastPlaneW = pw; gSh.lastPlaneH = ph; gSh.lastPhys = phys; gSh.lastLen = len;
-    // 0.0.344: the arrangement probe, ONE SHOT, before anything is copied and in BOTH modes. It only reads.
-    // 0.0.348: and the layout discriminator, TWO shots (one per double-buffer), also read-only and also before the copy.
+    // The arrangement probe, ONE SHOT, before anything is copied and in BOTH modes. It only reads.
+    // And the layout discriminator, TWO shots (one per double-buffer), also read-only and also before the copy.
     if (have) { dpg_probe_source(planeRes, phys, len, pw, ph, stride); dpg_probe_layout(phys, len, pw, ph);
                 dpg_probe_watch(phys); }
     if (gSh.mode < 2) return 0;           // census only: present nothing
@@ -1178,7 +1178,7 @@ static uint32_t dpg_perform(void *self, void *txn) {
         if (log) DPGLOG("pipeshim: present REFUSED - plane 0 has no usable VRAM placement (%s)", why);
         return 0;
     }
-    // 0.0.345: WHICH COPY. CONFIRMED this surface is tiled, so the row copy that ran here through
+    // WHICH COPY. CONFIRMED this surface is tiled, so the row copy that ran here through
     // 0.0.344 could never produce a correct frame from it. The arrangement decides, and it is read from the resource,
     // not assumed: swizzle 3 (ADDR3_64KB_2D, what Apple's 27 becomes after our own register translation) takes the
     // COPY_TILED_SUB_WINDOW detile; swizzle 0 (ADDR3_LINEAR) keeps the proven row path; anything else is REFUSED
@@ -1200,11 +1200,11 @@ static uint32_t dpg_perform(void *self, void *txn) {
         gSh.copyRefused++; gSh.lastCopySt = 0xfffffffeu;
         return 0;
     }
-    // build 0.0.516 (switch 73, gfx_present73.h;  (a),): ON, the copy is made only when plane 0's last P
+    // (switch 73, gfx_present73.h;  (a)) ON, the copy is made only when plane 0's last P
     // COMMITTED (keyed by `phys`, this plane's VRAM offset); anything else HOLDS it - no copy, no readback, the glass keeps its
     // last delivered picture - counted and reported by `gfxneuter 73`. OFF (the default) this is one call answering 0 and the
     // present below is 0.0.515's, byte for byte.
-    // build 0.0.538 (switch 95, gfx_p95.h;  PLAN item 2): ON (with 73 ON), hw_p95_present asks switch 73's SAME
+    // (switch 95, gfx_p95.h;  PLAN item 2) ON (with 73 ON), hw_p95_present asks switch 73's SAME
     // question for this plane and, when 73 holds it, may REPLAY a remembered held present whose P has COMMITTED since: it then
     // swaps the copy's source and geometry below to that plane's (the same copy path, the same locks). OFF: 0.0.537's question.
     if (n48::hw_p95_on()) {
@@ -1225,11 +1225,11 @@ static uint32_t dpg_perform(void *self, void *txn) {
     // token gate and the bound are the pure n48_dpg_verify_due (display_pipe_guard.h), host-tested.
     const bool verifyNow = n48_dpg_verify_due(phys, gSh.lastVerifyToken, gSh.verifyRuns) != 0;
     if (verifyNow) { gSh.lastVerifyToken = phys; gSh.verifyRuns++; }
-    // 0.0.412: `pipeshim 4` forces a swizzle-3 plane down the EXISTING linear row copy — the SAME
+    // `pipeshim 4` forces a swizzle-3 plane down the EXISTING linear row copy — the SAME
     // navi48_scanout_copy_vram call the swizzle-0 branch already makes, with the same arguments (pw/ph/stride) and the
     // same destination. No new copy mechanism, no new destination. DEFAULT OFF: gSh.forceLinear is 0 for every other
     // argument, so with S1 off this is 0.0.411's tiled call, byte for byte.
-    // 0.0.416 (an internal design note, G3): ARG 5 is a TILED copy with the GCR_REQ in the same submission. It
+    // (G3) ARG 5 is a TILED copy with the GCR_REQ in the same submission. It
     // is meaningful only for the tiled path (there is no COPY_TILED_SUB_WINDOW on the linear path, and the live
     // plane is swizzle 3); gSh.gcr is reported in the control line either way.
     const bool linearCopy = (swz != 3u) || (gSh.forceLinear != 0u);
@@ -1247,7 +1247,7 @@ static uint32_t dpg_perform(void *self, void *txn) {
         ? navi48_scanout_copy_tiled(phys, len, surfW, surfH, swz, 0, 0, pw, ph, cv, 11, verifyNow, gSh.gcr != 0u)
         : navi48_scanout_copy_vram(phys, len, pw, ph, stride, 0, 0, pw, ph, cv, 11, verifyNow);
     gSh.lastCopySt = cst; gSh.lastUs = cv[4];
-    // 0.0.373: three buckets, not two. Status 0 is a clean copy; kScanStReadback is a copy that HAPPENED
+    // Three buckets, not two. Status 0 is a clean copy; kScanStReadback is a copy that HAPPENED
     // and whose post-hoc verification disagreed (the pixels are on the glass either way); anything else is a copy that
     // was not made. Nothing else about the present path changes.
     switch (n48_dpg_present_bucket(cst)) {
@@ -1258,7 +1258,7 @@ static uint32_t dpg_perform(void *self, void *txn) {
     // build 0.0.521 Part E (switch 73, gfx_present73.h): a copy that HAPPENED (clean or readback) put the P that 73 let through
     // on the glass: later copies must carry a NEWER P (monotonic). A copy not made changes nothing. OFF: one load.
     if (n48::hw_p73_on() && n48_dpg_present_bucket(cst) != N48_DPG_PRESENT_REFUSED) n48::hw_p73_delivered();
-    // build 0.0.539: a replay chosen at THIS present is re-checked now that its copy returned (the
+    // A replay chosen at THIS present is re-checked now that its copy returned (the
     // slot's seq, state and gate stamp against the pick's; a race counted and logged). Nothing pending: one load. Log-only.
     n48::hw_p95_after_copy(gSh.perform, n48_dpg_present_bucket(cst) != N48_DPG_PRESENT_REFUSED ? 1u : 0u);
     if (log || verifyNow)
@@ -1269,11 +1269,11 @@ static uint32_t dpg_perform(void *self, void *txn) {
                            : (swz == 3u ? "linear (FORCED - S1, one packet per row)" : "linear (one packet per row)"),
                (unsigned long long)phys, pw, ph, stride, surfW, surfH, swz, cst, (unsigned long long)cv[1],
                (unsigned long long)cv[4]);
-    // 0.0.348 — THE HEARTBEAT, and it closes a named instrument gap, not a hunch. The user watched `tile4` do "3 frames,
+    // THE HEARTBEAT, and it closes a named instrument gap, not a hunch. The user watched `tile4` do "3 frames,
     // then nothing for 10 s, then bursts of ~10 frames a second apart, then stuck, then dead", and EVERY counter the
     // shim had stopped at the 24-line census budget, so the burst phase was invisible. One line every 5th present, 60
     // of them (presents 5..300), each stamped with the uptime and the running totals: log only, nothing else changes.
-    // 0.0.349: every 5th, not every 25th - lay1 reached present 17 in its whole armed window and fired none.
+    // Every 5th, not every 25th - lay1 reached present 17 in its whole armed window and fired none.
     if ((gSh.perform % 5ull) == 0ull && gSh.beats < 60u) {
         gSh.beats++;
         gSh.beatUs = dpg_now_us(); gSh.beatPerform = gSh.perform;
@@ -1395,7 +1395,7 @@ static uint32_t dpg_arm_locked() {
         return 9;
     }
     gPg.origDestroy = reinterpret_cast<DpgDestroyFbFn>(pvt[0][268]);
-    // 0.0.329: keep 273/274 so the stubs can chain. dpg_vt_matches has already proven both name their static target at
+    // Keep 273/274 so the stubs can chain. dpg_vt_matches has already proven both name their static target at
     // this slide; gPg.slide is set below, BEFORE the vptr swap, so a hook can never run with a stale slide.
     gPg.origEnableIrq  = reinterpret_cast<DpgIrqFn>(pvt[0][273]);
     gPg.origDisableIrq = reinterpret_cast<DpgIrqFn>(pvt[0][274]);
@@ -1431,7 +1431,7 @@ static uint32_t dpg_arm_locked() {
     const bool coreOk = (pipesOk == fbCount && dispOk == fbCount);
     // Extend the safety core to the AMD event machine (accel+0x380) before any driven transaction (this session's brief).
     // A census failure fails the whole arm, with its own status, so a T-compose is never run against an unproven machine.
-    // 0.0.291: `emcensus 2` (gEmDisarm) SKIPS the census wrap - accel+0x380 keeps its native IAF2 vtable - while the rest
+    // `emcensus 2` (gEmDisarm) SKIPS the census wrap - accel+0x380 keeps its native IAF2 vtable - while the rest
     // of the safety core arms exactly as before. The arm then succeeds on coreOk alone; navi48_pipeguard_armed_all waives
     // the em-verified requirement for the same reason. This isolates cause 2 without weakening a single refusal.
     uint32_t emSt = 0;
@@ -1469,9 +1469,9 @@ bool navi48_pipeguard_armed_all(void) {
 // framebuffers << 32, [3] initFramebufferResource refused | destroy passed << 32, [4] enable | disable transaction interrupt << 32,
 // [5] validate, [6] perform, [7] isComplete | submit << 32, [8] begin | signal << 32, [9] flips refused,
 // [10] pipe[0] state: +0x298 active | +0x282 defer << 8 | +0x284 fb index << 16 | accel+0xc78 bit1 << 32 | user client << 33 |
-//      framebuffer is RDNA4FB << 34 | (0.0.334) +0xd8 vbl cookie non-NULL << 35 | +0x2a0 vbl refcount << 36 (8 bits) |
+//      framebuffer is RDNA4FB << 34 | +0xd8 vbl cookie non-NULL << 35 | +0x2a0 vbl refcount << 36 (8 bits) |
 //      +0x281 txn-over-vbl << 44 | +0x2a4 TransactIR << 45 (16 bits) | +0x258 head non-NULL << 61 |
-//      (0.0.335) notify list NOT EMPTY (tail != &head) << 62 | +0x248 Pending or +0x250 Live non-NULL << 63,
+//  notify list NOT EMPTY (tail != &head) << 62 | +0x248 Pending or +0x250 Live non-NULL << 63,
 //      [11] WRITE_DATA walked | DCN writes << 32, [12] DCN writes NOPed | mismatches << 32.
 uint32_t navi48_pipeguard_control(uint64_t arg, uint64_t *out, unsigned count) {
     dpg_lock_init();
@@ -1520,7 +1520,7 @@ uint32_t navi48_pipeguard_control(uint64_t arg, uint64_t *out, unsigned count) {
                 DPGLOG("pipeguard: pipe[0] %p: +0x298 active %u, +0x282 defer %u, +0x284 fb index %u, +0xe8 user client %p, +0x98 "
                        "framebuffer %p (%s); accel+0xc78 %#x (bit 1 enableAccelerator %u); display machine framebuffers %u",
                        p, active, defer, fbi, uc, fb, dpg_class(fb), c78, (c78 >> 1) & 1, fbc);
-                // 0.0.334  — READ ONLY, no write anywhere in this block.
+                // READ ONLY, no write anywhere in this block.
                 // `request_notify` (user-client selector 3) is IOAccelDisplayPipeRequestVBLNotifyCallback: an
                 // asynchronous ONE-SHOT vertical-blank registration. s_request_notify 0x145d1e3e -> requestNotify
                 // 0x145d2c0a -> request_notify_gated 0x145cfd34 links the request onto pipe+0x258/+0x260 and, if
@@ -1542,7 +1542,7 @@ uint32_t navi48_pipeguard_control(uint64_t arg, uint64_t *out, unsigned count) {
                 const uint32_t vblRc  = *reinterpret_cast<const uint32_t *>(pc + 0x2a0);
                 const uint8_t  txnVbl = (uint8_t)pc[0x281];
                 const uint32_t latch  = *reinterpret_cast<const uint32_t *>(pc + 0x2a4);
-                // 0.0.335: the list at +0x258/+0x260 is a TAILQ whose EMPTY form is tail == &head. 0.0.334 called that
+                // The list at +0x258/+0x260 is a TAILQ whose EMPTY form is tail == &head. 0.0.334 called that
                 // "a request IS queued" because it only tested the pointers for non-NULL; the pointers it printed were
                 // right and the adjective was wrong. Decide it from the address, and carry the Pending/Live pair too -
                 // Apple's own field names, from the `triage` format string at 0x145e2aeb, never read on this project.
@@ -1575,7 +1575,7 @@ uint32_t navi48_pipeguard_control(uint64_t arg, uint64_t *out, unsigned count) {
         (uint64_t)gPg.pipes | ((uint64_t)gPg.displays << 16) | ((uint64_t)gPg.fbCount << 32) |
             ((uint64_t)(emTotal & 0xffffu) << 48),
         gPg.initFb | (gPg.destroyFb << 32), gPg.enableIrq | (gPg.disableIrq << 32),
-        // 0.0.337: these two were printed by navi48test as "REFUSED validate/perform" and they are
+        // These two were printed by navi48test as "REFUSED validate/perform" and they are
         // nothing of the kind — `gPg.validate` / `gPg.perform` increment at the TOP of dpg_validate / dpg_perform,
         // BEFORE the `if (!gSh.mode)` refusal test, so they are ENTRY counts. With the shim armed every one of them
         // is an acceptance and the word REFUSED inverts the truth; says the same thing in prose and the printer
@@ -1610,7 +1610,7 @@ uint32_t navi48_pipeguard_control(uint64_t arg, uint64_t *out, unsigned count) {
     return st;
 }
 
-// action 72 `emcensus [0|1|2]` (0.0.291): the event-machine census policy toggle, project convention
+// action 72 `emcensus [0|1|2]`: the event-machine census policy toggle, project convention
 // (1 arm, 2 disarm, 0/none read). It ONLY sets gEmDisarm and ONLY when the safety core is not yet armed (the wrap
 // decision is made once, at arm time); a change under a live arm is refused (status 1) so the reported policy never
 // disagrees with what actually armed. Reads always work and also report the per-slot census hit breakdown, so the
@@ -1653,7 +1653,7 @@ uint32_t navi48_emcensus_control(uint64_t arg, uint64_t *out, unsigned count) {
 // B. The AGDC nub
 // =====================================================================================================================
 // Static (unslid) addresses in com.apple.AppleGraphicsDeviceControl, System KC, CONFIRMED from the bytes:
-// 0.1.120: the addresses come from the running macOS's profile (amd/n48_kc_profile_pure.h): macOS 26 25G241 or macOS 27.2 26B123, picked from
+// The addresses come from the running macOS's profile (amd/n48_kc_profile_pure.h): macOS 26 25G241 or macOS 27.2 26B123, picked from
 // the kernel's Darwin major version. The names stay the constants they were; the checks below still refuse any layout that is not the profile's.
 static const n48kc::AgdcProfile &agp() { return n48kc::pick(version_major); }
 #define kAgdcGMetaClass    (static_cast<uintptr_t>(agp().gMeta))   // AppleGraphicsDeviceControl::gMetaClass
@@ -1693,13 +1693,13 @@ static struct {
     // is 0x921, bit 1 is 0x980, bit 2 is a 0x711 whose type was not a single bit. Once set, never dumped again,
     // so this is once per boot per reply and costs nothing after the first acquire round.
     uint32_t dumped711, dumpedCmd;
-    // The AGDC hold (0.0.322): holdMs is the armed duration (0 = disarmed), holdFired the one-shot
+    // The AGDC hold: holdMs is the armed duration (0 = disarmed), holdFired the one-shot
     // latch SET BEFORE THE SLEEP, holdEntered/holdSkipped the counters that make a hold that never entered
     // distinguishable from one that entered and did nothing.
     uint32_t holdMs, holdFired, holdEntered, holdSkipped;
     AgdcD2Fn d2; AgdcOpDeleteFn opDelete;
 } gAg {};
-// 0.0.659 (M6): the list the 0x980 reply declares when the navi48-m6 latch is ON and the native route built it: nfb framebuffers (the DP first, then the monitor B, then the monitor A), inst[i] = the instance of list entry i. nfb is 0 otherwise and the
+// The list the 0x980 reply declares when the navi48-m6 latch is ON and the native route built it: nfb framebuffers (the DP first, then the monitor B, then the monitor A), inst[i] = the instance of list entry i. nfb is 0 otherwise and the
 // 0.0.658 single-framebuffer answers are used byte for byte. fbObj[i] are the references that keep the listed framebuffers alive (the reply declares their pointers for the life of the AGDC object).
 static n48m6::AgdcList gAgm {};
 static IOService *gAgmObj[n48m6::kInstCount];
@@ -1755,7 +1755,7 @@ static __attribute__((noinline)) void agdc_endpoint(uint32_t *w, uint32_t *h) {
 // build 0.0.514 B2: getLinkConfig's reply. The timing is the lit OTG's raster (n48dcn::liveRaster:
 // read-only; clock and porches from the sink's EDID row with the same totals) when that raster IS this endpoint - a native
 // framebuffer - else 0.0.513's CEA 1080p blanking. At 1920x1080 no register is read and the reply is 0.0.513's byte for byte.
-// build 0.0.515: the decision is display_pipe_guard.h's n48_agdc_link_timing (1080p never reads a
+// The decision is display_pipe_guard.h's n48_agdc_link_timing (1080p never reads a
 // register); the reader is n48dcn::liveRaster, which now reads through the read-only device built at start(), not bind's.
 static uint32_t agdc_live_raster(void *ctx, n48_agdc_raster *lr) {
     (void)ctx;
@@ -1774,10 +1774,10 @@ static __attribute__((noinline)) uint32_t agdc_link_config(uint8_t *out, size_t 
     return kr;
 }
 void navi48_agdc_m6_stat(uint64_t o[8]) {
-    o[0] = gAgm.lastNfb; o[1] = gAgm.n921; o[2] = gAgm.n711; o[3] = gAgm.lastEp; o[4] = gAgm.nfb; o[5] = gAgm.nOor; o[6] = gAgm.lastOor; o[7] = 0;     // 0.0.660: o[5] / o[6] = the 0x921 / 0x711 endpoint dwords outside the 0x980 list, and the last one
+    o[0] = gAgm.lastNfb; o[1] = gAgm.n921; o[2] = gAgm.n711; o[3] = gAgm.lastEp; o[4] = gAgm.nfb; o[5] = gAgm.nOor; o[6] = gAgm.lastOor; o[7] = 0;     // O[5] / o[6] = the 0x921 / 0x711 endpoint dwords outside the 0x980 list, and the last one
 }
 
-// 0.0.662 (Stage 2, item 10): the 0x921 / 0x711 replies per instance, the bitmask of endpoint dwords seen, nfb, the out-of-range count and the last endpoint (m6stat page 4)
+// (Stage 2, item 10) the 0x921 / 0x711 replies per instance, the bitmask of endpoint dwords seen, nfb, the out-of-range count and the last endpoint (m6stat page 4)
 void navi48_agdc_m6_stat2(uint64_t o[12]) {
     for (unsigned i = 0; i < n48m6::kInstCount; ++i) { o[i] = gAgm.n921i[i]; o[3 + i] = gAgm.n711i[i]; }
     o[6] = gAgm.epSeen; o[7] = gAgm.nfb; o[8] = gAgm.nOor; o[9] = gAgm.lastEp; o[10] = 0; o[11] = 0;
@@ -1788,7 +1788,7 @@ static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigne
     (void)in; (void)inLen; (void)args;
     gAg.calls++;
     agdc_count_cmd(cmd);
-    // ---- the one-shot hold (0.0.322). Reply bytes are untouched; only this thread is delayed. ----
+    // ---- the one-shot hold. Reply bytes are untouched; only this thread is delayed. ----
     // FAILS CLOSED: n48_agdc_hold_ms returns 0 for anything that is not a positively identified WindowServer,
     // because this same handler is called from AGDC::start (0x13d3c40e / 0x13d3c44f) in IOKit matching context,
     // where a stall would hold device matching. An unknown caller behaves exactly like "not WindowServer".
@@ -1813,7 +1813,7 @@ static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigne
     }
     uint32_t kr = 0xe00002c7u;   // kIOReturnUnsupported
     const size_t len = outLen ? (size_t)*outLen : 0;
-    // 0.0.659 (M6): with several framebuffers listed (the latch ON) the 0x980 / 0x921 / 0x711 replies are answered PER ENDPOINT by n48m6::agdc_answer (host-tested over the same code); false = the DP's endpoint: the 0.0.658 branches below.
+    // With several framebuffers listed (the latch ON) the 0x980 / 0x921 / 0x711 replies are answered PER ENDPOINT by n48m6::agdc_answer (host-tested over the same code); false = the DP's endpoint: the 0.0.658 branches below.
     const uint64_t oor0 = gAgm.nOor;
     {   // roadmap-4k160 873 (S3c step 3): the monitor A's answers follow the raster its pipe was brought up with (software facts only: no register is read)
         uint32_t br[9];
@@ -1860,7 +1860,7 @@ static uint32_t agdc_vendor(void *self, uint32_t cmd, unsigned long *in, unsigne
         // build 0.0.514 B1: gRa, else the LIVE Console,Width/Height, else 1920x1080.
         uint32_t w = 0u, h = 0u;
         agdc_endpoint(&w, &h);
-        // 0.0.996 (HDR stage 3): ARGB2101010 is listed too when RDNA4FB's 10-bit switch is on (asked at every gather; a gather happens at
+        // (HDR stage 3) ARGB2101010 is listed too when RDNA4FB's 10-bit switch is on (asked at every gather; a gather happens at
         // WindowServer start and on display changes).
         const bool deep = capType == N48_AGDC_SCALER_TYPE && n48dcn::hdrDeepAdvertise();
         if (deep && !(gAg.dumpedCmd & 0x80u)) { gAg.dumpedCmd |= 0x80u; DPGLOG("agdc: 0x711 scaler formats: ARGB8888 + ARGB2101010 (10-bit desktop advertised)"); }
@@ -1901,7 +1901,7 @@ static bool agdc_bytes(uintptr_t fn, const uint8_t *want, size_t n) {
     return memcmp(reinterpret_cast<const uint8_t *>(fn), want, n) == 0;
 }
 
-// 0.0.332  — THE DECLARED-IDENTITY PROBE. LOG ONLY: nothing here writes a byte, a register or a
+// THE DECLARED-IDENTITY PROBE. LOG ONLY: nothing here writes a byte, a register or a
 // reply field; it only reads and prints.
 //
 // Our `0x980` reply hands Apple raw kernel POINTERS (display_pipe_guard.h: +0x34 = pci, +0x3c+8*i = fbs[i]) and
@@ -2096,7 +2096,7 @@ uint32_t navi48_agdc_control(uint64_t arg, uint64_t *out, unsigned count) {
 struct AgdcNativeEnv {
     IOService *fb = nullptr;            // the lookup's reference: kept by gAg on success (the AGDC reply declares this pointer for the life of the object), dropped otherwise
     IOService *pci = nullptr, *provider = nullptr;
-    IOService *mfb[n48m6::kInstCount] = { nullptr, nullptr, nullptr };   // 0.0.659 (M6): the framebuffer of each published display nub (RETAINED); mn > 1 only with the latch ON and at least one nub published
+    IOService *mfb[n48m6::kInstCount] = { nullptr, nullptr, nullptr };   // The framebuffer of each published display nub (RETAINED); mn > 1 only with the latch ON and at least one nub published
     uint32_t mn = 0;
     static const OSMetaClass *meta(const char *name) {
         const OSSymbol *nm = OSSymbol::withCString(name);
@@ -2132,19 +2132,19 @@ struct AgdcNativeEnv {
         if (ok && n48m6_latched_on()) ok = collect_m6();
         return ok;
     }
-    // 0.0.659 (M6): with the latch ON the list is the DP plus the framebuffer of every PUBLISHED display nub (the monitor B first, then the monitor A: display index order). A published nub whose framebuffer has not started yet
+    // With the latch ON the list is the DP plus the framebuffer of every PUBLISHED display nub (the monitor B first, then the monitor A: display index order). A published nub whose framebuffer has not started yet
     // is a refusal (the list would disagree with the display machine's pipes), never a shorter list.
-    // 0.0.660 (T1): the decision lives in n48m6::collect_flow (host-tested over a fake of exactly these three members): a published nub whose framebuffer has not started REFUSES, a missing nub is skipped.
+    // (T1) the decision lives in n48m6::collect_flow (host-tested over a fake of exactly these three members): a published nub whose framebuffer has not started REFUSES, a missing nub is skipped.
     bool nub_published(uint32_t inst) { return n48fb_nub_exists_idx(n48m6::index_of_inst(inst)); }
     bool fb_started(uint32_t inst) { mfb[inst] = Navi48DisplayNub::framebufferOf(n48m6::index_of_inst(inst)); return mfb[inst] != nullptr; }
     void refuse(uint32_t inst) { DPGLOG("agdc: native: REFUSED - the display nub of index %u is published but its framebuffer has not started", n48m6::index_of_inst(inst)); }
     bool collect_m6() { mn = 1u; return n48m6::collect_flow(*this, &mn); }
     bool wrangler() { return agdc_have_wrangler(); }
     uint32_t build(uint64_t am, uint64_t slide) {
-        if (mn > 1u) {                                                   // 0.0.659 (M6): the list is set BEFORE the object starts (AGDC::start may already ask 0x980)
+        if (mn > 1u) {                                                   // The list is set BEFORE the object starts (AGDC::start may already ask 0x980)
             bool have[n48m6::kInstCount] = { true, mfb[n48m6::kInstMonA] != nullptr, mfb[n48m6::kInstMonB] != nullptr };
             uint32_t order[n48m6::kInstCount];
-            const uint32_t k = n48m6::list_insts(have, order);                 // 0.0.660 (T1): the DP, then the monitor B, then the monitor A (host-tested order)
+            const uint32_t k = n48m6::list_insts(have, order);                 // (T1) the DP, then the monitor B, then the monitor A (host-tested order)
             for (uint32_t j = 0; j < k; ++j) {
                 IOService *o = order[j] == n48m6::kInstDp ? fb : mfb[order[j]];
                 gAgm.fb[j] = reinterpret_cast<uint64_t>(o); gAgm.inst[j] = order[j]; gAgmObj[j] = o;
@@ -2308,7 +2308,7 @@ static uint64_t dpg_now_us() {
     return ns / 1000u;
 }
 
-// 0.0.287: the scanout range as a fresh device descriptor, for Navi48UserClient::clientMemoryForType - so a root
+// The scanout range as a fresh device descriptor, for Navi48UserClient::clientMemoryForType - so a root
 // process can map it with IOConnectMapMemory64 exactly the way CoreDisplay maps kIOFBVRAMMemory (the framebuffer's own user
 // client refuses anything but a "local" task at the login window). viaFramebuffer=true returns RDNA4FB's OWN
 // getVRAMRange descriptor through IOFramebuffer slot 310 (so an armed fbwc wraps it), after the behavioural identity check.
@@ -2333,7 +2333,7 @@ IOMemoryDescriptor *navi48_scanout_descriptor(bool viaFramebuffer) {
 // once, writes the same bytes back three times and keeps the best. out[0] status (0 ok, 1 no RDNA4FB, 2 geometry, 3 alloc),
 // [1] bytes per copy, [2] RAM->RAM KiB/s, [3..7] write KiB/s for options default, 0x100 inhibit, 0x200 write-thru,
 // 0x300 copyback, 0x400 write-combine, [8] the one read's KiB/s, [9..10] 0, [11] ml_io_map (uncached) write KiB/s,
-// [12] ml_io_map_wcomb (write-combine) write KiB/s (0.0.287).
+// [12] ml_io_map_wcomb (write-combine) write KiB/s.
 uint32_t navi48_fbbench(uint64_t arg, uint64_t *out, unsigned count) {
     uint64_t v[13] = { 0 };
     IOService *fb = dpg_find_rdna4fb();
@@ -2391,7 +2391,7 @@ uint32_t navi48_fbbench(uint64_t arg, uint64_t *out, unsigned count) {
             map->release();
             md->release();
         }
-        // 0.0.287: the two kernel mappings whose cache type is not ignored - uncached (WIMG 7) and write-combined (WIMG 6) -
+        // The two kernel mappings whose cache type is not ignored - uncached (WIMG 7) and write-combined (WIMG 6) -
         // mapped once per boot over the whole scanout and kept. Written with the last snapshot read above (the same bytes).
         if (!gBenchUc && !gBenchWc) {
             gBenchBase = base; gBenchLen = len;
@@ -2599,9 +2599,9 @@ uint32_t navi48_fbwc_control(uint64_t arg, uint64_t *out, unsigned count) {
 // E (control) — action 70 `pipeshim [0|1|2|3|4]`
 // =====================================================================================================================
 // 0 turns the shim OFF (the safety core refuses again) and reads; 1 participates and CENSUSES every transaction without
-// presenting anything; 2 additionally copies plane 0 into RDNA4FB's scanout on SDMA0 QUEUE0; 3 (0.0.338) READS AND
+// presenting anything; 2 additionally copies plane 0 into RDNA4FB's scanout on SDMA0 QUEUE0; 3 READS AND
 // CHANGES NOTHING - the argument `accel pipeshim` with no scalar cannot express, because a missing scalar arrives as 0.
-// 4 (0.0.412) is mode 2 with the swizzle-3 plane forced down the EXISTING linear row copy - the same
+// 4 is mode 2 with the swizzle-3 plane forced down the EXISTING linear row copy - the same
 // navi48_scanout_copy_vram call the swizzle-0 path already makes, same arguments, same destination. DEFAULT OFF: 0/1/2
 // clear it (so a swizzle-3 plane is tiled exactly as in 0.0.411), and 3 touches no state.
 // Status: 0 ok, 1 the safety core is not armed on every pipe (the shim lives on ITS vtable copy, so there is nothing to
@@ -2613,7 +2613,7 @@ uint32_t navi48_fbwc_control(uint64_t arg, uint64_t *out, unsigned count) {
 uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
     dpg_lock_init();
     uint32_t st = 0;
-    // 0.0.338: ARGUMENT 3 IS A READ THAT CHANGES NOTHING, and it exists because the thing
+    // ARGUMENT 3 IS A READ THAT CHANGES NOTHING, and it exists because the thing
     // everyone called "the read" was not one. `navi48test accel pipeshim` with no argument passes scalar 0,
     // and 0 is "turn the shim OFF" — so `accel-run.sh`'s `pipeshimread` step, whose own comment says
     // "read: mode, per-slot counts, ring indices", DISARMED THE SHIM every time it ran. Run `mmv1` caught it
@@ -2628,14 +2628,14 @@ uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
     else if ((arg == 2 || arg == 4 || arg == 5) && !navi48_scanout_pc_passed()) st = 3;
     else {
         // ARG 4 is NOT a fourth mode: it is mode 2 plus S1's forced-linear flag. ARG 5 is mode 2 with
-        // the GCR_REQ (an internal design note G3). Every other accepted argument clears both, so the default and
+        // the GCR_REQ. Every other accepted argument clears both, so the default and
         // all pre-0.0.416 callers keep the tiled swizzle-3 call exactly (18 dwords, no GCR).
         IOLockLock(gDpgLock);
         const uint32_t wasLinear = gSh.forceLinear;
         gSh.mode = (arg == 4 || arg == 5) ? 2u : (uint32_t)arg;
         gSh.forceLinear = (arg == 4) ? 1u : 0u;
         gSh.gcr = (arg == 5) ? 1u : 0u;
-        // 0.0.412 (reviewer, + the review's binding 1): ARG 4 RE-OPENS the S2 read-back budget only on the
+        // (reviewer, + the review's binding 1) ARG 4 RE-OPENS the S2 read-back budget only on the
         // 0 -> 1 transition of forceLinear, so the wscompose tick re-asserting 4 every ~3 s cannot make the budget unbounded.
         if (arg == 4 && !wasLinear) { gSh.verifyRuns = 0u; gSh.lastVerifyToken = 0ull; }
         IOLockUnlock(gDpgLock);
@@ -2656,7 +2656,7 @@ uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
                 const uint32_t sub = *reinterpret_cast<const uint32_t *>(pc + 0x23c);
                 const uint32_t ret = *reinterpret_cast<const uint32_t *>(pc + 0x238);
                 ring = (uint64_t)sub | ((uint64_t)ret << 32);
-                // 0.0.331: THE FIVE `transactionEnd` GATES, READ TOGETHER IN ONE PASS.
+                // THE FIVE `transactionEnd` GATES, READ TOGETHER IN ONE PASS.
                 // IOAccelDisplayPipeUserClient2::transactionEnd (external method SELECTOR 8, sDisplayMethodDescs
                 // @ 0x14600950) tests five single bytes and returns kIOReturnNotReady (0xe00002d8) if ANY of them
                 // fails - the code run `sacomp2` saw. They have never been read in one place, so it has never been
@@ -2701,7 +2701,7 @@ uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
             }
         }
     }
-    // 0.0.373: the readback bucket rides in the HIGH 32 bits of `live`, whose low bits 0..6 are the only
+    // The readback bucket rides in the HIGH 32 bits of `live`, whose low bits 0..6 are the only
     // ones the five TXEND booleans use. The ABI is full at 16 scalars (13 extras), so there is no new slot to take.
     live |= ((uint64_t)(gSh.copyReadback > 0xffffffffull ? 0xffffffffull : gSh.copyReadback)) << 32;
     const uint64_t v[13] = {
@@ -2711,7 +2711,7 @@ uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
         (gSh.lastCopySt & 0xffffffffull) | (gSh.lastUs << 32), (gSh.lastPlaneW << 32) | gSh.lastPlaneH, gSh.lastPhys,
         gSh.lastLen, ring, live,
     };
-    // 0.0.412: SPLIT IN TWO. Adding forceLinear and the S2 run count to the single line pushed its worst case
+    // SPLIT IN TWO. Adding forceLinear and the S2 run count to the single line pushed its worst case
     // past the logger's 512-byte buffer (the old one was already at 714 bytes worst case and relied on small live counts);
     // each line below is under 480 body bytes at its maximum argument widths.
     DPGLOG("pipeshim: control %llu -> status %u (0 ok, 1 safety core not armed, 2 ARG out of range, 3 mode 2/4/5 "
@@ -2730,7 +2730,7 @@ uint32_t navi48_pipeshim_control(uint64_t arg, uint64_t *out, unsigned count) {
            (unsigned long long)gSh.copyRefused,
            (unsigned long long)gSh.lastCopySt, (unsigned long long)gSh.lastPlaneW, (unsigned long long)gSh.lastPlaneH,
            (unsigned long long)gSh.lastPhys, (unsigned long long)gSh.lastLen);
-    // 0.0.373 - SAY WHICH IT IS. Every number above is a SNAPSHOT taken at the instant of this read, not
+    // SAY WHICH IT IS. Every number above is a SNAPSHOT taken at the instant of this read, not
     // a boot total: arm3's closing `pipeshimread` said "presents 6 ok / 1 refused" and the boot went on to perform
     // fifteen, of which fourteen were clean and one had its readback disagree. A counter read mid-stream
     // is a snapshot, and the run summary quoted the snapshot as the result. Both are printed now, and the delta

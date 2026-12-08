@@ -1,14 +1,14 @@
 #pragma once
 #include <stdint.h>
 
-// Verb 109 `ufclear <0|2|both> [dry]` (0.0.665): clear the sticky OPTC underflow flag of ODM0 (the DP main) and/or ODM2 (the HDMI secondary) ONCE, so a
+// Verb 109 `ufclear <0|2|both> [dry]`: clear the sticky OPTC underflow flag of ODM0 (the DP main) and/or ODM2 (the HDMI secondary) ONCE, so a
 // later read-only watch can tell WHEN an underflow happens. Nothing else is written: no timing, no plane, no clock, no interrupt enable.
 // The only register write is a read-modify-write of OPTC_UNDERFLOW_CLEAR (bit 12, a write-1 strobe) into ODMn_OPTC_INPUT_GLOBAL_CONTROL - what Linux
 // optc1_clear_optc_underflow and the kext's own disp2 step 1 / mode-trial P1b do. Every write passes write_allowed() (this verb's guard: these two
 // addresses, a value that differs from the value just read in bit 12 only) and THEN the DCN write allowlist (dcn_wreg), unchanged.
 // Refused, before any write: an unreadable register, OPTC_INPUT_SOFT_RESET set (the RMW would write the reset back), the main OTG0 totals not the saved
 // 4K60 (3999/2221), a disp2 call or a mode trial running. A strobe that reads back set is written back 0 once (a level would blind the detector), as P1b.
-// 0.0.675: target `hubp0` (arg bit 2, ALONE - never combined with the ODM targets, the out layout holds two targets): the main HUBP0's sticky
+// Target `hubp0` (arg bit 2, ALONE - never combined with the ODM targets, the out layout holds two targets): the main HUBP0's sticky
 // HUBP_UNDERFLOW_STATUS [30:28] (DCHUBP_CNTL, abs 0x3AB4) cleared ONCE by HUBP_UNDERFLOW_CLEAR (bit 31) - what Linux hubp1_clear_underflow writes. Linux
 // leaves bit 31 set; here, as for the OPTC strobe, a bit 31 that reads back set is written back 0 once, so the status stays a live detector (the HDMI
 // measure health rule reads it). Refused before any write: unreadable, HUBP_SOFT_RESET (bit 2) set, HUBP_TIMEOUT_STATUS_CLEAR (bit 26) or bit 31 already

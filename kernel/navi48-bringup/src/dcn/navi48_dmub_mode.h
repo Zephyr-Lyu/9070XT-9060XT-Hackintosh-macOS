@@ -23,7 +23,7 @@ inline bool firmware(uint32_t mode, const dcn41_dmub_state &st) {
   return false;
 }
 // DpTransport::begin and the selector-30 readiness check.
-// 0.1.122: nearEnd = the caller is about to CARRY the pre-OS ring over its end (reserve() below), so the free-room margin is not asked.
+// nearEnd = the caller is about to CARRY the pre-OS ring over its end (reserve() below), so the free-room margin is not asked.
 inline bool acceptBegin(uint32_t mode, const dcn41_dmub_state &st, const DalRing &dal, bool nearEnd = false) {
   // 832: the free-room margin is a pre-OS rule only; the DAL firmware's ring wraps (see n48dpringreturn::wraps).
   if (!firmware(mode, st) || st.ring_addr < st.fb_base_mc || st.inbox1_wptr >= st.inbox1_size || (st.inbox1_wptr & 63u) ||

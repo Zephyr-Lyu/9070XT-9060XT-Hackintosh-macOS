@@ -31,7 +31,7 @@
 #define N48_MMT_D_IB       9u   // the IB gather's gfxc_read (IB bodies are host memory: the MM time is their page walk)
 #define N48_MMT_D_TGT     10u   // colour-target walks: the item loop's gfxc_page, switch 54's per-draw walk, R5 / the ledger
 #define N48_MMT_D_FENCE   11u   // the fence828 watch poll and the flight ring's owned-slot polls
-// build 0.0.540 (; switch 96, gfx_perf540.h): JUDGE's SUB-TAGS, pushed only over a JUDGE (or JUDGE-sub) tag by
+// (switch 96, gfx_perf540.h) JUDGE's SUB-TAGS, pushed only over a JUDGE (or JUDGE-sub) tag by
 // n48_mmt_push_sub, and only while switch 96 is ON (Navi48Ttl.hpp Navi48PfSubScope; gfxc_page's ON path): OFF nothing is ever
 // tagged with them, so every hold lands where 0.0.539 put it. JUDGE itself is then "judge, other".
 #define N48_MMT_J_WALK    12u   // gfxc_page's page-table walk reads under the judge (the level reads, not the data)
@@ -113,7 +113,7 @@ typedef struct { uint64_t count[N48_MMT_N], ns[N48_MMT_N], max_ns[N48_MMT_N], dw
 // nest another; its pop restores the outer one); anywhere else - no slot, the judge, the commit, the capture - it changes
 // nothing and returns 0, which the pop ignores.
 static inline uint32_t n48_mmt_is_decide(uint32_t tag) { return tag == N48_MMT_DECIDE || (tag >= N48_MMT_D_FILL && tag <= N48_MMT_D_FENCE); }
-// build 0.0.540: the same rule for JUDGE's sub-tags - pushed only over JUDGE or a JUDGE sub-tag, never anywhere else.
+// The same rule for JUDGE's sub-tags - pushed only over JUDGE or a JUDGE sub-tag, never anywhere else.
 static inline uint32_t n48_mmt_is_judge(uint32_t tag) { return tag == N48_MMT_JUDGE || (tag >= N48_MMT_J_WALK && tag < N48_MMT_N); }
 static inline uint32_t n48_mmt_push_sub(n48_mmt_table *t, uintptr_t me, uint32_t sub)
 {
@@ -155,14 +155,14 @@ static inline void n48_mmhold_note_dw(n48_mmhold_stats *s, uint32_t tag, uint64_
 static inline uint64_t n48_mmhold_dsum(const n48_mmhold_stats *s, uint32_t which)
 {
     uint64_t v = 0ull;
-    for (uint32_t k = N48_MMT_DECIDE; k <= N48_MMT_D_FENCE; k++) {   // build 0.0.540: never JUDGE's sub-tags (12-15)
+    for (uint32_t k = N48_MMT_DECIDE; k <= N48_MMT_D_FENCE; k++) {   // Never JUDGE's sub-tags (12-15)
         if (k != N48_MMT_DECIDE && k < N48_MMT_D_FILL) continue;
         const uint64_t x = which == 0u ? s->count[k] : which == 1u ? s->ns[k] : s->max_ns[k];
         v = which == 2u ? (x > v ? x : v) : v + x;
     }
     return v;
 }
-// build 0.0.540: and line 1's `judge` is JUDGE plus its sub-tags (only ever non-zero while switch 96 is ON), so it stays the
+// And line 1's `judge` is JUDGE plus its sub-tags (only ever non-zero while switch 96 is ON), so it stays the
 // whole judge's number whichever way 96 is thrown.
 static inline uint64_t n48_mmhold_jsum(const n48_mmhold_stats *s, uint32_t which)
 {

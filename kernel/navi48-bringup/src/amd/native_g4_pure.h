@@ -67,7 +67,7 @@ template <class Hook>
 inline uint32_t al_add_h(uint64_t *l, uint64_t key, Hook &&hook) {
     if (key == 0ull || (key & ~N48A_KEY_MASK) != 0ull) return kAllowBadArg;
     if (al_contains(l, key)) return kAllowExists;
-    // 0.0.642: a slot is claimed with ONE compare-and-swap 0 -> key, so two adders can never write the same slot; a slot that another adder just filled with the SAME key means the key
+    // A slot is claimed with ONE compare-and-swap 0 -> key, so two adders can never write the same slot; a slot that another adder just filled with the SAME key means the key
     // is present (success). Two adders of the same key may still claim two different slots (both passed the contains check): the LOWEST slot wins, every adder settles it after its
     // claim (it retreats from its own slot when a lower slot holds the key, and clears any higher duplicate), so a duplicate never keeps a spare slot and never starves a distinct key.
     // A full scan is retried a few times: the duplicates it saw may be about to retreat.
@@ -150,7 +150,7 @@ constexpr bool writer_gate_exempt(bool accelSelector, bool hasAction, uint64_t a
 }
 constexpr uint32_t kOutN = 13u;
 // Runs one `appallow` call against list l and fills o[0..12]: o[0] = AllowCode, o[1] = entries after the call, o[2] = the operation, o[3] = max entries (kMaxEntries: 1024 since 0.1.92; apps2.py reads its limit from here).
-// add / remove: o[4] = the key. list: o[4..12] = the entries of that page (the slot order; 0 = empty slot). strikes (0.0.641): o[4 + 2i] / o[5 + 2i] = key / strikes of table slot i, o[12] = the limit.
+// add / remove: o[4] = the key. list: o[4..12] = the entries of that page (the slot order; 0 = empty slot). strikes: o[4 + 2i] / o[5 + 2i] = key / strikes of table slot i, o[12] = the limit.
 inline uint32_t verb_run(bool appsEnabled, uint64_t *l, uint64_t arg, uint64_t *o, const StrikeTab *st = nullptr) {
     for (uint32_t i = 0; i < kOutN; i++) o[i] = 0ull;
     o[3] = kMaxEntries;
@@ -162,7 +162,7 @@ inline uint32_t verb_run(bool appsEnabled, uint64_t *l, uint64_t arg, uint64_t *
     o[2] = op;
     if (op == N48A_OP_ADD) { rc = al_add(l, pl); o[4] = pl; }
     else if (op == N48A_OP_REMOVE) { rc = al_remove(l, pl); o[4] = pl; }
-    else if (op == N48A_OP_STRIKES) {   // 0.0.641: o[4 + 2i] = the key, o[5 + 2i] = its strikes (slot order, 0 = empty slot); o[12] = the limit
+    else if (op == N48A_OP_STRIKES) {   // O[4 + 2i] = the key, o[5 + 2i] = its strikes (slot order, 0 = empty slot); o[12] = the limit
         for (uint32_t i = 0; i < kStrikeSlots && st != nullptr; i++) { o[4 + 2 * i] = __atomic_load_n(&st->key[i], __ATOMIC_ACQUIRE); o[5 + 2 * i] = st->key[i] != 0ull ? __atomic_load_n(&st->n[i], __ATOMIC_ACQUIRE) : 0ull; }
         o[12] = kStrikeLimit;
     } else {
@@ -180,7 +180,7 @@ struct BudgetReport { uint32_t flags; uint64_t cap, avail; };
 // OFF (not multi-session) or WindowServer's session: no budget applies, everything 0. Otherwise (818, C4b): the SESSION's cap (3/8 of the pools; it was the group's
 // cap, 25 %, until 817), and what is available to this session now = min(session cap - held by this session, group cap - held by all non-WindowServer sessions,
 // free bytes of the VRAM pools). The Metal bundle (43) reports `cap` as -[MTLDevice recommendedMaxWorkingSetSize].
-// 0.0.982: `pct` = navi48-appvram (g2::appvram_pct): the session's cap is that share of the pools (default: all of them).
+// `pct` = navi48-appvram (g2::appvram_pct): the session's cap is that share of the pools (default: all of them).
 inline BudgetReport budget_report(bool multi, bool isWs, bool isApp, uint64_t othersHeld, uint64_t sessHeld, uint64_t vramTotal, uint64_t poolFree, uint32_t pct) {
     BudgetReport r { 0u, 0ull, 0ull };
     if (!multi || isWs) return r;
@@ -205,11 +205,11 @@ constexpr bool app_call_allowed(bool isApp, uint32_t call) { return !isApp || ca
 // Called with the descriptor's retain count read BEFORE the closing session drops its own reference. A visible-VRAM BO whose descriptor has a reference beyond the BO record's
 // own is still CPU-mapped by some process: with the switch ON its range must not go back to the pool (the mapping can read and write whoever is handed that range next).
 // OFF: as 0.0.629 (always returned). Everything that is not visible VRAM (GTT pages belong to the descriptor, host imports to the caller, the hi pool is not CPU-mappable) returns.
-// 0.0.641 (G4 review HIGH 1a): `appsOn` is apps_on() (navi48-apps AND navi48-multisession), NOT multi_on(): with navi48-apps absent the close path frees every BO exactly as 0.0.632 did.
+// (G4 review HIGH 1a) `appsOn` is apps_on() (navi48-apps AND navi48-multisession), NOT multi_on(): with navi48-apps absent the close path frees every BO exactly as 0.0.632 did.
 constexpr bool close_vram_return_ok(bool appsOn, bool isVisVram, bool hasDescriptor, uint32_t descriptorRefs) {
     return !(appsOn && isVisVram && hasDescriptor && descriptorRefs > 1u);
 }
-// 0.0.641 (G4 review HIGH 1b): how many IOUserClient::removeMappingForDescriptor calls the close-time sweep makes for one BO. descriptorRefs = the descriptor's retain count read BEFORE the
+// (G4 review HIGH 1b) how many IOUserClient::removeMappingForDescriptor calls the close-time sweep makes for one BO. descriptorRefs = the descriptor's retain count read BEFORE the
 // sweep takes its own reference: 1 (the BO record's, IODeviceMemory::withRange) + one per live IOMemoryMap made from it (each map retains its descriptor; clientMemoryForType's own +1 is
 // released by XNU's mapClientMemory64 right after createMappingInTask). So refs - 1 maps exist at most, each removal returns one retained map, releasing it drops that map's reference
 // (and unmaps it from the task if the task is alive). 0 = nothing to do: apps OFF, not visible VRAM, no descriptor, or no mapping. Bounded so a corrupt count cannot loop.
@@ -225,7 +225,7 @@ constexpr uint32_t kAppVisDefaultMiB = 64u, kAppVisMinMiB = 16u, kAppVisMaxMiB =
 // boot-arg navi48-appvis=<MiB>: in range 16..128 it is the cap; absent or out of range, the default (64 MiB).
 constexpr uint64_t appvis_cap_bytes(bool present, uint32_t mib) { return (uint64_t)((present && mib >= kAppVisMinMiB && mib <= kAppVisMaxMiB) ? mib : kAppVisDefaultMiB) << 20; }
 constexpr bool appvis_ok(bool appsOn, bool isWs, uint64_t held, uint64_t add, uint64_t cap) { return !appsOn || isWs || !s1c::would_exceed(held, add, cap); }
-// 0.0.976 (card, 18 Nov 2026): WindowServer's LARGE device-only BOs go to the hi pool first too. Since the IOSurface shadows (0.0.963 / Metal 132)
+// (card) WindowServer's LARGE device-only BOs go to the hi pool first too. Since the IOSurface shadows (0.0.963 / Metal 132)
 // WindowServer makes one fresh device-only VRAM BO of the surface's size (60 - 77 MiB) for every big window surface an application shows it. With the
 // visible pool tried first, each one that fitted there was zeroed through BAR0 under gCliLock + the session lock: 55 - 84 ms a call (about 1.2 MiB a
 // millisecond), 129 such calls in the first 4 minutes of a boot with Edge open, and WindowServer's frame calls and every other session waited behind

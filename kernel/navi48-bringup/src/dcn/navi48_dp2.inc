@@ -50,11 +50,11 @@ uint32_t gHdmiAllowed = 0, gHdmiLive = 0, gHdmiUps = 0, gHdmiDowns = 0;
 // hp3 (H2): the HDMI monitor's capabilities read at the last HDMI up (EDID HF-VSDB) and the back end's atom digmode now (2 DVI after an up, 3 HDMI after a rate change)
 uint32_t gHdmiScdc = 0, gHdmiLimitKhz = n48dp2h::kMaxDviKhz, gHdmiMode = n48dp2h::kDviMode;
 uint8_t gHdmiEdid[256]; uint32_t gHdmiEdidLen = 0;
-// 0.1.110: the HDMI row's back end (navi48_dp2_hdmi_pure.h Route). UNIPHY_D (the RX 9070 XT's HDMI connector) unless something sets another:
+// The HDMI row's back end (navi48_dp2_hdmi_pure.h Route). UNIPHY_D (the RX 9070 XT's HDMI connector) unless something sets another:
 // nothing does yet, so every command and register of the HDMI row is what it was. The RX 9060 XT's connector is kRouteC.
 const n48dp2h::Route *gHdmiRoute = &n48dp2h::kRouteD;
 inline const n48dp2h::Route &hr() { return *gHdmiRoute; }
-// 0.1.111: the HdmiC display (RX 9060 XT, PHY C) adopted by the HDMI row (navi48_dp2_hdmic.inc). gUp stays 0 then (nothing of the DisplayPort
+// The HdmiC display (RX 9060 XT, PHY C) adopted by the HDMI row (navi48_dp2_hdmic.inc). gUp stays 0 then (nothing of the DisplayPort
 // slot ran: the VCN and publish rules that key on gUp see what they saw before); the HDMI row's own gates and the nub take slot_up().
 volatile uint32_t gHdmic = 0;
 inline bool slot_up() { return gUp != 0u || __atomic_load_n(&gHdmic, __ATOMIC_ACQUIRE) != 0u; }
@@ -62,22 +62,22 @@ n48dp2h::State gHdmiHp{};
 n48dp2h::Kick gKick{};
 n48dp2h::Yield gYield{}; uint32_t gOpBusyVcn = 0;      // hp5: an op answered busy (reason 2) while a VCN bracket held the display lock      // hp4 (968): one redraw request if no frame of a display that went online reached the slot within 3 s
 bool run_hdmi_up(Ctx &c); bool run_hdmi_down(Ctx &c); bool hdmi_sense(); bool run_hdmi_rate(Ctx &c, uint32_t mode);
-bool run_idle_base(Ctx &c);      // 0.1.113 (navi48_dp2_rate.inc): the unlinked slot back to mode 1
+bool run_idle_base(Ctx &c);      // (navi48_dp2_rate.inc) the unlinked slot back to mode 1
 uint32_t gIdleBase = 0;         // how often it ran
 uint32_t gHpState = 0, gHpEvents = 0, gHpFails = 0;
-uint32_t gHdmiBootRelease = 0;      // 0.1.114: this boot gave the HDMI display to the slot: an HDMI encoder found on at the first up is the firmware's (released once)
-uint32_t gHdmiWaitWatcher = 0;      // 0.1.114: the HDMI row waits for an aux framebuffer before it lights a never-published slot (logged once)
+uint32_t gHdmiBootRelease = 0;      // This boot gave the HDMI display to the slot: an HDMI encoder found on at the first up is the firmware's (released once)
+uint32_t gHdmiWaitWatcher = 0;      // The HDMI row waits for an aux framebuffer before it lights a never-published slot (logged once)
 // 873 (S3c step 3): the BASE timing (mode id 1) the pipe was brought up with: CEA 1920x1080@60 until `up` takes one from the display's EDID (stage_base).
 // gBaseVic: the switch (NVRAM navi48-dp2base = a CTA video code the EDID must list, or 254 = keep the typed 1080p60 bring-up for that raster; 0 = the EDID's preferred timing through the model). gBaseSrc / gBaseWhy: n48dp2m::pick_base / n48dp2r::BaseWhy of the last `up`.
 Edid::DetailedTiming gBase = n48dp2r::kBootTiming;
 uint32_t gBaseVic = 0, gBaseSrc = 0, gBaseWhy = 0;
 uint32_t gSizes = 0;          // 919 (resolution change): the table also lists the display's timings of OTHER sizes that fit the plane's buffers (NVRAM navi48-dp2sizes=1)
 n48d1_geom gD1Base = N48D1_GEOM_1080P60_INIT; uint32_t gD1BaseValid = 0;      // 919: the plane's geometry before its first size change (the way back to mode 1)
-uint32_t gDownSizes = 1;      // 0.1.112: the smaller drawing sizes (1600x900, 1280x720 on a 1080p plane) are listed; built in, NVRAM navi48-dp2nodown=1 = off
+uint32_t gDownSizes = 1;      // The smaller drawing sizes (1600x900, 1280x720 on a 1080p plane) are listed; built in, NVRAM navi48-dp2nodown=1 = off
 uint32_t gDrawSizes = 0, gDrawSize = 0;      // 884: the second display's drawing sizes are listed (the boot switch); the step macOS selected (0 = the plane's size)
 uint32_t gBaseOnly = 0;      // 879: the mode table keeps the base mode only (the second display beside a foreign main: the firmware's display clock is the foreign display's)
 n48d1_geom gBaseScratch = N48D1_GEOM_1080P60_INIT;      // stage_base's work area (single flight under the engine's flags; never on the kernel stack)
-// 0.1.105 (HDMI 4K60 on the slot's HDMI row): gHdmiSizes = the HDMI row's table also lists the monitor's timings of OTHER sizes that fit the plane's
+// (HDMI 4K60 on the slot's HDMI row) gHdmiSizes = the HDMI row's table also lists the monitor's timings of OTHER sizes that fit the plane's
 // buffers, and its rate change may change the plane's size (RX 9070 / 9070 XT; NVRAM navi48-nohdmisizes=1 = off, the table of the plane's size only).
 // gIdleBig: the idle slot's plane gets buffers for the largest plane pipe 1 builds (3840 x 2160: two of 33 MiB instead of two of 8 MiB), so that an
 // HDMI monitor plugged later can be taken to 4K; the raster, the plane and every register stay those of the typed 1920x1080@60 bring-up.
@@ -87,7 +87,7 @@ bool model_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img);      // nav
 n48dp2r::Table gModes{};     // 869 (S3b): the display's modes, built from its EDID with the display model when the link comes up (modes_build)
 uint32_t gModelRuns = 0, gModelFails = 0;
 inline uint32_t conn_virt(uint32_t real) { return virt_of(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }
-inline bool conn_allowed(uint32_t real) { return !amdgpu::gPortsIrregular && conn_ok(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }      // 0.1.90: this engine addresses AUX by connector number
+inline bool conn_allowed(uint32_t real) { return !amdgpu::gPortsIrregular && conn_ok(real, amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port); }      // This engine addresses AUX by connector number
 void set_connector(uint32_t real) { gConnReal = real; R = regs(conn_virt(real)); }
 
 struct Ctx {
@@ -130,7 +130,7 @@ bool wait_field(Ctx &c, uint32_t a, uint32_t mask, uint32_t want, uint32_t tries
     }
     return stop(c, N48DP2_STREAM, reason, a, v, want);
 }
-// 0.0.855: the stream stages (attributes, unblank) imitate registers whose fields are partly double-buffered or status-only (854 stopped on
+// The stream stages (attributes, unblank) imitate registers whose fields are partly double-buffered or status-only (854 stopped on
 // DP_STEER_FIFO_CNTL keeping nothing while the link was already trained): a read-back or a wait that does not match is COUNTED and reported, the
 // sequence goes on. A refused write is still fatal. The proof of the stage is the stream status in `verify` and the picture.
 void soft_note(Ctx &c, uint32_t a, uint32_t v, uint32_t want) {
@@ -199,7 +199,7 @@ void memWrite(void *p, uint64_t gpu, uint32_t value) {
     else if (!alive(c)) stop(c, N48DP2_STATE, 205, (uint32_t)gpu);
     else if (!navi48_vram_write_mm(off, &value, 1)) stop(c, N48DP2_FIRMWARE, 206, (uint32_t)gpu, value);
 }
-bool ring_begin(Ctx &c, bool nearEnd = false) {      // 0.1.122: nearEnd = ring_reserve, which may carry the pre-OS ring over its end
+bool ring_begin(Ctx &c, bool nearEnd = false) {      // nearEnd = ring_reserve, which may carry the pre-OS ring over its end
     if (c.ringReady) return true;
     c.mode = dmubMode(); c.r->dmub_mode = c.mode;
     n48dmubmode::DalRing dal{}; dmubDalRing(&dal.mc, &dal.size);
@@ -217,7 +217,7 @@ bool ring_begin(Ctx &c, bool nearEnd = false) {      // 0.1.122: nearEnd = ring_
     return true;
 }
 // One command: the firmware must be alive and idle with the ring exactly where we left it, then submit, wait for consumption, bookkeeping.
-// 0.1.122: carry = a padding command of ring_reserve: it may take the last slot, and the pointer after it may be 0.
+// Carry = a padding command of ring_reserve: it may take the last slot, and the pointer after it may be 0.
 bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason, bool carry = false) {
     if (!ring_begin(c, carry)) return false;
     dcn41_dmub_state st{};
@@ -247,7 +247,7 @@ bool send(Ctx &c, const dcn41_dmub_cmd &cmd, uint32_t reason, bool carry = false
     ++c.r->commands;
     return true;
 }
-// 0.1.122: the firmware commands of a transaction (its plan AND its way back, `cmds` of them) are reserved before its first write; see
+// The firmware commands of a transaction (its plan AND its way back, `cmds` of them) are reserved before its first write; see
 // n48dmubmode::reserve. false = nothing of the display was changed (the report carries the reason); the caller refuses the transaction.
 uint32_t gRingCarryOff = 0, gRingCarries = 0, gRingCarryFails = 0;
 bool ring_reserve(Ctx &c, uint32_t cmds, uint32_t reason) {
@@ -553,7 +553,7 @@ bool stage_base(Ctx &c) {
     n48dp2r::BaseWhy why = n48dp2r::BaseWhy::Default;
     if (have) why = n48dp2r::base_geometry(cand, c.plan.link_khz, false, model_plan, gBaseScratch, &makeRc);
     else gBaseScratch = n48d1_geom_1080p60;
-    if (gIdleBig && gEdidLen == 0u) {      // 0.1.105: the idle slot (no display): room for a 4K plane behind the typed raster (only buf_bytes moves)
+    if (gIdleBig && gEdidLen == 0u) {      // The idle slot (no display): room for a 4K plane behind the typed raster (only buf_bytes moves)
         const uint64_t big = (n48dp2m::frame_bytes(kBigPlaneW, kBigPlaneH) + 0xFFFFull) & ~0xFFFFull;
         if (big > gBaseScratch.surf.buf_bytes) gBaseScratch.surf.buf_bytes = (uint32_t)big;
     }
@@ -743,7 +743,7 @@ void dp2SetBaseOnly(bool on) { dp2e::gBaseOnly = on ? 1u : 0u; }
 // what the last `up` decided: the geometry's w, h, the base timing's pixel clock (kHz), n48dp2m::pick_base's source, n48dp2r::BaseWhy, the number of model fields
 void dp2BaseInfo(uint32_t v[6]) { v[0] = gD1Geom.surf.w; v[1] = gD1Geom.surf.h; v[2] = dp2e::gBase.pixelClockKHz; v[3] = dp2e::gBaseSrc; v[4] = dp2e::gBaseWhy; v[5] = gD1Geom.n_ovr; }
 // Selector 34. Returns non-zero only for a malformed call; everything else is in the report (rc).
-// 0.1.157: `tpl` != 0 = one firmware command template (navi48_dmubcmd.h) instead of the op's own work: dp2ThirdTemplate below.
+// `tpl` != 0 = one firmware command template (navi48_dmubcmd.h) instead of the op's own work: dp2ThirdTemplate below.
 uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx, uint32_t tpl) {
     using namespace dp2e;
     if (!out || op > N48DP2_OP_LAST) return 1;
@@ -816,7 +816,7 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
     if (!dp2e::gModes.n) n48dp2r::fixed_table(dp2e::gModes);      // 869: before the first `up` built the real table
     (void)ctx_mode(*c, 1u);      // `up` always starts the pipe at 60 Hz
     bool ok = false;
-    if (tpl) {      // 0.1.157 (third display): the monitor B's template through THIS sender (the ring of whichever firmware runs)
+    if (tpl) {      // (third display) the monitor B's template through THIS sender (the ring of whichever firmware runs)
         const n48dm_tpl *t = n48dm_tpl_get(tpl);
         out->stage = 240u + (tpl & 15u);
         if (!t) ok = stop(*c, N48DP2_BAD_ARG, 247, tpl);
@@ -879,7 +879,7 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
     return 0;
 }
 uint32_t dp2(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) { return dp2x(op, magic, out, ctx, 0u); }
-// 0.1.157 (third display, stage 1): the three firmware commands of the boot HDMI stage (pixel clock for OTG2 on PLL3, PHY D on, DIG3 stream setup; 1920x1080@60 DVI)
+// (third display, stage 1) the three firmware commands of the boot HDMI stage (pixel clock for OTG2 on PLL3, PHY D on, DIG3 stream setup; 1920x1080@60 DVI)
 // when the second DisplayPort display's firmware is already loaded: verb 95 speaks the pre-OS ring only and refuses there (status 22). 1 = bad template.
 uint32_t dp2ThirdTemplate(uint32_t tpl, struct ::Navi48Dp2Report *out, amdgpu::BringupContext *ctx) {
     if (tpl != N48DM_TPL_PCLK_OTG2_ON && tpl != N48DM_TPL_PHYD_ENABLE_DVI && tpl != N48DM_TPL_DIGD_SETUP_DVI) return 1;

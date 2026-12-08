@@ -14,7 +14,7 @@ enum class Result { Ok, Refused, Io, RestoredAfterFailure, RestoreFailed };
 // One explicitly scoped sink write: no arbitrary address, register or DDC line.
 // The additional data byte is in fifo[2]; wdata remains the register offset.
 inline uint32_t write_plan(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p);
-// 0.1.110: the same one write for the HDMI ROUTE's DDC line (3 = UNIPHY_D, 2 = UNIPHY_C on an RX 9060 XT). The plan holds no line (the transfer
+// The same one write for the HDMI ROUTE's DDC line (3 = UNIPHY_D, 2 = UNIPHY_C on an RX 9060 XT). The plan holds no line (the transfer
 // takes it), so this is the line-3 plan after the line check; every other caller keeps "line 3 only".
 inline uint32_t write_plan_route(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p) { return (line == 2u || line == 3u) ? write_plan(3u, offset, value, p) : N48DR_BAD_ARG; }
 inline uint32_t write_plan(uint32_t line, uint32_t offset, uint32_t value, n48dr_plan *p) {

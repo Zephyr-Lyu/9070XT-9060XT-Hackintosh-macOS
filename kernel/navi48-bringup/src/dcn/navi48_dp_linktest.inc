@@ -15,7 +15,7 @@ bool dpOperationAcquire() {
  if(!n48psp::allowOuter(n48psp::Outer::Display))return false;
 // VCN45-END
  if(!n48auxowner::roundAcquire(gDpLtBusy,[](){return ::now_ns()/1000;},[](unsigned ms){IOSleep(ms);}))return false;
- vrrOpWait();   // 0.1.149: a VRR look that uses AUX ends first (navi48_vrr.inc)
+ vrrOpWait();   // A VRR look that uses AUX ends first (navi48_vrr.inc)
  return true;
 }
 uint32_t gDpLtOperationSeen = 0; // independent of legacy untouched-GO retry policy
@@ -641,9 +641,9 @@ uint32_t dp120LinkTest(uint32_t op, uint64_t magic, Navi48Dp120Report *out) {
  if(out&&n48vcnrt::powerReserved()){*out=Navi48Dp120Report{};out->version=1;out->size=sizeof(*out);out->op=op;out->rc=2;N48LOG("DP120 refused: VCN powered (or completion uncertain)");return 0;}
 // VCN48-END
  if (!out || op > n48dplt::OpClockOnly) return 1;
- // roadmap-4k160 D4 (0.0.780): the 120 Hz link test was never qualified on the DAL firmware; refuse any operation
+ // roadmap-4k160 D4: the 120 Hz link test was never qualified on the DAL firmware; refuse any operation
  // other than status once the pre-OS DMCUB was replaced.
- // 0.0.860 (C3 M-D): the read-only PLAN (op 1) is allowed on the DAL firmware too. The two-DisplayPort boot layout starts that firmware inside the
+ // (C3 M-D) the read-only PLAN (op 1) is allowed on the DAL firmware too. The two-DisplayPort boot layout starts that firmware inside the
  // native boot, before the boot transition looks at the plan; the plan's rows are the ones op 6's own source pre-check reads on the DAL firmware anyway.
  if (op && op != n48dplt::OpPlan && dmubMode() != 0u) { *out = Navi48Dp120Report{}; out->version = 1; out->size = sizeof(*out); out->op = op; out->rc = 1; return 0; }
  static dcn41_dp_profile60 prof;   // only touched under gDpLtBusy

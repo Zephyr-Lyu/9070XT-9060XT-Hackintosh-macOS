@@ -1,6 +1,6 @@
 //
 //  native_s1c_pure.h - the PURE half of native-stack step S1c (kext 0.0.601): the arithmetic and the decisions behind the native
-//  user client (an internal design note). No kernel header is included, so tests/native_s1c_test.cpp compiles this on the
+//  user client. No kernel header is included, so tests/native_s1c_test.cpp compiles this on the
 //  host Mac and drives the exact functions the kext calls. The hardware/IOKit half is native_s1c.cpp and Navi48NativeClient.cpp.
 //
 //  Contents: return codes, BoCreate placement decisions, GemVa validation and the flag -> PTE table, the VA map (overlap, exact
@@ -35,15 +35,15 @@ constexpr uint64_t kGttCap     = 512ull << 20;      // per client: WindowServer 
 // 496 MiB), and one GTT BO may be 1 GiB (was 64 MiB, while Metal advertised 4 GiB buffers). The global cap (GTT + imports of all
 // sessions, kSysGlobalCap 6 GiB) is unchanged. A BO above kGttContigMax is never asked as physically contiguous memory: it is built
 // from scattered 4 KiB pages (the 808 path), so a large request does not make the kernel hunt for a contiguous gigabyte.
-// 0.1.127: one application may hold 6 GiB of GTT (was 2 GiB) and one GTT BO may be 3.5 GiB (was 1 GiB): Metal's maxBufferLength follows
+// One application may hold 6 GiB of GTT (was 2 GiB) and one GTT BO may be 3.5 GiB (was 1 GiB): Metal's maxBufferLength follows
 // gtt_max_bo (QueryInfo) and a CPU-shared Metal buffer lives in GTT, so a 1 GiB BO kept every Metal buffer at 1 GiB. 3.5 GiB = what AMD
 // Macs report as maxBufferLength, and below 4 GiB (a Vulkan buffer range fits 32 bits). The global cap (kSysGlobalCap 10 GiB) is unchanged.
 constexpr uint64_t kGttCapApp    = 6144ull << 20;
-// 0.1.128: one GTT BO is at most 2 GiB: the BO is ONE wired kernel allocation (IOBufferMemoryDescriptor in kernel_task), and XNU refuses a
+// One GTT BO is at most 2 GiB: the BO is ONE wired kernel allocation (IOBufferMemoryDescriptor in kernel_task), and XNU refuses a
 // single wired extent above max(2 GiB, RAM / 64) (kernel_memory_allocate); measured on 32 GiB RAM: 2048 MiB OK, 2049 MiB refused. So Metal's
 // maxBufferLength (= gtt_max_bo) is 2 GiB; 3.5 GiB would need a BO built from several descriptors.
 constexpr uint64_t kGttMaxBo     = 2048ull << 20;
-// 0.0.953: NO session BO is asked as physically contiguous memory any more (was: up to 64 MiB). A contiguous request of more than
+// NO session BO is asked as physically contiguous memory any more (was: up to 64 MiB). A contiguous request of more than
 // one page goes through the kernel's cpm_allocate, which hunts for a free physical run and BLOCKS while it does: measured 350 ms
 // for one slab of a browser's GPU process (spindump 17 Nov 2026), under the lock every session's BoCreate / import / map needs, so
 // WindowServer's frame stood still. Every GTT BO is built from scattered pages (the 808 path, the same as a host import).
@@ -51,7 +51,7 @@ constexpr uint64_t kGttContigMax = 0ull;
 constexpr uint64_t gtt_cap(bool isWs) { return isWs ? kGttCap : kGttCapApp; }
 static_assert(kGttContigMax <= kGttMaxBo && kGttMaxBo <= kGttCapApp && kGttCap <= kGttCapApp, "GTT limits are ordered");
 constexpr uint64_t kPtCap      = 64ull << 20;       // page-table bytes per client (0.1.127: was 32 MiB; 4 GiB more GTT in 4 KiB pages needs 8 MiB more leaves)
-constexpr uint32_t kMaxMaps    = 16384u;   // 0.1.16: was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)
+constexpr uint32_t kMaxMaps    = 16384u;   // Was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)
 constexpr uint64_t kVaFirst    = 0x10000ull;
 constexpr uint64_t kWaitCapNs  = N48N_WAIT_CAP_NS;
 constexpr uint32_t kRingSlack  = 16u;
@@ -103,12 +103,12 @@ constexpr VaReq gemva_check(uint32_t operation, uint32_t handle, uint32_t pad, u
     if (operation != N48N_VA_OP_MAP && operation != N48N_VA_OP_UNMAP && operation != N48N_VA_OP_CLEAR && operation != N48N_VA_OP_REPLACE)
         return VaReq{ kBadArg, 0 };
     if (pad != 0u || tlPoint != 0ull || tlSyncobj != 0u || nSyncobj != 0u || inFence != 0ull) return VaReq{ kBadArg, 0 };
-    if (!prtOk) {   // 0.1.126: the pre-PRT rules (navi48-noprt=1, and every caller that maps a BO it owns)
+    if (!prtOk) {   // The pre-PRT rules (navi48-noprt=1, and every caller that maps a BO it owns)
         if (operation == N48N_VA_OP_CLEAR || operation == N48N_VA_OP_REPLACE) return VaReq{ kUnsupported, 0 };
         if (handle == 0u || (flags & N48N_VM_PAGE_PRT) != 0u) return VaReq{ kUnsupported, 0 };
-    } else if (operation == N48N_VA_OP_CLEAR) {   // 0.1.126 (amdgpu_gem_va_ioctl): CLEAR names no BO and no flags: every mapping in the range goes
+    } else if (operation == N48N_VA_OP_CLEAR) {   // (amdgpu_gem_va_ioctl) CLEAR names no BO and no flags: every mapping in the range goes
         if (handle != 0u || flags != 0u || off != 0ull) return VaReq{ kBadArg, 0 };
-    } else if ((flags & N48N_VM_PAGE_PRT) != 0u) {   // 0.1.126: a PRT range (MAP / REPLACE) names no BO either
+    } else if ((flags & N48N_VM_PAGE_PRT) != 0u) {   // A PRT range (MAP / REPLACE) names no BO either
         if (operation == N48N_VA_OP_UNMAP || handle != 0u || off != 0ull) return VaReq{ kBadArg, 0 };
     } else if (handle == 0u) return VaReq{ kUnsupported, 0 };
     if ((operation == N48N_VA_OP_MAP || operation == N48N_VA_OP_REPLACE) && ((flags & ~kVmFlagsMapOk) != 0u || !vm_mtype_known(flags))) return VaReq{ kBadArg, 0 };
@@ -230,7 +230,7 @@ inline bool va_exec_covered(const VaEnt *t, uint32_t n, uint64_t start, uint64_t
 // ---- the page-table tree over an abstract memory ------------------------------------------------------------------------------
 // `M` supplies: uint64_t rd(uint64_t tablePa, uint32_t idx); void wr(uint64_t tablePa, uint32_t idx, uint64_t v);
 //               uint64_t alloc_page()  -> the pa of a fresh ZEROED 4 KiB table page, or 0 when the page-table cap is reached.
-// 0.0.952: LEAF entries are written in runs of up to 512. A memory may offer wr_nf(tablePa, idx, v) (the same write WITHOUT
+// LEAF entries are written in runs of up to 512. A memory may offer wr_nf(tablePa, idx, v) (the same write WITHOUT
 // making it visible at once) and sync() (make everything written so far visible); the leaf loops below use them when they
 // exist and plain wr() otherwise (host tests, the user-queue probe). The kernel's page tables sit in VRAM behind a
 // write-combining mapping and wr() fences after every 8-byte store: a 62 MiB surface is 15 872 fenced stores, about 2 ms of
@@ -284,7 +284,7 @@ inline uint32_t pt_map(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t fi
     }
     return kOk;
 }
-// 0.1.126: write the SAME leaf word into `pages` leaves at `va` (a PRT range: pte_encode(0, kPrtLeafFlags)). Same two passes as pt_map.
+// Write the SAME leaf word into `pages` leaves at `va` (a PRT range: pte_encode(0, kPrtLeafFlags)). Same two passes as pt_map.
 template <class M>
 inline uint32_t pt_fill(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t pte, M &m) {
     if (pages == 0ull || pte == 0ull) return kBadArg;
@@ -461,7 +461,7 @@ inline uint32_t build_submit(uint32_t *o, uint32_t cap, const uint64_t *ibVa, co
         o[k++] = (ibBytes[i] / 4u) | (vmid << 24);
     }
     if (hasFence) k += emit_release_mem(o + k, fenceAddr, seq);
-    k += emit_release_mem(o + k, seqAddr, seq, seqInterrupt);   // 0.0.816: the seqno write raises the EOP interrupt (C3c-2)
+    k += emit_release_mem(o + k, seqAddr, seq, seqInterrupt);   // The seqno write raises the EOP interrupt (C3c-2)
     return k == need ? k : 0u;
 }
 

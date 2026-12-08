@@ -20,7 +20,7 @@ struct MmEnv {
         return send(c, cmd, on ? 250u : 251u);
     }
     void flip(uint32_t newReal) {
-        // 0.1.90: the AUX line follows the transmitter (a regular board: the move is refused on any other, run_main_move)
+        // The AUX line follows the transmitter (a regular board: the move is refused on any other, run_main_move)
         if (n48mm::exchange_on(newReal)) { amdgpu::gPortSwap.aux = newReal; amdgpu::gPortSwap.port = newReal; __atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE); }
         else { __atomic_store_n(&amdgpu::gPortSwap.on, 0u, __ATOMIC_RELEASE); amdgpu::gPortSwap.port = n48port::kHome; amdgpu::gPortSwap.aux = n48port::kHome; }
         dcn41_dmub_set_port(newReal);

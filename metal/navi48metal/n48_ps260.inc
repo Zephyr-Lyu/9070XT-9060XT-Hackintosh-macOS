@@ -1,6 +1,6 @@
-// Metal 260 (5 Dec 2026): Metal 4 placement sparse BUFFERS.
+// Metal 4 placement sparse BUFFERS.
 // A placement sparse buffer is a Vulkan buffer created SPARSE_BINDING | SPARSE_RESIDENCY: RADV reserves its GPU range as PRT (kernel
-// 0.1.126: unmapped pages read 0 and drop writes). MTL4CommandQueue -updateBufferMappings:heap:operations:count: binds tiles of a
+// Unmapped pages read 0 and drop writes). MTL4CommandQueue -updateBufferMappings:heap:operations:count: binds tiles of a
 // Placement heap's Vulkan memory into it with vkQueueBindSparse (tiles in buffer-offset order, heap tiles increasing from heapOffset),
 // -copyBufferMappingsFromBuffer:... repeats a source buffer's current tile -> heap mapping in the destination. Both run on the queue's
 // schedule after every earlier commit has completed (Metal orders mapping updates with the queue's work), so later commits see them.

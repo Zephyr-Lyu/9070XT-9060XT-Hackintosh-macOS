@@ -1,4 +1,4 @@
-// 0.1.24 (S3 step 2, cold light levels 3..5): pipe 0 and the main monitor's DisplayPort link lit by us on a display core that
+// (S3 step 2, cold light levels 3..5) pipe 0 and the main monitor's DisplayPort link lit by us on a display core that
 // nobody set up in this power cycle (after S3: card power was cut, our ladder ran, our DAL firmware start ran, AUX answers).
 //
 // WHAT RUNS, in this order (the order RX4Darwin's coldStart uses after S3, src/device.cpp):
@@ -23,14 +23,14 @@ namespace dp2e { namespace cold {
 using n48coldplan::Step;
 constexpr uint32_t kPlanPixKhz = 533250u;
 struct Stat { uint32_t run, writes, waits, timeouts, aux, auxFail, fwWords; int32_t failStep; char failOp; uint32_t failReg, failGot, failWant; };
-// 0.1.152: foreign = a foreign DisplayPort main display (dpMainForeign): its own boot mode instead of the plan's 3840x2160. pixKhz = the
+// Foreign = a foreign DisplayPort main display (dpMainForeign): its own boot mode instead of the plan's 3840x2160. pixKhz = the
 // pixel clock of the mode lit (the plan's for the reference monitor), dpgDim = its active size for the pattern generator, fwLinkKhz /
 // fwLanes = the link the firmware trained (report only: the link here is trained at HBR2 x 4, the rate engine is told what it got).
 struct Exec { Ctx *c; Regs r; uint32_t conn; Stat st; uint64_t surface; bool haveSurface, hpdSeen, foreign; uint32_t pixKhz, dpgDim, fwLinkKhz, fwLanes, fgn, fgnMiss; };
 Exec *gX;      // single flight: the late start runs once
-uint32_t gColdLinkKhz = 0;      // 0.1.152: the link the last cold light trained (x 4 lanes); 0 = none
+uint32_t gColdLinkKhz = 0;      // The link the last cold light trained (x 4 lanes); 0 = none
 inline uint32_t A(uint32_t seg, uint32_t off) { return gDcn.seg[seg] + off; }
-// 0.1.153: RAW register access. Everything in this file is written for the REAL main connector (main_real, the plan of that
+// RAW register access. Everything in this file is written for the REAL main connector (main_real, the plan of that
 // connector, regs(conn), the raw boot capture, the _raw firmware commands). The driver's ordinary accessors exchange connector 1 with
 // the monitor's connector when the monitor is not on connector 1 (amdgpu_regs.h, "virtual port"): through them every per-connector
 // write of this file landed on the OTHER connector's registers and the AUX read asked a line with no monitor (tester RX 9060 XT,
@@ -69,7 +69,7 @@ bool cLanes(void *p, uint8_t v, uint8_t e) {
 bool cWait(void *p, uint32_t us) { pause_us(us); return alive(*static_cast<Ctx *>(p)); }
 bool cHealthy(void *p) { return alive(*static_cast<Ctx *>(p)) && (!gX->hpdSeen || (R32(A(2, gX->r.kHpdStatus)) & 2u) != 0u); }
 
-// 0.1.153: the sink's wake. After a real S3 the monitor has been without a source for the whole sleep and may still be in its own
+// The sink's wake. After a real S3 the monitor has been without a source for the whole sleep and may still be in its own
 // standby when the link is due: its first AUX replies do not come. One probe read with a state of its own (a failed transfer poisons
 // its state; the link's own state stays clean); a monitor that answers it costs nothing more. One that does not is asked again every
 // 100 ms for at most 5 s, each time after a DPCD 0x600 = 1 (D0) write as the wake request (Linux: wake_up_aux_channel). The time spent
@@ -142,7 +142,7 @@ bool link(Exec &x) {
     return ((s[0] & 0x77) == 0x77 && (s[1] & 0x77) == 0x77 && (s[2] & 1) && s[0] != 255) || stop(c, N48DP2_TRAINING, 2, 0x80000202u, ((uint32_t)s[0] << 16) | ((uint32_t)s[1] << 8) | s[2]);
 }
 
-// 0.1.152: a plan step whose value belongs to the reference monitor's 3840x2160 mode, on a foreign main display. The plan already takes
+// A plan step whose value belongs to the reference monitor's 3840x2160 mode, on a foreign main display. The plan already takes
 // the firmware's word for the timing generator's totals / blanking / sync, the pixel clock DTO, the hub's request parameters and the
 // surface ('X' / 'Y' steps); these few still carry Linux's numbers for 4K: the global sync (VSTARTUP / VUPDATE / VREADY, P-state, the
 // vertical timing generator, interrupt 2 position: a VSTARTUP of 61 lines does not fit a 1440p blanking of 41), V_TOTAL_MIN / MAX while
@@ -194,7 +194,7 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
         case 'R': { const uint32_t v = R32(a); if (v == 0xffffffffu || (v & e.mask) != e.value) { st.failStep = (int32_t)i; st.failOp = 'R'; st.failReg = a; st.failGot = v; st.failWant = e.value;
                         N48LOG("cold %s: step %u REQUIRE failed: %s: reads 0x%08x, mask 0x%08x, wanted 0x%08x", what, i, e.name, v, e.mask, e.value); return false; } break; }
         case 'W': case 'K': case 'M': W32(a, e.value); st.writes++; break;
-        case 'X': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); W32(a, cap ? fw : e.value); st.writes++; if (cap) st.fwWords++; break; }      // 0.1.27: written once = the firmware's word
+        case 'X': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); W32(a, cap ? fw : e.value); st.writes++; if (cap) st.fwWords++; break; }      // Written once = the firmware's word
         case 'Y': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); const uint32_t v = R32(a);
                     if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'Y'; st.failReg = a; st.failGot = v; return false; }
                     W32(a, (v & ~e.mask) | ((cap ? fw : e.value) & e.mask)); st.writes++; if (cap) st.fwWords++; break; }
@@ -237,10 +237,10 @@ void report(const Step *s, uint32_t to, const char *what) {
     }
     N48LOG("cold %s: of %u registers written, %u differ from the firmware-lit capture under the written masks, %u are not in the capture", what, rows, differ, noCap);
 }
-// 0.1.26 (levels 6 / 7): Linux's init list power-gates pipes 1..3, which resets their registers, while the firmware leaves them
+// (levels 6 / 7) Linux's init list power-gates pipes 1..3, which resets their registers, while the firmware leaves them
 // powered with its own idle words (each hub's timing-generator select = its number, DET 3 segments each, the idle pipe-1 words the
 // second display's plane step checks). Power them on as the firmware had them and write those words back from the boot capture.
-// 0.1.27: rows written back from the boot capture under their masks (the hub's global arbiter after the init list)
+// Rows written back from the boot capture under their masks (the hub's global arbiter after the init list)
 void restoreRows(const Step *rows, uint32_t n, const char *what) {
     uint32_t wrote = 0, same = 0, miss = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -308,7 +308,7 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
     c->r = rep; c->start = us_now(); c->deadline = c->start + 8000000ull; c->faulted = false;
     x->c = c; x->r = rr; x->conn = conn; x->st.failStep = -1; gX = x;
     x->pixKhz = kPlanPixKhz; x->dpgDim = (3840u << 16) | 2160u;
-    if (dpMainForeign()) {      // 0.1.152: the monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
+    if (dpMainForeign()) {      // The monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
         Edid::DetailedTiming bt{}; uint32_t lk = 0, ln = 0;
         if (!mainS3BootTiming(bt, lk, ln)) { gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1); return say(6, "foreign main display without a boot timing from the rate engine: not lit"); }
         x->foreign = true; x->pixKhz = bt.pixelClockKHz; x->dpgDim = ((uint32_t)bt.hActive << 16) | bt.vActive; x->fwLinkKhz = lk; x->fwLanes = ln;
@@ -386,7 +386,7 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
 
 uint32_t coldLinkKhz() { return dp2e::cold::gColdLinkKhz; }
 
-// 0.1.152: may the resume light THIS foreign main display? Asked once, when the sleep is armed (nothing is written). 0 = yes:
+// May the resume light THIS foreign main display? Asked once, when the sleep is armed (nothing is written). 0 = yes:
 // the main connector has a recorded plan, the boot capture holds the firmware's word for every step the foreign light takes from it
 // (all but the one register no card reads back, HUBP0_DCHUBP_MCACHEID_CONFIG), and that capture IS the boot timing the rate engine
 // found in the EDID: totals, pixel clock, the stream's MSA totals and active size, and a console surface.
@@ -422,7 +422,7 @@ uint32_t coldForeignCheck(const Edid::DetailedTiming &t, char *why, size_t cap) 
     return 0u;
 }
 
-// 0.1.41 (S3 resume): the main monitor back to D0 before the return to 60 Hz that runs at the sleep notice. By then macOS has put the
+// (S3 resume) the main monitor back to D0 before the return to 60 Hz that runs at the sleep notice. By then macOS has put the
 // displays to sleep and RDNA4FB has sent DPCD SET_POWER = D3: the sink still answers AUX reads but takes no link training (0.1.31: the
 // return's DPCD 0x102 write got no reply, rc 3). One raw AUX write of 0x600 = 1 on the main connector, repeated until acknowledged
 // (a sink leaving D3 may need tens of ms), then a short settle. 0 = acknowledged.
@@ -450,7 +450,7 @@ uint32_t coldSinkWake(char *note, size_t cap) {
         (void)dcn41_aux1_transfer(&c->link.aux_io, &c->link.aux, true, false, 0x600u, &back, 1);
         (void)dcn41_aux1_transfer(&c->link.aux_io, &c->link.aux, true, false, 0x202u, st, 3);
     }
-    // 0.1.42: the registers the return's guard wants unchanged (n48dpboot::stable), and the hot-plug sense for 600 ms after the wake: a
+    // The registers the return's guard wants unchanged (n48dpboot::stable), and the hot-plug sense for 600 ms after the wake: a
     // monitor leaving its sleep may pulse hot-plug, and the return stops at the first guard call that sees it low (0.1.31 and 0.1.41 both
     // stopped at the DPCD 0x102 access right after the return's own D0 write).
     {

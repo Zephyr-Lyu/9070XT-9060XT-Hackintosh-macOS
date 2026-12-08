@@ -22,7 +22,7 @@ static bool dp_abort_owner_locked(Session*s,const n48dp_msg&owner,uint32_t lease
   if(!resumed&&(n<s->dpAbort.startUs||n>=s->dpAbort.endUs))return false;
  }else if(resumed)return false;
  sysmem_rmb();const uint64_t retired=*seq_slot();
- if(retired==UINT64_MAX||retired<s->dpDrainSeq||!dp_drain_ok(s,retired)||   // 0.0.810 (C2c): was the sticky flag
+ if(retired==UINT64_MAX||retired<s->dpDrainSeq||!dp_drain_ok(s,retired)||   // (C2c) was the sticky flag
     __atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE))return false;
  return resumed?n48dcn::scanDpAbortedHealthy((uint32_t)owner.generation,lease):
   n48dcn::scanDpAbortObserve((uint32_t)owner.generation,lease,s->dpSnapshot.info.sourceMC);

@@ -84,18 +84,18 @@ static inline uint32_t SOC15_REG_OFFSET_BIDX(const DeviceContext &ctx, IPBlock b
 // the qualified layout (monitor on connector 1): then both accessors are exactly the two lines they always were.
 struct PortSwapState { uint32_t on, port, seg1, seg2, lo, hi;
                        uint32_t edidPort;
-                       uint32_t aux; };      // 0.1.90: the REAL AUX / DDC line of the main display (== port on a regular board; n48_portswap_pure.h)      // 877 (H-B): the connector the monitor was on at BOOT: the name RDNA4FB published its EDID under (it does not follow a later move)
+                       uint32_t aux; };      // The REAL AUX / DDC line of the main display (== port on a regular board; n48_portswap_pure.h)      // 877 (H-B): the connector the monitor was on at BOOT: the name RDNA4FB published its EDID under (it does not follow a later move)
 // ONE object for the whole driver, defined in Navi48Bringup.cpp. NOT an inline variable: in Apple kext mode (-fapple-kext) vague-linkage
 // definitions get internal linkage, so every source file would have its own copy and the files that only read it would have the
 // exchange optimised away (841 first build: exactly that happened; tests/port_swap_glue_test.py and the build check guard it).
 extern PortSwapState gPortSwap;
-// 0.1.90: 1 = the card's VBIOS route table gives a DisplayPort transmitter an AUX line of another number (set once in the native boot).
+// 1 = the card's VBIOS route table gives a DisplayPort transmitter an AUX line of another number (set once in the native boot).
 // The second DisplayPort display and the main display's move to another connector address AUX by connector number: refused on such a board.
 extern uint32_t gPortsIrregular;
 static inline uint32_t main_aux_real() { return gPortSwap.on ? gPortSwap.aux : 1u; }
 // RDNA4FB (a separate driver with its own register mapping, so with the REAL view) publishes the monitor's EDID under the real
 // AUX channel's name; the engines that read that property must ask for the real connector's key.
-// 0.1.115 (amd/n48_mainhdmi_pure.h): the main display is an HDMI monitor the firmware lit on pipe 0: the DDC line RDNA4FB published
+// (amd/n48_mainhdmi_pure.h) the main display is an HDMI monitor the firmware lit on pipe 0: the DDC line RDNA4FB published
 // its EDID under ("EDID,DDC<line>"), 0xffffffff = the main display is a DisplayPort one (every card and layout before 0.1.115). Set once
 // in the native boot, before the EDID is looked for. ONE object, defined in Navi48Bringup.cpp (see gPortSwap above for why not inline).
 extern uint32_t gMainHdmiDdc;
@@ -106,7 +106,7 @@ static inline const char *dp_edid_key() {
     const uint32_t p = gPortSwap.edidPort;      // 877: the BOOT connector (the property's name never changes after RDNA4FB started)
     return p == 0u ? "EDID,AUX0" : p == 2u ? "EDID,AUX2" : "EDID,AUX1";
 }
-// 0.0.977 (re-created in 0.0.982 from the 0.0.981 binary): set to 1 by Navi48Bringup::finalReset right after the mode-1 reset is sent
+// (re-created in 0.0.982 from the 0.0.981 binary) set to 1 by Navi48Bringup::finalReset right after the mode-1 reset is sent
 // (shutdown / restart). From then on the card is in its power-on state and its registers must not be touched by whatever driver
 // thread is still running: every read answers 0xFFFFFFFF, every write is dropped. ONE object, defined in Navi48Bringup.cpp, for the
 // same reason as gPortSwap above.
@@ -142,7 +142,7 @@ static inline void storeFence() { __asm__ __volatile__("sfence" ::: "memory"); }
 
 static inline uint32_t RBAR0_32(const DeviceContext &ctx, uint64_t byte_offset) {
     if (!ctx.bar0 || byte_offset + 4 > ctx.bar0Size) return 0xFFFFFFFFu;
-    if (gN48NoHwAccess) return 0xFFFFFFFFu;      // 0.0.977 / 0.0.982: after the final reset (see RREG32_raw)
+    if (gN48NoHwAccess) return 0xFFFFFFFFu;      // After the final reset (see RREG32_raw)
     return *reinterpret_cast<const volatile uint32_t *>(ctx.bar0 + byte_offset);
 }
 // The reference names its VRAM-aperture read RBAR2_32 (on Apple Silicon the

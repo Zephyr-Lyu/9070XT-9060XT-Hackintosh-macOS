@@ -5,7 +5,7 @@
 //
 //  0.0.659's glue escapes (c06 / c08) were sequencing in glue that no test reached: THIS FILE is the only place the sequencing lives (the kext glue in dcn/navi48_dcn.cpp supplies the environment and nothing else).
 //
-//  0.0.662 (Stage 2, "Stage 2 build contract (monitor A, instance 1)" of an internal design note, section 2): EVERYTHING that was hard-wired to the monitor B is now a field of an XDesc (one constexpr per instance: kDescMonA, kDescMonB; ONE lookup, desc_of(inst)). Every flow takes
+// (Stage 2, "Stage 2 build contract (monitor A, instance 1)" of section 2) EVERYTHING that was hard-wired to the monitor B is now a field of an XDesc (one constexpr per instance: kDescMonA, kDescMonB; ONE lookup, desc_of(inst)). Every flow takes
 //  the descriptor (`const XDesc &d`) next to the environment; one ScanX and one leaf lock exist PER INSTANCE and the glue never holds two of them. The monitor B's descriptor carries exactly 0.0.661's constants (the monitor B's behaviour is unchanged).
 //
 //  WHAT THIS WRITES: exactly two registers PER INSTANCE - HUBPREQn_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH then ..._ADDRESS (instance 2: 0x3c83 then 0x3c82; instance 1: 0x3ba7 then 0x3ba6, d.addrHigh / d.addrLow) - through ONE guarded writer
@@ -36,7 +36,7 @@
 
 namespace n48scanx {
 
-// ---- the instance descriptor: EVERYTHING that differs between the displays (0.0.662) ----------------------------------------------------------------------------------------------------------------------
+// ---- the instance descriptor: EVERYTHING that differs between the displays ----------------------------------------------------------------------------------------------------------------------
 // One constexpr per instance, ONE lookup (desc_of). The register numbers are ABSOLUTE dwords (segment 2 at 0x34c0 + the DCN offset); HUBP1 = HUBP0 + 0xdc, HUBP2 = HUBP0 + 2 * 0xdc; tests/native_scanx_test.cpp derives every one of them BY NAME
 // from Linux's dcn_4_1_0_offset.h (the way native_disp2_test.cpp does) and from the HUBP0 twin + stride. DCN_VM_FAULT_STATUS (0x3a8c) is GLOBAL: one fault cannot be attributed to one instance.
 struct XDesc {
@@ -118,7 +118,7 @@ struct ScanX {
     uint32_t width, height, pitchPx;
     uint32_t gen;
     n48dm::Scope observationScope{}; // captured at Acquire, never rebound by a stale callback
-    uint32_t descInst;                         // 0.0.662: the instance whose descriptor Acquire used: a flow called with another descriptor refuses (the second wall against an instance swap)
+    uint32_t descInst;                         // The instance whose descriptor Acquire used: a flow called with another descriptor refuses (the second wall against an instance swap)
     n48scan::Table tbl;
     n48scan::FcExt fc;
     uint64_t presentSeq, latchPoll, refused, geomRefused, wdRestores, acquires, restores, restoreFailures;
@@ -149,7 +149,7 @@ enum WMode : uint32_t { kModePresent = 1, kModeRestore = 2 };
 // restore: exactly A. Both: 48-bit, the same HIGH dword as A (a flip never changes HIGH), 64 KiB aligned. HIGH first, then LOW. false = nothing (or only HIGH, with the SAME value as before) reached the card.
 template <class E>
 inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) {
-    bool ok = x.descInst == d.inst;                              // 0.0.662: the state was acquired through THIS descriptor (a state / descriptor mix-up writes nothing)
+    bool ok = x.descInst == d.inst;                              // The state was acquired through THIS descriptor (a state / descriptor mix-up writes nothing)
     if (!ok) ok = false;
     else if (mode == kModeRestore) ok = x.bufA != 0ull && mc == x.bufA;
     else if (mode == kModePresent) ok = mc != 0ull && mc != x.bufA && mc != x.bufB && n48scan::flip_target_ok(x.tbl, mc);
@@ -382,7 +382,7 @@ inline uint32_t status(E &e, const XDesc &d, ScanX &x, StatusOut *o) {
     const bool rd = read_plane(e, d, &prog, &early, &pend);
     const bool earlyOk = rd;                                     // judged on THIS instance's own reads, never another HUBP's
     const uint32_t raw = e.rd(d.regOtgFrame);
-    // 0.1.124: a size change answers "not acquired + REVOKED" from the moment the revoke is marked (before its restore of A begins) and nothing else until the next Acquire.
+    // A size change answers "not acquired + REVOKED" from the moment the revoke is marked (before its restore of A begins) and nothing else until the next Acquire.
     // Before, a Status that fell into the restore (RESTORING, still acquired) or between its end and the mark (not acquired, no flag) read like a lost plane:
     // the bundle switched the display OFF for the rest of the WindowServer session (a tester's HDMI display: backlight only after some resolution changes).
     o->acquired = (x.acquired && !x.revoked) ? 1u : 0u;
@@ -419,7 +419,7 @@ template <class E>
 inline uint32_t restore(E &e, const XDesc &d, ScanX &x, const char *why, uint32_t expectGen, uint64_t *out) {
     using namespace n48scan;
     e.lock();
-    if (x.haveConsole && x.descInst != d.inst) {                 // 0.0.662: this state belongs to ANOTHER descriptor: no register of this one is read or written, and the verdict is NOT verified (the caller leaks)
+    if (x.haveConsole && x.descInst != d.inst) {                 // This state belongs to ANOTHER descriptor: no register of this one is read or written, and the verdict is NOT verified (the caller leaks)
         e.unlock(); e.note("scanx: RESTORE(%s) refused: the state was acquired through instance %u", d.name, (unsigned)x.descInst);
         if (out) { out[0] = 0; out[1] = 0; }
         return 0u;
@@ -490,7 +490,7 @@ template <class E>
 inline bool watchdog_step(E &e, const XDesc &d, ScanX &x, uint32_t myGen) {
     e.lock();
     if (!x.acquired || x.gen != myGen) { e.unlock(); return true; }
-    if (x.descInst != d.inst) { e.unlock(); return true; }       // 0.0.662: a state of another descriptor is never polled or restored through this one
+    if (x.descInst != d.inst) { e.unlock(); return true; }       // A state of another descriptor is never polled or restored through this one
     if (x.restoring) { e.unlock(); return false; }
     (void)poll_locked(e, d, x);
     Geom gm; read_geom(e, d, &gm);
@@ -522,7 +522,7 @@ template <class E>
 inline uint32_t bo_gone(E &e, const XDesc &d, ScanX &x, uint32_t pinMask, uint32_t pinGen, bool alwaysFull, uint64_t *out) {
     using namespace n48scan;
     e.lock();
-    if (x.haveConsole && x.descInst != d.inst) { e.unlock(); return 2u; }      // 0.0.662: a state of another descriptor: nothing of this instance is judged, the BO is LEAKED (fail safe)
+    if (x.haveConsole && x.descInst != d.inst) { e.unlock(); return 2u; }      // A state of another descriptor: nothing of this instance is judged, the BO is LEAKED (fail safe)
     bool full = false;
     uint32_t rc = 0u;
     if (!x.acquired && x.gen == pinGen && x.restoreFailed) rc = 2u;

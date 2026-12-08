@@ -13,7 +13,7 @@
 // is the VCN's own clock governor: a soft minimum on DCLK0 (PPCLK 4) of 2000 MHz for the time the VCN is powered brings a
 // 3840x2160 H.264 picture at 60 pictures a second from ~20 ms to 5.3 ms (max 8.5 ms). HEVC latency still follows
 // graphics activity. 0.0.962 can test individual graphics-idle and shared-clock sleep features.
-// 0.0.961: a LIST of up to four hints, so that several clocks can be held together.
+// A LIST of up to four hints, so that several clocks can be held together.
 //
 // The hints travel inside the ONE owned VCN power transaction (vcn50Transport), before its PowerUpVcn / PowerDownVcn.
 // One entry = one 32-bit word, bits 31:28 its kind:

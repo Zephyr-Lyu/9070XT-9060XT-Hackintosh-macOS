@@ -88,7 +88,7 @@ inline Reason inspect(const Sample&s,uint64_t now,uint64_t bootMaxAgeUs=0){
     // Conservative trial-entry bounds, NOT replacement firmware thresholds.
     // Board COMBO thermal limits are110/110/108C; those limits stay untouched.
     if(v.edgeC>=70||v.hotspotC>=85||v.memoryC>=85)return Reason::Temperature;
-    // 0.1.79: 120 -> 150 W: right after a system wake the idle desktop reads 127-133 W for many seconds (board TBP ~300 W).
+    // 120 -> 150 W: right after a system wake the idle desktop reads 127-133 W for many seconds (board TBP ~300 W).
     if(v.socketW>150)return Reason::Power;
     if((v.fanRPM<300||v.pwm<20)&&!fan_may_stand(s.zeroRpmOff,v.hotspotC,v.memoryC))return Reason::Fan;
     for(unsigned i=0;i<21;++i)if(s.raw[172+i])return Reason::Throttling;

@@ -154,8 +154,8 @@ static void run_pdb0_selftest(BringupContext &ctx) {
 
     // ---- (b) IDENTITY control, first: if the packet itself is broken we want
     //          to know before attributing anything to the alias.
-    // 0.0.184: the three legs use COPY_LINEAR, the packet stage 15 has proven, instead of
-    // CONSTANT_FILL. r10 (0.0.183) showed CONST_FILL "ok" from SDMA's side but 1024/1024 dwords
+    // The three legs use COPY_LINEAR, the packet stage 15 has proven, instead of
+    // CONSTANT_FILL. r10 showed CONST_FILL "ok" from SDMA's side but 1024/1024 dwords
     // wrong on ALL legs while the copy test right before it passed under the same PDB0 - the fill
     // packet (COMPRESS bit / fill size) is unproven, so it cannot be the instrument. The source
     // page is filled through BAR0 with the pattern; only the DESTINATION address differs per leg.
@@ -344,7 +344,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
         return gmc_init(dev, ctx.gmc);
 
     // ---- adopt path: this boot already provisioned the GPU ----
-    // NOTE (0.0.21): Navi48Bringup::runStages now refuses to re-run the ladder
+    // NOTE: Navi48Bringup::runStages now refuses to re-run the ladder
     // at all when the marker is present, because skipping only the PSP stages
     // was not enough — see the comment there. This block is kept because it is
     // correct and cheap, and a future design that can reset the GPU (once the
@@ -517,7 +517,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
         if (r != kIOReturnSuccess) INIT_LOG("SDMAInit: sdma_doorbell_range failed %#x (SDMA also kicks RB_WPTR via MMIO)", r);
         r = sdma_init_full(dev, ctx.psp, ctx.gmc, ctx.sdma);
         if (r != kIOReturnSuccess) return r;
-        // 0.0.657 (GitHub issue #1): the SDMA0_DCC_CNTL no-PTE compression clear (0xaabe -> 0xaaaa) lands BEFORE any SDMA copy,
+        // (GitHub issue #1) the SDMA0_DCC_CNTL no-PTE compression clear (0xaabe -> 0xaaaa) lands BEFORE any SDMA copy,
         // including the copy test and the sweep below: with compression still ON they read back inconsistently from run to run.
         // The same single write + readback + log line the default has always made; only its position moved. `navi48-sdmadcc=0`
         // skips it; the later runStages call is then a logged no-op.
@@ -529,13 +529,13 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
         INIT_LOG("SDMAInit: VRAM copy test %s (kr=%#x, %u bytes, %u mismatched, %llu us)",
                  ctx.sdmaCopyPassed ? "PASSED — the GPU wrote VRAM on command" : "FAILED", r,
                  ctx.sdmaCopy.bytes, ctx.sdmaCopy.mismatched, (unsigned long long)ctx.sdmaCopy.elapsed_us);
-        // 0.0.339: the size / address / CPV sweep. The 4 KiB test
+        // The size / address / CPV sweep. The 4 KiB test
         // just above passes in every boot in which the scanout pre-flight's
         // 64 KiB copy mis-delivers 7904 of 16384 dwords, so the discriminator
         // is one of those three axes. Runs AFTER the control so the control's
         // log line and its VRAM addresses are unchanged, and frees everything
         // it takes, so no later stage's VRAM address moves.
-        // 0.0.341 — THE CONTROL, and the only reason this build
+        // THE CONTROL, and the only reason this build
         // exists. The scanout pre-flight failed in twenty-five consecutive runs
         // on 0.0.335-0.0.338 and PASSED in both runs of 0.0.339 and 0.0.340,
         // 0 of 16384 twice, with the sweep as the only new thing in the boot.
@@ -544,7 +544,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
         // flipped once with no known cause. One boot without the sweep answers
         // it. Nothing else differs from 0.0.340: the function is still compiled
         // in, still exported, and simply not called.
-        // 0.0.342: RE-ENABLED, and now it is a FIX rather than an
+        // RE-ENABLED, and now it is a FIX rather than an
         // instrument. The 0.0.341 control boot answered it: with the sweep the
         // scanout pre-flight reads 0 of 16384 (runs sweep1, sweep2); with the
         // identical binary and only this flag flipped it reads 7904 of 16384,
@@ -569,7 +569,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
         // CPInit: measuring now is the last chance to revert before PM4Test
         // and ComputeDispatch run on top of it.
         run_pdb0_selftest(ctx);
-        // 0.0.185: the SDMA0 QUEUE1 doorbell-routing self-test. Opt-in
+        // The SDMA0 QUEUE1 doorbell-routing self-test. Opt-in
         // (navi48-sdma-q1-test=1) and a complete no-op otherwise. It programs,
         // fences and then DISABLES QUEUE1, so a plain boot is unchanged and a
         // test boot ends with QUEUE1 exactly as inert as it started.
@@ -577,7 +577,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
             (void)sdma_q1_selftest(dev, ctx.gmc, ctx.sdma.instance[0],
                                    kSDMAQ1AppleDoorbellIndex, &ctx.sdmaQ1Test);
         }
-        // 0.0.196: the same test, once per hardware queue `sdmamap` may hand
+        // The same test, once per hardware queue `sdmamap` may hand
         // Apple. Each leg programs, fences, reads back and then DISABLES its
         // queue and frees its scratch ring, so a test boot still ends with every
         // queue but QUEUE0 inert. A slot whose instance is absent or not inited
@@ -597,7 +597,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
                                        sl.queue);
             }
         }
-        // 0.0.191: the SRBM_WRITE self-test (navi48-srbm-test=1). LAST, so a
+        // The SRBM_WRITE self-test (navi48-srbm-test=1). LAST, so a
         // leg that times out cannot cost the tests above their queue. Both
         // registers it touches are restored by MMIO whichever way it goes, and
         // with the boot-arg absent not one register is read or written.
@@ -605,7 +605,7 @@ kern_return_t run_stage(BringupContext &ctx, BringupStage s) {
             (void)sdma_srbm_selftest(dev, ctx.gmc, ctx.sdma.instance[0],
                                      &ctx.srbmTest);
         }
-        // 0.0.193: the vmfrag self-test (navi48-vmfrag-test=1) — INCREMENT 1 of
+        // The vmfrag self-test (navi48-vmfrag-test=1) — INCREMENT 1 of
         // the Apple page-table encoding fix. After the SRBM one, i.e. last of
         // all, for the same reason. It borrows GFXHUB CONTEXT1 (VMID 1, which
         // no queue of ours and no later stage uses), saves and restores its six
@@ -979,7 +979,7 @@ kern_return_t gfx_clock_gating_boot(BringupContext &ctx, n48gfxcg::Report &rep) 
     rep = n48gfxcg::Report{};
     DeviceContext *dev = ctx.dev;
     if (dev == nullptr || ctx.reached != BringupStage::ComputeDispatch || !ctx.computePassed || !ctx.cp.inited || !ctx.rlc.microcode_loaded ||
-        // 0.1.8: GC 12.0.0 (Navi 44) too: Linux soc24.c gives 12.0.0 and 12.0.1 the same cg_flags and gfx_v12_0.c the same sequence
+        // GC 12.0.0 (Navi 44) too: Linux soc24.c gives 12.0.0 and 12.0.1 the same cg_flags and gfx_v12_0.c the same sequence
         !(dev->ip.isVersion(IPBlock::GC, 12, 0, 1) || dev->ip.isVersion(IPBlock::GC, 12, 0, 0)) || !dev->ip.isResolved(IPBlock::GC, 0) || !dev->ip.isResolved(IPBlock::GC, 1) || !dev->rmmio) {
         INIT_LOG("gfx clock gating: not run (stage %u, compute %d, cp %d, rlc microcode %d)", (unsigned)ctx.reached, (int)ctx.computePassed,
                  (int)ctx.cp.inited, (int)ctx.rlc.microcode_loaded);

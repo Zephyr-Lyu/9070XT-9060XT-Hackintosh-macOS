@@ -177,7 +177,7 @@ bool dal_dp_shared_clock_rearm(DeviceContext &dev,uint32_t token,n48shared::Repo
     const bool ok=gSharedClock.control.rearm_after_restored();
     *out=gSharedClock.control.report();return ok;
 }
-// 0.1.61: a READ-ONLY clock / DTO snapshot that needs no clock-writer ownership (0.1.60: the owned reader refused at Restored, so
+// A READ-ONLY clock / DTO snapshot that needs no clock-writer ownership (0.1.60: the owned reader refused at Restored, so
 // nothing was read). Never writes; the DTO segment is the one the first round bound.
 static bool s3RawOwned(void *){return true;}
 static bool s3RawRead(void *p,uint32_t addr,uint32_t *w){auto &d=*static_cast<DeviceContext *>(p);
@@ -196,7 +196,7 @@ static void s3SnapText(const n48shared::Snapshot &s,const n48shared::Registers::
         (unsigned)c.ok,(unsigned)c.dentAgree,(unsigned)c.chgDone,c.vcoKhz,c.dispKhz,c.dppKhz,c.dispDid,c.dppDid,s.dprefKHz,s.dtbKHz,s.dcfKHz,
         s.knownMask,s.enabledMask,s.dto[0],s.dto[1],s.dto[2],s.dto[3],w.clock[0],w.clock[1],w.clock[2],w.clock[3],w.clock[4],w.clock[5],w.clock[6],w.ctrl,w.db);
 }
-// 0.1.64 (S3 resume): tell the new PMFW start the REST floors of both display clocks. 0.1.63 showed why a round cannot start from a
+// (S3 resume) tell the new PMFW start the REST floors of both display clocks. 0.1.63 showed why a round cannot start from a
 // cold PMFW: its first DISP floor made PMFW rewrite DPPCLK from its own (never requested) state: DFS1 0x1e -> 0x64 = 125 MHz, the
 // desktop turned blue. At boot the UEFI display init had requested both clocks. DISP first (its request keeps DISPCLK where it
 // is), then DPP at once (no status poll in between: DPPCLK may sit at PMFW's cold value only for the one message), then both
@@ -227,7 +227,7 @@ uint32_t dal_dp_s3_rest_floors(DeviceContext &dev,char *note,size_t cap) {
         rc,d.arg,d.resp,d.refuse,p.arg,p.resp,p.refuse,done,polls,before[0],before[1],before[2],before[3],after[0],after[1],after[2],after[3]);
     return rc;
 }
-// 0.1.63: the last snapshot the controller read (log only).
+// The last snapshot the controller read (log only).
 void dal_dp_shared_clock_last_text(char *t,size_t cap) {
     if(!t||!cap)return;
     uint32_t ok=0;const auto&s=gSharedClock.control.last_read(&ok);const auto&c=s.clock;
@@ -251,7 +251,7 @@ bool dal_dp_shared_clock_s3_rebase(DeviceContext &dev,uint32_t token,char *note,
         (unsigned)rd,(unsigned)ok,(unsigned)gSharedClock.control.s3_cold_dentist(),(unsigned)rep.state,(unsigned)rep.first,rep.restDispKHz,rep.restDppKHz,vcnBefore,gSharedClock.control.vcn57_dcf_khz(),t);
     return ok;
 }
-// 0.1.61: a round's clock admission BEFORE its mark: the first snapshot the raise will take must pass the raise's own rules now.
+// A round's clock admission BEFORE its mark: the first snapshot the raise will take must pass the raise's own rules now.
 // 0 = ok; 10 busy; 11 not the owner; 12 unreadable; 1..3 as round_precheck.
 uint32_t dal_dp_shared_clock_round_precheck(DeviceContext &dev,uint32_t token,char *note,size_t cap) {
     if(note&&cap)note[0]=0;

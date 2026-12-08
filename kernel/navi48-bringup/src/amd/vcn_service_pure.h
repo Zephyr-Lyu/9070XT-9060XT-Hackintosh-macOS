@@ -3,11 +3,11 @@
 #include "vcn_service_abi.h"
 #include "vcn_decode.h"
 namespace n48vcn48 {
-// 0.0.950: was one 512 MiB budget for everything. The reference pictures (the big part: 113 MiB for 4K VP9, up to 430 MiB
+// Was one 512 MiB budget for everything. The reference pictures (the big part: 113 MiB for 4K VP9, up to 430 MiB
 // for 4K HEVC Main10 with 17 pictures) live in the 14.5 GiB device-only pool, so the total is 2 GiB now; what a session
 // takes from the 968 MiB CPU-visible pool (context, bitstream arena, private picture, and the references when the
 // device-only pool had no room) keeps the old 512 MiB bound of its own.
-// 0.0.986: 8 session slots (was 4) and a 4 GiB total (was 2 GiB: one 4K HEVC 8-bit session takes ~240 MiB, Main10 up to 430 MiB);
+// 8 session slots (was 4) and a 4 GiB total (was 2 GiB: one 4K HEVC 8-bit session takes ~240 MiB, Main10 up to 430 MiB);
 // the CPU-visible bound stays 512 MiB. Only slots 0..kSysSlots-1 get the system-memory picture view (GART space is a bump
 // allocator of 256 MiB that is never returned: 4 x 40 MiB as before); a decoder in a later slot keeps the BO output path.
 constexpr uint64_t Budget=4096ull*1024*1024,VisibleBudget=512ull*1024*1024;
@@ -30,7 +30,7 @@ constexpr uint32_t Vp9Context=2304u*5u+32u*2u*128u*68u+9u*64u*2u*128u*68u+8u*2u*
 static_assert(Vp9Probs+sizeof(n48vcn46::rvcn_dec_vp9_probs_segment_t)<=4096u&&
  72u+sizeof(n48vcn46::rvcn_dec_message_decode_t)+sizeof(n48vcn46::rvcn_dec_message_dynamic_dpb_t2_t)+sizeof(n48vcn46::rvcn_dec_message_vp9_t)<=Vp9Probs,"VP9 message page");
 inline bool vp9(const n48v_create&c){return c.codec==N48V_CODEC_VP9;}
-// 0.0.998: VP9 profile 2 (10-bit 4:2:0, YouTube HDR). As HEVC Main10: P010 output (two bytes per sample), reference areas twice
+// VP9 profile 2 (10-bit 4:2:0, YouTube HDR). As HEVC Main10: P010 output (two bytes per sample), reference areas twice
 // the 8-bit size; hardware context = Mesa's VP9 context + 8 * 2 * 4096 (calc for PIPE_VIDEO_PROFILE_VP9_PROFILE2).
 inline bool vp9_10(const n48v_create&c){return c.codec==N48V_CODEC_VP9&&c.profile==2;}
 constexpr uint32_t Vp9Context10=Vp9Context+8u*2u*4096u;
@@ -68,7 +68,7 @@ inline bool createValid(const n48v_create&c){
  // REVIEW 939
  if(c.codec==N48V_CODEC_VP9)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2/* 0.0.998: 10-bit */)&&!c.level&&c.max_dpb==N48V_VP9_SLOTS;
- // 0.1.91: AV1 Main, 8-bit (profile 0) or 10-bit (profile 2), as VP9
+ // AV1 Main, 8-bit (profile 0) or 10-bit (profile 2), as VP9
  if(c.codec==N48V_CODEC_AV1)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2)&&!c.level&&c.max_dpb==N48V_AV1_SLOTS;
  // REVIEW 941
@@ -82,7 +82,7 @@ inline Layout layout(const n48v_create&c){
  Layout l{};if(!createValid(c))return l;
  if(enc(c))return encLayout(c);   // REVIEW 955
  // REVIEW 939-BEGIN: the reference areas are whole pages each (dpb / max_dpb), 64-aligned as Mesa's VCN 5 alignment.
- if(vp9_10(c)){   // 0.0.998: pitch in bytes, 256 samples per alignment step as the 8-bit VP9 output
+ if(vp9_10(c)){   // Pitch in bytes, 256 samples per alignment step as the 8-bit VP9 output
   l.codedW=align(c.width,8);l.codedH=align(c.height,8);l.pitch=2u*align(c.width,256);
   l.chroma=l.pitch*align(c.height,64);l.output=align(l.chroma*3/2,4096);
   l.dpbPitch=align(c.width,64);l.dpbUV=l.dpbPitch/2;l.dpbH=align(c.height,64);
@@ -97,7 +97,7 @@ inline Layout layout(const n48v_create&c){
   l.hw=Vp9Context;l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
  }
  // REVIEW 939-END
- // 0.1.91: AV1 as VP9 (reference areas whole pages, 64-aligned; P010 twice the bytes), its own context and a 28 KiB message arena.
+ // AV1 as VP9 (reference areas whole pages, 64-aligned; P010 twice the bytes), its own context and a 28 KiB message arena.
  if(av1(c)){
   const bool ten=av1_10(c);
   l.codedW=align(c.width,8);l.codedH=align(c.height,8);l.pitch=(ten?2u:1u)*align(c.width,256);
@@ -134,14 +134,14 @@ inline Layout layout(const n48v_create&c){
  l.hw=c.max_dpb*align((l.codedW/16)*align(l.codedH/16,2)*192,256);
  l.context=align(n48vcn46::SwContext+l.hw,4096);return l;
 }
-// 0.1.91: the 32 KiB covers the message arena (4 KiB; AV1 28 KiB) and the control arena (4 KiB).
+// The 32 KiB covers the message arena (4 KiB; AV1 28 KiB) and the control arena (4 KiB).
 inline uint64_t bytes(const Layout&l){
  if(l.enc)return 32768ull+align(l.context,16384)+align(l.dpb,16384);   // REVIEW 955: no bitstream arena, no private picture
  return 32768ull+N48V_MAX_BITSTREAM+align(l.context,16384)+align(l.dpb,16384)+align(l.output,16384);
 }
-// 0.0.950: the part of bytes() that is not reference pictures (what the CPU-visible pool gives at least).
+// The part of bytes() that is not reference pictures (what the CPU-visible pool gives at least).
 inline uint64_t visibleBytes(const Layout&l){return bytes(l)-align(l.dpb,16384);}
-// 0.0.950: admission of a new session before anything is allocated.
+// Admission of a new session before anything is allocated.
 inline bool admits(unsigned active,uint64_t allocated,uint64_t allocatedVisible,const Layout&l){
  return active<kDecodeSlots&&allocated<=Budget&&bytes(l)<=Budget-allocated&&allocatedVisible<=VisibleBudget&&visibleBytes(l)<=VisibleBudget-allocatedVisible;
 }
@@ -184,14 +184,14 @@ struct Session {
  n48v_create config;Slot slots[17];
  uint32_t encPictures,encRecon,encRc,encBytes;   // REVIEW 955: pictures since the last sequence start, last written reconstructed picture, rate mode, last frame size
 };
-// 0.0.999: N48V_OUT_SURFACE. The rows the decoder may write: the picture height rounded to 16 (Mesa's VCN target surfaces).
+// N48V_OUT_SURFACE. The rows the decoder may write: the picture height rounded to 16 (Mesa's VCN target surfaces).
 constexpr uint64_t kSurfaceMaxBytes=32ull<<20;   // the session's GART window (SysBytes)
-// 0.1.0: output_offset is the luma plane's address and need not be page-aligned: the wired range starts at its page.
+// output_offset is the luma plane's address and need not be page-aligned: the wired range starts at its page.
 inline uint32_t surfaceLumaOff(const n48v_decode&d){return uint32_t(d.output_offset&4095ull);}
 inline uint64_t surfaceBytes(const n48v_create&c,const n48v_decode&d){
  const uint64_t b=uint64_t(surfaceLumaOff(d))+uint64_t(d.output_chroma_offset)+uint64_t(d.output_pitch)*(align(c.height,16)/2u);return (b+4095ull)&~4095ull;
 }
-// 0.1.0: the farthest byte of the window the decoder could write for this request, were it to round the pitch up to 512 bytes (256
+// The farthest byte of the window the decoder could write for this request, were it to round the pitch up to 512 bytes (256
 // samples of a 10-bit picture: review 0.1.0 L1) and the rows up to a 64-row block, with the 96 rows of review 999 #2 and one page on top. Everything in the window after the wired pages is
 // the view's own memory, so a request whose reach is inside the window cannot write anything but the caller's range and the view.
 inline uint64_t surfaceReach(const n48v_create&c,const n48v_decode&d){
@@ -202,7 +202,7 @@ inline uint64_t surfaceReach(const n48v_create&c,const n48v_decode&d){
 // the wired range then land in the window's following pages, which are the view's own: the request must leave 96 rows of the window
 // (64 luma + 32 chroma) after its range, so that no write leaves the window.
 inline uint64_t surfaceMargin(const n48v_decode&d){return uint64_t(d.output_pitch)*96ull;}
-// 0.1.0: the shape native() can check with the height alone (it has no session config): alignment to 16, the second plane after the
+// The shape native() can check with the height alone (it has no session config): alignment to 16, the second plane after the
 // first one's rows, the reach inside the window.
 inline bool surfaceShape(uint32_t height,const n48v_decode&d){
  n48v_create c{};c.height=height;
@@ -365,7 +365,7 @@ inline bool pictureValid(const Session&s,const n48v_decode&d,uint64_t inputBytes
 inline void completed(Session&s,const n48v_decode&d){
  // REVIEW 939: a VP9 picture only (re)writes its own slot; the others stay what they were.
  if(vp9(s.config)){s.slots[reinterpret_cast<const n48v_vp9*>(&d.pic)->slot]={d.fence,0,{0,0},true};s.lastFence=d.fence;return;}
- // 0.1.91: AV1 as VP9 (the caller keeps the reference names; a slot holds its picture until the caller writes it again).
+ // AV1 as VP9 (the caller keeps the reference names; a slot holds its picture until the caller writes it again).
  if(av1(s.config)){s.slots[reinterpret_cast<const n48v_av1*>(&d.pic)->slot]={d.fence,0,{0,0},true};s.lastFence=d.fence;return;}
  // REVIEW 941: HEVC keeps the pictures of its reference picture set and the new one; every other slot is free again.
  if(hevc(s.config)){
@@ -385,17 +385,17 @@ struct Sessions {
  Session*find(uint64_t owner,uint32_t handle){for(auto&v:s)if(v.live&&v.owner==owner&&v.handle==handle)return &v;return nullptr;}
  Session*claim(uint64_t owner,const n48v_create&c){
   if(!owner||!createValid(c)||generation==UINT32_MAX)return nullptr;
-  // 0.0.986: an encoder needs a slot with the system-memory view (0..kSysSlots-1); a decoder takes any free slot.
-  // 0.1.91: so does AV1 (its frame record and tile data come through the view).
+  // An encoder needs a slot with the system-memory view (0..kSysSlots-1); a decoder takes any free slot.
+  // So does AV1 (its frame record and tile data come through the view).
   const unsigned lim=(enc(c)||av1(c))?kSysSlots:kDecodeSlots;
   for(unsigned i=0;i<lim;++i){auto&v=s[i];if(!v.live&&!v.uncertain){v={};v.config=c;v.owner=owner;v.handle=++generation;v.live=true;return &v;}}return nullptr;
  }
 };
-unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0,const n48vcn46::rvcn_dec_message_av1_t*av1Side=nullptr);   // 0.1.91: av1Side = the kernel's checked copy of the caller's AV1 record
+unsigned message(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb=0,const n48vcn46::rvcn_dec_message_av1_t*av1Side=nullptr);   // Av1Side = the kernel's checked copy of the caller's AV1 record
 void messageSurface(const Session&,uint32_t out[1024],uint32_t pitch,uint32_t chroma,uint32_t bytes,uint32_t lumaOff);   // 0.0.999, 0.1.0   // REVIEW 939: dpb = reference storage address (VP9 only)
 void sessionMessage(const Session&,bool destroy,uint32_t out[14]);
 void vp9Defaults(uint32_t out[1024]);   // REVIEW 939: first page of a new VP9 hardware context (default probabilities)
-// 0.1.91: AV1 default frame context `index` (0..3, Mesa ac_vcn_av1_init_probs VER_2), Av1Frame bytes (zero after the struct); a new
+// AV1 default frame context `index` (0..3, Mesa ac_vcn_av1_init_probs VER_2), Av1Frame bytes (zero after the struct); a new
 // AV1 hardware context starts with the four of them, index i at SwContext + i * Av1Frame.
 void av1Defaults(unsigned index,uint8_t out[Av1Frame]);
 unsigned messageAv1(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb,const n48vcn46::rvcn_dec_message_av1_t&side);

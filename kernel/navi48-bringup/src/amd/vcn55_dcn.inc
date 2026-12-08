@@ -44,7 +44,7 @@ uint32_t vcn55Layout(){return uint32_t(gV55Layout);}
 // the presentation-metadata checks with this predicate. Any op in progress, a live link, an acquired / restoring secondary scan or
 // a still running pipe-1 watchdog = not parked (refused as before).
 static bool gV55Parked=false;
-// 0.0.998: what pipe 1 scans, recorded by vcn55Capture and held through the bracket instead of the 165 Hz constants: the DP DTO
+// What pipe 1 scans, recorded by vcn55Capture and held through the bracket instead of the 165 Hz constants: the DP DTO
 // phase (= the mode's pixel clock in Hz, as the dp2 engine programs it), OTG1's VSTARTUP and the refresh rate for the frame count.
 static uint32_t gV55P1Phase=389880000u,gV55P1Vstartup=55u,gV55P1Hz=165u;
 uint32_t vcn55Pipe1Hz(){return gV55P1Hz;}
@@ -82,7 +82,7 @@ static bool vcn55Raster(unsigned pipe,uint32_t&h,uint32_t&v){
 static n48vcn55::Layout vcn55CurrentLayout(){
  uint32_t h1=0,v1=0,h2=0,v2=0;
  if(!gDcn.dev||!gDcn.armed||!vcn55Raster(1,h1,v1)||!vcn55Raster(2,h2,v2))return n48vcn55::Unknown;
- // 0.0.998: the pixel clock of the mode the dp2 engine is scanning with these totals (0 = no verified mode / unknown raster)
+ // The pixel clock of the mode the dp2 engine is scanning with these totals (0 = no verified mode / unknown raster)
  const uint32_t mode1=__atomic_load_n(&dp2e::gRateMode,__ATOMIC_ACQUIRE);
  const uint64_t pix1=(h1&&v1&&mode1)?n48dp2r::pix_hz_for_raster(dp2e::gModes,mode1,h1,v1):0ull;
  return n48vcn55::layout(dpOneDisplay(),dpSecondPipe1(),h1,v1,h2,v2,pix1);
@@ -94,7 +94,7 @@ static bool vcn55MainOwner(uint32_t token){
  return token&&gDpLtBusy&&!modeTrialBusy()&&!gMtHoldAlive&&!gMtWdAlive&&!n48mt::ld(gMt.launching)&&
   gTrialGate.phase()!=1u&&!gDp160ForwardOwner&&gDp160Operation==2u&&
   gDp160Cached.op==6u&&!gDp160Cached.rc&&gDp160Cached.result==uint32_t(n48dp160::Result::Live)&&
-  t.live&&t.movingActive&&t.leaseTaken&&!t.abort()&&vcnPairLive()&&   // 0.1.129 (was gDpLiveHz==160)
+  t.live&&t.movingActive&&t.leaseTaken&&!t.abort()&&vcnPairLive()&&   // was gDpLiveHz==160
   gDp160ReturnOperation!=1u&&gDp160ReturnHardwareOperation!=1u&&
   c.prepared&&!c.failed&&!c.returning&&!c.desktopScanOpen&&!c.desktopHdmiOpen&&!c.desktopProviderOpen&&
   c.report.state==n48shared::State::Held&&c.report.first==n48shared::Fault::None&&
@@ -153,7 +153,7 @@ bool vcn55RegistersHeld(uint32_t reference){
  if(!n48vcn55::qualified(gV55Layout))return false;
  // Retained physical DET allocations: 7+7 on the main, 3 on DP1 or none.
  const auto b=gDcn.seg[2];
- // 0.1.129: the main's OTG totals and VSTARTUP of the LIVE pair rate (dcn41_dp160/144/120_modeset_profile.h: 0xf5f/0x8b5/0x45,
+ // The main's OTG totals and VSTARTUP of the LIVE pair rate (dcn41_dp160/144/120_modeset_profile.h: 0xf5f/0x8b5/0x45,
  // 0xf9f/0x8ab/0x3b, 0xf9f/0x8ee/0x7e). The DET words below are the same in all three profiles. Used before AND inside the window.
  const uint32_t live=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
  const uint32_t eh=live==160u?3935u:(live==144u||live==120u)?3999u:0u,ev=live==160u?2229u:live==144u?2219u:live==120u?2286u:0u,
@@ -221,7 +221,7 @@ static bool vcn55Capture(uint32_t token){
   for(unsigned i=0;i<3;++i){gV55SlotMc[i]=x.tbl.s[i].mc;gV55SlotBytes[i]=x.tbl.s[i].bytes;gV55SlotUsed[i]=x.tbl.s[i].used;}
   }
   gV55Dto1=dcn_rreg(&gDcn,gDcn.seg[1]+0x9au);
-  // 0.0.998: pipe 1's own clock facts, and that they are the dp2 engine's mode (step 8): the DTO phase must be that mode's pixel
+  // Pipe 1's own clock facts, and that they are the dp2 engine's mode (step 8): the DTO phase must be that mode's pixel
   // clock, at most the proven one; the proven raster keeps its exact proven values.
   bool modeOk=false;
   {uint32_t h=0,v=0;const bool r=vcn55Raster(1,h,v);
@@ -231,7 +231,7 @@ static bool vcn55Capture(uint32_t token){
     (!(h==2080u&&v==1136u)||(phase==389880000u&&(vs&0x3ffu)==55u));
    if(modeOk){gV55P1Phase=phase;gV55P1Vstartup=vs&0x3ffu;gV55P1Hz=uint32_t((pix+uint64_t(h)*v/2u)/(uint64_t(h)*v));}}
   IOLockUnlock(gSXLock[1]);if(!settled){__atomic_store_n(&gV55CaptureStep,7u,__ATOMIC_RELEASE);return false;}
-  if(!modeOk){__atomic_store_n(&gV55CaptureStep,8u,__ATOMIC_RELEASE);return false;}   // 0.0.998: pipe 1 does not scan a mode the dp2 engine vouches for
+  if(!modeOk){__atomic_store_n(&gV55CaptureStep,8u,__ATOMIC_RELEASE);return false;}   // Pipe 1 does not scan a mode the dp2 engine vouches for
   gV55Parked=parked;gV55LinkDown=linkDown;   // v6
   __atomic_store_n(&gV55SecondaryToken,gV55MutationToken,__ATOMIC_RELEASE);
   if(linkDown)N48LOG("vcn55: second display unplugged, macOS still presents on pipe 1: the bracket takes the link-down Pipe1Dp165 variant (live checks, no link)");

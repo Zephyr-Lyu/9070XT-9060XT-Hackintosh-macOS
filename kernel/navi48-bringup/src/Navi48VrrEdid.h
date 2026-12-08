@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-// 0.1.149: the Adaptive-Sync rules CoreDisplay applies to a monitor's EDID (RDNA4FB src/vrrmodes.hpp, the same rules), for the second
+// The Adaptive-Sync rules CoreDisplay applies to a monitor's EDID (RDNA4FB src/vrrmodes.hpp, the same rules), for the second
 // DisplayPort display's Variable rows (Navi48DisplayNub.cpp) and the aux framebuffer that lists them. Pure; host-tested with RDNA4FB's test.
 namespace n48vrredid {
 constexpr uint32_t kRowBit = 0x1000u;        // a Variable row of the second display = its fixed row's id | kRowBit (ids keep rate | step << 8 below it)

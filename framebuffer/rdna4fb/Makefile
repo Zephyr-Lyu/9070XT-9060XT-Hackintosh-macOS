@@ -15,9 +15,9 @@ DEPLOY       := 11.0
 SDK          := $(shell xcrun --sdk macosx --show-sdk-path)
 
 MKSDK        := MacKernelSDK
-COBALT       := ../source-tree/Cobalt64
-N48_SRC      := $(COBALT)/src/navi48-bringup/src
-DCN_SRC      := $(COBALT)/src/dcn41
+# kernel sources shared with the bring-up kext, in this repository
+N48_SRC      := ../../kernel/navi48-bringup/src
+DCN_SRC      := ../../kernel/dcn41
 
 BUILD        := build
 KEXT         := $(BUILD)/$(PRODUCT).kext

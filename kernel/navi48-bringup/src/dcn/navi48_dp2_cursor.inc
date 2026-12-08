@@ -1,4 +1,4 @@
-// 0.1.133: the HARDWARE CURSOR of the second display (pipe 1: HUBP1 CURSOR0_1, CM_CUR1), for the aux framebuffer's cursor hook
+// The HARDWARE CURSOR of the second display (pipe 1: HUBP1 CURSOR0_1, CM_CUR1), for the aux framebuffer's cursor hook
 // (Navi48DisplayOps.h N48DispCursor, the nub's op6_cursor). Why: macOS draws the pointer in software on EVERY display as soon as one
 // display offers no hardware cursor, and WindowServer then recomposites the whole window under the pointer on each move (Photoshop
 // on the 4K: 6016 x 3384 per move). With this hook the second display offers one too.
@@ -27,7 +27,7 @@ uint32_t gVisible = 0; int32_t gX = 0, gY = 0;       // what macOS asked for las
 uint32_t gHwVisible = 0;
 uint32_t gImg[16384], gTmp[16384];          // 128 x 128: the image as programmed (pitch 128), and the scaling work area (never on the stack)
 uint64_t gCheckNs = 0;
-uint32_t gTest = 0, gTestImg[16384];   // 0.1.134: a test square is on the plane (selector 36); macOS calls are recorded, not written
+uint32_t gTest = 0, gTestImg[16384];   // A test square is on the plane (selector 36); macOS calls are recorded, not written
 uint32_t gImages = 0, gStates = 0, gDeferred = 0, gRepairs = 0, gReuploads = 0, gFaults = 0, gLogs = 0;
 
 inline bool reg_ok(uint32_t off) { for (uint32_t r : kRegs) if (r == off) return true; return false; }
@@ -65,12 +65,12 @@ struct Locked {
     Locked() : sx(gSXLock[1]) { if (sx) IOLockLock(sx); }
     ~Locked() { if (sx) IOLockUnlock(sx); }
 };
-// 0.1.135: CM_BYPASS. The GOP leaves CM_CONTROL.CM_BYPASS = 1 on every lit pipe; on DCN 4.01 the cursor blend (CM_CUR0) sits inside the
+// CM_BYPASS. The GOP leaves CM_CONTROL.CM_BYPASS = 1 on every lit pipe; on DCN 4.01 the cursor blend (CM_CUR0) sits inside the
 // CM, so the bypass routes the stream around it: plane enabled and latched, zero cursor pixels on screen (selector 36 squares, 6 Dec 2026;
 // RX4Darwin round 6 found the same and clears it). amdgpu always runs with CM_BYPASS = 0 (dpp3_enable_cm_block). Cleared only while the rest
 // of the CM is the identity amdgpu leaves for an SDR RGB plane (post-CSC bypass, bias 0, no gamma, no de-alpha, HDR multiplier 1.0).
 uint32_t gCmOff = 0, gCmFixes = 0, gCmRefused = 0;
-uint32_t gCmRoundHold = 0, gCmRestores = 0;   // 0.1.137: a rate operation is running: pipes 0/3 keep the GOP's CM_BYPASS = 1
+uint32_t gCmRoundHold = 0, gCmRestores = 0;   // A rate operation is running: pipes 0/3 keep the GOP's CM_BYPASS = 1
 inline uint32_t mpcc_top(unsigned p) { return gDcn.dev ? dcn_rreg(&gDcn, gDcn.seg[3] + p * 0x15u) & 0xfu : 0xfu; }
 inline uint32_t cm_fix_pipe(unsigned p) {   // caller holds the pipe's lock (gScan.lock for 0/3, gSXLock[1] for 1)
     if (gCmOff || !gDcn.dev || mpcc_top(p) == 0xfu) return 0;
@@ -214,12 +214,12 @@ int dp2Cursor(const ::N48DispCursor *c) {
     default: rc = -1;
     }
     IOLockUnlock(gLock);
-    if (rc == 0) vrr_frame(1u);   // 0.1.149: a cursor step on a still desktop ends the stretched blank of a variable range too
+    if (rc == 0) vrr_frame(1u);   // A cursor step on a still desktop ends the stretched blank of a variable range too
     return rc;
 }
 void dp2CursorTrace(const char *when) { dp2CursorTraceLocked(when); }
 
-// 0.1.134: selector 36. A 64x64 green square (white rim) at the middle of the second display, then whatever macOS asked for again.
+// Selector 36. A 64x64 green square (white rim) at the middle of the second display, then whatever macOS asked for again.
 static int dp2CursorTest(bool on) {
     using namespace d2cur;
     if (!gLock) return -1;
@@ -259,7 +259,7 @@ void cursorCmFixMain() {
     if (d2cur::gCmOff || !gDcn.dev || !gScan.lock) return;
     IOLockLock(gScan.lock); (void)d2cur::cm_fix_pipe(0); (void)d2cur::cm_fix_pipe(3); IOLockUnlock(gScan.lock);
 }
-// 0.1.137: the rate rounds compare the 4K front end with the GOP profile before they pause anything (CM0/CM3 CM_CONTROL expected
+// The rate rounds compare the 4K front end with the GOP profile before they pause anything (CM0/CM3 CM_CONTROL expected
 // 0x00000001: preflight row 18, pair rows) and write CM_BYPASS = 1 themselves (stage 6). With 0.1.135 / RDNA4FB 0.0.52 the bypass was
 // already cleared and the boot's 160 Hz round was refused (6 Dec 2026 14:13). From the start of a rate operation until it returns nobody
 // clears it (this driver: the counter; RDNA4FB 0.0.54: IORegistry Navi48,CursorCmHold), and a bypass that was cleared under an identity CM

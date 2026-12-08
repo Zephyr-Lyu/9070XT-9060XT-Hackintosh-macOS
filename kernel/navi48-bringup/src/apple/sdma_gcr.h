@@ -1,5 +1,5 @@
 // sdma_gcr.h — the SDMA GCR_REQ "graphics cache rinse" packet, and the pure arithmetic and refusal
-// rules 0.0.416 (an internal design note;) drives it with. No kernel headers, no hardware:
+// rules 0.0.416 drives it with. No kernel headers, no hardware:
 // the kext (Navi48Bringup.cpp, DisplayPipeGuard.cpp), the host test (tests/sdma_gcr_test.cpp) and the
 // PC test client (tools/pc/navi48test.c) compile this same file, so there is no second implementation
 // that could drift from the one that runs.
@@ -110,7 +110,7 @@ static inline uint32_t n48_sdma_linear_copy_dwords(int gcr)
 #define N48_SCANOUT_MODE_MASK 0x7fu
 #define N48_SCANOUT_GCR_FLAG  0x80u
 
-// D2 (0.0.417): the return type is uint64_t. The ABI carries ONE 64-bit scalar, and the
+// D2: the return type is uint64_t. The ABI carries ONE 64-bit scalar, and the
 // 0.0.416 uint32_t returned a truncated offset, so the CLI could not send an offset >= 4 GiB. Modes 0..6
 // are unaffected (their scalar is the mode); a host test pins an offset above 4 GiB.
 static inline uint64_t n48_scanout7_scalar(uint64_t vramOff, int gcr)

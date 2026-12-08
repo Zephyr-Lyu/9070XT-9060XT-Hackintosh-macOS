@@ -1,4 +1,4 @@
-// gfx_mmprio.h — 0.0.433 (an internal design note). MM-WINDOW PRIORITY, THE PURE DECISION LOGIC.
+// gfx_mmprio.h — 0.0.433. MM-WINDOW PRIORITY, THE PURE DECISION LOGIC.
 //
 // decide36b measured single-IB policy runs at 19.25 ms/run, with descriptor reads alone 11.7 ms/run
 // (60.7% of it) — and 0.0.433's design memo established that cost is ~99% WAITING for gVramMmLock, not reading
@@ -22,7 +22,7 @@
 // MM-PRIORITY: "bounded at 4 ms". One place, so the kext and the host test can never disagree about the cap.
 #define N48_MMPRIO_BOUND_US 4000ull
 
-// 0.0.433 — nesting counts navi48_mm_prio_enter/exit calls (Navi48MmPrioScope's ctor/dtor, opened as gfxsrc_policy's
+// Nesting counts navi48_mm_prio_enter/exit calls (Navi48MmPrioScope's ctor/dtor, opened as gfxsrc_policy's
 // FIRST statement so it is exact across every return path). 0 means no policy pass is in flight, and "the owner" is
 // meaningful only while it is > 0 — whichever thread opened the outermost (0 -> 1) scope.
 static inline uint32_t n48_mmprio_enter_nesting(uint32_t nesting)

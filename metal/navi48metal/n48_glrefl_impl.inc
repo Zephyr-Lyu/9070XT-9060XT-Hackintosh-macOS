@@ -12,7 +12,7 @@
 #define N48_GLREFL_IMPL
 static _Atomic int n48gl_live;      // set once by -[Navi48Device singleFPConfig] (n48_gl_impl.inc): only gldCreateDevice sends it
 static char n48glrefl_key;          // associated object of a pipeline state: @[vertex meta, fragment meta]
-static char n48glclip_key;          // Metal 88: associated @YES on a pipeline whose vertex function is GLIR (OpenGL clip space)
+static char n48glclip_key;          // Associated @YES on a pipeline whose vertex function is GLIR (OpenGL clip space)
 // Is this MTLFunction one of the OpenGL renderer's (its "bitcode" is GLIR)?
 static BOOL n48glrefl_is_gl(id fn) {
     SEL bc = NSSelectorFromString(@"bitcodeData");

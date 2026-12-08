@@ -1,6 +1,6 @@
 #ifndef N48_PSODIAG_H
 #define N48_PSODIAG_H
-// Metal 193 (diagnostic): Premiere Pro 2026 in Metal GPU mode logs ~700 "setRenderPipelineState: not an N48RenderPipelineState" and
+// (diagnostic) Premiere Pro 2026 in Metal GPU mode logs ~700 "setRenderPipelineState: not an N48RenderPipelineState" and
 // "draw without a render pipeline state" (Program monitor black, Export UI white) although all of its render pipeline creations succeed and
 // N48RenderPipelineState addresses are reused 3-4 times in a row (objects freed right after creation). This header names, for such a set,
 // what was passed (nil / a freed heap block / a live object of class X) and who passed it, and logs who releases N48RenderPipelineState.

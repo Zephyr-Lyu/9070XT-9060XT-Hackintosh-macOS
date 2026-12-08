@@ -1,4 +1,4 @@
-// n48_ioalias.h: bundle build 16, app-fix round 1 (an internal design note section P1, "Preview: the image disappears"). Pure C (host test: test-ioalias.c).
+// n48_ioalias.h: bundle build 16, app-fix round 1. Pure C (host test: test-ioalias.c).
 //
 // THE PROBLEM. Core Image wraps ONE IOSurface in a NEW texture object for every use. A texture on "path (b)" (optimal image + a copy to / from the surface's pages) only copies back into the pages
 // at the END of the command buffer, and uploads from the pages at its FIRST touch. So a second wrapper that reads the surface later in the same command buffer uploads stale pages (a fresh surface is

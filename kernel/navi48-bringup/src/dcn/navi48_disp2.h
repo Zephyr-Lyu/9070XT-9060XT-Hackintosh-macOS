@@ -1,6 +1,6 @@
 // LOCAL HDMI-D 1080p adaptation. Historical comments below describe the upstream 1440p path.
 //
-//  navi48_disp2.h - build 0.0.631 (multi-monitor track, stage M4d: a TEST PATTERN on the second display; an internal design note, "M4 design" steps 4-9 and "M4b analysis").
+//  navi48_disp2.h - build 0.0.631 (multi-monitor track, stage M4d: a TEST PATTERN on the second display).
 //  The pure half of accel verb 98 `disp2 <op>`: the ops, the boot-arg latch, every register this verb may touch (absolute BAR5 dwords on this card), the step lists of each op (the Linux functions they mirror),
 //  the INSTANCE GUARD, the EDID timing decode and the result layouts. Shared by the kext (dcn/navi48_disp2_flow.h + the glue in dcn/navi48_dcn.cpp), the CLI (tools/pc/navi48test.c includes this very file)
 //  and the host test (tests/native_disp2_test.cpp). Plain C99 + C++17: no kernel header.
@@ -17,25 +17,25 @@
 //  (VPG1, AFMT1, DME1, DIG1 FE/BE, DP1, DIG1's stream mapper, DP_AUX1), PHY B (UNIPHYB, DCIO_UNIPHY1 / RDPCSTX1) and the whole DCCG BASE_IDX 1 block (OTG0_PIXEL_RATE_CNTL, DTO0, every PHYPLL source and
 //  the shared OTG_PIXEL_RATE_DIV): this verb writes no clock register at all. Beyond that it admits ONLY the 39 OTG1 / ODM1 / VTG1 / OPP1 / DPG1 / FMT1 / DIG2 registers listed in n48d2_allowed[].
 //
-//  0.0.633 (multi-monitor): the verb takes an INSTANCE (argument bits 8..15; 0 or 1 = OTG1 / DIG2 / PHY C, the monitor A, exactly as before; 2 = OTG2 / DIG3 / PHY D, the monitor B SINK-C on HDMI/ddc3/hpd4). Each instance has its
+// (multi-monitor) the verb takes an INSTANCE (argument bits 8..15; 0 or 1 = OTG1 / DIG2 / PHY C, the monitor A, exactly as before; 2 = OTG2 / DIG3 / PHY D, the monitor B SINK-C on HDMI/ddc3/hpd4). Each instance has its
 //  OWN allowlist of 39 registers (instance 2: OTG2 / ODM2 / VTG2 / OPP2 / DPG2 / FMT2 / DIG3) and the guard refuses, for each instance, every register of the other one and everything of OTG0 / DIG1 / PHY B / the
 //  DCCG - with ONE narrow exception per instance (see "the symbol clock exception" below): SYMCLKC_CLOCK_ENABLE bits [10:8] and [4] for instance 1, SYMCLKD_CLOCK_ENABLE for instance 2, and nothing else of the DCCG.
 //
-//  0.0.634 (multi-monitor, stage M4b + the DP-plane watch): op 7 `timing1440` = `timing` for instance 2 ONLY over the monitor B's 2560x1440@60 CTA descriptor (241.50 MHz; the same step-list builder, the same registers in the same order, the DPG pattern
+// (multi-monitor, stage M4b + the DP-plane watch) op 7 `timing1440` = `timing` for instance 2 ONLY over the monitor B's 2560x1440@60 CTA descriptor (241.50 MHz; the same step-list builder, the same registers in the same order, the DPG pattern
 //  2560x1440); `off` now clears the instance's SYMCLK FE bits AFTER the DIG back-end disconnect (Linux: reset_dio_stream_encoder, then disable_symclk_se); and every op reads NINE more registers of the live DP pipe before and after (n48d2_dpx_regs:
 //  MPC_OUT0_MUX, MPCC0 TOP / BOT / OPP, HUBP0 DCHUBP_CNTL, DPPCLK0 DTO, DPPCLK_CTRL bit 0, DET0, COMPBUF): any masked change ends the op in N48D2_DP_DISTURBED exactly like the OTG0 / DIG1 checks. READS only: no new writable register.
 //
-//  0.0.635 (multi-monitor, stages M4c / M4d: the monitor B's plane from VRAM; an internal design note, the LAST section "M4c/M4d build spec"): five more ops, ALL instance 2 ONLY and behind the same navi48-disp2 switch:
+// (multi-monitor, stages M4c / M4d: the monitor B's plane from VRAM; the LAST section "M4c/M4d build spec") five more ops, ALL instance 2 ONLY and behind the same navi48-disp2 switch:
 //        op 8 plane    two 2560x1440x4 buffers (A / B: kext-drawn colour bars, VRAM-verified), HUBP2 / DPP2 / MPCC2 programmed from pipe 0's census values (COPY0 steps), the address latched while BLANKED, then unblank
 //        op 9 show     clear the underflow flags, 10 frames, require 0, DPG2 off (the plane is the picture)
 //        op 10 flip    A or B (argument bits 16..23, legal for op 10 alone): SET HIGH, SET LOW, WAIT FLIP_PENDING = 0, read EARLIEST_INUSE
 //        op 11 crc     OTG2's CRC over the 2560x1440 raster
 //        op 12 planeoff the rollback: DPG2 on, blank, MPC_OUT2 / MPCC2 off, clocks off; the buffers are freed only after HUBP2's clock reads off. It also runs by itself on any failure of OP 8 after its first write; ops 9, 10 and 11 roll back
 //                      ONLY on a DP disturbance (a failed gate there reports and leaves the plane as it is). 0.0.636: planeoff on a plane that is already off (stage NONE, HUBP2's clock off) answers OK, 'nothing to do'
-//  0.0.638 (the 0.0.637 run's op 8 failed closed at the HUBP2_HUBP_CLK_CNTL status wait): that WAIT is GONE (Linux's hubp2_clk_cntl is a bare REG_UPDATE; the status bits are demand-gated), replaced by RECORDED READS (step kind K_REC, no gate) of
+// (the 0.0.637 run's op 8 failed closed at the HUBP2_HUBP_CLK_CNTL status wait) that WAIT is GONE (Linux's hubp2_clk_cntl is a bare REG_UPDATE; the status bits are demand-gated), replaced by RECORDED READS (step kind K_REC, no gate) of
 //  HUBP2_HUBP_CLK_CNTL, DCCG_GATE_DISABLE_CNTL6, DCCG_GATE_DISABLE_CNTL and DOMAIN2_PG_STATUS ~1 ms after the clock enable and again after the 2-frame wait; every WAIT that times out records its register and LAST read value; the pre-unblank gate (REMOVED in 0.0.643) was
 //  FLIP_PENDING == 0 alone; part C (MPCC2, mux, unblank) is issued back to back and the EARLIEST_INUSE == A gate follows the unblank; the rollback zeroes the primary address; op 13 `planerec` returns the record page (reads no register).
-//  0.0.643 (the 0.0.639 run: FLIP_PENDING stayed set for 5 frames before the unblank, because a blanked HUBP never consumes a pending address): the pre-unblank FLIP_PENDING gate is GONE. op 8 follows Linux's update_dchubp_dpp: it takes OTG2's master
+// (the 0.0.639 run: FLIP_PENDING stayed set for 5 frames before the unblank, because a blanked HUBP never consumes a pending address) the pre-unblank FLIP_PENDING gate is GONE. op 8 follows Linux's update_dchubp_dpp: it takes OTG2's master
 //  update lock (optc3_lock: OTG_GLOBAL_CONTROL2.OTG_MASTER_UPDATE_LOCK_SEL = 2, OTG_MASTER_UPDATE_LOCK = 1, wait UPDATE_LOCK_STATUS), writes the address HIGH / LOW (A), MPCC2, MPC_OUT2_MUX and the unblank back to back, releases the lock (optc1_unlock), and only THEN
 //  gates FLIP_PENDING == 0 and EARLIEST_INUSE == A, DET2 current = 3 and the health. The two lock registers are the only registers 0.0.643 adds to the writable lists; every exit path of op 8 releases the lock before any rollback.
 //
@@ -83,7 +83,7 @@ static inline const char *n48d2_op_name(uint32_t op)
     return op == N48D2_OP_TIMING ? "timing" : op == N48D2_OP_CONNECT ? "connect" : op == N48D2_OP_OFF ? "off" : op == N48D2_OP_STATUS ? "status" : op == N48D2_OP_STATUS2 ? "status2" : op == N48D2_OP_STATUS3 ? "status3" : op == N48D2_OP_TIMING1440 ? "timing1440" :
            op == N48D2_OP_PLANE ? "plane" : op == N48D2_OP_SHOW ? "show" : op == N48D2_OP_FLIP ? "flip" : op == N48D2_OP_CRC ? "crc" : op == N48D2_OP_PLANEOFF ? "planeoff" : op == N48D2_OP_PLANEREC ? "planerec" : op == N48D2_OP_FBHOLD ? "fbhold" : "?";
 }
-// The argument: op in bits 0..7, the INSTANCE in bits 8..15 (0.0.633), every other bit zero. n48d2_arg(op) is the 0.0.631 / 0.0.632 argument (instance 0 = instance 1) and stays byte-identical.
+// The argument: op in bits 0..7, the INSTANCE in bits 8..15, every other bit zero. n48d2_arg(op) is the 0.0.631 / 0.0.632 argument (instance 0 = instance 1) and stays byte-identical.
 #define N48D2_INST_MONA 1u      /* OTG1 / ODM1 / OPP1 / DPG1 / DIG2 / UNIPHY_C / SYMCLKC: the monitor A SINK-B (HDMI/ddc2/hpd3) */
 #define N48D2_INST_MONB 2u      /* OTG2 / ODM2 / OPP2 / DPG2 / DIG3 / UNIPHY_D / SYMCLKD: the monitor B SINK-C (HDMI/ddc3/hpd4) */
 static inline uint64_t n48d2_arg(uint32_t op) { return (uint64_t)(op & 0xFFu); }
@@ -91,7 +91,7 @@ static inline uint64_t n48d2_arg_i(uint32_t op, uint32_t inst) { return (uint64_
 static inline uint32_t n48d2_arg_op(uint64_t a) { return (uint32_t)(a & 0xFFu); }
 static inline uint32_t n48d2_arg_inst(uint64_t a) { return ((a >> 8) & 0xFFu) == N48D2_INST_MONB ? N48D2_INST_MONB : N48D2_INST_MONA; }
 static inline uint32_t n48d2_arg_buf(uint64_t a) { return (uint32_t)((a >> 16) & 0xFFu); }     /* 0.0.635: op 10's buffer index (0 = A, 1 = B) */
-// 0.0.635: ops 8..12 are the monitor B's alone (the instance field must be EXACTLY 2: an monitor A or default instance is refused with BAD_ARG, nothing read); bits 16..23 carry a buffer index for op 10 ONLY (0 or 1) and are zero for every other op; bits 24.. are always zero.
+// Ops 8..12 are the monitor B's alone (the instance field must be EXACTLY 2: an monitor A or default instance is refused with BAD_ARG, nothing read); bits 16..23 carry a buffer index for op 10 ONLY (0 or 1) and are zero for every other op; bits 24.. are always zero.
 static inline int n48d2_arg_ok(uint64_t a)
 {
     const uint32_t op = (uint32_t)(a & 0xFFu), inst = (uint32_t)((a >> 8) & 0xFFu);
@@ -577,7 +577,7 @@ static inline const char *n48d2_status_name(uint32_t s)
 
 // ---- the timing: the monitor A SINK-B's EDID detailed timing descriptor (notes/logs/runs/m1-622/ddc.txt, line 2 block 0, bytes 0x36..0x47) ---------------------------------------------------------------------
 static const uint8_t n48d2_mona_dtd[18] = { 0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58, 0x2c, 0x45, 0x00, 0x09, 0x25, 0x21, 0x00, 0x00, 0x1e };
-// 0.0.634 (M4b): the monitor B SINK-C's 2560x1440@60 detailed timing, CTA extension block (notes/logs/runs/m1-622/ddc.txt line 3 block 1, bytes 0x64..0x75 = `56 5e 00 a0 a0 a0 29 50 30 20 35 00 55 50 21 00 00 1a`):
+// (M4b) the monitor B SINK-C's 2560x1440@60 detailed timing, CTA extension block (notes/logs/runs/m1-622/ddc.txt line 3 block 1, bytes 0x64..0x75 = `56 5e 00 a0 a0 a0 29 50 30 20 35 00 55 50 21 00 00 1a`):
 // 241.50 MHz, 2560 + 160 = 2720, fp 48 / sync 32 / bp 80, 1440 + 41 = 1481, fp 3 / sync 5 / bp 33, hsync + / vsync -. n48d2_dtd_decode decodes it; the host test re-derives every field by hand.
 static const uint8_t n48d2_monb_dtd1440[18] = { 0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 0x30, 0x20, 0x35, 0x00, 0x55, 0x50, 0x21, 0x00, 0x00, 0x1a };
 struct n48d2_timing {
@@ -657,9 +657,9 @@ static inline uint32_t n48d2_otg_compute(const struct n48d2_timing *t, struct n4
 // SET: write val (REG_SET: fields not named are 0).  UPD: read, (old & ~mask) | (val & mask), write (REG_UPDATE).  WAIT: read until (r & mask) == val, at most polls reads step_us apart (REG_WAIT; a timeout is
 // counted and the sequence CONTINUES, as Linux's does).  WAITIF: Linux's enc35_reset_fifo: if (rd(cond) & cond_mask) WAIT as above, else delay step_us once.  SLEEP: sleep val ms.
 enum { N48D2_K_SET = 1, N48D2_K_UPD = 2, N48D2_K_WAIT = 3, N48D2_K_WAITIF = 4, N48D2_K_COPY0 = 5, N48D2_K_EXPECT = 6, N48D2_K_REC = 7 };
-// 0.0.638: REC {abs, slot = val, delay = step_us}: delay_us(step_us), ONE read of abs, stored in the record buffer (E::rec_buf()[slot]); NEVER a gate, never a write; abs must be one of the four recorded registers and the slot
+// REC {abs, slot = val, delay = step_us}: delay_us(step_us), ONE read of abs, stored in the record buffer (E::rec_buf()[slot]); NEVER a gate, never a write; abs must be one of the four recorded registers and the slot
 // must be that register's own (n48d2_rec_ok).
-// 0.0.635: COPY0 {dst = abs, src = cond_abs, mask, expect = val}: read the PIPE-0 source, require (src & mask) == expect (the census value: the drift tripwire), write the source's value to the destination (instance 2 only; the pair must be one of the 20 in
+// COPY0 {dst = abs, src = cond_abs, mask, expect = val}: read the PIPE-0 source, require (src & mask) == expect (the census value: the drift tripwire), write the source's value to the destination (instance 2 only; the pair must be one of the 20 in
 // n48d2_mirror0[]). EXPECT {abs, mask, val}: read, require (r & mask) == val; READ ONLY, never a write.
 struct n48d2_step {
     uint8_t kind;
@@ -683,7 +683,7 @@ static inline void n48d2_put(struct n48d2_step *v, uint32_t *n, uint8_t kind, ui
 #define N48D2_WAIT(r, m, v, p, us, fn) n48d2_put(s, &n, N48D2_K_WAIT, N48D2_##r, (m), (v), (p), (us), 0u, 0u, #r, fn)
 #define N48D2_EXPECT(r, m, v, fn)  n48d2_put(s, &n, N48D2_K_EXPECT, N48D2_##r, (m), (v), 0u, 0u, 0u, 0u, #r, fn)
 #define N48D2_REC(r, slot, delayUs, fn) n48d2_put(s, &n, N48D2_K_REC, N48D2_##r, 0u, (slot), 0u, (delayUs), 0u, 0u, #r, fn)
-// 0.0.638: the RECORDED reads of op 8's part B (no gate). Slot s of a sample belongs to n48d2_rec_regs[s & 3]; samples: slots 0..3 ~1 ms after the HUBP clock enable, 4..7 after the 2-frame wait.
+// The RECORDED reads of op 8's part B (no gate). Slot s of a sample belongs to n48d2_rec_regs[s & 3]; samples: slots 0..3 ~1 ms after the HUBP clock enable, 4..7 after the 2-frame wait.
 #define N48D2_REC_REGS 4u
 #define N48D2_REC_SLOTS 8u
 static const uint32_t n48d2_rec_regs[N48D2_REC_REGS] = { N48D2_HUBP2_HUBP_CLK_CNTL, N48D2_DCCG_GATE_DISABLE_CNTL6, N48D2_DCCG_GATE_DISABLE_CNTL, N48D2_DOMAIN2_PG_STATUS };
@@ -839,7 +839,7 @@ static inline uint32_t n48d2_build_off(struct n48d2_step *s)
     N48D2_UPD(OPP_PIPE1_CONTROL, N48D2_OPP_PIPE_CLOCK_EN_MASK, 0u, "opp1_pipe_clock_control");
     return n;
 }
-// INSTANCE 2 (0.0.633): the same three op lists one instance up (OTG2 / ODM2 / OPP2 / DPG2 / DIG3 / SYMCLKD / UNIPHY_D). Generated from the instance-1 lists by the one rename ODM1->ODM2 OTG1->OTG2 VTG1->VTG2 OPP_PIPE1->OPP_PIPE2 FMT1->FMT2 DPG1->DPG2 DIG2->DIG3
+// INSTANCE 2: the same three op lists one instance up (OTG2 / ODM2 / OPP2 / DPG2 / DIG3 / SYMCLKD / UNIPHY_D). Generated from the instance-1 lists by the one rename ODM1->ODM2 OTG1->OTG2 VTG1->VTG2 OPP_PIPE1->OPP_PIPE2 FMT1->FMT2 DPG1->DPG2 DIG2->DIG3
 // SYMCLKC->SYMCLKD, FE2->FE3 (0x400 -> 0x800), UNIPHY_C 2 -> UNIPHY_D 3, OTG1_INST 1 -> OTG2_INST 2; the host test re-derives each list from Linux names. Linux functions are the same as instance 1's.
 // `disp2 timing` (dcn401_enable_stream_timing, without the DMUB's program_pix_clk): optc1_enable_optc_clock(true), optc401_set_odm_bypass, optc1_program_timing (+ optc1_set_vtotal_min_max,
 // optc401_program_global_sync, optc1_set_vtg_params), optc401_set_h_timing_div_manual_mode, opp1_pipe_clock_control(true), opp2_program_left_edge_extra_pixel, dcn20_blank_pixel_data ->
@@ -974,7 +974,7 @@ static inline void n48d2_aset_set_i(uint32_t inst, uint64_t a, uint64_t b)
     x->n = 2u; x->lo[0] = (uint32_t)a; x->hi[0] = (uint32_t)(a >> 32); x->lo[1] = (uint32_t)b; x->hi[1] = (uint32_t)(b >> 32);
 }
 static inline void n48d2_aset_set(uint64_t a, uint64_t b) { n48d2_aset_set_i(N48D2_INST_MONB, a, b); }
-// 0.0.637 (review item C3): the DP's (HUBP0's) surface size. max(our buffer, pitch_bytes x viewport height) rounded up to 64 KiB, from HUBPREQ0_DCSURF_SURFACE_PITCH (PITCH [13:0] = pixels - 1; 4 bytes a pixel: the precheck pins
+// (review item C3) the DP's (HUBP0's) surface size. max(our buffer, pitch_bytes x viewport height) rounded up to 64 KiB, from HUBPREQ0_DCSURF_SURFACE_PITCH (PITCH [13:0] = pixels - 1; 4 bytes a pixel: the precheck pins
 // HUBP0's SURFACE_CONFIG to the ARGB8888 census value) and HUBP0_DCSURF_PRI_VIEWPORT_DIMENSION (WIDTH [13:0], HEIGHT [29:16]). A pitch or height that reads 0, has a reserved bit set or exceeds 16384 px -> the conservative 64 MiB. Pure.
 #define N48D2_DP_FALLBACK_BYTES 0x04000000ull
 static inline uint64_t n48d2_dp_surface_bytes(uint32_t pitch_reg, uint32_t vp_reg)
@@ -996,7 +996,7 @@ static inline int n48d2_surface_overlaps(uint64_t other, uint64_t buf, uint64_t 
     if (buf == 0u) return 0;
     return o < buf ? (buf - o) < dp : (o - buf) < (uint64_t)N48D2_BUF_BYTES;
 }
-// 0.0.655: the same for a buffer of `ours` bytes (the monitor A's is 8,323,072, the monitor B's 14,745,600): the DP surface starting ABOVE the buffer overlaps it only inside OUR size; the floor of the DP size is OUR size too.
+// The same for a buffer of `ours` bytes (the monitor A's is 8,323,072, the monitor B's 14,745,600): the DP surface starting ABOVE the buffer overlaps it only inside OUR size; the floor of the DP size is OUR size too.
 static inline int n48d2_surface_overlaps_n(uint64_t other, uint64_t buf, uint64_t dp_bytes, uint64_t ours)
 {
     const uint64_t o = other & ~0xFFFFull;
@@ -1063,7 +1063,7 @@ static inline uint32_t n48d2_hold_verdict(const uint32_t *g, uint32_t cur, uint6
 // The surface: eight vertical 320-px bars, ARGB8888 (0xFFRRGGBB): A white yellow cyan green magenta red blue black, B the same in REVERSE order.
 static const uint32_t n48d2_bars[8] = { 0xFFFFFFFFu, 0xFFFFFF00u, 0xFF00FFFFu, 0xFF00FF00u, 0xFFFF00FFu, 0xFFFF0000u, 0xFF0000FFu, 0xFF000000u };
 static inline uint32_t n48d2_bar_color(uint32_t buf, uint32_t bar) { return n48d2_bars[(buf ? 7u - bar : bar) & 7u]; }
-// The surface of each instance (0.0.655): the monitor A's 1920x1080 frame (eight 240-px bars; verification rows 0 / 540 / 1079) in a 127 x 64 KiB buffer, the monitor B's 2560x1440 frame (eight 320-px bars; rows 0 / 720 / 1439) in a 225 x 64 KiB buffer.
+// The surface of each instance: the monitor A's 1920x1080 frame (eight 240-px bars; verification rows 0 / 540 / 1079) in a 127 x 64 KiB buffer, the monitor B's 2560x1440 frame (eight 320-px bars; rows 0 / 720 / 1439) in a 225 x 64 KiB buffer.
 struct n48d2_surf { uint32_t w, h, pitch_px, pitch_bytes, buf_bytes, bar_px, rows[3]; };
 static const struct n48d2_surf n48d2_surfs[2] = {
     { N48D1_PLANE_W, N48D1_PLANE_H, N48D1_PITCH_PX, N48D1_PLANE_PITCH_BYTES, N48D1_BUF_BYTES, N48D1_BAR_PX, { 0u, 540u, 1079u } },
@@ -1165,7 +1165,7 @@ static inline uint32_t n48d2_vpoint_g(const struct n48d1_geom *g, uint32_t inst,
 #define N48D2_HUBPREQ2_REF_FREQ_TO_PIX_FREQ 0x3cccu
 
 // The 20 COPY0 pairs (destination on pipe 2, EXACT source on pipe 0, the census value the source must still hold). Rows 4-14 (DSCL2), 16-18 (HUBP2) and 19-24 (HUBPREQ2) of the table in the spec.
-// 0.0.637: wmask = the bits of the source that are WRITTEN to the destination and READ BACK (the drift tripwire on the source always compares the FULL value). 0xFFFFFFFF for 19 pairs; DSCL2_LB_MEMORY_CTRL takes Linux's two fields only.
+// Wmask = the bits of the source that are WRITTEN to the destination and READ BACK (the drift tripwire on the source always compares the FULL value). 0xFFFFFFFF for 19 pairs; DSCL2_LB_MEMORY_CTRL takes Linux's two fields only.
 struct n48d2_mirror { uint32_t dst, src, expect, wmask; const char *name; };
 #define N48D2_MIRROR_FULL 0xFFFFFFFFu
 #define N48D2_LB_MEMORY_CTRL_WMASK 0x00003F03u   /* MEMORY_CONFIG [1:0] + LB_MAX_PARTITIONS [13:8]; LB_NUM_PARTITIONS [22:16] / _C [30:24] are left at 0 (dcn401_dpp_dscl.c: REG_SET_2(LB_MEMORY_CTRL, 0, MEMORY_CONFIG, ..., LB_MAX_PARTITIONS, ...)) */
@@ -1912,7 +1912,7 @@ static inline uint32_t n48d2_build(uint32_t op, struct n48d2_step *s) { return n
 #undef N48D2_REC
 
 // ---- the INSTANCE GUARD ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// 0.0.655: PER INSTANCE. skip = the instances the span does NOT apply to (bit 0: instance 1, the monitor A; bit 1: instance 2, the monitor B); 0 = both (every span before 0.0.655). The pipe-1 blocks (HUBP1 / DPP1 / MPCC1) are
+// PER INSTANCE. skip = the instances the span does NOT apply to (bit 0: instance 1, the monitor A; bit 1: instance 2, the monitor B); 0 = both (every span before 0.0.655). The pipe-1 blocks (HUBP1 / DPP1 / MPCC1) are
 // forbidden for the monitor B and the exact list (n48d1_pin / n48d2_allowed1p) for the monitor A; the pipe-2 blocks (HUBP2 / DPP2 / MPCC2 / MPC_OUT2, OTG2's lock / GLOBAL_CONTROL2 / CRC) are forbidden for the monitor A and the exact list for the monitor B; MPC_OUT1 and OTG1's
 // lock / GLOBAL_CONTROL2 / CRC are forbidden for the monitor B; OGAM1 and MCM1 for both.
 #define N48D2_SKIP_MONA 1u
@@ -1986,7 +1986,7 @@ static const uint32_t n48d2_allowed[N48D2_ALLOWED_COUNT] = {
     N48D2_DIG2_STREAM_MAPPER, N48D2_DIG2_FE_CNTL, N48D2_DIG2_FE_CLK_CNTL, N48D2_DIG2_FE_EN_CNTL, N48D2_DIG2_CLOCK_PATTERN, N48D2_DIG2_FIFO_CTRL0, N48D2_DIG2_HDMI_CONTROL, N48D2_DIG2_BE_CNTL,
 };
 
-// ---- instance 2 (0.0.633): the monitor B's 39 writable registers, the same shape as n48d2_allowed[] one instance up ---------------------------------------------------------------------------------------------
+// ---- instance 2: the monitor B's 39 writable registers, the same shape as n48d2_allowed[] one instance up ---------------------------------------------------------------------------------------------
 #define N48D2_ALLOWED2_COUNT 39u
 static const uint32_t n48d2_allowed2[N48D2_ALLOWED2_COUNT] = {
     N48D2_VTG2_CONTROL,
@@ -2071,7 +2071,7 @@ static inline uint32_t n48d2_w2_diff(const uint32_t *b, const uint32_t *a)
     if (b[11] != b[10] && a[10] == b[11]) m |= 1u << N48D2_W2_ROW_COUNTING;
     return m;
 }
-// 0.0.658: the INDEX of each masked read inside a w2 buffer (b[0..9] = n48d2_w2_regs[i]; b[10] OTG2's frame counter at the snapshot, b[11] after the settle). The two kext log lines of an monitor A op's monitor B watch are built from the
+// The INDEX of each masked read inside a w2 buffer (b[0..9] = n48d2_w2_regs[i]; b[10] OTG2's frame counter at the snapshot, b[11] after the settle). The two kext log lines of an monitor A op's monitor B watch are built from the
 // format macros below with these indexes ONLY (a hand-written argument list once shifted the second line by two values: DET2 landed in the HUBP2 column; the host test formats both lines from known values and checks the text).
 #define N48D2_W2_I_DPPCLK 0u
 #define N48D2_W2_I_DTO    1u
@@ -2149,7 +2149,7 @@ static inline uint32_t n48d2_guard_addr(uint32_t abs, const char **why) { return
 //   DIGm_FE_CNTL: DIG_SOURCE_SELECT must be the instance's OTG (never OTG0, the DP's, nor the other instance's).   DIGm_BE_CNTL: DIG_FE_SOURCE_SELECT may hold ONLY the instance's FE bit (never FE1, the DP's front end).
 //   DIGm_STREAM_MAPPER: link 0 (off) or the instance's link only (never 1, PHY B).   ODMn_DATA_SOURCE_SELECT: SEG0 = the instance's OPP or 0xf (never OPP0).
 //   SYMCLK<n>_CLOCK_ENABLE (the exception): FE_SRC_SEL (bits 10:8) 0 or the instance's link, nothing else judged here (the list guard pins the mask to bits 10:8 and 4).
-// 0.0.635: the VALUE rules of instance 2's plane registers (judged on the value that would be WRITTEN, so a read-modify-write is judged whole). HUBP2_DCHUBP_CNTL: VTG_SEL (bits 7:4) must stay 2 and the soft reset (bit 2) clear;
+// The VALUE rules of instance 2's plane registers (judged on the value that would be WRITTEN, so a read-modify-write is judged whole). HUBP2_DCHUBP_CNTL: VTG_SEL (bits 7:4) must stay 2 and the soft reset (bit 2) clear;
 // MPCC2 TOP / OPP / LOCK_SEL 2 or 0xf, BOT 0xf; MPC_OUT2_MUX field 2 or 0xf; pitch exactly 0x9ff; the address halves one of A / B's (the runtime set); DPPCLK2_DTO 0x00ff00ff or 0; the CRC windows the 2560x1440 values; ODM2's soft reset (bit 0) never set.
 static inline uint32_t n48d2_guard_value_plane(uint32_t abs, uint32_t v)
 {
@@ -2171,7 +2171,7 @@ static inline uint32_t n48d2_guard_value_plane(uint32_t abs, uint32_t v)
     if (abs == N48D2_OTG2_OTG_MASTER_UPDATE_LOCK) return (v & ~(N48D2_OTG_MASTER_UPDATE_LOCK_MASK | N48D2_OTG_UPDATE_LOCK_STATUS_MASK)) == 0u ? N48D2_G_OK : N48D2_G_VALUE;      /* 0.0.643: bit 0 (the lock); bit 8 is the read-only status */
     return N48D2_G_OK;
 }
-// 0.0.655: the VALUE rules of instance 1's plane registers (judged on the value that would be WRITTEN). HUBP1_DCHUBP_CNTL: VTG_SEL (bits 7:4) must stay 1 and the soft reset (bit 2) clear; MPCC1 TOP / OPP / LOCK_SEL 1 or 0xf, BOT 0xf; MPC_OUT1_MUX exactly 0x4101 or 0x400f;
+// The VALUE rules of instance 1's plane registers (judged on the value that would be WRITTEN). HUBP1_DCHUBP_CNTL: VTG_SEL (bits 7:4) must stay 1 and the soft reset (bit 2) clear; MPCC1 TOP / OPP / LOCK_SEL 1 or 0xf, BOT 0xf; MPC_OUT1_MUX exactly 0x4101 or 0x400f;
 // pitch exactly 0x77f; the address halves one of the MONA's A1 / B1 (its own runtime set; or exactly 0); DPPCLK1_DTO 0x00ff00ff or 0; the CRC windows the 1920x1080 values; ODM1's soft reset (bit 0) never set; OTG1's lock select (27:25) exactly 1; and every register of the
 // programming list EXACTLY its 1080p value (n48d1_pin[]: a value from pipe 0 / the monitor B's 1440p set is refused).
 static inline uint32_t n48d1_guard_value_plane_g(const struct n48d1_geom *g, uint32_t abs, uint32_t v)
@@ -2220,7 +2220,7 @@ static inline uint32_t n48d2_guard_write_g(const struct n48d1_geom *geo, uint32_
 }
 static inline uint32_t n48d2_guard_write_i(uint32_t inst, uint32_t abs, uint32_t v, const char **why) { return n48d2_guard_write_g(&n48d1_geom_1080p60, inst, abs, v, why); }
 static inline uint32_t n48d2_guard_write(uint32_t abs, uint32_t v, const char **why) { return n48d2_guard_write_i(N48D2_INST_MONA, abs, v, why); }
-// 0.0.635: the per-register KIND / MASK rules of instance 2's plane (judged on the STEP, at list level). A mirror destination is writable by its exact COPY0 pair ONLY; every other COPY0 is refused; the shared DCCG register takes an UPDATE of mask EXACTLY
+// The per-register KIND / MASK rules of instance 2's plane (judged on the STEP, at list level). A mirror destination is writable by its exact COPY0 pair ONLY; every other COPY0 is refused; the shared DCCG register takes an UPDATE of mask EXACTLY
 // 0x40; HUBP2_DCHUBP_CNTL an UPDATE whose mask is inside {BLANK_EN, UNDERFLOW_CLEAR}; the HUBP clock an UPDATE inside 0x00011111; DPP_TOP2 an UPDATE of mask exactly 0x10; ODM2 an UPDATE of mask exactly 0x1000; CRC_CNTL an UPDATE of mask exactly 0x00700011;
 // the DTO, the pitch, the address halves, MPCC2, MPC_OUT2_MUX and the CRC windows are SETs. Anything else on those registers is refused.
 static inline int n48d2_plane_kind_ok(const struct n48d2_step *s)
@@ -2242,7 +2242,7 @@ static inline int n48d2_plane_kind_ok(const struct n48d2_step *s)
     for (i = 0; i < N48D2_ALLOWED2P_COUNT; i++) if (a == n48d2_allowed2p[i]) return s->kind == N48D2_K_SET;     /* the rest of the plane list: whole-register SETs */
     return 1;
 }
-// 0.0.655: the per-register KIND / MASK rules of instance 1's plane (judged on the STEP, at list level): COPY0 is NEVER legal for instance 1 (refused before this); the shared DCCG register takes an UPDATE of mask EXACTLY 0x8; HUBP1_DCHUBP_CNTL an UPDATE
+// The per-register KIND / MASK rules of instance 1's plane (judged on the STEP, at list level): COPY0 is NEVER legal for instance 1 (refused before this); the shared DCCG register takes an UPDATE of mask EXACTLY 0x8; HUBP1_DCHUBP_CNTL an UPDATE
 // inside {BLANK_EN, UNDERFLOW_CLEAR}; the HUBP clock an UPDATE inside 0x00011111; DPP_TOP1 an UPDATE of mask exactly 0x10; ODM1 an UPDATE of mask exactly 0x1000; CRC_CNTL an UPDATE of mask exactly 0x00700011; OTG1's lock select an UPDATE of mask 0x0E000000 to 0x02000000;
 // the lock an UPDATE of bit 0 alone; DSCL1_LB_MEMORY_CTRL an UPDATE of mask exactly 0x3F03 (value 0x3f00); the programming list EXACTLY its kind and mask (n48d1_pin[]); every other plane register a whole-register SET.
 static inline int n48d1_plane_kind_ok_g(const struct n48d1_geom *g, const struct n48d2_step *s)
@@ -2317,7 +2317,7 @@ static inline uint32_t n48d2_apply(const struct n48d2_step *s, uint32_t old) { r
 #define N48D2_DP_REGS 6u
 static const uint32_t n48d2_dp_regs[N48D2_DP_REGS] = { N48D2_OTG0_CONTROL, N48D2_DIG1_FE_CNTL, N48D2_DIG1_BE_CLK_CNTL, N48D2_DIG1_BE_CNTL, N48D2_DIG1_BE_EN_CNTL, N48D2_R(0x1f0eu) /* DIG1 mapper 0x53ce */ };
 #define N48D2_SETTLE_MS 50u           /* 3 frames at 60 Hz: OTG0's counter must move across it */
-// 0.0.634 (stage M4a item 4): the DP's PLANE side, nine more READS compared before / after every op (n48d2_dpx_regs; the CLI reads the same nine as dispcensus page 10 = n48dr_census4, pinned equal by the host test).
+// (stage M4a item 4) the DP's PLANE side, nine more READS compared before / after every op (n48d2_dpx_regs; the CLI reads the same nine as dispcensus page 10 = n48dr_census4, pinned equal by the host test).
 // A masked change of any of them ends the op in N48D2_DP_DISTURBED exactly like a change of the six above. HUBP0's DCHUBP_CNTL is compared on every bit except the three that toggle with the raster (NO_OUTSTANDING_REQ
 // [1], IN_BLANK [3], XRQ_NO_OUTSTANDING_REQ [19:16]); that keeps TTU / VTG_SEL / BLANK_EN / TIMEOUT_STATUS and the underflow bits [30:28]. DPPCLK_CTRL is shared by every pipe: only bit 0 (DPPCLK0_EN) is the DP's.
 #define N48D2_DPX_REGS 15u            /* 0.0.635: nine became fifteen (rows 9..14 below); the buffer has one more dword: the HUBP0 primary address HIGH half (index 15) */
@@ -2436,7 +2436,7 @@ static const struct n48d2_stat_reg n48d2_stat2_regs[N48D2_STAT2_COUNT] = {
     { N48D2_FMT1_CLAMP_COMPONENT_B, "FMT1_FMT_CLAMP_COMPONENT_B" }, { N48D2_HUBP1_DCHUBP_CNTL, "HUBP1_DCHUBP_CNTL" }, { N48D2_HUBP1_HUBP_CLK_CNTL, "HUBP1_HUBP_CLK_CNTL" },
 };
 
-// ---- instance 2 (0.0.633): the same two pages one instance up. Index positions are identical (the frame counters sit at [2] / [3] and [21] / [22]). ---------------------------------------------------------------------
+// ---- instance 2: the same two pages one instance up. Index positions are identical (the frame counters sit at [2] / [3] and [21] / [22]). ---------------------------------------------------------------------
 static const struct n48d2_stat_reg n48d2_stat_regs2[N48D2_STAT_COUNT] = {
     { N48D2_OTG2_CONTROL, "OTG2_OTG_CONTROL" }, { N48D2_OTG2_STATUS, "OTG2_OTG_STATUS" }, { N48D2_OTG2_FRAME_COUNT, "OTG2 frame count" }, { N48D2_OTG2_FRAME_COUNT, "OTG2 frame count +50 ms" },
     { N48D2_OTG2_CLOCK_CONTROL, "OTG2_OTG_CLOCK_CONTROL" }, { N48D2_ODM2_INPUT_CLOCK_CONTROL, "ODM2_OPTC_INPUT_CLOCK_CONTROL" }, { N48D2_ODM2_DATA_SOURCE_SELECT, "ODM2_OPTC_DATA_SOURCE_SELECT" },

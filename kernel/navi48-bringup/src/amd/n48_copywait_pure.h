@@ -44,7 +44,7 @@ constexpr uint64_t sleep_ns(uint64_t elapsedNs, uint64_t estimateNs, uint64_t un
             const uint64_t left = estimateNs - tail - elapsedNs;
             s = left >= kMinSleepNs ? left : kTailNapNs;
         } else if (elapsedNs >= estimateNs && elapsedNs - estimateNs >= kLateNs) s = kLateNapNs;
-        else s = kTailNapNs;   // 0.0.950: the tail and the first kLateNs past the estimate
+        else s = kTailNapNs;   // The tail and the first kLateNs past the estimate
     }
     if (s != 0ull && (untilDeadlineNs <= kGuardNs || s > untilDeadlineNs - kGuardNs)) s = 0ull;
     return s;

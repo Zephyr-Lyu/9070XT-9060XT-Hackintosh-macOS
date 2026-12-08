@@ -4,10 +4,10 @@
 namespace n48vcn48 {
 static Sessions sessions{};
 static amdgpu::VRAMAllocation arena[kDecodeSlots][6]{};
-// 0.0.944: one entry per native session slot (kNativeSlots, vcn_service.h).
+// One entry per native session slot (kNativeSlots, vcn_service.h).
 static uint64_t closedOwner[kNativeSlots]={};
 static uint64_t allocatedBytes=0;
-static uint64_t allocatedVisible=0,visibleOf[kDecodeSlots]={};   // 0.0.950: CPU-visible pool bytes, all sessions / per session slot
+static uint64_t allocatedVisible=0,visibleOf[kDecodeSlots]={};   // CPU-visible pool bytes, all sessions / per session slot
 static uint32_t scratch[1024]={},wptr=0,sequence=0;
 // 0.1.91 AV1: the kernel's copy of the caller's AV1 frame record and of its segment / film-grain buffer (also the staging buffer of
 // the default frame contexts at CREATE). Every service call is serialized, so one of each.
@@ -56,7 +56,7 @@ static uint64_t inOffset(const Layout&l){return l.output>N48V_IN_OFFSET?uint64_t
 static amdgpu::SysMem sysMem[kDecodeSlots]{};
 static IOMemoryMap*sysMap[kDecodeSlots]={};
 static uint64_t sysMc[kDecodeSlots]={},sysPages[10240]={};
-static uint64_t*sysView[kDecodeSlots]={};   // 0.1.1: the view window's own pages (8192), for putting the window back without a page walk
+static uint64_t*sysView[kDecodeSlots]={};   // The view window's own pages (8192), for putting the window back without a page walk
 static bool sysBroken[kDecodeSlots]={};   // review 999 #1: the window could not be put back on the view: no system output on this slot for the boot
 // REVIEW 940-BEGIN: system-memory bitstream. Card (16 Nov, YouTube VP9): a DECODE cost 0.13 us per bitstream byte (a 500 KB
 // frame = 65 ms) of which the decoder took a fifth: the rest was this kernel reading the caller's VRAM BO back through BAR0.
@@ -104,7 +104,7 @@ static bool sysBind(amdgpu::BringupContext&ctx,unsigned idx){
  }
  amdgpu_hdp_flush(*ctx.dev);
  sysMc[idx]=ctx.gmc.gart_start+off;
- // 0.1.1: remember the window's pages (never freed: the buffer and its GART range live for the boot)
+ // Remember the window's pages (never freed: the buffer and its GART range live for the boot)
  if((sysView[idx]=static_cast<uint64_t*>(IOMalloc(size_t(SysBytes/4096ull)*sizeof(uint64_t)))))memcpy(sysView[idx],sysPages,size_t(SysBytes/4096ull)*sizeof(uint64_t));
  return true;
 }
@@ -116,7 +116,7 @@ static void sysOpen(amdgpu::BringupContext&ctx,unsigned idx,const Layout&l){
  (void)bsBind(ctx,idx);   // REVIEW 940: optional
 }
 // REVIEW 936-END
-// 0.0.999 (N48V_OUT_SURFACE): the session's GART window (sysMc[idx], SysBytes) points at the caller's surface pages for ONE decode
+// (N48V_OUT_SURFACE) the session's GART window (sysMc[idx], SysBytes) points at the caller's surface pages for ONE decode
 // and at the view's own pages again before the call returns (also on every failure). PTEs are written through BAR0 as sysBind does;
 // the window was in use before, so after each rewrite the HDP is flushed and MMHUB's VMID-0 TLB (the decoder's hub) invalidated. A
 // failed invalidation leaves the window on the view (restore) and the decode takes the view as before.
@@ -155,7 +155,7 @@ static bool gartWindow(amdgpu::BringupContext&ctx,unsigned idx,const uint64_t*pa
  return mmhubFlush0(ctx);
 }
 static uint64_t gSurfaceDecodes=0,gSurfaceFallbacks=0;
-// 0.1.2: the surface arena. Card, 24 Nov 2026 (0.1.1): pointing the slot's window at the surface and back cost 0.27 us per page and
+// The surface arena. Card, 24 Nov 2026: pointing the slot's window at the surface and back cost 0.27 us per page and
 // decode (PTE writes through BAR0: 0.8 ms for a 4K picture, as much as the copy at 1080p). A cached surface now gets its OWN GART range,
 // written once, and a decode only names its address. The arena is one reservation of the (bump) GART, cut into 1 MiB granules; all of
 // its state is touched in the service context only (one service call or timer tick at a time). A range holds the surface's pages and,
@@ -233,7 +233,7 @@ bool surfaceUnmap(amdgpu::BringupContext&ctx,uint32_t first,uint32_t gran,bool p
 }
 static uint32_t lastOutputFlags=0;   // REVIEW 927
 uint32_t outputFlags(){return lastOutputFlags;}
-// 0.0.999: native() sizes the wiring of a N48V_OUT_SURFACE range before the service call (no lock: the backend checks again).
+// native() sizes the wiring of a N48V_OUT_SURFACE range before the service call (no lock: the backend checks again).
 bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height){
  height=0;const Session*s=sessions.find(owner,handle);if(!s||enc(s->config))return false;height=s->config.height;return height!=0;
 }
@@ -250,15 +250,15 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
  if(!running||sequence==UINT32_MAX)return false;
  // REVIEW 940: where the frame comes from (the caller's view) and where the snapshot goes (private system buffer).
  const bool inSys=kind==1&&d&&(d->reserved&2u)&&sysMap[idx]&&sysMem[idx].cpu;
- // 0.0.999: N48V_OUT_SURFACE asked (with a view); the window goes back to the view when this function returns, whatever happens.
+ // N48V_OUT_SURFACE asked (with a view); the window goes back to the view when this function returns, whatever happens.
  const bool surfWanted=kind==1&&d&&(d->reserved&5u)==5u&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]&&l.output<=SysBytes;
  if(kind==1&&d&&(d->reserved&4u)&&!surfWanted){o.reason=uint32_t(Code::Argument);return false;}   // review 999 #4 (request() refuses it first)
- bool surf=false;uint32_t surfAddr=0;   // 0.1.0: the in-page part of the caller's luma address, when the target address carries it
- uint64_t surfMc=0;   // 0.1.2: the cached surface's own GART range (0 = the slot's window)
+ bool surf=false;uint32_t surfAddr=0;   // The in-page part of the caller's luma address, when the target address carries it
+ uint64_t surfMc=0;   // The cached surface's own GART range (0 = the slot's window)
  // Review 999 #1: when the job ends, the window goes back to the view. The caller's pages may be unwired only if the decoder can no
  // longer reach them: the window restored (and its TLB invalidation acked) AND either nothing was submitted or its fence was reached.
  struct Window{amdgpu::BringupContext&ctx;unsigned idx;uint32_t n;bool armed;bool submitted;bool fenced;const SurfaceOut*so;bool mapped=false;
-  ~Window(){if(mapped&&so&&submitted&&!fenced)so->unsafe=true;   // 0.1.2: its own range: no window to put back, the same rule for the pages
+  ~Window(){if(mapped&&so&&submitted&&!fenced)so->unsafe=true;   // Its own range: no window to put back, the same rule for the pages
    if(!armed)return;
    const bool back=gartWindow(ctx,idx,nullptr,n);
    if(!back){sysBroken[idx]=true;static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: restoring the view's GART window FAILED: slot %u gives no system output for the rest of the boot",idx);}
@@ -301,7 +301,7 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
     if(!off){const unsigned b0=*reinterpret_cast<const uint8_t*>(scratch),f=reinterpret_cast<const n48v_vp9*>(&d->pic)->flags;
      if((b0&0xf8u)!=(vp9_10(s.config)?0x90u:0x80u)/* 0.0.998: profile 2 = 10 0 1 0 */||((b0>>2)&1u)!=((f>>1)&1u)||(b0&1u)!=((f>>2)&1u)){o.reason=uint32_t(Code::Argument);return false;}}
    }else if(hevc(s.config))annexHevc.feed(reinterpret_cast<const uint8_t*>(scratch),n);   // REVIEW 941
-   else if(av1(s.config)){}   // 0.1.91: AV1 tile data (no start codes): each tile is located by the checked tile_info alone
+   else if(av1(s.config)){}   // AV1 tile data (no start codes): each tile is located by the checked tile_info alone
    else
    // REVIEW 939-END
    annex.feed(reinterpret_cast<const uint8_t*>(scratch),n,d->pic.flags);
@@ -312,10 +312,10 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
   if(hevc(s.config)&&!annexHevc.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 941
   if(!vp9(s.config)&&!hevc(s.config)&&!av1(s.config)/* 0.1.91 */&&!annex.valid()){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: H.264 only
   if(!message(s,*d,scratch,arena[idx][3].gpu_va,av1Pic?&av1Msg:nullptr)){o.reason=uint32_t(Code::Argument);return false;}   // REVIEW 939: VP9 names its reference areas in the message; 0.1.91: AV1 from the kernel's copy
-  // 0.0.999: N48V_OUT_SURFACE: the pages native() wired, for exactly this request's layout, take the window; the message names them.
+  // N48V_OUT_SURFACE: the pages native() wired, for exactly this request's layout, take the window; the message names them.
   if(surfWanted&&t.surf&&t.surf->pages&&t.surf->pitch==d->output_pitch&&t.surf->chroma==d->output_chroma_offset&&t.surf->address==d->output_offset&&
      t.surf->bytes==surfaceBytes(s.config,*d)&&uint64_t(t.surf->n)*4096ull==t.surf->bytes&&surfaceValid(s.config,*d)){
-   // 0.1.2: a cached surface is mapped once into its own GART range (at its first decode) and later decodes only name it.
+   // A cached surface is mapped once into its own GART range (at its first decode) and later decodes only name it.
    if(t.surf->mapMc){
     const uint64_t reach=surfaceReach(s.config,*d);
     if(!*t.surf->mapMc)(void)surfaceMap(ctx,*t.surf,reach);
@@ -329,7 +329,7 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
    if(!surf){
    window.n=t.surf->n;window.armed=true;
    if(gartWindow(ctx,idx,t.surf->pages,t.surf->n)){
-    // 0.1.0: the luma plane starts surfaceLumaOff bytes into the first wired page: told in the target address, or as plane offsets.
+    // The luma plane starts surfaceLumaOff bytes into the first wired page: told in the target address, or as plane offsets.
     const uint32_t lo=surfaceLumaOff(*d);const bool planes=(d->reserved&8u)!=0;
     surf=true;surfAddr=planes?0u:lo;messageSurface(s,scratch,d->output_pitch,d->output_chroma_offset,uint32_t(t.surf->bytes)-(planes?0u:lo)/* review 0.1.0 L2: the size from the target address */,planes?lo:0u);
     static uint32_t saidShape=0;static uint64_t lastShape=0;const uint64_t shape=(uint64_t(d->output_pitch)<<32)|(uint64_t(lo)<<4)|(planes?1u:0u)|(uint64_t(d->output_chroma_offset)<<48);
@@ -342,7 +342,7 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
      return false;}
     static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: the GART window could not be pointed at the caller's surface: this picture goes to the view");
    }
-   }   // 0.1.2: !surf (the slot's window)
+   }   // !surf (the slot's window)
   }
   if(surfWanted&&!surf)++gSurfaceFallbacks;
   if(lists)memcpy(reinterpret_cast<uint8_t*>(scratch)+HevcIts,&hevcIts,sizeof hevcIts);   // REVIEW 941
@@ -575,7 +575,7 @@ static n48vcnrt::Code ringRestart(amdgpu::BringupContext&ctx,const uint8_t*disc,
  return running?Code::Ok:Code::RingFailed;
 }
 // VCNYIELD-END
-// 0.1.92 (2 Dec 2026): a refused CREATE says why (first 24 of a boot); before, only "resources-retained-failure" reached the log.
+// A refused CREATE says why (first 24 of a boot); before, only "resources-retained-failure" reached the log.
 static void refusedSay(const char*why,const n48v_create&c,const Layout&l,unsigned idx){
  static uint32_t said=0;if(said++>=24)return;
  AMDGPU_LOG("vcnrt","create refused (%s): codec %u %ux%u, needs %llu KiB (%llu KiB CPU-visible); live sessions %u, allocated %llu KiB (%llu KiB visible); slot %d window %s tried %s",
@@ -591,11 +591,11 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(op==N48V_CREATE){
   const auto&c=*static_cast<const n48v_create*>(in);const auto l=layout(c);
   if(!createValid(c))return Code::Argument;
-  if(!admits(active(),allocatedBytes,allocatedVisible,l)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // 0.0.950: two budgets (vcn_service_pure.h)
+  if(!admits(active(),allocatedBytes,allocatedVisible,l)){refusedSay("budget",c,l,~0u);return Code::Resources;}   // Two budgets (vcn_service_pure.h)
   s=sessions.claim(owner,c);if(!s){refusedSay("no free session slot",c,l,~0u);return Code::Resources;}const unsigned idx=unsigned(s-sessions.s);
   auto rc=allocate(ctx,l,arena[idx]);
   if(rc!=Code::Ok){release(ctx,arena[idx]);*s={};return rc;}
-  // 0.0.950: what this session really took from the CPU-visible pool (the references too when the device-only pool had no
+  // What this session really took from the CPU-visible pool (the references too when the device-only pool had no
   // room); over the visible budget = refused, nothing kept.
   {uint64_t vis=0;for(unsigned a=0;a<6;++a){const auto&m=arena[idx][a];
     if(m.size&&m.gpu_va>=ctx.dev->vramMcBase&&span(m.gpu_va-ctx.dev->vramMcBase,m.size,ctx.dev->bar0Size))vis+=m.size;}
@@ -603,10 +603,10 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    visibleOf[idx]=vis;allocatedVisible+=vis;}
   allocatedBytes+=bytes(l);
   sysOpen(ctx,idx,l);   // REVIEW 936: optional; without it the caller keeps the BO output
-  if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // 0.1.2: once; needs the slot's own windows bound first (they come out of the same bump GART)
+  if(!l.enc&&sysMc[idx])arenaReserve(ctx);   // Once; needs the slot's own windows bound first (they come out of the same bump GART)
   // REVIEW 955: an encoder has no other path: the picture comes from the view and the frame goes to the GART bitstream buffer.
   if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("encoder: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
-  // 0.1.91: AV1 has no other path either: its frame record and tile data come through the writable view.
+  // AV1 has no other path either: its frame record and tile data come through the writable view.
   if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){refusedSay("AV1: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   rc=resources(ctx,r);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
@@ -638,7 +638,7 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   }   // REVIEW 940
   // REVIEW 939: a VP9 hardware context starts with the default probability table (Mesa vcn_init_session_buf).
   if(rc==Code::Ok&&vp9(c)){vp9Defaults(scratch);if(!put(*ctx.dev,idx,2,n48vcn46::SwContext,scratch,4096))rc=Code::Resources;}
-  // 0.1.91: an AV1 hardware context starts with Mesa's four default frame contexts (ac_vcn_av1_init_probs, VER_2), one per
+  // An AV1 hardware context starts with Mesa's four default frame contexts (ac_vcn_av1_init_probs, VER_2), one per
   // coefficient q-context, Av1Frame bytes apart; written in 4 KiB pieces.
   if(rc==Code::Ok&&av1(c))for(unsigned i=0;i<4u&&rc==Code::Ok;++i){
    av1Defaults(i,av1Buf);

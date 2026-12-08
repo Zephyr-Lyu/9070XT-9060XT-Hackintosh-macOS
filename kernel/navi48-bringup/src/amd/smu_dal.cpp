@@ -48,7 +48,7 @@ using namespace n48dal;
 // Per-boot state: what E1b recorded (the DPM maxima the allowlist bounds a hard-min by) and the sticky stop latch. Zero-initialised: nothing recorded, not stopped.
 struct DalState { bool e1bOk; uint32_t max[2]; Latch latch; };
 static DalState gDal;
-// 0.0.607: the mailbox OWNER word (was gBusy). 0 idle, 1 a DAL step runs, 2 the mode trial's clock hold (P4) holds the mailbox. dal_busy() is owner 1 ONLY, so the mode trial that owns a hold
+// The mailbox OWNER word (was gBusy). 0 idle, 1 a DAL step runs, 2 the mode trial's clock hold (P4) holds the mailbox. dal_busy() is owner 1 ONLY, so the mode trial that owns a hold
 // is not denied by its own hold (F9: mt_in_use() is true while dal_busy()); a DAL step and a hold refuse each other through the compare-and-swaps below.
 static uint32_t gDalOwner;
 static HdmiReservation gHdmiClockReservation;
@@ -59,7 +59,7 @@ static bool gDpMemorySending;
 static uint32_t gDpMemoryOwner;
 static uint32_t gPpsmcProbeSending;
 bool smu_dp_policy_owned(){return !__atomic_load_n(&gSmuResumeLadder,__ATOMIC_ACQUIRE)&&__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)!=0;}
-uint32_t dal_dp_memory_owner_raw(){return __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);}   // 0.1.31: for the resume log only
+uint32_t dal_dp_memory_owner_raw(){return __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);}   // For the resume log only
 bool dal_ppsmc_probe_sending(){
  return __atomic_load_n(&gPpsmcProbeSending,__ATOMIC_ACQUIRE)==1u&&
         __atomic_load_n(&gDalOwner,__ATOMIC_SEQ_CST)==kOwnerDal;
@@ -123,7 +123,7 @@ static DeviceContext *gDpClockDev;
 static uint32_t gDpClockOperation;
 static uint32_t gDpClockSendingToken;
 static uint32_t gDpSharedClockSendingToken;
-// 0.1.64 (S3 resume): set only by dal_dp_s3_rest_floors, under the shared mailbox lock. While it is 1 exactly three DAL requests pass
+// (S3 resume) set only by dal_dp_s3_rest_floors, under the shared mailbox lock. While it is 1 exactly three DAL requests pass
 // the admission without a DP owner: SetHardMinByFreq DISPCLK 600, SetHardMinByFreq DPPCLK 600 and ReturnHardMinStatus (read only).
 static uint32_t gS3RestSending;
 struct SharedClockSendScope {
@@ -960,7 +960,7 @@ IOReturn dal_run_step(DeviceContext &dev, uint32_t step, n48n_dal_result *out) {
     out->underflow = N48N_DAL_UNDERFLOW_NA;
     out->flags = N48N_DAL_F_UNDERFLOW_UNREAD | N48N_DAL_F_VUPDATE_UNCOUNTED;
     out->level = boot_arg_level();
-    // 0.0.605: the DAL step and the mode trial refuse each other. Each sets its own flag FIRST (sequentially consistent) and then reads the other's, so at least one of the two sees the other.
+    // The DAL step and the mode trial refuse each other. Each sets its own flag FIRST (sequentially consistent) and then reads the other's, so at least one of the two sees the other.
     const bool gotBusy = owner_cas(kOwnerIdle, kOwnerDal);   // (owner 2 = a clock hold is up: the step is DENIED busy)
     const bool busy = !gotBusy || n48dcn::modeTrialBusy();
     const uint32_t gated = dal_gated_level();
@@ -1000,7 +1000,7 @@ IOReturn dal_run_step(DeviceContext &dev, uint32_t step, n48n_dal_result *out) {
     return kIOReturnSuccess;
 }
 
-// ---- 0.0.607, P4: the clock hold (an internal design note P4). The orchestration and every decision are in smu_dal_pure.h (hold_raise / hold_release, driven by the host tests); this is the hardware
+// ---- 0.0.607, P4: the clock hold. The orchestration and every decision are in smu_dal_pure.h (hold_raise / hold_release, driven by the host tests); this is the hardware
 // half. Callers: the mode trial's trial thread (raise before the first display write; release after the 60 Hz restore verified), `dcnmode 0` and the kext stop (release after a verified golden restore).
 // NEVER the watchdog, never the interrupt handler, never under gMtLock or the scanout lock: it sleeps and waits on the PMFW.
 static HoldCtl gHold = { kHsIdle, &gDalOwner, Decoded{}, 0u, { 0u, 0u } };
@@ -1295,7 +1295,7 @@ bool dal_dp_memory_held_ready(uint32_t token){
   __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)==token&&dal_hdmi_owned(token)&&
   smu_traffic_serial()==gDpMemory.receipt;
 }
-// 0.1.55 (S3 resume): the memory hold, its owner and the fixed DCF policy of round 1 described the SMU before the sleep. The firmware
+// (S3 resume) the memory hold, its owner and the fixed DCF policy of round 1 described the SMU before the sleep. The firmware
 // lost them in S3 and the resume ladder's traffic invalidated every receipt (fault Interference, sticky): a later round can never
 // adopt them (round status kPolicyHeld). Back to the empty state of a fresh boot, so that s3PolicyReacquire can run the boot round's
 // own sequence (qualify, acquire, two thermal samples, pin DCF) on the new SMU epoch. Called once, at the end of a successful resume.
@@ -1336,7 +1336,7 @@ uint32_t dal_dp_clock_raise(DeviceContext&dev,uint32_t token,bool qualified,n48d
  const auto max6=fresh?gDpMemory.disp.mhz[gDpMemory.disp.count-1]:0u;
  const auto max7=fresh?gDpMemory.dpp.mhz[gDpMemory.dpp.count-1]:0u;
  (void)max6;(void)max7;
- // 0.0.701: DisplayID 4K120 at the live 600 MHz: hold, never request (n48dpclock::hold_live).
+ // DisplayID 4K120 at the live 600 MHz: hold, never request (n48dpclock::hold_live).
  return n48dpclock::hold_live(env.io(),gDpClock,r,token,fresh&&!gDal.latch.stopped,deadline);
 }
 uint32_t dal_dp_clock_manual_release(DeviceContext&dev,uint32_t token,bool verified60,n48dpclock::Report*out){

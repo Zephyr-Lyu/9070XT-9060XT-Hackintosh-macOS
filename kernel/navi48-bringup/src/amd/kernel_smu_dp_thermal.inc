@@ -133,7 +133,7 @@ bool smu_dp_thermal_current(const DeviceContext&dev,uint32_t token) {
     const n48thermal::Identity id{gDpThermal.owner.epoch,generation,token,0x685000,0x33};
     return n48thermal::current(gDpThermal,id,probe_now_us());
 }
-// 0.1.55 (S3 resume): the thermal owner of round 1 belongs to the SMU before the sleep (see smu_s3_dp_policy_reset).
+// (S3 resume) the thermal owner of round 1 belongs to the SMU before the sleep (see smu_s3_dp_policy_reset).
 void smu_s3_dp_thermal_reset(){gDpThermal={};gDpThermalSample={};}
 bool smu_dp_thermal_copy(const DeviceContext&dev,uint32_t token,n48thermal::State*out){
     if(!out||!smu_dp_thermal_current(dev,token))return false;

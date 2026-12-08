@@ -31,7 +31,7 @@ typedef struct { int first, n; } n48air_struct;
 typedef struct {
     int kind; char name[N48AIR_NAME], tname[N48AIR_NAME];
     uint32_t argno, index, count, access, size, align, addrspace, hasSize; int st;
-    int byval;   // Metal 219: an OpenCL by-value argument ("air.constant")
+    int byval;   // An OpenCL by-value argument ("air.constant")
 } n48air_arg;
 typedef struct {
     n48air_arg arg[N48AIR_MAXARG]; int narg;
@@ -233,7 +233,7 @@ static inline int n48air_parse(const char *text, size_t len, const char *fn, n48
         if (al[i].k != 'R') continue;
         int n = n48air_node(&md, al[i].v, t, 256);
         if (n < 2 || t[0].k != 'I' || t[1].k != 'S') continue;
-        // Metal 218: OpenCL kernels (Apple's OpenCL runs on Metal) pass every by-value argument (int, float4, a struct) as
+        // OpenCL kernels (Apple's OpenCL runs on Metal) pass every by-value argument (int, float4, a struct) as
         // "air.constant" = a constant-address-space buffer the runtime fills with setBytes. Without it the argument list had holes and
         // Apple's OpenCL runtime indexed past its end (GLDKernelRec::initWithConfig NSRangeException) or never bound the value.
         const int isConst = !strcmp(t[1].s, "air.constant");
@@ -262,7 +262,7 @@ static inline int n48air_parse(const char *text, size_t len, const char *fn, n48
         if (!haveIndex || !a->name[0]) continue;
         if (isConst) { a->addrspace = 2; a->access = 0; a->byval = 1; }
         if (kind == N48AIR_BUFFER && !a->addrspace) a->addrspace = n48air_param_as(text, len, name, a->argno);
-        // Metal 218: a threadgroup (OpenCL __local) pointer argument is threadgroup memory at its location index, not a buffer.
+        // A threadgroup (OpenCL __local) pointer argument is threadgroup memory at its location index, not a buffer.
         if (kind == N48AIR_BUFFER && a->addrspace == 3) a->kind = N48AIR_TGMEM;
         f->narg++;
     }

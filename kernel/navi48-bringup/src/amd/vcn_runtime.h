@@ -31,7 +31,7 @@ bool vcnrtDisplayHeld();
 // VCN48-END
 void vcnrtDisplayRelease();
 n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot &,bool);
-void vcnrtPstateTrial(uint32_t bits);            // 0.1.104 (vcn_runtime_dcn.inc): NVRAM navi48-n44vcn
+void vcnrtPstateTrial(uint32_t bits);            // (vcn_runtime_dcn.inc) NVRAM navi48-n44vcn
 uint32_t vcnrtPstateBegin();
 void vcnrtPstateEnd(uint32_t token);
 void vcnrtPstateReport(char *out,size_t n);

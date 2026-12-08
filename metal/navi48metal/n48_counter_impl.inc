@@ -78,7 +78,7 @@ static BOOL n48ctr_ready(void) {
 @public VkQueryPool pool; uint32_t used; _Atomic BOOL complete; __weak N48CommandBuffer *owner;
 }
 @end
-// Metal 184 (22 Nov 2026): timestamp query pools are recycled. While any MTLCounterSampleBuffer lives, EVERY command buffer got a new
+// Timestamp query pools are recycled. While any MTLCounterSampleBuffer lives, EVERY command buffer got a new
 // 16384-query pool (vkCreateQueryPool maps a new buffer object) and destroyed it at the end: Euro Truck Simulator 2 through MoltenVK
 // (vkCmdWriteTimestamp) spent a third of its render thread in radv_CreateQueryPool / radv_DestroyQueryPool. A pool is given back here
 // only when nothing references it any more (its command buffer and every sample ticket are gone, i.e. the GPU finished and the results
@@ -123,7 +123,7 @@ static N48CounterPool *n48ctr_pool(N48CommandBuffer *cb,BOOL create) {
     N48CounterPool *p=objc_getAssociatedObject(cb,&n48ctr_cb_key);
     if(!p && create && n48ctr_ready()) {
         p=[N48CounterPool new];p->owner=cb;
-        if(n48ctr_reuse_on())p->pool=n48ctr_take_free();   // Metal 184: a recycled pool (reset below like a new one)
+        if(n48ctr_reuse_on())p->pool=n48ctr_take_free();   // A recycled pool (reset below like a new one)
         VkQueryPoolCreateInfo ci={.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,.queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=N48CTR_QUERY_COUNT};
         if(!p->pool && vkCreateQueryPool(N48R.dev,&ci,NULL,&p->pool)!=VK_SUCCESS){p->pool=VK_NULL_HANDLE;[cb n48Fail:@"M77 timestamp query pool allocation failed"];return nil;}
         vkCmdResetQueryPool([cb vk],p->pool,0,N48CTR_QUERY_COUNT); // caller is OUTSIDE a render pass

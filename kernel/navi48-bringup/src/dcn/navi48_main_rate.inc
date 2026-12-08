@@ -1,5 +1,5 @@
-// 0.1.5 (global monitor modes, step 2b): the refresh rate of the MAIN display when its monitor is NOT the qualified one, on any RDNA4 card.
-// 0.1.108: ON by default on every card (NVRAM navi48-nomainrates=1 = off; before: only with NVRAM navi48-mainrates=1). Read once by the native boot. Included after navi48_dp2_model.inc, inside n48dcn.
+// (global monitor modes, step 2b) the refresh rate of the MAIN display when its monitor is NOT the qualified one, on any RDNA4 card.
+// ON by default on every card (NVRAM navi48-nomainrates=1 = off; before: only with NVRAM navi48-mainrates=1). Read once by the native boot. Included after navi48_dp2_model.inc, inside n48dcn.
 //
 // What it is: the second display's engine (navi48_dp2_rate.inc, proven at 120 / 144 / 165 Hz) run for PIPE 0. The step list is
 // n48dp2r::build(..., pipe 0, lanes) (host test tests/g1: the pipe-1 plans are unchanged, the pipe-0 plans name no pipe-1 register);
@@ -9,7 +9,7 @@
 // n48dp2m::scanned_base; before, only the preferred one), each row with the display model's image for pipe 0 at the clocks the card runs NOW.
 // The link is never retrained (the firmware's link stays): only rates the trained link carries are offered.
 // Nothing here runs for the qualified monitor (dpMainForeign() false) or without the switch.
-// 0.1.116 (navi48_main_depth_pure.h): "the trained link carries" counts the depth the firmware's stream REALLY has (a 10 bpc stream on
+// (navi48_main_depth_pure.h) "the trained link carries" counts the depth the firmware's stream REALLY has (a 10 bpc stream on
 // HBR2 x 4 carries 576000 kHz, not 720000): a rate that fits only at 8 bpc is listed and its change sets the stream to 8 bpc (the way back
 // and every later change to a rate that fits set the firmware's depth again). NVRAM navi48-mainnodepth=1 = such rates are not listed.
 namespace {
@@ -21,16 +21,16 @@ struct MainRates {
     n48dp2r::Table tb{};
     n48dp2r::Image boot{};                           // pipe 0's 40 model fields at the boot mode, captured before the first change
     Edid::DetailedTiming base{};
-    uint32_t fwBpc = 0, depthMixed = 0, s3Depth = 0;              // 0.1.116: the firmware stream's depth (0 = not understood); 1 = some row runs at another depth
+    uint32_t fwBpc = 0, depthMixed = 0, s3Depth = 0;              // The firmware stream's depth (0 = not understood); 1 = some row runs at another depth
     uint8_t bpc[n48mainrates::kMaxRows + 1u] = {};   // per rate id: the depth its stream runs at
 };
 MainRates gMain;
-uint32_t gMainLower = 1u;                            // 0.1.116: a rate that fits the link only at 8 bpc is listed (NVRAM navi48-mainnodepth=1 = 0)
+uint32_t gMainLower = 1u;                            // A rate that fits the link only at 8 bpc is listed (NVRAM navi48-mainnodepth=1 = 0)
 volatile uint32_t gMainBusy = 0;                     // a change is running: no vblank sample of the main display, no second change
 thread_call_t gMainCall = nullptr;
 volatile uint32_t gMainClosing = 0;
-volatile uint32_t gMainS3Hold = 0;                   // 0.1.152: a system sleep / resume runs: the tick changes nothing (mainS3Hold)
-uint32_t gMainS3ClockLow = 0;                        // 0.1.152: after a resume the display clocks came back lower than at boot: the boot mode stays
+volatile uint32_t gMainS3Hold = 0;                   // A system sleep / resume runs: the tick changes nothing (mainS3Hold)
+uint32_t gMainS3ClockLow = 0;                        // After a resume the display clocks came back lower than at boot: the boot mode stays
 constexpr uint32_t kMainConn = 1u;                   // the main display's VIRTUAL connector (n48_portswap exchanges it with the real one)
 constexpr uint32_t kOtg0Control = 0x1b43u, kOtg0Frame = 0x1b4du, kHubp0Cntl = 0x05f4u, kDto0Modulo = 0x82u;
 inline n48dp2::Regs mainRegs() { return n48dp2::regs(kMainConn); }
@@ -52,10 +52,10 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     unsigned n = 1u;
     s[0] = n48dml_stream{ t.hActive, t.vActive, t.hTotal(), t.vTotal(), t.hSyncOffset, t.vSyncOffset, t.hSyncWidth, t.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
     Edid::DetailedTiming t2{};
-    if (dp2e::slot_up() && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {      // 0.1.111: also the adopted HdmiC display
+    if (dp2e::slot_up() && dp2e::gRateMode && n48dp2r::timing(dp2e::gModes, dp2e::gRateMode, t2)) {      // Also the adopted HdmiC display
         s[1] = n48dml_stream{ t2.hActive, t2.vActive, t2.hTotal(), t2.vTotal(), t2.hSyncOffset, t2.vSyncOffset, t2.hSyncWidth, t2.pixelClockKHz, 1u, 0u, 0u, 8u, 2u };
         n = 2u;
-    } else if (dpSecondPipe1()) {      // 0.1.93: pipe 1 holds the HDMI monitor on PHY C (RX 9060 XT), always the 1080p60 raster (VIC 16)
+    } else if (dpSecondPipe1()) {      // Pipe 1 holds the HDMI monitor on PHY C (RX 9060 XT), always the 1080p60 raster (VIC 16)
         s[1] = n48dml_stream{ 1920u, 1080u, 2200u, 1125u, 88u, 4u, 44u, 148500u, 1u, 0u, 0u, 8u, 2u };
         n = 2u;
     }
@@ -74,7 +74,7 @@ bool main_plan(const Edid::DetailedTiming &t, n48dp2r::Image &img) {
     return ok;
 }
 // pipe 0's 40 model fields, read twice (they must not move). They describe the boot mode as the card's FIRMWARE programmed it.
-// 0.1.100: on an RX 9060 XT the first change ever asked for stopped here (rc 19 reason 41, nothing written): the firmware's raster fields are not
+// On an RX 9060 XT the first change ever asked for stopped here (rc 19 reason 41, nothing written): the firmware's raster fields are not
 // all what this driver would write for the EDID's preferred timing. What decides now:
 //   the totals (H_TOTAL, V_TOTAL) must be the boot mode's: anything else is refused as before (how 12);
 //   every raster field as the driver writes it: the captured image is the boot image (how 1);
@@ -159,7 +159,7 @@ void main_publish_now(uint32_t id, uint32_t milliHz) {
 }  // namespace
 
 bool mainRateBusy() { return __atomic_load_n(&gMainBusy, __ATOMIC_ACQUIRE) != 0u; }
-// 0.1.154 (navi48_dcn.hpp): read only. The depth comes from the stream's own registers (DP_PIXEL_FORMAT + MSA), whatever set it last.
+// (navi48_dcn.hpp) read only. The depth comes from the stream's own registers (DP_PIXEL_FORMAT + MSA), whatever set it last.
 bool mainHdrLook(uint32_t *bpc, bool *onePipe) {
     using namespace dp2e;
     if (bpc) *bpc = 0u;
@@ -182,12 +182,12 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
     if (!gMain.ready || !dpMainForeign() || !n48dp2r::find(gMain.tb, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }
     if (mode == gMain.rate) { out->rc = N48DP2_OK; return; }
     if (__atomic_exchange_n(&gMainBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
-    // 0.1.152: the Dekker pair of mainS3Hold (it raises the hold, then waits for busy to fall; this raises busy, then reads the hold)
+    // The Dekker pair of mainS3Hold (it raises the hold, then waits for busy to fall; this raises busy, then reads the hold)
     if (__atomic_load_n(&gMainS3Hold, __ATOMIC_SEQ_CST) || gMainS3ClockLow) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = gMainS3ClockLow ? 4u : 3u; return; }
     if (!dpOperationAcquire()) { __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gMainBusy, 0u, __ATOMIC_RELEASE); } } unlock;
     vrrSuspendPipe(0u, "a foreign monitor's rate change");   // 0.1.149
-    // 0.1.154: the HDR packet (a secondary stream) off before the stream stops, as before every rate transition of the qualified monitor;
+    // The HDR packet (a secondary stream) off before the stream stops, as before every rate transition of the qualified monitor;
     // the HDR look sends it again when the change is over and the hold has passed. Nothing is written while HDR is off.
     { dcn41_dp_hdr_state hs {};
       if (dcn41_dp_hdr_read(&kHdrIo, &hs) == 0 && hs.gsp3_on) {
@@ -215,7 +215,7 @@ void mainRateSet(uint32_t mode, struct ::Navi48Dp2Report *out) {
         N48LOG("main rates: mode %u -> %u: no plan (reason %u; DTO0 modulo %u, link %u kHz x %u lanes)", from, mode, out->reason, modulo, gMain.linkKhz, gMain.lanes);
         IOFree(w, sizeof(Work)); return;
     }
-    // 0.1.116: the depth of the target's stream (and of the mode the way back returns to), written while the stream is off. Only for a table in
+    // The depth of the target's stream (and of the mode the way back returns to), written while the stream is off. Only for a table in
     // which some rate runs at another depth than the firmware's: every other monitor's plans are the ones of before, step for step.
     if ((gMain.depthMixed || gMain.s3Depth) && !(mode <= n48mainrates::kMaxRows && from <= n48mainrates::kMaxRows &&
                               n48maindepth::depth_steps(w->plan, kMainConn, gMain.bpc[mode]) && n48maindepth::depth_steps(w->back, kMainConn, gMain.bpc[from]))) {
@@ -293,7 +293,7 @@ namespace {
 void mainRatesTick(thread_call_param_t, thread_call_param_t) {
     if (__atomic_load_n(&gMainClosing, __ATOMIC_ACQUIRE) || !gMain.ready) return;
     uint32_t delayMs = 500u;
-    const bool held = __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE) != 0u;      // 0.1.152: registers fenced or the resume runs
+    const bool held = __atomic_load_n(&gMainS3Hold, __ATOMIC_ACQUIRE) != 0u;      // Registers fenced or the resume runs
     auto *q = held ? nullptr : IONew(n48mainrates::Msg, 1), *r = held ? nullptr : IONew(n48mainrates::Msg, 1);
     if (q && r) {
         *q = n48mainrates::Msg{}; q->op = n48mainrates::OpWant;
@@ -338,11 +338,11 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     using namespace dp2e;
     if (gMain.ready || !dpMainForeign()) return 1u;
     auto note = [&](uint32_t rc, const char *why) { char t[160]; snprintf(t, sizeof(t), "not started: %s", why); if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainRates", t); N48LOG("main rates: %s", t); return rc; };
-    // 0.1.94: every register below goes through the display layer's device context. With ONE monitor nothing had bound it at this point
+    // Every register below goes through the display layer's device context. With ONE monitor nothing had bound it at this point
     // (bind() ran only for a second display): the first read faulted on a null pointer = panic at boot on an RX 9060 XT (0.1.93, 3 Dec 2026).
     if (!gDcn.dev || !gDcn.dev->rmmio || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return note(13u, "the display layer is not bound");
     if (!edid || len < 128u) return note(2u, "no EDID of the main display");
-    // 0.1.108: the base (mode 1) is the timing OTG0 REALLY scans: the EDID's preferred one when the firmware lit that, else whichever of the monitor's
+    // The base (mode 1) is the timing OTG0 REALLY scans: the EDID's preferred one when the firmware lit that, else whichever of the monitor's
     // own timings has OTG0's active size and totals and gives a standard link clock with the stream's M / N (n48dp2m::scanned_base). Before, a
     // firmware that lit another rate than the preferred one (an LG 2560 x 1440 at 120 Hz on an XFX RX 9070 XT, 4 Dec 2026) meant "not started".
     uint32_t ht1 = 0, vt1 = 0; bool en = false; uint32_t aw = 0, ah = 0;
@@ -374,11 +374,11 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     if (!link || !lanes) { char t[96]; snprintf(t, sizeof(t), "link not understood (%u kHz from M %u / N %u, lanes field %u)", linkKhz, m, n, lanesField); return note(7u, t); }
     uint32_t dispKhz = 0, dppKhz = 0;
     if (!mainClocks(dispKhz, dppKhz)) return note(8u, "the display clocks are not readable / not settled");
-    // 0.1.110: with DisplayID timings read, the firmware's mode can be one that ONE pipe cannot scan (2560x1440 at 240 Hz = 995 MHz: two pipes, ODM).
+    // With DisplayID timings read, the firmware's mode can be one that ONE pipe cannot scan (2560x1440 at 240 Hz = 995 MHz: two pipes, ODM).
     // The rate engine programs one pipe: such a display keeps its one mode, as before this version (where its timing was not found at all).
     if (!n48dp2m::one_pipe_base(base.pixelClockKHz, dppKhz)) { char t[120]; snprintf(t, sizeof(t), "the firmware scans %u kHz on more than one pipe (DPPCLK %u kHz)", base.pixelClockKHz, dppKhz); return note(14u, t); }
     gMain.linkKhz = link; gMain.lanes = lanes; gMain.dispKhz = dispKhz; gMain.dppKhz = dppKhz; gMain.base = base;
-    // 0.1.116: the depth of the firmware's stream decides what the link carries. Understood only as plain RGB whose MSA names the same depth, and
+    // The depth of the firmware's stream decides what the link carries. Understood only as plain RGB whose MSA names the same depth, and
     // only when the mode the firmware lit fits at it by this rule (else the rule is not this link's: the 24 bpp rule of before, no depth step).
     const uint32_t fmt0 = rd(abs2(R0.kPixelFormat)), col0 = rd(abs2(R0.kMsaColorimetry));
     uint32_t fwBpc = n48maindepth::stream_bpc(fmt0, col0);
@@ -392,7 +392,7 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     // the table: the monitor's own timings of this size that the link carries and the model plans for pipe 0
     n48dp2r::Table *tb = (n48dp2r::Table *)IOMalloc(sizeof(n48dp2r::Table));
     if (!tb) return note(9u, "no memory");
-    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u, true);      // 0.1.110: wide = DisplayID + every CTA block
+    n48dp2m::build_modes_base(edid, len, base, link, main_plan, *tb, 0u, true);      // Wide = DisplayID + every CTA block
     auto *q = IONew(n48mainrates::Msg, 1), *r = IONew(n48mainrates::Msg, 1);
     uint32_t rc = 0u;
     if (!q || !r) rc = note(9u, "no memory");
@@ -401,7 +401,7 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
         for (uint32_t i = 0; i < tb->n && q->count < n48mainrates::kMaxRows; ++i) {
             const n48dp2r::Mode &md = tb->m[i];
             if (md.id > n48mainrates::kMaxRows || md.t.hActive != base.hActive || md.t.vActive != base.vActive) continue;
-            const uint32_t rb = n48maindepth::row_bpc(md.t.pixelClockKHz, link, lanes, fwBpc, lower);      // 0.1.116: what this link carries at the stream's depth (before: 24 bpp, whatever the stream)
+            const uint32_t rb = n48maindepth::row_bpc(md.t.pixelClockKHz, link, lanes, fwBpc, lower);      // What this link carries at the stream's depth (before: 24 bpp, whatever the stream)
             if (rb == n48maindepth::kNotListed) {
                 ++dropped;
                 N48LOG("main rates: %u.%03u Hz (%u kHz) is not listed: the link carries %u kHz at %u bpc", md.t.refreshMilliHz() / 1000u, md.t.refreshMilliHz() % 1000u, md.t.pixelClockKHz,
@@ -444,7 +444,7 @@ uint32_t mainRatesInit(const uint8_t *edid, uint32_t len) {
     IOFree(tb, sizeof(n48dp2r::Table));
     return rc;
 }
-// 0.1.152 (S3 resume of a foreign main display): what the cold light needs to light pipe 0 in the monitor's own boot mode (the EDID
+// (S3 resume of a foreign main display) what the cold light needs to light pipe 0 in the monitor's own boot mode (the EDID
 // timing OTG0 scanned at boot = rate id 1, the link the firmware trained). false = mainRatesInit did not get as far as understanding
 // the boot timing and the link. A monitor with ONE mode has both (the rate engine itself is then not ready: nothing follows the light).
 bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes) {
@@ -471,7 +471,7 @@ bool mainS3Ready() {
     N48LOG("s3resume: foreign main display: %s", text);
     return ok;
 }
-// 0.1.152: the sleep notice (on = true): no rate change from here to the end of the resume; a change that is running finishes first.
+// The sleep notice (on = true): no rate change from here to the end of the resume; a change that is running finishes first.
 // After the resume (on = false, lit = true): the cold light lit pipe 0 in the boot mode (id 1) on the link it trained (linkKhz x lanes),
 // so that is what scans now; the tick then sees macOS's rate differ and changes to it as after any mode change.
 void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
@@ -503,7 +503,7 @@ void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes) {
     }
     __atomic_store_n(&gMainS3Hold, 0u, __ATOMIC_RELEASE);
 }
-void mainRatesSetLower(bool on) { __atomic_store_n(&gMainLower, on ? 1u : 0u, __ATOMIC_RELEASE); }      // 0.1.116: before mainRatesInit
+void mainRatesSetLower(bool on) { __atomic_store_n(&gMainLower, on ? 1u : 0u, __ATOMIC_RELEASE); }      // Before mainRatesInit
 void mainRatesClose() {
     __atomic_store_n(&gMainClosing, 1u, __ATOMIC_RELEASE);
     if (gMainCall) (void)thread_call_cancel_wait(gMainCall);

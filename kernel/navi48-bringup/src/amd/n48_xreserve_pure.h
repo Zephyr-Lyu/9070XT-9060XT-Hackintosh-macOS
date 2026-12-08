@@ -21,7 +21,7 @@ constexpr uint64_t round64k(uint64_t b) { return (b + 0xFFFFull) & ~0xFFFFull; }
 // What the bundle's verdict wants to see free for an instance whose slot is `slot` bytes; 0 = not a slot size this rule knows.
 constexpr uint64_t need_bytes(uint64_t slot) { return (slot < kMinSlot || slot > kMaxSlot) ? 0ull : round64k(kSlots * slot + kMarginBytes + kSlackBytes); }
 // Taken only when it is free now and at most a quarter of the pool (the pool is the 4K's too).
-// 0.1.76: a 1080p-class reserve (<= 64 MiB) is always affordable when it is free: on a 224 MiB pool (BAR0 256 MiB) the quarter rule
+// A 1080p-class reserve (<= 64 MiB) is always affordable when it is free: on a 224 MiB pool (BAR0 256 MiB) the quarter rule
 // refused 56.8 MiB by 0.8 MiB and the second display never got its slots.
 constexpr uint64_t kAlwaysBytes = 64ull << 20;
 constexpr bool affordable(uint64_t need, uint64_t poolSize, uint64_t poolFree) { return need != 0ull && (need <= poolSize / 4ull || need <= kAlwaysBytes) && need <= poolFree; }

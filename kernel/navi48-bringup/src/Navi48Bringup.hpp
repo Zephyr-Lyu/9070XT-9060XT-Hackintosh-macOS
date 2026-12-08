@@ -34,7 +34,7 @@
 #include "psp.hpp"
 #include "amd/amdgpu_regs.h"
 #include "amd/n48log.h"
-#include "amd/rebar_pure.h"   // 0.0.663: Resizable BAR planning (pure)
+#include "amd/rebar_pure.h"   // Resizable BAR planning (pure)
 #include "amd/amdgpu_init.h"
 #include "Navi48DpSnapshotCopy.h"
 #include "Navi48BootCaptureGate.h"
@@ -86,7 +86,7 @@ public:
 	// extra would be dropped silently on the way out, which is exactly the kind
 	// of quiet loss rule 14 exists to prevent.
 	static constexpr unsigned kAccelExtraScalars = 13;
-	// 0.0.194: `argScalar` is scalarInput[1] — a verb-specific argument, 0 when
+	// `argScalar` is scalarInput[1] — a verb-specific argument, 0 when
 	// userspace sent only the action. `vmib` (42) reads it as the VA to walk.
 	IOReturn accelExperiment(uint32_t action, uint64_t *outInstalled,
 	                         uint64_t *outTtlCalls, uint64_t *outFirstUnsupported,
@@ -100,16 +100,16 @@ public:
 	bool     regWriteIp(uint16_t hwId, uint8_t inst, uint8_t seg, uint32_t dword, uint32_t value);
 	bool     vramWrite (uint64_t vramOffset, const void *src, size_t len);   // via BAR0, fenced
 	bool     vramMemset(uint64_t vramOffset, uint8_t value, size_t len);     // via BAR0, fenced
-	// 0.0.613 (the display pipe's v1 present): the console buffer (the GOP / RDNA4FB scanout) inside BAR0. consoleGeometry is false until the boot capture found it inside BAR0 and its
+	// (the display pipe's v1 present) the console buffer (the GOP / RDNA4FB scanout) inside BAR0. consoleGeometry is false until the boot capture found it inside BAR0 and its
 	// length equals rowBytes * height; consoleWrite is bounds-checked against the console's length (overflow-safe) before the fenced BAR0 write.
 	bool     consoleGeometry(uint64_t *off, uint64_t *len, uint32_t *w, uint32_t *h, uint32_t *rowBytes) const;
 	bool     consoleWrite(uint64_t consoleOff, const void *src, size_t len);
-	bool     bar0WriteCombined() const { return bar0Map && (bar0Map->getMapOptions() & kIOMapWriteCombineCache) != 0; }   // 0.0.615 (W1): the option the BAR0 map was made with (the same test mapVramAperture logs)
+	bool     bar0WriteCombined() const { return bar0Map && (bar0Map->getMapOptions() & kIOMapWriteCombineCache) != 0; }   // (W1) the option the BAR0 map was made with (the same test mapVramAperture logs)
 
 private:
 	n48captureboot::Gate clockCaptureGate;
 	IONotifier *clockCapturePowerNotifier = nullptr;
-	// 0.0.977 (re-created in 0.0.982 from the 0.0.981 binary): the card is put back into its power-on state when macOS shuts
+	// (re-created in 0.0.982 from the 0.0.981 binary) the card is put back into its power-on state when macOS shuts
 	// down or restarts (SMU debug mailbox, mode-1 reset: what Linux amdgpu does), so the next start without a power cycle
 	// finds a fresh card. Off: boot-arg navi48-final-reset=0 (an unproven card: off unless navi48-final-reset=1).
 	IONotifier *finalResetNotifier = nullptr;
@@ -120,21 +120,21 @@ private:
 	void finalReset(const char *why);
 	static IOReturn finalResetPowerNotice(void *,void *,UInt32,IOService *,void *,vm_size_t);
 	static void finalResetTestFire(void *, void *);
-	// 0.0.981 (rc4k; re-created from its binary): on a tester card's "Step 4: desktop" the native boot waits until RDNA4FB has MATCHED
+	// (rc4k; re-created from its binary) on a tester card's "Step 4: desktop" the native boot waits until RDNA4FB has MATCHED
 	// (it is in the auxiliary collection, loaded from user space: rc4j asked for the display one moment too early = "failed:foreign-adopt").
 	// nbFbDefer: 0 = not deferred, 1 = waiting, 2 = matched (the activation runs), 3 = given up (timeout / no notification).
 	// (its three members are the LAST ones of the class, so no existing member moves and the Navi 48 code is unchanged)
 	static bool nativeBootFbPublished(void *target, void *refCon, IOService *newService, IONotifier *notifier);
 	static void nativeBootFbTimeoutFire(void *, void *);
-	// 0.0.989: at POWER OFF the card is quiesced the way Linux amdgpu does it (amdgpu_pci_shutdown: suspend with mp1_state UNLOAD):
+	// At POWER OFF the card is quiesced the way Linux amdgpu does it (amdgpu_pci_shutdown: suspend with mp1_state UNLOAD):
 	// wake signalling (PME) off on the card's functions and the ports above it, SMU features off, PrepareMp1ForUnload. Before this a
 	// "Shut Down" left the card fully running and the board came straight back on (4 of 4 desktop Shut Downs, 20 - 23 Nov 2026).
 	// Boot-arg navi48-poweroff: 0 = nothing, 1 = PME + SMU (default), 2 = PME only.
 	volatile uint32_t powerOffDone = 0;
 	void powerOffQuiesce();
-	void shutdownBlank(const char *why);   // 0.1.69: displays to solid black before the SMU unload / the final reset
+	void shutdownBlank(const char *why);   // Displays to solid black before the SMU unload / the final reset
 	uint32_t shutdownBlankDone = 0u;
-	// 0.0.990: the AM5 CPU's own xHCI controllers (1022:15b6 / 15b7 / 15b8) wake the board right after S5 when macOS drove them (test of
+	// The AM5 CPU's own xHCI controllers (1022:15b6 / 15b7 / 15b8) wake the board right after S5 when macOS drove them (test of
 	// 23 Nov 2026: hidden from macOS -> Shut Down stays off). At the very end of a power off (platform halt action, i.e. AFTER every
 	// driver's systemWillShutdown, AppleUSBXHCIPCI included) their port wake bits are cleared, they are halted, and PME is switched off
 	// on them and on their root ports - what Linux's xhci_shutdown leaves behind. Boot-arg navi48-usbquiesce=0 turns it off.
@@ -175,12 +175,12 @@ private:
 	uint32_t bar0Read32(uint64_t vramOffset) const;
 	bool captureBootFramebuffer();      // where the UEFI/GOP console lives in VRAM
 	bool chooseVramBase();              // pick vramBase clear of it
-	void writeCombineSetup();   // 0.1.3: PAT entry 6 = WC on every CPU (amd/n48_wc.inc), with a store timing before and after
+	void writeCombineSetup();   // PAT entry 6 = WC on every CPU (amd/n48_wc.inc), with a store timing before and after
 	bool writeCombineOn = false;
 	bool apertureCheck(uint64_t off);   // BAR0 write == MM-window read at the same offset? (0.0.663: the original bytes are saved and RESTORED)
-	bool finishVramPlan();              // 0.0.663 (ReBAR item 2/3): re-plan with the console located; sets bar0Limit or refuses
-	void dropBar0();                    // 0.0.664 (F4): unmap BAR0 and clear every BAR0 field: exactly the 'no BAR0' state
-	bool apertureCheckWindow();         // 0.0.663 (ReBAR item 4): apertureCheck at vramBase, the middle and vramLimit - 64 KiB, before the allocator exists
+	bool finishVramPlan();              // (ReBAR item 2/3) re-plan with the console located; sets bar0Limit or refuses
+	void dropBar0();                    // (F4) unmap BAR0 and clear every BAR0 field: exactly the 'no BAR0' state
+	bool apertureCheckWindow();         // (ReBAR item 4) apertureCheck at vramBase, the middle and vramLimit - 64 KiB, before the allocator exists
 
 	// --- stages ---
 	bool probeMemSize();
@@ -217,7 +217,7 @@ private:
 	uint64_t irqCpError   { 0 };   // src 183/184/185 command-stream errors
 	uint64_t irqOther     { 0 };
 	uint32_t irqLogBudget { 0 };
-	// 0.0.385 — class A's walk is 43 src-0 entries on three boots and 102 on a fourth, and the
+	// Class A's walk is 43 src-0 entries on three boots and 102 on a fourth, and the
 	// shared 32-line budget above could not print even one whole walk. src-0 entries now draw on their OWN
 	// budget and print dw1-3 and src_data[2..3] (the element count and the timing) instead of the two-dword
 	// line. Read-only, unconditional, and BOUNDED: at most kIrqSrc0LogLines lines per boot however many faults
@@ -240,14 +240,14 @@ private:
 	volatile uint8_t  *bar0       { nullptr };
 	size_t             bar0Size   { 0 };
 	uint64_t           bar0Phys   { 0 };
-	bool               rebarFound { false };  // 0.0.664: the census result for BAR0 (vramstat reports it)
+	bool               rebarFound { false };  // The census result for BAR0 (vramstat reports it)
 	uint32_t           rebarMask  { 0 };      // BAR0's supported-sizes mask (bit k = 1 MiB << k)
 	uint64_t           rebarCurMB { 0 };      // BAR0's current size in MiB
-	uint64_t           bar0Limit  { 0 };      // 0.0.663: vramLimit planned by n48rebar::plan_bar0 (== bar0Size at a 256 MiB BAR0); 0 until finishVramPlan succeeds
-	n48rebar::PlanIn   bar0Plan   {};         // 0.0.663: the plan's inputs, kept so finishVramPlan can add the console
+	uint64_t           bar0Limit  { 0 };      // vramLimit planned by n48rebar::plan_bar0 (== bar0Size at a 256 MiB BAR0); 0 until finishVramPlan succeeds
+	n48rebar::PlanIn   bar0Plan   {};         // The plan's inputs, kept so finishVramPlan can add the console
 	uint64_t           bootFbPhys { 0 };      // console framebuffer, physical
 	uint64_t           bootFbLen  { 0 };
-	uint64_t           bootFbRow  { 0 };      // 0.0.613: its rowBytes (getConsoleInfo v_rowBytes)
+	uint64_t           bootFbRow  { 0 };      // Its rowBytes (getConsoleInfo v_rowBytes)
 	uint64_t           bootFbOff  { ~0ULL };  // its VRAM offset, or ~0 if not in BAR0
 	uint64_t           vramBase   { 0 };      // our bring-up region (VRAM byte offset)
 	uint8_t           *onDieDisc  { nullptr };
@@ -262,7 +262,7 @@ private:
 	IONotifier        *nbFbNotifier { nullptr };
 	thread_call_t      nbFbTimer { nullptr };
 	volatile UInt32    nbFbDefer { 0 };
-	// 0.1.29 (S3 resume, NVRAM navi48-s3=1 boots only): s3_resume.inc. Kept last.
+	// (S3 resume, NVRAM navi48-s3=1 boots only) s3_resume.inc. Kept last.
 	IONotifier        *s3SleepNotifier { nullptr };
 	IONotifier        *s3PciNotifier { nullptr };
 	thread_call_t      s3ResumeCall { nullptr };
@@ -281,7 +281,7 @@ private:
 };
 
 
-// 0.0.990: a power-tree node directly under IOPMrootDomain, so it gets systemWillShutdown after every PCI driver (see armUsbQuiesce)
+// A power-tree node directly under IOPMrootDomain, so it gets systemWillShutdown after every PCI driver (see armUsbQuiesce)
 class N48ShutdownTail : public IOService {
 	OSDeclareDefaultStructors(N48ShutdownTail)
 public:

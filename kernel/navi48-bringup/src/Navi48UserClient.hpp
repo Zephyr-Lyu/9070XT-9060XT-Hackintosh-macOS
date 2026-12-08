@@ -47,12 +47,12 @@ public:
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	                        IOExternalMethodDispatch *dispatch, OSObject *target,
 	                        void *reference) override;
-	// 0.0.287: memory type 0x46425343 ('FBSC') maps RDNA4FB's scanout range through a fresh device descriptor,
+	// Memory type 0x46425343 ('FBSC') maps RDNA4FB's scanout range through a fresh device descriptor,
 	// 0x46425652 ('FBVR') through RDNA4FB's own getVRAMRange; the caller's IOConnectMapMemory64 options apply unchanged,
 	// exactly as for CoreDisplay's kIOFBVRAMMemory mapping. Root only (the user client is root-only already).
 	IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) override;
 // VTGVA2-BEGIN
-	// 0.0.937: IOConnectSetCFProperties from the root tool hands over the AppleGVA decode-capability properties of further
+	// IOConnectSetCFProperties from the root tool hands over the AppleGVA decode-capability properties of further
 	// codecs (IOGVAHEVCDecode[Capabilities], IOGVAVP9Decode[Capabilities]); they are attached to Navi48Accelerator unchanged.
 	// Registry properties only; needs NVRAM navi48-gva=1 (latched at start); action 112 "remove" takes them away again.
 	IOReturn setProperties(OSObject *properties) override;
@@ -81,10 +81,10 @@ private:
 	IOReturn doGetCounters(IOExternalMethodArguments *args);
 	IOReturn doReadLog(IOExternalMethodArguments *args);
 	IOReturn doLogReset(IOExternalMethodArguments *args);
-	IOReturn doLogConsume(IOExternalMethodArguments *args);   // 0.0.276
-	IOReturn doReadCap(IOExternalMethodArguments *args);       // 0.0.282
-	IOReturn doCapConsume(IOExternalMethodArguments *args);    // 0.0.282
-	IOReturn doReadScanFull(IOExternalMethodArguments *args);  // build 0.0.542 (`accel scanout full`'s capture)
+	IOReturn doLogConsume(IOExternalMethodArguments *args);
+	IOReturn doReadCap(IOExternalMethodArguments *args);
+	IOReturn doCapConsume(IOExternalMethodArguments *args);
+	IOReturn doReadScanFull(IOExternalMethodArguments *args);  // `accel scanout full`'s capture
 	IOReturn doOwnershipDiagnostic(IOExternalMethodArguments *args);
 	IOReturn doOwnedClockDiagnostic(IOExternalMethodArguments *args);
 	IOReturn doClockDiag(IOExternalMethodArguments *args);
@@ -93,7 +93,7 @@ private:
 	IOReturn doLiveTelemetry(IOExternalMethodArguments *args);
 	IOReturn doPpsmcUclkProbe(IOExternalMethodArguments *args);
 	IOReturn doPpsmcTableProbe(IOExternalMethodArguments *args);
-	IOReturn doDp120LinkTest(IOExternalMethodArguments *args);   // 0.0.673
+	IOReturn doDp120LinkTest(IOExternalMethodArguments *args);
 	IOReturn doMetrics(IOExternalMethodArguments *args);
 	IOReturn doPowerState(IOExternalMethodArguments *args);
 	IOReturn doAccelExperiment(IOExternalMethodArguments *args);

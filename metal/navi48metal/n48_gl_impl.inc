@@ -6,7 +6,7 @@
 // framework's classes at run time (c4/gl/enc). What cannot be honoured is accepted and logged once: OpenGL calls these on every pass.
 @implementation Navi48Device (Metal83GL)
 // OpenCL-style floating-point capability bits (denormals, inf / NaN, round to nearest / zero / infinity, FMA): what an AMD GPU reports.
-- (NSUInteger)singleFPConfig { atomic_store_explicit(&n48gl_live, 1, memory_order_relaxed); n48gl109_legacy_marker(); return 0x3F; }   // Metal 85: marks a process that uses the GL renderer
+- (NSUInteger)singleFPConfig { atomic_store_explicit(&n48gl_live, 1, memory_order_relaxed); n48gl109_legacy_marker(); return 0x3F; }   // Marks a process that uses the GL renderer
 @end
 @implementation N48DepthStencilState (Metal83GL)
 - (BOOL)readsDepth { return _info.cmp != MTLCompareFunctionAlways; }

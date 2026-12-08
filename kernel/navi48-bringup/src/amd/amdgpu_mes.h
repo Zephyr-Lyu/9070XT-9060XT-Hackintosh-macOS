@@ -22,7 +22,7 @@
 //  Deviations from the reference (see also mes_v12_1.cpp's header)
 //  ---------------------------------------------------------------
 //   1. DriverKit IOBufferMemoryDescriptor + IODMACommand pairs →
-//      amdgpu::SysMem (PORTING.md). There is no IOMMU here, so the
+//      amdgpu::SysMem. There is no IOMMU here, so the
 //      SysMem bus address is the host physical address and is NOT a
 //      GPU address: every MES buffer is additionally bound into the
 //      GART (gmc_bind_existing) and `*_bus` holds the resulting MC
@@ -55,7 +55,7 @@
 #pragma once
 
 #include <stdint.h>
-#include <stddef.h>   // 0.0.623: offsetof (MES_ResetQueue)
+#include <stddef.h>   // Offsetof (MES_ResetQueue)
 #include <IOKit/IOReturn.h>
 
 #include "amdgpu_ip.h"
@@ -489,7 +489,7 @@ namespace MESSchOp {
     constexpr uint32_t SET_SCHEDULING_CONFIG     = 1;
     constexpr uint32_t ADD_QUEUE                 = 2;
     constexpr uint32_t REMOVE_QUEUE              = 3;
-    constexpr uint32_t RESET                     = 8;   // 0.0.623 (G1): MES_SCH_API_RESET (mes_v12_api_def.h enum MES_SCH_API_OPCODE)
+    constexpr uint32_t RESET                     = 8;   // (G1) MES_SCH_API_RESET (mes_v12_api_def.h enum MES_SCH_API_OPCODE)
     constexpr uint32_t QUERY_SCHEDULER_STATUS    = 11;
     constexpr uint32_t SET_HW_RSRC_1             = 19;
 }
@@ -540,10 +540,10 @@ kern_return_t mes_submit_pkt(const DeviceContext &dev, MESContext &mes,
                              uint32_t api_status_off_dw,
                              uint64_t timeout_us);
 
-// 0.0.626 (G1 review F3): true once ANY mes_submit_pkt in this boot returned kIOReturnTimeout (0xe00002d6): the firmware may still own what that
+// True once ANY mes_submit_pkt in this boot returned kIOReturnTimeout (0xe00002d6): the firmware may still own what that
 // frame touched. Sticky for the boot; the G1 recovery verbs refuse every further MES method when it is set.
 bool mes_timeout_seen();
-void mes_timeout_reset();   // 0.1.32 (S3 resume)
+void mes_timeout_reset();   // S3 resume
 
 // Convenience wrapper — sends MES_SCH_API_QUERY_SCHEDULER_STATUS to
 // the given pipe. Returns kIOReturnSuccess on a successful echo.
@@ -752,7 +752,7 @@ constexpr uint32_t kRemoveQueueFlag_preempt_legacy_gfx      = 1u << 2;
 constexpr uint32_t kRemoveQueueFlag_unmap_legacy_queue      = 1u << 3;
 constexpr uint32_t kRemoveQueueFlag_remove_after_reset      = 1u << 4;
 
-// 0.0.623 (G1, hang recovery): MESAPI__RESET (mes_v12_api_def.h:544-618). Only the legacy-GFX form is built: reset_legacy_gfx = 1 with the
+// (G1, hang recovery) MESAPI__RESET (mes_v12_api_def.h:544-618). Only the legacy-GFX form is built: reset_legacy_gfx = 1 with the
 // low-priority (_lp) queue fields, exactly what mes_v12_0_reset_hw_queue sends when input->legacy_gfx (the path gfx_v12_0_reset_kgq takes:
 // gfx_v12_0.c:1608 use_mmio_for_reset = false for the ME). The offsets below were CONFIRMED by compiling the upstream header with clang and
 // printing offsetof: header 0, gang_context_addr 8, doorbell_offset 16, doorbell_offset_addr 24, queue_type 32, pipe_id_lp 36,
@@ -805,7 +805,7 @@ static_assert(offsetof(MES_ResetQueue, flags) == 4 && offsetof(MES_ResetQueue, g
 // 4 use_connected_queue_index, 5 use_connected_queue_index_p1.
 constexpr uint32_t kResetFlag_reset_legacy_gfx = 1u << 3;
 constexpr uint32_t kResetFlag_reset_queue_only = 1u << 0;
-// 0.0.822: hang_detect_only (bit 2) is deliberately NOT defined: MES 0x93 does not answer that query with the pipe hung (K3, 02:10).
+// hang_detect_only (bit 2) is deliberately NOT defined: MES 0x93 does not answer that query with the pipe hung (K3, 02:10).
 // mes_v12_0_unmap_legacy_queue (mes_v12_0.c:762-766): remove_queue_after_reset is set only for a reset-time unmap and only from sched version 0x5a.
 constexpr uint32_t kMES_RemoveAfterResetMinVersion = 0x5au;
 
@@ -864,13 +864,13 @@ kern_return_t mes_remove_hw_queue(const DeviceContext &dev, MESContext &mes,
                                   uint32_t queue_type, uint32_t pipe_id,
                                   uint32_t queue_id, uint32_t doorbell_offset);
 
-// 0.0.623 (G1): mes_remove_hw_queue with the REMOVE_QUEUE flags word given (kRemoveQueueFlag_*). mes_remove_hw_queue is this with
+// (G1) mes_remove_hw_queue with the REMOVE_QUEUE flags word given (kRemoveQueueFlag_*). mes_remove_hw_queue is this with
 // kRemoveQueueFlag_unmap_legacy_queue; G1's remap adds kRemoveQueueFlag_remove_after_reset after an acked RESET (mes_v12_0.c:762-766).
 kern_return_t mes_remove_hw_queue_flags(const DeviceContext &dev, MESContext &mes,
                                         uint32_t queue_type, uint32_t pipe_id,
                                         uint32_t queue_id, uint32_t doorbell_offset,
                                         uint32_t flags);
-// 0.0.623 (G1): mes_v12_0_reset_hw_queue for a legacy (kernel) GFX queue: RESET { queue_type GFX, reset_legacy_gfx = 1, pipe_id_lp, queue_id_lp,
+// (G1) mes_v12_0_reset_hw_queue for a legacy (kernel) GFX queue: RESET { queue_type GFX, reset_legacy_gfx = 1, pipe_id_lp, queue_id_lp,
 // vmid_id_lp, mqd_mc_addr_lp, doorbell_offset_lp, wptr_addr_lp } on the SCHED pipe, bounded at 2 s by mes_submit_pkt. Sends nothing but the frame.
 kern_return_t mes_reset_legacy_gfx_queue(const DeviceContext &dev, MESContext &mes,
                                          uint32_t pipe_id, uint32_t queue_id, uint32_t vmid,
@@ -884,12 +884,12 @@ kern_return_t mes_reset_legacy_gfx_queue(const DeviceContext &dev, MESContext &m
 uint32_t mes_userq_mode();
 void mes_userq_force_off();      // 903: NVRAM navi48-nouserq=1, before the first reader: mode 0 for this boot
 bool mes_userq_forced_off();
-void mes_userq_set_wide();       // 0.0.945: NVRAM navi48-uqwide (start(), before any session)
+void mes_userq_set_wide();       // NVRAM navi48-uqwide (start(), before any session)
 bool mes_userq_wide();
-void mes_ws_prio_set(uint32_t bits);   // 0.1.151: NVRAM navi48-wsprio (start(), before the kernel ring's MQD is built)
+void mes_ws_prio_set(uint32_t bits);   // NVRAM navi48-wsprio (start(), before the kernel ring's MQD is built)
 uint32_t mes_ws_prio();
 bool mes_userq_latched_on();
-// 0.0.820 (C5 / K2): mes_v12_0_reset_hw_queue for a USER queue (not legacy_gfx): RESET { queue_type, reset_queue_only = 1, doorbell_offset }.
+// (C5 / K2) mes_v12_0_reset_hw_queue for a USER queue (not legacy_gfx): RESET { queue_type, reset_queue_only = 1, doorbell_offset }.
 kern_return_t mes_reset_user_queue(const DeviceContext &dev, MESContext &mes, uint32_t queue_type, uint32_t doorbell_offset);
 struct MESUserQueueInput {
     uint32_t process_id;             // the PASID
@@ -926,17 +926,17 @@ uint32_t idlex_applied();   // the bits whose step really ran
 void idlex_mark(uint32_t bit);
 // roadmap-4k160 900 (experiment bit 7): the idle poke (a 2 ms tick; see amd/n48_idlex_pure.h). start: after the bring-up; stop: before the device goes.
 void idle_poke_start(const DeviceContext &dev, MESContext &mes);
-void idle_poke_stop_restartable();   // 0.1.29 (S3 resume)
+void idle_poke_stop_restartable();   // S3 resume
 void idle_poke_stop();
 void idle_poke_kick();      // 902 (bit 9): from the interrupt work loop after an end-of-pipe entry; never blocks
 void idle_poke_stats(uint64_t *ticks, uint64_t *sent, uint64_t *failed, uint32_t *on);
-// 0.0.988: the busy boost (amd/n48_boost_pure.h). idle_boost_set: the switch of this boot (NVRAM navi48-boost, before any session opens).
+// The busy boost (amd/n48_boost_pure.h). idle_boost_set: the switch of this boot (NVRAM navi48-boost, before any session opens).
 // idle_boost_note: one finished busy period of an application queue (native_userq_sess.inc). The tick and the kick skip their poke while it holds.
 void idle_boost_set(bool on);
 bool idle_boost_on();
 void idle_boost_note(uint64_t startNs, uint64_t nowNs);
 void idle_boost_stats(uint64_t *notes, uint64_t *armed, uint64_t *skips);
-// 0.1.132: the poke is NOT skipped for the boost while the kernel ring (WindowServer) has work pending (NVRAM navi48-wspoke=2: skipped as before)
+// The poke is NOT skipped for the boost while the kernel ring (WindowServer) has work pending (NVRAM navi48-wspoke=2: skipped as before)
 void idle_boost_wspoke_set(bool on);
 bool n1c_kq_pending();
 void idle_trace(const DeviceContext &dev, const char *tag);

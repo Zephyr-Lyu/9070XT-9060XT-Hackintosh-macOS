@@ -12,7 +12,7 @@
 //
 //  Deviations from reference (see gmc_v12_0.cpp for the full list):
 //    * DriverKit IOBufferMemoryDescriptor/IODMACommand → amdgpu::SysMem.
-//    * VRAM byte offsets are relative to dev.vramBase (PORTING.md rule).
+//    * VRAM byte offsets are relative to dev.vramBase.
 //    * `skipDisplayRisky` gate added (defaults false = reference behaviour).
 //
 #pragma once
@@ -25,7 +25,7 @@
 #include "amdgpu_sysmem.h"
 #include "amdgpu_vram.h"
 #include <IOKit/IOLocks.h>
-#include "apple/gfx_tlb83.h"   // build 0.0.528: switch 83 (pure)
+#include "apple/gfx_tlb83.h"   // Switch 83 (pure)
 
 namespace amdgpu {
 
@@ -377,7 +377,7 @@ kern_return_t gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
                                 const HubContext &hub,
                                 uint32_t vmid, uint32_t flush_type);
 
-// build 0.0.528 (; apple/gfx_tlb83.h) — SWITCH 83, gmc_flush_gpu_tlb's ack wait. gTlb83On: the mode (OFF at boot;
+// (apple/gfx_tlb83.h) SWITCH 83, gmc_flush_gpu_tlb's ack wait. gTlb83On: the mode (OFF at boot;
 // written only by navi48_tlb83_switch, Navi48Bringup.cpp). gTlb83Lock: the LEAF lock taken around the request write and the ack
 // wait while ON (allocated in Navi48Bringup::start, never freed). gTlb83S: the counters (item 2) and the `acked` line cap (item 3).
 extern volatile uint32_t gTlb83On;
@@ -405,7 +405,7 @@ void gmc_clear_vm_faults(DeviceContext &dev, const GMCContext &gmc);
 // measurement or you are reading an older fault.
 const char *gmc_walker_error_name(uint32_t we);
 
-// 0.0.193 — the Apple-shaped-table-in-gfx12-encoding self-test
+// The Apple-shaped-table-in-gfx12-encoding self-test
 // (boot-arg navi48-vmfrag-test=1). See gmc_v12_0.cpp for the full argument.
 // Builds a DEPTH 1 / BLOCK_SIZE 7 tree of our own in our own VRAM, programs
 // GFXHUB CONTEXT1 (VMID 1, which nothing else on this machine uses), copies
@@ -465,7 +465,7 @@ kern_return_t gmc_bind_at(DeviceContext &dev, GMCContext &gmc,
                           uint64_t gartOffset, uint64_t busAddr,
                           uint64_t sizeBytes);
 
-// 0.0.368: how many of those overlap refusals happened this boot.
+// How many of those overlap refusals happened this boot.
 // RULE E1 (apple/gfx_e1.h) requires ZERO before X9 v2's EARLY observer may go
 // live: one refusal means something of Apple's tried to map over the pages this
 // driver owns, and "only this kext writes the clear-state page" stops being an

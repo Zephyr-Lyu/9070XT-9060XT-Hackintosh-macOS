@@ -1,4 +1,4 @@
-// gfx_pgmid.h — 0.0.434 (an internal design note Part 1). PROGRAM-IDENTITY COST, THE PURE HALF.
+// gfx_pgmid.h — 0.0.434. PROGRAM-IDENTITY COST, THE PURE HALF.
 //
 // measured decide37's 41.9 ms 2-IB pass as WORK, not waiting: ~90% of it is `gfxsrc_pgm_profile` reading 512
 // dwords through the MM window (~2 us/dword) on EVERY call, with no memo. Design T (this file): read the 4-dword
@@ -24,7 +24,7 @@
 
 // The HEAD-FIRST read's own cap: no read this design asks for may ever exceed it, whatever a future identity row's
 // own `ndw` claims. Through 0.0.483 it was 512, equal to AppleHardwareHook.cpp's kXdIdDwords (the OFF/SHADOW window).
-// build 0.0.484 (an internal design note Q2 K4): 1344. glass_background_lph's gfx1201 images are 1271 (BD) and 1269
+// 1344. glass_background_lph's gfx1201 images are 1271 (BD) and 1269
 // (BE) dwords, so at 512 xlat12_shader_id_match's `s->ndw > n` skip made them unmatchable under mode T/T+M too. The two
 // caps are now DIFFERENT numbers with different jobs: kXdIdDwords (gfx_subst_caps.h N48_XD_ID_DWORDS, still 512) is
 // what mode OFF/SHADOW reads and what the no-identity witness is grown to; N48_PGMID_CAP bounds a head-first read of
@@ -65,18 +65,18 @@ static inline uint32_t n48_pgm_need(uint32_t stage, const uint32_t head[4], cons
 enum {
     N48_PGMID_MODE_OFF      = 0xFFu,
     N48_PGMID_MODE_T        = 1u,
-    N48_PGMID_MODE_TM       = 2u,   // 0.0.436: T + the per-pass memo below
+    N48_PGMID_MODE_TM       = 2u,   // T + the per-pass memo below
     N48_PGMID_MODE_SHADOW   = 3u,
-    N48_PGMID_MODE_SHADOW_M = 4u    // 0.0.436: T+M run as a side trial against HEAD's full read, HEAD's answer used
+    N48_PGMID_MODE_SHADOW_M = 4u    // T+M run as a side trial against HEAD's full read, HEAD's answer used
 };
 
 // =====================================================================================================================
-// 0.0.436 (an internal design note Part 1, design "2. M") — THE PER-PASS PROGRAM-IDENTITY MEMO.
+// (design "2. M") THE PER-PASS PROGRAM-IDENTITY MEMO.
 // =====================================================================================================================
 // Keyed by (stage, VA); cleared once per gfxsrc_policy pass (AppleHardwareHook.cpp, before the segment loop). A row
 // also carries the copy-guard ring mark taken BEFORE the read that filled it (n48_cg_ring_mark, gfx_copyguard.h) and
 // at most N48_PM_PAGES VRAM pages that read touched.
-// build 0.0.484 (an internal design note Q2 K4) — THE PAGE PROOF, REDONE FOR THE NEW CAP. Through 0.0.483 a row held
+// THE PAGE PROOF, REDONE FOR THE NEW CAP. Through 0.0.483 a row held
 // 2 pages, and 2 was provably enough because N48_PGMID_CAP was 512 dwords = 2048 bytes: a byte range that short crosses
 // at most one 4 KiB boundary. At 1344 dwords (5376 bytes) that proof no longer holds: a 5084-byte glass read from a
 // 256-byte-aligned VA at page offset 0xd00 or later ends in a THIRD page, and a 2-page row would refuse to store it
@@ -127,7 +127,7 @@ static inline const n48_pm_row *n48_pm_lookup(const n48_pm *m, uint32_t stage, u
 // Fills or refreshes the (stage,va) row: if one already exists it is updated IN PLACE (a re-fill after an
 // invalidation never grows the table), else a new row is appended if there is room. `npages` > N48_PM_PAGES or a
 // full table both store nothing — the caller counts which. Never evicts: a full table simply stops accepting NEW keys.
-// build 0.0.484: N48_PM_PAGES (3) replaces the literal 2 (see the page proof above); `pages` is read only at
+// N48_PM_PAGES (3) replaces the literal 2 (see the page proof above); `pages` is read only at
 // [0, npages), after the npages check, so a caller may hand it a longer array (the per-call recorder's own).
 static inline int n48_pm_store(n48_pm *m, uint32_t stage, uint64_t va, int32_t id, uint64_t fillMark,
                                 const uint64_t *pages, uint32_t npages)
@@ -146,7 +146,7 @@ static inline int n48_pm_store(n48_pm *m, uint32_t stage, uint64_t va, int32_t i
     return 1;
 }
 
-// build 0.0.484 — THE MEMO FILL'S OWN RULE, one copy for AppleHardwareHook.cpp's gfxsrc_pgmid_memo_fill and
+// THE MEMO FILL'S OWN RULE, one copy for AppleHardwareHook.cpp's gfxsrc_pgmid_memo_fill and
 // tests/gfx_pgmid_test.cpp's model: a per-call page recorder that OVERFLOWED (it could not name every page the read
 // touched) or named more than N48_PM_PAGES pages stores nothing (fail-closed: the next ask simply reads again); anything
 // else goes to n48_pm_store with the recorder's own page array. 1 = stored.
@@ -174,13 +174,13 @@ typedef struct {
     uint64_t mm_dwords;        // dwords actually pulled through the MM window for identity by this call
     uint64_t head_only;        // mode T/SHADOW's new path: L == 0, stopped after the 4-dword head (no same-head row)
     uint64_t witness_full;     // the no-identity witness's first-sighting read was grown to the full window
-    // 0.0.437: a first-sighting extension was SKIPPED because the no-identity witness table
+    // A first-sighting extension was SKIPPED because the no-identity witness table
     // (gXdMissN/kXdMissRows, AppleHardwareHook.cpp) was already full - a new address could never be stored there,
     // so the 512-dword read this would otherwise have grown to was skipped rather than read and thrown away.
     uint64_t witness_skip_full;
     uint64_t shadow_compares;  // SHADOW/SHADOW-M: old and new both computed and compared
     uint64_t disagreed;        // ... of which SHADOW's two answers (matched id, or both unmatched) differed
-    // 0.0.436 — mode T+M / SHADOW-M's own memo counters.
+    // Mode T+M / SHADOW-M's own memo counters.
     uint64_t pm_hits;          // a VALID memo hit (ring mark unmoved, no page poisoned): the read was skipped
     uint64_t pm_misses;        // the memo had no row at all for this (stage,va)
     uint64_t pm_inval;         // a row existed but the ring mark had moved since it was filled

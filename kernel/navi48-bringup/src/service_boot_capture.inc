@@ -163,7 +163,7 @@ bool Navi48Bringup::prepareBootSmuCompatibility() {
     const bool ready=pinBootSmuResources(true);
     if (tester) N48LOG("smu: %s tester step %u: SMU boot sequence %s",amdgpu::card().chip,gUnprovenStageCap,
                        ready ? "armed" : "refused before the mailbox (resources / board identity)");
-    // 0.1.89: a refusal on a proven card was silent (the XFX report of 1 Dec 2026 showed only the later SMUInit failure)
+    // A refusal on a proven card was silent (the XFX report of 1 Dec 2026 showed only the later SMUInit failure)
     else if (!ready) N48LOG("smu: %s: SMU boot sequence refused before the mailbox (resources / board identity): SMUInit will stop the ladder",amdgpu::card().chip);
     setProperty("Navi48,SMU704Compatibility",ready ? "private-start-armed" : "refused-before-mailbox");
     return ready;

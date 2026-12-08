@@ -1,4 +1,4 @@
-// 0.1.112 (the second display lists the EDID's smaller resolutions): the base block's ESTABLISHED and STANDARD timings, mapped to VESA DMT.
+// (the second display lists the EDID's smaller resolutions) the base block's ESTABLISHED and STANDARD timings, mapped to VESA DMT.
 // Pure. No I/O.
 // WHY: 4 Dec 2026, a GB-2717FF on the RX 9070 XT's HDMI row listed 1080p (six rates), 720p and 640x480 only: the timings the EDID names in
 // its established (bytes 35..37) and standard (bytes 38..53) sections - 1680x1050, 1600x900, 1440x900, 1280x1024, 1024x768, 800x600 - never

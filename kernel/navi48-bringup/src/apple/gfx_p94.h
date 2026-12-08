@@ -30,7 +30,7 @@
 // THE FLIGHT RING IS NEVER WRITTEN (as switch 86): the entry stays COMMITTED and the ring's own poll retires it later (its
 // n48_p73_retired then finds the slot COMMITTED and counts retireNoSlot), as in 0.0.531.
 //
-// build 0.0.539: step 1 also refuses (N48_P94_R_OFFPAGE, its own reason since the fix round; before any read) an entry whose vram_off is not a 4-byte slot
+// Step 1 also refuses (N48_P94_R_OFFPAGE, its own reason since the fix round; before any read) an entry whose vram_off is not a 4-byte slot
 // INSIDE our own fence page (io->fence_page: gfx_fence828.h's N48_F828_FENCE_PAGE_OFF above the ring map's base; 0 = not mapped,
 // refuse all): the one-dword read is never pointed anywhere else, whatever the ring entry holds.
 //

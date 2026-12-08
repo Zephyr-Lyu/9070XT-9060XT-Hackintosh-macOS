@@ -19,7 +19,7 @@ constexpr uint32_t kNone = 0xffffffffu;
 // The boot that gets the idle slot: the switch, a layout that allows a second DisplayPort display (the qualified main display), and nothing that is the second
 // display already (an HDMI display with its EDID, or a second DisplayPort sink).
 constexpr bool wanted(uint32_t nvram, bool dp2Allowed, bool foreign, bool hdmi, bool dp2Sink) { return nvram == kSwitchOn && dp2Allowed && !foreign && !hdmi && !dp2Sink; }
-// 0.1.114 (an HDMI display that is there AT BOOT): until now it was the boot HDMI stage's display (pipe 2 at its typed 1920x1080@60: one rate, no other
+// (an HDMI display that is there AT BOOT) until now it was the boot HDMI stage's display (pipe 2 at its typed 1920x1080@60: one rate, no other
 // sizes, and the main display held at 60 Hz). With the slot's HDMI row (hp2 / hp3: 165 Hz, the EDID's sizes) the same display is better served by the
 // slot: the boot brings the slot up IDLE and the hot-plug watcher lights the HDMI connector on it, exactly as for a monitor plugged in after the start.
 // hdmiEdid: the HDMI display with its EDID read at boot; searched: the boot looked for a second DisplayPort sink (not with navi48-hdmi2nd=1) and

@@ -1,4 +1,4 @@
-// n48_early.h (Metal 125): the pure rules of the DP private-copy path's EARLY slot plan and of the bounded PLAN WAIT. No Vulkan, no ObjC, no locking.
+// n48_early.h: the pure rules of the DP private-copy path's EARLY slot plan and of the bounded PLAN WAIT. No Vulkan, no ObjC, no locking.
 // The bundle (Navi48Device.m, n48s_plan) calls these under its scanout mutex; tests/test-m125-early.c checks them on the host, with a model
 // checker that walks every reachable state of (kernel front / pending flip, slots in flight).
 //

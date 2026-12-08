@@ -1,4 +1,4 @@
-// gfx_dep.h — X9: THE DEPENDENCY BETWEEN FRAMES, expressed as data (0.0.353). Pure C, host-tested by
+// gfx_dep.h — X9: THE DEPENDENCY BETWEEN FRAMES, expressed as data. Pure C, host-tested by
 // tests/gfx_dep_test.cpp; the kext compiles the SAME header.
 //
 // THE HAZARD, IN ONE SENTENCE. The ladder in gfx_xlat_verdict.h is handed ONE frame and judges it alone. If we neuter a frame

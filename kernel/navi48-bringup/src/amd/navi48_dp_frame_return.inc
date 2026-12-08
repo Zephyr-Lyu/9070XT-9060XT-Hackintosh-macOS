@@ -53,7 +53,7 @@ IOReturn n1c_dp_frame_return_begin(const N1cRef&ref,const n48dp_msg&owner,uint64
            __atomic_load_n(&s->emitted,__ATOMIC_ACQUIRE)!=f.returnDrainSeq){
             f.state=4u;dp_pause_retain(s,N48DP_F_GPU_UNKNOWN);break;
         }
-        // 0.0.810 (C2c): the watermark must retire OUTSIDE a recovery window (proven here once; state 5 then keeps it).
+        // (C2c) the watermark must retire OUTSIDE a recovery window (proven here once; state 5 then keeps it).
         if(retired<f.returnDrainSeq||__atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE)||
            !n48late::seq_genuine(dp_amb_window(),f.returnDrainSeq)){rc=kIOReturnBusy;break;}
         bool pending=false;
@@ -76,7 +76,7 @@ static bool dp_frame_returned_locked(Session*s){
         s->dpPause.m.phase==N48DP_RESUMED&&!s->dpPause.m.fault&&!s->dpPause.retained&&
         !scan_foreign(s)&&!s->dpClosing&&s->dpProvider&&dp_pause_registration_known(s)&&
         !dp_pause_cpu_unknown(s)&&!hung_now()&&!sess_poisoned(s)&&
-        !__atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE)&&   // 0.0.810 (C2c): the sticky flag is gone
+        !__atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE)&&   // (C2c) the sticky flag is gone
         n48dcn::scanDpReturnedHealthy(f.info.generation,(uint32_t)f.holdToken);
 }
 static bool dp_frame_resumable_locked(Session*s,const n48dp_msg&owner){

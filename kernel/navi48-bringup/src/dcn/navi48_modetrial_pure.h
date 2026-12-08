@@ -19,7 +19,7 @@
 //  not dwell for a fixed time but publishes the entry snapshot (State::held = 1, the caller of the selector returns) and keeps dwelling - the sampler, the stall detector, the heartbeat and the watchdog are the dwell's -
 //  until one of: ModeRelease, the owning session's close, the max hold time, no taker for a HANDOFF hold, dcnmode 0 / kext stop (abort), a sampled failure, the watchdog. Every end goes through the ONE restore_run,
 //  which first (hold_begin_end) sets `ending` (scanAcquire refuses from then on) and puts the scanout plane back to the console and waits for it to verify (Hw.scan_release), THEN restores the timing, verifies the
-//  60 Hz rate, and only then releases the clocks - the order scanout, timing, clocks. Lock rank (0.0.609): the caller of the hold entry points takes no lock; Hw.scan_release takes the scanout lock and is called
+//  60 Hz rate, and only then releases the clocks - the order scanout, timing, clocks. Lock rank: the caller of the hold entry points takes no lock; Hw.scan_release takes the scanout lock and is called
 //  with NO lock held (never under Hw.lock); scanAcquire (under the scanout lock) reads only the atomic words of State (held / ending / releaseReq / ownerGone / ownerSeq / handoff), never Hw.lock.
 //
 //  Writes NOTHING itself: every register access goes through Hw.rd / Hw.wr, and Hw.wr in the kext is dcn_wreg, i.e. the dcn41 write allowlist.
@@ -106,7 +106,7 @@ constexpr uint32_t kIdxDtoPhase = 0u, kIdxDtoModulo = 1u, kIdxRateDiv = 2u;
 static_assert(cap_find("DP_DTO0_PHASE") == kIdxDtoPhase && cap_find("DP_DTO0_MODULO") == kIdxDtoModulo && cap_find("OTG_PIXEL_RATE_DIV") == kIdxRateDiv, "the DTO trio leads kCap");
 constexpr uint32_t kIdxHTotal = cap_find("OTG0_OTG_H_TOTAL"), kIdxVTotal = cap_find("OTG0_OTG_V_TOTAL");
 static_assert(kIdxHTotal != 0xFFFFFFFFu && kIdxVTotal != 0xFFFFFFFFu, "kCap names the OTG totals");
-// 0.0.607: row 120's write groups. DTO = the trio that leads kCap; MSA = the four DP1 MSA registers; OTG = everything else (the OTG timing / global sync / VTG set and the HUBP DLG-TTU set: what the OTG master
+// Row 120's write groups. DTO = the trio that leads kCap; MSA = the four DP1 MSA registers; OTG = everything else (the OTG timing / global sync / VTG set and the HUBP DLG-TTU set: what the OTG master
 // update lock covers). The apply writes OTG under the lock, then the DTO, then the MSA (F5: DTO and MSA apply immediately, so the pixel clock moves after the unlock); the restore runs DTO, OTG under the lock, MSA.
 constexpr uint32_t kIdxMsa0 = cap_find("DP1_DP_MSA_TIMING_PARAM1"), kIdxMsa3 = cap_find("DP1_DP_MSA_TIMING_PARAM4");
 static_assert(kIdxMsa0 != 0xFFFFFFFFu && kIdxMsa3 == kIdxMsa0 + 3u, "the four MSA registers are contiguous in kCap");
@@ -133,14 +133,14 @@ struct Timing {
     uint32_t baseTolPermille; // the pre-trial 60 Hz sanity tolerance
     uint32_t waitRestoreMs;  // the trial thread waits at most this for a restore the watchdog claimed
     bool row120;             // row 120 enabled. 0.0.607: false in kProd; the kext turns it on only with the boot-arg navi48-row120=1 (navi48_dcn.cpp mt_timing)
-    // 0.0.606 (default member initialisers, so the kProd line above is unchanged)
+    // default member initialisers, so the kProd line above is unchanged
     uint32_t wrapExtraMs = 4000u;   // added to the watchdog window when the DP1 resync wraps the trial (two resyncs, each up to ~1 s with its retry, plus margin)
     uint32_t vtMeasureMs = 8000u;   // row 2's rate windows (trial and after-restore): at 3 s one frame plus 1 ms of truncation already uses ~0.6 %
     uint32_t vtTolPermille = 6u;    // row 2: 59.152 Hz against the 59.950 Hz baseline is 1.35 % apart and a 3 s window quantises by 0.56 %, so 1 % cannot tell them apart
 };
 constexpr Timing kProd = { 2000u, 500u, 3000u, 50u, 2000u, 3000u, 250u, 250u, 10u, 20u, 15000u, false };
 constexpr uint32_t kMaxDwellMs = N48N_MODE_MAX_DWELL_MS;
-// 0.0.609: the HELD mode. kHoldEndSlackMs is added to the watchdog window: the end of a hold also puts the scanout plane back first (polled up to ~200 ms, twice) before the timing restore.
+// The HELD mode. kHoldEndSlackMs is added to the watchdog window: the end of a hold also puts the scanout plane back first (polled up to ~200 ms, twice) before the timing restore.
 constexpr uint32_t kHoldDefaultMs = N48N_MODE_DEFAULT_HOLD_MS, kHoldMaxMs = N48N_MODE_MAX_HOLD_MS, kHoldMinMs = 1000u, kHandoffMs = 30000u, kHoldEndSlackMs = 3000u;
 enum HoldEnd : uint32_t { kHeNone = 0, kHeRelease = N48N_HOLD_END_RELEASED, kHeOwnerClosed = N48N_HOLD_END_OWNER_CLOSED, kHeMaxTime = N48N_HOLD_END_MAX_TIME, kHeNoTaker = N48N_HOLD_END_NO_TAKER,
                           kHeAbort = N48N_HOLD_END_ABORT, kHeFailure = N48N_HOLD_END_FAILURE, kHeWatchdog = N48N_HOLD_END_WATCHDOG };
@@ -199,8 +199,8 @@ constexpr bool row_has(const RowInfo &r, uint32_t capIdx) { for (uint32_t i = 0;
 struct Obs {
     bool restoreBad;      // a register differs from the golden after the restore, or the 60 Hz rate did not return
     bool wdFired, aborted, writeFailed, stalled, streamLost, fifoBad, rateBad;
-    bool underflow = false, lockFail = false, resyncFail = false;   // 0.0.606
-    bool clockLost = false, holdStuck = false;                       // 0.0.607: the DFS readback fell under the need while held; the release did not verify
+    bool underflow = false, lockFail = false, resyncFail = false;
+    bool clockLost = false, holdStuck = false;                       // The DFS readback fell under the need while held; the release did not verify
 };
 // Precedence: a restore that did not verify is the worst news; then who ended the trial; then the trial's own failures, worst first (a refused write, the lock, the resync, a stalled
 // counter or lost stream say the sequence itself failed; an underflow is the display-side symptom and outranks the DIO FIFO and the rate, which can be its consequences). PASS only when none.
@@ -209,7 +209,7 @@ constexpr uint32_t judge(const Obs &o) {
            o.lockFail ? N48N_MODE_V_LOCK : o.resyncFail ? N48N_MODE_V_RESYNC : o.clockLost ? N48N_MODE_V_CLOCK_LOST :
            o.stalled ? N48N_MODE_V_STALL : o.streamLost ? N48N_MODE_V_STREAM : o.underflow ? N48N_MODE_V_UNDERFLOW : o.fifoBad ? N48N_MODE_V_FIFO : o.rateBad ? N48N_MODE_V_RATE : o.holdStuck ? N48N_MODE_V_HOLD : N48N_MODE_V_PASS;
 }
-// 0.0.607: row 120's prerequisite: a row-2 trial that PASSED and whose report holds BOTH the lock-hold witness and the confirmed V_TOTAL latch.
+// Row 120's prerequisite: a row-2 trial that PASSED and whose report holds BOTH the lock-hold witness and the confirmed V_TOTAL latch.
 constexpr bool row2_proof(uint32_t verdict, uint32_t row, bool lockHeldProven, bool latchConfirmed) { return verdict == N48N_MODE_V_PASS && row == 2u && lockHeldProven && latchConfirmed; }
 constexpr bool is_failure(uint32_t v) { return v >= N48N_MODE_V_RATE && v <= N48N_MODE_V_HOLD; }   // latches; PASS and DENIED do not
 
@@ -217,8 +217,8 @@ constexpr bool is_failure(uint32_t v) { return v >= N48N_MODE_V_RATE && v <= N48
 struct Pre {
     uint32_t row, dwellMs;
     bool row120Off, latched, gateOk, busy, armed, planeAcquired, inUse, goldenValid, otgOk, baselineOk, streamOk, driftFree, clocksOk, step50Passed, nothing, framesOk;
-    bool ufOk = true, lockOk = true, needResync = false, resyncPassed = true;   // 0.0.606: underflow baseline clean; OTG lock usable; the row needs a passed row-1 resync on this boot, and has one
-    bool clockHold = false, holdOk = true, needRow2 = false, row2Proven = true;   // 0.0.607: row 120 raises its own clocks (the DFS check waits for the hold) and needs the clock hold available / a row-2 PASS with the lock-hold proof
+    bool ufOk = true, lockOk = true, needResync = false, resyncPassed = true;   // Underflow baseline clean; OTG lock usable; the row needs a passed row-1 resync on this boot, and has one
+    bool clockHold = false, holdOk = true, needRow2 = false, row2Proven = true;   // Row 120 raises its own clocks (the DFS check waits for the hold) and needs the clock hold available / a row-2 PASS with the lock-hold proof
 };
 // The first reason a trial may not start (0 = go). Order is the ABI's: the cheapest and most fundamental first. Row 120 at a clock the DML refuses answers CLOCKS even with no
 // row-50 trial behind it.
@@ -278,9 +278,9 @@ struct Rep {
     uint32_t lkRc, lkWaitUs, lkPendingSeen, lkVertMax, lkVertSamples, lkDbBefore, lkDbDuring, lkDbAfter, lkLockAfter, lkSelBefore, lkPipeBefore, lkCleared, lkRestoreRc, lkConfirmed;
     uint32_t lkDrrBefore, lkDrrDuring, lkDrrAfter;
     bool latchConfirmed, lockStillHeld, stillBlanked, lockHeldProven; uint32_t lkHoldMax;
-    uint32_t ufOptcRsDto, ufOptcRsLatch, ufOptcApTrans, dioHoldErrs, dioPostUnblankErrs, dioHoldBase, lkHoldRc, lkHoldRan;   // 0.0.608: the blanked-transition underflow reads (raw OPTC dwords, ORed over the restore's passes), the DIO attribution, the row-120 lock-hold witness result
+    uint32_t ufOptcRsDto, ufOptcRsLatch, ufOptcApTrans, dioHoldErrs, dioPostUnblankErrs, dioHoldBase, lkHoldRc, lkHoldRan;   // The blanked-transition underflow reads (raw OPTC dwords, ORed over the restore's passes), the DIO attribution, the row-120 lock-hold witness result
     uint64_t firstWriteUs;
-    n48dal::HoldRep hold; uint32_t hDfsMinDisp, hDfsMinDpp, hSamples, hLost;   // 0.0.607: the clock hold's report and the DFS samples taken while held
+    n48dal::HoldRep hold; uint32_t hDfsMinDisp, hDfsMinDpp, hSamples, hLost;   // The clock hold's report and the DFS samples taken while held
 };
 
 struct State {
@@ -289,10 +289,10 @@ struct State {
     bool step50Passed;
     bool goldenValid, goldenAtBind, everWrote;
     uint32_t golden[kCapN];                       // the copy taken before any write this boot (raw dwords)
-    uint32_t ext[kExtN]; bool extValid;           // 0.0.606: the golden of the P2 registers' fields (kExt), taken with the copy
-    bool resyncPassed;                            // 0.0.606: a row-1 resync passed this boot
-    bool row2Proven, ever120;                     // 0.0.607: a row-2 trial PASSED with the lock-hold proof and the latch confirmed this boot; a row-120 trial has written this boot
-    bool blanked, lockHeld, drrWritten, selWritten, drrTouched, selTouched, wrapOn, lockOn, splitOn;   // 0.0.606: hardware ownership. Each is set BEFORE the write that makes it true; the restore clears it after the undo verified
+    uint32_t ext[kExtN]; bool extValid;           // The golden of the P2 registers' fields (kExt), taken with the copy
+    bool resyncPassed;                            // A row-1 resync passed this boot
+    bool row2Proven, ever120;                     // A row-2 trial PASSED with the lock-hold proof and the latch confirmed this boot; a row-120 trial has written this boot
+    bool blanked, lockHeld, drrWritten, selWritten, drrTouched, selTouched, wrapOn, lockOn, splitOn;   // Hardware ownership. Each is set BEFORE the write that makes it true; the restore clears it after the undo verified
     Rep rep;
     // 0.0.609 HELD mode. ATOMIC words (read without any lock, by scanAcquire under the scanout lock and by the session hooks): held, holdOn, ending, releaseReq, ownerGone, ownerSeq, handoff, handoffDeadlineUs, scanBad.
     // holdOn: this trial is a hold (set at its start, cleared at its end); held: the mode is UP and the entry snapshot is valid; ending: the end sequence began (no Acquire from then on); ownerSeq: the owning
@@ -333,13 +333,13 @@ struct Hw {
     bool (*clocks)(void *, n48dal::Decoded *);                  // the DFS readback decoded (C1 table)
     bool (*start_watchdog)(void *, uint32_t trialId);           // starts a thread that calls watchdog_body(hw, st, timing, trialId)
     void (*log)(void *, uint32_t code, uint64_t a, uint64_t b, uint64_t c, uint64_t d);
-    void (*delay_us)(void *, uint32_t us);                      // 0.0.606: a busy delay of a few microseconds (the kext's IODelay); the polls of the sequences
-    // 0.0.607: the clock hold (P4). They sleep and talk to the PMFW: called by the trial thread, `dcnmode 0` and the kext stop, NEVER with `lock` held, never by the watchdog. nullptr = no hold (row 120 is then denied).
+    void (*delay_us)(void *, uint32_t us);                      // A busy delay of a few microseconds (the kext's IODelay); the polls of the sequences
+    // The clock hold (P4). They sleep and talk to the PMFW: called by the trial thread, `dcnmode 0` and the kext stop, NEVER with `lock` held, never by the watchdog. nullptr = no hold (row 120 is then denied).
     uint32_t (*hold_pre)(void *) = nullptr;                                                                             // n48dal::HoldPre, 0 = a hold may start
     uint32_t (*hold_raise)(void *, uint32_t needDispKhz, uint32_t needDppKhz, n48dal::HoldRep *, n48dal::Decoded *) = nullptr;   // n48dal::HoldRc, 0 = HELD
     uint32_t (*hold_release)(void *, bool restoreBad, n48dal::HoldRep *) = nullptr;                                     // n48dal::RelRc, 0 = RELEASED; restoreBad never releases
     uint32_t (*hold_state)(void *) = nullptr;                                                                           // n48dal::HoldSt
-    // 0.0.609: put the scanout plane back to the console and wait for the restore to verify. Takes the scanout lock and SLEEPS: called with NO lock held. Returns 0 = nothing was acquired, 1 = it was and the
+    // Put the scanout plane back to the console and wait for the restore to verify. Takes the scanout lock and SLEEPS: called with NO lock held. Returns 0 = nothing was acquired, 1 = it was and the
     // console is back and VERIFIED, 2 = it was and the restore did NOT verify. nullptr = no scanout (tests of the older sequences).
     uint32_t (*scan_release)(void *) = nullptr;
 };
@@ -362,7 +362,7 @@ inline bool golden_take(const Hw &hw, State &st, bool atBind) {
     if (st.everWrote) { hw.unlock(hw.ctx); return false; }
     uint32_t g[kCapN], x[kExtN];
     bool ok = capture_read(hw, g);
-    for (uint32_t i = 0; i < kExtN; i++) { x[i] = hw.rd(hw.ctx, kExt[i].abs); if (x[i] == 0xFFFFFFFFu) ok = false; }   // 0.0.606: the DRR mode, the lock select and the lock request, read with the copy
+    for (uint32_t i = 0; i < kExtN; i++) { x[i] = hw.rd(hw.ctx, kExt[i].abs); if (x[i] == 0xFFFFFFFFu) ok = false; }   // The DRR mode, the lock select and the lock request, read with the copy
     if (ok) { for (uint32_t i = 0; i < kCapN; i++) st.golden[i] = g[i]; for (uint32_t i = 0; i < kExtN; i++) st.ext[i] = x[i]; st.extValid = true; st.goldenValid = true; st.goldenAtBind = atBind; }
     hw.unlock(hw.ctx);
     return ok;
@@ -761,7 +761,7 @@ inline Apply apply_120_locked(const Hw &hw, State &st, n48n_mode_result *r) {
     p.lkRc = rc;
     if (rc != N48N_MODE_SEQ_OK) { a.lockFail = true; return a; }
     write_group_locked(hw, st, kGrpOtg, r, a);                                                        // step 4
-    if (!a.writeFailed) {                                                                             // 0.0.608: the lock-hold witness, exactly as row 2 (blanked, still the old 60 Hz clock, ~35 ms): stored, NEVER a failure here
+    if (!a.writeFailed) {                                                                             // The lock-hold witness, exactly as row 2 (blanked, still the old 60 Hz clock, ~35 ms): stored, NEVER a failure here
         p.lkHoldRan = 1u;
         p.lkHoldRc = lock_hold_witness_locked(hw, st, st.live[kIdxVTotal] & kVertMask, frameUs);
     }
@@ -782,11 +782,11 @@ inline Apply apply_120_locked(const Hw &hw, State &st, n48n_mode_result *r) {
         if (!a.writeFailed) write_group_locked(hw, st, kGrpMsa, r, a);                                // step 7: MSA
     }
     if (!a.writeFailed && !a.lockFail) {
-        // 0.0.608 (design notes, "blanked transition"): the OPTC underflow the DTO / OTG changes leave behind is recorded (reported only) and CLEARED while the stream is still blanked and nothing is on the glass,
+        // (design notes, "blanked transition") the OPTC underflow the DTO / OTG changes leave behind is recorded (reported only) and CLEARED while the stream is still blanked and nothing is on the glass,
         // so the judged reads that follow (the settle read after the unblank, the sampler) see only what happens on a visible picture. Linux never judges it (it clears it after disable_crtc).
         { const UfRead ut = uf_read(hw); p.ufOptcApTrans = ut.optc; (void)uf_record(hw, st, ut, kUfTransition); if (uf_is_bad(ut)) (void)uf_clear_locked(hw, st); }
         if (wrap_unblank_locked(hw, st) != N48N_MODE_SEQ_OK) a.resyncFail = true;                     // step 8
-        p.dioPostUnblankErrs = err_count(hw.rd(hw.ctx, kRegPixelRateCntl)) - err_count(p.dioHoldBase);   // 0.0.608: DIO errors from the hold's raise to just after the unblank (reported, not judged)
+        p.dioPostUnblankErrs = err_count(hw.rd(hw.ctx, kRegPixelRateCntl)) - err_count(p.dioHoldBase);   // DIO errors from the hold's raise to just after the unblank (reported, not judged)
     }
     return a;
 }
@@ -797,7 +797,7 @@ inline Apply apply_locked(const Hw &hw, State &st, const RowInfo &ri, bool wrap,
         if (resync_locked(hw, st) != N48N_MODE_SEQ_OK) a.resyncFail = true;
         return a;
     }
-    if (ri.row == 120u) return apply_120_locked(hw, st, r);          // 0.0.607: the split sequence (OTG under the lock, then DTO, then MSA)
+    if (ri.row == 120u) return apply_120_locked(hw, st, r);          // The split sequence (OTG under the lock, then DTO, then MSA)
     if (wrap && wrap_blank_locked(hw, st) != N48N_MODE_SEQ_OK) { a.resyncFail = true; return a; }   // nothing has moved; a half-done blank is undone by the restore
     if (lockRow) {
         uint32_t rc = drr_set_locked(hw, st, kDrrModeStartOfFrame);
@@ -883,14 +883,14 @@ inline void restore_locked(const Hw &hw, State &st) {
     const uint32_t frameUs = us32(1000000000ull / expect_mhz(row60()));
     for (uint32_t pass = 0; pass < 2u; pass++) {
         st.restoreTries = pass + 1u;
-        // 0.0.607 (row 120, design P2 "lower" / P5 step 12): DTO first, BEFORE the lock; then the lock, the OTG + HUBP registers in reverse, unlock, pending, latch witness; then the MSA. Rows 1 / 2 / 50: one group, as 0.0.606.
+        // (row 120, design P2 "lower" / P5 step 12) DTO first, BEFORE the lock; then the lock, the OTG + HUBP registers in reverse, unlock, pending, latch witness; then the MSA. Rows 1 / 2 / 50: one group, as 0.0.606.
         const bool split = st.splitOn;
         uint32_t nOtg = 0u;
         for (uint32_t k = 0; k < st.nWritten; k++) if (cap_group(st.written[k]) == kGrpOtg) nOtg++;
         const bool useLock = st.lockOn && (split ? nOtg != 0u : st.nWritten != 0u);
         if (split) {
             restore_group_locked(hw, st, kGrpDto);
-            // 0.0.608: ONE OPTC read right after the DTO step, before the lock: recorded, NOT cleared (attribution: was the bit set by the 120 -> 60 Hz pixel clock change or by the latch below?).
+            // ONE OPTC read right after the DTO step, before the lock: recorded, NOT cleared (attribution: was the bit set by the 120 -> 60 Hz pixel clock change or by the latch below?).
             const UfRead ud = uf_read(hw); p.ufOptcRsDto |= ud.optc; (void)uf_record(hw, st, ud, kUfTransition);
         }
         if (useLock) { const uint32_t l = lock_locked(hw, st); if (l != N48N_MODE_SEQ_OK) { p.lkRestoreRc = l; p.seqBad = true; } }
@@ -905,7 +905,7 @@ inline void restore_locked(const Hw &hw, State &st) {
             }
         }
         if (split) {
-            // 0.0.608: still blanked, the V_TOTAL / vertical geometry has just latched back to 60 Hz. SUSPECTED (not confirmed): the vertical geometry shrinking at this latch (vblank end 82 -> 38, VSTARTUP 84 -> 40)
+            // Still blanked, the V_TOTAL / vertical geometry has just latched back to 60 Hz. SUSPECTED (not confirmed): the vertical geometry shrinking at this latch (vblank end 82 -> 38, VSTARTUP 84 -> 40)
             // while HUBP prefetch was still set up for the 120 Hz values raises the OPTC underflow bit (the first 120 Hz run flagged it after the restore; it was 0 through the whole 10 s at 120 Hz). Read, record (reported
             // only) and CLEAR it here, BEFORE the unblank, so the judged after-restore read covers only the unblank and the 3 s at 60 Hz. Linux never judges OPTC underflow on dcn401.
             const UfRead ul = uf_read(hw); p.ufOptcRsLatch |= ul.optc; (void)uf_record(hw, st, ul, kUfTransition);
@@ -999,7 +999,7 @@ inline uint32_t hold_end_check(const Hw &hw, State &st) {
 
 // Claim and run the restore, exactly once per trial. Returns true when THIS caller ran it (false: another party already had it).
 inline bool restore_run(const Hw &hw, State &st, bool byWatchdog) {
-    hold_begin_end(hw, st);   // 0.0.609: a hold: the scanout plane goes back to the console (and is verified) BEFORE the timing is restored; a no-op for every other trial
+    hold_begin_end(hw, st);   // A hold: the scanout plane goes back to the console (and is verified) BEFORE the timing is restored; a no-op for every other trial
     hw.lock(hw.ctx);
     if (st.restoreClaimed) { hw.unlock(hw.ctx); return false; }
     st.restoreClaimed = true;
@@ -1027,9 +1027,9 @@ inline uint32_t restore_from_golden(const Hw &hw, State &st, uint32_t *restored,
     hw.lock(hw.ctx);
     if (have) *have = st.goldenValid;
     if (st.goldenValid) {
-        clear_stuck_lock_locked(hw, st);                   // 0.0.606: a stuck OTG lock request first (design P2)
+        clear_stuck_lock_locked(hw, st);                   // A stuck OTG lock request first (design P2)
         for (uint32_t pass = 0; pass < 2u; pass++) {
-            // 0.0.607: after a row-120 trial the DTO group goes first (the pixel clock back before the raster), then the OTG + HUBP registers, then the MSA; otherwise the plain reverse index order of 0.0.606.
+            // After a row-120 trial the DTO group goes first (the pixel clock back before the raster), then the OTG + HUBP registers, then the MSA; otherwise the plain reverse index order of 0.0.606.
             const uint32_t nGrp = st.ever120 ? 3u : 1u;
             for (uint32_t gi = 0; gi < nGrp; gi++) {
                 const uint32_t grp = st.ever120 ? (gi == 0u ? kGrpDto : gi == 1u ? kGrpOtg : kGrpMsa) : kGrpAll;
@@ -1043,7 +1043,7 @@ inline uint32_t restore_from_golden(const Hw &hw, State &st, uint32_t *restored,
                     nw++;
                 }
             }
-            // 0.0.606: the DRR mode and the lock select go back to their golden fields (after the kCap registers: the DRR mode is the last register restored)
+            // The DRR mode and the lock select go back to their golden fields (after the kCap registers: the DRR mode is the last register restored)
             for (uint32_t e = 0; e < kExtN && st.extValid; e++) {
                 if (e == kExtLock) continue;               // handled by clear_stuck_lock_locked
                 const uint32_t v = hw.rd(hw.ctx, kExt[e].abs);
@@ -1085,7 +1085,7 @@ inline bool wait_idle(const Hw &hw, State &st, uint32_t maxMs, uint32_t pollMs) 
     return __atomic_load_n(&st.busy, __ATOMIC_ACQUIRE) == 0u;
 }
 
-// `dcnmode 0` (0.0.606): the golden restore above, then - when the display back end is unhealthy (stream not active, DIO_FIFO_ERROR, the steer FIFO overflow flag or the DIG FIFO error bits) - the
+// `dcnmode 0`: the golden restore above, then - when the display back end is unhealthy (stream not active, DIO_FIFO_ERROR, the steer FIFO overflow flag or the DIG FIFO error bits) - the
 // DP1 resync, then 500 ms and a second look. Growth of DIO_ERROR_COUNT is REPORTED against the count just before the resync (the count is cumulative; the baseline is whatever it was), never required 0.
 // Nothing is touched when no golden copy exists.
 struct Recover { uint32_t restored, bad, rc, dioGrowth; bool have, healthyBefore, resynced, healthyAfter; };
@@ -1132,7 +1132,7 @@ inline void watchdog_body(const Hw &hw, State &st, const Timing &tm, uint32_t my
 // ---- measuring ------------------------------------------------------------------------------------------------------------------------------------
 struct Meas { uint32_t frames, ms; bool stalled, aborted, readFail; bool stopped = false; };
 // The OTG frame counter over `ms` (sliced, heartbeating). Frames and elapsed ms are taken between the FIRST and the LAST counter read, so the rate has no idle margin in it.
-// 0.0.606: `slice(nowUs)` runs after every slice (the underflow / FIFO / stream sampler); true ends the window early (m.stopped).
+// `slice(nowUs)` runs after every slice (the underflow / FIFO / stream sampler); true ends the window early (m.stopped).
 template <class F> inline Meas measure_ex(const Hw &hw, State &st, const Timing &tm, uint32_t ms, bool honourAbort, F &&slice) {
     Meas m{ 0, 0, false, false, false };
     uint32_t f0 = 0, last = 0;
@@ -1177,7 +1177,7 @@ struct Sampler {
     const Hw *hw; State *st; uint32_t errBase; uint64_t nextUs, periodUs;
     bool uf = false, fifo = false, stream = false;
     uint32_t prc = 0u, dp = 0u;
-    bool clkOn = false, clk = false; uint32_t needDisp = 0u, needDpp = 0u;   // 0.0.607: while the clock hold is up the DFS readback must stay at the row's need (an unreadable readback counts as lost)
+    bool clkOn = false, clk = false; uint32_t needDisp = 0u, needDpp = 0u;   // While the clock hold is up the DFS readback must stay at the row's need (an unreadable readback counts as lost)
     void now() {
         if (clkOn) {
             n48dal::Decoded d{};
@@ -1243,11 +1243,11 @@ inline void fill_ext(n48n_mode_result *r, const State &st) {
     if (p.lockHeldProven) r->flags |= N48N_MODE_F_LOCK_HELD_PROVEN;
     if (p.ufClears != 0u) r->flags |= N48N_MODE_F_UF_CLEARED;
     e.lk_hold_max = p.lkHoldMax;
-    r->uf_optc_rs_dto = p.ufOptcRsDto; r->uf_optc_rs_latch = p.ufOptcRsLatch; r->uf_optc_ap_trans = p.ufOptcApTrans;   // 0.0.608
+    r->uf_optc_rs_dto = p.ufOptcRsDto; r->uf_optc_rs_latch = p.ufOptcRsLatch; r->uf_optc_ap_trans = p.ufOptcApTrans;
     r->dio_hold_errs = p.dioHoldErrs; r->dio_post_unblank_errs = p.dioPostUnblankErrs; r->lk_hold_rc = p.lkHoldRc; r->lk_hold_ran = p.lkHoldRan;
     if (p.stillBlanked || st.blanked) r->flags |= N48N_MODE_F_STILL_BLANKED;
     if (p.lockStillHeld) r->flags |= N48N_MODE_F_LOCK_STILL_HELD;
-    // 0.0.607: the clock hold report
+    // The clock hold report
     e.hold_state = p.hold.state; e.hold_rc = p.hold.rc; e.hold_raise_ms = p.hold.raiseMs; e.hold_rel_rc = p.hold.relRc;
     e.hold_khz_raised[0] = p.hold.khzRaised[0]; e.hold_khz_raised[1] = p.hold.khzRaised[1]; e.hold_khz_released[0] = p.hold.khzReleased[0]; e.hold_khz_released[1] = p.hold.khzReleased[1];
     e.hold_dfs_min[0] = p.hDfsMinDisp; e.hold_dfs_min[1] = p.hDfsMinDpp; e.hold_samples = p.hSamples; e.hold_lost = p.hLost;
@@ -1266,7 +1266,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
     r->ext.tflags = tflags;
     const RowInfo ri = row_info(row);
     const bool wrap = row_wrap(row, tflags), lockRow = row_lock(row), split = row_split(row);
-    const bool flagsOk = (tflags & ~N48N_MODE_TF_MASK) == 0u && (tflags == 0u || row != 120u) && (hc == nullptr || row == 120u);   // 0.0.609: a hold is row 120 only
+    const bool flagsOk = (tflags & ~N48N_MODE_TF_MASK) == 0u && (tflags == 0u || row != 120u) && (hc == nullptr || row == 120u);   // A hold is row 120 only
     const bool needResync = row == 2u || row == 120u || (row == 50u && (tflags & N48N_MODE_TF_RESYNC) != 0u);
     const uint32_t mms = row == 2u ? tm.vtMeasureMs : tm.measureMs;         // the rate windows of this row
     const uint32_t tol = row == 2u ? tm.vtTolPermille : tm.tolPermille;     // row 2's 59.15 Hz is only 1.35 % from 59.95 Hz: a 1 % window cannot tell a latched V_TOTAL from a stuck one
@@ -1275,7 +1275,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
     // ---- stage A: the reasons that need no hardware (row, dwell, latch, gate, display layer bound) ----
     hw.lock(hw.ctx); const bool latched0 = st.latched, step50 = st.step50Passed, resync0 = st.resyncPassed, row2p0 = st.row2Proven; hw.unlock(hw.ctx);
     uint32_t why = flagsOk ? deny_check(detail::pre_cheap(row, hc != nullptr ? 0u : dwellMs, latched0, hw.gate_ok(hw.ctx), hw.armed(hw.ctx), true, !tm.row120)) : N48N_MODE_D_BAD_ROW;   // the step-down rules wait for stage B: clocks are answered first
-    if (why == 0u && hc != nullptr && (!hold_cfg_ok(*hc) || hc->maxMs != dwellMs)) why = N48N_MODE_D_BAD_DWELL;   // 0.0.609: the hold bound (the dwell argument IS the max hold time)
+    if (why == 0u && hc != nullptr && (!hold_cfg_ok(*hc) || hc->maxMs != dwellMs)) why = N48N_MODE_D_BAD_DWELL;   // The hold bound (the dwell argument IS the max hold time)
     if (why != 0u) { detail::deny(hw, st, r, why); return; }
     // ---- busy: one trial at a time. Taken BEFORE the plane check, so scanAcquire (which reads it under the scanout lock) cannot slip in between that check and the writes. ----
     if (__atomic_exchange_n(&st.busy, 1u, __ATOMIC_SEQ_CST) != 0u) { detail::deny(hw, st, r, N48N_MODE_D_BUSY); return; }   // not ours: leave it set
@@ -1288,12 +1288,12 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
     st.rep = Rep{};
     st.deadlineUs = st.beatUs = hw.now_us(hw.ctx);
     hw.unlock(hw.ctx);
-    if (hc != nullptr) { stz(st.ending, 0u); stz(st.scanBad, 0u); stz(st.endReason, 0u); stz(st.holdOn, 1u); }   // 0.0.609 (releaseReq / ownerGone / ownerSeq / handoff were set by the launcher BEFORE this call)
+    if (hc != nullptr) { stz(st.ending, 0u); stz(st.scanBad, 0u); stz(st.endReason, 0u); stz(st.holdOn, 1u); }   // releaseReq / ownerGone / ownerSeq / handoff were set by the launcher BEFORE this call
 
     // ---- stage B: the hardware-dependent reasons, in the ABI's order ----
-    Pre p = detail::pre_cheap(row, hc != nullptr ? 0u : dwellMs, false, true, true, step50, !tm.row120);   // 0.0.609: a hold's bound is checked against kHoldMaxMs in stage A
+    Pre p = detail::pre_cheap(row, hc != nullptr ? 0u : dwellMs, false, true, true, step50, !tm.row120);   // A hold's bound is checked against kHoldMaxMs in stage A
     p.needResync = needResync; p.resyncPassed = resync0;
-    if (split) {                                          // 0.0.607: row 120 raises its own clocks; it needs the row-2 lock-hold proof and the hold available
+    if (split) {                                          // Row 120 raises its own clocks; it needs the row-2 lock-hold proof and the hold available
         p.clockHold = true; p.needRow2 = true; p.row2Proven = row2p0;
         p.holdOk = hw.hold_pre != nullptr && hw.hold_raise != nullptr && hw.hold_release != nullptr && hw.hold_state != nullptr;
         st.rep.hold.pre = p.holdOk ? hw.hold_pre(hw.ctx) : n48dal::kHpLevel;
@@ -1358,7 +1358,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
         if (hrc != 0u) why = N48N_MODE_D_HOLD;
         else {
             holdOn = true; r->disp_khz = after.dispKhz; r->dpp_khz = after.dppKhz;
-            // 0.0.608: DIO attribution: the error count right after the raise (growth since the pre-trial read = the clock change's share), the base of dio_post_unblank_errs. Reported, not judged.
+            // DIO attribution: the error count right after the raise (growth since the pre-trial read = the clock change's share), the base of dio_post_unblank_errs. Reported, not judged.
             const uint32_t prcH = hw.rd(hw.ctx, kRegPixelRateCntl);
             hw.lock(hw.ctx); st.rep.dioHoldBase = prcH; st.rep.dioHoldErrs = err_count(prcH) - err_count(prc); hw.unlock(hw.ctx);
         }
@@ -1376,7 +1376,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
         if (holdOn) (void)hw.hold_release(hw.ctx, false, &st.rep.hold);   // nothing was written and the display is at 60 Hz: the hold comes straight off
         detail::deny(hw, st, r, why);
         hw.lock(hw.ctx); detail::fill_ext(r, st); st.doneId = myId; hw.unlock(hw.ctx);
-        stz(st.holdOn, 0u);   // 0.0.609
+        stz(st.holdOn, 0u);
         __atomic_store_n(&st.busy, 0u, __ATOMIC_RELEASE);
         return;
     }
@@ -1417,14 +1417,14 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
             const UfRead us = uf_read(hw);
             r->ext.uf_hubp_settle = us.hubp; r->ext.uf_optc_settle = us.optc;
             hw.lock(hw.ctx);
-            (void)uf_record(hw, st, us, split ? kUfJudged : kUfSettle);   // 0.0.608: row 120's settle read comes AFTER the unblank on a visible picture (the blanked transition was cleared): it is judged. Row 50 / 2 / 1 unchanged.
+            (void)uf_record(hw, st, us, split ? kUfJudged : kUfSettle);   // Row 120's settle read comes AFTER the unblank on a visible picture (the blanked transition was cleared): it is judged. Row 50 / 2 / 1 unchanged.
             if (uf_is_bad(us)) (void)uf_clear_locked(hw, st);
             hw.unlock(hw.ctx);
         }
         const uint64_t samplePeriod = (uint64_t)tm.sampleMs * 1000ull;
         Sampler smp{ &hw, &st, err_count(prcS), hw.now_us(hw.ctx) + samplePeriod, samplePeriod };
         smp.prc = prcS; smp.dp = dpStream;
-        if (holdOn) { smp.clkOn = true; smp.needDisp = ri.needDispKhz; smp.needDpp = ri.needDppKhz; }   // 0.0.607: the DFS readback is sampled with the health registers
+        if (holdOn) { smp.clkOn = true; smp.needDisp = ri.needDispKhz; smp.needDpp = ri.needDppKhz; }   // The DFS readback is sampled with the health registers
         // ---- MEASURE (4) ----
         if (!o.aborted) {
             phase = 4u;
@@ -1443,7 +1443,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
         }
         // ---- DWELL (5): nothing to hold if the trial already failed ----
         phase = 5u;
-        // 0.0.609 (HELD): only a CLEAN row-120 trial so far enters the hold: no failure, no abort, the rate window inside the tolerance, and no underflow judged at the settle read. The dwell below is then the hold:
+        // (HELD) only a CLEAN row-120 trial so far enters the hold: no failure, no abort, the rate window inside the tolerance, and no underflow judged at the settle read. The dwell below is then the hold:
         // the entry snapshot is published (`held` = 1: the caller returns, scanAcquire is allowed) and the loop ends on hold_end_check / the max time / an abort / a sampled failure.
         bool holdEnter = false;
         if (hc != nullptr && !anyFail() && (r->flags & N48N_MODE_F_RATE_TRIAL_OK) != 0u) {
@@ -1470,10 +1470,10 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
             if (haveFc && hw.frame(hw.ctx, &fc)) { if (n48dal::frame_delta(lastFc, fc) != 0u) tAdv = now; lastFc = fc; }
             if (now - tAdv >= (uint64_t)tm.stallMs * 1000ull) { o.stalled = true; break; }
             if (smp.tick(now)) { o.fifoBad = o.fifoBad || smp.fifo; o.streamLost = o.streamLost || smp.stream; o.underflow = o.underflow || smp.uf; o.clockLost = o.clockLost || smp.clk; }
-            if (holdEnter && !anyFail()) { hend = hold_end_check(hw, st); if (hend != 0u) break; }   // 0.0.609
+            if (holdEnter && !anyFail()) { hend = hold_end_check(hw, st); if (hend != 0u) break; }
         }
         r->dwell_done_ms = (uint32_t)((hw.now_us(hw.ctx) - td0) / 1000ull);
-        if (hc != nullptr) { stz(st.endReason, hend != 0u ? hend : o.aborted ? kHeAbort : anyFail() ? kHeFailure : holdEnter ? kHeMaxTime : 0u); }   // 0.0.609: why the hold ended (0 = it never entered)
+        if (hc != nullptr) { stz(st.endReason, hend != 0u ? hend : o.aborted ? kHeAbort : anyFail() ? kHeFailure : holdEnter ? kHeMaxTime : 0u); }   // Why the hold ended (0 = it never entered)
         if (!failPhase && anyFail()) failPhase = phase;
         prcT = smp.prc; dpT = smp.dp;
     }
@@ -1523,13 +1523,13 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
     hw.lock(hw.ctx); if (st.abortReq) { o.aborted = true; st.abortReq = false; } hw.unlock(hw.ctx);
     r->verdict = judge(o);
     r->fail_phase = r->verdict == N48N_MODE_V_PASS ? 0u : (o.restoreBad ? (restoreDone ? 7u : 6u) : (failPhase ? failPhase : 6u));
-    if (hc != nullptr) { r->hold_end = ld(st.endReason); r->hold_flags = ld(st.holdFlags) | (ld(st.scanBad) != 0u ? N48N_HOLD_FL_SCAN_BAD : 0u) | (ld(st.held) != 0u ? N48N_HOLD_FL_ENTERED : 0u); }   // 0.0.609
+    if (hc != nullptr) { r->hold_end = ld(st.endReason); r->hold_flags = ld(st.holdFlags) | (ld(st.scanBad) != 0u ? N48N_HOLD_FL_SCAN_BAD : 0u) | (ld(st.held) != 0u ? N48N_HOLD_FL_ENTERED : 0u); }
 
     hw.lock(hw.ctx);
     if (is_failure(r->verdict) && !st.latched) { st.latched = true; st.latchVerdict = r->verdict; st.latchRow = row; }
     if (r->verdict == N48N_MODE_V_PASS && row == 50u) st.step50Passed = true;
     if (r->verdict == N48N_MODE_V_PASS && row == 1u) st.resyncPassed = true;
-    if (row2_proof(r->verdict, row, st.rep.lockHeldProven, st.rep.latchConfirmed)) st.row2Proven = true;   // 0.0.607: row 120's prerequisite: PASS with the lock-hold proof on this boot
+    if (row2_proof(r->verdict, row, st.rep.lockHeldProven, st.rep.latchConfirmed)) st.row2Proven = true;   // Row 120's prerequisite: PASS with the lock-hold proof on this boot
     r->latched = st.latched ? 1u : 0u;
     if (st.latched) r->flags |= N48N_MODE_F_LATCHED;
     if (st.step50Passed) r->flags |= N48N_MODE_F_STEP_DOWN_DONE;
@@ -1537,7 +1537,7 @@ inline void run_trial(const Hw &hw, State &st, const Timing &tm, uint32_t row, u
     st.doneId = myId;
     hw.unlock(hw.ctx);
     hw.log(hw.ctx, kLogVerdict, r->verdict, r->flags, r->mismatch, r->rate_trial_mhz);
-    stz(st.held, 0u); stz(st.holdOn, 0u);   // 0.0.609: the result buffer is final BEFORE busy drops (a waiting ModeRelease reads it after runnerDone)
+    stz(st.held, 0u); stz(st.holdOn, 0u);   // The result buffer is final BEFORE busy drops (a waiting ModeRelease reads it after runnerDone)
     __atomic_store_n(&st.busy, 0u, __ATOMIC_RELEASE);
 }
 // The 0.0.605 entry point (no flags word).

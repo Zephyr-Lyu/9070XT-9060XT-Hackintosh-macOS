@@ -1,4 +1,4 @@
-// RDNA4FB 0.0.10 (roadmap-4k160 A1a): the display mode list. Pure; host-tested (tests-host/modelist_test.cpp).
+// (roadmap-4k160 A1a) the display mode list. Pure; host-tested (tests-host/modelist_test.cpp).
 //
 // Until 0.0.9 the driver had exactly ONE mode (id 1) whose reported refresh rate was a number that followed the link (or the
 // fixed label). With the opt-in switch (NVRAM / boot-arg rdna4-modes=1) AND the one monitor the 160 Hz engine is computed for,
@@ -11,10 +11,10 @@
 #include <stdint.h>
 #include <stddef.h>
 namespace rdna4modes {
-// 0.0.12 (A3): a third mode. Mode ids never change meaning: id 1 = 60 Hz, id 2 = 160 Hz, id 3 = 120 Hz (all 3840 x 2160).
+// (A3) a third mode. Mode ids never change meaning: id 1 = 60 Hz, id 2 = 160 Hz, id 3 = 120 Hz (all 3840 x 2160).
 // `level` = how many of them are published: 0 = one mode (id 1, the 0.0.9 behaviour), 1 = 60 + 160 (rdna4-modes=1, as in
 // 0.0.10 / 0.0.11), 2 = 60 + 120 + 160 (rdna4-modes=2).
-// 0.0.13 (A4): id 4 = 144 Hz (the monitor's 143.85 Hz timing); level 3 = 60 + 120 + 144 + 160 (rdna4-modes=3).
+// (A4) id 4 = 144 Hz (the monitor's 143.85 Hz timing); level 3 = 60 + 120 + 144 + 160 (rdna4-modes=3).
 constexpr uint32_t kId60 = 1u, kId160 = 2u, kId120 = 3u, kId144 = 4u;
 struct List { uint32_t count; uint32_t ids[4]; };
 // The high-rate tables are computed for exactly this monitor (ASUS XG27UCS: manufacturer 06 b3, product 54 27, little endian
@@ -46,7 +46,7 @@ inline uint32_t milli_hz(unsigned level, uint32_t id, uint32_t label, uint32_t p
 }
 // Only the 60 Hz mode is the default (what macOS picks for a display it has no saved choice for).
 inline bool is_default(unsigned level, uint32_t id) { return !level || id == kId60; }
-// 0.0.11 (A1b): may macOS's selection be recorded NOW? Recording writes nothing, so the legacy-writer admission is not asked
+// (A1b) may macOS's selection be recorded NOW? Recording writes nothing, so the legacy-writer admission is not asked
 // (0.0.10 did ask it: live at 160 the gate is held for good and every selection came back Busy after 10 s). It is refused
 // only while a transition is in flight: the gate is held and the mode control is not in its one stable held state (live at
 // 160), or the driver is closing. After the answer IOFramebuffer re-reads the mode and remaps the aperture; that must not
@@ -63,9 +63,9 @@ inline uint32_t set_verdict(unsigned level, uint32_t current, uint32_t id, int64
 // 2560 x 1440" at 2x) and the presentation path must bring them down to the panel. In 0.0.14 nothing does that yet: the
 // extra modes are LISTED and a selection is RECORDED, so that WindowServer's behaviour on a size change can be measured.
 // Opt-in: NVRAM / boot-arg rdna4-hidpi=1, and only with several rates published (level >= 1).
-// 0.0.16 (B2b): three extra sizes, the steps a Mac offers on a 3840 x 2160 panel: index 1 = 5120 x 2880 ("looks like
+// (B2b) three extra sizes, the steps a Mac offers on a 3840 x 2160 panel: index 1 = 5120 x 2880 ("looks like
 // 2560 x 1440"), 2 = 6016 x 3384 ("3008 x 1692"), 3 = 6720 x 3780 ("3360 x 1890"). All keep the panel's aspect ratio and
-// are at most 2x the panel, which is what the presentation path (Metal 44) accepts. rdna4-hidpi=1 publishes all three.
+// are at most 2x the panel, which is what the presentation path accepts. rdna4-hidpi=1 publishes all three.
 constexpr uint32_t kSizeShift = 4u, kRateMask = 15u, kExtraSizes = 3u;
 struct Size { uint32_t width, height; };
 struct ListX { uint32_t count; uint32_t ids[16]; };
@@ -76,14 +76,14 @@ inline Size draw_size(uint32_t index) {
 }
 // the largest drawing size (its byte size is the aperture's)
 inline Size largest_size() { return draw_size(kExtraSizes); }
-// 0.0.17: how many EXTRA drawing sizes the switch asks for. rdna4-hidpi=1 -> ONE (5120 x 2880, 59 MB per surface). The two
+// How many EXTRA drawing sizes the switch asks for. rdna4-hidpi=1 -> ONE (5120 x 2880, 59 MB per surface). The two
 // larger sizes need surfaces of 81 MB / 97 MB, above the driver's 64 MiB per-buffer import limit: WindowServer then gets
 // unshared images and the desktop shows stale / blank tiles (11 Nov 12:10). They stay reachable with rdna4-hidpi=2 for the
 // day that limit is raised; any other value publishes none.
 inline unsigned wanted_sizes(unsigned requested) { return requested == 1u ? 1u : requested == 2u ? kExtraSizes : 0u; }
 // how many EXTRA drawing sizes are published
 inline unsigned sizes(unsigned requested, unsigned level, bool storage) { return (level >= 1u && storage) ? wanted_sizes(requested) : 0u; }
-// 0.0.33: a size index may go up to kMaxIndex on the single-rate list of an unqualified monitor (src/hidpigen.hpp: up to four steps);
+// A size index may go up to kMaxIndex on the single-rate list of an unqualified monitor (src/hidpigen.hpp: up to four steps);
 // the qualified list never asks for more than kExtraSizes, so its ids are exactly the 0.0.32 ones (16 at most: 4 rates x 4 sizes).
 constexpr uint32_t kMaxIndex = 4u;
 inline ListX list_x(unsigned level, unsigned extra) {

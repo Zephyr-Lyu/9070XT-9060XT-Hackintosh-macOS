@@ -1,4 +1,4 @@
-// 0.1.115 (HDMI as the main display, step 1): the firmware lit an HDMI monitor on pipe 0 and no DisplayPort monitor is there.
+// (HDMI as the main display, step 1) the firmware lit an HDMI monitor on pipe 0 and no DisplayPort monitor is there.
 //
 // A tester's RX 9060 XT (Sapphire, connectors DP on PHY A, HDMI on PHY B, HDMI on PHY C; 4 Dec 2026, rc6u) with only an HDMI monitor:
 // the firmware lit it through DIG1 / DIG2 on OTG0, the connector discovery found it ("back ends enabled 0/0/1 -> monitor on connector 2"),
@@ -34,7 +34,7 @@ inline uint32_t ddc_line(const n48ports::Table &t, uint32_t transmitter, uint32_
     if (found->ddc > kMaxLine || !n48ports::plugged(*found, hpdY)) return kNone;
     return found->ddc;
 }
-// 0.1.130: the HDMI connector on the FOURTH transmitter (PHY D: the reference RX 9070 XT), booted with that monitor alone. There is no
+// The HDMI connector on the FOURTH transmitter (PHY D: the reference RX 9070 XT), booted with that monitor alone. There is no
 // connector exchange for PHY D and the firmware may take any back end for it, so the rule is the boot state as a whole: exactly ONE back
 // end lit (any of DIG0..3, litMask bit i = DIGi), NO other connector plugged, and the one HDMI connector on PHY D plugged. Then that monitor
 // is the only display there is, and so the one the firmware lit. Everything else answers kNone (ddc_line's rule, or as before 0.1.130).

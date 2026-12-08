@@ -17,11 +17,11 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#include "../Navi48UserClientABI.h"   // 0.0.263: NAVI48_LOG_BYTES, shared with navi48test
+#include "../Navi48UserClientABI.h"   // NAVI48_LOG_BYTES, shared with navi48test
 
 namespace amdgpu {
 
-// 0.0.263: sized from the SHARED constant, because navi48test independently
+// Sized from the SHARED constant, because navi48test independently
 // hardcoded the same figure to decide when to warn "AT CAPACITY" and the two could drift.
 // 512 KiB was not enough: r96 and r97 both filled it mid-run and dropped their late-boot
 // lines, so neither log could be claimed complete.
@@ -44,7 +44,7 @@ void n48_log_reset(void);
 // it were complete.
 bool n48_log_overflowed(void);
 
-// 0.0.276: drop the first `upTo` bytes (clamped to what is held), shifting the rest down. Returns the
+// Drop the first `upTo` bytes (clamped to what is held), shifting the rest down. Returns the
 // bytes still held; reports the running totals of consumed and of dropped-while-full bytes.
 uint32_t n48_log_consume(uint32_t upTo, uint64_t *consumedTotal, uint64_t *droppedTotal);
 

@@ -8,7 +8,7 @@
 //  It touches no GPU register and no page table. The decisions are n48disp:: (host-tested with planted breaks); this file supplies the kernel primitives to the tested flows.
 //
 #include <string.h>
-#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+#include "card_profile.h"   // Amdgpu::tester_desktop()
 #include <sys/proc.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
@@ -23,11 +23,11 @@
 #include "native_disp.h"
 #include "display_memory_observer.h"
 #include "native_disp_flow.h"
-#include "../dcn/navi48_dcn.hpp"   // 0.0.617 (K6): n48dcn::scanActive()
+#include "../dcn/navi48_dcn.hpp"   // (K6) n48dcn::scanActive()
 #include "native_s1c.h"      // n1c_hung(): the HUNG latch (0.0.616: the prepared-descriptor cache leaks instead of completing under it)
 #include "amdgpu_log.h"
 #include "Navi48MetalNub.hpp"
-#include "Navi48DisplayNub.hpp"     // 0.0.659 (M6): framebufferOf(index)
+#include "Navi48DisplayNub.hpp"     // framebufferOf(index)
 
 #define DLOG(fmt, ...) AMDGPU_LOG("disp", fmt, ##__VA_ARGS__)
 
@@ -40,12 +40,12 @@ namespace {
 
 // ---- the latch ----------------------------------------------------------------------------------------------------------------------------------------
 volatile UInt32 gLatch = n48disp::kLatchUnset;
-volatile uint32_t gM6Latch = n48m6::kLatchUnset;    // 0.0.659 (M6): boot-arg navi48-m6, read ONCE (first writer wins, n48m6::latch_get), default OFF
-volatile uint32_t gM6FlipLatch = n48m6::kLatchUnset;   // 0.0.661 (M6 Stage 1b): boot-arg navi48-m6flip, read ONCE (n48m6::latch_get), default OFF
-volatile uint32_t gM6Flip1Latch = n48m6::kLatchUnset;  // 0.0.662 (M6 Stage 2): boot-arg navi48-m6flip1, read ONCE (n48m6::latch_get), default OFF
-uint8_t gM6Blob[n48m6::kBlobBufBytes];   // 0.0.662 (HW1): sized for the LARGEST blob (v2), not the v1 one
+volatile uint32_t gM6Latch = n48m6::kLatchUnset;    // Boot-arg navi48-m6, read ONCE (first writer wins, n48m6::latch_get), default OFF
+volatile uint32_t gM6FlipLatch = n48m6::kLatchUnset;   // (M6 Stage 1b) boot-arg navi48-m6flip, read ONCE (n48m6::latch_get), default OFF
+volatile uint32_t gM6Flip1Latch = n48m6::kLatchUnset;  // (M6 Stage 2) boot-arg navi48-m6flip1, read ONCE (n48m6::latch_get), default OFF
+uint8_t gM6Blob[n48m6::kBlobBufBytes];   // (HW1) sized for the LARGEST blob (v2), not the v1 one
 static_assert(sizeof gM6Blob >= n48m6::kBlobMax2 && sizeof gM6Blob >= n48m6::kBlobMax, "the publish buffer must hold a version-2 blob");
-                  // 0.0.660 (S2): the published table's bytes; written only by the holder of State::m6Pub's gate (n48m6::publish_serialised)
+                  // (S2) the published table's bytes; written only by the holder of State::m6Pub's gate (n48m6::publish_serialised)
 
 // ---- the state (atomics only: the hooks run on WindowServer's transaction path and take no lock) ------------------------------------------------------------------
 struct State {
@@ -65,15 +65,15 @@ struct State {
     uint64_t res62Calls, res62Handled, res62Unhandled, res62Shortcut, res62Refused;
     uint64_t pipeTraces, pipeTracesOurs, pipeTablefull, dmStarts, dmSubst, lastDmProvider;
     uint64_t arms, disarms, adoptTries, sourceLogged, autoDisarms, nullPipeAdopts;
-    n48disp::Ival ivl;                              // 0.0.617 (K6): the interval between consecutive submits
-    uint64_t submitScanSkipped;                     // 0.0.617 (K6): submits that did not wire because a native client owns the scanout plane
-    volatile uint32_t vblOff;                       // 0.0.618 (V2): 0 = the vblank-timestamp writes are ON (the default with the latch ON), 1 = OFF (0.0.617 behaviour); `pipevbl 0|1`
-    uint64_t          vbl[n48disp::kVblCount];      // 0.0.618: per-reason counts of the stamp attempts (index 0 = written)
+    n48disp::Ival ivl;                              // (K6) the interval between consecutive submits
+    uint64_t submitScanSkipped;                     // (K6) submits that did not wire because a native client owns the scanout plane
+    volatile uint32_t vblOff;                       // (V2) 0 = the vblank-timestamp writes are ON (the default with the latch ON), 1 = OFF (0.0.617 behaviour); `pipevbl 0|1`
+    uint64_t          vbl[n48disp::kVblCount];      // Per-reason counts of the stamp attempts (index 0 = written)
     uint64_t          vblLastT, vblLastNext, vblLastPeriodNs, vblLastDelayNs, vblLastPeriodAbs;   // the last plan written (mach_absolute_time units for T / Next / PeriodAbs)
-    volatile uint32_t autoCause;                    // 0.0.617 (K4): n48disp::AutoCause of the last auto-disarm, kept until the next explicit `pipearm 1`
-    n48disp::ReloadWin reload;                      // 0.0.619 (R1): the operator restart window (`pipereload`); all zero = closed
-    n48disp::CrashGuard guard;                      // 0.0.615 (G1)
-    n48disp::MdCache mdc;                           // 0.0.616: the descriptors submit prepared; perform reads ONLY these (zero = all entries Empty)
+    volatile uint32_t autoCause;                    // (K4) n48disp::AutoCause of the last auto-disarm, kept until the next explicit `pipearm 1`
+    n48disp::ReloadWin reload;                      // (R1) the operator restart window (`pipereload`); all zero = closed
+    n48disp::CrashGuard guard;                      // G1
+    n48disp::MdCache mdc;                           // The descriptors submit prepared; perform reads ONLY these (zero = all entries Empty)
     uint32_t lastAdopt;
     // ---- 0.0.659 (M6 Stage 1a): all of it stays zero with the navi48-m6 latch OFF ----
     n48m6::SurfTable m6Surf;                        // IOSurface ID -> instance, learned in the submit hook
@@ -86,10 +86,10 @@ struct State {
     uint64_t m6LearnSkip[n48m6::kSkCount];          // transactions the learn declined to read, by reason
     uint64_t m6Stamp[n48m6::kInstCount], m6StampFail[n48m6::kInstCount], m6Period[n48m6::kInstCount];     // vblank stamps written / refused per OTG-owning instance, and the last period
     uint64_t m6Published;                           // times the table property was written
-    n48m6::PubRate m6Rate;                          // 0.0.661 (R5): the publish rate limiter (navi48-m6flip only; ATOMIC since the review M1)
-    volatile uint64_t m6LogNs;                      // 0.0.661 (S-2): the per-learn log line is printed at most once a second
-    n48m6::PubGate m6Pub;                           // 0.0.660 (S2): the one publisher at a time (n48m6::publish_serialised)
-    uint64_t m6LastTxnNs[n48m6::kInstCount];        // 0.0.660 (K1): uptime ns of each pipe's last transaction (0 = none since boot): m6stat page 3 reports the age
+    n48m6::PubRate m6Rate;                          // (R5) the publish rate limiter (navi48-m6flip only; ATOMIC since the review M1)
+    volatile uint64_t m6LogNs;                      // (S-2) the per-learn log line is printed at most once a second
+    n48m6::PubGate m6Pub;                           // (S2) the one publisher at a time (n48m6::publish_serialised)
+    uint64_t m6LastTxnNs[n48m6::kInstCount];        // (K1) uptime ns of each pipe's last transaction (0 = none since boot): m6stat page 3 reports the age
     uint64_t m6Learned;                             // submits whose surface was learned (new, same or ambiguous)
 };
 State gD { };
@@ -136,7 +136,7 @@ struct KernelEnv {
         return pid > 0 && strcmp(name, "WindowServer") == 0 ? static_cast<uint32_t>(pid) : 0u;
     }
     n48disp::CrashGuard &guard() { return gD.guard; }
-    void note_autodisarm(uint32_t cause) {                                // 0.0.617: the cause is kept (K4) and named in the log line
+    void note_autodisarm(uint32_t cause) {                                // The cause is kept (K4) and named in the log line
         __atomic_add_fetch(&gD.autoDisarms, 1ull, __ATOMIC_RELAXED);
         __atomic_store_n(&gD.autoCause, cause < n48disp::kAdCount ? cause : (uint32_t)n48disp::kAdNone, __ATOMIC_RELEASE);
         DLOG("auto-disarm: %s; the gate byte is written back to 0 and the descriptor cache torn down; re-arm needs an explicit `pipearm 1`", n48disp::auto_cause_name(cause));
@@ -182,7 +182,7 @@ struct KernelEnv {
             DLOG("vbl stamps: %s (reason %u) #%llu; t_vbl %llu next %llu (abs), period %llu ns, to next vblank %llu ns", n48disp::vbl_name(r), (unsigned)r, (unsigned long long)n,
                  (unsigned long long)p.t, (unsigned long long)p.next, (unsigned long long)periodNs, (unsigned long long)delayNs);
     }
-    bool scan_active() { return n48dcn::scanActive(); }                  // 0.0.617 (K6): one atomic load
+    bool scan_active() { return n48dcn::scanActive(); }                  // (K6) one atomic load
     void note_scan_owned_submit() { __atomic_add_fetch(&gD.submitScanSkipped, 1ull, __ATOMIC_RELAXED); }
     // -- 0.0.659 (M6 Stage 1a): the latch, the framebuffer -> instance map, the surface table, the routing guard's counters (flows: native_disp_flow.h m6_*) --
     bool m6_on() { return n48m6_latched_on(); }
@@ -192,36 +192,36 @@ struct KernelEnv {
         return n48m6::inst_of_fb(gD.m6Fb, fb);
     }
     n48m6::Look m6_lookup(uint32_t id) { return n48m6::lookup_surface(gD.m6Surf, id); }
-    // 0.0.660 (S2): the table out as a property of the Metal nub (the bundle reads it). Two pipes' submit hooks can both change the table and both publish: n48m6::publish_serialised lets ONE caller publish at a time
+    // (S2) the table out as a property of the Metal nub (the bundle reads it). Two pipes' submit hooks can both change the table and both publish: n48m6::publish_serialised lets ONE caller publish at a time
     // and has it rebuild the blob whenever another change arrived meanwhile, so the LAST property written always carries the newest table (the hook never blocks: a caller that loses returns at once). The ~200-byte
     // blob is the file-scope gM6Blob (not the hook's stack), owned by the publisher that holds the gate.
     bool m6flip_on() { return n48m6flip_latched_on(); }
     void m6_publish_now() {
-        const bool v2 = n48m6flip_latched_on();      // 0.0.661 (R2): blob version 2 carries the generation the build covers (PubGate::curGen, set under the gate); OFF = 0.0.660's version-1 blob, byte for byte
+        const bool v2 = n48m6flip_latched_on();      // (R2) blob version 2 carries the generation the build covers (PubGate::curGen, set under the gate); OFF = 0.0.660's version-1 blob, byte for byte
         (void)n48m6::publish_serialised(gD.m6Pub,
             [v2]() -> uint32_t { return v2 ? n48m6::blob_build_v2(gD.m6Surf, __atomic_load_n(&gD.m6Pub.curGen, __ATOMIC_ACQUIRE), gM6Blob, sizeof gM6Blob) : n48m6::blob_build(gD.m6Surf, gM6Blob, sizeof gM6Blob); },
             [](uint32_t n) -> bool { const bool ok = Navi48MetalNub::setPublishedData(N48M6_PROP_SURF, gM6Blob, n); if (ok) __atomic_add_fetch(&gD.m6Published, 1ull, __ATOMIC_RELAXED); return ok; });
     }
-    // 0.0.661 (R5): with navi48-m6flip the publish is rate-limited (n48m6::kPubPerSec) while the table thrashes; a deferred change is flushed by the next change or by Status2 (n48disp_m6_flush). OFF: every change publishes at once, as 0.0.660.
+    // (R5) with navi48-m6flip the publish is rate-limited (n48m6::kPubPerSec) while the table thrashes; a deferred change is flushed by the next change or by Status2 (n48disp_m6_flush). OFF: every change publishes at once, as 0.0.660.
     void m6_publish() {
         if (!n48m6flip_latched_on()) { m6_publish_now(); return; }
         if (n48m6::pub_rate_admit(gD.m6Rate, now_ns())) m6_publish_now();
     }
-    // 0.0.661 (review M1): a deferred publish is flushed by ANY path that runs after its gap: every submit of every pipe (here), the DP's 1 s status call (n48disp_m6_flush from n1c_scan_status) and Status2.
+    // A deferred publish is flushed by ANY path that runs after its gap: every submit of every pipe (here), the DP's 1 s status call (n48disp_m6_flush from n1c_scan_status) and Status2.
     void m6_flush_deferred() { if (n48m6flip_latched_on()) (void)n48m6::pub_rate_flush(gD.m6Rate, now_ns(), [this]() { m6_publish_now(); }); }
     uint32_t m6_learn(uint32_t id, uint32_t inst) {
         m6_flush_deferred();
-        const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on());   // 0.0.661 (R3): with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
+        const uint32_t r = n48m6::learn_surface(gD.m6Surf, id, inst, n48m6flip_latched_on());   // (R3) with navi48-m6flip the eviction victim is the owner's own distance (victim_slot), not `seen`
         if (n48m6::learn_counted(r)) __atomic_add_fetch(&gD.m6Learned, 1ull, __ATOMIC_RELAXED);
         if (n48m6::learn_changed(r)) {
-            if (!n48m6flip_latched_on() || n48m6::log_admit(gD.m6LogNs, now_ns())) {   // 0.0.661 (S-2): with navi48-m6flip the per-change line is rate-limited (1/s); OFF: every change logs, as 0.0.660
+            if (!n48m6flip_latched_on() || n48m6::log_admit(gD.m6LogNs, now_ns())) {   // (S-2) with navi48-m6flip the per-change line is rate-limited (1/s); OFF: every change logs, as 0.0.660
             DLOG("m6: surface %u %s on instance %u (table now %u IDs: DP %u, monitor A %u, monitor B %u; %u ambiguous)", id, r == n48m6::kLNew ? "learned" : r == n48m6::kLReplaced ? "RE-LEARNED (its old owner went stale)" : r == n48m6::kLEvicted ? "learned, EVICTING the least recently seen entry" : "SEEN ON TWO PIPES -> AMBIGUOUS", inst, (unsigned)gD.m6Surf.n,
                  n48m6::count_for_inst(gD.m6Surf, 0), n48m6::count_for_inst(gD.m6Surf, 1), n48m6::count_for_inst(gD.m6Surf, 2), n48m6::count_ambiguous(gD.m6Surf)); }
             m6_publish();
         }
         return r;
     }
-    void m6_reset() {                                                    // 0.0.660 (S1): the table is emptied (a new WindowServer start allocates its surfaces afresh) and the empty table republished
+    void m6_reset() {                                                    // (S1) the table is emptied (a new WindowServer start allocates its surfaces afresh) and the empty table republished
         if (!n48m6::reset_table(gD.m6Surf)) { DLOG("m6: the surface table could not be reset (a learn held it); the next arm / restart window retries"); return; }
         DLOG("m6: surface table RESET (%llu so far); republishing the empty table", (unsigned long long)gD.m6Surf.resets);
         m6_publish();
@@ -229,7 +229,7 @@ struct KernelEnv {
     void m6_touch(uint32_t id) { (void)n48m6::touch_surface(gD.m6Surf, id); }
     void m6_note_submit(uint32_t inst) {
         __atomic_add_fetch(&gD.m6Txn[n48m6::inst_valid(inst) ? inst : n48m6::kInstCount], 1ull, __ATOMIC_RELAXED);
-        if (n48m6::inst_valid(inst)) __atomic_store_n(&gD.m6LastTxnNs[inst], now_ns(), __ATOMIC_RELAXED);        // 0.0.660 (K1)
+        if (n48m6::inst_valid(inst)) __atomic_store_n(&gD.m6LastTxnNs[inst], now_ns(), __ATOMIC_RELAXED);        // K1
     }
     void m6_note_learn_skip(uint32_t why) {
         const uint64_t n = __atomic_add_fetch(&gD.m6LearnSkip[why < n48m6::kSkCount ? why : 0u], 1ull, __ATOMIC_RELAXED);
@@ -276,7 +276,7 @@ struct KernelEnv {
         __atomic_store_n(&gD.nPipes, 0u, __ATOMIC_RELEASE);
         for (uint32_t i = 0; i < n48disp::kMaxPipes; ++i) __atomic_store_n(&gD.pipes[i], 0ull, __ATOMIC_RELEASE);
         gD.adoptedPipe = 0;
-        for (uint32_t i = 0; i < n48m6::kInstCount; ++i) {                // 0.0.659 (M6): the framebuffer map goes first (every pipe is unknown from now on), then the references
+        for (uint32_t i = 0; i < n48m6::kInstCount; ++i) {                // The framebuffer map goes first (every pipe is unknown from now on), then the references
             __atomic_store_n(&gD.m6Fb.fb[i], 0ull, __ATOMIC_RELEASE);
             IOService *o = gD.m6FbRef[i]; gD.m6FbRef[i] = nullptr;
             if (o) o->release();
@@ -299,7 +299,7 @@ struct KernelEnv {
     }
     void scratch_release() { __atomic_store_n(&gD.scratchBusy, 0u, __ATOMIC_RELEASE); }
     bool src_read(uint64_t md, uint64_t off, uint8_t *dst, uint64_t len) {
-        if (!n48disp::mdc_held(gD.mdc, md)) return false;                  // 0.0.616: never read a descriptor that is not a cache hit held by this perform (readBytes on an unwired IOGMD panics: m11h4-1)
+        if (!n48disp::mdc_held(gD.mdc, md)) return false;                  // Never read a descriptor that is not a cache hit held by this perform (readBytes on an unwired IOGMD panics: m11h4-1)
         IOMemoryDescriptor *d = reinterpret_cast<IOMemoryDescriptor *>(static_cast<uintptr_t>(md));
         if (off > d->getLength() || len > d->getLength() - off) return false;
         return d->readBytes(static_cast<IOByteCount>(off), dst, static_cast<IOByteCount>(len)) == static_cast<IOByteCount>(len);
@@ -371,7 +371,7 @@ struct KernelEnv {
         __atomic_store_n(&gD.adoptBusy, 0u, __ATOMIC_RELEASE);
     }
     // The accelerator: the Navi48Accelerator the aux kext published under OUR nub. Retained once (until withdraw); a later call only re-checks its provider.
-    // 0.0.982: "under our nub" = our nub is ONE OF its parents in the IOService plane. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
+    // "under our nub" = our nub is ONE OF its parents in the IOService plane. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
     // accelerator's first parent and the nub the second (applications that map a Metal device to its PCI device take the first parent:
     // DaVinci Resolve's GPU detection found no GPU otherwise), so getProvider() is the IOPCIDevice there. With an older accel kext the
     // nub is the only parent and this is the same test as before. (0.0.981 tested getProvider() == nub: with 0.0.15 the adopt failed.)
@@ -434,7 +434,7 @@ struct KernelEnv {
         p.dmReadable = true;
         if (!rd32(dm + n48disp::kDmCount, &p.count)) p.count = 0;
         uint64_t pipe0 = 0;
-        if (p.count >= 1u && rd64(dm + n48disp::kDmPipes, &pipe0) && pipe0 == 0ull) p.nullPipe = true;     // 0.0.615 (P3): counted but NULL
+        if (p.count >= 1u && rd64(dm + n48disp::kDmPipes, &pipe0) && pipe0 == 0ull) p.nullPipe = true;     // (P3) counted but NULL
         if (p.count >= 1u && rd64(dm + n48disp::kDmPipes, &pipe0) && n48disp::kptr_ok(pipe0)) {
             p.havePipe = true;
             p.classOurs = class_is(pipe0, "Navi48DisplayPipe");
@@ -452,12 +452,12 @@ struct KernelEnv {
             p.backAccel = ok && a == acc;
             p.backDm = ok && d == dm;
         }
-        if (n48m6_latched_on() && p.count >= 1u) m6_probe_ents(&p, acc, dm);      // 0.0.659 (M6): EVERY pipe of the display machine is judged, not dm+0x88[0] only
+        if (n48m6_latched_on() && p.count >= 1u) m6_probe_ents(&p, acc, dm);      // EVERY pipe of the display machine is judged, not dm+0x88[0] only
         return p;
     }
-    // 0.0.659 (M6 Stage 1a): one entry per pipe the display machine counts. The framebuffer map is read FRESH from the registry (RDNA4FB = instance 0; the framebuffer child of each published display nub =
+    // (M6 Stage 1a) one entry per pipe the display machine counts. The framebuffer map is read FRESH from the registry (RDNA4FB = instance 0; the framebuffer child of each published display nub =
     // its instance); a pipe's +0x98 must be one of them, each instance may hold one pipe, and the set of instances must be exactly the published ones plus the DP (n48m6::ents_verdict).
-    // 0.0.660 (S7): the framebuffers are KEPT, not released and looked up again: refs[i] holds the retained service whose address is m->fb[i] (null when the instance has none). The CALLER owns the references
+    // (S7) the framebuffers are KEPT, not released and looked up again: refs[i] holds the retained service whose address is m->fb[i] (null when the instance has none). The CALLER owns the references
     // (m6_release_refs, or hands them to gD.m6FbRef), so the pointer in the map is the one that was verified and no raw address is ever re-retained.
     void m6_collect_fbs(n48m6::FbMap *m, IOService **refs) {
         for (uint32_t i = 0; i < n48m6::kInstCount; ++i) { m->fb[i] = 0ull; refs[i] = nullptr; }
@@ -510,7 +510,7 @@ struct KernelEnv {
     }
     void m6_record_map() {                                               // the framebuffer -> instance map the hooks use, re-resolved NOW (adopt just verified the same registry state) and kept referenced until withdraw
         n48m6::FbMap map; IOService *refs[n48m6::kInstCount];
-        m6_collect_fbs(&map, refs);                                        // 0.0.660 (S7): the references come from the collection itself; a slot already recorded gives its fresh reference back
+        m6_collect_fbs(&map, refs);                                        // (S7) the references come from the collection itself; a slot already recorded gives its fresh reference back
         for (uint32_t i = 0; i < n48m6::kInstCount; ++i) {
             if (!refs[i]) continue;
             if (gD.m6FbRef[i]) { refs[i]->release(); refs[i] = nullptr; continue; }
@@ -578,8 +578,8 @@ static_assert(n48disp::kAccelPipeGate < n48disp::kAccelSize && n48disp::kAccelCf
 // ---- the verb outputs ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 uint32_t flags_word() {
     return n48disp::disp_flags(n48disp_latched_on(), __atomic_load_n(&gD.adopted, __ATOMIC_ACQUIRE) != 0u, __atomic_load_n(&gD.armed, __ATOMIC_ACQUIRE) != 0u,
-                               __atomic_load_n(&gD.capsDone, __ATOMIC_ACQUIRE) != 0u, rdy_shortcut(), navi48_bar0_write_combined(),   // 0.0.615 (W1): bit 32 = BAR0 write-combined
-                               __atomic_load_n(&gD.autoCause, __ATOMIC_ACQUIRE));                            // 0.0.617 (K4): bit 64 + the cause in bits 8..11
+                               __atomic_load_n(&gD.capsDone, __ATOMIC_ACQUIRE) != 0u, rdy_shortcut(), navi48_bar0_write_combined(),   // (W1) bit 32 = BAR0 write-combined
+                               __atomic_load_n(&gD.autoCause, __ATOMIC_ACQUIRE));                            // (K4) bit 64 + the cause in bits 8..11
 }
 
 } // namespace
@@ -590,7 +590,7 @@ bool n48disp_latched_on(void) {
     if (l == n48disp::kLatchUnset) {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-metal-disp", &v, sizeof(v));
-        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // (981) tester step 4
         if (OSCompareAndSwap(n48disp::kLatchUnset, n48disp::latch_value(present, v), &gLatch))
             DLOG("boot-arg navi48-metal-disp %s: the display pipe is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48disp::latch_is_on(gLatch) ? "ENABLED" : "OFF");
         l = gLatch;
@@ -598,43 +598,43 @@ bool n48disp_latched_on(void) {
     return n48disp::latch_is_on(l);
 }
 
-// 0.0.659 (M6 Stage 1a): boot-arg navi48-m6 == 1, read and latched ONCE (first writer wins, never re-read). Default OFF: with it absent every M6 branch of the flows is skipped and the code is 0.0.658's.
+// (M6 Stage 1a) boot-arg navi48-m6 == 1, read and latched ONCE (first writer wins, never re-read). Default OFF: with it absent every M6 branch of the flows is skipped and the code is 0.0.658's.
 bool n48m6_latched_on(void) {
     return n48m6::latch_is_on(n48m6::latch_get(&gM6Latch, []() -> uint32_t {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-m6", &v, sizeof(v));
-        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // (981) tester step 4
         DLOG("boot-arg navi48-m6 %s: the multi-display routing (R1-R5 lifted, the routing guard) is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
         return n48m6::latch_value(present, v);
     }));
 }
 
-// 0.0.661 (M6 Stage 1b): boot-arg navi48-m6flip == 1, read and latched ONCE (first writer wins, never re-read). Default OFF. Every Stage-1b path (selectors 22..26, the flip-side notes, the Stage-1b CLI report) asks this AND navi48-m6.
+// (M6 Stage 1b) boot-arg navi48-m6flip == 1, read and latched ONCE (first writer wins, never re-read). Default OFF. Every Stage-1b path (selectors 22..26, the flip-side notes, the Stage-1b CLI report) asks this AND navi48-m6.
 bool n48m6flip_latched_on(void) {
     return n48m6::latch_is_on(n48m6::latch_get(&gM6FlipLatch, []() -> uint32_t {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-m6flip", &v, sizeof(v));
-        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // (981) tester step 4
         DLOG("boot-arg navi48-m6flip %s: instance 2's GPU-composited scanout (ABI 1.11 selectors 22..26) is %s for this boot (it also needs navi48-m6=1)", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
         return n48m6::latch_value(present, v);
     }));
 }
-// 0.0.662 (M6 Stage 2): boot-arg navi48-m6flip1 == 1, read and latched ONCE (first writer wins, never re-read). Default OFF. INSTANCE 1 (the monitor A's HUBP1 / OTG1 scanout) needs ALL THREE latches (navi48-m6, navi48-m6flip, navi48-m6flip1); with this one OFF a request
+// (M6 Stage 2) boot-arg navi48-m6flip1 == 1, read and latched ONCE (first writer wins, never re-read). Default OFF. INSTANCE 1 (the monitor A's HUBP1 / OTG1 scanout) needs ALL THREE latches (navi48-m6, navi48-m6flip, navi48-m6flip1); with this one OFF a request
 // for instance 1 is answered exactly as 0.0.661 answered it (kIOReturnBadArgument) and nothing of instance 1 exists.
-bool navi48_dp2boot_on(void);   // Navi48Bringup.cpp (0.0.858)
+bool navi48_dp2boot_on(void);   // Navi48Bringup.cpp
 bool n48m6flip1_latched_on(void) {
     return n48m6::latch_is_on(n48m6::latch_get(&gM6Flip1Latch, []() -> uint32_t {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-m6flip1", &v, sizeof(v));
         if (!(present && v == 1u) && navi48_dp2boot_on()) { present = true; v = 1u; }
-        if (!(present && v == 1u) && amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.74: the RX 9060 XT's HDMI monitor on PHY C is instance 1 (tester 28 Nov: lit, colour bars, no desktop)   // 0.0.858 (C3 M-B2): the second-DisplayPort-display boot switch (NVRAM navi48-dp2boot) needs instance 1's scanout
+        if (!(present && v == 1u) && amdgpu::tester_desktop()) { present = true; v = 1u; }   // The RX 9060 XT's HDMI monitor on PHY C is instance 1 (tester 28 Nov: lit, colour bars, no desktop)   // 0.0.858 (C3 M-B2): the second-DisplayPort-display boot switch (NVRAM navi48-dp2boot) needs instance 1's scanout
         DLOG("boot-arg navi48-m6flip1 %s: instance 1's (the monitor A's) GPU-composited scanout (ABI 1.12) is %s for this boot (it also needs navi48-m6=1 and navi48-m6flip=1)", present ? (v == 1u ? "=1" : "present but not 1") : "absent", n48m6::latch_is_on(n48m6::latch_value(present, v)) ? "ENABLED" : "OFF");
         return n48m6::latch_value(present, v);
     }));
 }
-// 0.0.661 (R2): the generation of the LAST PUBLISHED table (PubGate::pubGen), never the request count: Status2 reports it, the bundle compares it with the generation inside the blob it read.
+// (R2) the generation of the LAST PUBLISHED table (PubGate::pubGen), never the request count: Status2 reports it, the bundle compares it with the generation inside the blob it read.
 uint32_t n48disp_m6_gen(void) { return (n48m6_latched_on() && n48m6flip_latched_on()) ? __atomic_load_n(&gD.m6Pub.pubGen, __ATOMIC_ACQUIRE) : 0u; }
-// 0.0.661 (R5, M1): a deferred publish goes out now if its gap has passed (called by Status2 AND by the DP's 1 s status call n1c_scan_status AND by every learn: the last state is always published within a second, with or without instance 2).
+// (R5, M1) a deferred publish goes out now if its gap has passed (called by Status2 AND by the DP's 1 s status call n1c_scan_status AND by every learn: the last state is always published within a second, with or without instance 2).
 // 872 (S3c step 2): the plane geometry of instances 1 / 2 for the Metal bundle (n48scanx::geom_blob). Written when the framebuffer map is recorded and whenever the display
 // layer changes instance 1's geometry. A plain registry write on the published nub; nothing is held.
 void n48disp_xgeom_publish(void) {
@@ -668,7 +668,7 @@ int n48disp_hook(void *ctx, uint32_t cls, uint32_t slot, void *self, const uint6
 void *n48disp_pci_device(void *ctx) {
     (void)ctx;
     KernelEnv env;
-    return n48disp::pci_admit_flow(env) ? static_cast<void *>(navi48_bringup_pci()) : nullptr;     // 0.0.615 (P1): the PCI device only with the latch AND the resource facts on
+    return n48disp::pci_admit_flow(env) ? static_cast<void *>(navi48_bringup_pci()) : nullptr;     // (P1) the PCI device only with the latch AND the resource facts on
 }
 
 void n48disp_on_trace(uint32_t event, uint64_t a, uint64_t b) {
@@ -695,14 +695,14 @@ int n48disp_res62(void *self, const uint64_t *args, uint32_t nargs, uint64_t *re
     return n48disp::res62_flow(env, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(self)), args, nargs, ret, rdy_shortcut());
 }
 
-// 0.0.617 (K1): the native client closed or died (clientClose / stop). Only a client admitted by the uid-88 rule (adminClient false) while the pipe is armed disarms it. Called by the client with NO lock held,
+// (K1) the native client closed or died (clientClose / stop). Only a client admitted by the uid-88 rule (adminClient false) while the pipe is armed disarms it. Called by the client with NO lock held,
 // BEFORE n1c_close takes gCliLock: the descriptor-cache drain (up to 200 ms per entry) then cannot sit under the client lock, and the gate is shut before the (possibly long) idle wait of the close.
 void n48disp_on_ws_client_closed(bool closingIsWsSession) {
     if (!n48disp_latched_on()) return;
     KernelEnv env;
     (void)n48disp::ws_client_closed_flow(env, closingIsWsSession);
 }
-// 0.0.617 (K2): the HUNG latch was set (Navi48MetalNub::hungLatched). Under HUNG the cache teardown leaks instead of draining, so this never spins.
+// (K2) the HUNG latch was set (Navi48MetalNub::hungLatched). Under HUNG the cache teardown leaks instead of draining, so this never spins.
 void n48disp_on_hung(void) {
     n48dm::observe_close_current();
     if (!n48disp_latched_on()) return;
@@ -714,7 +714,7 @@ void n48disp_on_withdraw(void) {
     n48dm::observe_close_current();
     if (!n48disp_latched_on()) return;
     KernelEnv env;
-    n48disp::withdraw_flow(env);                                        // 0.0.615 (P2): the gate byte back to 0 FIRST (needs gD.accel), then the pipes are forgotten
+    n48disp::withdraw_flow(env);                                        // (P2) the gate byte back to 0 FIRST (needs gD.accel), then the pipes are forgotten
     IOService *a = gD.accel; gD.accel = nullptr;
     if (a) a->release();
     DLOG("nub withdrawn: accelerator reference released");
@@ -728,7 +728,7 @@ uint32_t n48disp_verb(uint32_t action, uint64_t arg, uint64_t *out, unsigned cou
     if (count < 13u || !n48disp::is_pipe_verb(action)) { if (count) out[0] = n48disp::kBadArg; return n48disp::kBadArg; }   // 88 (pipeagdc) is answered by DisplayPipeGuard.cpp, never here
     if (!n48disp::action_admitted(n48disp_latched_on(), action)) { out[0] = n48disp::kOff; return n48disp::kOff; }
     if (!n48disp::verb_args_ok(action, arg)) { out[0] = n48disp::kBadArg; return n48disp::kBadArg; }     // the legal arguments are the exemption table's
-    if (n48disp::fb_interlock_refuses(action, arg, n48fb_nub_exists(), n48m6_latched_on())) {                                // 0.0.652 (M5): a display nub exists: the display machine must never get a pipe (nothing is read or written)
+    if (n48disp::fb_interlock_refuses(action, arg, n48fb_nub_exists(), n48m6_latched_on())) {                                // A display nub exists: the display machine must never get a pipe (nothing is read or written)
         out[0] = n48disp::kFbNub;
         DLOG("pipe verb %u arg %llu REFUSED: %s", action, (unsigned long long)arg, n48disp::status_name(n48disp::kFbNub));
         return n48disp::kFbNub;
@@ -776,7 +776,7 @@ uint32_t n48disp_verb(uint32_t action, uint64_t arg, uint64_t *out, unsigned cou
              (unsigned long long)gD.reasons[n48disp::kPfScanOwned], (unsigned long long)gD.submitScanSkipped, (int)n48dcn::scanActive(), (unsigned long long)gD.ivl.d.min, (unsigned long long)n48disp::dur_avg(gD.ivl.d), (unsigned long long)gD.ivl.d.max, (unsigned long long)gD.ivl.d.n,
              (unsigned long long)gD.mdc.prepared, (unsigned long long)gD.mdc.hits, (unsigned long long)gD.mdc.misses, (unsigned long long)gD.mdc.prepFail, (unsigned long long)gD.mdc.evicted,
              (unsigned long long)gD.mdc.evictBlocked, (unsigned long long)gD.mdc.full, (unsigned long long)gD.mdc.tornDown, (unsigned long long)gD.mdc.leaked, (unsigned long long)gD.mdc.drainFail);
-    } else if (action == n48disp::kActM6Stat) {                          // 0.0.659 (M6): READ-ONLY - per pipe transactions, surface IDs, ambiguous, refused presents, stamps per OTG
+    } else if (action == n48disp::kActM6Stat) {                          // READ-ONLY - per pipe transactions, surface IDs, ambiguous, refused presents, stamps per OTG
         n48dm::Record memoryRecord{};
         if(n48dm::snapshot(memoryRecord))DLOG("display-memory observation v%u: lifecycle %u phase %u fault %u lost %u boot %llu generation %llu prepared %#x witnessed %#x native-count %u epoch %llu table %llu floor %llu qualified-serial %llu; passive, notification sender disabled",
             memoryRecord.version,(unsigned)memoryRecord.life,(unsigned)memoryRecord.phase,(unsigned)memoryRecord.fault,(unsigned)memoryRecord.lost,
@@ -795,7 +795,7 @@ uint32_t n48disp_verb(uint32_t action, uint64_t arg, uint64_t *out, unsigned cou
             for (unsigned i = 0; i < n48m6::kInstCount; ++i) { out[2 + i] = gD.m6Stamp[i]; out[5 + i] = gD.m6StampFail[i]; }
             out[8] = gD.m6Period[0]; out[9] = gD.m6Period[1]; out[10] = gD.m6Period[2];
             { const uint64_t f[4] = { gD.m6Route[n48m6::kRouteUnknown], gD.m6Route[n48m6::kRouteAmbiguous], gD.m6Route[n48m6::kRouteWrongInst], gD.m6Route[n48m6::kRouteNoId] };
-              out[11] = n48m6::pack_sat(f, n48m6::kPackRoute, 4u); }       // 0.0.660 (N2): each 16-bit field SATURATES (the CLI reads 65535 as "65535 or more")
+              out[11] = n48m6::pack_sat(f, n48m6::kPackRoute, 4u); }       // (N2) each 16-bit field SATURATES (the CLI reads 65535 as "65535 or more")
         } else if (arg == 4ull) {                                         // page 4 (0.0.662, Stage 2 item 10): the AGDC replies per instance and the endpoint values seen
             uint64_t a2[12] = { 0 };
             navi48_agdc_m6_stat2(a2);
@@ -815,8 +815,8 @@ uint32_t n48disp_verb(uint32_t action, uint64_t arg, uint64_t *out, unsigned cou
             }
             out[11] = gD.m6Learned | (gD.m6Published << 32);
             { const uint64_t f[8] = { gD.m6LearnSkip[n48m6::kSkTxn], gD.m6LearnSkip[n48m6::kSkPipeMismatch], gD.m6LearnSkip[n48m6::kSkPlane], gD.m6LearnSkip[n48m6::kSkClass], gD.m6LearnSkip[n48m6::kSkIdRead],
-                                      gD.m6Surf.learn[n48m6::kLEvicted], gD.m6Surf.learn[n48m6::kLBadInst], gD.m6Surf.learn[n48m6::kLBusy] };      // 0.0.660: the 6th field is now evictions (a full table evicts, it never refuses)
-              out[12] = n48m6::pack_sat(f, n48m6::kPackLearnSkip, 8u); }       // 0.0.660 (N2): each 8-bit field SATURATES at 255
+                                      gD.m6Surf.learn[n48m6::kLEvicted], gD.m6Surf.learn[n48m6::kLBadInst], gD.m6Surf.learn[n48m6::kLBusy] };      // The 6th field is now evictions (a full table evicts, it never refuses)
+              out[12] = n48m6::pack_sat(f, n48m6::kPackLearnSkip, 8u); }       // (N2) each 8-bit field SATURATES at 255
         }
         uint64_t ag[8] = { 0 };
         navi48_agdc_m6_stat(ag);
@@ -840,13 +840,13 @@ uint32_t n48disp_verb(uint32_t action, uint64_t arg, uint64_t *out, unsigned cou
         out[1] = so.em; out[2] = so.count; out[3] = so.clamped; out[4] = so.completed; out[5] = so.submitted; out[6] = so.hazard ? 1u : 0u; out[7] = 1u;   // out[7]: the layout is SUSPECTED
         DLOG("pipe stamps (SUSPECTED layout, em+0x30 / +0xf8 / +0xfc only): %s; event machine %#llx count %u (clamped %u) completed %u submitted %u hazard %d", n48disp::status_name(st), (unsigned long long)so.em,
              (unsigned)so.count, (unsigned)so.clamped, (unsigned)so.completed, (unsigned)so.submitted, (int)so.hazard);
-    } else if (action == n48disp::kActVbl) {                             // 0.0.618 (V2): the vblank-timestamp switch
+    } else if (action == n48disp::kActVbl) {                             // (V2) the vblank-timestamp switch
         if (arg > 1ull) st = n48disp::kBadArg;
         else __atomic_store_n(&gD.vblOff, arg ? 0u : 1u, __ATOMIC_RELEASE);
         out[1] = env.vbl_on() ? 1u : 0u; out[2] = gD.vbl[n48disp::kVblWrote]; out[3] = gD.vblLastPeriodNs; out[4] = gD.vblLastT; out[5] = gD.vblLastNext;
         DLOG("pipe vbl %llu: %s; the vblank timestamps are %s; written %llu, last period %llu ns", (unsigned long long)arg, n48disp::status_name(st), env.vbl_on() ? "ON" : "OFF",
              (unsigned long long)gD.vbl[n48disp::kVblWrote], (unsigned long long)gD.vblLastPeriodNs);
-    } else if (action == n48disp::kActReload) {                          // 0.0.619 (R1): the operator restart window
+    } else if (action == n48disp::kActReload) {                          // (R1) the operator restart window
         if (arg == 0ull) n48disp::reload_open_flow(env);                 // 0 (the default) opens a fresh 15 s window; 1 only reads the state
         uint64_t remNs = 0;
         const uint32_t rs = n48disp::reload_state_flow(env, &remNs);

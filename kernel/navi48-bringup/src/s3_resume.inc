@@ -1,4 +1,4 @@
-// 0.1.29 (S3 resume, steps R3 + R4a): a real system sleep in a NORMAL boot, with the card brought back by the running driver itself.
+// (S3 resume, steps R3 + R4a) a real system sleep in a NORMAL boot, with the card brought back by the running driver itself.
 // Only in a boot with NVRAM navi48-s3=1 (one boot, see n48_s3resume_latched): then RDNA4FB >= 0.0.38 and Navi48Framebuffer
 // (Navi48Accel >= 0.0.18) drop their system-sleep veto, and this file:
 //   SLEEP  (kIOMessageSystemWillSleep, priority client): the idle poke and the second link's hot-plug watcher are paused; every
@@ -24,7 +24,7 @@ amdgpu::SysMem gS3Bounce {};
 uint64_t gS3BounceMc = 0;
 S3Run *gS3Runs = nullptr;
 uint32_t gS3RunN = 0;
-// 0.1.30: the host copy in 32 MiB pageable pieces (0.1.29 asked for ONE 999 MiB pageable buffer at the first real sleep and got none:
+// The host copy in 32 MiB pageable pieces (0.1.29 asked for ONE 999 MiB pageable buffer at the first real sleep and got none:
 // "s3resume: save: no host memory for 999 MiB in 33 ranges"). Kept between sleeps, grown when needed.
 constexpr uint64_t kS3SavePiece = 32ull << 20;
 constexpr uint32_t kS3MaxSavePieces = 1024u;      // 32 GiB
@@ -32,7 +32,7 @@ IOBufferMemoryDescriptor *gS3SaveMd[kS3MaxSavePieces] = {};
 uint8_t *gS3SaveVa[kS3MaxSavePieces] = {};
 uint32_t gS3SavePieces = 0;
 bool gS3Saved = false;
-uint32_t gS3Return60Rc = 0;      // 0.1.31: what the return to 60 Hz before the save answered (0 = returned or nothing to return)
+uint32_t gS3Return60Rc = 0;      // What the return to 60 Hz before the save answered (0 = returned or nothing to return)
 bool s3_save_reserve(uint64_t total) {
 	const uint64_t need = (total + kS3SavePiece - 1) / kS3SavePiece;
 	if (need > kS3MaxSavePieces) return false;
@@ -67,7 +67,7 @@ uint32_t s3_used_ranges(const amdgpu::VRAMBumpAllocator &a, S3Run *out, uint32_t
 	if (prevEnd < a.size() && n < cap) out[n++] = S3Run{ a.base() + prevEnd, a.size() - prevEnd, 0, false };
 	return n;
 }
-// 0.1.39: which graphics-core registers differ between "the boot ladder just ended" and "the resume ladder just ended"? At a cold boot the
+// Which graphics-core registers differ between "the boot ladder just ended" and "the resume ladder just ended"? At a cold boot the
 // firmware posted the card before this driver ran; after S3 nobody did. 0.1.33..38: the ladder, the memory restore and the display come
 // back, a carried-over session's first draw reads a surface 8 bits off (0x800105a000 for 0xffff800105a00000) and the processor stops.
 // Two windows of absolute dword offsets: the core's system registers (GC base 0, 0x1260..0x4260: GRBM, CP, RLC, the hub, PA / SQ / TA
@@ -96,7 +96,7 @@ void s3_reg_diff() {
 	}
 	if (col) N48LOG("s3resume: regdiff:%s", line);
 }
-// 0.1.34: does the card hold what was saved? 256 bytes at `rel` of a BAR0-visible run, read through BAR0 and compared with the copy.
+// Does the card hold what was saved? 256 bytes at `rel` of a BAR0-visible run, read through BAR0 and compared with the copy.
 bool s3_sample_same(const amdgpu::DeviceContext &dev, const S3Run &r, uint64_t rel) {
 	uint32_t saved[64];
 	if (rel >= r.bytes) return true;
@@ -175,8 +175,8 @@ void Navi48Bringup::s3Teardown() {
 
 void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Resume || s3SleepNotifier) return;
-	// 0.1.119: the resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
-	// 0.1.152: a foreign DisplayPort main display in its own boot mode, opt-in (NVRAM navi48-s3foreign=1) and only when its rate engine runs.
+	// The resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
+	// A foreign DisplayPort main display in its own boot mode, opt-in (NVRAM navi48-s3foreign=1) and only when its rate engine runs.
 	const bool foreign = n48dcn::dpMainForeign();
 	// Ready = the display side can do it (mainS3Ready) AND the VBIOS window is kept: with one monitor this driver's DAL firmware never
 	// started in this boot, so nobody kept the copy its start after the wake needs (the firmware's own window is gone after S3).
@@ -200,7 +200,7 @@ void Navi48Bringup::s3ResumeArm() {
 	s3SleepNotifier = registerPrioritySleepWakeInterest(s3SleepNotice, this, nullptr);
 	if (!s3SleepNotifier) { s3VetoSleep("NOT armed: no sleep notifier"); return; }
 	s3PciNotifier = pciDevice->registerInterest(gIOGeneralInterest, s3SleepNotice, this, nullptr);
-	{   // 0.1.30: the host copy reserved now (used video memory + 25 %, pageable: no RAM is taken before it is written); if this fails, veto now
+	{   // The host copy reserved now (used video memory + 25 %, pageable: no RAM is taken before it is written); if this fails, veto now
 		uint64_t used = ctx.dev->vramBase + 0x900000ull + ctx.gmc.vram_alloc.bytes_used() + ctx.gmc.vram_alloc_hi.bytes_used();
 		used += used / 4u;
 		if (!s3_save_reserve(used)) { s3VetoSleep("NOT armed: no host memory for the sleep copy"); return; }
@@ -230,7 +230,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 		if (self->s3Phase == 0u || self->s3Phase == 3u) {
 			n48_s3_mark(true);      // 0.1.80
 			const bool ok = self->s3Save();
-			if (!ok) { n48dcn::scanS3Hold(false); (void)amdgpu::n1c_s3_redirect(false); (void)amdgpu::n1c_s3_hold(false, 0u); n48dcn::mainS3Hold(false, false, 0u, 0u); }      // 0.1.40: a failed save leaves nobody waiting
+			if (!ok) { n48dcn::scanS3Hold(false); (void)amdgpu::n1c_s3_redirect(false); (void)amdgpu::n1c_s3_hold(false, 0u); n48dcn::mainS3Hold(false, false, 0u, 0u); }      // A failed save leaves nobody waiting
 			self->s3Phase = ok ? 1u : 9u;
 			self->setProperty("Navi48,S3ResumeState", ok ? "asleep: video memory saved, registers fenced" : "asleep: the save FAILED (see the log)");
 		}
@@ -242,8 +242,8 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			if (gBringup.dev) amdgpu::idle_poke_start(*gBringup.dev, gBringup.mes);
 			n48dcn::dp2HotplugPause(false);
 			n48dcn::scanS3Hold(false);
-			n48dcn::dpWantS3Hold(false);      // 0.1.31: macOS still wants its rate: the reconciler starts the next round itself
-			n48dcn::mainS3Hold(false, false, 0u, 0u);      // 0.1.152: nothing was lit again: the foreign rate engine goes on where it was
+			n48dcn::dpWantS3Hold(false);      // macOS still wants its rate: the reconciler starts the next round itself
+			n48dcn::mainS3Hold(false, false, 0u, 0u);      // Nothing was lit again: the foreign rate engine goes on where it was
 			n48dcn::vcnDisplayYield(false);   // 0.1.68
 			(void)amdgpu::n1c_s3_redirect(false);
 			(void)amdgpu::n1c_s3_hold(false, 0u);
@@ -277,12 +277,12 @@ bool Navi48Bringup::s3Save() {
 	auto &ctx = gBringup;
 	if (!ctx.dev || !gS3Bounce.valid() || !gS3Runs || !gScanoutLock) { N48LOG("s3resume: save: not armed"); return false; }
 	if (ctx.dev != &dev) { N48LOG("s3resume: the bring-up context is not this driver's device"); return false; }
-	// 0.1.31: the rate reconciler stands still. 0.1.32: NO return to 60 Hz here any more: at the sleep notice the monitor already sleeps and
+	// The rate reconciler stands still. 0.1.32: NO return to 60 Hz here any more: at the sleep notice the monitor already sleeps and
 	// does not answer AUX (0.1.31, first try: DPCD 0x102 write failed, return rc 3 after 508 ms, the engines left "not actionable").
 	n48dcn::dpWantS3Hold(true);
-	if (n48dcn::dpMainForeign()) n48dcn::mainS3Hold(true, false, 0u, 0u);      // 0.1.152: no rate change of the foreign main display until the resume ends
+	if (n48dcn::dpMainForeign()) n48dcn::mainS3Hold(true, false, 0u, 0u);      // No rate change of the foreign main display until the resume ends
 	gS3Return60Rc = 0xffffu;      // not tried
-	// 0.1.68: the video engine goes down FIRST. With a video playing the return to 60 Hz below was refused ("DP160 refused: VCN powered",
+	// The video engine goes down FIRST. With a video playing the return to 60 Hz below was refused ("DP160 refused: VCN powered",
 	// rc 2) and the link stayed at 160 Hz through the sleep; the resume then stopped at the DAL firmware load (black screen, manual run
 	// 28 Nov 10:43). The engine's own yield ends its bracket through the ordinary power-down even with sessions open; released at the end
 	// of the resume (or when the sleep is called off), so a video can start the engine again.
@@ -292,21 +292,21 @@ bool Navi48Bringup::s3Save() {
 		while (n48vcnrt::powerReserved() && waited < 3000u) { IOSleep(10); waited += 10u; }
 		N48LOG("s3resume: save: video engine %s after %u ms (display yield requested)", n48vcnrt::powerReserved() ? "STILL POWERED" : "down", waited);
 	}
-	// 0.1.41: the REAL return to 60 Hz, now with the monitor woken first (dpS3Return60 -> coldSinkWake). It runs BEFORE the door closes: the
+	// The REAL return to 60 Hz, now with the monitor woken first (dpS3Return60 -> coldSinkWake). It runs BEFORE the door closes: the
 	// desktop's hand-back needs WindowServer answering. After it software and hardware agree on what the resume lights: one 60 Hz pipe.
 	{
 		static char rnote[320];
 		gS3Return60Rc = n48dcn::dpS3Return60(rnote, sizeof rnote);
 		setProperty("Navi48,S3ResumeReturn60", rnote);
 		N48LOG("s3resume: save: return to 60 Hz before the sleep: rc %u (%s)", gS3Return60Rc, rnote);
-		if (gS3Return60Rc == 0u) n48dcn::s3DcnSnapshot(0u);      // 0.1.45: the display registers of a working 60 Hz desktop
+		if (gS3Return60Rc == 0u) n48dcn::s3DcnSnapshot(0u);      // The display registers of a working 60 Hz desktop
 		if (gS3Return60Rc == 0u) n48dcn::s3RoundCapture();      // 0.1.52
 	}
-	n48dcn::scanS3Hold(true);      // 0.1.41: no watchdog poll from here to the end of the resume
-	// 0.1.32: the session door closes before anything is copied: no Submit, allocation or present runs from here to the end of the resume.
+	n48dcn::scanS3Hold(true);      // No watchdog poll from here to the end of the resume
+	// The session door closes before anything is copied: no Submit, allocation or present runs from here to the end of the resume.
 	(void)amdgpu::n1c_s3_hold(true, 3000u);
-	(void)amdgpu::n1c_s3_wait_idle(1000u);      // 0.1.40: what is already queued finishes first
-	(void)amdgpu::n1c_s3_redirect(true);        // 0.1.40: from here no application writes into its mapped video memory until it is back
+	(void)amdgpu::n1c_s3_wait_idle(1000u);      // What is already queued finishes first
+	(void)amdgpu::n1c_s3_redirect(true);        // From here no application writes into its mapped video memory until it is back
 	amdgpu::n1c_s3_probe_all("before the sleep");
 	if (intSource) intSource->disable();      // first: an end-of-pipe kick must not reach the idle poke's thread calls while they are freed
 	amdgpu::idle_poke_stop_restartable();
@@ -386,8 +386,8 @@ void Navi48Bringup::s3Resume() {
 		if (pciDevice) pciDevice->setProperty("Navi48,ProvisionedThisBoot", true);      // a later reload must still refuse to run the ladder on this card
 		amdgpu::smu_resume_done();
 		n48dcn::scanS3Hold(false);
-		(void)amdgpu::n1c_s3_redirect(false);      // 0.1.40: never leave a task waiting in a page fault
-		(void)amdgpu::n1c_s3_hold(false, 0u);      // 0.1.32: the sessions meet a card that is not back; their own stall handling takes over
+		(void)amdgpu::n1c_s3_redirect(false);      // Never leave a task waiting in a page fault
+		(void)amdgpu::n1c_s3_hold(false, 0u);      // The sessions meet a card that is not back; their own stall handling takes over
 		n48dcn::mainS3Hold(false, false, 0u, 0u);   // 0.1.152
 	};
 	if (!ctx.dev || !pciDevice || !gS3Saved) { stopAt("start (no device or no saved memory)"); return; }
@@ -437,14 +437,14 @@ void Navi48Bringup::s3Resume() {
 	auto zero = [](amdgpu::SysMem &m) { if (m.valid()) bzero(m.cpu, (size_t)m.size); };
 	zero(ctx.cp.ring_sys); zero(ctx.cp.wb_sys); ctx.cp.wptr = 0;
 	zero(ctx.kcq.ring_sys); zero(ctx.kcq.wb_sys); ctx.kcq.wptr = 0;
-	for (auto &p : ctx.mes.pipe) { zero(p.ring_mem); zero(p.wb_mem); zero(p.mqd_mem); zero(p.eop_mem); p.enabled = false; }      // 0.1.32: MQD / EOP as at the first start; no scheduler call before stage 13
-	ctx.gmc.gfxhub.gart_enabled = false;      // 0.1.32: no TLB flush on the graphics hub before the SMU powered it (as at the first start)
-	for (uint32_t i = 0; i < amdgpu::kSDMAInstanceCount; i++) if (ctx.sdma.instance_present[i]) {      // 0.1.32: no stale write-pointer shadow for the page-queue poll
+	for (auto &p : ctx.mes.pipe) { zero(p.ring_mem); zero(p.wb_mem); zero(p.mqd_mem); zero(p.eop_mem); p.enabled = false; }      // MQD / EOP as at the first start; no scheduler call before stage 13
+	ctx.gmc.gfxhub.gart_enabled = false;      // No TLB flush on the graphics hub before the SMU powered it (as at the first start)
+	for (uint32_t i = 0; i < amdgpu::kSDMAInstanceCount; i++) if (ctx.sdma.instance_present[i]) {      // No stale write-pointer shadow for the page-queue poll
 		amdgpu::sdma_wb_write32(dev, ctx.sdma.instance[i], amdgpu::kSDMAWBWptrOffset, 0u);
 		amdgpu::sdma_wb_write32(dev, ctx.sdma.instance[i], amdgpu::kSDMAWBWptrOffset + 4u, 0u);
 	}
 	amdgpu::sysmem_wmb();
-	amdgpu::n1c_s3_pre_ladder();      // 0.1.32: the native retired-seqno slot (zeroed just above) and the session queues the old scheduler knew
+	amdgpu::n1c_s3_pre_ladder();      // The native retired-seqno slot (zeroed just above) and the session queues the old scheduler knew
 	amdgpu::mes_timeout_reset();
 	amdgpu::psp_release(ctx.psp);
 	bzero(ctx.psp.tmr_fw_addr_by_type, sizeof(ctx.psp.tmr_fw_addr_by_type));
@@ -455,7 +455,7 @@ void Navi48Bringup::s3Resume() {
 	// 5. the PSP bootloader chain, then the ladder
 	if (!s3RunPspChain()) { stopAt("the PSP bootloader chain"); return; }
 	dev.psoCAlive = true;
-	{      // 0.1.34: did the bootloader chain (memory start) keep the visible memory? If not, it is written again before the ladder.
+	{      // Did the bootloader chain (memory start) keep the visible memory? If not, it is written again before the ladder.
 		uint32_t of = 0; uint64_t bad = 0;
 		const uint32_t ok = s3_cpu_intact(dev, &of, &bad);
 		if (ok != of) { (void)s3_cpu_write_all(dev); amdgpu::amdgpu_hdp_flush(dev); }
@@ -464,7 +464,7 @@ void Navi48Bringup::s3Resume() {
 		N48LOG("s3resume: after the PSP chain: visible ranges reading as saved %u of %u (first other %#llx)%s; after %llu ms", ok, of, (unsigned long long)bad,
 		       ok != of ? (again == of ? "; written again, now all" : "; written again, STILL not all") : "", (unsigned long long)s3_ms(t0));
 	}
-	// 0.1.34: gmc_mc_init (stage 3) puts the GART bump offset back to its start: every later bind would land on the first binds of this boot
+	// gmc_mc_init (stage 3) puts the GART bump offset back to its start: every later bind would land on the first binds of this boot
 	// (the kernel rings). The offset of this boot is kept; a ladder that bound anything itself is reported.
 	const uint64_t gartBump = ctx.gmc.gart_bump_offset;
 	runStages(targetStage);
@@ -478,7 +478,7 @@ void Navi48Bringup::s3Resume() {
 	amdgpu::smu_resume_done();
 	N48LOG("s3resume: ladder reached stage %u (%s) of %u after %llu ms (last result %#x)", (unsigned)ctx.reached, amdgpu::stage_name(ctx.reached), targetStage, (unsigned long long)s3_ms(t0), (unsigned)ctx.lastResult);
 	if ((uint32_t)ctx.reached < targetStage || !ctx.sdma.instance_present[0]) {
-		// 0.1.31: one test, two answers. The display core needs only the PSP (DAL firmware) and the registers: with the firmware loaded
+		// One test, two answers. The display core needs only the PSP (DAL firmware) and the registers: with the firmware loaded
 		// (stage 8) the main display is still lit from the saved console, so the display half of the resume is seen even when the engine
 		// half stopped. Interrupts stay off; the state stays "STOPPED at the ladder".
 		static char dnote[520]; dnote[0] = 0;
@@ -498,7 +498,7 @@ void Navi48Bringup::s3Resume() {
 		stopAt("the ladder");
 		return;
 	}
-	{      // 0.1.34: what did the ladder leave of the visible memory, and the session-owned part of it written again (page tables, buffers)
+	{      // What did the ladder leave of the visible memory, and the session-owned part of it written again (page tables, buffers)
 		uint32_t of = 0; uint64_t bad = 0;
 		const uint32_t ok = s3_cpu_intact(dev, &of, &bad);
 		S3Owned o {}; o.dev = &dev;
@@ -507,7 +507,7 @@ void Navi48Bringup::s3Resume() {
 		N48LOG("s3resume: after the ladder: visible ranges reading as saved %u of %u (first other %#llx); session memory written again: %u page-table blocks (%u had changed), %u buffers (%u had changed), %llu MiB, first changed %#llx; %u not in the visible copy",
 		       ok, of, (unsigned long long)bad, o.n[0], o.differed[0], o.n[1], o.differed[1], (unsigned long long)(o.bytes >> 20), (unsigned long long)o.firstBadMc, o.missing);
 	}
-	{      // 0.1.36: for this resume the command processor is NOT halted by a translation error (Linux's default, gfx_v12_0_gfxhub_enable ->
+	{      // For this resume the command processor is NOT halted by a translation error (Linux's default, gfx_v12_0_gfxhub_enable ->
 		// set_fault_enable_default; this driver leaves the halt on at boot). 0.1.33..35: WindowServer's first Submit after the wake read
 		// address 0, the processor stopped inside that frame, and every queue behind it stalled. With the halt off the frame runs on
 		// (the read returns the dummy page) and the following ones show whether only the first is affected.
@@ -517,7 +517,7 @@ void Navi48Bringup::s3Resume() {
 		N48LOG("s3resume: CP_DEBUG %#010x -> %#010x (readback %#010x): no halt on a translation error after this resume", before, n48idlex::cp_debug_word(before), amdgpu::RREG32(dev, dbgReg));
 	}
 	if (gS3RegHave) { const uint64_t us = s3_reg_snapshot(dev, gS3RegNow); N48LOG("s3resume: registers: snapshot after the resume ladder in %llu us", (unsigned long long)us); s3_reg_diff(); }
-	amdgpu::n1c_s3_post_ladder();      // 0.1.32: the sessions' address spaces and the native ring counter
+	amdgpu::n1c_s3_post_ladder();      // The sessions' address spaces and the native ring counter
 	amdgpu::n1c_s3_probe_all("after the ladder");
 	// 6. the device-only ranges back, by SDMA through the copy window
 	{
@@ -538,7 +538,7 @@ void Navi48Bringup::s3Resume() {
 		}
 		IOLockUnlock(gScanoutLock); copyLock = false;
 		N48LOG("s3resume: %llu MiB written back by SDMA after %llu ms", (unsigned long long)(moved >> 20), (unsigned long long)s3_ms(t0));
-		{      // 0.1.38: 16 dwords at the start and in the middle of every device-only range, read back through MM_INDEX
+		{      // 16 dwords at the start and in the middle of every device-only range, read back through MM_INDEX
 			uint32_t of = 0, same = 0; uint64_t bad = 0;
 			for (uint32_t i = 0; i < gS3RunN; i++) if (!gS3Runs[i].cpu) {
 				const S3Run &r = gS3Runs[i]; of++; bool eq = true;
@@ -570,8 +570,8 @@ void Navi48Bringup::s3Resume() {
 		setProperty("Navi48,S3ResumeDisplay", note);
 		if (crc) { stopAt("the main display (cold light)"); return; }
 		static char snote[360];
-		(void)n48dcn::s3ScanReplay(snote, sizeof snote, gS3Return60Rc == 0u);   // 0.1.43: the stale surface only after a real return
-		{   // 0.1.48: the second display (pipe 1 + its link) by the boot's own `up` / `plane` / `show`, before the watchdogs and the door open
+		(void)n48dcn::s3ScanReplay(snote, sizeof snote, gS3Return60Rc == 0u);   // The stale surface only after a real return
+		{   // The second display (pipe 1 + its link) by the boot's own `up` / `plane` / `show`, before the watchdogs and the door open
 			static char s2note[256];
 			const uint32_t s2 = n48dcn::s3SecondRelight(&gBringup, s2note, sizeof s2note);
 			setProperty("Navi48,S3ResumeSecond", s2note);
@@ -580,18 +580,18 @@ void Navi48Bringup::s3Resume() {
 		setProperty("Navi48,S3ResumeScan", snote);
 	}
 	// 8. interrupts and the hot-plug watcher back (the ladder started the idle poke again)
-	if (intSource) { intSource->enable(); intSource->interruptOccurred(nullptr, nullptr, 0); }      // 0.1.32: one pass over the IH ring: an interrupt raised while masked is not raised again
+	if (intSource) { intSource->enable(); intSource->interruptOccurred(nullptr, nullptr, 0); }      // One pass over the IH ring: an interrupt raised while masked is not raised again
 	n48dcn::dp2HotplugPause(false);
 	amdgpu::n1c_s3_probe_all("before the door opens");
-	n48dcn::scanS3Hold(false);                 // 0.1.41: the watchdogs again, clocks stamped: WindowServer has 5 s for its first scanout call
-	(void)amdgpu::n1c_s3_redirect(false);      // 0.1.40: the video memory is back: the applications' own mappings run again
-	(void)amdgpu::n1c_s3_hold(false, 0u);      // 0.1.40: every session again (the 0.1.38 experiment answered: a fresh session draws after a resume)
+	n48dcn::scanS3Hold(false);                 // The watchdogs again, clocks stamped: WindowServer has 5 s for its first scanout call
+	(void)amdgpu::n1c_s3_redirect(false);      // The video memory is back: the applications' own mappings run again
+	(void)amdgpu::n1c_s3_hold(false, 0u);      // Every session again (the 0.1.38 experiment answered: a fresh session draws after a resume)
 	s3Phase = 3u;
-	// 0.1.51: the rate reconciler runs again: whatever rate macOS selected for the main display (60 / 120 / 144 / 160 Hz) is brought back
+	// The rate reconciler runs again: whatever rate macOS selected for the main display (60 / 120 / 144 / 160 Hz) is brought back
 	// by the ordinary round, as after a mode change at run time (the main display came back at the firmware's 60 Hz; the second display
 	// already got its own rate back in s3SecondRelight). Until 0.1.50 the hold stayed on after the wake: 60 Hz on the main display while
 	// macOS paced it at 160 Hz.
-	{	// 0.1.52: what the 160 Hz round needs, back to the state before the sleep, before the reconciler may start it
+	{	// What the 160 Hz round needs, back to the state before the sleep, before the reconciler may start it
 		static char rnote[192];
 		(void)n48dcn::s3RoundPrep(rnote, sizeof rnote);
 		setProperty("Navi48,S3ResumeRound", rnote);
@@ -599,18 +599,18 @@ void Navi48Bringup::s3Resume() {
 		(void)n48dcn::s3PolicyReacquire(pnote, sizeof pnote);
 		setProperty("Navi48,S3ResumePolicy", pnote);
 	}
-	// 0.1.152: BEFORE the VRR / rate ticks run again: the foreign rate engine learns that the boot mode scans (the tick then brings macOS's rate back)
+	// BEFORE the VRR / rate ticks run again: the foreign rate engine learns that the boot mode scans (the tick then brings macOS's rate back)
 	if (n48dcn::dpMainForeign()) n48dcn::mainS3Hold(false, true, n48dcn::coldLinkKhz(), 4u);
 	n48dcn::dpWantS3Hold(false);
-	n48dcn::vcnDisplayYield(false);      // 0.1.68: the video engine may start again
+	n48dcn::vcnDisplayYield(false);      // The video engine may start again
 	snprintf(why, sizeof why, "resumed after %llu ms: card, memory and both displays back (return before the sleep rc %u); the main display's rate follows macOS again", (unsigned long long)s3_ms(t0), gS3Return60Rc);
 	setProperty("Navi48,S3ResumeState", why);
 	N48LOG("s3resume: %s", why);
 	n48_s3_mark(false);      // 0.1.80
-	// 0.1.81: ONE system sleep per boot for now. After a SECOND resume in one boot the 160 Hz round comes up without the main display's
+	// ONE system sleep per boot for now. After a SECOND resume in one boot the 160 Hz round comes up without the main display's
 	// cursor and the next return to 60 Hz fails at AUX (DMUB inbox wrapped; 30 Nov 11:20, kernel 0.1.80). Until that is fixed this driver
 	// vetoes every further system sleep of this boot: Apple menu > Sleep then only turns the displays off. The next boot sleeps again.
-	// 0.1.84: every resume allows the next sleep (0.1.83: three sleeps in one boot + a 60 -> 160 Hz switch verified, 30 Nov 14:30).
+	// Every resume allows the next sleep (0.1.83: three sleeps in one boot + a 60 -> 160 Hz switch verified, 30 Nov 14:30).
 	// The one-sleep-per-boot veto of 0.1.81 stays as an OPT-IN: NVRAM navi48-s3one=1.
 	{
 		static uint32_t resumes = 0;
@@ -624,22 +624,22 @@ void Navi48Bringup::s3Resume() {
 			N48LOG("s3resume: %s", mnote);
 		}
 	}
-	// 0.1.44: the first minute of the desktop after the resume, in numbers (this thread has nothing else to do)
+	// The first minute of the desktop after the resume, in numbers (this thread has nothing else to do)
 	{
 		static const struct { uint32_t waitMs; const char *when; } kTrace[] = { { 0u, "at the end of the resume" }, { 2000u, "+2 s" }, { 3000u, "+5 s" }, { 5000u, "+10 s" }, { 10000u, "+20 s" }, { 20000u, "+40 s" } };
 		uint32_t step = 0;
 		for (const auto &t : kTrace) {
 			if (t.waitMs) IOSleep(t.waitMs);
 			n48dcn::s3ScanTrace(t.when);
-			if (++step == 3u) { n48dcn::s3DcnSnapshot(1u); n48dcn::s3DcnDiff(); }      // 0.1.45: at +5 s, WindowServer presents by then
+			if (++step == 3u) { n48dcn::s3DcnSnapshot(1u); n48dcn::s3DcnDiff(); }      // At +5 s, WindowServer presents by then
 		}
 	}
 }
 
-// 0.1.39: called once by the boot, right after its ladder completed, in a boot armed for the S3 resume
+// Called once by the boot, right after its ladder completed, in a boot armed for the S3 resume
 void n48_s3_reg_boot_snapshot(const amdgpu::DeviceContext &dev) {
 	if (gS3RegHave) return;
-	// 0.1.85: OFF unless NVRAM navi48-s3regdiff=1. This read of 16384 graphics-core registers right after the ladder leaves the core in a
+	// OFF unless NVRAM navi48-s3regdiff=1. This read of 16384 graphics-core registers right after the ladder leaves the core in a
 	// state the idle fix never sees as idle (GRBM GUI_ACTIVE with none of its patterns: "other" 4900 of 5000 ticks instead of idle
 	// 4400, first seen with 0.1.39 on 27 Nov): the firmware reads 100 % GFX activity and holds the full clock at the desktop (3364 MHz,
 	// 112 W, hot spot 62 C at rest instead of ~46 C). It only ran in boots armed for the sleep, which is every boot since navi48-s3=2.

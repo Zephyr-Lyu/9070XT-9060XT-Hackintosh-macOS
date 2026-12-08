@@ -3,7 +3,7 @@
 //
 #include "AppleHardwareHook.hpp"
 #include "../amd/n48log.h"
-#include "../amd/n48cap.h"    // 0.0.282: the binary capture ring
+#include "../amd/n48cap.h"    // The binary capture ring
 #include "../amd/amdgpu_gmc.h"   // amdgpu::kVramHiTailReserve — see
 #include "../dcn/navi48_dcn.hpp"
 extern void navi48_note_external_vram_mapping(); // retained aliases block DP ownership for this boot
@@ -15,134 +15,134 @@ extern void navi48_note_external_vram_mapping(); // retained aliases block DP ow
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>            // kernel_thread_start - see hw_hook_kiq_stamp
 #include <kern/clock.h>             // clock_get_uptime - the boot chain's step timings
-#include <mach/mach_time.h>         // build 0.0.551: mach_absolute_time - the copy-guard wait's wall-clock cap
-#include <sys/proc.h>               // 0.0.268: proc_selfpid/proc_selfname for attribution
+#include <mach/mach_time.h>         // mach_absolute_time - the copy-guard wait's wall-clock cap
+#include <sys/proc.h>               // proc_selfpid/proc_selfname for attribution
 #include "Navi48Ttl.hpp"
-#include "Navi48AccelPeer.hpp"     // 0.0.368: navi48_peer_reset_replay_keys - RULE E1's reset-and-replay evidence
+#include "Navi48AccelPeer.hpp"     // Navi48_peer_reset_replay_keys - RULE E1's reset-and-replay evidence
 #include "xlat12.h"                 // renderxlat: the gfx10.3 -> gfx12 render-state translator
 #include "xlat12_ib.h"              //: the IB-level driver (census / blank / translate)
-#include "xlat12_headless.h"        // 0.0.369: the setup-half recogniser, BEHIND gXdHeadless (OFF by default)
-#include "gfx_ramtop.h"             // 0.0.386: the host-page range guard's bound, from the EFI memory map
+#include "xlat12_headless.h"        // The setup-half recogniser, BEHIND gXdHeadless (OFF by default)
+#include "gfx_ramtop.h"             // The host-page range guard's bound, from the EFI memory map
 #include "arv_watch_pure.h"         // 918: the ARV watch's decisions
-#include "gfx_neuter.h"             // 0.0.278: the GFX neuter's one-dword rewrite
-#include "display_pipe_guard.h"     // 0.0.286: the display-pipe safety core's WRITE_DATA guard (host-tested)
-#include "gfx_capture_scan.h"       // 0.0.282: what a GFX IB points at, for the source capture (host-tested)
-#include "gfx_probe_plan.h"         // 0.0.283: the copy-back probe's target choice (host-tested)
-#include "gfx_xlat_verdict.h"       // 0.0.282: the order of the blocking reasons over one frame (host-tested)
+#include "gfx_neuter.h"             // The GFX neuter's one-dword rewrite
+#include "display_pipe_guard.h"     // The display-pipe safety core's WRITE_DATA guard (host-tested)
+#include "gfx_capture_scan.h"       // What a GFX IB points at, for the source capture (host-tested)
+#include "gfx_probe_plan.h"         // The copy-back probe's target choice (host-tested)
+#include "gfx_xlat_verdict.h"       // The order of the blocking reasons over one frame (host-tested)
 #include "gfx_src_decide.h"         // step 3: program identification, verdict -> action, per-pid/per-key tally (host-tested)
 #include "gfx_reloc.h"              //: the vertex-relocation arena in the ring region we own (host-tested)
-#include "gfx_commit.h"             // 0.0.352: X1 - the COMMIT gate over an in-place IB rewrite and its read-back (host-tested)
-#include "gfx_fillset.h"            // 0.0.404 (a items 1-7,b): the first-shot FILL-SET RESERVATION's pure state
-#include "gfx_fs85.h"               // build 0.0.530 (an internal design note): switch 85 SOURCE FILLS (S1 twin, S2, S3)
+#include "gfx_commit.h"             // X1 - the COMMIT gate over an in-place IB rewrite and its read-back (host-tested)
+#include "gfx_fillset.h"            // (a items 1-7,b) the first-shot FILL-SET RESERVATION's pure state
+#include "gfx_fs85.h"               // Switch 85 SOURCE FILLS (S1 twin, S2, S3)
                                     // machine - the switch, the expiry, the one report format (host-tested,
                                     // tests/gfx_fillset_test.cpp). The kext half is below, behind `accel gfxneuter 33`,
                                     // OFF BY DEFAULT AND OFF AT BOOT
-#include "gfx_lutfill.h"            // 0.0.401: the identity LUT's pure parts - the slot-4 decode,
+#include "gfx_lutfill.h"            // The identity LUT's pure parts - the slot-4 decode,
                                     // the extent/page bookkeeping, the FPU-free identity ramp and the ONE report format
                                     // (host-tested, tests/gfx_lutfill_test.cpp). The kext half is below, behind
                                     // `accel gfxneuter 32 | M << 8`, OFF BY DEFAULT AND OFF AT BOOT
-#include "gfx_dep.h"                // 0.0.353: X9 - the frame-to-frame dependency the per-frame ladder cannot see (host-tested)
-#include "gfx_cp_build.h"           // 0.0.393: the consumer list's three loops, ONE copy the kext and its test share
-#include "gfx_memdst.h"             // R1 (an internal design note Q2): the memory-destination rung, over the final candidate
-#include "gfx_e1.h"                 // 0.0.368: RULE E1 - the ONE arm-time ring history that may let EARLY go live (host-tested)
-#include "gfx_forgive.h"            // 0.0.372: X9-F - the ONE pre-baseline dropped-write forgiveness (host-tested, DEFAULT OFF)
-#include "gfx_keystone.h"           // 0.0.373: X10 - may the root keystone be armed for THIS committing frame, and
+#include "gfx_dep.h"                // X9 - the frame-to-frame dependency the per-frame ladder cannot see (host-tested)
+#include "gfx_cp_build.h"           // The consumer list's three loops, ONE copy the kext and its test share
+#include "gfx_memdst.h"             // R1: the memory-destination rung, over the final candidate
+#include "gfx_e1.h"                 // RULE E1 - the ONE arm-time ring history that may let EARLY go live (host-tested)
+#include "gfx_forgive.h"            // X9-F - the ONE pre-baseline dropped-write forgiveness (host-tested, DEFAULT OFF)
+#include "gfx_keystone.h"           // X10 - may the root keystone be armed for THIS committing frame, and
                                     // may the frame then run (host-tested; inert unless COMMIT is armed)
-#include "gfx_flightring.h"         // C5 part 1 (an internal design note Q1): the flight ring replacing the single
+#include "gfx_flightring.h"         // C5 part 1: the flight ring replacing the single
                                     // kstone flight record (host-tested with planted defects; inert while nothing has
                                     // spent a shot this boot - a zero-initialised ring is 16 FREE entries)
-#include "gfx_fence828.h"           // 0.0.377: the ONE-DWORD un-NOP of Apple's own buried end-of-pipe
+#include "gfx_fence828.h"           // The ONE-DWORD un-NOP of Apple's own buried end-of-pipe
                                     // RELEASE_MEM (host-tested with planted defects; inert unless COMMIT is armed AND
                                     // `accel gfxneuter 16 | 1 << 8` was thrown this boot)
 #include "shadercache.h"            // milestone 3: the hash-keyed gfx1201 shader cache the decision looks programs up in
 #include "xlat12_desc.h"            //: gfx10.3 -> gfx12 image/sampler descriptors (generated by tools/gen-desc-xlat.py)
-#include "rootwrite_guards.h"       // 0.0.250: the G1..G6 refusal predicate for increment (iii)'s root PDE write.
+#include "rootwrite_guards.h"       // The G1..G6 refusal predicate for increment (iii)'s root PDE write.
                                     // Deliberately a pure, dependency-free header so tests/rootwrite_guards_test.cpp
                                     // compiles the IDENTICAL code and can drive every guard through its REFUSAL path -
                                     // G1/G2/G3 fail silently and off-target, so a passing hardware run cannot prove them.
 
 #include "ctx_latch.h"               // the context latch (notes/M4-CONTEXT-LATCH.md): pure, tests/ctx_latch_test.cpp
-#include "sdma_drain_xlat.h"         // 0.0.269: the PTEPDE/GCVM translation, shared by xlatregs and the drain;
+#include "sdma_drain_xlat.h"         // The PTEPDE/GCVM translation, shared by xlatregs and the drain;
                                     // pure, so tests/sdma_drain_xlat_test.cpp compiles the identical code
 #include "gfx_desc_port.h"           // M4-DESC-KEXT-PORT: the descriptor path's snapshot read and producer ledger (host-tested)
 #include "ws_resprov.h"              // : the residency copy as a provenance source, and its gfx10 -> gfx12 re-tile
 #include "gfx_rpunmapq.h"            // build 0.0.453 item 6: the busy-lock unmap queue, race-free (host-tested,
                                     // tests/gfx_rpunmapq_test.cpp with real concurrent threads). Pure C11 atomics; no
                                     // register, no I/O, no gXdLock.
-#include "ws_ident.h"                // 0.0.362: WindowServer's identity by the OWNER of its VM context (host-tested,
+#include "ws_ident.h"                // WindowServer's identity by the OWNER of its VM context (host-tested,
                                     // tests/ws_ident_test.cpp) - replaces every "VMID 2 is WindowServer" assumption
 #include "ws_valid.h"                // M4-WS-VMID-VALID: the VALID bit of WindowServer's page-table base, at COMMIT only (host-tested,
                                     // tests/ws_valid_test.cpp)
-#include "f3_reader.h"               // 0.0.363: F3's full-coverage writer reader and the per-frame key/time line (host-tested,
+#include "f3_reader.h"               // F3's full-coverage writer reader and the per-frame key/time line (host-tested,
                                     // tests/f3_reader_test.cpp) - READ-ONLY, log lines only
-#include "gfx_classa.h"              // 0.0.385: the class-A instrument - the carve fill's dword, the register
+#include "gfx_classa.h"              // The class-A instrument - the carve fill's dword, the register
                                     // table (every offset asserted against gc_12_0_0_offset.h by tests/gfx_classa_test.cpp)
                                     // and the two match rules. Pure arithmetic: no read, no write, no register in it
-#include "gfx_ringidle.h"            // 0.0.387 (arm14): the idle-time ring write's table, its
+#include "gfx_ringidle.h"            // (arm14) the idle-time ring write's table, its
                                     // value derivation from d_rings' own expressions, its fail-closed idle ladder and
                                     // its log formats (host-tested, tests/gfx_ringidle_test.cpp). Pure arithmetic:
                                     // no read, no write and no register access in it. DEFAULT OFF - it acts only
                                     // when `accel gfxneuter 26 | 1 << 8` asks, and at most once per boot
-#include "gfx_rasterarm.h"           // 0.0.389 (notes 880 H6, 881): GAP 1 - the raster/CB delta and RSRC3_GS on the ARMED
+#include "gfx_rasterarm.h"           // GAP 1 - the raster/CB delta and RSRC3_GS on the ARMED
                                     // path, behind `accel gfxneuter 27 | M << 8`, OFF BY DEFAULT (host-tested,
                                     // tests/gfx_rasterarm_test.cpp). Two pure functions over one flag: no read, no
                                     // write, no register access, and OFF it is 0.0.388's armed path dword for dword
-#include "gfx_tgtsample.h"           // 0.0.386: the COMMIT-gate BEFORE/AFTER sample of the committed frame's own colour
+#include "gfx_tgtsample.h"           // The COMMIT-gate BEFORE/AFTER sample of the committed frame's own colour
                                     // target - geometry, row digest, diff, verdict and the two take-rules (host-tested,
                                     // tests/gfx_tgtsample_test.cpp). ZERO write primitives; DEFAULT OFF
-#include "gfx_mib.h"                // 0.0.421 (MIB-COMMIT B10): MIB-0 - the READ-ONLY census of a frame's
+#include "gfx_mib.h"                // (MIB-COMMIT B10) MIB-0 - the READ-ONLY census of a frame's
                                     // IBs and of the committing path, active with EVERY switch off. Pure classifier +
                                     // one report format, host-tested (tests/gfx_mib_test.cpp). Changes no byte.
-#include "gfx_unitdefer.h"          // build 0.0.506: switch 70, the deferred room retry - pure,
+#include "gfx_unitdefer.h"          // Switch 70, the deferred room retry - pure,
                                     // host-tested (tests/gfx_mib_units_checks.h checks506). DEFAULT OFF
-#include "gfx_mibseg.h"             // 0.0.446: the `mibseg:` per-segment status counter for nib >= 2
+#include "gfx_mibseg.h"             // The `mibseg:` per-segment status counter for nib >= 2
                                     // frames - pure buckets + report formats, host-tested (gfx_mib_test.cpp, and
                                     // gfx_dep_test.cpp over F48's real segments). Read-only; changes no byte.
-#include "gfx_mmprio.h"             // 0.0.433 (an internal design note): MM-window priority for the
+#include "gfx_mmprio.h"             // MM-window priority for the
                                     // policy pass - pure nesting/yield/bound decisions and the `mmprio:` report format,
                                     // host-tested (tests/gfx_mmprio_test.cpp). The live state is Navi48Bringup.cpp's.
-#include "gfx_pgmid.h"              // 0.0.434 (an internal design note Part 1): program-identity
+#include "gfx_pgmid.h"              // Program-identity
                                     // cost - the head-first `n48_pgm_need` and the always-on `pgmid:` report format,
                                     // host-tested (tests/gfx_pgmid_test.cpp). The live state is declared beside
                                     // gfxsrc_pgm_profile, which is the only caller.
-#include "gfx_heapgen.h"            // build 0.0.495: switch 62, the shader-heap copy / substitution race
+#include "gfx_heapgen.h"            // Switch 62, the shader-heap copy / substitution race
 #include "gfx_clock88.h"            // build 0.0.512 Part B: the clock's source, instrumentation only
-#include "gfx_cycle515.h"           // build 0.0.515: Part A's would-gate counters (A2 NOT built) and
+#include "gfx_cycle515.h"           // Part A's would-gate counters (A2 NOT built) and
                                     // Part B's per-row elision counters for COMMITTED frames - read-only, host-tested
                                     // (tests/gfx_cycle515_test.cpp over run10u)
-#include "gfx_present73.h"          // build 0.0.516: switch 73, hold a present whose plane's last
+#include "gfx_present73.h"          // Switch 73, hold a present whose plane's last
                                     // P did not commit (tests/gfx_present73_test.cpp over run10u's P sequence)
-#include "gfx_walknop75.h"          // build 0.0.519: switch 75, a flight NOPed at the ring walk retires at once
+#include "gfx_walknop75.h"          // Switch 75, a flight NOPed at the ring walk retires at once
                                     // (tests/gfx_walknop75_test.cpp over run10w's token seq 3)
-#include "gfx_subst_pool.h"         // build 0.0.484 (an internal design note Q2 K1-K7): the program and image limits
+#include "gfx_subst_pool.h"         // The program and image limits
                                     // (gfx_subst_caps.h, with their static_asserts), the program read, the "is this
                                     // OURS" byte compare and the recognition pool's build - host-tested
                                     // (tests/gfx_pgmid_test.cpp, tests/sc_census_test.cpp)
-#include "hybrid_policy.h"          // build 0.0.503 (HYBRID.md H1): switch 68's mid-arm guard (n48_hy_switch_refused)
-#include "gfx_spill.h"              // build 0.0.522: switch 76, the kext spill tier's slice table
-#include "gfx_rnforgive.h"          // build 0.0.523: switch 77, the ring-neuter forgiveness (pure half)
-#include "gfx_cgredo.h"             // build 0.0.523: switch 78, the copy-guard redo's undo (pure half)
-#include "gfx_t0src.h"             // build 0.0.524 (an internal design note): switch 79, S's texture-0 source (read-only)
-#include "gfx_cycle80.h"            // build 0.0.525 (an internal design note): switch 80, cycle completeness
-#include "gfx_p86.h"               // build 0.0.531: switch 86, the present-time retirement re-check
+#include "hybrid_policy.h"          // (HYBRID.md H1) switch 68's mid-arm guard (n48_hy_switch_refused)
+#include "gfx_spill.h"              // Switch 76, the kext spill tier's slice table
+#include "gfx_rnforgive.h"          // Switch 77, the ring-neuter forgiveness (pure half)
+#include "gfx_cgredo.h"             // Switch 78, the copy-guard redo's undo (pure half)
+#include "gfx_t0src.h"             // Switch 79, S's texture-0 source (read-only)
+#include "gfx_cycle80.h"            // Switch 80, cycle completeness
+#include "gfx_p86.h"               // Switch 86, the present-time retirement re-check
 #include "gfx_p87.h"               // build 0.0.531 item 4b: switch 87, the text-element instrument
-#include "gfx_p94.h"               // build 0.0.538: switch 94, present-time promotion without gXdLock
-#include "gfx_p95.h"               // build 0.0.538: switch 95, replay a held present
+#include "gfx_p94.h"               // Switch 94, present-time promotion without gXdLock
+#include "gfx_p95.h"               // Switch 95, replay a held present
 #include "gfx_late540.h"            // build 0.0.540 item 6: late-phase evidence (capture window, gate reason, segment)
 #include "gfx_wo99.h"               // build 0.0.541 item 6: switch 99, the witness-overflow relaxation's switch and instruments
-#include "gfx_r5win104.h"           // build 0.0.547 ( fix (1)): switch 104, the R5' BLIND window and the first-BLIND line (pure)
-#include "gfx_rectfb105.h"          // build 0.0.547 ( fix (3)): switch 105, a RECTLIST fallback never commits as a triangle (pure)
+#include "gfx_r5win104.h"           // (fix (1)) switch 104, the R5' BLIND window and the first-BLIND line (pure)
+#include "gfx_rectfb105.h"          // (fix (3)) switch 105, a RECTLIST fallback never commits as a triangle (pure)
 #include "gfx_hm100.h"              // build 0.0.543 item A: switch 100, the per-call host-page map cache (pure)
-#include "gfx_stale103.h"           // build 0.0.544 ( item (1)): switch 103, the stale-input gate and the interaction instruments (pure)
-#include "gfx_ks81.h"               // build 0.0.526: the marker window timed; switch 81 (flip kept, M3, M4)
-#include "gfx_ks90.h"               // build 0.0.534: switch 90, the expiry check defers on a busy gXdLock
-#include "gfx_rv92.h"               // build 0.0.536: switch 92, the RectPosTexFast_VS v3 image (N48_RV92_*)
-#include "gfx_lut107.h"             // build 0.0.550: switch 107, the LUT learn retries; plane fails closed without a LUT
-#include "gfx_cgw108.h"             // build 0.0.550: switch 108, the copy-guard wait under switch 37
-#include "gfx_bb552.h"              // build 0.0.552 ( PLAN (2)/(3)): switch 109 (the resprov table's capacity), switch 110 (the AN row)
-#include "gfx_lutidx111.h"          // build 0.0.553: switch 111, the LUT learn reads the heap entry the draw names (pure)
-#include "gfx_admit112.h"           // build 0.0.554 (ADMIT-STALE-112.md): switch 112, admit stale (pure: the EVER ledger, the decision, the lines)
-#include "gfx_r3hit.h"              // build 0.0.550: the R3 hazard-hit line and the namer identity (log-only)
+#include "gfx_stale103.h"           // (item (1)) switch 103, the stale-input gate and the interaction instruments (pure)
+#include "gfx_ks81.h"               // The marker window timed; switch 81 (flip kept, M3, M4)
+#include "gfx_ks90.h"               // Switch 90, the expiry check defers on a busy gXdLock
+#include "gfx_rv92.h"               // Switch 92, the RectPosTexFast_VS v3 image (N48_RV92_*)
+#include "gfx_lut107.h"             // Switch 107, the LUT learn retries; plane fails closed without a LUT
+#include "gfx_cgw108.h"             // Switch 108, the copy-guard wait under switch 37
+#include "gfx_bb552.h"              // (PLAN (2)/(3)) switch 109 (the resprov table's capacity), switch 110 (the AN row)
+#include "gfx_lutidx111.h"          // Switch 111, the LUT learn reads the heap entry the draw names (pure)
+#include "gfx_admit112.h"           // (ADMIT-STALE-112.md) switch 112, admit stale (pure: the EVER ledger, the decision, the lines)
+#include "gfx_r3hit.h"              // The R3 hazard-hit line and the namer identity (log-only)
                                     // (tests/gfx_cycle80_test.cpp over run11c's real sequence)
                                     // (tests/gfx_spill_test.cpp)
 
@@ -150,9 +150,9 @@ extern void navi48_note_external_vram_mapping(); // retained aliases block DP ow
 
 namespace n48 {
 
-// build 0.0.541 (switch 98, gfx_wc98.h): a remap's bracket (hook_unmapVA, hook_mapVA). The generation and the in-flight count
+// (switch 98, gfx_wc98.h) a remap's bracket (hook_unmapVA, hook_mapVA). The generation and the in-flight count
 // move at the call's entry and at EVERY return (RAII). Moving them only ever invalidates switch 98's cache.
-static void wc98_ws_gen_note();   // build 0.0.541: defined beside gWs (under gWsLock at every caller)
+static void wc98_ws_gen_note();   // Defined beside gWs (under gWsLock at every caller)
 template <uint32_t In, uint32_t Out> struct Wc98Remap {
     Wc98Remap() { n48_wc_enter(&gN48WcGen, In); }
     ~Wc98Remap() { n48_wc_leave(&gN48WcGen, Out); }
@@ -261,7 +261,7 @@ static constexpr unsigned kVmmAnchor       = 70;   // GFX10VMM::invalidateVM()
 static constexpr long     kVmmDeltaInvToAnchor = 0xea;
 static constexpr uintptr_t kInvalidatePageOff  = 0x824;
 
-// 0.0.247 — the per-context lifecycle pair, for the OBSERVE-ONLY hooks below.
+// The per-context lifecycle pair, for the OBSERVE-ONLY hooks below.
 // CONFIRMED against com.apple.kext.AMDRadeonX6000 (Tahoe 26.6.2, build 25G83):
 //   __ZTV26AMDRadeonX6000_AMDGFX10VMM 0xbf33f78 slot 40 -> 0xbe14a22
 //       __ZN23AMDRadeonX6000_AMDHWVMM15createVMContextEP27AMDRadeonX6000_AMDAccelTask
@@ -297,7 +297,7 @@ static_assert(kVmCtxVmptCtlOff + kVmptBlockAddrOff + sizeof(uint64_t) <= kVmCtxO
 static_assert(kVmCtxTaskOff + sizeof(void *) <= kVmCtxObjSize,
               "the task pointer must lie inside AMDHWVMContext (0x158 bytes)");
 
-// 0.0.252 — AMDHWVMContext::unmapVA, THE WITHDRAWAL POINT for increment (iii).
+// AMDHWVMContext::unmapVA, THE WITHDRAWAL POINT for increment (iii).
 //
 // established that the root page is handed back to Apple's arena BEFORE
 // releaseVMContext (VMM slot 41) ever runs, which kills withdrawing at slot 41 and
@@ -355,7 +355,7 @@ static_assert(kVmCtxTaskOff + sizeof(void *) <= kVmCtxObjSize,
 // Apple holds no CTL child record for an entry we poked directly into the page, so
 // it can never follow it and never free our block. Only the root page itself goes
 // back to the arena - which is precisely what the withdrawal exists to survive.
-// 0.0.252 — THE HOOKED SLOT AND THE ANCHOR SWAP PLACES. retracted's
+// THE HOOKED SLOT AND THE ANCHOR SWAP PLACES. retracted's
 // mechanism: pageOffPD is not on a client context's teardown path at all, and the
 // real path is unmapVA (slot 37) -> unmapVMPT -> freeVmBlock. So slot 37 is now
 // what we replace, and slot 38 - whose bytes are equally confirmed - is what we
@@ -367,7 +367,7 @@ static constexpr uintptr_t kUnmapVAPageOff     = 0x542;
 static constexpr uintptr_t kVmCtxAnchorPageOff = 0x818;
 static constexpr long      kVmCtxDeltaAnchorToHook = 0x2d6;  // 0xbe12818 - 0xbe12542
 
-// 0.0.257 — mapVA, THE ARM POINT, and it is the slot immediately BELOW unmapVA.
+// mapVA, THE ARM POINT, and it is the slot immediately BELOW unmapVA.
 //
 // Verified the way slot 37 was verified and NOT by segment arithmetic, which is what
 // got wrong: the slot-36 raw word `f0 20 e1 4b 00 00 40 00` occurs EXACTLY ONCE
@@ -854,7 +854,7 @@ static void *hook_newMMHub(void *self) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.247 — VMM slots 40/41 in OBSERVE-ONLY mode. MILESTONE 3 step 4: the
+// VMM slots 40/41 in OBSERVE-ONLY mode. MILESTONE 3 step 4: the
 // read-only boot notes/an internal review note.1 requires BEFORE increment
 // (iii)'s single 8-byte root PDE write.
 //
@@ -910,19 +910,19 @@ struct VmCtxObs {
     uint64_t rootAtRelease;
     uint32_t seq;            // creation order, so the log can be read as a sequence
     uint32_t state;          // 0 free, 1 live, 2 released
-    uint32_t relSeq;         // 0.0.248: WHICH release this was (gVmCtxReleases at slot 41)
-    uint32_t createsAtRelease; // 0.0.248: gVmCtxCreates at that instant — the ORDERING record
-    // 0.0.250/0.0.252 — the teardown withdrawal and the root write, per context.
+    uint32_t relSeq;         // WHICH release this was (gVmCtxReleases at slot 41)
+    uint32_t createsAtRelease; // gVmCtxCreates at that instant — the ORDERING record
+    // The teardown withdrawal and the root write, per context.
     void    *vtPatched;       // the vtable COPY we installed on this object, or null
     uint64_t rootWritten;     // the EXACT entry we wrote into root[511]; 0 = we wrote none
     uint64_t rootPageAtWrite; // the root page we wrote it into, cached at write time
     uint32_t wrote;           // 1 once the write landed for this context
     uint32_t withdrawn;       // 1 once the teardown hook withdrew it (idempotent)
     uint32_t unmapFires;      // how many times unmapVA (slot 37) fired for this context
-    uint32_t mapFires;        // 0.0.257: how many times mapVA (slot 36) fired for it
-    int      pid;             // 0.0.276: the process whose thread created it (createVMContext runs there)
+    uint32_t mapFires;        // How many times mapVA (slot 36) fired for it
+    int      pid;             // The process whose thread created it (createVMContext runs there)
     char     pname[20];
-    // 0.0.356 (review change 3) — THE BLOCK-CLEAR WITNESS, recorded by the mapVA hook
+    // (review change 3) THE BLOCK-CLEAR WITNESS, recorded by the mapVA hook
     // at the instant this context's root page APPEARED (ctx+0x98+0x20 zero -> non-zero):
     // the page, and root[0] as it read then. rootwrite_guard_check's G5 requires root[0]
     // to have been ZERO then and to be a live arena PDE now; only the PTEPDE that follows
@@ -932,7 +932,7 @@ struct VmCtxObs {
     uint32_t xEnt0Read;       // and root[0] was read at it (0 = the MM window refused)
     uint64_t xRoot;           // the root page that appeared
     uint64_t xEnt0;           // root[0] at that instant
-    // 0.0.374 — WHOSE TLB WAS INVALIDATED FOR THE ENTRY CURRENTLY STANDING, AND WHETHER IT
+    // WHOSE TLB WAS INVALIDATED FOR THE ENTRY CURRENTLY STANDING, AND WHETHER IT
     // ACKNOWLEDGED. Every path that puts our entry into root[511] writes this pair (rootwrite_arm_context
     // and hook_unmapVA's re-arm); the withdrawal clears the ack because nothing of ours is standing. ZERO
     // IN EITHER FIELD MEANS NOT KNOWN, and every reader must treat not-known as NOT ACKNOWLEDGED - the
@@ -942,7 +942,7 @@ struct VmCtxObs {
     // in a different call with no RootArmExtra in hand.
     uint32_t tlbVmidAtWrite;  // the VMID passed to navi48_gmc_flush_tlb_vmid for the standing entry
     uint32_t tlbAckAtWrite;   // 1 iff that invalidate returned true (its engine-17 ACK bit was observed)
-    // 0.0.384 — THE DEFERRED WITHDRAWAL. A withdrawal REQUESTED by an unmapVA that arrived while a
+    // THE DEFERRED WITHDRAWAL. A withdrawal REQUESTED by an unmapVA that arrived while a
     // committed frame was in flight, and not yet performed. It is a REQUEST, not a state of the page: root[511]
     // still holds our entry while this is 1, which is the whole point. Cleared the moment the request is applied,
     // and also when the record is retired because Apple freed the page under a deferral. All four are written and
@@ -952,7 +952,7 @@ struct VmCtxObs {
     uint32_t ksDeferFires;    // how many unmap fires were deferred since the request was recorded
     uint32_t ksDeferAtFire;   // the fire number (e->unmapFires) at which the FIRST deferral was recorded
     uint64_t ksDeferAtUs;     // the flight's start stamp at that instant, for the time-in-flight arithmetic
-    // 0.0.423 (KEYSTONE-A-PRIME) — THE PER-CONTEXT "AN UNMAP THAT DID NOT DECIDE DEFER" MARKER. hook_unmapVA
+    // (KEYSTONE-A-PRIME) THE PER-CONTEXT "AN UNMAP THAT DID NOT DECIDE DEFER" MARKER. hook_unmapVA
     // increments it at ENTRY, before it reads the flight ring (C5 part 1, gKsRing) or decides anything. A call that
     // decides DEFER clears NOTHING, so
     // it RELEASES it at once (n48_ks_withdraw_hold == 0); every other call holds it and releases it on its one exit,
@@ -960,11 +960,11 @@ struct VmCtxObs {
     // wait) and RE-READS it, with root[511], AFTER its four walks.: arm26's keystone ran while hook_unmapVA was
     // inside a withdrawal, so a write there would leave our PDE in Apple's table during Apple's own unmapVA. Accessed
     // only with __ATOMIC_SEQ_CST.
-    // 0.0.418 (E4): a COUNTER, not a flag — two overlapping unmaps of one context must both be visible, so the first to
+    // (E4) a COUNTER, not a flag — two overlapping unmaps of one context must both be visible, so the first to
     // finish leaves it non-zero while the second is still in its window. The decrement is saturating (never below zero).
     uint32_t ksWithdrawing;
 };
-// 0.0.248 — widened for the TWO-CLIENT observe boot. One Metal client used
+// Widened for the TWO-CLIENT observe boot. One Metal client used
 // SIX of these in r84/r85 and released none of them, so a second client could
 // overflow a 16-entry table and lose exactly the context the boot exists to watch;
 // a released entry is never reclaimed either (state stays 2 on purpose, so the
@@ -1146,7 +1146,7 @@ static VmCtxObs *vmctx_claim(void) {
     return nullptr;
 }
 
-// 0.0.249 — r86 measured Apple REUSING a freed AMDHWVMContext allocation at
+// R86 measured Apple REUSING a freed AMDHWVMContext allocation at
 // the SAME address: create #5 and create #6 were both ctx 0xffffff86a99e8580, with
 // different AMDAccelTasks and a release between them. A released entry keeps its slot
 // on purpose (the history is the evidence), so a match on the pointer ALONE found the
@@ -1168,7 +1168,7 @@ static VmCtxObs *vmctx_find(void *ctx) {
     return released;
 }
 
-// 0.0.249 — how many times a NEW context arrived at the address of one we already
+// How many times a NEW context arrived at the address of one we already
 // have a record for. r86 measured this happening; counting it turns "Apple reuses
 // context pointers" from an anecdote into a rate, and any guard keyed on a pointer
 // has to survive it.
@@ -1186,7 +1186,7 @@ static bool vmctx_read_root(const VmCtxObs &e, uint64_t &rootOut, const char **w
         why = "not live";
     else if (reinterpret_cast<uintptr_t>(e.ctx) < kKernelHalfBase)
         why = "ctx is not a kernel address";
-    // 0.0.250: the vtable may legitimately be OUR COPY now. patch_vmctx installs a
+    // The vtable may legitimately be OUR COPY now. patch_vmctx installs a
     // patched duplicate on every context we record, so that AMDHWVMContext slot 37
     // (unmapVA, 0.0.252) reaches our hook. Accept either the vtable seen at create or
     // the copy installed on THIS record - anything else is still a recycled object,
@@ -1204,7 +1204,7 @@ static bool vmctx_read_root(const VmCtxObs &e, uint64_t &rootOut, const char **w
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.252 — AMDHWVMContext slot 37 (unmapVA): THE WITHDRAWAL POINT, and in this
+// AMDHWVMContext slot 37 (unmapVA): THE WITHDRAWAL POINT, and in this
 // build an OBSERVER THAT WRITES NOTHING.
 //
 // The whole of increment (iii) turns on this hook existing. Our root PDE lives in
@@ -1243,7 +1243,7 @@ static bool vmctx_read_root(const VmCtxObs &e, uint64_t &rootOut, const char **w
 static uint64_t vmib_to_vram_off(uint64_t addr, uint64_t fbStart, uint64_t vramSize,
                                  bool &okOut);
 
-// 0.0.257 — THE ARM, as one function with two callers.
+// THE ARM, as one function with two callers.
 //
 // Declared here and defined far below beside `rootwrite`, the same idiom
 // vmib_to_vram_off above uses, because the mapVA hook needs it thousands of lines
@@ -1256,8 +1256,8 @@ static uint64_t vmib_to_vram_off(uint64_t addr, uint64_t fbStart, uint64_t vramS
 // two-call high-dword-first write when `perform` and every guard passes. Returns the
 // guard number that refused, or kRootWriteOk (0) when the write was made.
 struct VmCtxObs;
-struct RootArmExtra;   // 0.0.356: the owner-selected verb mode's extra inputs, defined with the arm
-// 0.0.259: `fromHook` carries the identity evidence the verb does not have - the
+struct RootArmExtra;   // The owner-selected verb mode's extra inputs, defined with the arm
+// `fromHook` carries the identity evidence the verb does not have - the
 // mapVA zero -> non-zero transition proves Apple's lazy allocator handed this page to
 // this context inside that very call. Only that path may re-adopt a stale entry. This
 // declaration MUST match the definition's arity: an earlier version of this change left
@@ -1278,15 +1278,15 @@ static uint32_t gUnmapSlotReadFail{ 0 };   // MM-window refusals reading root[51
 static uint32_t gWithdrawals      { 0 };   // root entries withdrawn at teardown
 static uint32_t gWithdrawRefusals { 0 };   // G7 refusals: the slot no longer held our value
 static uint32_t gWithdrawLogged   { 0 };
-// 0.0.253 — the re-arm half. r89 measured the root SURVIVING 10 of 11 unmaps,
+// The re-arm half. r89 measured the root SURVIVING 10 of 11 unmaps,
 // so these are the counters of the common path, not of an exceptional one.
 static uint32_t gRearms           { 0 };   // entries put back after a surviving unmap
 static uint32_t gRearmRefusals    { 0 };   // the page survived but the slot was not reclaimable
 static uint32_t gRearmSkippedFreed{ 0 };   // Apple freed the root: nothing to put back (intended)
 static uint32_t gRearmLogged      { 0 };
-static uint32_t gSlotTlbNoAck     { 0 };   // 0.0.356: withdraw/re-arm invalidates that got NO ACK
+static uint32_t gSlotTlbNoAck     { 0 };   // Withdraw/re-arm invalidates that got NO ACK
 static void    *gOrigUnmapVA      { nullptr };
-// 0.0.257 — the ARM POINT. r91 proved the arm cannot be placed from a
+// The ARM POINT. r91 proved the arm cannot be placed from a
 // step list: the root does not exist until Apple's lazy allocation runs inside mapVA,
 // and the register naming it is programmed later still by SDMA our takeover releases.
 // So we arm from AMDHWVMContext::mapVA (vtable slot 36, byte 0x120 -> 0xbe120f0), on
@@ -1298,7 +1298,7 @@ static uint32_t gArmed            { 0 };   // arms all six guards permitted
 static uint32_t gArmRefused       { 0 };   // arms a guard refused
 static uint32_t gArmLastGuard     { 0 };   // the guard number that refused most recently
 static uint32_t gArmSkippedCap    { 0 };   // arms declined because the global cap was reached
-// 0.0.259: re-adoption of a stale entry, counted apart from a clean arm so a run
+// Re-adoption of a stale entry, counted apart from a clean arm so a run
 // that adopted can never be mistaken for one that armed into a zeroed slot.
 static uint32_t gAdopted          { 0 };
 static uint32_t gAdoptRefused     { 0 };
@@ -1313,13 +1313,13 @@ static constexpr unsigned kArmMaxContexts = 8;
 // line below is deliberately NOT, because it is bounded to once per context by
 // construction and it is the whole measurement.
 //
-// 0.0.264: raised 12 -> 64. The site review could not say whether mapVA fires in
+// Raised 12 -> 64. The site review could not say whether mapVA fires in
 // the ~2.0 s window because r98 logged EXACTLY 12 `mapva:` lines - the cap was reached, so
 // twelve was a lower bound presented where a total was needed. The ring is now 2 MiB
-// (0.0.263), not 512 KiB, so the reason the cap was this tight is gone. The counters are
+// , not 512 KiB, so the reason the cap was this tight is gone. The counters are
 // ALSO surfaced in an out-param now, because a raised cap is still a cap and only the
 // counter is a total.
-// 0.0.383 (run `arm10`): raised 64 -> 384. PURE LOG CAP - it gates nothing but HWLOG emission
+// (run `arm10`) raised 64 -> 384. PURE LOG CAP - it gates nothing but HWLOG emission
 // (gUnmapLogged / gWithdrawLogged / gRearmLogged / gMapLogged); no counter, no ledger action and no
 // control-flow decision reads it. `arm9` EXHAUSTED it at judged frame 18, so the ~5-7 ctx-5 unmaps
 // between f18 and the f23 ask were UNOBSERVED and any one of them covering 0x400800000 would have
@@ -1350,7 +1350,7 @@ static void root_page_census(uint64_t rootOff, uint32_t &validOut, uint32_t &non
 // 0 nothing below reads, writes or calls anything the default path did not.
 static volatile uint32_t gXdDescPort { 0u };
 static volatile uint32_t gXdDpEpoch  { 0u };
-// 0.0.380 — THE TWO LEDGER-CORRECTNESS SWITCHES, BOTH OFF BY DEFAULT, so a run can A/B them against today's
+// THE TWO LEDGER-CORRECTNESS SWITCHES, BOTH OFF BY DEFAULT, so a run can A/B them against today's
 // behaviour. They are ONE unit (gfx_desc_port.h): an exact drop without the key keeps the WRONG entry when Apple re-maps a VA
 //, and the key without the exact drop has nothing left to answer about (arm9: the ledger is EMPTY, 255 of 256 judged
 // frames, because the unmap drops wholesale -). Throwing either moves the epoch, so the ledger starts empty under the new
@@ -1362,14 +1362,14 @@ static volatile uint32_t gXdDpEpoch  { 0u };
 //                                  at the ask (no walk is paid) and the answer is the old (ctx, VA, mode) one.
 static volatile uint32_t gXdDlExact { 0u };
 static volatile uint32_t gXdDlPgKey { 0u };
-// 0.0.394 — KEEP ACROSS A COVERING UNMAP, `accel gfxneuter 29 | M << 8` (M 1 on, M 2 off, `29` alone
+// KEEP ACROSS A COVERING UNMAP, `accel gfxneuter 29 | M << 8` (M 1 on, M 2 off, `29` alone
 // reads). OFF BY DEFAULT AND OFF AT BOOT. It is the third ledger-correctness switch and it is meaningful only with 17 on
 // (the exact drop gives it a range to keep by) and 18 on (the physical-page key is what decides a kept entry at the ask).
 // The ledger reads the flag from `n48_dl.keep` (set from this verb in the branch below), so the locked drop AND the deferred
 // drain honour it without a new argument at either call site. While it is 0 nothing in the ledger reads it and the drop and
 // the classification are 0.0.393's line for line.
 static volatile uint32_t gXdDlKeep { 0u };
-// 0.0.382 — THE DEFERRED DRAIN, `accel gfxneuter 21 | M << 8` (M 1 on, M 2 off, `21` alone reads). OFF BY DEFAULT.
+// THE DEFERRED DRAIN, `accel gfxneuter 21 | M << 8` (M 1 on, M 2 off, `21` alone reads). OFF BY DEFAULT.
 //'s two switches are provably useless without it: arm9's own dpled841 column shows the one entry fed at f1 under `ep 2`,
 // f15 still `ep 2`, f22 already `ep 4`, and the FIRST ask at f23 - and n48_dl_sync runs at the TOP of gfxsrc_decide_frame,
 // before the target walk and before any ask. The epoch therefore clears that entry BEFORE the exact-range rule is ever
@@ -1406,13 +1406,13 @@ static volatile uint32_t gXdRpOkCarryOn { 0u };
 static volatile uint32_t gXdResProvLin { 0u };
 static struct { uint64_t ev[N48_RP_LINEV_N]; uint64_t clamps; } gXdLinS {};
 static void gfxsrc_rp_ws_gone();   // with the ledger, below: WindowServer's binding was dropped
-// 0.0.362: WindowServer's binding is dropped the moment its bound context's root is freed (unmapVA) or the context
+// WindowServer's binding is dropped the moment its bound context's root is freed (unmapVA) or the context
 // is released - defined with the identity (ws_ident.h), below the GFX source hook's other state.
 static void ws_note_gone(uint32_t seq, void *ctx, const char *where);
-static void ws_vmib_line(uint64_t va);   // 0.0.362: `vmib` also resolves the VA through WindowServer's OWN root (by owner)
+static void ws_vmib_line(uint64_t va);   // `vmib` also resolves the VA through WindowServer's OWN root (by owner)
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// 0.0.384 — THE KEYSTONE WITHDRAWAL'S IN-FLIGHT DEFERRAL. OFF BY DEFAULT; the rule is gfx_keystone.h's
+// THE KEYSTONE WITHDRAWAL'S IN-FLIGHT DEFERRAL. OFF BY DEFAULT; the rule is gfx_keystone.h's
 // n48_ksd_eval, which is pure and host-tested with planted defects. Everything here is storage, plumbing and logging.
 //
 // `accel gfxneuter 22 | M << 8` — M 1 on, M 2 off, `22` alone reads it. 17/18/19/20/21 are taken, so
@@ -1430,7 +1430,7 @@ static volatile uint32_t gKsDeferOn { 0u };
 // the run recipe could change by accident.
 static constexpr uint64_t kKsFlightUs = 2000000ull;
 
-// C5 part 1 (an internal design note Q1, gfx_flightring.h) — THE FLIGHT RING, REPLACING THE SINGLE KSTONE
+// C5 part 1 — THE FLIGHT RING, REPLACING THE SINGLE KSTONE
 // FLIGHT RECORD (0.0.384-0.0.431's `gKsFlight`/`gKsFlightSaved`). Written ONLY by gfxsrc_commit_try, which PUSHES a
 // PENDING entry at the exact instant the COMMIT gate answers N48_CM_OK for a live rewrite (the same instant that
 // already stamps gXdShotSpentUs) — BEFORE the keystone runs, preserving KEYSTONE-A-PRIME's "stamp before the marker
@@ -1442,7 +1442,7 @@ static constexpr uint64_t kKsFlightUs = 2000000ull;
 // it (-> RETIRED) the instant it reads OURS; hook_unmapVA's deferral defers while ANY entry is still PENDING/
 // COMMITTED/NOT_RUN and within its own bound, and may withdraw once every one of them has retired or expired.
 static n48_fr_ring gKsRing {};
-// build 0.0.522 (switch 76, gfx_spill.h): the spill tier's slice table, beside the flight ring its lifecycle follows (declared
+// (switch 76, gfx_spill.h) the spill tier's slice table, beside the flight ring its lifecycle follows (declared
 // here so the ring's retirement paths - the judged-frame poll and ks_eop_at_expiry - can hand it their verdicts; the rest of the
 // switch lives beside gUnitPool).
 static n48_sp_table gSpill {};
@@ -1452,12 +1452,12 @@ static n48_sp_table gSpill {};
 // refused fence can never be answered by an earlier one's sticky latch) and the `kstone-defer` report lines, which
 // named the single flight by its token seq. Never cleared (there is always "a most recent flight" once any commit has
 // ever been marked COMMITTED this boot, exactly as `gKsFlight.seq` was never cleared either).
-// 0.0.446 ( fix (1)): written ONLY at the COMMIT mark (hook_gfxCommitIB, n48_fr_commit_mark - the keystone
+// (fix (1)) written ONLY at the COMMIT mark (hook_gfxCommitIB, n48_fr_commit_mark - the keystone
 // proved the frame will run), no longer at the push. Through 0.0.445 it was written at the push (PENDING, before the
 // keystone), so a keystone-refused frame's seq was named "the newest flight" and's falsifier could fire falsely.
 static uint32_t gKsLastFlightSeq { 0u };
 
-// C5 part 2 (an internal design note Q2) — "A FENCE READ CHANGED BUT NOT OURS" (corrupted), for the flight
+// C5 part 2 — "A FENCE READ CHANGED BUT NOT OURS" (corrupted), for the flight
 // ring's own per-entry poll (never the legacy single-record poll, which already has its own `ever`/`revert_poll`
 // latch). Counted at the ring poll loop below when a poll reads a NON-ZERO value that does not match the entry's
 // own `want` on an entry that has not yet retired - the ring's per-entry state does not keep a sticky "ever
@@ -1477,7 +1477,7 @@ static struct {
     uint64_t windows;         // withdrawal windows instrumented (a clear happened and we read the fault status)
     uint64_t latchedInWindow; // windows in which the fault status went from ZERO to non-zero
     uint32_t lines;           // log budget for the per-fire deferral lines
-    // C5 part 2 (an internal design note Q2, build 0.0.460) — A WITHDRAWAL THAT HAPPENED WHILE THE FLIGHT
+    // C5 part 2 — A WITHDRAWAL THAT HAPPENED WHILE THE FLIGHT
     // RING STILL SHOWED A LIVE ENTRY: `kdArmed && !deferNow` (the withdrawal write below actually ran) with
     // `n48_fr_any_live(&gKsRing)` true at the SAME scan the verdict was computed from, and the verdict itself one
     // of NOW_TIMEOUT/NOW_TORN/NOW_OFF - i.e. we withdrew NOT because the ring was clean (NOW_EOP/NOW_NOT_IN_FLIGHT)
@@ -1491,7 +1491,7 @@ static constexpr uint32_t kKsDeferLogCap = 64u;
 // hook_unmapVA sits ~13400 and ~14900 lines above them respectively and this is the only way to reach them.
 static uint64_t drain_now_us();
 static uint32_t vm_fault_read(uint32_t *lo, uint32_t *hi, uint32_t *alo, uint32_t *ahi);
-// C5 part 1 (an internal design note Q1) — hook_unmapVA's OWN "was the committed frame's end of pipe
+// C5 part 1 — hook_unmapVA's OWN "was the committed frame's end of pipe
 // observed" question is now the flight ring's (gKsRing, gfx_flightring.h): a RETIRED entry's own fence, not a
 // single sticky latch. The old accessor this comment used to declare (`ks_eop_seen`, gXdF828.committed && ever)
 // had no caller left once hook_unmapVA, gfxsrc_ts_after_slot and ks_defer_line all moved to the ring, and was
@@ -1505,16 +1505,16 @@ static void ks_defer_line(const char *how);   // the three-line read-out (below,
 // true (print) whenever no continuous arm is live - one-shot and DECIDE boots print exactly as 0.0.472.
 static bool xd_cont_apply_line();
 static bool xd_cont_refusal_line();
-// build 0.0.498 — SWITCH 65 (end of pipe asked at the deferral's expiry). The switch and the check are defined
+// SWITCH 65 (end of pipe asked at the deferral's expiry). The switch and the check are defined
 // beside gXdContLog (~17100 lines below: gXdLock, gXdShot and the arm's logging state live there); declared here because
 // hook_unmapVA is where the expiry is decided.
 static volatile uint32_t gKsEopExpOn { 0u };   // switch 65; OFF at boot
 static void ks_eop_at_expiry(const void *self, uint32_t ctxSeq, uint32_t fire, uint32_t *kdv, uint32_t *anyLive,
                              uint64_t *nowUs, uint32_t *nowOk, uint32_t *blkSeq, uint64_t *blkAtUs);
 
-// 0.0.418 (an internal design note, E4) — THE WITHDRAWAL MARKER IS A COUNTER, AND THIS IS ITS DECREMENT.
+// (E4) THE WITHDRAWAL MARKER IS A COUNTER, AND THIS IS ITS DECREMENT.
 // hook_unmapVA holds no lock from its clear of root[511], through Apple's unmapVA, to its re-arm, so two overlapping
-// unmaps of one context are possible. As a flag (0.0.411), the second call's set was undone by the FIRST call's clear
+// unmaps of one context are possible. As a flag, the second call's set was undone by the FIRST call's clear
 // and the keystone was let into the second call's window. The counter's increment is one atomic fetch_add at the set
 // site; the decrement is this saturating compare-exchange loop, which never goes below zero (n48_ks_withdraw_leave).
 // The predicate the keystone refuses on is n48_ks_withdrawing: NON-ZERO, so two overlapping withdrawals both count.
@@ -1529,7 +1529,7 @@ static void ks_withdraw_leave_atomic(uint32_t *p)
 }
 
 // =====================================================================================================================
-// build 0.0.524 (an internal design note items 2-3) — SWITCH 79 (`t0src`, default OFF): THE MAP AND UNMAP RINGS.
+// SWITCH 79 (`t0src`, default OFF): THE MAP AND UNMAP RINGS.
 // hook_mapVA records one entry AFTER Apple's mapVA returned (C3); hook_unmapVA records one at its ENTRY. Only for contexts we
 // recorded (both hooks' scope checks run first, unchanged). READ-ONLY: the two note functions read their arguments, the uptime, the
 // judged-frame count and - through kernel-pointer checks on the object, its vtable, its metaclass and the name -
@@ -1570,7 +1570,7 @@ static __attribute__((noinline)) void t0src_unmap_note(uint32_t ctxSeq, uint64_t
 }
 
 // =====================================================================================================================
-// build 0.0.526 — ITEM 1: THE MARKER WINDOW, TIMED (LOG-ONLY, UNCONDITIONAL), AND SWITCH 81.
+// ITEM 1: THE MARKER WINDOW, TIMED (LOG-ONLY, UNCONDITIONAL), AND SWITCH 81.
 // hook_unmapVA claims a slot of gMkh right after its marker fetch_add (kswin_enter: the slot's `holder` field is the thread's
 // MARKER-HOLDER FLAG), times its parts into the slot (kswin_mark / kswin_part), clears the flag right before each release of the
 // marker (kswin_unhold) and, right after that release, reads and frees the slot and records the window (kswin_end). The MM
@@ -1639,13 +1639,13 @@ static __attribute__((noinline)) void kswin_report_line()
 }
 static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     typedef uint64_t (*Fn)(void *, uint64_t, uint64_t);
-    // build 0.0.541 (switch 98, gfx_wc98.h): FIRST, for ANY context: a remap is in flight from here to EVERY return (RAII).
+    // (switch 98, gfx_wc98.h) FIRST, for ANY context: a remap is in flight from here to EVERY return (RAII).
     const Wc98Remap<N48_WC_B_UNMAP_IN, N48_WC_B_UNMAP_OUT> wcRemap;
 
-    // build 0.0.527 (an internal design note item 4; gfx_sk82.h): every unmapVA, of ANY context, before the scope check - a
+    // (gfx_sk82.h) every unmapVA, of ANY context, before the scope check - a
     // switch-82 entry whose VA overlaps [va, va + size) is no longer trusted (size 0 = all). ONE load while 82 was never ON.
     if (gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_UNMAP, va, size);
-    if (gN48D84Live) navi48_d84_unmap(va, size);   // build 0.0.529 (CG84.md item 7): a switch-84 key whose VA overlaps (size 0 = all)
+    if (gN48D84Live) navi48_d84_unmap(va, size);   // (CG84.md item 7) a switch-84 key whose VA overlaps (size 0 = all)
     VmCtxObs *e = vmctx_find(self);
     // SCOPED, and this is the first thing that happens: a context we never recorded
     // at slot 40 is none of our business. unmapVA is a HOT path - every client unmap
@@ -1654,7 +1654,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     if (!e || e->state != 1)
         return reinterpret_cast<Fn>(gOrigUnmapVA)(self, va, size);
 
-    // 0.0.423 (KEYSTONE-A-PRIME) — THE "AN UNMAP THAT DID NOT DECIDE DEFER" MARKER, SET FIRST.: this
+    // (KEYSTONE-A-PRIME) THE "AN UNMAP THAT DID NOT DECIDE DEFER" MARKER, SET FIRST.: this
     // call holds no lock from its clear of root[511], through Apple's unmapVA, to its re-arm, so the COMMIT-time
     // keystone on another thread could run inside that window and write our PDE during Apple's unmap. The marker closes
     // that window to the keystone: it is set HERE, before the flight ring is read (below) or anything is decided. A
@@ -1662,7 +1662,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // frame nothing threatens; every other call holds it to the ONE exit below the scope check (the final
     // `return rc`), after the withdraw/re-arm/free/refusal branches have all converged. 0.0.411 held it for every
     // call; the release below (n48_ks_withdraw_hold / `held`) is the whole of option A′.
-    // 0.0.418 (E4): IT IS A COUNTER, NOT A FLAG. Two overlapping unmaps of one context are possible on this lock-free
+    // (E4) IT IS A COUNTER, NOT A FLAG. Two overlapping unmaps of one context are possible on this lock-free
     // span, and as a flag the first call to finish cleared the second call's marker early. The increment is an atomic
     // fetch_add and each release is ks_withdraw_leave_atomic, which never goes below zero.
     // FULL BARRIER: __ATOMIC_SEQ_CST, the same family the file already uses (__atomic_thread_fence with ACQUIRE/RELEASE
@@ -1671,14 +1671,14 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // consults the BOUND context's record, so that exit is neither marked nor cleared.
     __atomic_fetch_add(&e->ksWithdrawing, 1u, __ATOMIC_SEQ_CST);
     if (gT0On) t0src_unmap_note(e->seq, va, size);   // build 0.0.524 item 3 (switch 79): at ENTRY (after the marker is SET FIRST), read-only
-    navi48_c88_unmap(e->seq, va, size);   // build 0.0.546: a clock88w watch on this range dies (log only; one load unset)
-    // build 0.0.526 (items 1 and 5): the marker-holder flag SET and the window's clock started, AFTER the fetch_add and
+    navi48_c88_unmap(e->seq, va, size);   // A clock88w watch on this range dies (log only; one load unset)
+    // (items 1 and 5) the marker-holder flag SET and the window's clock started, AFTER the fetch_add and
     // before this call's first MM-window access (the deferral's expiry poll, the entry read). Log-only; 0 = the table was full.
     uint32_t kwTok = kswin_enter();
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-    // 0.0.384 — MAY THIS WITHDRAWAL BE TAKEN NOW, OR IS A COMMITTED FRAME STILL IN FLIGHT?
-    // 0.0.423: MOVED HERE, directly after the marker's increment, so a call that decides DEFER can release
+    // MAY THIS WITHDRAWAL BE TAKEN NOW, OR IS A COMMITTED FRAME STILL IN FLIGHT?
+    // MOVED HERE, directly after the marker's increment, so a call that decides DEFER can release
     // the marker before it pays the entry sample and the root[511] read below. It reads only `e->wrote`/`withdrawn` and
     // the flight ring (C5 part 1, gKsRing), so it needs nothing computed below it.
     //
@@ -1705,7 +1705,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // MM-window reads and the TLB invalidate this path already pays. n48_fr_defer_verdict reads no entry when
     // `kdArmed` is 0, and answers OFF immediately when the switch is 0, so leaving the clock unread decides nothing.
     //
-    // C5 part 1 (an internal design note Q1, gfx_flightring.h) — ITEM 4: "DEFERS while ANY entry is live and
+    // C5 part 1 — ITEM 4: "DEFERS while ANY entry is live and
     // within its bound; may WITHDRAW only when EVERY entry has retired by its own fence, or on the [per-entry]
     // timeout." n48_fr_defer_verdict asks that of the WHOLE ring and answers one of n48_ksd_eval's own N48_KSD_*
     // verdicts, so every existing reader of `kdv` below (n48_ksd_defer, n48_ksd_name) is unchanged. At exactly one
@@ -1715,12 +1715,12 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     uint32_t kdNowOk = 0u, kdEop = 0u, kdBlockingSeq = 0u;
     uint64_t kdNowUs = 0ull, kdBlockingAtUs = 0ull;
     uint32_t kdv = N48_KSD_NOW_NOTHING;
-    // C5 part 2 (an internal design note Q2) — CAPTURED for the continuous build's own "withdrawal inside a
+    // C5 part 2 — CAPTURED for the continuous build's own "withdrawal inside a
     // flight" stop below; read-only, exactly like every other use of this presence scan on this path (see the
     // comment on n48_fr_any_live's call just below: it is never depended on for the WITHDRAW/DEFER decision
     // itself, only here as a REPORTING signal, same footing as gKsD's other counters).
     uint32_t kdAnyLiveAtScan = 0u;
-    // build 0.0.498 — SWITCH 65, LATCHED ONCE FOR THIS CALL (this deferral decision): the expiry check below reads
+    // SWITCH 65, LATCHED ONCE FOR THIS CALL (this deferral decision): the expiry check below reads
     // this one value, never the switch's global again.
     const uint32_t ks65 = gKsEopExpOn ? 1u : 0u;
     if (kdArmed) {
@@ -1730,7 +1730,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
         // THIS thread observes at least what the writer thread's own release fence (at the push, and at every later
         // transition) had published by the time this thread's most recent synchronising read happened.
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        // 0.0.444 (an internal review note (B) item 2, Q1 route 1) — THE RING SCAN RUNS BEFORE THE CLOCK IS READ, not
+        // (an internal review note (B) item 2, Q1 route 1) THE RING SCAN RUNS BEFORE THE CLOCK IS READ, not
         // after. 0.0.443 read `drain_now_us()` here FIRST and scanned the ring inside n48_fr_defer_verdict SECOND,
         // so a push landing in between (a commit's gate stamp, on the OTHER thread) could hand the verdict a
         // `now_us` OLDER than that brand-new entry's own `at_us` - a future stamp purely from the reading order.
@@ -1747,7 +1747,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
         kdNowOk = kdNowUs ? 1u : 0u;
         kdv = n48_fr_defer_verdict(&gKsRing, gKsDeferOn ? 1u : 0u, kdNowOk, kdNowUs, kKsFlightUs,
                                    &kdBlockingSeq, &kdBlockingAtUs);
-        // build 0.0.498 — AT THE DEFERRAL'S EXPIRY, ASK THE FENCE FIRST. With switch 65 ON and the
+        // AT THE DEFERRAL'S EXPIRY, ASK THE FENCE FIRST. With switch 65 ON and the
         // verdict NOW_TIMEOUT, ks_eop_at_expiry reads the owned fence slot of every committed entry past its bound (a pure
         // MM-window read) and retires the ones that read OURS through the ring's own n48_fr_poll_entry, under gXdLock
         // (try-locked; busy = nothing read); if any retired it re-runs the scan, the clock and the verdict above into these
@@ -1761,12 +1761,12 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     const uint32_t deferNow = n48_ksd_defer(kdv);
     if (kdArmed) gKsD.asks++;
     if (kdv == N48_KSD_NOW_TORN) gKsD.torn++;
-    // 0.0.423 (KEYSTONE-A-PRIME) — THE EARLY RELEASE. `n48_ks_withdraw_hold(kdv)` is 0 for the ONE verdict
+    // (KEYSTONE-A-PRIME) THE EARLY RELEASE. `n48_ks_withdraw_hold(kdv)` is 0 for the ONE verdict
     // that leaves root[511] standing (N48_KSD_DEFER) and 1 for every other; a deferring call therefore drops the marker
     // HERE, before the entry read and the MM window, instead of holding it to the exit. Every other call is unchanged:
     // `held` is 1 and the single release at the exit below covers it exactly as 0.0.411's did.
     const uint32_t held = n48_ks_withdraw_hold(kdv);
-    if (!held) kswin_unhold(kwTok);   // build 0.0.526: the flag cleared RIGHT BEFORE the release
+    if (!held) kswin_unhold(kwTok);   // The flag cleared RIGHT BEFORE the release
     if (!held) ks_withdraw_leave_atomic(&e->ksWithdrawing);
     if (!held) kwTok = kswin_end(kwTok, e->seq, e->unmapFires + 1u, kdv);   // ... and the window ends RIGHT AFTER it (answers 0)
 
@@ -1835,10 +1835,10 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
               slotRead ? "read" : "NOT READ - no root, or the MM window refused",
               censusOk ? "read" : "not run", nValid, nNonzero,
               e->wrote ? "an entry" : "NOTHING",
-              // 0.0.356: this line used to end "THIS HOOK WRITES NOTHING - 0.0.252 is
+              // This line used to end "THIS HOOK WRITES NOTHING - 0.0.252 is
               // observation only" unconditionally, true only until 0.0.253 added the withdrawal
               // and re-arm below. An eighth string that lied; it now says what this call will do.
-              // 0.0.384: a NINTH string, for the same reason as the eighth. With the in-flight
+              // A NINTH string, for the same reason as the eighth. With the in-flight
               // deferral on, "this call WITHDRAWS it below" is FALSE on a deferred fire - and a line that says a
               // write happened when none did is the exact instrument failure the project's rules list.
               // The verdict is computed ABOVE this log for no other reason than to keep this sentence true.
@@ -1862,7 +1862,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
         // byte for byte, on the same guard (rootwrite_withdraw_check) - the only thing the deferral ever did was make
         // an EARLIER call skip it. So "applied" means "the first call after the window took the withdrawal it always
         // would have taken", and a reviewer reading this line is reading a LOG, not a second code path.
-        // 0.0.444 (an internal review note (B) item 8) — "THE FLIGHT" IS NAMED BY THE NEWEST PUSH (`gKsLastFlightSeq`),
+        // (an internal review note (B) item 8) "THE FLIGHT" IS NAMED BY THE NEWEST PUSH (`gKsLastFlightSeq`),
         // not the oldest. 0.0.443 named this line's flight by `kdBlockingSeq` (the ring's OLDEST still-live entry),
         // which breaks's own falsifier ("must read the LAST committed seq") the instant a second commit is in
         // flight. The oldest blocking entry is kept as a SECOND field (still useful: it is the one actually still
@@ -1890,7 +1890,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
         }
         if (gKsD.lines < kKsDeferLogCap) {
             gKsD.lines++;
-            // 0.0.444 (item 8): the NEWEST flight (gKsLastFlightSeq) is named beside the oldest still-blocking
+            // The NEWEST flight (gKsLastFlightSeq) is named beside the oldest still-blocking
             // entry (kdBlockingSeq) - see the APPLYING line's comment above for why the oldest alone is wrong.
             HWLOG("kstone-defer: DEFERRED for ctx %p (create #%u, fire #%u) va %#llx size %#llx - %s. root[511] @ "
                   "vram+%#llx is LEFT STANDING at %#018llx: NO clear, NO hdp flush, NO TLB invalidate. Newest flight "
@@ -1902,14 +1902,14 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
                   (unsigned long long)kKsFlightUs, kdEop, e->ksDeferFires);
         }
     }
-    // 0.0.384 — THE IN-WINDOW FAULT-STATUS READ. GCVM_L2_PROTECTION_FAULT_STATUS_LO32 is FIRST-FAULT
+    // THE IN-WINDOW FAULT-STATUS READ. GCVM_L2_PROTECTION_FAULT_STATUS_LO32 is FIRST-FAULT
     // LATCHED, so a single sample inside the window cannot tell a fault that latched THERE from one latched minutes
     // earlier. Two samples can: `open` is taken immediately after the clear + flush + invalidate, `close` just before
     // the re-arm writes the entry back. A transition from ZERO at `open` to non-zero at `close` is the one log line
     // that settles whether PA's write fell INSIDE a withdrawal window or beside one - no second run required.
     // READ-ONLY: vm_fault_read is the ONE reader this kext has, it writes nothing and clears nothing.
     uint32_t fwOpenLo = 0u, fwOpenOk = 0u, fwOpened = 0u;
-    // --- THE WITHDRAWAL (0.0.253), PREDICATE-FREE BY DESIGN.
+    // --- THE WITHDRAWAL, PREDICATE-FREE BY DESIGN.
     //
     // We do not try to guess whether THIS call will free the root. That is decided
     // inside unmapVMPT's recursion at be12481/be12485, after we have already run, and
@@ -1920,9 +1920,9 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // eight bytes we wrote, in the page we wrote them into, while the context still
     // names that page. It can never touch an Apple entry or another client's page.
     //
-    // 0.0.384: `&& !deferNow` is the ONLY change to this condition, and with the switch off n48_ksd_eval cannot
+    // `&& !deferNow` is the ONLY change to this condition, and with the switch off n48_ksd_eval cannot
     // return N48_KSD_DEFER, so `deferNow` is 0 on every path and this reads exactly as 0.0.383's did.
-    // C5 part 2 (an internal design note Q2) — "A WITHDRAWAL INSIDE A FLIGHT". This IS the withdrawal (the
+    // C5 part 2 — "A WITHDRAWAL INSIDE A FLIGHT". This IS the withdrawal (the
     // block below runs); `deferNow` is false (nothing deferred it) yet the ring's own presence scan, taken at the
     // top of this call, still saw a live entry - so this withdrawal did not happen because the ring was clean
     // (NOW_EOP / NOW_NOT_IN_FLIGHT), it happened DESPITE a flight still showing, on one of the three verdicts that
@@ -1949,14 +1949,14 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
             // reverse of the arming order, for the same torn-entry reason.
             const uint32_t zero = 0;
             const uint64_t at = rootOff + (uint64_t)kRingRootSlot * 8u;
-            n48_wc_bump(&gN48WcGen, N48_WC_B_KS_WITHDRAW);   // build 0.0.541 (switch 98): the keystone's root[511] clear
+            n48_wc_bump(&gN48WcGen, N48_WC_B_KS_WITHDRAW);   // (switch 98) the keystone's root[511] clear
             const bool wLo = navi48_vram_write_mm(at, &zero, 1);
             const bool wHi = navi48_vram_write_mm(at + 4, &zero, 1);
             uint32_t b[2] = { 0xffffffffu, 0xffffffffu };
             const bool rb = navi48_vram_read_mm(at, b, 2);
             const uint64_t after = ((uint64_t)b[1] << 32) | b[0];
             const bool hdp = navi48_hdp_flush_now();
-            // 0.0.374 — THE INVALIDATE IS FOR THE VMID THIS ENTRY WAS ARMED ON. Until the 2
+            // THE INVALIDATE IS FOR THE VMID THIS ENTRY WAS ARMED ON. Until the 2
             // was written into the call, exactly as the arm path's was before threaded it; retired the
             // keystone's VMID-2 narrowing, so an entry armed on a non-2 VMID would have been taken down behind a
             // flush of VMID 2's TLB - the wrong TLB, silently. PROVABLY INERT FOR EVERY OTHER ENTRY: every arm
@@ -1972,7 +1972,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
             e->tlbAckAtWrite = 0;
             gWithdrawals++;
             if (!tlb) gSlotTlbNoAck++;
-            // 0.0.384 — THE WINDOW IS NOW OPEN: root[511] is zero, the HDP is flushed and the armed
+            // THE WINDOW IS NOW OPEN: root[511] is zero, the HDP is flushed and the armed
             // VMID's TLB has been told. This is the FIRST of the two fault-status samples; the second is taken at
             // the top of the re-arm below, just before the entry goes back. READ-ONLY, nothing cleared.
             fwOpenOk = vm_fault_read(&fwOpenLo, nullptr, nullptr, nullptr);
@@ -1980,7 +1980,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
             gKsD.windows++;
             if (gWithdrawLogged < kUnmapLogCap) {
                 gWithdrawLogged++;
-                uint32_t gpm = 0, pg = 0;   // 0.0.356: gfx power at THIS write too (read-only)
+                uint32_t gpm = 0, pg = 0;   // Gfx power at THIS write too (read-only)
                 (void)rootwrite_read_rlc_power(gpm, pg);
                 HWLOG("unmapva: WITHDRAWN for ctx %p (create #%u, fire #%u) - root[511] @ "
                       "vram+%#llx cleared LOW dword first (lo %s, hi %s), reads back %#018llx "
@@ -2026,10 +2026,10 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     const bool rootOk2 = vmctx_read_root(*e, rootAtReturn, &why2);
     const bool freedByThisCall = rootOk && rootAtEntry && rootOk2 && rootAtReturn == 0;
     if (freedByThisCall) gUnmapRootFreed++;
-    if (freedByThisCall) ws_note_gone(e->seq, e->ctx, "unmapVA freed its root");   // 0.0.362: a no-op unless it is WindowServer's
+    if (freedByThisCall) ws_note_gone(e->seq, e->ctx, "unmapVA freed its root");   // A no-op unless it is WindowServer's
     else if (rootOk2 && rootAtReturn) gUnmapRootSurvived++;
 
-    // --- RE-ARM (0.0.253). r89 measured this as the COMMON case, not a rare
+    // --- RE-ARM. r89 measured this as the COMMON case, not a rare
     // correction: the root survived 10 of 11 unmaps. rootAtReturn == 0 is Apple's OWN
     // signal that it freed the page inside this call (be1252a zeroes the field
     // downstream of the arena return at be11874), and in that case we do NOTHING -
@@ -2039,7 +2039,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     const uint32_t kwRe = (e->wrote && e->withdrawn) ? 1u : 0u;   // build 0.0.526 item 1 (R): the branch below runs
     kswin_mark(kwTok);
     if (e->wrote && e->withdrawn) {
-        // 0.0.384 — THE SECOND FAULT-STATUS SAMPLE, CLOSING THE WINDOW THIS CALL OPENED. The register
+        // THE SECOND FAULT-STATUS SAMPLE, CLOSING THE WINDOW THIS CALL OPENED. The register
         // is first-fault LATCHED and nothing here clears it, so ONE sample can never say WHEN a fault latched. The
         // PAIR can: ZERO at the open and non-zero at the close means the fault latched INSIDE the window in which
         // root[511] was absent and the TLB had been told so. That is arm3's and arm10's condition, and this line is
@@ -2097,14 +2097,14 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
             const uint32_t hiDw = (uint32_t)(want >> 32);
             const uint32_t loDw = (uint32_t)(want & 0xffffffffull);
             const uint64_t at   = rootOff2 + (uint64_t)kRingRootSlot * 8u;
-            n48_wc_bump(&gN48WcGen, N48_WC_B_KS_ARM);   // build 0.0.541 (switch 98): the keystone's root[511] re-arm
+            n48_wc_bump(&gN48WcGen, N48_WC_B_KS_ARM);   // (switch 98) the keystone's root[511] re-arm
             const bool wHi = navi48_vram_write_mm(at + 4, &hiDw, 1);
             const bool wLo = navi48_vram_write_mm(at,     &loDw, 1);
             uint32_t b2[2] = { 0, 0 };
             const bool rb = navi48_vram_read_mm(at, b2, 2);
             const uint64_t back = rb ? (((uint64_t)b2[1] << 32) | b2[0]) : 0;
             const bool hdp = navi48_hdp_flush_now();
-            // 0.0.374: the same threading as the withdrawal above, and the one that MATTERS most -
+            // The same threading as the withdrawal above, and the one that MATTERS most -
             // this call puts the entry BACK, so whatever it leaves recorded is what the keystone's idempotent
             // (ALREADY) path will later be asked to trust. An entry re-armed behind VMID 2's TLB while bound on
             // VMID 3 used to look, to every reader we had, exactly like a correctly re-armed one.
@@ -2117,7 +2117,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
             if (!tlb) gSlotTlbNoAck++;
             if (gRearmLogged < kUnmapLogCap) {
                 gRearmLogged++;
-                uint32_t gpm = 0, pg = 0;   // 0.0.356: gfx power at THIS write too (read-only)
+                uint32_t gpm = 0, pg = 0;   // Gfx power at THIS write too (read-only)
                 (void)rootwrite_read_rlc_power(gpm, pg);
                 HWLOG("unmapva: RE-ARMED for ctx %p (create #%u, fire #%u) - the root SURVIVED "
                       "this unmap, so root[511] @ vram+%#llx <- %#018llx (high dword %s, then "
@@ -2157,7 +2157,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     kswin_part(kwTok, N48_KW_P_REARM, kwRe);
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-    // 0.0.384 — THE ONE HAZARD THE DEFERRAL ADDS, AND IT IS REPORTED, NEVER SWALLOWED.
+    // THE ONE HAZARD THE DEFERRAL ADDS, AND IT IS REPORTED, NEVER SWALLOWED.
     // We deferred this call's withdrawal and Apple freed the root page INSIDE it. The page has already gone back to
     // Apple's arena with our VALID PDE standing at index 511 and there is nothing left to write to - the withdrawal
     // that would have cleaned it is the one we did not take. UNCONDITIONAL, outside every cap, for the same reason
@@ -2166,7 +2166,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // later fire can write into an address Apple has reallocated - which is exactly what 0.0.253's freed branch does.
     if (freedByThisCall && e->ksDeferPending) {
         gKsD.freedUnderDefer++;
-        // 0.0.444 (item 8): named by the NEWEST flight (gKsLastFlightSeq), with the oldest still-blocking entry
+        // Named by the NEWEST flight (gKsLastFlightSeq), with the oldest still-blocking entry
         // (kdBlockingSeq) as a second field - see the APPLYING line's comment above.
         HWLOG("kstone-defer: *** DEFERRED WITHDRAWAL LOST TO A FREE *** ctx %p (create #%u, fire #%u) - the root page "
               "%#018llx was FREED inside a call whose withdrawal we deferred (recorded at fire #%u, %u fire(s) "
@@ -2210,7 +2210,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
               gUnmapFires, gUnmapRootFreed, gUnmapRootSurvived, gUnmapRootZeroAtEntry);
     }
 
-    // 0.0.423 (KEYSTONE-A-PRIME) — THE MARKER IS RELEASED AT THE ONE EXIT OF THIS HOOK, BUT ONLY WHEN THIS
+    // (KEYSTONE-A-PRIME) THE MARKER IS RELEASED AT THE ONE EXIT OF THIS HOOK, BUT ONLY WHEN THIS
     // CALL HELD IT. There is exactly ONE exit below the scope check above, this return; the withdrawal branch
     // (cleared/refused), the delegate to Apple, the re-arm branch (re-armed / skipped-because-freed / refused) and the
     // deferred-withdrawal-lost-to-a-free branch ALL converge here. A call that decided DEFER released the marker at its
@@ -2218,9 +2218,9 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
     // it HERE, AFTER those branches, so the keystone is refused for the whole clear -> Apple's unmapVA -> re-arm span
     // and is released only once something of ours is standing again (or nothing ever will be). 0.0.411 released it here
     // for every call; the `held` guard is the other half of option A′. __ATOMIC_SEQ_CST matches the set.
-    // 0.0.418 (E4): the decrement is SATURATING — it counts this call out and never goes below zero, so an overlapping
+    // (E4) the decrement is SATURATING — it counts this call out and never goes below zero, so an overlapping
     // unmap that is still inside its window keeps the marker non-zero and the keystone still refused for it.
-    if (held) kswin_unhold(kwTok);   // build 0.0.526: the flag cleared RIGHT BEFORE the release
+    if (held) kswin_unhold(kwTok);   // The flag cleared RIGHT BEFORE the release
     if (held) ks_withdraw_leave_atomic(&e->ksWithdrawing);
     if (held) (void)kswin_end(kwTok, e->seq, e->unmapFires, kdv);   // ... and the window ends RIGHT AFTER it
 
@@ -2228,7 +2228,7 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.257 — AMDHWVMContext slot 36 (mapVA): THE ARM POINT.
+// AMDHWVMContext slot 36 (mapVA): THE ARM POINT.
 //
 // r91 proved the arm cannot be placed from a step list. Three requirements
 // cannot all hold there: the render translate must precede sdmamap (rule 65), our
@@ -2247,13 +2247,13 @@ static uint64_t hook_unmapVA(void *self, uint64_t va, uint64_t size) {
 // G1-G6 run UNCHANGED at that instant. The one check that cannot run here is the
 // verb's "the object's root agrees with the CONTEXT2 register", because CONTEXT2 is
 // routinely still zero at this point. That property is not abandoned: the render
-// path's liveness guard (0.0.256) reads CONTEXT2 and requires root[511] to hold our
+// path's liveness guard reads CONTEXT2 and requires root[511] to hold our
 // PDE before it will drive the rings from our mapping - so agreement is proven by
 // OBSERVATION later, rather than assumed now.
 static uint64_t hook_mapVA(void *self, uint64_t va, void *mem, uint64_t a, uint64_t b,
                            uint64_t flags) {
     typedef uint64_t (*Fn)(void *, uint64_t, void *, uint64_t, uint64_t, uint64_t);
-    // build 0.0.541 (switch 98, gfx_wc98.h): FIRST, for ANY context: a remap is in flight from here to EVERY return (RAII).
+    // (switch 98, gfx_wc98.h) FIRST, for ANY context: a remap is in flight from here to EVERY return (RAII).
     const Wc98Remap<N48_WC_B_MAP_IN, N48_WC_B_MAP_OUT> wcRemap;
 
     VmCtxObs *e = vmctx_find(self);
@@ -2277,7 +2277,7 @@ static uint64_t hook_mapVA(void *self, uint64_t va, void *mem, uint64_t a, uint6
     const char *why2 = "ok";
     const bool idOk = vmctx_read_root(*e, rootAfter, &why2);
 
-    // 0.0.356 (review change 3): THE BLOCK-CLEAR WITNESS. On the root's zero ->
+    // (review change 3) THE BLOCK-CLEAR WITNESS. On the root's zero ->
     // non-zero transition, record the page and what root[0] reads at this instant - BEFORE
     // any arm is attempted, and whatever the arm decides. READ-ONLY: one 8-byte MM-window
     // read, once per root allocation. Apple's clearWithDMA of this page was queued inside
@@ -2322,7 +2322,7 @@ static uint64_t hook_mapVA(void *self, uint64_t va, void *mem, uint64_t a, uint6
               e->wrote ? "an entry" : "NOTHING");
     }
 
-    // 0.0.257 — A GLOBAL CAP, because G1's idempotence is PER CONTEXT.
+    // A GLOBAL CAP, because G1's idempotence is PER CONTEXT.
     //
     // mapVA fires for every context we record, and r89/r91 saw six or seven created per
     // boot, so without this the arm would fire once per context and our entry would land
@@ -2381,7 +2381,7 @@ static bool patch_vmctx(VmCtxObs *e) {
     const uintptr_t hk = reinterpret_cast<uintptr_t>(vt[kUnmapVASlot]);
     const uintptr_t an = reinterpret_cast<uintptr_t>(vt[kVmCtxAnchorSlot]);
     const uintptr_t mp = reinterpret_cast<uintptr_t>(vt[kMapVASlot]);
-    // 0.0.257: slot 36 is checked on exactly the same terms as 37 and 38 - its own page
+    // Slot 36 is checked on exactly the same terms as 37 and 38 - its own page
     // offset AND its distance to its neighbour. Three mutually-anchored slots, so a
     // vtable that is not this class fails on all three rather than being half-patched.
     if (hk < kKernelHalfBase || an < kKernelHalfBase || mp < kKernelHalfBase ||
@@ -2434,7 +2434,7 @@ static bool patch_vmctx(VmCtxObs *e) {
     gOrigUnmapVA = reinterpret_cast<void *>(hk);
     gOrigMapVA   = reinterpret_cast<void *>(mp);
     copy[kVtHeaderWords + kUnmapVASlot] = reinterpret_cast<void *>(&hook_unmapVA);
-    // 0.0.257: slot 36 too, so the ARM happens on Apple's own timeline instead
+    // Slot 36 too, so the ARM happens on Apple's own timeline instead
     // of racing it from a step list.
     copy[kVtHeaderWords + kMapVASlot]   = reinterpret_cast<void *>(&hook_mapVA);
 
@@ -2472,7 +2472,7 @@ static void *hook_createVMContext(void *self, void *task) {
         rootAtCreate = *reinterpret_cast<uint64_t *>(reinterpret_cast<uintptr_t>(ctx)
                                                      + kVmCtxVmptCtlOff + kVmptBlockAddrOff);
     if (rootAtCreate) gVmCtxNonZeroAtCreate++;
-    // 0.0.249 — the pointer-reuse alarm. Before claiming a slot, see whether we
+    // The pointer-reuse alarm. Before claiming a slot, see whether we
     // already hold a record at this address; r86 caught Apple handing out the same
     // AMDHWVMContext address to a second client after freeing the first.
     bool ptrReuse = false;
@@ -2506,8 +2506,8 @@ static void *hook_createVMContext(void *self, void *task) {
         e->pid = proc_selfpid();
         proc_selfname(e->pname, (int)sizeof(e->pname));
         e->xSeen = 0; e->xEnt0Read = 0; e->xRoot = 0; e->xEnt0 = 0;   // 0.0.356
-        e->tlbVmidAtWrite = 0; e->tlbAckAtWrite = 0;                  // 0.0.374: nothing armed, nothing known
-        // 0.0.252 — install our patched AMDHWVMContext vtable on THIS object, so that
+        e->tlbVmidAtWrite = 0; e->tlbAckAtWrite = 0;                  // Nothing armed, nothing known
+        // Install our patched AMDHWVMContext vtable on THIS object, so that
         // Apple's own teardown call (slot 37, unmapVA) reaches our hook at the last
         // instant the root page is still ours. Per object, never the
         // shared class vtable. A refusal here is logged and costs only the withdrawal:
@@ -2542,13 +2542,13 @@ static void *hook_createVMContext(void *self, void *task) {
 // (releaseVMContext @0xbe14aaa tail-jumps into ctx->release()). Writes nothing:
 // the review's teardown step T1 belongs to increment (iii) and is NOT here.
 static uint64_t hook_releaseVMContext(void *self, void *ctx) {
-    // build 0.0.541 (switch 98): a context (and its root) goes away. 0.0.542 (the 0.0.541 review's SHOULD-FIX): a
+    // (switch 98) a context (and its root) goes away. 0.0.542 (the 0.0.541 review's SHOULD-FIX): a
     // BRACKET, not a single bump - the root page returns to the arena INSIDE Apple's releaseVMContext (below), so switch 98 must see
     // a remap in flight from here to EVERY return (RAII), as hook_unmapVA / hook_mapVA do.
     const Wc98Remap<N48_WC_B_CTX_RELEASE, N48_WC_B_CTX_RELEASE> wcRemap;
     gVmCtxReleases++;
-    if (gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_CTX, 0u, 0u);   // build 0.0.527 (SKIP82.md item 4): every switch-82 entry
-    if (gN48D84Live) navi48_d84_inval_all();   // build 0.0.529 (CG84.md item 7): a context release - every switch-84 key
+    if (gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_CTX, 0u, 0u);   // (SKIP82.md item 4) every switch-82 entry
+    if (gN48D84Live) navi48_d84_inval_all();   // (CG84.md item 7) a context release - every switch-84 key
 
     VmCtxObs *e = vmctx_find(ctx);
     uint64_t rootAtRelease = 0;
@@ -2556,7 +2556,7 @@ static uint64_t hook_releaseVMContext(void *self, void *ctx) {
     if (e) {
         (void)vmctx_read_root(*e, rootAtRelease, &why);
         e->rootAtRelease = rootAtRelease;
-        // 0.0.356: the review's open question - can our entry DANGLE across a teardown?
+        // The review's open question - can our entry DANGLE across a teardown?
         // It can only if the context is released while our entry is still armed (wrote, not
         // withdrawn) and its root is still allocated. OBSERVE and report it; READ-ONLY, the
         // withdrawal is still unmapVA's alone. UNCONDITIONAL (not capped): once per context.
@@ -2581,8 +2581,8 @@ static uint64_t hook_releaseVMContext(void *self, void *ctx) {
                                             : "not ours in the slot - nothing of ours left there"));
         }
         e->state = 2;
-        ws_note_gone(e->seq, e->ctx, "releaseVMContext");   // 0.0.362: a no-op unless it is WindowServer's binding
-        // 0.0.248 — the ORDERING record the two-client boot needs, kept in the table
+        ws_note_gone(e->seq, e->ctx, "releaseVMContext");   // A no-op unless it is WindowServer's binding
+        // The ORDERING record the two-client boot needs, kept in the table
         // rather than only in the log: how many createVMContext calls had happened
         // when slot 41 finally fired for THIS context. If a client's context is
         // released only once the NEXT client has started allocating, that shows up
@@ -2629,7 +2629,7 @@ static bool patch_vmm(void *vmm) {
     memcpy(copy, vt - kVtHeaderWords, bytes);
     copy[kVtHeaderWords + kInvalidateSlot] = reinterpret_cast<void *>(&hook_programAndInvalidateVM);
 
-    // 0.0.247 — the OBSERVE-ONLY lifecycle pair, slots 40 and 41, guarded exactly
+    // The OBSERVE-ONLY lifecycle pair, slots 40 and 41, guarded exactly
     // as the invalidate slot above is: both must be kernel addresses, each must
     // carry its own page offset, and the distance between them must be the one
     // measured in the shipping binary (0xbe14aaa - 0xbe14a22 = 0x88). A vtable
@@ -2638,7 +2638,7 @@ static bool patch_vmm(void *vmm) {
     //
     // If this geometry check refuses, we patch NEITHER 40 nor 41 and carry on with
     // the invalidate hook alone. That ordering is deliberate: hook_programAndInvalidateVM
-    // is what keeps Apple's gfx10 ACK poll from hard-hanging this machine (0.0.52),
+    // is what keeps Apple's gfx10 ACK poll from hard-hanging this machine,
     // and a new observe instrument must never be able to cost us it.
     const uintptr_t c = reinterpret_cast<uintptr_t>(vt[kCreateVMContextSlot]);
     const uintptr_t d = reinterpret_cast<uintptr_t>(vt[kReleaseVMContextSlot]);
@@ -3584,7 +3584,7 @@ uint32_t hw_hook_enable_sdma_rings() { return enable_all_rings(true); }
 // 2048 dwords = 16 submissions of 128, with headroom. Scanning is cheap; only
 // PRINTING is expensive, so dump_rings bounds its output separately.
 static constexpr uint32_t kRingScanDwords  = 2048;
-// 0.0.212 (review report 7): every takeover instrument used to drop Apple SDMA IBs over 1024
+// (review report 7) every takeover instrument used to drop Apple SDMA IBs over 1024
 // dwords with no log line, and ringib listed only IBs <= 2048 while printing "N of N decoded". The tri
 // submission's page-map batch is 2240 dwords (r40 frame 6, IB 0x8400801880), so xlatregs/neuterpoll left its
 // PTEPDEs gfx10-encoded. One cap for every site, heap buffers sized to it, every IB over it logged by size, and
@@ -3593,7 +3593,7 @@ static constexpr uint32_t kSdmaIbMaxDwords = 65536;    // 256 KiB (0.0.217, : wa
                                                         // host mapping multiplies Apple's page-map batch); measured max 2240 dw
 enum : unsigned { kIbSlotDumpib = 0, kIbSlotXlat, kIbSlotXlatBack, kIbSlotRebase, kIbSlotRebaseBack,
                   kIbSlotNeuter, kIbSlotNeuterBack, kIbSlotRingib, kIbSlotCollect, kIbSlotRoots,
-                  kIbSlotRootWrite,   // 0.0.250: guard G5's read-only pending-PTEPDE scan
+                  kIbSlotRootWrite,   // Guard G5's read-only pending-PTEPDE scan
                   kIbSlotCount };
 static uint32_t *sdma_ib_scratch(unsigned slot) {
     static uint32_t *gScratch[kIbSlotCount] = { nullptr };
@@ -3602,7 +3602,7 @@ static uint32_t *sdma_ib_scratch(unsigned slot) {
         gScratch[slot] = static_cast<uint32_t *>(IOMalloc((vm_size_t)kSdmaIbMaxDwords * sizeof(uint32_t)));
     return gScratch[slot];
 }
-// 0.0.217: the takeover verbs' Apple SDMA ring scan, bounded by what was written (wptr) and by the
+// The takeover verbs' Apple SDMA ring scan, bounded by what was written (wptr) and by the
 // ring's own size (ring+0x30, the value enable() divides by) instead of a silent 2048 dwords. A scan that still stops before
 // wptr is logged SHORT; renderxlat refuses on it, because an IB it never saw would run untranslated after sdmamap.
 static constexpr uint32_t kRingScanDwordsTakeover = 65536;
@@ -3880,7 +3880,7 @@ uint32_t hw_hook_dump_indirect_buffers() {
 static constexpr uint64_t kAppleArenaSize = 0x4400000ull;   // 68 MiB, measured
 
 // ---------------------------------------------------------------------------
-// 0.0.269: the PTEPDE entry encoding (0.0.193,) - kPteHi*, kAppleMtypeToGfx12, XlatPteStats and
+// The PTEPDE entry encoding (0.0.193,) - kPteHi*, kAppleMtypeToGfx12, XlatPteStats and
 // ptepde_to_gfx12() - MOVED verbatim to sdma_drain_xlat.h, shared with the drain.
 
 struct SdmaStride { uint8_t op; uint8_t dwords; bool hasAddr; };
@@ -3920,7 +3920,7 @@ static const SdmaStride *sdma_stride_for(uint32_t op) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.196 — ONE packet decoder for every Apple SDMA ring.
+// ONE packet decoder for every Apple SDMA ring.
 //
 // kSdmaStrides above is deliberately NARROW: it is the table the WRITERS
 // (xlat-regs, ib-rebase, poll-neuter) walk with, and an opcode missing from it
@@ -3948,7 +3948,7 @@ static const char *sdma_opname(uint32_t op) {
         case 12: return "PTEPDE";
         case 13: return "TIMESTAMP";
         case 14: return "REG_WRITE";
-        case 16: return "GPUVM_INV";   // 0.0.357: named, from the drain's table (writeVMInvalidateCommand)
+        case 16: return "GPUVM_INV";   // Named, from the drain's table (writeVMInvalidateCommand)
         default: return "?";
     }
 }
@@ -3967,7 +3967,7 @@ static uint32_t sdma_pkt_stride(uint32_t header, uint32_t dw3, bool haveDw3) {
         case 8:  return 6;
         case 4:  return 6;
         case 12: return 10;
-        // 0.0.357: TIMESTAMP and GPUVM_INV from APPLE'S OWN EMITTERS, the table the drain walks every Apple SDMA IB
+        // TIMESTAMP and GPUVM_INV from APPLE'S OWN EMITTERS, the table the drain walks every Apple SDMA IB
         // with (sdma_drain_xlat.h:145/:149: writeGetGlobalTimestampCommand @0xbe236cc `movl $0x20d` ... `movl $0x3,%eax`;
         // writeVMInvalidateCommand @0xbe234d8 `movl $0x10` ... @0xbe2350c `movl $0x4,%r15d`). This reader said 4 for every
         // TIMESTAMP - wrong for Apple's GET_GLOBAL form, so every walk past one was DESYNCED - and had no stride for opcode 16
@@ -3984,7 +3984,7 @@ static inline uint32_t sdma_pkt_stride_buf(const uint32_t *d, uint32_t i, uint32
     return sdma_pkt_stride(d[i], (i + 3 < n) ? d[i + 3] : 0u, i + 3 < n);
 }
 
-// 0.0.196: every Apple SDMA ring, identified by the slot-36 record. Defined with
+// Every Apple SDMA ring, identified by the slot-36 record. Defined with
 // the takeover further down; forward-declared here because `xlat-regs` and
 // `poll-neuter` now walk ALL of them instead of chan 14 alone, and a walker that
 // guessed which channels were SDMA would sooner or later walk Apple's PM4 GFX
@@ -4030,7 +4030,7 @@ static uint32_t sdma_enumerate_apple_rings(AppleSdmaChan *out, uint32_t max,
 // M4-WS-VMID-VALID: GCVM page-table-base writes xlatregs converted this boot. The drain's race record cannot see them, so the
 // VALID-bit write refuses (writer unknown) if this is ever non-zero. Counting only: xlatregs' output is unchanged.
 static volatile uint64_t gXlatRegsPtBaseWrites { 0 };
-// 0.0.269: kGcvmShift, the GCVM target/source ranges, kGcvmCtx2PtBaseLo and gcvm_translatable() MOVED
+// kGcvmShift, the GCVM target/source ranges, kGcvmCtx2PtBaseLo and gcvm_translatable() MOVED
 // verbatim to sdma_drain_xlat.h, shared with the drain.
 
 // Idempotency. Translated and untranslated operands are BOTH in range --
@@ -4038,7 +4038,7 @@ static volatile uint64_t gXlatRegsPtBaseWrites { 0 };
 // distinguish them and a second run would double-shift. rebaseib's "already
 // rebased" test works only because arena and arena+fb_start are disjoint; there
 // is no disjointness here, so an explicit per-boot record is required.
-static constexpr unsigned kXlatMax = 256;  // 0.0.196: up to 8 rings' worth of IBs (0.0.212: was 64)
+static constexpr unsigned kXlatMax = 256;  // Up to 8 rings' worth of IBs (0.0.212: was 64)
 static struct { uint64_t ib; bool used; } gXlatDone[kXlatMax];
 static uint32_t gXlatCount { 0 };
 static bool xlat_seen(uint64_t ib) {
@@ -4055,7 +4055,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
           "source exclusion [%#06x..%#06x]",
           gcBase, kGcvmShift, kGcvmT0Lo, kGcvmT0Hi, kGcvmT1Lo, kGcvmT1Hi, kGcmcXLo, kGcmcXHi);
 
-    // 0.0.193: the PTEPDE pass needs the arena bounds, derived exactly the way
+    // The PTEPDE pass needs the arena bounds, derived exactly the way
     // ib-rebase derives them, so "is this dword a page-table entry of Apple's"
     // is answered by the same measured range and never by a literal.
     uint64_t fbStart = 0, vramSize = 0;
@@ -4078,7 +4078,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
     XlatPteStats pst {};
     uint32_t pteBit58 = 0;   // D3 (0.0.417, ): translated leaves whose source entry bit 58 was set
 
-    // 0.0.196: EVERY Apple SDMA ring, not chan 14 alone. Idempotent per IB
+    // EVERY Apple SDMA ring, not chan 14 alone. Idempotent per IB
     // (gXlatDone, keyed by IB address), so re-running after another ring fills
     // is safe and cheap.
     AppleSdmaChan rings[8] {};
@@ -4099,7 +4099,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
         }
         ringsWalked++;
         const volatile uint32_t *d = reinterpret_cast<const volatile uint32_t *>(cpu);
-        bool ringShort = false;   // 0.0.217: logged by the helper; renderxlat refuses on the same condition
+        bool ringShort = false;   // Logged by the helper; renderxlat refuses on the same condition
         const uint32_t n = apple_ring_scan_len(r, wptr, "xlat-regs", chanId, ringShort);
 
         for (uint32_t i = 0; i + 3 < n; i++) {
@@ -4132,7 +4132,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
                 const uint32_t op = buf[k] & 0xFF;
                 const SdmaStride *st = sdma_stride_for(op);
                 if (!st) {
-                    // 0.0.196: refuse THIS IB, not the whole run. Nothing has
+                    // Refuse THIS IB, not the whole run. Nothing has
                     // been written back yet (buf is ours), and abandoning every
                     // other ring because one IB carries an opcode the WRITER's
                     // table does not know would be a worse trade. `ringib`
@@ -4148,7 +4148,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
                     bad = true; break;
                 }
                 if (op == 14) {                       // REG_WRITE: [1] is a DWORD INDEX (Apple form)
-                    // 0.0.192: SDMA 7 silently ignores Apple's SRBM_WRITE form
+                    // SDMA 7 silently ignores Apple's SRBM_WRITE form
                     // (header 0xf000000e + dword index). The form the engine honours is
                     // Linux's v7 register write: header 0x0000000e + BYTE offset. Convert
                     // exactly the packets whose register we translate; every other
@@ -4161,7 +4161,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
                             if (gcvm_translatable(ip)) {
                                 buf[k]     = 0x0000000eu;
                                 buf[k + 1] = (abs + kGcvmShift) << 2;
-                                // 0.0.193: bit 0 of GCVM_CONTEXT*_PAGE_TABLE_BASE_-
+                                // Bit 0 of GCVM_CONTEXT*_PAGE_TABLE_BASE_-
                                 // ADDR_LO32 is the context's VALID bit — upstream
                                 // amdgpu_gmc_pd_addr ORs AMDGPU_PTE_VALID into the
                                 // PD base, and our own CONTEXT0 carries it
@@ -4181,7 +4181,7 @@ uint32_t hw_hook_translate_gcvm_regs() {
                         }
                     }
                 } else if (op == 12) {
-                    // 0.0.193: Apple's page-table ENTRIES, gfx10 -> gfx12.
+                    // Apple's page-table ENTRIES, gfx10 -> gfx12.
                     if (ptepde_to_gfx12(&buf[k], arenaBot, arenaTop, pst, &pteBit58)) hits++;
                 } else if (op == 8 && !sdma_poll_is_memory(buf[k])) {
                     const uint32_t abs = buf[k + 1] >> 2;         // POLL_REGMEM: [1] is reg<<2
@@ -4662,7 +4662,7 @@ uint32_t hw_hook_neuter_register_polls() {
     uint32_t totalNeutered = 0, ibsTouched = 0, ibsRefused = 0, ringsWalked = 0;
     uint32_t ibsSeen = 0, ibsOverCap = 0, ibsUnreadable = 0, ibsNoPoll = 0;
 
-    // 0.0.196: EVERY Apple SDMA ring. Idempotent by construction — a candidate
+    // EVERY Apple SDMA ring. Idempotent by construction — a candidate
     // needs mask != 0, and a neutered poll has mask 0, so a second pass finds
     // nothing to do and writes nothing.
     AppleSdmaChan rings[8] {};
@@ -4681,7 +4681,7 @@ uint32_t hw_hook_neuter_register_polls() {
         }
         ringsWalked++;
         const volatile uint32_t *d = reinterpret_cast<const volatile uint32_t *>(cpu);
-        bool ringShort = false;   // 0.0.217: logged by the helper
+        bool ringShort = false;   // Logged by the helper
         const uint32_t n = apple_ring_scan_len(r, wptr, "poll-neuter", chanId, ringShort);
 
         for (uint32_t i = 0; i + 3 < n; i++) {
@@ -5149,7 +5149,7 @@ static uint32_t gRingGetHeadSubs { 0 };
 // forward declaration here.
 static void boot_chain_note_submission();
 
-// 0.0.269: THE DRAIN. Defined with the boot chain at the end of this file. When it is armed and
+// THE DRAIN. Defined with the boot chain at the end of this file. When it is armed and
 // `self` is one of the eight Apple SDMA rings it recorded, it translates the ring range Apple added since the last
 // call, calls Apple's original writeTail (which rings the doorbell) under the same lock, stores the result in `rv`
 // and returns true. Otherwise it returns false and writeTail behaves exactly as 0.0.268 did.
@@ -5217,7 +5217,7 @@ static uint64_t hook_ringGetHead(void *self) {
     return sub;
 }
 
-// MILESTONE 3 (0.0.241) — the Phase B TRIGGER CURVE. Logging only.
+// MILESTONE 3 — the Phase B TRIGGER CURVE. Logging only.
 //
 // notes/M3-PHASEB-AND-PAIRING.md recommends against Phase B as built, partly on
 // the ground that at the first writeTail after the chain completes the ring
@@ -5260,13 +5260,13 @@ static void ring_count_untranslated(char *r, uint64_t wptr, uint32_t &ibs,
 
 static uint64_t hook_ringWriteTail(void *self) {
     gRingWriteTails++;
-    // build 0.0.527 (SKIP82.md item 4, the unknown-write rule): an Apple SDMA ring submission (every ring drain_write_tail
+    // (SKIP82.md item 4, the unknown-write rule) an Apple SDMA ring submission (every ring drain_write_tail
     // takes routes here) writes destinations switch 82 does not enumerate: every entry. BEFORE Apple's original rings the doorbell.
     if (gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_SDMA, 0u, 0u);
     if (gN48D84Live) navi48_d84_unknown();   // build 0.0.529 fix pass MF-1/S3: an Apple SDMA submission (ON: every key; SHADOW: counted)
     {
         uint64_t drv = 0;
-        if (drain_write_tail(self, drv)) return drv;   // 0.0.269: translated, then Apple's original rang
+        if (drain_write_tail(self, drv)) return drv;   // Translated, then Apple's original rang
     }
     if (gRingWriteTails <= kWriteTailLogCap) {
         char *r = reinterpret_cast<char *>(self);
@@ -5281,7 +5281,7 @@ static uint64_t hook_ringWriteTail(void *self) {
               *reinterpret_cast<uint32_t *>(r + 0x54), ibs, untx,
               shortScan ? " [SHORT scan - entries beyond the cap NOT seen]" : "", self);
     }
-    // MILESTONE 3 step 3, Phase B (0.0.237): a submission is the event the
+    // MILESTONE 3 step 3, Phase B: a submission is the event the
     // takeover has always waited for — the scripted sequence runs it ~3 s after
     // the client's `committed` precisely because the frames it rewrites do not
     // exist until then (rule 19, rule 62). This only notes the event and latches;

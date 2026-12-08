@@ -1,4 +1,4 @@
-// 0.1.133: the second display's (pipe 1) hardware cursor: two 64 KiB image slots (128 x 128 ARGB8888 each) in VRAM, allocated once and
+// The second display's (pipe 1) hardware cursor: two 64 KiB image slots (128 x 128 ARGB8888 each) in VRAM, allocated once and
 // retained for the boot (never freed: the cursor engine may scan the last image until the boot ends). Kernel-only caller
 // (n48dcn's dp2 cursor module, which serialises every call under its own lock); no user handle, no GPUVM mapping.
 static VRAMAllocation gD2CurAlloc;

@@ -1,6 +1,6 @@
 #ifndef N48_MAC1_H
 #define N48_MAC1_H
-// Metal 192: MTLGPUFamilyMac1 (2001) for applications.
+// MTLGPUFamilyMac1 (2001) for applications.
 // -[_MTLDevice supportsFeatureSet:] asks -deviceSupportsFeatureSet: (NO here) and then -supportsFamily: with
 // MTLGetGPUFamilyFromFeatureSet(fs): macOS_GPUFamily1_v1..v4 (10000, 10001, 10003, 10004) -> Mac1 (2001), macOS_GPUFamily2_v1 (10005) -> Mac2
 // (2002), macOS_ReadWriteTextureTier2 (10002) -> 0. Measured on Metal 191: 10000..10004 NO, 10005 YES (Mac1 was NO, Mac2 YES).

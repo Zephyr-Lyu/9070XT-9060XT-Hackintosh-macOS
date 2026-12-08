@@ -66,7 +66,7 @@ void live_adopt(Navi48Dp2Report *out) {
         return;
     }
     if (gBaseOnly) n48dp2r::fixed_table(w->next, base);                                                             // 879: beside a foreign main the table is the base mode alone (hp3: HDMI takes its EDID's modes)
-    else n48dp2m::build_modes_base(e, el, base, lk, model_plan, w->next, (hdmi && gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull);      // 0.1.105: HDMI also lists the sizes the buffers hold (4K60)
+    else n48dp2m::build_modes_base(e, el, base, lk, model_plan, w->next, (hdmi && gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull);      // HDMI also lists the sizes the buffers hold (4K60)
     if (w->next.n == 0u || !n48dp2r::timing(gModes, gRateMode, run)) { out->rc = N48DP2_STATE; out->reason = 97; return; }
     const n48dp2l::Pipe act = n48dp2l::pipe_action(base, run);
     N48LOG("DP2 live: the display on the link is not the one macOS knows; its base timing on this plane: %ux%u %u.%03u Hz, %u kHz (totals %ux%u); %u mode(s), %u model run(s); the pipe scans mode %u (%u kHz) -> %s",

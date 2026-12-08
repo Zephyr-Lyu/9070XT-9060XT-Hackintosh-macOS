@@ -21,11 +21,11 @@
 #include <stdarg.h>
 #include <string.h>
 #include <dlfcn.h>
-#include <execinfo.h>   // Metal 236: backtrace() for n48s_bt_signal
+#include <execinfo.h>   // backtrace() for n48s_bt_signal
 #include <mach-o/loader.h>
-#include <os/lock.h>   // Metal 179
+#include <os/lock.h>
 #include <sys/stat.h>
-#include <mach-o/dyld.h>   // Metal 131: _NSGetExecutablePath (late admission)
+#include <mach-o/dyld.h>   // _NSGetExecutablePath (late admission)
 #include <limits.h>
 #include <sys/sysctl.h>
 #include <crt_externs.h>
@@ -57,7 +57,7 @@
 #include "n48_m6x.h"        // bundle 13 (M6 Stage 1b): the monitor B's scanout decisions (instance 2: routing, enable, pool budget, keep-alive tick, re-copy)
 #include "n48_m6route.h"    // bundle 11 (M6 Stage 1a): which display an IOSurface belongs to (the kernel's IOSurface ID -> instance table; host test: test-m6route.c)
 #include "n48_m59.h"
-#include "n48_viewtype.h"   // Metal 71 (reviewer): which texture views exist (2D, 2D-array, cube; views of views); host test: tests/test-m71views.c
+#include "n48_viewtype.h"   // Which texture views exist (2D, 2D-array, cube; views of views); host test: tests/test-m71views.c
 #include "n48_texdesc.h"    // bundle 9 (app crash study item 2): descriptor -> Vulkan image mapping incl. cube and 2D array (host tests: test-texdesc.c, test-vkimage.c)
 #include "n48_depth.h"      // bundle 10: depth/stencil formats and pipeline state, MSAA, multisample resolve (host tests: test-depth.c, test-vkimage.c)
 #include "n48_cienv.h"      // bundle 9 (app crash study item 1): CI_USE_MTL_DAG_FOR_CIKL_SRC=0 unless the process already set it (host test: test-cienv.c)
@@ -76,25 +76,25 @@ static BOOL n48_m59_census_responds(Class cls, SEL sel);
 #undef class_respondsToSelector
 #include "n48_occ.h"       // build 18 (P2): occlusion queries - setVisibilityResultMode:offset: over Vulkan occlusion queries, the measured Metal semantics, the fail-safe (host test: test-occ.c)
 #include "n48_intfmt.h"    // bundle 19 (missing menus): integer colour-format rules - the integer clear conversion measured on Apple's Metal, the fallback write mask (host test: test-intfmt.c, test-intclear-semantics.m)
-#include "n48_spvcanon.h"   // Metal 174: the Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
+#include "n48_spvcanon.h"   // The Position canonicaliser (same additions in the same order in every vertex function; host test: lol-test/xl/canon-test.c)
 #include "n48_pool.h"      // P1 memory pooling decisions (fence-gated deferred frees, 4 MiB slabs, recycle cache; host test: test-pool.c)
-#include "n48_fresh.h"     // Metal 250: which never-written textures start from zeros (host test: test-fresh250.c)
+#include "n48_fresh.h"     // Which never-written textures start from zeros (host test: test-fresh250.c)
 #include "n48_drawcache.h" // P5b per-draw redundancy: descriptor-set signatures, last-pipeline caches, render-pass cache (host test: test-drawcache.c)
-#include "n48_limits.h"   // Metal 43 (C4b): the working set and buffer limit an application is told (host test: test-limits.c)
+#include "n48_limits.h"   // (C4b) the working set and buffer limit an application is told (host test: test-limits.c)
 // Metal 51 BEGIN include: pure opt-in policy and counter layout.
 #include "n48_m4.h"
 #include "n48_m4res.h"
 #include "n48_m4addr.h"
 #include "n48_m4id.h"
 #include "n48_m4table.h"
-// Metal 51: gate/registry forward declarations for the existing resource macro.
+// Gate/registry forward declarations for the existing resource macro.
 static enum n48m4_status n48_m4_status(void);
 static uint64_t n48_m4_buffer_address(id resource);
 static uint64_t n48_m81_export_address(id resource,uint64_t address);
 static id n48_m81_acceleration_descriptor(id input,id device,NSString **reason);
-// Metal 51: only the private M4 queue carries a pool synchronization lock.
+// Only the private M4 queue carries a pool synchronization lock.
 static NSRecursiveLock *n48_m4_pool_lock(id queue);
-// Metal 51: preserve immutable pipeline inputs for exact adapter compatibility checks.
+// Preserve immutable pipeline inputs for exact adapter compatibility checks.
 @class N48RenderPipelineState;
 static void n48_m4_note_render_pipeline(N48RenderPipelineState *pipeline, MTLRenderPipelineDescriptor *descriptor);
 // Metal 263 BEGIN amp_decl: vertex amplification in the classic render encoder by draw replay (n48_amp263.inc). Kill /private/tmp/n48m-noamp263.
@@ -103,7 +103,7 @@ static VkBool32 n48amp263_layer;   // shaderOutputLayer was enabled: render-targ
 static BOOL n48amp263_on(void) { static int on = -1; if (on < 0) on = access("/private/tmp/n48m-noamp263", F_OK) != 0; return on; }
 // Metal 263 END amp_decl
 // Metal 51 END include
-#include "n48_dplate.h"    // Metal 42 (C2b): DP frames the kernel skipped (late / recovery) are dropped, not fatal (host test: test-dplate.c)
+#include "n48_dplate.h"    // (C2b) DP frames the kernel skipped (late / recovery) are dropped, not fatal (host test: test-dplate.c)
 static struct n48dl N48DL;   // under N48S.mu
 
 #ifndef N48_LAZY
@@ -116,7 +116,7 @@ static struct n48dl N48DL;   // under N48S.mu
 // Forward declaration, deliberately without ivars.
 @interface MTLIOAccelDevice : NSObject
 - (instancetype)initWithAcceleratorPort:(uint32_t)port;
-- (uint64_t)dedicatedMemorySize;   // Metal 141: the inherited answer (1 GiB for this device), see the override
+- (uint64_t)dedicatedMemorySize;   // The inherited answer (1 GiB for this device), see the override
 - (void)lazyInitialize;
 - (BOOL)supportsBCTextureCompression;
 - (BOOL)isBCTextureCompressionSupported;
@@ -141,11 +141,11 @@ static struct n48dl N48DL;   // under N48S.mu
 - (void)didScheduleWithStartTime:(uint64_t)st endTime:(uint64_t)et error:(NSError *)err;
 - (void)setCurrentCommandEncoder:(id)e;
 - (void)commit;
-- (void)commitAndWaitUntilSubmitted;   // Metal 160: Apple's OpenGL layer flushes with this
-- (void)waitUntilScheduled;   // Metal 178
-- (void)waitUntilCompleted;   // Metal 178
-- (void)addScheduledHandler:(void (^)(id))h;   // Metal 180
-- (void)presentDrawable:(id)d;   // Metal 152: the base class presents from a scheduled handler
+- (void)commitAndWaitUntilSubmitted;   // Apple's OpenGL layer flushes with this
+- (void)waitUntilScheduled;
+- (void)waitUntilCompleted;
+- (void)addScheduledHandler:(void (^)(id))h;
+- (void)presentDrawable:(id)d;   // The base class presents from a scheduled handler
 - (void)presentDrawable:(id)d atTime:(CFTimeInterval)t;
 - (void)presentDrawable:(id)d afterMinimumDuration:(CFTimeInterval)t;
 @end
@@ -159,7 +159,7 @@ static struct n48dl N48DL;   // under N48S.mu
 @interface Navi48Device : MTLIOAccelDevice
 @end
 
-// Metal 96: nothing is written to the process's stderr unless asked (env N48M_STDERR, or the file /private/tmp/n48m-stderr for
+// Nothing is written to the process's stderr unless asked (env N48M_STDERR, or the file /private/tmp/n48m-stderr for
 // programs whose environment cannot be set). The lines went to the stderr of EVERY program that loads Metal: ASUS DisplayWidget Center
 // parses `system_profiler SPDisplaysDataType -json` with both streams together, got these lines in front of the JSON and reported
 // "No supported display" (14 Nov 2026). The unified log (os_log) is unchanged. Decided once per process.
@@ -169,7 +169,7 @@ static int n48_stderr_on(void) {
     if (!v) { v = (getenv("N48M_STDERR") || access("/private/tmp/n48m-stderr", F_OK) == 0) ? 2 : 1; atomic_store(&state, v); }
     return v == 2;
 }
-// Metal 97: the RADV library writes its own start-up lines to stderr ("radv-darwin: note: ...", "WARNING: radv is not a conformant
+// The RADV library writes its own start-up lines to stderr ("radv-darwin: note: ...", "WARNING: radv is not a conformant
 // Vulkan implementation, testing use only."). While it starts, fd 2 points at /dev/null unless stderr output was asked for.
 // Another thread's stderr line written in those milliseconds is lost; nothing else changes. Returns the saved descriptor or -1.
 static int n48_stderr_mute(void) {
@@ -187,7 +187,7 @@ static void n48_stderr_unmute(int saved) {
     fflush(stderr);
     (void)dup2(saved, STDERR_FILENO); close(saved);
 }
-// Metal 98: an APPLICATION QUIRK, system_profiler only. ASUS DisplayWidget Center finds its monitors by running
+// An APPLICATION QUIRK, system_profiler only. ASUS DisplayWidget Center finds its monitors by running
 // `/usr/sbin/system_profiler SPDisplaysDataType -json` and gives up ("Get SPDisplaysDataType information failed" -> "No supported
 // display") when ANYTHING arrives on the tool's stderr. With Metal 97 the only line left was Apple's own
 // "Device PreExisted [regid] <name>" (NSLog in SafeEjectGPU.framework, printed for our Metal device); with stderr at /dev/null the
@@ -200,12 +200,12 @@ __attribute__((constructor)) static void n48_quirk_sysprof(void) {
     if (nul < 0) return;
     (void)dup2(nul, STDERR_FILENO); close(nul);
 }
-// Metal 129 (17 Nov 2026, the user: "Metal 4'ü kalıcı yap"): the KEPT Metal 4 layer switch. The layer's own switch is the file
+// (the user: "Metal 4'ü kalıcı yap") the KEPT Metal 4 layer switch. The layer's own switch is the file
 // /private/tmp/n48m-metal4, read by a line that is a recorded source hunk of the older tests (it stays as it is) and gone at every
 // restart. When the root-owned file /Library/GPUBundles/Navi48Metal.metal4-on exists, the first process that loads this bundle and
 // may write to /private/tmp puts the switch file back: at boot that is WindowServer (which itself never uses the layer), long before
 // any application starts; sandboxed processes just find it there. Remove the kept file (root) to stop this.
-// Metal 190 (22 Nov 2026, the user: "kullanıcılar bunla uğraşmasın"): Euro Truck Simulator 2 / American Truck Simulator choose their renderer
+// (the user: "kullanıcılar bunla uğraşmasın") Euro Truck Simulator 2 / American Truck Simulator choose their renderer
 // from the cvar r_device in config.cfg ("" = the game's default, OpenGL; "vk" = Vulkan through the bundled MoltenVK). On this driver the
 // Vulkan path is the fast one (ETS2: OpenGL 8-10 FPS, Vulkan 40-50), but it needed the Steam launch option -rdevice vk. The game reads
 // config.cfg before this bundle is loaded and writes its values back when it quits, so the change is made at process exit (after the
@@ -261,7 +261,7 @@ __attribute__((constructor)) static void n48_m4_keep(void) {
 }
 static void n48_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void n48_log(const char *fmt, ...) {
-    // Metal 128: the texture-creation line (its call site sits inside a recorded source hunk of the older tests, so the limit is
+    // The texture-creation line (its call site sits inside a recorded source hunk of the older tests, so the limit is
     // applied here by its format): the first 8, then every 1024th. WindowServer wrote ~3750 of them a minute.
     if (fmt[0] == 'N' && fmt[3] == 'T' && !strncmp(fmt, "N48Texture %p: %lux%lu%s pf", 27)) { static _Atomic uint64_t n_; const uint64_t k_ = atomic_fetch_add(&n_, 1); if (k_ >= 8 && (k_ & 1023) != 0) return; }
     char buf[2048]; va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
@@ -270,7 +270,7 @@ static void n48_log(const char *fmt, ...) {
 }
 #define N48LOG(fmt, ...) n48_log(fmt, ##__VA_ARGS__)
 // #12 R5: per-command-buffer / per-encoder lines are rate limited per call site: the first 8, then every 1024th (errors and WARN lines stay N48LOG).
-// Metal 127: the per-texture / per-buffer / per-sampler creation lines use it too: WindowServer wrote ~1000 such lines a second into the
+// The per-texture / per-buffer / per-sampler creation lines use it too: WindowServer wrote ~1000 such lines a second into the
 // unified log (344 733 in six minutes, a 2.6 GB log store on an 88 GB disk); the first 8 of each line and every 1024th remain.
 #define N48LOGR(fmt, ...) do { static _Atomic uint64_t n_; uint64_t k_ = atomic_fetch_add(&n_, 1); if (k_ < 8 || (k_ & 1023) == 0) n48_log(fmt, ##__VA_ARGS__); } while (0)
 
@@ -307,7 +307,7 @@ static BOOL n48_is_ws(void) {
 #include "n48_m3.h"
 #include "n48_m3apps.h"
 #include "n48_m4default.h"
-#include "n48_m3default.h"   // Metal 79 (reviewer): Metal 3 is the default for applications; the kill file, the off-list and the default-off marker
+#include "n48_m3default.h"   // Metal 3 is the default for applications; the kill file, the off-list and the default-off marker
 static int n48_m3_app_listed_in(const char *path) {   // M65 (reviewer): is this process named in a root-owned list? Read once (the caller latches). Metal 79: the path is a parameter (on-list and off-list).
     int on = 0; const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); if (fd < 0) return 0;
     struct stat sb;
@@ -325,7 +325,7 @@ static enum n48m3_status n48_m3_status(void) {
     static enum n48m3_status status;
     // M65 (reviewer): besides the boot-wide switch file, a root-owned list next to the bundle switches single applications on by name
     // (n48_m3apps.h). WindowServer stays excluded by n48m3_policy whatever either says.
-    // Metal 79 (reviewer): the implementation is ON for every application unless one of the ways out of n48_m3default.h says otherwise;
+    // The implementation is ON for every application unless one of the ways out of n48_m3default.h says otherwise;
     // with the root-owned default-off marker the two switches above decide, as until Metal 78.
     dispatch_once(&once, ^{
         struct stat ms; const int defOff = lstat(N48M3D_DEFAULT_OFF_PATH, &ms) == 0 && ms.st_uid == 0;
@@ -356,12 +356,12 @@ static BOOL n48_test_fb_as_ws(void) {
 }
 // GPU-apps G4: 1 once the kernel admitted this (non-WindowServer, non-N48M_ALLOW) process as an allow-listed application (n48_admit's probe succeeded).
 static _Atomic int n48_app_admitted;
-static BOOL n48a8k_dev;   // Metal 202: VK_KHR_maintenance5 enabled at device creation and VK_FORMAT_A8_UNORM_KHR renderable: A8Unorm render targets (applications only)
-static _Atomic uint64_t n48_max_buffer = N48L_MAX_BUFFER_LENGTH;   // Metal 264: -maxBufferLength (n48l_max_buffer of the probe's gtt_max_bo; kill /private/tmp/n48m-nobigbuf264)
+static BOOL n48a8k_dev;   // VK_KHR_maintenance5 enabled at device creation and VK_FORMAT_A8_UNORM_KHR renderable: A8Unorm render targets (applications only)
+static _Atomic uint64_t n48_max_buffer = N48L_MAX_BUFFER_LENGTH;   // -maxBufferLength (n48l_max_buffer of the probe's gtt_max_bo; kill /private/tmp/n48m-nobigbuf264)
 static inline uint64_t n48_max_buffer_len(void) { return atomic_load(&n48_max_buffer); }
-static _Atomic uint64_t n48_budget_cap;   // Metal 43 (C4b): the kernel's VRAM budget for this process (QueryInfo reserved[4..5]); 0 = none known
-static _Atomic uint64_t n48_card_bytes;   // Metal 139: the card's memory size (the IOPCIDevice's "VRAM,totalMB"), read by the application probe; 0 = unknown
-// Metal 139: "VRAM,totalMB" of the GPU's IOPCIDevice, looked up from the accelerator through its parents. 0 when absent or filtered by a sandbox.
+static _Atomic uint64_t n48_budget_cap;   // (C4b) the kernel's VRAM budget for this process (QueryInfo reserved[4..5]); 0 = none known
+static _Atomic uint64_t n48_card_bytes;   // The card's memory size (the IOPCIDevice's "VRAM,totalMB"), read by the application probe; 0 = unknown
+// "VRAM,totalMB" of the GPU's IOPCIDevice, looked up from the accelerator through its parents. 0 when absent or filtered by a sandbox.
 static uint64_t n48_card_vram_bytes(io_service_t svc) {
     if (!svc) return 0;
     uint64_t mb = 0;
@@ -416,7 +416,7 @@ static void n48_mark_clean(void) {
     N48LOG("clean marker written to %s (first completed command buffer)", n48_ok_path);
 }
 
-// Metal 138 (20 Nov 2026): the Metal nub among the accelerator's IOService-plane parents. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
+// The Metal nub among the accelerator's IOService-plane parents. Navi48Accel 0.0.15 makes the GPU's IOPCIDevice the
 // accelerator's FIRST parent (DaVinci Resolve's GPU detection matches the first parent with the PCI device) and the nub the second one, so
 // "the first parent" is no longer the nub. Returns the nub (+1 reference, release it) or, when no parent is a Navi48MetalNub (an older
 // accel kext: the nub IS the only parent), the first parent exactly as before. KERN_SUCCESS / failure as IORegistryEntryGetParentEntry.
@@ -468,7 +468,7 @@ static int n48_nub_autodisarmed(uint32_t port) {
 // admits user clients only on an IOAccelerator service, and the accelerator's newUserClient hands out the same native client. The port is the caller's (Metal's) object: it is NOT released here.
 // A successful open IS the allow-list verdict (uid >= 501, navi48-apps=1, navi48-multisession=1, the process on the kernel's list); any failure - including a sandbox that denies the service
 // lookup or the open - declines. Returns NULL = admitted.
-// Metal 131: seconds since this process's executable changed (ctime: a copy, an install or an update sets it; Finder keeps the source's mtime); -1 if unknown.
+// Seconds since this process's executable changed (ctime: a copy, an install or an update sets it; Finder keeps the source's mtime); -1 if unknown.
 #define N48_LATE_OFF_FILE "/private/tmp/n48m-nolate"
 static long long n48_exe_age_s(void) {
     struct stat st; if (stat(N48_LATE_OFF_FILE, &st) == 0) return -1;
@@ -476,14 +476,14 @@ static long long n48_exe_age_s(void) {
     if (_NSGetExecutablePath(path, &size) != 0 || stat(path, &st) != 0) return -1;
     return (long long)time(NULL) - (long long)st.st_ctime;
 }
-// Metal 286: what the card is, for -productName (below): the graphics core version of QueryInfo (n48n_info.gc_version at 20: major << 16 | minor << 8 | rev;
+// What the card is, for -productName (below): the graphics core version of QueryInfo (n48n_info.gc_version at 20: major << 16 | minor << 8 | rev;
 // 12.0.0 = Navi 44, 12.0.1 = Navi 48) as the probe read it, and the accelerator port of this process.
 static _Atomic uint32_t n48_card_gc, n48_name_port;
 static const char *n48_app_probe(uint32_t port) {
     io_service_t svc = (io_service_t)port;   // G6: the accelerator port (0 = none); never released here
-    io_connect_t conn = 0; kern_return_t kr = KERN_FAILURE, hk = KERN_FAILURE, ik = KERN_FAILURE; uint32_t infoFlags = 0, budgetFlags = 0, capLo = 0, capHi = 0; uint64_t gttMaxBo = 0;   // Metal 264
+    io_connect_t conn = 0; kern_return_t kr = KERN_FAILURE, hk = KERN_FAILURE, ik = KERN_FAILURE; uint32_t infoFlags = 0, budgetFlags = 0, capLo = 0, capHi = 0; uint64_t gttMaxBo = 0;
     int v = N48G_PROBE_NOSVC; const long long age = n48_exe_age_s(); const int lateMax = n48g_late_tries(age);
-    for (int round = 0;; round++) {   // Metal 131: one pass, repeated only for a freshly installed program the kernel refused (n48g_late_retry)
+    for (int round = 0;; round++) {   // One pass, repeated only for a freshly installed program the kernel refused (n48g_late_retry)
     conn = 0; kr = hk = ik = KERN_FAILURE; infoFlags = budgetFlags = capLo = capHi = 0; gttMaxBo = 0;
     if (svc) {
         for (int tries = 0;; tries++) {
@@ -513,8 +513,8 @@ static const char *n48_app_probe(uint32_t port) {
     if (v != N48G_PROBE_OK) N48LOG("APP probe: declined (%s): open 0x%x hello 0x%x info 0x%x flags 0x%x budget 0x%x", n48g_probe_text(v), (unsigned)kr, (unsigned)hk, (unsigned)ik, infoFlags, budgetFlags);
     else {
         atomic_store(&n48_budget_cap, n48l_budget_cap(budgetFlags, capLo, capHi));
-        if (access("/private/tmp/n48m-nobigbuf264", F_OK) != 0) atomic_store(&n48_max_buffer, n48l_max_buffer(gttMaxBo));   // Metal 264
-        if (access("/private/tmp/n48m-bigbuf264-force", F_OK) == 0) atomic_store(&n48_max_buffer, N48L_MAX_BUFFER_CEIL);   // Metal 264: TEST ONLY (Private path above 1 GiB on an older kernel)
+        if (access("/private/tmp/n48m-nobigbuf264", F_OK) != 0) atomic_store(&n48_max_buffer, n48l_max_buffer(gttMaxBo));
+        if (access("/private/tmp/n48m-bigbuf264-force", F_OK) == 0) atomic_store(&n48_max_buffer, N48L_MAX_BUFFER_CEIL);   // TEST ONLY (Private path above 1 GiB on an older kernel)
         atomic_store(&n48_card_bytes, n48_card_vram_bytes(svc));
         N48LOG("APP probe: the kernel admitted this process (allow-listed application): GPU path enabled for %s; VRAM budget %llu MiB, card %llu MiB (recommendedMaxWorkingSetSize %llu MiB, maxBufferLength %llu MiB)", getprogname(),
                (unsigned long long)(atomic_load(&n48_budget_cap) >> 20), (unsigned long long)(atomic_load(&n48_card_bytes) >> 20),
@@ -527,7 +527,7 @@ static const char *n48_app_probe(uint32_t port) {
 static const char *n48_admit(uint32_t port) {
     const int cls = n48g_class(n48_is_ws(), n48_allow());
     const int isWs = cls == N48G_CLASS_WS;
-    // 0.0.641 (G4 review HIGH 2): root and daemons (euid < 501) that are neither WindowServer nor an N48M_ALLOW tool are declined BY CLASS, first of all, exactly as in 0.0.632: no kernel open for them.
+    // (G4 review HIGH 2) root and daemons (euid < 501) that are neither WindowServer nor an N48M_ALLOW tool are declined BY CLASS, first of all, exactly as in 0.0.632: no kernel open for them.
     if (n48g_declined_by_class(cls, (uint32_t)geteuid())) return N48G_DECLINE_BY_CLASS_TEXT;
     // The kill file. Outside WindowServer a stat that fails for any reason but "no such file" (a sandbox answers EPERM) declines: fail CLOSED (n48_gate.h).
     struct stat st;
@@ -545,7 +545,7 @@ static const char *n48_admit(uint32_t port) {
         return "kill file " N48_KILL_FILE " could not be read (fail closed outside WindowServer)";
     }
     const int rdy = n48_nub_ready(port);
-    if (n48g_ready_declines_cls(cls, rdy)) return rdy == 0 ? "nub property Navi48,Ready is 0" : "nub property Navi48,Ready is absent or unreadable (fail closed for a root tool)";   // Metal 118: an application with a filtered property goes on to the kernel probe
+    if (n48g_ready_declines_cls(cls, rdy)) return rdy == 0 ? "nub property Navi48,Ready is 0" : "nub property Navi48,Ready is absent or unreadable (fail closed for a root tool)";   // An application with a filtered property goes on to the kernel probe
     if (n48g_autodisarm_declines(isWs, n48_nub_autodisarmed(port))) return "nub property Navi48,AutoDisarmed is 1";
     int count = 0;
     if (n48_counter_tripped(&count)) return "crash counter: >= 3 starts within 300 s";
@@ -624,13 +624,13 @@ static struct {
 #include "n48_gl92.h"
 #include "n48_gl94.h"
 #include "n48_gl107.h"
-#include "n48_mac1.h"   // Metal 192
-#include "n48_psodiag.h"   // Metal 193 (diagnostic)
+#include "n48_mac1.h"
+#include "n48_psodiag.h"   // diagnostic
 #include "n48_gl108_vk.h"
 #include "n48_gl94_spv.h"
 #include "n48_gl94_descriptor.inc"
 static VkPhysicalDeviceFeatures n48gl92_features;
-static BOOL n48m145_aniso;   // Metal 145: the device was created with samplerAnisotropy (applications only)
+static BOOL n48m145_aniso;   // The device was created with samplerAnisotropy (applications only)
 static BOOL n48gl92_provoking;
 static BOOL n48gl108_border;
 static PFN_vkCmdSetLineWidth n48gl92_line;
@@ -639,30 +639,30 @@ static NSUInteger n48gl92_uint(id object, NSString *name) {
     return [object respondsToSelector:sel] ? ((NSUInteger (*)(id,SEL))objc_msgSend)(object,sel) : 0;
 }
 #include "n48_gl108_capture.inc"
-static BOOL n48ps_dev;       // Metal 260: the device was created with sparseBinding + sparseResidencyBuffer
-static BOOL n48ps_img;       // Metal 261: + sparseResidencyImage2D / 3D (placement sparse textures)
-static BOOL n48ps_res;       // Metal 261: + shaderResourceResidency (sparse_sample residency in shaders)
+static BOOL n48ps_dev;       // The device was created with sparseBinding + sparseResidencyBuffer
+static BOOL n48ps_img;       // + sparseResidencyImage2D / 3D (placement sparse textures)
+static BOOL n48ps_res;       // + shaderResourceResidency (sparse_sample residency in shaders)
 static NSUInteger n48ps_page_bytes(NSInteger p);
 static BOOL n48ps_ok(void);
 static NSString *n48pst_check(NSUInteger page, unsigned long type, unsigned samples, BOOL isDS, BOOL bc);
 static BOOL n48pst_setup(id tex, VkImage img, NSUInteger page, NSUInteger w, NSUInteger h, NSUInteger depth, NSUInteger levels, NSUInteger layers);
 static NSUInteger n48pst_first_tail(id tex); static NSUInteger n48pst_tail_size(id tex); static BOOL n48pst_is(id tex);
-static BOOL n48sp_on;        // Metal 257: VK_EXT_sample_locations is enabled on the device (programmable sample positions)
-static __thread uint64_t n48sp_build; static __thread uint32_t n48sp_buildn;   // Metal 257: the sample positions of the pipeline variant being built (4 bits per coordinate, 1/16 pixel)
-static BOOL n48rog_on;       // Metal 256: VK_EXT_fragment_shader_interlock (pixel) is enabled on the device ([[raster_order_group]])
-static BOOL n48bary_on;      // Metal 254: VK_KHR_fragment_shader_barycentric is enabled on the device ([[barycentric_coord]])
-static BOOL n48gl_clipctl;   // Metal 88 (reviewer): VK_EXT_depth_clip_control is enabled on the device (OpenGL clip space, z in [-w, w])
-static _Atomic int n48gl_live;   // Metal 90: tentative declaration of the flag n48_glrefl_impl.inc defines (a process that uses the OpenGL renderer)
+static BOOL n48sp_on;        // VK_EXT_sample_locations is enabled on the device (programmable sample positions)
+static __thread uint64_t n48sp_build; static __thread uint32_t n48sp_buildn;   // The sample positions of the pipeline variant being built (4 bits per coordinate, 1/16 pixel)
+static BOOL n48rog_on;       // VK_EXT_fragment_shader_interlock (pixel) is enabled on the device ([[raster_order_group]])
+static BOOL n48bary_on;      // VK_KHR_fragment_shader_barycentric is enabled on the device ([[barycentric_coord]])
+static BOOL n48gl_clipctl;   // VK_EXT_depth_clip_control is enabled on the device (OpenGL clip space, z in [-w, w])
+static _Atomic int n48gl_live;   // Tentative declaration of the flag n48_glrefl_impl.inc defines (a process that uses the OpenGL renderer)
 #include "n48_gl109_early.inc"
-static char n48ios_mutable_key;  // Metal 90: associated @YES on an IOSurface texture whose Vulkan image has MUTABLE_FORMAT (GL processes, PixelFormatView usage)
+static char n48ios_mutable_key;  // Associated @YES on an IOSurface texture whose Vulkan image has MUTABLE_FORMAT (GL processes, PixelFormatView usage)
 
 static NSError *n48_err(NSInteger code, NSString *msg) {
     return [NSError errorWithDomain:@"Navi48Metal" code:code userInfo:@{ NSLocalizedDescriptionKey: msg }];
 }
 
 static uint64_t n48_now(void);
-static BOOL n48if_on(void);   // Metal 184
-static BOOL n48_dyncache_on(void) {   // Metal 186
+static BOOL n48if_on(void);
+static BOOL n48_dyncache_on(void) {
     static _Atomic int st; int v = atomic_load(&st);
     if (!v) { v = access("/private/tmp/n48m-nodyncache", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); }
     return v == 1;
@@ -720,7 +720,7 @@ static void n48_pc_open(const VkPhysicalDeviceProperties *pp) {
     const char *envdir = (n48_allow() && getenv("N48M_PCACHE_DIR")) ? getenv("N48M_PCACHE_DIR") : NULL;
     const int vtw = (pcls != N48G_CLASS_OTHER) ? (access("/private/var/tmp", W_OK) == 0) : 0;
     if (!n48g_pcache_path(N48PC.path, sizeof N48PC.path, pcls, envdir, vtw, ucd, getprogname())) { N48LOG("T2 pipeline cache: no cache directory for this process (user cache dir unavailable), running without"); return; }
-    N48PC.save = (n48g_pcache_save(pcls, (n48_allow() && getenv("N48M_PCACHE_SAVE")) ? 1 : 0) && !pcReadOnly) ? YES : NO;   // Metal 35 (B3): no repeated failing saves   // WindowServer and an application write (its own file); a root tool only with N48M_PCACHE_SAVE: its file would block WindowServer's rename in the sticky dir
+    N48PC.save = (n48g_pcache_save(pcls, (n48_allow() && getenv("N48M_PCACHE_SAVE")) ? 1 : 0) && !pcReadOnly) ? YES : NO;   // (B3) no repeated failing saves   // WindowServer and an application write (its own file); a root tool only with N48M_PCACHE_SAVE: its file would block WindowServer's rename in the sticky dir
     char marker[sizeof N48PC.path + 16]; snprintf(marker, sizeof marker, "%s.loading", N48PC.path);
     if (access(marker, F_OK) == 0) { unlink(N48PC.path); unlink(marker); N48LOG("T2 pipeline cache: a previous load never finished (%s present): cache file discarded", marker); }
     void *buf = NULL; size_t flen = 0; const void *payload = NULL; size_t plen = 0; int c = -1;
@@ -788,7 +788,7 @@ static void n48_imp_latch(void);
 static void n48_imp_tick(void);
 static void n48_imp_report(unsigned tick);
 static void n48_led_report(unsigned tick);
-static void n48sh_tick(unsigned tick);   // Metal 132
+static void n48sh_tick(unsigned tick);
 static void n48_pool_tick(void);
 static void n48_pool_report(unsigned tick);
 static void n48_drawopt_latch(void);
@@ -811,7 +811,7 @@ static void n48_t1_report(void) {
     n48_m6_report();   // bundle 11: one line when the kernel latch navi48-m6 is ON (nothing when OFF)
     n48_pool_tick();
     n48_imp_report(tick); n48_imp_tick();   // P4
-    n48sh_tick(tick);   // Metal 132: shared VRAM shadows
+    n48sh_tick(tick);   // Shared VRAM shadows
     n48_led_report(tick);   // build 16 (P5 Step 0): the live-import ledger, one line per tick while any surface texture is alive
     if (++tick % 3 == 0) n48_pc_save("periodic");
 }
@@ -989,7 +989,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             want12.descriptorBindingUpdateUnusedWhilePending = e->descriptorBindingUpdateUnusedWhilePending;
             want12.scalarBlockLayout = e->scalarBlockLayout;
             want12.descriptorIndexing = N48R.m3.bindless ? VK_TRUE : VK_FALSE;
-            if (!n48_is_ws() && n48amp263_on()) { want12.shaderOutputLayer = have12.shaderOutputLayer; n48amp263_layer = have12.shaderOutputLayer; }   // Metal 263
+            if (!n48_is_ws() && n48amp263_on()) { want12.shaderOutputLayer = have12.shaderOutputLayer; n48amp263_layer = have12.shaderOutputLayer; }
             N48LOG("radv: Metal 3 switch on: device address offered %u, runtime arrays %u, non-uniform sampled %u, partially bound %u, update after bind %u, scalar layout %u -> addresses %d, resource-ID arrays %d",
                    have12.bufferDeviceAddress, have12.runtimeDescriptorArray, have12.shaderSampledImageArrayNonUniformIndexing, have12.descriptorBindingPartiallyBound,
                    have12.descriptorBindingSampledImageUpdateAfterBind, have12.scalarBlockLayout, N48R.m3.addresses, N48R.m3.bindless);
@@ -1100,15 +1100,15 @@ static BOOL n48_radv_open_once(NSError **err) {
             N48LOG("Metal 202: A8Unorm render targets %s (maintenance5 %d, dynamic_rendering %d, A8_UNORM_KHR optimal features 0x%x)", n48a8k_dev ? "ON (VK_FORMAT_A8_UNORM_KHR)" : "off", m5, dr, ap.optimalTilingFeatures);
         }
         // Metal 202 END a8k
-        if (!n48_is_ws()) { ef.samplerAnisotropy = pf.samplerAnisotropy; n48m145_aniso = ef.samplerAnisotropy ? YES : NO; }   // Metal 145: before the blocks below, which copy ef
-        if (!n48_is_ws() && access("/private/tmp/n48m-nominlod261", F_OK) != 0) ef.shaderResourceMinLod = pf.shaderResourceMinLod;   // Metal 261: min_lod_clamp (SPIR-V MinLod)
+        if (!n48_is_ws()) { ef.samplerAnisotropy = pf.samplerAnisotropy; n48m145_aniso = ef.samplerAnisotropy ? YES : NO; }   // Before the blocks below, which copy ef
+        if (!n48_is_ws() && access("/private/tmp/n48m-nominlod261", F_OK) != 0) ef.shaderResourceMinLod = pf.shaderResourceMinLod;   // min_lod_clamp (SPIR-V MinLod)
         // Metal 260 BEGIN ps: sparse binding + sparse buffer residency for Metal 4 placement sparse buffers (kernel 0.1.126+ maps PRT ranges).
         // Applications only, only when the queue family binds sparse; kill file /private/tmp/n48m-nops260. One independent retry below.
         if (!n48_is_ws() && access("/private/tmp/n48m-nops260", F_OK) != 0 && pf.sparseBinding && pf.sparseResidencyBuffer) {
             uint32_t qn = 0; VkQueueFamilyProperties qp[16]; vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd, &qn, NULL); if (qn > 16) qn = 16;
             vkGetPhysicalDeviceQueueFamilyProperties(N48R.pd, &qn, qp);
             if (dq.queueFamilyIndex < qn && (qp[dq.queueFamilyIndex].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT)) { ef.sparseBinding = VK_TRUE; ef.sparseResidencyBuffer = VK_TRUE; n48ps_dev = YES; }
-            if (n48ps_dev && access("/private/tmp/n48m-nopst261", F_OK) != 0) {   // Metal 261: textures too
+            if (n48ps_dev && access("/private/tmp/n48m-nopst261", F_OK) != 0) {   // Textures too
                 if (pf.sparseResidencyImage2D) { ef.sparseResidencyImage2D = VK_TRUE; n48ps_img = YES; }
                 if (pf.sparseResidencyImage3D) ef.sparseResidencyImage3D = VK_TRUE;
                 if (pf.shaderResourceResidency) { ef.shaderResourceResidency = VK_TRUE; n48ps_res = YES; }
@@ -1122,7 +1122,7 @@ static BOOL n48_radv_open_once(NSError **err) {
         n48ctr_prepare_device(&dci,devExts); // M77: enumerate calibrated timestamps outside WS
         #include "n48_m4index99_device.inc"
         #include "n48_m4render103_device.inc"
-        const void *rtNext0 = dci.pNext; const uint32_t rtExt0 = dci.enabledExtensionCount;   // reviewer (Metal 75): what the device was created with until Metal 74
+        const void *rtNext0 = dci.pNext; const uint32_t rtExt0 = dci.enabledExtensionCount;   // reviewer: what the device was created with until Metal 74
         n48_rt_prepare(&dci,devExts); // M72: gated native ray-query features
         n48gl109_chain(&dci,NO,VK_SUCCESS);
         r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
@@ -1134,12 +1134,12 @@ static BOOL n48_radv_open_once(NSError **err) {
         #include "n48_m4index99_retry.inc"
         #include "n48_gl108_retry.inc"
         #include "n48_gl92_retry.inc"
-        if (r != VK_SUCCESS && n48ps_dev) {   // Metal 260: the sparse request must never cost a process its device
+        if (r != VK_SUCCESS && n48ps_dev) {   // The sparse request must never cost a process its device
             N48LOG("Metal 260: vkCreateDevice = %d with sparse binding; retrying without it", r);
             n48ps_dev = NO; ef.sparseBinding = VK_FALSE; ef.sparseResidencyBuffer = VK_FALSE; n48ps_img = NO; n48ps_res = NO; ef.sparseResidencyImage2D = VK_FALSE; ef.sparseResidencyImage3D = VK_FALSE; ef.shaderResourceResidency = VK_FALSE;
             r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
         }
-        if (r != VK_SUCCESS && n48sp_on) {   // Metal 257: the sample-locations request must never cost a process its device
+        if (r != VK_SUCCESS && n48sp_on) {   // The sample-locations request must never cost a process its device
             N48LOG("Metal 257: vkCreateDevice = %d with VK_EXT_sample_locations; retrying without it", r);
             n48sp_on = NO;
             uint32_t sk = 0;
@@ -1147,7 +1147,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             dci.enabledExtensionCount = sk;
             r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
         }
-        if (r != VK_SUCCESS && n48rog_on) {   // Metal 256: the interlock request must never cost a process its device
+        if (r != VK_SUCCESS && n48rog_on) {   // The interlock request must never cost a process its device
             N48LOG("Metal 256: vkCreateDevice = %d with VK_EXT_fragment_shader_interlock; retrying without it", r);
             n48rog_on = NO;
             uint32_t rk = 0;
@@ -1157,7 +1157,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             else for (VkBaseOutStructure *c = (VkBaseOutStructure *)dci.pNext; c; c = c->pNext) if ((void *)c->pNext == (void *)&rogF) { c->pNext = (VkBaseOutStructure *)rogF.pNext; break; }
             r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
         }
-        if (r != VK_SUCCESS && n48bary_on) {   // Metal 254: the barycentric request must never cost a process its device
+        if (r != VK_SUCCESS && n48bary_on) {   // The barycentric request must never cost a process its device
             N48LOG("Metal 254: vkCreateDevice = %d with VK_KHR_fragment_shader_barycentric; retrying without it", r);
             n48bary_on = NO;
             uint32_t bk = 0;
@@ -1167,7 +1167,7 @@ static BOOL n48_radv_open_once(NSError **err) {
             else for (VkBaseOutStructure *c = (VkBaseOutStructure *)dci.pNext; c; c = c->pNext) if ((void *)c->pNext == (void *)&baryF) { c->pNext = (VkBaseOutStructure *)baryF.pNext; break; }
             r = vkCreateDevice(N48R.pd, &dci, NULL, &N48R.dev);
         }
-        if (r != VK_SUCCESS && n48gl_clipctl) {   // Metal 88: the OpenGL clip-space request must never cost a process its device
+        if (r != VK_SUCCESS && n48gl_clipctl) {   // The OpenGL clip-space request must never cost a process its device
             N48LOG("Metal 88: vkCreateDevice = %d with VK_EXT_depth_clip_control; retrying as before Metal 88", r);
             n48gl_clipctl = NO;
             uint32_t gk = 0;   // drop only this extension and unlink only this feature structure
@@ -1246,7 +1246,7 @@ static BOOL n48_radv_open(NSError **err) {
             }
             N48LOG("radv open: attempt %d%s", a + 1, first ? "" : " (retry after an earlier refusal)");
             if (n48_test_refuse()) { N48R.err = n48_err(5, @"vkEnumeratePhysicalDevices = -3 count 0 (N48M_TEST_OPEN_REFUSE: simulated refusal)"); continue; }
-            const int n48se = n48_stderr_mute();   // Metal 97
+            const int n48se = n48_stderr_mute();
             const BOOL n48opened = n48_radv_open_once(err);
             n48_stderr_unmute(n48se);
             if (n48opened) { if (a || !first) N48LOG("radv open: succeeded on attempt %d", a + 1); return YES; }
@@ -1290,10 +1290,10 @@ static VkResult n48_bind_host_buffer(VkBuffer buffer, VkDeviceMemory memory, VkD
 // IOSurface / host-pointer imports, the scanout slots (N48S.mem) and heaps' budgets are untouched.
 // ---------------------------------------------------------------------------------------------------------------
 #define N48_POOL_FILE "/private/tmp/n48m-pool"
-// Metal 46: the per-BO host import limit this bundle asks the kernel for. 64 MiB until Metal 45 (kext <= 0.0.838); kext 0.0.839 accepts 128 MiB,
+// The per-BO host import limit this bundle asks the kernel for. 64 MiB until Metal 45 (kext <= 0.0.838); kext 0.0.839 accepts 128 MiB,
 // which lets the display surfaces of the scaled modes (6016 x 3384 = 81.6 MB, 6720 x 3780 = 101.6 MB) be imported as one shared buffer each.
 // An older kext still refuses above 64 MiB: the import then fails and the F1 fallback (GPU-only texture) is taken exactly as before.
-// Metal 191: 256 MiB with kext 0.0.985 (2x-scaled half-float app windows: Premiere 6016 x 3082 x 8 = 141.5 MiB). With an older kext the kernel
+// 256 MiB with kext 0.0.985 (2x-scaled half-float app windows: Premiere 6016 x 3082 x 8 = 141.5 MiB). With an older kext the kernel
 // refuses above its own limit and the F1 fallback is taken exactly as before.
 #define N48_IMPORT_MAX_BO (256ULL << 20)
 #define N48_OPT_NOZERO (1ULL << 40)   // internal marker in N48Buffer's options: the contents need not be zeroed (the upload ring)
@@ -1301,7 +1301,7 @@ typedef struct { int kind; VkDeviceMemory mem; uint8_t *map; uint64_t slab, off,
 static struct { BOOL on; pthread_mutex_t mu; n48p_pool p; BOOL reqOK; uint64_t lastTrim, lastSig; unsigned unchanged;
     PFN_vkGetBufferMemoryRequirements2 bmr2; PFN_vkGetImageMemoryRequirements2 imr2; PFN_vkResetDescriptorPool rdp; } N48P = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static BOOL n48_adobe_media_app(void);
-// Metal 204: Premiere's export allocates and frees one 127.5 MiB optimal image per frame (a 4K RGBA32Float texture over a Managed buffer, path (b)):
+// Premiere's export allocates and frees one 127.5 MiB optimal image per frame (a 4K RGBA32Float texture over a Managed buffer, path (b)):
 // above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
 // 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
 // 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
@@ -1348,7 +1348,7 @@ static BOOL n48_pool_dedicated(VkBuffer b, VkImage i, uint64_t size) {
     VkMemoryRequirements2 r2 = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = &dr };
     if (b) { VkBufferMemoryRequirementsInfo2 bi = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2, .buffer = b }; N48P.bmr2(N48R.dev, &bi, &r2); }
     else { VkImageMemoryRequirementsInfo2 ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, .image = i }; N48P.imr2(N48R.dev, &ii, &r2); }
-    // Metal 204: a large allocation that RADV only PREFERS dedicated (no dedicated-allocation info is ever chained here anyway) is recycled under big recycling
+    // A large allocation that RADV only PREFERS dedicated (no dedicated-allocation info is ever chained here anyway) is recycled under big recycling
     if (dr.prefersDedicatedAllocation && !dr.requiresDedicatedAllocation && size > N48P_SUB_MAX && size <= N48P.p.recMax && n48_bigpool()) return NO;
     return dr.prefersDedicatedAllocation || dr.requiresDedicatedAllocation;
 }
@@ -1429,7 +1429,7 @@ static void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N4
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 static BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;
-    // Metal 151: applications keep up to 4096 pools (was 32, still 32 in WindowServer). A game with thousands of draws a frame uses hundreds of
+    // Applications keep up to 4096 pools (was 32, still 32 in WindowServer). A game with thousands of draws a frame uses hundreds of
     // pools (256 sets each) across the command buffers in flight; beyond 32 each one was destroyed at -dealloc and created again at the next draw
     // that needed one, a kernel buffer create + map and a destroy + unmap every time: measured (sample, Rise of the Tomb Raider's benchmark) at
     // 50 - 67 % of both render threads in vkCreateDescriptorPool and 87 - 90 % of the completion queue in vkDestroyDescriptorPool.
@@ -1480,7 +1480,7 @@ static void n48_drawopt_report(unsigned tick) {
 //  * The cache holds its own CFRetain on the IOSurface for as long as it keeps the import (NOT IOSurfaceIncrementUseCount: that stays per texture).
 //  * An import given up is vkFreeMemory'd only once the P1 fence has cleared the serial taken when it was given up (stamp 0 / completed 0 when the pool is OFF = as today).
 // ---------------------------------------------------------------------------------------------------------------
-static int n48s_noquick246(void) {   // Metal 246: 1 = the kill file /private/tmp/n48m-noquick246 is there (looked at once a second)
+static int n48s_noquick246(void) {   // 1 = the kill file /private/tmp/n48m-noquick246 is there (looked at once a second)
     static _Atomic uint64_t next; static _Atomic int val;
     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
     if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-noquick246", F_OK) == 0);
@@ -1492,9 +1492,9 @@ static void n48_imp_latch(void) {
     static int done; if (done) return; done = 1;
     N48IC.on = n48ic_default_on(access(N48_IMPCACHE_KILL_FILE, F_OK) == 0) ? YES : NO;   // build 16 (F2): default ON
     n48ic_init(&N48IC.c, N48IC.on);
-    // Metal 126: two classes of unused imports (n48_impcache.h) in every process except WindowServer; kill file /private/tmp/n48m-imp-oneclass.
+    // Two classes of unused imports (n48_impcache.h) in every process except WindowServer; kill file /private/tmp/n48m-imp-oneclass.
     N48IC.c.twoClass = N48IC.on && !n48_is_ws() && access("/private/tmp/n48m-imp-oneclass", F_OK) != 0;
-    {   // Metal 198: Adobe video / image applications keep a pool of big window and monitor surfaces (Premiere Pro 2026: 9 - 36 RGBA16F
+    {   // Adobe video / image applications keep a pool of big window and monitor surfaces (Premiere Pro 2026: 9 - 36 RGBA16F
         // surfaces of 75 MB) that come round after seconds (a hover on the Export page menus). Under the two-class rule none was ever
         // "proven" (0 of 100), every one was given up after 1 s and imported again (20 - 140 ms each: the Export page stuttered).
         // Here: ONE class, unused imports kept 30 s (still inside N48IC_CAP). Kill file /private/tmp/n48m-imp-adobe-off.
@@ -1532,7 +1532,7 @@ static unsigned n48_imp_drain_some(unsigned max) {
     return n;
 }
 static void n48_imp_drain_now(void) { (void)n48_imp_drain_some(0); }
-// Metal 121: frees released imports until at least `want` bytes are back (or nothing more may be freed). Returns the bytes freed.
+// Frees released imports until at least `want` bytes are back (or nothing more may be freed). Returns the bytes freed.
 static uint64_t n48_imp_drain_bytes(uint64_t want) {
     if (!N48IC.on) return 0;
     uint64_t st, comp; n48_imp_fence(&st, &comp); uint64_t freed = 0;
@@ -1546,7 +1546,7 @@ static uint64_t n48_imp_drain_bytes(uint64_t want) {
     }
     return freed;
 }
-// Metal 121: before a new import of `ialloc` bytes, make room under the kernel's per-client cap (n48_impcache.h n48ic_room_needed).
+// Before a new import of `ialloc` bytes, make room under the kernel's per-client cap (n48_impcache.h n48ic_room_needed).
 static void n48_imp_make_room(size_t ialloc, uint64_t st) {
     if (!N48IC.on) return;
     uint64_t held; @synchronized ([Navi48Device class]) { held = N48R.impTotal; }
@@ -1560,7 +1560,7 @@ static void n48_imp_make_room(size_t ialloc, uint64_t st) {
     N48LOGR("P4 impcache: room: %llu MiB held + %zu KiB asked is past the line (%llu MiB): gave back %zu unused import(s), freed %llu MiB of %llu MiB wanted",
             (unsigned long long)(held >> 20), ialloc >> 10, (unsigned long long)((N48IC_KERNEL_CAP - N48IC_HEADROOM) >> 20), k, (unsigned long long)(freed >> 20), (unsigned long long)(need >> 20));
 }
-// Metal 117 (16 Nov 2026): at most N48_IMP_DRAIN_BATCH frees per call, on the caller's thread. History of this function today:
+// At most N48_IMP_DRAIN_BATCH frees per call, on the caller's thread. History of this function today:
 //  * up to Metal 115 it freed EVERYTHING released, in one go: with the larger caches dozens to hundreds of imports expire together and the
 //    command-buffer completion queue stood still for 360 - 434 ms (T1 completion_wake): mouse and tab hitches;
 //  * Metal 116 moved the frees to a background queue: WindowServer ABORTED four minutes into the next boot (CoreDisplay assert after
@@ -1574,7 +1574,7 @@ static void n48_imp_tick(void) {
     if (!N48IC.on) return;
     uint64_t st, comp; n48_imp_fence(&st, &comp);
     pthread_mutex_lock(&N48IC.mu); n48ic_trim(&N48IC.c, n48_now(), st); pthread_mutex_unlock(&N48IC.mu);
-    (void)n48_imp_drain_some(16u);   // Metal 117: the 10 s tick thread takes a larger bite (nothing waits on it)
+    (void)n48_imp_drain_some(16u);   // The 10 s tick thread takes a larger bite (nothing waits on it)
 }
 // Every import allocation goes through here so the F1 test hook can refuse it: N48M_TEST_IMPORT_FAIL_EVERY=<n> (root + N48M_ALLOW=1) fails every n-th attempt like a kernel that is out of import budget.
 static unsigned long n48f1_ctr; static unsigned n48f1_every = (unsigned)-1;
@@ -1589,13 +1589,13 @@ static VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkM
     uint32_t id = IOSurfaceGetID(s); void *m = NULL;
     pthread_mutex_lock(&N48IC.mu); int h = n48ic_acquire(&N48IC.c, id, (uint64_t)(uintptr_t)base, ialloc, n48_now(), st, &m); pthread_mutex_unlock(&N48IC.mu);
     if (h) { *out = (VkDeviceMemory)m; *hit = YES; return VK_SUCCESS; }
-    n48_imp_make_room(ialloc, st);   // Metal 121: stay under the kernel's per-client cap instead of running into it
+    n48_imp_make_room(ialloc, st);   // Stay under the kernel's per-client cap instead of running into it
     VkDeviceMemory mem = VK_NULL_HANDLE; VkResult r = n48_import_alloc(ma, &mem);
     if (r != VK_SUCCESS) {   // out of kernel imports (256 MiB per client): give back the unused cached ones the fence has cleared, once (F1: the caller then falls back to a GPU-only texture, never nil)
-        // Metal 115: the oldest unused ones first (four times what is asked, at least 256 MiB); everything only if that was not enough.
+        // The oldest unused ones first (four times what is asked, at least 256 MiB); everything only if that was not enough.
         const uint64_t want = (uint64_t)ialloc * 4u > (256ull << 20) ? (uint64_t)ialloc * 4u : (256ull << 20);
         pthread_mutex_lock(&N48IC.mu); size_t k = n48ic_flush_some(&N48IC.c, st, want); pthread_mutex_unlock(&N48IC.mu);
-        if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }   // Metal 116: synchronous here (the room is needed now)
+        if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }   // Synchronous here (the room is needed now)
         if (r != VK_SUCCESS) {
             pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); pthread_mutex_unlock(&N48IC.mu);
             if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }
@@ -1603,7 +1603,7 @@ static VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkM
         }
     }
     if (r != VK_SUCCESS) { *out = VK_NULL_HANDLE; return r; }
-    // Metal 246 (3 Dec 2026): in WindowServer a single-plane surface's import is "quick": until it is taken again after being unused it is
+    // In WindowServer a single-plane surface's import is "quick": until it is taken again after being unused it is
     // kept 1 s and inside the unproven budget (N48IC_LOW_IDLE_NS / N48IC_LOW_CAP) instead of 5 s inside 2 GiB. Edge playing a video
     // (OpenAnime, 3 Dec) made a new 3776x1984 window surface ~15 times a second; WindowServer kept ~2 GiB of those it would never see
     // again, each held its VRAM shadow, the kernel's 64-entry shadow table stayed full and every new surface was drawn and composited
@@ -1620,7 +1620,7 @@ static void n48_imp_put(VkDeviceMemory mem) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Metal 132 (17 Nov 2026): SHARED VRAM SHADOWS of big IOSurfaces (kernel 0.0.963 selectors 48 / 49 through RADV's radv_darwin_n48n_call; design
+// SHARED VRAM SHADOWS of big IOSurfaces (kernel 0.0.963 selectors 48 / 49 through RADV's radv_darwin_n48n_call; design
 // outputs/roadmap-4k160/IOSURFACE_VRAM_TASARIM.md). Measured before: one OBS 4K60 display-capture frame = 9.5 ms of GPU time with the 6016x3384 capture
 // surface in system memory (WindowServer writes 81 MB over PCIe, OBS reads it back), 1.2 ms with the same passes in VRAM.
 //  * A path (a) texture of an ELIGIBLE surface (one plane, 4 bytes per pixel, whole-surface descriptor, >= 16 MiB, not a display surface) binds its LINEAR image to a
@@ -1633,7 +1633,7 @@ static void n48_imp_put(VkDeviceMemory mem) {
 // ---------------------------------------------------------------------------------------------------------------
 #define N48_SHADOW_KILL "/private/var/tmp/n48m-noshadow"
 #define N48SH_MIN_BYTES (16ull << 20)
-// Metal 273 (6 Dec 2026, Photoshop lag on the 4K): in WindowServer (1) a surface is opted out only when its pages changed on MOST of its touches (>= 3 uploads
+// (Photoshop lag on the 4K) in WindowServer (1) a surface is opted out only when its pages changed on MOST of its touches (>= 3 uploads
 // and uploads * 2 > touches in the 10 s window), for 30 s at most: Photoshop's maximized window (6016x3210, 77 MB) changed 3 times at start-up, was opted out
 // for 10 min, and every composite (about 110 a second, macOS 26 redraws the whole window for its glass rim) read 77 MB over PCIe (2 ms a pass); its seed was
 // equal on almost every touch. (2) The shadow starts at 4 MiB (kernel 0.1.131 accepts it): a 1080p window (8 MB) is drawn from VRAM too.
@@ -1649,7 +1649,7 @@ static int n48w273_on(void) {
     }
     return atomic_load(&val);
 }
-// Metal 274 (6 Dec 2026): frame pacing in WindowServer. The emulated VBL of RDNA4FB does not hold WindowServer back: with the pointer moving over
+// Frame pacing in WindowServer. The emulated VBL of RDNA4FB does not hold WindowServer back: with the pointer moving over
 // Photoshop on the 4K it composited 400-650 frames a second (the display shows 160), each with the full-window glass rim passes (3-4 ms GPU), and the
 // GPU queue backed up (10-20 ms). A frame that is about to be presented waits until 6 ms have passed since the previous present attempt on the same
 // display (at most ~166 a second per display, as a real vsync would). Off: /private/tmp/n48m-nopace274 (looked at once a second).
@@ -1658,7 +1658,7 @@ static int n48p274_on(void) {
     static _Atomic uint64_t next; static _Atomic int val = 0;
     const uint64_t now = n48_now(), nx = atomic_load(&next);
     if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
-        // Metal 276: OFF by default. The 6 ms wait before a commit broke context menus (desktop / Finder right click) and did not fix the Photoshop lag
+        // OFF by default. The 6 ms wait before a commit broke context menus (desktop / Finder right click) and did not fix the Photoshop lag
         // (the hardware cursor did). On only when /private/tmp/n48m-pace274 exists.
         const int v = access("/private/tmp/n48m-pace274", F_OK) == 0;
         if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 274: WindowServer frame pacing (6 ms between presents per display): %s", v ? "ON (/private/tmp/n48m-pace274)" : "OFF (default since Metal 276)");
@@ -1682,7 +1682,7 @@ static inline uint64_t n48sh_minb(void) { return n48w273_on() ? N48W273_MIN_BYTE
 #define N48SH_IDLE_NS   2000000000ull
 typedef int (*n48sh_call_t)(VkDevice, uint32_t, const uint64_t *, uint32_t, const void *, size_t, uint64_t *, uint32_t *, void *, size_t *);
 typedef int (*n48sh_boh_t)(VkDevice, VkDeviceMemory, uint32_t *);
-typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Metal 272: disp / dirty / wbNs
+typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Disp / dirty / wbNs
 static struct { int latched, on, test, ws, memType; n48sh_call_t call; n48sh_boh_t boh; pthread_mutex_t mu; n48sh_e *list; uint64_t killAt; int killed;
     _Atomic uint64_t early, created, attached, none, refused, failed, uploads, skips, reuploads, writebacks, partwb, bumps, invalid, live, wbUntracked, wbClear, wbNoEntry, wbDrawFull; } N48SH = { .mu = PTHREAD_MUTEX_INITIALIZER, .memType = -1 };
 static int n48sh_kcall(uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t out[4]) {
@@ -1731,12 +1731,12 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
 }
 static void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
-    const int ws273 = n48w273_on();   // Metal 273
+    const int ws273 = n48w273_on();
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
     x->touches++; x->uploads += upload ? 1 : 0; x->partials += partial ? 1 : 0;
-    if (x->outUntil < now && (ws273 ? (x->uploads >= 3 && x->uploads * 2 > x->touches) : (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches)))) {   // Metal 136: 3 refreshes from changed pages in 10 s = CPU-written: the
+    if (x->outUntil < now && (ws273 ? (x->uploads >= 3 && x->uploads * 2 > x->touches) : (x->uploads >= 3 || (x->touches >= 8 && x->partials >= 4 && x->partials * 2 > x->touches)))) {   // 3 refreshes from changed pages in 10 s = CPU-written: the
         // whole-surface upload costs more than the old path's damaged-region reads (a ratio let windows touched at 160 Hz keep 10 - 20 uploads a second)
         x->outs++; x->outUntil = now + (ws273 ? 30000000000ull : x->outs > 1 ? 600000000000ull : 120000000000ull); out = 1; t = x->touches; u = x->uploads; pa = x->partials; outs = x->outs; x->touches = x->uploads = x->partials = 0; x->winNs = now;   // Metal 134/137: 120 s, a second time 10 min (Metal 137: this statement had ended up inside the comment since 134)
     }
@@ -1768,10 +1768,10 @@ static void n48sh_drain(unsigned max) {
 }
 // The entry for this surface (refs + 1), or NULL = use the surface's pages as before. `imgBits` = the linear image's memoryTypeBits, `imgSize` its size.
 // ---------------------------------------------------------------------------------------------------------------
-// Metal 272 (6 Dec 2026): DISPLAY SURFACES IN VRAM (WindowServer). Measured with Photoshop on the 4K main display (HiDPI, 6016x3384 = 81 MB display
+// DISPLAY SURFACES IN VRAM (WindowServer). Measured with Photoshop on the 4K main display (HiDPI, 6016x3384 = 81 MB display
 // surfaces): every frame was composited into the surface's system-memory pages over PCIe and then copied from those pages into the scanout slot (81 MB over
 // PCIe again, ~5-6 ms of the one graphics queue): WindowServer's command buffers waited 7-16 ms (0.2 ms with Photoshop hidden), on the 1080p display 2-3 ms.
-// Now a display surface gets a VRAM shadow like any big surface (Metal 132), is never opted out, and its write-back to the pages (which nobody reads in the
+// Now a display surface gets a VRAM shadow like any big surface, is never opted out, and its write-back to the pages (which nobody reads in the
 // frame path) runs at most once every N48D272_WB_NS instead of after every frame; the slot copy reads the shadow (VRAM -> VRAM). Display surfaces down to
 // 4 MiB qualify (the 1080p ones; the kernel's minimum for them is 4 MiB from 0.1.131, an older kernel refuses them and they stay on their pages).
 // Off: /private/tmp/n48m-nodisp272 (looked at once a second; textures made before keep their shadow).
@@ -1789,7 +1789,7 @@ static int n48d272_on(void) {
 static n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_t pf, uint64_t alloc, uint32_t imgBits, uint64_t imgSize, int disp) {
     n48sh_latch();
     const uint32_t sid = IOSurfaceGetID(s);
-    if (!N48SH.on || alloc < (disp ? N48D272_MIN_BYTES : n48sh_minb()) || imgSize > alloc || !(imgBits & (1u << N48SH.memType))) {   // Metal 136: say which (a first-capture-session miss had no counter)
+    if (!N48SH.on || alloc < (disp ? N48D272_MIN_BYTES : n48sh_minb()) || imgSize > alloc || !(imgBits & (1u << N48SH.memType))) {   // Say which (a first-capture-session miss had no counter)
         static _Atomic int el; if (atomic_fetch_add(&el, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s (on %d, alloc %llu, image size %llu, image memory types 0x%x, shadow type %d)", sid, w, h,
             !N48SH.on ? "shadows off" : alloc < n48sh_minb() ? "too small" : imgSize > alloc ? "image larger than the surface" : "the linear image cannot live in VRAM-only memory",
             N48SH.on, (unsigned long long)alloc, (unsigned long long)imgSize, imgBits, N48SH.memType);
@@ -1799,7 +1799,7 @@ static n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, 
     for (n48sh_e *e = N48SH.list; e; e = e->next)
         if (e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
     pthread_mutex_unlock(&N48SH.mu);
-    if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // Metal 272: a display surface is never opted out
+    if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // A display surface is never opted out
         atomic_fetch_add(&N48SH.early, 1);
         static _Atomic int ol; if (atomic_fetch_add(&ol, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s", sid, w, h, N48SH.killed ? "kill file present" : "opted out in this process");
         return NULL;
@@ -1874,7 +1874,7 @@ static void n48sh_tick(unsigned tick) {
     }
 }
 // An eligible surface size (single plane, 4 bytes per pixel, >= 16 MiB): GPU writes to it that bypass a shadow bump its seed after completion.
-// Metal 197: 8 bytes per pixel too (RGBA16Float EDR windows). Premiere Pro 2026's Program monitor / Export preview surfaces (4072x2290 RGBA16F,
+// 8 bytes per pixel too (RGBA16Float EDR windows). Premiere Pro 2026's Program monitor / Export preview surfaces (4072x2290 RGBA16F,
 // 75 MB) and its 6008x3082 window were drawn over PCIe into system memory: an OpaqueAlpha pass took 35 ms, the display pass 8.4 ms (the
 // Export page stuttered). Nothing in the shadow path depends on the pixel size (row bands, write-backs and uploads are bytesPerRow x rows).
 // Kill file /private/var/tmp/n48m-noshadow8 (read once per process): 4 bytes only, as before.
@@ -1882,14 +1882,14 @@ static BOOL n48sh_bpp_ok(size_t bpp) {
     static int no8 = -1; if (no8 < 0) no8 = access("/private/var/tmp/n48m-noshadow8", F_OK) == 0 ? 1 : 0;
     return bpp == 4 || (bpp == 8 && !no8);
 }
-// Metal 199: Adobe video / image applications (Premiere Pro, Media Encoder, Photoshop, After Effects).
+// Adobe video / image applications (Premiere Pro, Media Encoder, Photoshop, After Effects).
 static BOOL n48_adobe_media_app(void) {
     static int v = -1;
     if (v < 0) { const char *pn = getprogname(); v = (pn && !n48_is_ws() && (!strncmp(pn, "Adobe Premiere Pro", 18) || !strncmp(pn, "Adobe Media Encoder", 19) ||
         !strncmp(pn, "Adobe Photoshop", 15) || !strncmp(pn, "Adobe After Effects", 19))) ? 1 : 0; }
     return v == 1;
 }
-// Metal 199: an IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
+// An IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
 // takes path (b): an optimal VRAM image, uploaded at its first use in a command buffer and written back at the end, instead of path (a), a
 // LINEAR image on the surface's system-memory pages. Premiere's export writes each 1080p frame for the hardware encoder into the NV12
 // planes of a CVPixelBuffer (R8 / RG8 storage writes over PCIe): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u took 20 ms
@@ -1899,7 +1899,7 @@ static BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
     return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
 }
 static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= n48sh_minb(); }
-// Metal 275 (6 Dec 2026): THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
+// THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
 // shadow and trusts it while the surface's seed is unchanged, but an application bumped the seed after its GPU writes only from 16 MiB
 // (n48sh_eligible_size uses this process's own minimum). Chrome / Edge 158 (Skia Graphite) hand WindowServer their tiles and layers as
 // IOSurfaces of 4 - 16 MiB (2560x448, 3616x608, 4032x672 BGRA) written by the GPU on their pages: WindowServer kept compositing its first copy
@@ -1951,7 +1951,7 @@ static void n48_imp_report(unsigned tick) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Build 16 (app-fix round 1; an internal design note P5 + P1). n48_ledger.h / n48_ioalias.h decide, this block holds the process-wide state and the IOSurface calls.
+// Build 16 (app-fix round 1). n48_ledger.h / n48_ioalias.h decide, this block holds the process-wide state and the IOSurface calls.
 //  * Step 0, the LIVE-IMPORT LEDGER: every IOSurface texture is entered when it comes alive and removed in -dealloc; the T1 tick logs "T1 ledger: ..." (live textures, distinct surface ids, bytes, textures with no
 //    command buffer in flight, the top 5 by size / format / planes with the age of the oldest). Logging only.
 //  * F3, the USE-COUNT POLICY: a texture NO LONGER holds IOSurfaceIncrementUseCount for its life (Apple's Metal does not: measured on the host Mac). A command buffer use-counts a surface from the first touch of a texture of it
@@ -1959,14 +1959,14 @@ static void n48_imp_report(unsigned tick) {
 //  * P1, the ALIAS GATE: applications act on the per-command-buffer aliasing decisions; WindowServer only counts them (it keeps build 14's behaviour exactly). Kill file /private/tmp/n48m-noioalias.
 // ---------------------------------------------------------------------------------------------------------------
 #define N48_NOUSECOUNT_FILE "/private/tmp/n48m-nousecount"
-#define N48_USECOUNT_FILE   "/private/tmp/n48m-usecount"   // Metal 111: applications use the in-flight rule again (diagnosis); see n48uc_mode2
+#define N48_USECOUNT_FILE   "/private/tmp/n48m-usecount"   // Applications use the in-flight rule again (diagnosis); see n48uc_mode2
 #define N48_NOIOALIAS_FILE  "/private/tmp/n48m-noioalias"
 static struct { pthread_mutex_t mu; n48l L; int ucMode, iaActs; _Atomic uint64_t iaFlush, iaReup, iaWsFlush, iaWsReup, f1Fallbacks, ucTake, ucRelease; uint64_t lastSig; } N48LED = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static void n48_led_latch(void) {
     static dispatch_once_t o;
     dispatch_once(&o, ^{
         n48l_init(&N48LED.L);
-        N48LED.ucMode = n48uc_mode(access(N48_NOUSECOUNT_FILE, F_OK) == 0);   // Metal 112: the in-flight rule for everyone again (Metal 111 made applications NONE on a measurement taken too early: the ring of Edge was 7 only because Edge was 30 s old; it is 26 with either rule)
+        N48LED.ucMode = n48uc_mode(access(N48_NOUSECOUNT_FILE, F_OK) == 0);   // The in-flight rule for everyone again (Metal 111 made applications NONE on a measurement taken too early: the ring of Edge was 7 only because Edge was 30 s old; it is 26 with either rule)
         N48LED.iaActs = n48ia_enabled(n48_is_ws() ? 1 : 0, access(N48_NOIOALIAS_FILE, F_OK) == 0);
         N48LOG("build 16: use-count policy %s (kill file " N48_NOUSECOUNT_FILE " %s); IOSurface wrapper aliasing (P1) %s (%s%s)", N48LED.ucMode == N48UC_INFLIGHT ? "IN-FLIGHT ONLY (a surface is use-counted while a command buffer that touched a texture of it is in flight)" : "NONE (Apple-identical)",
                N48LED.ucMode == N48UC_INFLIGHT ? "absent" : "PRESENT", N48LED.iaActs ? "ACTS" : "OFF", n48_is_ws() ? "WindowServer: counted only" : "application", n48_is_ws() ? "" : N48LED.iaActs ? "" : ", kill file " N48_NOIOALIAS_FILE " present");
@@ -1982,7 +1982,7 @@ static void n48_led_touch(id t, int delta) {   // +1: a command buffer touched i
     if (delta > 0) n48l_touch(&N48LED.L, (uintptr_t)(__bridge void *)t); else n48l_untouch(&N48LED.L, (uintptr_t)(__bridge void *)t);
     pthread_mutex_unlock(&N48LED.mu);
 }
-// Metal 153: this process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
+// This process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
 static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static void n48_uco_add(void *s, int d) {
     pthread_mutex_lock(&N48UCO.mu); int freeI = -1;
@@ -1993,8 +1993,8 @@ static void n48_uco_add(void *s, int d) {
 static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < 64; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
 static void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); n48_uco_add(s, 1); atomic_fetch_add(&N48LED.ucTake, 1); }
 static void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
-// Metal 153 (20 Nov 2026): an application does not start WRITING a surface while another process still has GPU work in flight that uses it.
-// A big window surface is ONE piece of VRAM shared by the application and WindowServer (Metal 132). CoreAnimation gives a drawable back to the
+// An application does not start WRITING a surface while another process still has GPU work in flight that uses it.
+// A big window surface is ONE piece of VRAM shared by the application and WindowServer. CoreAnimation gives a drawable back to the
 // application as soon as WindowServer has committed a newer one, but the composite that samples the old one may still be waiting on the GPU:
 // with the GPU saturated by a game WindowServer's frame takes up to 35 - 39 ms from submit to done (T1 frame_gpu during Rise of the Tomb
 // Raider's benchmark, 9 % of its frames above 25 ms), the game's next frame is written into that surface meanwhile, and the composite shows
@@ -2002,7 +2002,7 @@ static void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfac
 // the surfaces it touches until its fence (rule F3), so "someone else's work is in flight" is IOSurfaceGetUseCount minus this process's own
 // counts. The writer waits for that to reach zero, at most 40 ms, polling every 0.2 ms; after 12 waits that all ran out the wait is switched
 // off for the process (something holds the surface for good: waiting cannot help). Applications only; off: /private/tmp/n48m-nowritewait.
-// Metal 158 (20 Nov 2026): "a GPU write to this surface is pending", visible to every process, and WindowServer waits for it.
+// "a GPU write to this surface is pending", visible to every process, and WindowServer waits for it.
 // An application that hands a surface to WindowServer right after -commit (Apple's OpenGL layer swapping its window surface; nothing in it
 // waits for the GPU, on Apple's drivers the kernel orders the reader behind the writer) was composited BEFORE the frame had been drawn into
 // it whenever the GPU was busy, and the picture jumped back to what that surface held some frames ago (Unigine Heaven; waiting inside the
@@ -2016,7 +2016,7 @@ static void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfac
 static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static BOOL n48pw_writer_on(void) {
     int v = atomic_load(&N48PW.state);
-    // Metal 159: OFF unless /private/var/tmp/n48m-readwait exists (see n48rw_wait).
+    // OFF unless /private/var/tmp/n48m-readwait exists (see n48rw_wait).
     if (!v) { v = (!n48_is_ws() && access("/private/var/tmp/n48m-readwait", F_OK) == 0) ? 1 : 2; atomic_store(&N48PW.state, v); if (v == 1) N48LOG("Metal 158: pending GPU writes are marked on their IOSurface for WindowServer (switch file present)"); }
     return v == 1;
 }
@@ -2034,7 +2034,7 @@ static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _
 static uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
     if (!s || !leftUs) return 0;
     const uint64_t now = n48_now(); uint64_t nx = atomic_load(&N48RW.next);
-    // Metal 159 (20 Nov 2026): OFF unless /private/var/tmp/n48m-readwait exists (looked at once a second). Card, Unigine Heaven: WindowServer
+    // OFF unless /private/var/tmp/n48m-readwait exists (looked at once a second). Card, Unigine Heaven: WindowServer
     // waited 4000 times in two minutes, 1866 of them the full 10 ms (32 s of waiting in all) and the picture still jumped back: the OpenGL
     // layer keeps writing its window surfaces without a pause, so there is no moment without a pending write. The mechanism stays for
     // experiments; it must not cost the desktop 10 ms a frame by default.
@@ -2063,7 +2063,7 @@ static uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
         (unsigned long long)(atomic_load(&N48RW.waitedUs) / 1000ull), (unsigned long long)atomic_load(&N48RW.ranOut), (unsigned long long)atomic_load(&N48RW.stale), (unsigned long long)atomic_load(&N48RW.checks));
     return us ? us : 1;
 }
-// Metal 161 (20 Nov 2026): an application keeps at most N48BK_CAP_NS of its own work waiting on the GPU.
+// An application keeps at most N48BK_CAP_NS of its own work waiting on the GPU.
 // The GPU runs every process's submissions in turn, without a priority for WindowServer. A game that renders ahead (Rise of the Tomb Raider
 // at 3840x2160: 12 command buffers a frame, several frames queued) left WindowServer's composite waiting 25 - 88 ms behind it (T1 frame_gpu
 // of WindowServer during the benchmark, a third of its frames above 25 ms): the game rendered 54 frames a second and the display showed a
@@ -2072,7 +2072,7 @@ static uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
 // committing thread waits for completions (at most 50 ms in all). The GPU stays busy (the queue is never empty while the application is
 // ahead), so a GPU-bound application loses nothing, and WindowServer's work is at most that far behind. Off: /private/tmp/n48m-nobacklogcap.
 #define N48BK_CAP_NS 8000000ull
-// Metal 176 (21 Nov 2026): the rule is now about WORK, not age. With the age rule a committing thread waited until every buffer older than
+// The rule is now about WORK, not age. With the age rule a committing thread waited until every buffer older than
 // 8 ms had completed; both of the game's encoder threads then stood still, nothing new was submitted, and the GPU ran dry before they had
 // encoded the next buffers (Rise of the Tomb Raider at 160 Hz: 62 - 69 FPS with the GPU busy 70% of the time, the encoder threads 24% of
 // theirs inside this wait). Now: the average GPU time of a command buffer is measured at every completion (the time from the previous
@@ -2107,7 +2107,7 @@ static void n48bk_wait(void) {
     while (N48BK.n) {
         const uint64_t now = n48_now(), oldest = N48BK.t[N48BK.head & 511];
         if (age) { if (now < oldest || now - oldest <= N48BK_CAP_NS) break; }
-        else if (N48BK.n < 2u || (uint64_t)N48BK.n * N48BK.avgNs <= N48BK_CAP_NS) break;   // Metal 176: up to the cap's worth of work stays queued
+        else if (N48BK.n < 2u || (uint64_t)N48BK.n * N48BK.avgNs <= N48BK_CAP_NS) break;   // Up to the cap's worth of work stays queued
         if (now - t0 >= 50000000ull) { out = 1; break; }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2000000; if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
         pthread_cond_timedwait(&N48BK.cv, &N48BK.mu, &ts); waited = 1;
@@ -2125,7 +2125,7 @@ static void n48ww_wait(IOSurfaceRef s) {
     int st = atomic_load(&N48WW.state);
     if (!st) { st = (n48_is_ws() || access("/private/tmp/n48m-nowritewait", F_OK) == 0) ? 2 : 1; atomic_store(&N48WW.state, st); if (st == 1) N48LOG("Metal 153: a surface is not written while another process's GPU work uses it (/private/tmp/n48m-nowritewait turns it off)"); }
     if (st != 1 || !s) return;
-    // Metal 154: IOSurfaceGetUseCount is the count of THIS process only (153 compared it with itself and never waited). IOSurfaceIsInUse is the
+    // IOSurfaceGetUseCount is the count of THIS process only (153 compared it with itself and never waited). IOSurfaceIsInUse is the
     // system-wide answer; it includes this process's own counts, so the surface is "used by someone else" when it is in use while this process
     // holds none. While this process holds one itself (an earlier command buffer of its own still in flight) nothing can be told: no wait.
     if (n48_uco_get((void *)s) > 0 || !IOSurfaceIsInUse(s)) { atomic_fetch_add(&N48WW.clean, 1); return; }
@@ -2161,7 +2161,7 @@ static void n48_led_report(unsigned tick) {
 
 // One-shot command buffer on the device queue, waited to completion (11e: replaceRegion:, getBytes:). The pool and the queue are
 // externally synchronised by N48R.qlock. Returns NO with *err set on failure (a wait that times out leaks the command buffer).
-// Metal 151 (20 Nov 2026): a one-shot that is NOT waited for (applications, texture uploads). Measured in Rise of the Tomb Raider's benchmark
+// A one-shot that is NOT waited for (applications, texture uploads). Measured in Rise of the Tomb Raider's benchmark
 // (sample, 20 Nov): the game's submitting thread spent 45 - 66 % of its time in -replaceRegion: -> n48_oneshot -> vkWaitForFences, one kernel
 // wait per uploaded mip level, while the GPU was busy a third of the time. The upload does not have to be finished when the call returns:
 // it is on the queue BEFORE every command buffer submitted afterwards (one VkQueue, one order), a later CPU read goes through the same
@@ -2224,7 +2224,7 @@ static BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkComm
 static BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { return n48_oneshot_x(err, nil, NO, rec); }
 
 // ---------------------------------------------------------------------------------------------------------------
-// S5.2a D-copy present (an internal design note section 3, native #12). CoreDisplay's GPUPass renders into 3 IOSurfaces; at the end of each command buffer
+// S5.2a D-copy present. CoreDisplay's GPUPass renders into 3 IOSurfaces; at the end of each command buffer
 // that wrote one, n48Finish appends a GPU copy (import -> a visible-VRAM scanout slot) and the completion block presents that slot (VUPDATE-latched flip) through
 // the six radv_darwin_scanout_* exports of the loaded RADV (same per-process N48N connection). The state machine is the pure n48_dispflip.h (host test:
 // test-dispflip.c). Default OFF where anything is missing; kill switch /private/tmp/n48m-noflip (read once per process); one mutex around every scanout call.
@@ -2236,12 +2236,12 @@ static BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { retur
 #define N48_HOLD_FILE "/private/tmp/n48m-hold"   // native #12 P3 present hold: absent = OFF (today's behaviour); present = ON, content "1".."8" = H in ms, else 3; polled every 1 s
 static struct { _Atomic int on, ms; uint64_t held, held_sup, held_pres, hold_ns; } N48H;   // switch state (atomics); counters are written by the present queue under N48S.mu
 #define N48S_FOURCC_BGRA 0x42475241u   // 'BGRA'
-#define N48S_FOURCC_L10R 0x6c313072u   // Metal 225 (HDR stage 3): 'l10r' = ARGB2101010 little-endian, CoreDisplay's 10-bit display surface
-// Metal 225: the format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
-// when it is presented (n48s_fmt_note, Metal 226): the kernel (0.0.997) switches the DP plane(s) to the slot's format right before the flip.
+#define N48S_FOURCC_L10R 0x6c313072u   // (HDR stage 3) 'l10r' = ARGB2101010 little-endian, CoreDisplay's 10-bit display surface
+// The format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
+// when it is presented (n48s_fmt_note, Metal 226): the kernel switches the DP plane(s) to the slot's format right before the flip.
 // The kill file /private/tmp/n48m-no10bit: 10-bit display surfaces are not classified (only for a kernel that does not advertise them).
 static _Atomic uint8_t n48s_slotfmt[N48N_SCAN_MAX_SLOTS];
-// Metal 227: RDNA4FB's registry strings (WindowServer only). "RDNA4,HDRSwitch" bit 128 = the 10-bit desktop is enabled (the kernel lists
+// RDNA4FB's registry strings (WindowServer only). "RDNA4,HDRSwitch" bit 128 = the 10-bit desktop is enabled (the kernel lists
 // 'l10r'); "RDNA4,HDRWanted" = "on" while macOS has an HDR10 mode selected on the main DisplayPort monitor.
 static int n48s_fb_string(CFStringRef key, char *out, size_t n) {
     static io_service_t fb; static _Atomic int tried;
@@ -2251,14 +2251,14 @@ static int n48s_fb_string(CFStringRef key, char *out, size_t n) {
     if (p) { if (CFGetTypeID(p) == CFStringGetTypeID()) ok = CFStringGetCString((CFStringRef)p, out, (CFIndex)n, kCFStringEncodingUTF8) ? 1 : 0; CFRelease(p); }
     return ok;
 }
-// Metal 227: 'l10r' display surfaces are classified only when the 10-bit desktop is switched on (bit 128). Without it CoreDisplay still makes
+// 'l10r' display surfaces are classified only when the 10-bit desktop is switched on (bit 128). Without it CoreDisplay still makes
 // 'l10r' DisplaySurfaces in HDR mode (its working surface before the final pass): Metal 224 never looked at them, and neither does this.
 static int n48s_10bit_on(void) {
     static _Atomic int v; int x = atomic_load(&v);
     if (!x) { char b[16] = ""; x = (access("/private/tmp/n48m-no10bit", F_OK) != 0 && n48s_fb_string(CFSTR("RDNA4,HDRSwitch"), b, sizeof b) && (atoi(b) & 128)) ? 1 : 2; atomic_store(&v, x); }
     return x == 1;
 }
-// Metal 235: the Metal 227 rule in SDR too (main monitor): a composite presents only into a surface a final pass has targeted (since that id
+// The Metal 227 rule in SDR too (main monitor): a composite presents only into a surface a final pass has targeted (since that id
 // was last identified). In a scaled HiDPI mode a WORKING surface (the large composite CoreDisplay scales down) inherited the id of a former
 // scanout surface that the kernel's table still maps to the pipe: its unfinished composites (window by window) were presented = glass sidebars
 // fading / missing on hover (29 Nov 2026), fixed only by a mode change. Kill file /private/tmp/n48m-nofinalrule235 (looked at once a second).
@@ -2268,11 +2268,11 @@ static int n48s_finalrule235(void) {
     if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-nofinalrule235", F_OK) != 0);
     return atomic_load(&val);
 }
-// Metal 238: the two rules against an UNFINISHED frame on the screen (CoreDisplay's GPUPass image shown without the composite that follows it in
+// The two rules against an UNFINISHED frame on the screen (CoreDisplay's GPUPass image shown without the composite that follows it in
 // the next command buffer ~0.25 ms later: glass strips dark for one refresh). Each has a kill file, looked at once a second:
 //   /private/tmp/n48m-nodropsup238  a later frame of the same surface that got NO slot no longer supersedes the earlier one in flight
 //   /private/tmp/n48m-nohold238     a FINAL frame of the main monitor (ordinary present path) is no longer held until its commit + 1 ms
-// Metal 245 (3 Dec 2026, diagnosis of the browser video cost): the in-flight use count can be switched off WHILE the process runs.
+// (diagnosis of the browser video cost) the in-flight use count can be switched off WHILE the process runs.
 // WindowServer: /private/tmp/n48m-nouc245-ws. Applications: /private/tmp/n48m-nouc245 or <their temporary folder>/n48m-nouc245 (a sandboxed
 // Chromium GPU process may not see /private/tmp). Looked at once a second. Lead: Chromium reuses a window surface only when IOSurfaceIsInUse
 // says no; with Edge playing a video its ring was ~19 surfaces of 29 MiB, every frame a new surface for WindowServer to import.
@@ -2299,8 +2299,8 @@ static int n48s_dropsup238(void) { static _Atomic uint64_t next; static _Atomic 
 static int n48s_hold238(void) { static _Atomic uint64_t next; static _Atomic int val = 1; return n48s_file238("/private/tmp/n48m-nohold238", &next, &val); }
 static _Atomic uint64_t n48s_dropsup_n, n48s_dropsup_frames, n48s_hold238_n, n48s_hold238_sup;   // Metal 238 counters (10 s line)
 static int n48s_head239(void) { static _Atomic uint64_t next; static _Atomic int val = 1; return n48s_file238("/private/tmp/n48m-nohead239", &next, &val); }
-static _Atomic uint64_t n48s_head239_n;   // Metal 239: WindowServer command buffers begun with the full barrier
-// Metal 227: is macOS in HDR mode on the main monitor (asked at most every 300 ms; no lock held).
+static _Atomic uint64_t n48s_head239_n;   // WindowServer command buffers begun with the full barrier
+// Is macOS in HDR mode on the main monitor (asked at most every 300 ms; no lock held).
 static int n48s_hdr_wanted(void) {
     static _Atomic uint64_t next; static _Atomic int val;
     uint64_t now = n48_now(), nx = atomic_load(&next);
@@ -2320,9 +2320,9 @@ typedef int (*n48s_release_t)(VkDevice, uint64_t[2]);
 static struct {
     pthread_mutex_t mu; n48df_t sm; int bound;
     n48mb_t mode_busy; // ordinary DP STATUS/PRESENT share one bounded lease wait, under mu
-    n48bt_t busy_trace; // Metal 31: CPU-only observation of ordinary DP replies, under the same mu
+    n48bt_t busy_trace; // CPU-only observation of ordinary DP replies, under the same mu
     n48dp_producer dpPause; int dpFaultSent; int dpFrameCap,dpFrameActive; // negotiated only before the first copy plan
-    int dpReturnWait; // Metal 32: the kernel paused the private frames (160 -> 60 return, or one refused present); see n48s_dp_return_wait_locked
+    int dpReturnWait; // The kernel paused the private frames (160 -> 60 return, or one refused present); see n48s_dp_return_wait_locked
     n48s_query_t fq; n48s_acquire_t fa; n48s_register_t fg; n48s_present_t fp; n48s_status_t fs; n48s_release_t fr;
     uint32_t pw, ph, pitch; uint64_t slotBytes; int vtype;
     VkDeviceMemory mem[N48DF_MAX_SLOTS]; VkBuffer buf[N48DF_MAX_SLOTS]; uint32_t sid[N48DF_MAX_SLOTS];
@@ -2332,10 +2332,10 @@ static struct {
     dispatch_queue_t pq,dpq; _Atomic uint64_t seq, multi, cbno;   // ONE serial present queue; the frame sequence counter (taken under the submit lock)
     n48m6_t m6;   // bundle 11 (M6 Stage 1a): the kernel latch and its IOSurface ID -> display table; written under mu
     struct { uint32_t sid, w, h, bpr; } sg[64]; unsigned sgi;   // bundle 15: the geometry of every classified display surface (written by the classifier, read by the size gate); under mu
-    // Metal 44 (B2 HiDPI, route G): a DP display surface LARGER than the plane is downsized into the slot (n48_m6x.h n48x_dp_scaled_ok). scaleOn: decided once at bind (kill file absent); read without the lock afterwards.
+    // (B2 HiDPI, route G) a DP display surface LARGER than the plane is downsized into the slot (n48_m6x.h n48x_dp_scaled_ok). scaleOn: decided once at bind (kill file absent); read without the lock afterwards.
     // simg[]: the plane-size intermediate images (one per source VkFormat, at most 2: UNORM and sRGB), created on first use under smu and never destroyed (a recorded command buffer may still name one).
-    int hdrWas;   // Metal 227: HDR mode was on at the last display write of the main monitor (N48S.mu)
-    int scaleOn; pthread_mutex_t smu; struct { VkFormat fmt; VkImage img; VkDeviceMemory mem; uint32_t w, h; } simg[6]; int sbad;   // Metal 50: one per (format, plane size): the DP's and the HDMI-class instances'
+    int hdrWas;   // HDR mode was on at the last display write of the main monitor (N48S.mu)
+    int scaleOn; pthread_mutex_t smu; struct { VkFormat fmt; VkImage img; VkDeviceMemory mem; uint32_t w, h; } simg[6]; int sbad;   // One per (format, plane size): the DP's and the HDMI-class instances'
 } N48S = { .mu = PTHREAD_MUTEX_INITIALIZER, .smu = PTHREAD_MUTEX_INITIALIZER };
 // ---- bundle 13 (M6 Stage 1b) + bundle 15 (M6 Stage 2): the HDMI instances (1 = the monitor A, 2 = the monitor B) beside the DP's N48S, as an ARRAY indexed by the kernel instance number ([0] is never used: the DP is N48S). Same locking (N48S.mu protects everything
 // below), same state machine type (n48_dispflip.h, a FULL-COPY machine: damage mode is the DP's alone), each with its own 3 slots in visible VRAM, registered and presented through Mesa's radv_darwin_n48n_call (selectors 22..26). The decisions
@@ -2351,20 +2351,20 @@ typedef struct {
     n48x_stats_t xs;
     uint64_t plan_count, presents_seen;
     n48mb_t mode_busy;
-    // Metal 104 (resolution change, kext 0.0.919): the kernel took this instance back because its plane changes size. revoke_pending: nothing is planned for it
+    // (resolution change, kext 0.0.919) the kernel took this instance back because its plane changes size. revoke_pending: nothing is planned for it
     // (state OFF without a release) until no slot copy is in flight; then the slots are freed, the machine is UNBOUND again and acquires on the new geometry.
     // retry_ns: no acquire before this time (the kernel answers busy while the plane is changing).
     int revoke_pending; uint64_t retry_ns, revokes, revoke_busy;
 } n48xi_t;
 static struct { n48x_call_t call; n48x_bohandle_t bohandle; n48xi_t i[3]; } N48X;   // N48X.i[inst]
-static struct { uint32_t gen; int okLogged; uint64_t readNs, reads, fails, changes, pendUntilNs, pendStarts; } N48XG;   // Metal 49: the instance-geometry table's state (gen counts changes of n48x_descs[]); all under N48S.mu
+static struct { uint32_t gen; int okLogged; uint64_t readNs, reads, fails, changes, pendUntilNs, pendStarts; } N48XG;   // The instance-geometry table's state (gen counts changes of n48x_descs[]); all under N48S.mu
 #define N48XI(inst) (N48X.i[(inst)])
 static const char *n48s_reason_name(int r);
 static BOOL n48x_status_locked(int inst, struct n48n_scan_status *st);
 #ifndef N48N_SCANST_REVOKED
 #define N48N_SCANST_REVOKED (1u << 3)   /* Metal 104 / kext 0.0.919 (Navi48NativeABI.h): the kernel released the instance because its plane changes size */
 #endif
-static void n48x_revoke_begin_locked(int inst, const char *why);      // Metal 104
+static void n48x_revoke_begin_locked(int inst, const char *why);
 static void n48x_revoke_finish_locked(int inst);
 static int n48x_revoked_now_locked(int inst);
 // Metal 251 switch: /private/tmp/n48m-nomissask251 (looked at once a second) = the behaviour of Metal 250.
@@ -2426,7 +2426,7 @@ static int n48x_present_result(int inst, n48df_t *sm, int rc) {
 // the enable MASK the routing decisions take: bit i = instance i is enabled and not OFF. N48S.mu held.
 static uint32_t n48x_onmask_locked(void) { uint32_t m = 0; for (int i = 1; i <= 2; i++) if (N48XI(i).enabled && N48XI(i).sm.state != N48DF_OFF) m |= 1u << i; return m; }
 static uint32_t n48_acc_port;   // (defined with the M6 table reader below)
-// Metal 49 (roadmap S3c step 2): the plane geometry of the HDMI-class instances comes from the kernel: the Metal nub's "Navi48,XGeom" (n48_m6x.h). Absent (an older kext) = the built-in 1920x1080 table stays.
+// (roadmap S3c step 2) the plane geometry of the HDMI-class instances comes from the kernel: the Metal nub's "Navi48,XGeom" (n48_m6x.h). Absent (an older kext) = the built-in 1920x1080 table stays.
 // Returns the number of entries, -1 = unreadable / refused, -2 = absent.
 static int n48x_geom_read(n48x_geom_ent_t out[2]) {
     const uint32_t port = n48_acc_port;
@@ -2451,8 +2451,8 @@ static uint32_t n48x_geom_refresh_locked(uint32_t may_mask, const char *why) {
                                                   n48x_descs[1].w, n48x_descs[1].h, n48x_descs[1].pitch_bytes, n48x_descs[2].w, n48x_descs[2].h, n48x_descs[2].pitch_bytes); return 0u; }
     const uint32_t r = n48x_geom_apply(e, n, may_mask), ch = r & 6u;
     if (ch) { N48XG.gen++; N48XG.changes++; }
-    N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 0, ch != 0u, N48XG.readNs);      // Metal 249: the table moved, nothing is pending
-    static uint32_t lastR_;      // Metal 251: an unchanged "frozen-and-different" verdict is written once, not at every read (it filled the log)
+    N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 0, ch != 0u, N48XG.readNs);      // The table moved, nothing is pending
+    static uint32_t lastR_;      // An unchanged "frozen-and-different" verdict is written once, not at every read (it filled the log)
     const int newR_ = r != lastR_; lastR_ = r;
     if (ch || ((r & ~6u) && newR_) || !N48XG.okLogged) { N48XG.okLogged = 1; N48LOG("scanout: instance geometry (%s): %d entr%s from the kernel's %s; changed mask %#x, implausible mask %#x, frozen-and-different mask %#x; table now: instance 1 %ux%u pitch %u B slot %llu B, instance 2 %ux%u pitch %u B slot %llu B (generation %u)",
                                                  why, n, n == 1 ? "y" : "ies", N48X_PROP_GEOM, ch, (r >> 8) & 6u, (r >> 16) & 6u, n48x_descs[1].w, n48x_descs[1].h, n48x_descs[1].pitch_bytes, (unsigned long long)n48x_descs[1].slot_bytes,
@@ -2478,7 +2478,7 @@ static int n48x_k_register(int inst, VkDeviceMemory mem, uint32_t pitch, uint32_
     if (no != 2) return -EIO;
     *slot = (uint32_t)o[0]; *mc = o[1]; return 0;
 }
-// Metal 226 (HDR stage 3b): how the kernel learns that a DP slot holds ARGB2101010. The Vulkan library's exports refuse every way a present
+// (HDR stage 3b) how the kernel learns that a DP slot holds ARGB2101010. The Vulkan library's exports refuse every way a present
 // could carry it (radv_darwin_n48n_call answers -1 for selector 12 and -EINVAL for a DP frame request with reserved0 set, both WITHOUT
 // calling the kernel: that was Metal 225's failed present -> FAIL CLOSED -> no desktop). Selectors 22..26 pass through unchanged, so the
 // format is a NOTE of its own (kext 0.0.997: selector 24, instance 0, flags 0x100 | 1) sent before the present. A 10-bit slot is noted
@@ -2498,7 +2498,7 @@ static void n48s_fmt_note(int slot, uint64_t sid) {
         if (atomic_exchange(&n48s_kfmt[slot], f) != f) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) N48LOG("scanout: kernel noted DP slot %d as %s; it scans %llu bpc%s", slot, f == 10 ? "ARGB2101010" : "ARGB8888", (unsigned long long)o[0], o[2] ? " (10-bit latched OFF in the kernel for this boot)" : ""); }
     } else { const int k = atomic_fetch_add(&n48s_fmt_fail, 1); N48LOG("scanout: the kernel refused the format note for DP slot %d (%s) rc %d (%d of 8): the frame is presented anyway", slot, f == 10 ? "ARGB2101010" : "ARGB8888", rc, k + 1); }
 }
-// Metal 277 (6 Dec 2026, 10-bit desktop in SDR): RDNA4FB 0.0.55 offers a 30-bit depth, so WindowServer draws the main monitor into 'l10r' surfaces
+// (10-bit desktop in SDR) RDNA4FB 0.0.55 offers a 30-bit depth, so WindowServer draws the main monitor into 'l10r' surfaces
 // also without HDR. Metal 229 copied those as ARGB8888 outside HDR mode, because the kernel scans the DP plane as 8 during every rate operation
 // (false colours at login). Kernel 0.1.138 answers a question (selector 24, word 0x200) before each 10-bit DP copy: 10 = the frame may go to
 // the plane as ARGB2101010, 8 = copy it as ARGB8888 (a rate operation, its pre-hold, the boot transition, the 10-bit latch-off). An older kernel
@@ -2533,7 +2533,7 @@ static int n48s_k10ok_277(void) {
     return ok;
 }
 // ---- Metal 278 (6 Dec 2026): HDR vividness level for the kernel (0.1.139 programs a saturation matrix while the HDR packet is on) ----
-// Metal 279: plus a brightness gain (kernel 0.1.140, word 0x20000 | gain: the PQ code times gain/100, SDR white higher).
+// Plus a brightness gain (kernel 0.1.140, word 0x20000 | gain: the PQ code times gain/100, SDR white higher).
 // /Users/Shared/RDNA4/hdr-vivid holds "saturation [gain]" in percent (saturation 50..200, gain 70..200; 100 = the picture as macOS draws it).
 // Looked at every 2 s from the DP present path; each value sent (selector 24 word 0x10000 | saturation, 0x20000 | gain) when it changes.
 // /private/tmp/n48m-nohdrvivid278 = 100 100. No file and nothing sent before: nothing is sent; a file removed after a send sends 100 100.
@@ -2701,7 +2701,7 @@ static void n48s_dp_fault_locked(uint32_t why) {
     }
     // Preserve all buffers, base pins and the shared timer. HDMI keeps its own status/present path.
 }
-// Metal 32: while the private-copy channel is live the kernel may take the frames back: STATUS then answers active=0 and
+// While the private-copy channel is live the kernel may take the frames back: STATUS then answers active=0 and
 // PRESENT answers Busy (the kernel's manual return from 160 Hz to the single 60 Hz surface; it started no copy for a refused
 // present). That is not a fault: stop planning frames and wait. n48s_dp_poll_locked resolves the wait: RESUMED = the kernel
 // finished the return (legacy presents resume with a full copy); ACKED with STATUS active again = the Busy was transient.
@@ -2718,7 +2718,7 @@ static BOOL n48s_dp_poll_locked(void) {
     if (n48s_dp_call_locked(N48DP_POLL,&p->m,&out)) { n48s_dp_fault_locked(N48DP_F_PROTOCOL); return NO; }
     if (N48S.dpFrameActive) {
         // Kernel ACK remains sticky while the typed private-copy channel is live.
-        // Metal 32: RESUMED with the same token is the kernel's completed return to the single surface. Leave the private
+        // RESUMED with the same token is the kernel's completed return to the single surface. Leave the private
         // channel; observe() accepts RESUMED only from a paused, ACKed producer, and a resume starts a full copy.
         if (n48dp_token(&p->m,&out)&&out.phase==N48DP_RESUMED&&!out.fault&&out.flags==N48DP_CAP_PROTOCOL&&!out.reserved) {
             N48S.dpFrameActive=0; N48S.dpReturnWait=0; p->paused=1;
@@ -2867,12 +2867,12 @@ static void n48s_bind_locked(void) {
     if (!(q.flags & N48N_SCANQ_GEOM_OK) || !q.plane_w || !q.plane_h || q.pitch_px < q.plane_w) { n48s_off_locked(N48DF_R_GEOM, "the live plane is not linear ARGB8888 with a plausible pitch (GEOM_OK clear)"); return; }
     N48S.pw = q.plane_w; N48S.ph = q.plane_h; N48S.pitch = q.pitch_px * 4;
     N48S.slotBytes = ((uint64_t)N48S.pitch * N48S.ph + 65535) & ~(uint64_t)65535;
-    N48S.scaleOn = stat(N48X_NOSCALE_FILE, &sb) != 0;   // Metal 44
+    N48S.scaleOn = stat(N48X_NOSCALE_FILE, &sb) != 0;
     N48LOG("scanout: scaled display surfaces (a DP surface larger than the %ux%u plane, same aspect, at most 2x): %s", N48S.pw, N48S.ph, N48S.scaleOn ? "ACCEPTED (downsized into the slot with one linear blit)" : "OFF: kill file " N48X_NOSCALE_FILE " exists");
     {   // bundle 13/15 (M6 Stage 1b/2): is HDMI instance 1 (the monitor A) / 2 (the monitor B) enabled? ALL of: the kernel latches (both Stage-1b ones; the monitor A also navi48-m6flip1), both Mesa exports, THAT instance's kill file absent. The plane geometry is the
         // descriptor's (cross-checked by the Acquire), NOT the DP's scan query. Anything missing = that instance OFF, the DP and the other display are unaffected.
         N48X.call = (n48x_call_t)dlsym(N48R.lib, "radv_darwin_n48n_call"); N48X.bohandle = (n48x_bohandle_t)dlsym(N48R.lib, "radv_darwin_n48n_bo_handle");
-        (void)n48x_geom_refresh_locked(6u, "bind");   // Metal 49: nothing is acquired yet: both rows may take the kernel's geometry
+        (void)n48x_geom_refresh_locked(6u, "bind");   // Nothing is acquired yet: both rows may take the kernel's geometry
         for (int xi = 1; xi <= 2; xi++) {
             const n48x_desc_t *const d = n48x_desc((uint32_t)xi); struct stat xs_;
             const n48x_enable_t xe = { .inst = (uint32_t)xi, .kernel_m6 = (q.flags & N48N_SCANQ_M6) != 0, .kernel_m6flip = (q.flags & N48X_SCANQ_M6FLIP) != 0, .kernel_m6flip1 = (q.flags & N48X_SCANQ_M6FLIP1) != 0,
@@ -2893,7 +2893,7 @@ static void n48s_bind_locked(void) {
 
 // Caller backtrace test (once per texture creation): any frame resolving (dladdr) to a symbol with both "DisplaySurface" and "GetMTLTexture" (CoreDisplay's
 // DisplaySurface::GetMTLTexture). The first few candidates log their frames so a miss can be diagnosed.
-// Metal 236: the verdict of each RETURN ADDRESS ("is this frame inside CoreDisplay's DisplaySurface::GetMTLTexture?") is remembered, so dladdr
+// The verdict of each RETURN ADDRESS ("is this frame inside CoreDisplay's DisplaySurface::GetMTLTexture?") is remembered, so dladdr
 // (a symbol search through the whole image: ~15 % of a WindowServer thread while Photoshop 2027 opened its windows, 30 Nov) runs once per
 // address instead of once per frame of every new display-sized texture. Callers hold N48S.mu, which also guards this table. Open addressing,
 // 1024 slots; when it is full the frame is resolved again (old behaviour). Kill file /private/tmp/n48m-nobtcache236 = no cache (checked per call).
@@ -2972,14 +2972,14 @@ static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, si
         if (n48cc_lookup(&N48S.cc, sid, (uint64_t)(uintptr_t)base, w, h, bpr, alloc, &cv)) ok = cv != 0;
         else {
             // bundle 15: the surface is a candidate when its size is the DP's plane OR an ENABLED HDMI instance's own geometry (the monitor A's 1920x1080 never matches the DP's plane)
-            uint32_t cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);   // Metal 44: also a larger DP surface (scaled)
-            // Metal 251: no display has this size, but an ACQUIRED HDMI-class instance may have been taken back for a size change a moment ago: ask, and judge again against the table read after it.
+            uint32_t cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);   // Also a larger DP surface (scaled)
+            // No display has this size, but an ACQUIRED HDMI-class instance may have been taken back for a size change a moment ago: ask, and judge again against the table read after it.
             if (cmask == 0u && n48x_miss_ask_locked() != 0u)
                 cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);
-            // Metal 49: no display has this size. If an enabled HDMI-class instance was never acquired its geometry may be newer in the kernel than in the table (its display came up after the bind): re-read it (rate-limited) and judge again.
+            // No display has this size. If an enabled HDMI-class instance was never acquired its geometry may be newer in the kernel than in the table (its display came up after the bind): re-read it (rate-limited) and judge again.
             if (cmask == 0u && n48x_geom_refresh_due_p(n48x_unbound_mask_locked(), n48_now(), N48XG.readNs, N48XG.pendUntilNs) && n48x_geom_refresh_locked(n48x_unbound_mask_locked(), "a surface of no known display size") != 0u)
                 cmask = n48x_classify_mask_s(N48S.scaleOn, N48S.pw, N48S.ph, N48S.pitch, n48x_onmask_locked(), (uint32_t)w, (uint32_t)h, (uint32_t)bpr);
-            // Metal 252: the size of an enabled HDMI-class instance with another row length is said once in a while (a mode whose width is not a multiple of 64 pixels has a plane pitch above width x 4)
+            // The size of an enabled HDMI-class instance with another row length is said once in a while (a mode whose width is not a multiple of 64 pixels has a plane pitch above width x 4)
             if (cmask == 0u) for (uint32_t i_ = 1; i_ <= 2; i_++) { const n48x_desc_t *d_ = n48x_desc(i_);
                 if (d_ && ((n48x_onmask_locked() >> i_) & 1u) && d_->w == (uint32_t)w && d_->h == (uint32_t)h && d_->pitch_bytes != (uint32_t)bpr) { static uint32_t n_;
                     if (n_++ < 8u) N48LOG("scanout (instance %u): a %zux%zu surface (IOSurface id %u) has %zu bytes per row, the plane's pitch is %u: not taken as this display's surface", i_, w, h, sid, bpr, d_->pitch_bytes); } }
@@ -2991,7 +2991,7 @@ static BOOL n48s_classify(size_t w, size_t h, uint32_t spf, NSUInteger usage, si
                    sid, w, h, bpr, size, pitch, bt, test ? " (N48M_TEST_DISPFLIP: backtrace signal waived)" : "");
             ok = size && pitch && (bt || test);
             if (ok) n48cc_put(&N48S.cc, sid, (uint64_t)(uintptr_t)base, w, h, bpr, alloc, 1);
-            if (ok && (N48S.hdrWas || n48s_finalrule235())) { n48df_t *m_ = &N48S.sm; for (int i_ = 0; i_ < m_->nscan; i_++) if (m_->scan_id[i_] == sid) { memmove(&m_->scan_id[i_], &m_->scan_id[i_ + 1], sizeof m_->scan_id[0] * (size_t)(m_->nscan - i_ - 1)); m_->nscan--; break; } }   // Metal 227: a new surface under an old id: its role is learnt again
+            if (ok && (N48S.hdrWas || n48s_finalrule235())) { n48df_t *m_ = &N48S.sm; for (int i_ = 0; i_ < m_->nscan; i_++) if (m_->scan_id[i_] == sid) { memmove(&m_->scan_id[i_], &m_->scan_id[i_ + 1], sizeof m_->scan_id[0] * (size_t)(m_->nscan - i_ - 1)); m_->nscan--; break; } }   // A new surface under an old id: its role is learnt again
             if (ok) { N48S.ndisp++; N48LOG("scanout: display surface #%d identified: IOSurface id %u (expect 3 per WindowServer; counted once per surface id, later textures of the same surface hit the classify cache)", N48S.ndisp, sid); }
         }
     }
@@ -3010,7 +3010,7 @@ static BOOL n48s_status_locked(struct n48n_scan_status *st) {
     if(N48S.dpFrameActive){
         struct n48dpf_request q=n48s_dp_frame_request_locked(0,0);struct n48dpf_reply f;
         rc=n48s_dp_frame_call(N48DPF_STATUS,&q,&f);
-        if(!rc&&!f.active){ n48s_dp_return_wait_locked("status"); n48bt_scope(&N48S.busy_trace, 0); return NO; }   // Metal 32 (was -EIO)
+        if(!rc&&!f.active){ n48s_dp_return_wait_locked("status"); n48bt_scope(&N48S.busy_trace, 0); return NO; }   // was -EIO
         if(!rc)*st=f.scan;
     }else rc=N48S.fs(N48R.dev,st);
     const int ordinary_dp = !N48S.dpPause.enabled && !N48S.dpFrameActive;
@@ -3030,9 +3030,9 @@ static BOOL n48s_status_locked(struct n48n_scan_status *st) {
     return YES;
 }
 static _Atomic uint64_t n48s_imgcopies;   // P6: display copies recorded from an image source (a display surface with no CPU mapping)
-static void n48pe_log_locked(void);       // Metal 125 (defined with the early-plan state, before n48s_plan)
+static void n48pe_log_locked(void);       // defined with the early-plan state, before n48s_plan
 static void n48s_log_counters_locked(const struct n48n_scan_status *st) {
-    {   // Metal 238
+    {
         const uint64_t a = atomic_load(&n48s_dropsup_n), b = atomic_load(&n48s_dropsup_frames), c = atomic_load(&n48s_hold238_n), d = atomic_load(&n48s_hold238_sup);
         { const int on239 = n48s_head239(); { N48LOG("scanout: Metal 239 command-buffer head barrier %s (%llu WindowServer command buffers begun with it) [off: /private/tmp/n48m-nohead239]", on239 ? "ON" : "OFF", (unsigned long long)atomic_load(&n48s_head239_n)); } }
         if (a || c) N48LOG("scanout: unfinished-frame rules (238): later frame without a slot superseded an earlier one %llu times (%llu frames kept off the screen, shown again by a forced catch-up); final frames held until commit + 1 ms %llu, of those superseded by the composite that followed %llu [off: /private/tmp/n48m-nodropsup238, /private/tmp/n48m-nohold238]",
@@ -3056,10 +3056,10 @@ static void n48s_class_summary_locked(void) {
 // native #12 P1/P2 + D1: called from -n48Finish for the command buffer's chosen display write. Counts its class and its extents, logs the first 20 with the pipeline names and the
 // first 30 extent samples, and returns whether it may take a slot.
 static BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint64_t cbno, const n48df_wr_t *wr, int *pinst, int *ptent, uint32_t *pgen) {
-    const int hdr_ = n48s_hdr_wanted();   // Metal 227: read before the lock
-    const int fr235 = n48s_finalrule235();   // Metal 235: the same rule in SDR
+    const int hdr_ = n48s_hdr_wanted();   // Read before the lock
+    const int fr235 = n48s_finalrule235();   // The same rule in SDR
     pthread_mutex_lock(&N48S.mu);
-    if (pgen) *pgen = N48XG.gen;   // Metal 49: the table generation this frame's size gate is judged under (n48s_plan refuses the slot if it moved)
+    if (pgen) *pgen = N48XG.gen;   // The table generation this frame's size gate is judged under (n48s_plan refuses the slot if it moved)
     int pi = N48X_PLAN_DP, tent = 0;
     if (N48S.m6.latch) {   // bundle 11: a surface the kernel maps to another display (or saw on two pipes) takes no slot and is never copied; an unknown one is let through TENTATIVELY (the completion path decides)
         // bundle 13: a surface the table maps to the monitor B plans INSTANCE 2 (when enabled and not OFF); an UNKNOWN one only ever goes tentatively to instance 0, NEVER to instance 2
@@ -3070,8 +3070,8 @@ static BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint
             uint32_t gw = 0, gh = 0, gb = 0; int have = 0;
             for (unsigned k = 0; k < 64u; k++) if (N48S.sg[k].sid == sid && sid != 0u) { gw = N48S.sg[k].w; gh = N48S.sg[k].h; gb = N48S.sg[k].bpr; have = 1; break; }
             if (!have || !n48x_plan_geom_ok_s(N48S.scaleOn, pi, gw, gh, gb, N48S.pw, N48S.ph, N48S.pitch)) { N48XI(pi).xs.inst_geom_mismatch++; pthread_mutex_unlock(&N48S.mu); return NO; }
-            if (pi == N48X_PLAN_DP && gw != N48S.pw) wr = NULL;   // Metal 44: a scaled frame's draw rectangles are in the drawing size, not the plane's: no damage accounting (it is always a full copy)
-            if (pi != N48X_PLAN_DP && n48x_desc((uint32_t)pi) && gw != n48x_desc((uint32_t)pi)->w) wr = NULL;   // Metal 50: the same for a scaled frame of an HDMI-class instance
+            if (pi == N48X_PLAN_DP && gw != N48S.pw) wr = NULL;   // A scaled frame's draw rectangles are in the drawing size, not the plane's: no damage accounting (it is always a full copy)
+            if (pi != N48X_PLAN_DP && n48x_desc((uint32_t)pi) && gw != n48x_desc((uint32_t)pi)->w) wr = NULL;   // The same for a scaled frame of an HDMI-class instance
             if (pi != N48X_PLAN_DP) N48XI(pi).plan_count++;
         } else { const int gv = n48m6_gate(&N48S.m6, sid);   // counts (gate_ok / gate_tentative / gate_skip / gate_ambig); the verdict is pi's
                (void)gv; }
@@ -3083,7 +3083,7 @@ static BOOL n48s_disp_account(uint32_t mask, uint32_t sid, const char *fns, uint
     const int apx = n48x_desc((uint32_t)pi) != NULL;
     n48df_t *const am = apx ? &N48XI(pi).sm : &N48S.sm;   // the machine of the planned instance accounts the frame (an HDMI machine is a full-copy machine)
     if (apx) am->presentall = N48S.sm.presentall;
-    // Metal 227 (HDR): in HDR mode every picture for the main monitor comes out of CoreDisplay's final pass (the PQ encoding); the composite
+    // (HDR) in HDR mode every picture for the main monitor comes out of CoreDisplay's final pass (the PQ encoding); the composite
     // before it goes into a WORKING display surface. The kernel's surface table and the old flags know surfaces by IOSurface id only, and
     // the ids are reused when the surfaces are made again at the HDR switch: a working surface with the id of a former scanout surface was
     // presented (un-encoded picture between the encoded ones = the brightness pumping). So in HDR mode a composite presents only into a
@@ -3174,7 +3174,7 @@ static void n48x_recopy_locked(int inst) {
         uint64_t o[3] = { 0, 0, 0 };
         const int rc = n48x_k_present(inst, X->sid[slot], o);
         if (rc == 0) { X->presents_seen++; shown = 1; }
-        if (rc == -ENOENT && n48x_revoked_now_locked(inst)) n48x_revoke_finish_locked(inst);      // Metal 104
+        if (rc == -ENOENT && n48x_revoked_now_locked(inst)) n48x_revoke_finish_locked(inst);
         else if (n48x_present_result(inst, &X->sm, rc)) { N48LOG("scanout (instance %d): FAIL CLOSED / OFF (scanout-error): re-copy present rc %d", inst, rc); n48x_do_release_locked(inst); }
     } else (void)n48df_complete_seq(&X->sm, slot, 1, seq);      // not copied (or stale): the slot is released without a present
     n48x_recopy_done(x, ok);
@@ -3208,7 +3208,7 @@ static void n48s_tick(void) {   // 1 s keep-alive (a status call counts as activ
     for (int xi = 1; xi <= 2; xi++) {   // bundle 13/15: each HDMI instance's 1 s duties (n48x_tick_plan, host-tested). The KEEP-ALIVE comes first: a display pipe idles when nothing changes (queue 292), so a STATIC display is a static plane, and the kernel's 5 s
         // idle watchdog would put it back on the bars unless a call counts as activity - Status is that call, once per ACTIVE instance. Then the kill file (this instance's own), a table refresh when the kernel has published a newer table than the cache, and a pending re-copy.
         n48xi_t *const X = &N48XI(xi); const n48x_desc_t *const d = n48x_desc((uint32_t)xi);
-        if (X->revoke_pending) n48x_revoke_finish_locked(xi);      // Metal 104: the slots are freed once no copy is in flight
+        if (X->revoke_pending) n48x_revoke_finish_locked(xi);      // The slots are freed once no copy is in flight
         struct stat kb; const int kill = stat(d->killfile, &kb) == 0;
         if (kill && X->enabled) { X->enabled = 0; X->xs.killed++; N48LOG("scanout (instance %d, %s): kill switch %s exists: this instance %s and stays OFF for this process", xi, d->name, d->killfile, X->sm.state == N48DF_ACTIVE ? "is being released (the kernel puts A back)" : "is disabled");
             if (X->sm.state == N48DF_ACTIVE) n48x_off_locked(xi, N48DF_R_KILL, "kill switch file present"); }
@@ -3244,7 +3244,7 @@ static BOOL n48s_acquire_locked(void) {
     uint64_t cmc = 0, fc = 0;
     int rc = N48S.fa(N48R.dev, &cmc, &fc);
     if (rc) { char m[64]; snprintf(m, sizeof m, "scanout_acquire rc %d", rc); n48s_off_locked(N48DF_R_ERROR, m); return NO; }
-    atomic_store(&n48s_fmt_fail, 0); for (unsigned k_ = 0; k_ < N48N_SCAN_MAX_SLOTS; k_++) atomic_store(&n48s_kfmt[k_], 0);   // Metal 226: a new acquisition: the kernel's notes start at ARGB8888
+    atomic_store(&n48s_fmt_fail, 0); for (unsigned k_ = 0; k_ < N48N_SCAN_MAX_SLOTS; k_++) atomic_store(&n48s_kfmt[k_], 0);   // A new acquisition: the kernel's notes start at ARGB8888
     n48df_mark_acquired(&N48S.sm);
     int i = 0; char why[160] = "";
     for (; i < N48DF_MAX_SLOTS; i++) {
@@ -3292,8 +3292,8 @@ static BOOL n48x_status_locked(int inst, struct n48n_scan_status *st) {
     }
     if (rc) { char m[64]; snprintf(m, sizeof m, "scanout status (instance %d) rc %d", inst, rc); n48x_off_locked(inst, N48DF_R_ERROR, m); return NO; }
     X->gen = (uint32_t)so[0]; X->gen_known = 1;
-    if (X->revoke_pending) return NO;                                                                       // Metal 104: being taken back: nothing is planned
-    if (!st->acquired && (st->flags & N48N_SCANST_REVOKED)) { n48x_revoke_begin_locked(inst, "status"); return NO; }   // Metal 104: a size change, not a lost plane
+    if (X->revoke_pending) return NO;                                                                       // Being taken back: nothing is planned
+    if (!st->acquired && (st->flags & N48N_SCANST_REVOKED)) { n48x_revoke_begin_locked(inst, "status"); return NO; }   // A size change, not a lost plane
     if (!st->acquired || (st->flags & (N48N_SCANST_RESTORING | N48N_SCANST_STORM))) {
         char m[120]; snprintf(m, sizeof m, "the kernel ended instance %d's acquisition (acquired %u flags 0x%x watchdog_restores %llu)", inst, st->acquired, st->flags, (unsigned long long)st->watchdog_restores);
         n48x_off_locked(inst, N48DF_R_PLANELOST, m); return NO; }
@@ -3306,7 +3306,7 @@ static void n48x_free_slots(int inst) {
         if (X->mem[i]) { vkFreeMemory(N48R.dev, X->mem[i], NULL); X->mem[i] = VK_NULL_HANDLE; }
     }
 }
-// Metal 104 (resolution change): the kernel (0.0.919) released instance `inst` because its plane changes size; its Present answers -ENOENT and its Status carries
+// (resolution change) the kernel released instance `inst` because its plane changes size; its Present answers -ENOENT and its Status carries
 // N48N_SCANST_REVOKED. N48S.mu held. Nothing more is planned for the instance; the slots are freed only when no copy into them is in flight (the GPU may still be
 // writing them), then the machine is UNBOUND and the next frame of the display re-reads the geometry and acquires again.
 static void n48x_revoke_begin_locked(int inst, const char *why) {
@@ -3327,7 +3327,7 @@ static void n48x_revoke_finish_locked(int inst) {
     n48df_init(&X->sm, 0); X->sm.presentall = pa;
     X->revoke_pending = 0; X->retry_ns = n48_now() + 200ull * 1000000ull;
     const uint32_t ch = n48x_geom_refresh_locked(1u << inst, "after a size change");
-    if (!(ch & (1u << inst))) { N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 1, 0, n48_now()); N48XG.pendStarts++; }      // Metal 249: the kernel's table follows the revoke: re-read at the next unknown surface, not half a second later
+    if (!(ch & (1u << inst))) { N48XG.pendUntilNs = n48x_geom_pend_next(N48XG.pendUntilNs, 1, 0, n48_now()); N48XG.pendStarts++; }      // The kernel's table follows the revoke: re-read at the next unknown surface, not half a second later
     N48LOG("scanout (instance %d): slots freed after the size change; UNBOUND again (geometry %s, now %ux%u pitch %u B); the next frame acquires", inst, (ch & (1u << inst)) ? "changed" : "not changed yet: the table is read again at the next surface of no known display size (Metal 249)",
            n48x_descs[inst].w, n48x_descs[inst].h, n48x_descs[inst].pitch_bytes);
 }
@@ -3385,13 +3385,13 @@ static int n48x_op_register(void *c, int i) {
 }
 static void n48x_op_off(void *c, int reason, const char *why) {
     n48x_acq_t *a = c; n48xi_t *const X = &N48XI(a->inst);
-    // Metal 104: the plane is still changing size: ask again shortly (no OFF). Metal 251: also when this process has not seen a revoke yet (the first acquire of a display can
+    // The plane is still changing size: ask again shortly (no OFF). Metal 251: also when this process has not seen a revoke yet (the first acquire of a display can
     // fall into a size change just as well; nothing was taken, so asking again costs nothing), and the line is not written 5 times a second for ever.
     if (a->rc == -EBUSY && (X->revokes || n48x_missask251()) && X->sm.state == N48DF_UNBOUND && !X->sm.acquired) {
         X->retry_ns = n48_now() + 200ull * 1000000ull; X->revoke_busy++;
         if (X->revoke_busy <= 8u || !(X->revoke_busy & 63u)) N48LOG("scanout (instance %d): the kernel is still changing the plane's size (acquire busy #%llu): asked again in 200 ms", a->inst, (unsigned long long)X->revoke_busy);
         return; }
-    // Metal 251: the Acquire succeeded, then a size change took the plane back before the slots were registered (the Register answers an error). Not a failure of the
+    // The Acquire succeeded, then a size change took the plane back before the slots were registered (the Register answers an error). Not a failure of the
     // display: nothing is kept (the runner frees the slots made so far), the machine is UNBOUND again and the next frame acquires against the new geometry.
     if (a->rc == 0 && X->sm.acquired && X->sm.state == N48DF_UNBOUND && n48x_missask251()) {
         struct n48n_scan_status st; uint64_t so[4] = { 0, 0, 0, 0 };
@@ -3414,10 +3414,10 @@ static BOOL n48x_acquire_locked(int inst) {
     n48xi_t *const X = &N48XI(inst);
     if (X->sm.state != N48DF_UNBOUND) return X->sm.state == N48DF_ACTIVE;
     if (!X->enabled) { n48df_fail(&X->sm, N48DF_R_NOSYS); return NO; }
-    if (X->retry_ns && n48_now() < X->retry_ns) return NO;      // Metal 104: right after a size change (the kernel answers busy until the plane is final)
+    if (X->retry_ns && n48_now() < X->retry_ns) return NO;      // Right after a size change (the kernel answers busy until the plane is final)
     if (N48S.sm.state == N48DF_UNBOUND) n48s_acquire_locked();
     if (N48S.sm.state != N48DF_ACTIVE) { n48x_off_locked(inst, N48DF_R_ERROR, "instance 0 (the DP) is not active: the kernel requires the session to hold it first"); return NO; }
-    // Metal 49: the kernel's geometry for this instance, read once more right before the acquire (the instance was never acquired: its row may change). A change means the frame that asked was gated
+    // The kernel's geometry for this instance, read once more right before the acquire (the instance was never acquired: its row may change). A change means the frame that asked was gated
     // against the old size: nothing is acquired for it (the instance stays UNBOUND and enabled; the next frame is gated against the new table).
     if (n48x_geom_refresh_locked(1u << inst, "before the acquire") & (1u << inst)) { N48LOG("scanout (instance %d): the instance geometry changed right before its acquire: this frame takes no slot", inst); return NO; }
     n48x_acq_t acq; memset(&acq, 0, sizeof acq); acq.inst = inst;
@@ -3492,15 +3492,15 @@ static void n48pe_log_locked(void) {      // with the 10 s counters line
 // Metal 125 END early_state
 // At command-buffer encode: a free slot (fresh kernel status says REUSABLE, none in flight, not pinned, not the chain head while damage is on) or -1 (drop counted, or D-copy off).
 // `wr` = what this cb wrote to the display surface (for the D2 rectangle). The plan says full copy or base slot + region.
-// Metal 44: forcefull = a scaled frame: like a tentative one it is a FULL copy and never the chain head (the next frame restarts with a full copy), but it is NOT tentative for the routing.
+// Forcefull = a scaled frame: like a tentative one it is a FULL copy and never the chain head (the next frame restarts with a full copy), but it is NOT tentative for the routing.
 static int n48s_plan(const n48df_wr_t *wr, int inst, int tent, int forcefull, uint32_t ggen, n48df_plan_t *pl, uint64_t *ticket) {
     *ticket=0;
-    n48pe_tl_waited = 0;   // Metal 125
+    n48pe_tl_waited = 0;
     int slot = -1; pl->slot = -1; pl->base = -1; pl->id = pl->baseid = 0; pl->kind = N48DF_K_FULL; pl->inst = (inst == N48X_PLAN_MONA || inst == N48X_PLAN_MONB) ? inst : 0; pl->tent = tent ? 1 : 0;
     pthread_mutex_lock(&N48S.mu);
     if (inst == N48X_PLAN_MONA || inst == N48X_PLAN_MONB) {   // bundle 13/15: an HDMI display: its own machine, its own slots, always a FULL copy of the whole surface, in THE INSTANCE'S geometry
         n48xi_t *const X = &N48XI(inst); const n48x_desc_t *const d = n48x_desc((uint32_t)inst);
-        // Metal 49: the frame's size gate ran under table generation ggen. If the instance's geometry changed since (only possible while it was never acquired), the copy rectangle is no longer the one the
+        // The frame's size gate ran under table generation ggen. If the instance's geometry changed since (only possible while it was never acquired), the copy rectangle is no longer the one the
         // surface was checked against: no slot (counted). The acquire below re-reads the kernel's geometry first and, if THAT moves the table, also takes nothing for this frame.
         if (!n48x_geom_gen_ok(ggen, N48XG.gen)) { X->xs.inst_geom_mismatch++; pthread_mutex_unlock(&N48S.mu); return -1; }
         if (X->sm.state == N48DF_UNBOUND) n48x_acquire_locked(inst);
@@ -3528,14 +3528,14 @@ static int n48s_plan(const n48df_wr_t *wr, int inst, int tent, int forcefull, ui
         k = n48x_kind_for(tent || forcefull, N48DF_K_FULL, k);   // bundle 13 (R6): a TENTATIVE frame is a full copy
         if (forcefull) r = (n48df_rect_t){ 0, 0, (int32_t)N48S.pw, (int32_t)N48S.ph };
         slot = n48df_plan_ex(&N48S.sm, fl, k, r, tent || forcefull, pl);   // ... and never becomes the chain head
-        N48PE.plans++; if (slot < 0) N48PE.refused++; else if (!(fk[slot] & N48DF_SLOT_REUSABLE)) { N48PE.w.early_picks++; if (slot == pefront) N48PE.w.early_front++; }   // Metal 125: counters only
+        N48PE.plans++; if (slot < 0) N48PE.refused++; else if (!(fk[slot] & N48DF_SLOT_REUSABLE)) { N48PE.w.early_picks++; if (slot == pefront) N48PE.w.early_front++; }   // Counters only
         pl->inst = 0; pl->tent = tent ? 1 : 0;
         if (slot>=0 && N48S.dpPause.enabled) {
             *ticket=n48dp_writer_plan(&N48S.dpPause,(unsigned)slot);
             if (!*ticket) { n48df_skip_content(&N48S.sm,slot); slot=pl->slot=-1; n48s_dp_fault_locked(N48DP_F_PROTOCOL); }
         }
         if (slot >= 0 && pl->base >= 0) { N48S.sm.dm_copy_px += (uint64_t)n48df_rect_area(pl->rect); }
-        }   // Metal 125: pelive
+        }   // Pelive
     }
     pthread_mutex_unlock(&N48S.mu);
     return slot;
@@ -3614,7 +3614,7 @@ static void n48s_crc_free(n48crc_rec_t *r) { if (!r) return; if (r->ios) CFRelea
 // The command buffer that carried the copy into `slot` ended (fence result r) or never ran: present on VK_SUCCESS only. `rec` (nil unless the CRC diagnostic runs) is consumed.
 
 // ---------------------------------------------------------------------------------------------------------------
-// native #12 Stage 0b (an internal design note): per-process command-buffer / present log and the cross-queue RAW-inversion counter.
+// native #12 Stage 0b: per-process command-buffer / present log and the cross-queue RAW-inversion counter.
 // OFF unless /private/tmp/n48m-cblog exists (polled every 1 s by its own timer; removed -> the file is closed). Output goes to
 // /private/var/tmp/n48m-cblog.<pid>.txt (a plain file, written with write(2) line by line: no os_log, so nothing is lost to log throttling), capped at 50 MB.
 // Observation only: nothing it logs changes what is submitted or presented. All times are CLOCK_UPTIME_RAW ns (n48_now); "K" lines pair it with CLOCK_REALTIME every second.
@@ -3750,7 +3750,7 @@ static void n48cbl_present(uint64_t t0, uint64_t t1, uint32_t sid, uint64_t seq,
     n48cbl_line_locked("P t0=%llu t1=%llu sid=%u seq=%llu slot=%d rc=%d", (unsigned long long)t0, (unsigned long long)t1, sid, (unsigned long long)seq, slot, rc);
     pthread_mutex_unlock(&N48CB.mu);
 }
-static void n48cbl_wait(uint64_t cb, uint64_t ns, int slot) {   // Metal 125: a slot plan that waited (W line): how long, and the slot it got (-1 none)
+static void n48cbl_wait(uint64_t cb, uint64_t ns, int slot) {   // A slot plan that waited (W line): how long, and the slot it got (-1 none)
     if (!n48cbl_on()) return;
     pthread_mutex_lock(&N48CB.mu);
     n48cbl_line_locked("W t=%llu cb=%llu waited=%llu slot=%d", (unsigned long long)n48_now(), (unsigned long long)cb, (unsigned long long)ns, slot);
@@ -3817,7 +3817,7 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
             int stale = 0; for (int xi = 1; xi <= 2; xi++) if (N48XI(xi).sm.state == N48DF_ACTIVE && n48m6_table_stale(&N48S.m6, N48XI(xi).gen_known ? N48XI(xi).gen : 0u)) stale = 1;   // any ACTIVE HDMI instance has seen a newer table than the cache
             int plan = n48x_complete_plan(&N48S.m6, sid, inst, tries, stale, xon);
             const n48m6_ent_t *const fe = n48m6_find(&N48S.m6, sid);                  // the final entry (if any): which HDMI instance a mismatch / re-copy concerns
-            // Metal 237: a FINAL frame for the main monitor whose surface the kernel's table does not know YET is presented when no other active
+            // A FINAL frame for the main monitor whose surface the kernel's table does not know YET is presented when no other active
             // display has the main monitor's size. After a system wake WindowServer sometimes makes new display surfaces (ids 65 / 53 on 30 Nov
             // 2026) and the kernel never learns them (its table is fed by the display pipe's transactions): every frame of the 4K was retried
             // 8 x 3 ms and DROPPED ("why=m6"), the monitor kept its last picture - no pointer, no app switcher, "frozen" - until a restart. The
@@ -3865,7 +3865,7 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
         uint64_t stale0 = sm->stale, sup0 = sm->superseded, inv0 = sm->chain_invalid;
         n48h_ctx hc = { 0 }; uint64_t hw = 0;
         int hon_ = (!xinst && N48S.dpPause.enabled) ? 0 : atomic_load_explicit(&N48H.on, memory_order_relaxed), hms_ = atomic_load_explicit(&N48H.ms, memory_order_relaxed), h238 = 0;
-        // Metal 238: without the switch file, a FINAL frame of the main monitor on the ordinary present path waits until its commit + 1 ms: the composite
+        // Without the switch file, a FINAL frame of the main monitor on the ordinary present path waits until its commit + 1 ms: the composite
         // that CoreDisplay commits ~0.25 ms after its GPUPass (same surface) is then submitted before the decision and supersedes it by the existing rule.
         if (!hon_ && !xinst && !N48S.dpPause.enabled && cls == N48DF_C_FINAL && n48s_hold238()) { hon_ = 1; hms_ = 1; h238 = 1; }
         int hok = n48df_complete_held(sm, slot, r == VK_SUCCESS ? 0 : 1, seq, sid, hon_, hms_, tcommit, n48_now(), n48h_wait, &hc, &hw);   // P3: switch OFF = exactly n48df_complete_surf
@@ -3876,9 +3876,9 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
             uint64_t o[3] = { 0, 0, 0 };
             if (rec) n48s_crc_present(rec);
             uint64_t tp0_ = n48_now();
-            int rc, returnBusy=0, lateSkip=0;   // Metal 32: this present was refused because the kernel is taking the frames back; Metal 42: the kernel skipped it
-            long long dpfFault=-1, dpfActive=-1; uint64_t dpfUs=0;   // Metal 34 (A1/M1): the kernel's reply to a failed DP present, for the FAIL CLOSED line
-            if(!xinst)n48s_fmt_note(slot,sids[slot]);   // Metal 226: the kernel learns the slot's format BEFORE its present; the present calls are Metal 224's, unchanged
+            int rc, returnBusy=0, lateSkip=0;   // This present was refused because the kernel is taking the frames back; Metal 42: the kernel skipped it
+            long long dpfFault=-1, dpfActive=-1; uint64_t dpfUs=0;   // (A1/M1) the kernel's reply to a failed DP present, for the FAIL CLOSED line
+            if(!xinst)n48s_fmt_note(slot,sids[slot]);   // The kernel learns the slot's format BEFORE its present; the present calls are Metal 224's, unchanged
             if(!xinst&&N48S.dpFrameActive){
                 // complete_held has consumed metadata; reserve the completed
                 // staging bytes again BEFORE dropping the producer mutex.
@@ -3891,17 +3891,17 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
                 rc=n48s_dp_frame_call(N48DPF_PRESENT,&q,&f);
                 dpfUs=(n48_now()-tq0)/1000ull; dpfFault=(long long)f.fault; dpfActive=(long long)f.active;
                 pthread_mutex_lock(&N48S.mu);
-                // Metal 32: a present the kernel admitted just before it began the return still completes (ticket and
+                // A present the kernel admitted just before it began the return still completes (ticket and
                 // present id prove it) while the reply already says active=0; Busy means the kernel started no copy.
                 if(!rc&&(f.ticket!=ticket||!f.present_id))rc=-EIO;
                 if(!rc&&!N48S.dpPause.m.fault){sm->inflight[slot]=0;o[0]=f.present_id;o[1]=f.target_frame;
                     if(!f.active)n48s_dp_return_wait_locked("last present");
-                    const uint64_t ended=n48dl_presented(&N48DL);   // Metal 42: a skip streak ends with this present
+                    const uint64_t ended=n48dl_presented(&N48DL);   // A skip streak ends with this present
                     if(ended)N48LOG("scanout: DP frames resumed after %llu skipped frame(s) (%llu skipped in all, %llu streaks, longest %llu)",
                         (unsigned long long)ended,(unsigned long long)N48DL.total,(unsigned long long)N48DL.streaks,(unsigned long long)N48DL.longest);}
                 else if(rc==-EBUSY&&!N48S.dpPause.m.fault){sm->inflight[slot]=0;returnBusy=1;n48s_dp_return_wait_locked("present");}
                 else if(rc==-ETIME&&!N48S.dpPause.m.fault&&n48dl_skip(&N48DL,n48_now())){
-                    // Metal 42 (C2b): kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
+                    // (C2b) kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
                     // retired only through an automatic recovery). Nothing was copied: the slot is free again, the output stays up.
                     sm->inflight[slot]=0;lateSkip=1;
                     if(n48dl_log_now(&N48DL))N48LOG("scanout: DP frame skipped by the kernel (late GPU work or a recovery), slot %d after %llu us; streak %llu, %llu skipped in all",
@@ -3916,7 +3916,7 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
             if (xinst && rc == 0) { N48XI(inst).presents_seen++; N48XI(inst).xs.recopy_pending = 0; }   // a present of an HDMI display repaints the whole surface: a pending re-copy is moot
             if (!xinst && N48S.dpPause.enabled && rc==-EBUSY) (void)n48s_dp_poll_locked();
             const int pauseBusy=!xinst && N48S.dpPause.enabled && N48S.dpPause.paused && !N48S.dpPause.m.fault && rc==-EBUSY;
-            const int revoked = xinst && rc == -ENOENT && n48x_revoked_now_locked(inst);      // Metal 104: the kernel took the display back for a size change: not a failure
+            const int revoked = xinst && rc == -ENOENT && n48x_revoked_now_locked(inst);      // The kernel took the display back for a size change: not a failure
             if (revoked) n48x_revoke_finish_locked(inst);
             else if (!pauseBusy && !returnBusy && !lateSkip && n48x_present_result(inst, sm, rc)) {
                 N48LOG("scanout: FAIL CLOSED / OFF (scanout-error): scanout_present(slot %d) rc %d; dp reply fault %lld active %lld after %llu us (Metal 34: see the kernel's 'dp frame PRESENT NotReady' line)",
@@ -3928,7 +3928,7 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
         else if (sm->stale != stale0) N48LOGR("scanout: stale frame skipped (slot %d seq %llu, last presented %llu)", slot, (unsigned long long)seq, (unsigned long long)sm->last_seq);
         else if (r != VK_SUCCESS) N48LOGR("scanout: command buffer for slot %d ended with %d: not presented", slot, r);
         if (!xinst && N48S.dpPause.enabled) (void)n48s_dp_poll_locked();
-        if (xinst && N48XI(inst).revoke_pending) n48x_revoke_finish_locked(inst);      // Metal 104: the last copy in flight has ended
+        if (xinst && N48XI(inst).revoke_pending) n48x_revoke_finish_locked(inst);      // The last copy in flight has ended
         pthread_mutex_unlock(&N48S.mu);
         n48s_crc_free(rec);
     }
@@ -4096,7 +4096,7 @@ static NSError *n48_dump_pipeline(MTLRenderPipelineDescriptor *d) {
 
 
 // ---------------------------------------------------------------------------------------------------------------
-// Metal API gap census fixes (an internal design note). Shared pieces:
+// Metal API gap census fixes. Shared pieces:
 //   N48_ONCE          one log line per call site per process (no-op stubs are called thousands of times a second by the compositor)
 //   N48_RES_IVARS /   state + the public/SPI MTLResource surface that QuartzCore / SkyLight send to every texture and buffer
 //   N48_RESOURCE_SPI  (census: -setResponsibleProcess: 7450, -protectionOptions 6741, -heap 1397, -virtualAddress 1092 in 45 s)
@@ -4110,7 +4110,7 @@ static _Atomic uint64_t n48_alloc_total;   // bytes of VkDeviceMemory held by li
 @end
 #include "n48_heap_memory.inc" // M65 declarations
 #define N48_RES_IVARS uint64_t _busySer230; NSUInteger _prot; int _respPid; BOOL _respSet; uint64_t _uid; N48Heap *_hpHeap; NSUInteger _hpOff, _hpSize; uint64_t _hpId; BOOL _hpAl;
-// Metal 230 (28 Nov 2026): RESOURCE COMPLETION FOR APPLE'S OPENGL LAYER. AppleMetalOpenGLRenderer asks a resource whether the GPU is done with
+// RESOURCE COMPLETION FOR APPLE'S OPENGL LAYER. AppleMetalOpenGLRenderer asks a resource whether the GPU is done with
 // it (-isComplete / -waitUntilComplete, Metal SPI) before it writes its staging buffers again: it keeps a ring of staging buffers per texture upload
 // and rewrites them after the command buffer that reads them was committed. These answered YES / returned at once, so the CPU overwrote a staging
 // buffer before the GPU copied it: a texture got the pixels of a LATER upload (League of Legends client: every title-bar icon showed its
@@ -4169,7 +4169,7 @@ static void n48res230_wait(uint64_t s) {
 // ---------------------------------------------------------------------------------------------------------------
 // N48Buffer: minimal MTLBuffer (10a: Shared only) = VkBuffer + host-visible coherent VkDeviceMemory, mapped once.
 // ---------------------------------------------------------------------------------------------------------------
-// Metal 200 (22 Nov 2026): MANAGED BUFFERS WITH A COPY IN VIDEO MEMORY ("twin"), for Adobe video / image applications.
+// MANAGED BUFFERS WITH A COPY IN VIDEO MEMORY ("twin"), for Adobe video / image applications.
 // Until now a Managed buffer was ONE host-visible allocation in system memory (the same as Shared). Premiere Pro keeps every video frame in
 // a Managed buffer (3840x2160 RGBA32Float = 132.7 MB) with a linear texture over it, and its kernels read / write the frame both ways: as the
 // texture and as the raw buffer. Measured during an export (pass timing): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u, a
@@ -4185,14 +4185,14 @@ static void n48res230_wait(uint64_t s) {
 // CopyDeviceToHost -> synchronizeResource:). Only buffers of at least 1 MiB (the small parameter buffers stay one allocation), only in
 // Adobe Premiere Pro / Media Encoder / Photoshop / After Effects, never inside a heap. Kill file /private/tmp/n48m-notwin (read once).
 #define N48TW_MIN_BYTES (1ull << 20)
-// Metal 214 (22 Nov 2026): TWINS FOR EVERY APPLICATION THAT KEEPS THE MANAGED CONTRACT. A Managed buffer without a twin is host memory,
+// TWINS FOR EVERY APPLICATION THAT KEEPS THE MANAGED CONTRACT. A Managed buffer without a twin is host memory,
 // and every GPU access goes over PCIe: Geekbench 7's Fluid Simulation (2600 kernel dispatches a run on 1216x896 Managed buffers) spent
 // 1188 ms of GPU time a run, 0.46 ms a dispatch; the same kernel on Private or twin buffers takes 0.013 ms (lol-test/tgshape: Managed 0.437
 // ms, twin 0.015 ms; Photo Filter likewise). A twin needs the application to call -didModifyRange: after CPU writes and to synchronize
 // before CPU reads, as on every Mac with a discrete GPU. So: the first -didModifyRange: an application itself sends to a Managed buffer
 // (not the bundle's own calls from newBufferWithBytes / replaceRegion) marks the process; from then on its new Managed buffers of at least
 // 1 MiB get a video-memory copy. A process that never calls it keeps coherent host memory exactly as before. Adobe's media applications
-// keep twins from the start (Metal 200). WindowServer and the system's own programs (/System, /usr) never. Kill files /private/tmp/n48m-notwin (all twins), /private/tmp/n48m-notwin214
+// keep twins from the start. WindowServer and the system's own programs (/System, /usr) never. Kill files /private/tmp/n48m-notwin (all twins), /private/tmp/n48m-notwin214
 // (this rule only); /private/tmp/n48m-twinall makes every application a twin user from the start (read once).
 static _Atomic int n48tw214_mark;
 static BOOL n48tw214_rule(void) {
@@ -4214,14 +4214,14 @@ static BOOL n48tw_on(void) {
     const int r = n48tw214_rule();
     return r == 2 || (r == 1 && atomic_load_explicit(&n48tw214_mark, memory_order_relaxed));
 }
-// Metal 220 (23 Nov 2026): Apple's OpenCL (AppleMetalOpenGLRenderer) backs every cl_mem with its own page-aligned memory wrapped by
+// Apple's OpenCL (AppleMetalOpenGLRenderer) backs every cl_mem with its own page-aligned memory wrapped by
 // -newBufferWithBytesNoCopy:length:options:0x100010 (Managed + its private bit 20). The bundle imported that memory as host memory, so
 // every kernel read it over PCIe: a 512 MiB copy kernel ran at 43 GB/s, Geekbench OpenCL scored 7684. Managed lets the GPU keep its own
 // copy, and GLD keeps the contract (clEnqueueRead/WriteBuffer are blits; it synchronizes like on every Mac with a discrete GPU), so such
-// a buffer becomes a twin (Metal 200): video memory for the GPU, the client's memory as the CPU copy. Prototype (lol-test/ocl/twin220.m):
+// a buffer becomes a twin: video memory for the GPU, the client's memory as the CPU copy. Prototype (lol-test/ocl/twin220.m):
 // 517 GB/s, Geekbench OpenCL 55462, 11 of 11 validate. Also for the no-copy Managed buffers of processes that keep the Managed contract
 // (Metal 214 mark). Never WindowServer / system programs. >= 1 MiB only. Kill file /private/tmp/n48m-notwin220 (read once).
-// Metal 220: the caller is Apple's OpenGL / OpenCL renderer (AppleMetalOpenGLRenderer). Neither API promises the contents of a new
+// The caller is Apple's OpenGL / OpenCL renderer (AppleMetalOpenGLRenderer). Neither API promises the contents of a new
 // buffer, and it wraps a caller's memory for every clEnqueueRead/WriteBuffer (see below).
 static BOOL n48gld220_caller(void *ra) {
     static uintptr_t lo, hi; static _Atomic int state;   // 0 unknown, 1 known
@@ -4235,19 +4235,19 @@ static BOOL n48gld220_caller(void *ra) {
     if (top) { lo = (uintptr_t)mh; hi = top + slide; atomic_store(&state, 1); }
     return YES;
 }
-// Metal 220: an OpenCL process (OpenCL.framework loaded when the device opens): whole allocations up to 256 MiB are recycled as for
-// Adobe (Metal 204): GLD makes a new staging buffer for every clEnqueueRead/WriteBuffer, 128 MiB took 67 ms (fresh allocation) each time.
-// Metal 222: "OpenCL process" = a process that has made an OpenCL-mode compute pipeline (n48cl219_mark). Metal 220/221 asked whether
+// An OpenCL process (OpenCL.framework loaded when the device opens): whole allocations up to 256 MiB are recycled as for
+// Adobe: GLD makes a new staging buffer for every clEnqueueRead/WriteBuffer, 128 MiB took 67 ms (fresh allocation) each time.
+// "OpenCL process" = a process that has made an OpenCL-mode compute pipeline (n48cl219_mark). Metal 220/221 asked whether
 // OpenCL.framework was loaded, but every Metal process has it, so big recycling, unbatched submission and fence polling reached
 // every application (games included).
 static _Atomic int n48cl222_seen;
 static void n48cl222_mark_seen(void);
 static BOOL n48cl220_process(void) { return atomic_load_explicit(&n48cl222_seen, memory_order_relaxed) != 0 && !n48_is_ws(); }
-// Metal 223: set around -newBufferWithLength: of a Managed buffer made by AppleMetalOpenGLRenderer, which keeps the Managed contract
+// Set around -newBufferWithLength: of a Managed buffer made by AppleMetalOpenGLRenderer, which keeps the Managed contract
 // (Geekbench OpenCL's 547 MiB Feature Matching buffer, refused as a no-copy import before 223, came back here as Managed and stayed host
 // memory because the process was never marked by Metal 214). Off: /private/tmp/n48m-noglmanaged223.
 static __thread int n48tw223_force;
-// Metal 223: runs a client's no-copy deallocator once, when the last imported piece of a pieced twin lets go of it (and only if armed).
+// Runs a client's no-copy deallocator once, when the last imported piece of a pieced twin lets go of it (and only if armed).
 @interface N48DeallocBox223 : NSObject { @public void (^d)(void *, NSUInteger); void *p; NSUInteger len; BOOL armed; }
 @end
 @implementation N48DeallocBox223
@@ -4256,41 +4256,41 @@ static __thread int n48tw223_force;
 static BOOL n48tw220_want(NSUInteger opts, NSUInteger len) {
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-notwin220", F_OK) == 0;
     if (off || ((opts >> 4) & 0xF) != 1 || (uint64_t)len < N48TW_MIN_BYTES || n48tw214_rule() == 0) return NO;
-    return ((opts & (1ull << 20)) != 0 && n48cl220_process()) || n48tw_on();   // Metal 223: the renderer's buffers in OpenCL processes only (games through its OpenGL path keep host memory as before 220)
+    return ((opts & (1ull << 20)) != 0 && n48cl220_process()) || n48tw_on();   // The renderer's buffers in OpenCL processes only (games through its OpenGL path keep host memory as before 220)
 }
 static void n48_full_barrier(VkCommandBuffer cb);
 @class N48Buffer;
 @interface N48Buffer : _MTLResource {
-    N48Buffer *_tw;   // Metal 200: the CPU copy of a twin (Managed) buffer; nil = one allocation
-    NSArray *_twc;    // Metal 223: the CPU copy in imported pieces of <= 256 MiB (_tw = the first); nil = one piece
+    N48Buffer *_tw;   // The CPU copy of a twin (Managed) buffer; nil = one allocation
+    NSArray *_twc;    // The CPU copy in imported pieces of <= 256 MiB (_tw = the first); nil = one piece
     id _dev; NSUInteger _len; void *_ptr; VkBuffer _vkbuf; VkDeviceMemory _vkmem; NSString *_lbl; NSUInteger _opts; NSUInteger _asz;
     N48_RES_IVARS
     BOOL _noacct;   // heap resource: the heap's size is in n48_alloc_total, not this buffer's memory
     N48Mem _pm; BOOL _pooled;   // P1: the memory comes from the pool (slab range / recycled allocation / own allocation made through n48_mem_alloc); _vkmem is then NULL
     void (^_deallocator)(void *, NSUInteger); BOOL _imported;   // no-copy buffer: client memory imported as host memory; the block is called once, at release
-    dispatch_group_t _impG; N48Buffer *_impFB;   // Metal 206: the import runs in the background (left when it is done); the stand-in buffer of a failed one
+    dispatch_group_t _impG; N48Buffer *_impFB;   // The import runs in the background (left when it is done); the stand-in buffer of a failed one
     // Metal 52 BEGIN buffer_ivar: step B. This buffer and its memory were created for a device address.
     BOOL _m3bda;
     // Metal 52 END buffer_ivar
 }
-- (void)n48MarkBusy230:(uint64_t)s;   // Metal 230
+- (void)n48MarkBusy230:(uint64_t)s;
 // Metal 52 BEGIN buffer_api: step B. The Vulkan device address of the whole buffer, or 0.
 - (uint64_t)n48M3Address;
 // Metal 52 END buffer_api
 - (instancetype)initWithDevice:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;
 - (instancetype)initWithDevice:(id)dev bytesNoCopy:(void *)p length:(NSUInteger)len options:(NSUInteger)opts deallocator:(void (^)(void *, NSUInteger))d error:(NSError **)err;
 - (BOOL)n48Imported;
-- (BOOL)n48Twin;   // Metal 200
-- (void)n48DidModify:(NSRange)r;   // Metal 214
-- (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;   // Metal 220
-- (instancetype)initN48TwinOfNoCopyPieces:(NSArray *)pieces pointer:(void *)p device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;   // Metal 223
-- (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt;   // Metal 215
-- (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Metal 200: video memory -> the CPU copy, recorded in cmd
+- (BOOL)n48Twin;
+- (void)n48DidModify:(NSRange)r;
+- (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;
+- (instancetype)initN48TwinOfNoCopyPieces:(NSArray *)pieces pointer:(void *)p device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err;
+- (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt;
+- (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Video memory -> the CPU copy, recorded in cmd
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (VkBuffer)vkBuffer;
 @end
 
-// Metal 204: Premiere registers every decoded 4K NV12 frame (12.5 MB of its own memory) as a no-copy buffer and releases it after the frame. The
+// Premiere registers every decoded 4K NV12 frame (12.5 MB of its own memory) as a no-copy buffer and releases it after the frame. The
 // release (GPU VA unmap + kernel BO free + unwire) ran on Premiere's render thread: 30 % of it (22 Nov 09:10). The GPU no longer uses a buffer
 // that is being deallocated (command buffers retain what they use), so the free goes to one serial background queue instead; the client's
 // deallocator runs after it, as before. At most N48AF_MAX frees wait (then the caller's thread does it, as before). Adobe media applications
@@ -4307,7 +4307,7 @@ static void n48_asyncfree(dispatch_block_t work) {
     atomic_fetch_add(&n48af_pending, 1);
     dispatch_async(q, ^{ work(); atomic_fetch_sub(&n48af_pending, 1); });
 }
-// Metal 206: the import of a no-copy buffer in the background. With 204 Premiere's render thread spent 66 % of its time (22 Nov 09:21) inside
+// The import of a no-copy buffer in the background. With 204 Premiere's render thread spent 66 % of its time (22 Nov 09:21) inside
 // newBufferWithBytesNoCopy for each decoded 4K NV12 frame (kernel wire + page list + GPU VA map, ~3 ms); it registers the frame's memory first,
 // has the decoder fill it and uses it on the GPU afterwards. So the buffer object is returned at once and the import runs on one serial
 // background queue; whoever needs the Vulkan buffer (-vkBuffer: every encoder, the texture upload) waits for it there, normally not at all.
@@ -4343,12 +4343,12 @@ static uint64_t n48_m3_buffer_address(id resource) {
     if (!self) return nil;
     _dev = dev; _len = len; BOOL nozero = (opts & N48_OPT_NOZERO) != 0; _opts = opts & ~N48_OPT_NOZERO;   // P1: the marker never leaves this init
     opts = _opts;
-    const BOOL twin = (n48tw_on() || n48tw223_force) && !n48_heap_context && ((opts >> 4) & 0xF) == 1 && (uint64_t)len >= N48TW_MIN_BYTES;   // Metal 200 (Metal 223: + a Managed buffer of the OpenGL / OpenCL renderer)
+    const BOOL twin = (n48tw_on() || n48tw223_force) && !n48_heap_context && ((opts >> 4) & 0xF) == 1 && (uint64_t)len >= N48TW_MIN_BYTES;   // Metal 223: + a Managed buffer of the OpenGL / OpenCL renderer
     if (!n48_radv_open(err)) return nil;
     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = len,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT };
-    if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;   // Metal 180: any buffer may back a texture buffer (was: OpenGL processes only)
+    if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;   // Any buffer may back a texture buffer (was: OpenGL processes only)
     if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT; // M59
     if (n48rt_enabled) bc.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR; // M72
     // Metal 52 BEGIN buffer_usage: step B. The usage a buffer needs before vkGetBufferDeviceAddress may be asked.
@@ -4364,7 +4364,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     }
     // 11e: Shared (0) and Managed (1) are host-visible coherent memory (the CPU and GPU copies are one, so didModifyRange: is a no-op);
     // Private (2) is DEVICE_LOCAL with no CPU mapping (contents = NULL). Memoryless (3) is refused.
-    unsigned sm = twin ? 2u : (unsigned)((opts >> 4) & 0xF);   // Metal 200: a twin's own memory is device-local, like a Private buffer's
+    unsigned sm = twin ? 2u : (unsigned)((opts >> 4) & 0xF);   // A twin's own memory is device-local, like a Private buffer's
     if (sm > 2) { if (err) *err = n48_err(25, @"buffer storage mode Memoryless is not supported"); return nil; }
     int mt = sm == 2 ? n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
                      : n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -4374,7 +4374,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     if (_m3bda) ma.pNext = &n48_m3_bda_flags;
     // Metal 52 END buffer_memory
     _asz = (NSUInteger)mr.size;
-    // Metal 242 (3 Dec 2026): a Shared / Managed buffer lives in the CPU-visible part of video memory (the BAR window, ~2 GiB). When that is
+    // A Shared / Managed buffer lives in the CPU-visible part of video memory (the BAR window, ~2 GiB). When that is
     // full, vkAllocateMemory answers OUT_OF_DEVICE_MEMORY and the application gets nil, although Metal on a real Mac keeps Shared buffers in
     // system memory with no such limit (Chrome WebGPU: "Buffer allocation failed ... OutOfMemory" with a 4K upscaler; a test page here
     // stopped at 1792 MiB of MAP_WRITE buffers). On that answer the allocation is tried once more in a host-memory type (host visible +
@@ -4403,7 +4403,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
         if (sm != 2) _ptr = _pm.map;
     } else {
     r = vkAllocateMemory(N48R.dev, &ma, NULL, &_vkmem);
-    if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && mtHost >= 0) {   // Metal 242: as above, without the pool
+    if ((r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && mtHost >= 0) {   // As above, without the pool
         const VkResult r1 = r; ma.memoryTypeIndex = (uint32_t)mtHost; r = vkAllocateMemory(N48R.dev, &ma, NULL, &_vkmem);
         N48LOG("Metal 242: CPU-visible video memory full (%d) for a %lu-byte buffer (no pool): system-memory type %d -> %d", r1, (unsigned long)len, mtHost, r);
         if (r == VK_SUCCESS) mt = mtHost;
@@ -4419,7 +4419,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     }
     N48LOGR("N48Buffer %p: %lu bytes (alloc %llu, memtype %d) mapped at %p", (__bridge void *)self, (unsigned long)len,
            (unsigned long long)mr.size, mt, _ptr);
-    // Metal 169 (21 Nov 2026): a new PRIVATE buffer reads as zeros too. Metal zero-fills every new buffer; here only the mapped storage modes
+    // A new PRIVATE buffer reads as zeros too. Metal zero-fills every new buffer; here only the mapped storage modes
     // were cleared (by the CPU), a private buffer kept whatever its recycled / never-cleared video memory held. Rise of the Tomb Raider leaves
     // parts of GPU-only buffers unwritten and counts on the zeros: stale values there became the mud / snow layer weights of Lara's trousers
     // (the "leopard" spots) and the state of the snow particles. One fill on the queue at creation (not waited for in applications, like the
@@ -4435,7 +4435,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
             if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 169: zero fill #%llu of a new private buffer (%lu bytes; %llu KiB so far)", (unsigned long long)k, (unsigned long)len, (unsigned long long)(by >> 10));
         }
     }
-    if (twin) {   // Metal 200: the CPU copy (zeroed by the CPU like every Shared buffer; the video-memory copy by the fill above)
+    if (twin) {   // The CPU copy (zeroed by the CPU like every Shared buffer; the video-memory copy by the fill above)
         _tw = [[N48Buffer alloc] initWithDevice:dev length:len options:(_opts & ~(NSUInteger)0xF0) | (nozero ? N48_OPT_NOZERO : 0) error:err];
         if (!_tw) return nil;
         _ptr = [_tw contents];
@@ -4458,7 +4458,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     if (!n48hm_import_range((uintptr_t)p, len, N48R.hostAlign, 0, NULL)) NCFAIL(113, @"pointer %p / length %lu invalid or not aligned to %llu (page-aligned page-multiple memory only)", p, (unsigned long)len, (unsigned long long)N48R.hostAlign);
     if (len > N48_IMPORT_MAX_BO) NCFAIL(114, @"length %lu > %llu MiB (the N48N per-BO import limit)", (unsigned long)len, (unsigned long long)(N48_IMPORT_MAX_BO >> 20));
     VkResult r = n48_create_host_buffer(len, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (!n48_is_ws() ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0), &_vkbuf);   // Metal 180
+                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (!n48_is_ws() ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0), &_vkbuf);
     if (r != VK_SUCCESS) { _vkbuf = VK_NULL_HANDLE; NCFAIL(115, @"vkCreateBuffer = %d", r); }
     VkMemoryHostPointerPropertiesEXT hp = { .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT };
     uint64_t timp_ = n48_now();
@@ -4468,7 +4468,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     int mt = n48_find_mem(hp.memoryTypeBits & mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (mt < 0) NCFAIL(117, @"no host-visible coherent memory type common to the import (0x%x) and the buffer (0x%x)", hp.memoryTypeBits, mr.memoryTypeBits);
     if (!n48hm_binding_fits(mr.size, len, mr.memoryTypeBits, (uint32_t)mt)) NCFAIL(117, @"buffer requirements %llu exceed the caller's %lu-byte allocation", (unsigned long long)mr.size, (unsigned long)len);
-    if (len >= (1u << 20) && n48_asyncimp_on()) {   // Metal 206: the import itself goes to the background queue; -vkBuffer waits for it
+    if (len >= (1u << 20) && n48_asyncimp_on()) {   // The import itself goes to the background queue; -vkBuffer waits for it
         _ptr = p; _imported = YES; _asz = 0; _deallocator = [d copy];
         _impG = dispatch_group_create(); dispatch_group_enter(_impG); atomic_fetch_add(&n48ai_pending, 1);
         const VkBuffer vb = _vkbuf; const dispatch_group_t g = _impG; const uint32_t mti = (uint32_t)mt; id devRef = dev;
@@ -4505,7 +4505,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     return self;
 }
 - (BOOL)n48Imported { return _imported; }
-// Metal 220: a video-memory buffer whose CPU copy is a client's no-copy memory (see n48tw220_want).
+// A video-memory buffer whose CPU copy is a client's no-copy memory (see n48tw220_want).
 - (instancetype)initN48TwinOfNoCopy:(N48Buffer *)cpu device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {
     self = [self initWithDevice:dev length:len options:(opts & ~(NSUInteger)0xF0) | (NSUInteger)MTLResourceStorageModePrivate | N48_OPT_NOZERO error:err];
     if (!self) return nil;
@@ -4513,7 +4513,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     [self n48DidModify:NSMakeRange(0, len)];   // what the client's memory holds now
     return self;
 }
-// Metal 223: the same twin when the client's memory is larger than one import may be (N48_IMPORT_MAX_BO): the CPU copy is several imports.
+// The same twin when the client's memory is larger than one import may be (N48_IMPORT_MAX_BO): the CPU copy is several imports.
 - (instancetype)initN48TwinOfNoCopyPieces:(NSArray *)pieces pointer:(void *)p device:(id)dev length:(NSUInteger)len options:(NSUInteger)opts error:(NSError **)err {
     self = [self initWithDevice:dev length:len options:(opts & ~(NSUInteger)0xF0) | (NSUInteger)MTLResourceStorageModePrivate | N48_OPT_NOZERO error:err];
     if (!self) return nil;
@@ -4527,7 +4527,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
 }
 - (void)dealloc {
     N48_HEAP_DEALLOC
-    if (N48R.ok && _imported && _vkmem && !_pooled && n48_asyncfree_on()) {   // Metal 204: unmap + free of a no-copy import off the caller's thread
+    if (N48R.ok && _imported && _vkmem && !_pooled && n48_asyncfree_on()) {   // Unmap + free of a no-copy import off the caller's thread
         const VkBuffer vb = _vkbuf; const VkDeviceMemory vm = _vkmem; const NSUInteger len = _len; void (^d)(void *, NSUInteger) = _deallocator; void *ptr = _ptr;
         _vkbuf = VK_NULL_HANDLE; _vkmem = VK_NULL_HANDLE; _deallocator = nil;
         n48_asyncfree(^{ if (vb) vkDestroyBuffer(N48R.dev, vb, NULL); vkFreeMemory(N48R.dev, vm, NULL); @synchronized ([Navi48Device class]) { N48R.impTotal -= len; } if (d) d(ptr, len); });
@@ -4545,7 +4545,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
     [super doesNotRecognizeSelector:sel];
 }
 - (VkBuffer)vkBuffer {
-    if (_impG) {   // Metal 206: the background import must be done before the GPU is given this buffer
+    if (_impG) {   // The background import must be done before the GPU is given this buffer
         if (dispatch_group_wait(_impG, DISPATCH_TIME_NOW) != 0) {
             const uint64_t t0 = n48_now(); dispatch_group_wait(_impG, DISPATCH_TIME_FOREVER);
             atomic_fetch_add(&n48ai_waits, 1); atomic_fetch_add(&n48ai_wait_ns, n48_now() - t0);
@@ -4562,7 +4562,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
 - (MTLStorageMode)storageMode { return (MTLStorageMode)((_opts >> 4) & 0xF); }
 - (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)(_opts & 0xF); }
 - (MTLHazardTrackingMode)hazardTrackingMode { return (MTLHazardTrackingMode)((_opts >> 8) & 0x3); }
-// Metal 215: the memory a linear texture over this buffer can be bound to: this buffer's own allocation (a twin's video memory; else the
+// The memory a linear texture over this buffer can be bound to: this buffer's own allocation (a twin's video memory; else the
 // host-visible memory the CPU writes). NO for imported (no-copy) and heap buffers.
 - (BOOL)n48LinBacking215:(VkDeviceMemory *)mem base:(uint64_t *)base alloc:(uint64_t *)alloc type:(uint32_t *)mt {
     if (_imported || _noacct || _hpHeap || !_ptr || !_vkbuf || _impG) return NO;
@@ -4578,14 +4578,14 @@ static uint64_t n48_m3_buffer_address(id resource) {
     if (((_opts >> 4) & 0xF) == 1) n48tw214_note();
     [self n48DidModify:r];
 }
-- (void)n48DidModify:(NSRange)r {   // Metal 214: the bundle's own calls (no mark)
+- (void)n48DidModify:(NSRange)r {   // The bundle's own calls (no mark)
     if (!_tw) return;   // one allocation: Shared memory is coherent
     if (r.location >= _len) return;
     if (r.length > _len - r.location) r.length = _len - r.location;
     if (!r.length) return;
-    // Metal 200: CPU -> video memory, on the queue now: command buffers committed after this call see the new contents.
+    // CPU -> video memory, on the queue now: command buffers committed after this call see the new contents.
     NSError *e = nil;
-    if (_twc) {   // Metal 223: one copy per imported piece the range touches
+    if (_twc) {   // One copy per imported piece the range touches
         NSArray *pcs = _twc; const VkBuffer dst = _vkbuf; const NSRange rr = r;
         if (!n48_oneshot_x(&e, self, n48os_async(), ^(VkCommandBuffer cmd) {
             NSUInteger off = 0;
@@ -4607,7 +4607,7 @@ static uint64_t n48_m3_buffer_address(id resource) {
 - (void)n48TwinToHost:(VkCommandBuffer)cmd {
     if (!_tw) return;
     n48_full_barrier(cmd);   // what the GPU wrote before this point is in the video-memory copy
-    if (_twc) {   // Metal 223: piece by piece
+    if (_twc) {   // Piece by piece
         NSUInteger off = 0;
         for (N48Buffer *pc in _twc) { const VkBufferCopy pbc = { off, 0, [pc length] }; vkCmdCopyBuffer(cmd, _vkbuf, [pc vkBuffer], 1, &pbc); off += [pc length]; }
     } else {
@@ -4643,16 +4643,16 @@ static uint64_t n48_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); 
 // format is refused (a Vulkan attachment view must be identity, so a fragment's alpha cannot be steered into the R8 image).
 #define N48F_A8 1u
 #define N48F_UINT 4u   // bundle 19: an unsigned-integer colour format (RG16Uint): clears fill .uint32, the magenta fallback is masked off, /private/tmp/n48m-nouint restores the old refusal. (2u is N48F_DS below.)
-#include "n48_intfmt2.h"   // Metal 82 (reviewer): N48IF2_SINT, channel widths in the flags, the signed clear conversion (tests/test-m82.c)
+#include "n48_intfmt2.h"   // N48IF2_SINT, channel widths in the flags, the signed clear conversion (tests/test-m82.c)
 #define N48F_SINT N48IF2_SINT
 #define N48F_INT (N48F_UINT | N48F_SINT)
-// Metal 202: Metal A8Unorm as VK_FORMAT_A8_UNORM_KHR (VK_KHR_maintenance5; RADV on gfx12 offers sampled / colour attachment / blend / storage). Used for
+// Metal A8Unorm as VK_FORMAT_A8_UNORM_KHR (VK_KHR_maintenance5; RADV on gfx12 offers sampled / colour attachment / blend / storage). Used for
 // A8Unorm render-target textures and A8Unorm pipeline attachments only; every other A8Unorm texture stays R8 + the (0,0,0,R) view (N48F_A8), as before.
 // The KHR format samples as (0,0,0,a) by itself, so its views are identity. Off: /private/tmp/n48m-noa8k (read at device creation).
 #define N48F_A8K 32u
 typedef struct { MTLPixelFormat mtl; VkFormat vk; uint32_t bpp; uint32_t flags; } N48Fmt;
 static const N48Fmt n48_fmt_a8k = { MTLPixelFormatA8Unorm, (VkFormat)1000470001 /* VK_FORMAT_A8_UNORM_KHR */, 1, N48F_A8K };   // Metal 202
-// Metal 202: 3D render targets (applications only): a 3D texture with RenderTarget usage gets VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT and is attached
+// 3D render targets (applications only): a 3D texture with RenderTarget usage gets VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT and is attached
 // one depth plane at a time (a 2D view of that plane), or several planes as a 2D-array view in a layered pass. Off: /private/tmp/n48m-nort3d.
 static BOOL n48rt3d_on(void) { static int v = -1; if (v < 0) v = (!n48_is_ws() && access("/private/tmp/n48m-nort3d", F_OK) != 0) ? 1 : 0; return v == 1; }
 static const N48Fmt n48_fmts[] = {
@@ -4677,13 +4677,13 @@ static const N48Fmt n48_fmts[] = {
     { MTLPixelFormatRGB10A2Unorm,    VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4, 0 },
     { MTLPixelFormatBGR10A2Unorm,    VK_FORMAT_A2R10G10B10_UNORM_PACK32, 4, 0 },
     { MTLPixelFormatRG11B10Float,    VK_FORMAT_B10G11R11_UFLOAT_PACK32,  4, 0 },
-    { MTLPixelFormatRGB9E5Float,     VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4, 0 },   // Metal 145 (tests/suite formats_create): HDR textures; sampled only (the format-feature checks refuse it as a target)
+    { MTLPixelFormatRGB9E5Float,     VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4, 0 },   // (tests/suite formats_create) HDR textures; sampled only (the format-feature checks refuse it as a target)
     // m11h9: A8Unorm (178 NIL lines in the first Metal-compositor run: glyph / mask textures, also buffer-backed)
     { MTLPixelFormatA8Unorm,         VK_FORMAT_R8_UNORM,                 1, N48F_A8 },
     // bundle 19 (NATIVE-S8-MENUS.md): pixel format 63. Core Animation's large-shadow distance-field pass (brim_init / brim_jump / brim_outline) ping-pongs two of these; the refusal made
     // emit_large_brim return without drawing, so the whole menu / Spotlight layer vanished. The RADV feature check at texture / pipeline creation stays the fail-closed gate.
     { MTLPixelFormatRG16Uint,        VK_FORMAT_R16G16_UINT,              4, N48F_UINT },
-    // Metal 82 (reviewer): the rest of Metal's ordinary colour formats (the table had one integer format; "pixel format 53 not supported" stopped the
+    // The rest of Metal's ordinary colour formats (the table had one integer format; "pixel format 53 not supported" stopped the
     // Metal 4 feature probe, and OpenGL-on-Metal needs integer textures). Signed-normalized formats are ordinary filterable formats; the integer ones
     // carry their channel width for clears. As for every row: RADV's format features decide at texture / pipeline creation, a format it cannot sample
     // or render is refused there.
@@ -4782,7 +4782,7 @@ static BOOL n48_bc_available(void) {
     return available;
 }
 static const N48Fmt *n48_fmt(MTLPixelFormat f) {
-    if (f == MTLPixelFormatRGB9E5Float && n48_is_ws()) return NULL;   // Metal 145: new for applications only; WindowServer keeps the answer it had
+    if (f == MTLPixelFormatRGB9E5Float && n48_is_ws()) return NULL;   // New for applications only; WindowServer keeps the answer it had
     for (size_t i = 0; i < sizeof n48_fmts / sizeof *n48_fmts; i++) if (n48_fmts[i].mtl == f) return ((n48_fmts[i].flags & N48F_INT) && n48_nouint()) ? NULL : &n48_fmts[i];
     if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) {
         static const N48Fmt glFormats[] = {
@@ -4879,21 +4879,21 @@ _Static_assert((unsigned)VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT == N48TD_VK_CREATE_
     VkImage _img; VkDeviceMemory _mem; VkImageView _view; VkImageLayout _layout; NSString *_lbl; NSUInteger _size;
     // 11h.6 IOSurface backing: the surface's pages are imported (VK_EXT_external_memory_host) as _imem. Path (a) _iosLinear: the VkImage is LINEAR and bound
     // to _imem itself. Path (b): the VkImage is optimal/device-local and _ibuf (a VkBuffer over _imem) is copied to/from it around each command buffer.
-    uint8_t _shWhy;   // Metal 135: why an IOSurface texture has NO shadow (n48sh_why_name), logged when the GPU writes it
-    struct n48sh_e *_shadow;   // Metal 132: the linear image lives in the surface's shared VRAM shadow (NULL = on the surface's pages / path (b)); _ibuf is then the copy buffer over the pages
+    uint8_t _shWhy;   // Why an IOSurface texture has NO shadow (n48sh_why_name), logged when the GPU writes it
+    struct n48sh_e *_shadow;   // The linear image lives in the surface's shared VRAM shadow (NULL = on the surface's pages / path (b)); _ibuf is then the copy buffer over the pages
     IOSurfaceRef _ios; NSUInteger _iosPlane; BOOL _iosLinear; VkDeviceMemory _imem; VkBuffer _ibuf; uint8_t *_ibase; size_t _ialloc, _ibpr; NSUInteger _ioff;   // P2: _ioff = the plane's byte offset inside the imported allocation (0 for plane 0 / single-plane)
     // gap census: texture views (newTextureViewWithPixelFormat:...) share the ROOT texture's VkImage; _root is the image owner (nil for a root texture).
     N48Texture *_root; MTLTextureSwizzleChannels _swz;
     N48Buffer *_gl94Buffer; VkBufferView _gl94BufferView; PFN_vkDestroyBufferView _gl94DestroyView;
     unsigned _aspects, _samples;   // bundle 10: _aspects = every VkImageAspect of a depth/stencil format (0 = colour: colour, view, IOSurface- and buffer-backed textures); _samples = the sample count (0 = 1)
-    BOOL _cubeOK;   // Metal 180: the image was created CUBE_COMPATIBLE (a cube, or a square 2D array of 6n slices)
+    BOOL _cubeOK;   // The image was created CUBE_COMPATIBLE (a cube, or a square 2D array of 6n slices)
     unsigned _tdk;   // bundle 9: N48TD_K_* (0 = 2D, so IOSurface-, buffer-backed and view textures stay 2D); _layers is also set for cube (6) and 2DArray (arrayLength)
     BOOL _is1D, _arr1D; NSUInteger _layers;   // m11h3: MTLTextureType1D / 1DArray (VkImageType 1D, arrayLayers = _layers); 2D textures keep _is1D NO, _layers 0
     // m11h9: mip levels (2D and 3D), 3D textures (VkImageType 3D, _depth slices) and A8 (the view carries a swizzle, so an identity view per level is made on demand for attachments / storage)
     NSUInteger _levels, _depth; BOOL _is3D, _viewSwz, _rt3d; NSMutableDictionary<NSNumber *, NSNumber *> *_lvViews;
-    uint32_t _vlevel;   // Metal 48: a view of ONE mip level of its root: that level (0 for a root and for a level-0 view). Every copy / blit through this object adds it.
-    uint32_t _vslice;   // Metal 67 (reviewer): a view of ONE slice of a cube / 2D-array root: that layer (0 otherwise). Added like _vlevel.
-    N48Texture *_vparent;   // Metal 71 (reviewer): a view made from a VIEW: that view (parentTexture); _root stays the image owner and _vlevel / _vslice stay relative to the root
+    uint32_t _vlevel;   // A view of ONE mip level of its root: that level (0 for a root and for a level-0 view). Every copy / blit through this object adds it.
+    uint32_t _vslice;   // A view of ONE slice of a cube / 2D-array root: that layer (0 otherwise). Added like _vlevel.
+    N48Texture *_vparent;   // A view made from a VIEW: that view (parentTexture); _root stays the image owner and _vlevel / _vslice stay relative to the root
     N48Buffer *_hostBuf; NSUInteger _hoff;   // no-copy: the texture is backed by this buffer's memory at _hoff (copy path b, as an IOSurface texture)
     N48_RES_IVARS
     uint64_t _acct;   // bytes added to n48_alloc_total for this texture's image memory
@@ -4902,33 +4902,33 @@ _Static_assert((unsigned)VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT == N48TD_VK_CREATE_
     BOOL _disp; VkBuffer _dbuf;   // S5.2a: CoreDisplay display surface (D-copy source); _dbuf = a VkBuffer over _imem when path (a) has no _ibuf
     BOOL _led;   // build 16 (P5 Step 0): entered in the live-import ledger (removed in -dealloc)
 }
-- (void)n48MarkBusy230:(uint64_t)s;   // Metal 230
+- (void)n48MarkBusy230:(uint64_t)s;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d error:(NSError **)err;
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)s plane:(NSUInteger)plane error:(NSError **)err;
 - (instancetype)initViewOf:(N48Texture *)root pixelFormat:(MTLPixelFormat)pf swizzle:(MTLTextureSwizzleChannels)swz level:(NSUInteger)level levels:(NSUInteger)nlev slice:(NSUInteger)slice slices:(NSUInteger)nsl kind:(unsigned)kind error:(NSError **)err;
 - (VkBufferView)n48GLBufferView;
-- (uint32_t)n48ViewSlice;   // Metal 67 (reviewer): the root's layer this object names as its slice 0
+- (uint32_t)n48ViewSlice;   // The root's layer this object names as its slice 0
 - (uint32_t)n48SliceCount;
-- (uint32_t)n48ViewLevel;   // Metal 48: the root's mip level this object names as its level 0
+- (uint32_t)n48ViewLevel;   // The root's mip level this object names as its level 0
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d buffer:(N48Buffer *)b offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr error:(NSError **)err;
 - (NSUInteger)n48IOSOffset;
 - (IOSurfaceRef)n48UCSurface;   // build 16 (F3): the retained surface (also for a GPU-only texture), NULL for a buffer-backed one
 - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off;   // build 16 (P1): the range this texture covers: (IOSurface id, plane offset), or (0, host address) for a buffer-backed texture
 - (BOOL)n48IsIOS;
-- (N48Buffer *)n48HostBuf;   // Metal 200: the buffer a linear texture lies over (nil = none); a view answers for its root
+- (N48Buffer *)n48HostBuf;   // The buffer a linear texture lies over (nil = none); a view answers for its root
 - (BOOL)n48IsDisp;
 - (VkBuffer)n48DispBuf;
 - (BOOL)n48DispImgOnly;   // P6: a display surface with no CPU mapping (protected): its copy source is the VkImage, not a buffer
 - (unsigned)n48DispSid;   // P6: IOSurfaceGetID of the retained surface for any display texture (n48IOSRef is nil for a base-less one)
-- (uint32_t)n48DispPF;    // Metal 225: IOSurfaceGetPixelFormat of the same surface (0 = none)
+- (uint32_t)n48DispPF;    // IOSurfaceGetPixelFormat of the same surface (0 = none)
 - (const uint8_t *)n48IBase;
 - (IOSurfaceRef)n48IOSRef;
-- (BOOL)n48OwnMemory;   // Metal 45: the image's memory is this driver's own allocation (no IOSurface of any kind, no buffer memory)
+- (BOOL)n48OwnMemory;   // The image's memory is this driver's own allocation (no IOSurface of any kind, no buffer memory)
 - (BOOL)n48IOSLinear;
-- (struct n48sh_e *)n48Shadow;   // Metal 132
-- (uint8_t)n48ShWhy;   // Metal 135
-- (N48Texture *)n48Base;   // Metal 40: a view's root texture (self for a root): IOSurface bookkeeping always runs on the root
+- (struct n48sh_e *)n48Shadow;
+- (uint8_t)n48ShWhy;
+- (N48Texture *)n48Base;   // A view's root texture (self for a root): IOSurface bookkeeping always runs on the root
 - (VkBuffer)n48IOSBuffer;
 - (size_t)n48IOSBytesPerRow;
 - (VkImage)vkImage;
@@ -4941,14 +4941,14 @@ _Static_assert((unsigned)VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT == N48TD_VK_CREATE_
 - (unsigned)n48Aspects;   // bundle 10: VkImageAspectFlags of every barrier / attachment view of this texture (colour for the colour world)
 - (BOOL)n48IsDS;
 - (BOOL)n48IsUInt;   // bundle 19: an unsigned-integer colour format (RG16Uint)
-- (BOOL)n48IsSInt;   // Metal 82: a signed-integer colour format
+- (BOOL)n48IsSInt;   // A signed-integer colour format
 - (uint32_t)n48FmtFlags;
 - (BOOL)n48IsView;
 - (NSUInteger)n48Samples;
 - (unsigned)n48CopyAspect;   // the aspect of a buffer<->image copy (0 = refuse: a combined depth/stencil format)
 - (VkImageView)n48AttViewLevel:(uint32_t)lv;
-- (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n;   // Metal 202: n layers (or depth planes of a 3D render target) as one attachment view; NULL = not possible
-- (BOOL)n48Rt3D;   // Metal 202
+- (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n;   // N layers (or depth planes of a 3D render target) as one attachment view; NULL = not possible
+- (BOOL)n48Rt3D;
 - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly;   // bundle 9: cube / 2D array render targets and attachments are per-layer 2D views
 - (VkFormat)vkFormat;
 - (BOOL)n48IsBC;
@@ -4963,7 +4963,7 @@ _Static_assert((unsigned)VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT == N48TD_VK_CREATE_
 - (MTLStorageMode)storageMode;
 @end
 
-// Metal 212 (22 Nov 2026): COMPUTE ICB COMMANDS THAT NAME THEIR ARGUMENTS BY POSITION. An indirect compute command can bind buffers only.
+// COMPUTE ICB COMMANDS THAT NAME THEIR ARGUMENTS BY POSITION. An indirect compute command can bind buffers only.
 // Geekbench 7's Path Tracer runs its whole frame as one compute ICB and binds the arguments of its 'miss' kernel
 // (rays, pixel_indices, ray_counter, hits, throughputs, texture2d sky, result_radiance) by POSITION: kernel buffer 5 is the buffer the sky's
 // linear texture lies over, kernel buffer 6 is result_radiance. By Metal's own numbering the kernel has texture(0) and result_radiance
@@ -4980,7 +4980,7 @@ static BOOL n48icbpos_off(void) { static int v = -1; if (v < 0) v = access("/pri
 // Linear textures over this buffer (public -newTextureWithDescriptor:offset:bytesPerRow:, SPI -newLinearTexture..., -newTiledTexture...): see N48Texture initWithDevice:descriptor:buffer:
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr {
     NSError *e = nil; id t = [[N48Texture alloc] initWithDevice:_dev descriptor:d buffer:self offset:off bytesPerRow:bpr error:&e];
-    if (t) { @synchronized (self) {   // Metal 212: the linear textures over this buffer (weak), for a compute ICB that names a texture argument by this buffer
+    if (t) { @synchronized (self) {   // The linear textures over this buffer (weak), for a compute ICB that names a texture argument by this buffer
         NSPointerArray *lt = objc_getAssociatedObject(self, &n48icbpos_key);
         if (!lt) { lt = [NSPointerArray weakObjectsPointerArray]; objc_setAssociatedObject(self, &n48icbpos_key, lt, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         [lt addPointer:(__bridge void *)t]; } }
@@ -4991,7 +4991,7 @@ static BOOL n48icbpos_off(void) { static int v = -1; if (v < 0) v = access("/pri
 - (id)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr bytesPerImage:(NSUInteger)bpi { (void)bpi; return [self newTextureWithDescriptor:d offset:off bytesPerRow:bpr]; }
 - (id)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)off bytesPerRow:(NSUInteger)bpr { return [self newTextureWithDescriptor:d offset:off bytesPerRow:bpr]; }
 @end
-// Metal 212: the newest live linear texture over this buffer (nil = none).
+// The newest live linear texture over this buffer (nil = none).
 static N48Texture *n48icbpos_linear(id buf) {
     if (![buf isKindOfClass:[N48Buffer class]]) return nil;
     N48Texture *r = nil;
@@ -4999,7 +4999,7 @@ static N48Texture *n48icbpos_linear(id buf) {
     return r;
 }
 
-// Metal 45: A TEXTURE THAT WAS NEVER WRITTEN READS AS ZEROS. Metal leaves the contents of a new texture undefined, but macOS drivers hand out
+// A TEXTURE THAT WAS NEVER WRITTEN READS AS ZEROS. Metal leaves the contents of a new texture undefined, but macOS drivers hand out
 // zero-filled memory and WindowServer / AppKit / browsers draw into parts of fresh textures and then show all of them. Until now that held by
 // accident: the kernel zero-fills a new buffer object in the VISIBLE VRAM pool, where WindowServer's memory used to fit. With a larger drawing
 // size (RDNA4FB 0.0.16) the visible pool fills up, large textures land in the upper pool, which nobody clears, and stale VRAM showed as garbage
@@ -5022,13 +5022,13 @@ static BOOL n48_fresh_clear_ok(N48Texture *t) {
     const VkFormat f = [t vkFormat];
     return [t n48OwnMemory] && ![t n48IsDS] && [[t n48Base] n48Samples] <= 1 && !(f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK);
 }
-// Metal 123: the same rule for a depth / stencil attachment (its own memory, single sample, no heap alias; same kill switch).
+// The same rule for a depth / stencil attachment (its own memory, single sample, no heap alias; same kill switch).
 static BOOL n48_fresh_ds_ok(N48Texture *t) {
     if (access("/private/tmp/n48m-nofreshclear", F_OK) == 0) return NO;
     if ([[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]]) return NO;
     return [t n48OwnMemory] && [t n48IsDS] && [[t n48Base] n48Samples] <= 1;
 }
-// Metal 250: the first PASS of a never-written colour attachment, multisample included (n48_fresh.h). Switch: /private/tmp/n48m-nofreshmsaa.
+// The first PASS of a never-written colour attachment, multisample included (n48_fresh.h). Switch: /private/tmp/n48m-nofreshmsaa.
 static int n48_fresh_why(N48Texture *t, int attachment) {
     static _Atomic int moff = -1;
     int o = atomic_load(&moff);
@@ -5062,7 +5062,7 @@ static void n48_m3_heap_retire(uint64_t handle, int sampler);
 static void n48_tex_to(VkCommandBuffer cmd, N48Texture *t, VkImageLayout nl) {
     if (nl == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) nl = n48_m3_sample_layout(t);
     if ([t layout] == nl) return;
-    if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED && n48_fresh_clear_ok(t)) {   // Metal 45: first use: the whole image is zero before anything else happens to it
+    if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED && n48_fresh_clear_ok(t)) {   // First use: the whole image is zero before anything else happens to it
         const VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_COLOR_BIT, 0, [t n48Levels], 0, [t n48Layers] };
         VkImageMemoryBarrier fb = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
             .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -5073,7 +5073,7 @@ static void n48_tex_to(VkCommandBuffer cmd, N48Texture *t, VkImageLayout nl) {
         [t setLayout:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL];
         n48_fresh_counted(t, "first transition");
         if (nl == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;
-    } else if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED) n48_fresh_missed(t, 0, "first transition");   // Metal 250: evidence only
+    } else if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED) n48_fresh_missed(t, 0, "first transition");   // Evidence only
     VkImageMemoryBarrier ib = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
         .oldLayout = [t layout], .newLayout = nl, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -5096,7 +5096,7 @@ static BOOL n48_region_ok(N48Texture *t, MTLRegion r, NSUInteger level, NSUInteg
 }
 
 @implementation N48Texture
-// Metal 89 (reviewer): ShaderWrite on a pixel format RADV cannot use as a storage image (every sRGB format) is ACCEPTED without storage
+// ShaderWrite on a pixel format RADV cannot use as a storage image (every sRGB format) is ACCEPTED without storage
 // usage instead of refused: the OpenGL-on-Metal renderer creates all its textures with ShaderRead|ShaderWrite|RenderTarget|PixelFormatView
 // (0x17), and OBS's sRGB render targets came back nil (card: glClear GL_INVALID_FRAMEBUFFER_OPERATION on every frame). The texture then
 // reports its usage without ShaderWrite, so binding it as a writable texture is refused where it was before.
@@ -5134,7 +5134,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     // m11h9: mip levels (2D, 3D) and MTLTextureType3D (VkImageType 3D, view type 3D, depth slices in the extent).
     MTLTextureType tt = d.textureType;
     n48td_t ti;   // bundle 9: the descriptor check and the Vulkan mapping live in n48_texdesc.h (cube and 2DArray added; everything accepted before maps as before)
-    // Metal 140: cube arrays for every application, not only the OpenGL renderer (League of Legends creates RGBA32Float and BC1 cube arrays; the
+    // Cube arrays for every application, not only the OpenGL renderer (League of Legends creates RGBA32Float and BC1 cube arrays; the
     // refused ones left its uploads without a destination). imageCubeArray is enabled at device creation for every process but WindowServer.
     const BOOL glCube = tt == MTLTextureTypeCubeArray;
     if (glCube && (!n48_radv_open(err) || !n48gl92_features.imageCubeArray)) { if (err) *err=n48_err(31,@"cube arrays require the device feature imageCubeArray (not enabled in this process)"); return nil; }
@@ -5154,9 +5154,9 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     { NSUInteger md = MAX(MAX(_w, _h), is3D ? depth : (NSUInteger)1), maxLevels = 1; while (md > 1) { md >>= 1; maxLevels++; }
       if (levels > maxLevels) { if (err) *err = n48_err(42, [NSString stringWithFormat:@"%lu mip levels for a %lux%lux%lu texture (at most %lu)", (unsigned long)levels, (unsigned long)_w, (unsigned long)_h, (unsigned long)depth, (unsigned long)maxLevels]); return nil; } }
     if ((_fmt->flags & N48F_A8) && (d.usage & MTLTextureUsageRenderTarget)) {
-        if (n48a8k_dev) _fmt = &n48_fmt_a8k;   // Metal 202: stored as VK_FORMAT_A8_UNORM_KHR (the fragment's alpha lands in the attachment)
+        if (n48a8k_dev) _fmt = &n48_fmt_a8k;   // Stored as VK_FORMAT_A8_UNORM_KHR (the fragment's alpha lands in the attachment)
         else { if (err) *err = n48_err(44, @"A8Unorm render targets are not supported (an R8 attachment cannot take the fragment's alpha)"); return nil; } }
-    const BOOL rt3d = is3D && (d.usage & MTLTextureUsageRenderTarget) && !isDS && n48rt3d_on();   // Metal 202
+    const BOOL rt3d = is3D && (d.usage & MTLTextureUsageRenderTarget) && !isDS && n48rt3d_on();
     if (is3D && (d.usage & MTLTextureUsageRenderTarget) && !rt3d) { if (err) *err = n48_err(45, @"3D render targets are not supported"); return nil; }
     _rt3d = rt3d;
     if (!n48_radv_open(err)) return nil;
@@ -5168,21 +5168,21 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     if (is3D && (_w > N48R.lim.maxImageDimension3D || _h > N48R.lim.maxImageDimension3D || _depth > N48R.lim.maxImageDimension3D)) {
         if (err) *err = n48_err(46, [NSString stringWithFormat:@"3D texture %lux%lux%lu outside the RADV limit %u", (unsigned long)_w, (unsigned long)_h, (unsigned long)_depth, N48R.lim.maxImageDimension3D]); return nil; }
     // RADV format features decide the usage bits (before this, every format had colour-attachment and input-attachment usage).
-    d = n48_usage_fit(d, _fmt); _usage = d.usage;   // Metal 89
+    d = n48_usage_fit(d, _fmt); _usage = d.usage;
     VkFormatFeatureFlags ff = n48_fmt_feats(_fmt);
     const VkFormatFeatureFlags need = isDS ? 0 : (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT);   // bundle 10: a depth format needs what its USAGE needs (n48dp_check)
     if (isDS) {
         const char *why = NULL;
-        const BOOL wsLayered = n48_is_ws() && tt != MTLTextureType2D && tt != MTLTextureType2DMultisample;   // Metal 145: WindowServer keeps the answer it had (layered depth textures are for applications)
+        const BOOL wsLayered = n48_is_ws() && tt != MTLTextureType2D && tt != MTLTextureType2DMultisample;   // WindowServer keeps the answer it had (layered depth textures are for applications)
         if (wsLayered) why = "depth/stencil textures are 2D or 2D multisample only in WindowServer";
         if (wsLayered || !n48dp_check((unsigned long)tt, (unsigned long)d.usage, (unsigned long)d.storageMode, (unsigned)ff, &why)) {
             if (err) *err = n48_err(48, [NSString stringWithFormat:@"%s (pixel format %lu vk %d features 0x%x type %lu storage %lu usage 0x%lx)", why, (unsigned long)_pf, _fmt->vk, ff, (unsigned long)tt, (unsigned long)d.storageMode, (unsigned long)d.usage]); return nil; }
     }
     if ((ff & need) != need) { if (err) *err = n48_err(38, [NSString stringWithFormat:@"pixel format %lu (vk %d): RADV features 0x%x lack sampled/transfer", (unsigned long)_pf, _fmt->vk, ff]); return nil; }
-    BOOL canRT = isDS ? ((ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) : (!is1D && (!is3D || rt3d) && !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));   // Metal 202: + 3D render targets
+    BOOL canRT = isDS ? ((ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) : (!is1D && (!is3D || rt3d) && !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));   // + 3D render targets
     if ((d.usage & MTLTextureUsageRenderTarget) && !canRT) {
         if (err) *err = n48_err(39, [NSString stringWithFormat:@"pixel format %lu (vk %d) type %lu cannot be a render target on RADV (features 0x%x)", (unsigned long)_pf, _fmt->vk, (unsigned long)tt, ff]); return nil; }
-    BOOL wantSt = (d.usage & MTLTextureUsageShaderWrite) != 0 && !ti.noStorage;   // Metal 39: a multisample texture never gets storage usage
+    BOOL wantSt = (d.usage & MTLTextureUsageShaderWrite) != 0 && !ti.noStorage;   // A multisample texture never gets storage usage
     if (wantSt && !(ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
         if (err) *err = n48_err(40, [NSString stringWithFormat:@"pixel format %lu (vk %d) has no storage-image support on RADV (features 0x%x)", (unsigned long)_pf, _fmt->vk, ff]); return nil; }
     VkImageUsageFlags iu = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -5193,8 +5193,8 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     VkImageCreateFlags icf = ((d.usage & MTLTextureUsagePixelFormatView) ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0) | ti.flags;   // bundle 9: ti.flags = CUBE_COMPATIBLE for a cube   // gap census: views may reinterpret the format only when the client asked (DCC stays on otherwise)
     if (_fmt->flags & N48F_BC) icf &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; // BC reinterpretation explicitly refused below
     if (n48_heap_context) icf |= VK_IMAGE_CREATE_ALIAS_BIT; // M65: query and creation have identical flags
-    if (rt3d) icf |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;   // Metal 202: its depth planes can be 2D (array) attachment views
-    NSUInteger psPage = 0;   // Metal 261: a placement sparse texture (MTLTextureDescriptor.placementSparsePageSize): sparse VkImage, no memory of its own
+    if (rt3d) icf |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;   // Its depth planes can be 2D (array) attachment views
+    NSUInteger psPage = 0;   // A placement sparse texture (MTLTextureDescriptor.placementSparsePageSize): sparse VkImage, no memory of its own
     if (@available(macOS 26.0, *)) {
         if (d.placementSparsePageSize) {
             NSString *why = !n48ps_ok() || !n48ps_img ? @"placement sparse textures need kernel 0.1.126+ and the sparse image features"
@@ -5231,10 +5231,10 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     if (n48_m3_status() == N48M3_ENABLED) _m3ImageUsage = ic.usage;
     VkResult r = vkCreateImage(N48R.dev, &ic, NULL, &_img);
     if (r != VK_SUCCESS) { if (err) *err = n48_err(32, [NSString stringWithFormat:@"vkCreateImage = %d", r]); return nil; }
-    _cubeOK = (icf & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0;   // Metal 180
+    _cubeOK = (icf & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) != 0;
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(N48R.dev, _img, &mr);
     int mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (psPage) {   // Metal 261: memory comes from Placement heaps through MTL4CommandQueue -updateTextureMappings:
+    if (psPage) {   // Memory comes from Placement heaps through MTL4CommandQueue -updateTextureMappings:
         _size = 0;
         if (!n48pst_setup(self, _img, psPage, _w, _h, is3D ? _depth : 1, _levels, ti.layers)) { if (err) *err = n48_err(263, @"placement sparse texture: no sparse memory requirements"); return nil; }
     } else if (n48_heap_context) { // M65: no per-resource memory allocation/accounting
@@ -5315,7 +5315,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
 }
 - (VkImageView)n48AttViewLevel:(uint32_t)lv { return [self n48AttViewLevel:lv layer:0]; }
 - (BOOL)n48Rt3D { return _root ? NO : _rt3d; }
-// Metal 202: an attachment view of n consecutive layers (2D array / cube / cube array root) or depth planes (3D render target) of level lv, from layer / plane ly.
+// An attachment view of n consecutive layers (2D array / cube / cube array root) or depth planes (3D render target) of level lv, from layer / plane ly.
 // n == 1 is a plain 2D view (only asked for a 3D render target's plane). VK_NULL_HANDLE when the texture cannot be attached that way (the caller keeps the old view).
 - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n {
     if (!n || _samples > 1 || lv >= (_levels ? _levels : 1)) return VK_NULL_HANDLE;
@@ -5343,9 +5343,9 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     }
 }
 - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly {
-    if (_rt3d && !_root) { VkImageView v = [self n48AttViewLevel:lv layer:ly count:1]; if (v) return v; }   // Metal 202: one depth plane of a 3D render target
+    if (_rt3d && !_root) { VkImageView v = [self n48AttViewLevel:lv layer:ly count:1]; if (v) return v; }   // One depth plane of a 3D render target
     if (_root && _root->_aspects && n48dp_view_aspect(_root->_aspects) != _root->_aspects) {
-        // Metal 233: a view of a COMBINED depth/stencil texture (ANGLE attaches its Depth32Float_Stencil8 textures through views) is attached with
+        // A view of a COMBINED depth/stencil texture (ANGLE attaches its Depth32Float_Stencil8 textures through views) is attached with
         // both aspects: one level / slice of the root image in the root's format. Its sampling view (_view) names one aspect only, which Vulkan
         // does not accept as the attachment of a depth+stencil pass. VK_NULL_HANDLE when it cannot be made (the pass is then refused).
         if (lv >= (_levels ? _levels : 1) || ly >= n48vt_slices(_tdk, (unsigned)_layers)) return VK_NULL_HANDLE;
@@ -5361,8 +5361,8 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
             _lvViews[key] = @((unsigned long long)(uintptr_t)one); return one;
         }
     }
-    if (_root) {   // Metal 67 (reviewer): a view of several levels is attached one level at a time: a single-level view of the root image in THIS view's format
-        // Metal 71 (reviewer): a 2D-array / cube view is attached one of ITS slices at a time (a 2D view of root layer _vslice + ly), like a layered root
+    if (_root) {   // A view of several levels is attached one level at a time: a single-level view of the root image in THIS view's format
+        // A 2D-array / cube view is attached one of ITS slices at a time (a 2D view of root layer _vslice + ly), like a layered root
         const BOOL lay = n48td_is_layered2d(_tdk);
         if (!lay && (_levels <= 1 || lv >= _levels)) return _view;
         if (lv >= (_levels ? _levels : 1) || ly >= n48vt_slices(_tdk, (unsigned)_layers)) return _view;
@@ -5405,7 +5405,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
         for (NSNumber *lvv in _lvViews.allValues) vkDestroyImageView(N48R.dev, (VkImageView)(uintptr_t)lvv.unsignedLongLongValue, NULL);
         if (_view) vkDestroyImageView(N48R.dev, _view, NULL);
         if (_img && !_root) vkDestroyImage(N48R.dev, _img, NULL);
-        if (_shadow && !_root) { n48sh_put(_shadow); _shadow = NULL; }   // Metal 132: the shadow memory is freed 2 s after its last texture, fence-gated
+        if (_shadow && !_root) { n48sh_put(_shadow); _shadow = NULL; }   // The shadow memory is freed 2 s after its last texture, fence-gated
         if (_pooled) { n48_mem_free(&_pm); atomic_fetch_sub(&n48_alloc_total, _acct); }   // P1
         else if (_mem) { vkFreeMemory(N48R.dev, _mem, NULL); atomic_fetch_sub(&n48_alloc_total, _acct); }
         if (_ibuf) vkDestroyBuffer(N48R.dev, _ibuf, NULL);
@@ -5448,10 +5448,10 @@ N48_DNR(N48Texture)
     n48pl_out pout;
     if (!n48pl_geom(&pin, &pout)) IOSFAIL(pout.code, @"%s", pout.why);
     if (!n48_radv_open(err)) return nil;
-    d = n48_usage_fit(d, _fmt); _usage = d.usage;   // Metal 89
-    // Metal 90 (reviewer): the OpenGL renderer looks at its sRGB drawable surface through a UNORM view (and back): in a GL process an
+    d = n48_usage_fit(d, _fmt); _usage = d.usage;
+    // The OpenGL renderer looks at its sRGB drawable surface through a UNORM view (and back): in a GL process an
     // IOSurface texture created with PixelFormatView usage gets a format-mutable image (card: OBS, "view ... must keep its Vulkan format").
-    // Metal 142 (20 Nov 2026): the same for every application when the format has an sRGB twin (RGBA8 / BGRA8, with or without sRGB). Metal lets
+    // The same for every application when the format has an sRGB twin (RGBA8 / BGRA8, with or without sRGB). Metal lets
     // a view differ from its texture in sRGB-ness without PixelFormatView usage, and Feral's Rise of the Tomb Raider draws into its
     // BGRA8Unorm_sRGB drawable through a BGRA8Unorm view: the view was refused (1711 times: "must keep its Vulkan format (50 -> 44)"), every
     // pass then had no attachment and the picture stayed black. Not in WindowServer (its surface images stay as they were).
@@ -5464,7 +5464,7 @@ N48_DNR(N48Texture)
         if ((ff & nd) != nd) IOSFAIL(92, @"pixel format %lu (vk %d): RADV features 0x%x lack 0x%x", (unsigned long)_pf, _fmt->vk, ff, nd & ~ff);
     }
     if (!N48R.hostExt || !n48_vkGetMHPP) IOSFAIL(78, @"VK_EXT_external_memory_host is not available on this RADV");
-    IOSurfaceLock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL);   // Metal 132: READ-ONLY (a read-write unlock bumps the surface's seed: every new wrapper made every shadow look stale)
+    IOSurfaceLock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL);   // READ-ONLY (a read-write unlock bumps the surface's seed: every new wrapper made every shadow look stale)
     void *base = IOSurfaceGetBaseAddress(s);   // P2: the whole allocation is imported from the surface base; the plane is used at its offset
     void *pbase = pc ? IOSurfaceGetBaseAddressOfPlane(s, pidx) : base;
     IOSurfaceUnlock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL);
@@ -5598,12 +5598,12 @@ N48_DNR(N48Texture)
             BOOL fits = pitchOK && n48pl_bind_ok(poff, mr.size, mr.alignment, ialloc) && (mr.alignment == 0 || ((uintptr_t)base % mr.alignment) == 0) && (mr.memoryTypeBits & (1u << hmt));
             if (pitchOK && !fits && poff) N48LOGR("newTexture(iosurface): plane offset %lu: LINEAR bind at that offset not possible (image align %llu size %llu, import %zu) -> copy path (b)", (unsigned long)poff, (unsigned long long)mr.alignment, (unsigned long long)mr.size, ialloc);
             if (pitchOK && !fits) N48LOGR("newTexture(iosurface): path (a) unavailable: image requirements do not fit the import (size/alignment/memory type)");
-            BOOL shadowed = NO;   // Metal 132: an eligible surface's linear image goes into its shared VRAM shadow; _ibuf (over the pages) carries the copies
-            // Metal 135: the shadow binds at offset 0 of its OWN memory, so the host-pointer alignment / memory type of `fits` do not apply (the base address differs per process:
+            BOOL shadowed = NO;   // An eligible surface's linear image goes into its shared VRAM shadow; _ibuf (over the pages) carries the copies
+            // The shadow binds at offset 0 of its OWN memory, so the host-pointer alignment / memory type of `fits` do not apply (the base address differs per process:
             // one process could get the shadow and another not, and then every write of the second bumped the seed and made the first re-upload).
             const BOOL shFits = pitchOK && mr.size <= (VkDeviceSize)ialloc;
             _shWhy = !((uint64_t)ialloc >= n48sh_minb()) ? 7 : !n48sh_bpp_ok(_fmt->bpp) ? 6 : (poff != 0 || pc > 1) ? 5 : (_w != sw || _h != sh) ? 4 : !shFits ? 1 : 0;
-            int disp272 = 0;   // Metal 272: a display surface of WindowServer gets its shadow too (from 4 MiB)
+            int disp272 = 0;   // A display surface of WindowServer gets its shadow too (from 4 MiB)
             if (_shWhy == 7 && (uint64_t)ialloc >= N48D272_MIN_BYTES && _fmt->bpp == 4 && poff == 0 && pc <= 1 && _w == sw && _h == sh && shFits && n48d272_on() &&
                 n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { _shWhy = 0; disp272 = 1; }
             else if (!_shWhy && n48s_classify(sw, sh, spf, d.usage, bpr, alloc, IOSurfaceGetID(s), base)) { if (n48d272_on()) disp272 = 1; else _shWhy = 2; }
@@ -5622,14 +5622,14 @@ N48_DNR(N48Texture)
                     }
                 } else _shWhy = 3;
             }
-            if (fits && !shadowed && n48b199_prefer_b(d.usage, (uint64_t)ialloc)) {   // Metal 199
+            if (fits && !shadowed && n48b199_prefer_b(d.usage, (uint64_t)ialloc)) {
                 fits = NO; static _Atomic int l199; if (atomic_fetch_add(&l199, 1) < 8) N48LOG("Metal 199: IOSurface %u plane %lu %lux%lu pf %lu (written, %zu KiB): path (b) in VRAM instead of the system-memory pages", IOSurfaceGetID(s), (unsigned long)plane, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (size_t)(ialloc >> 10));
             }
             if (fits && !shadowed) { r = vkBindImageMemory(N48R.dev, li, _imem, poff); if (r != VK_SUCCESS) { N48LOGR("newTexture(iosurface): path (a) unavailable: vkBindImageMemory = %d", r); fits = NO; } }
             if (fits || shadowed) { _img = li; _iosLinear = YES; } else vkDestroyImage(N48R.dev, li, NULL);
         }
     }
-    if (!_iosLinear && !_shWhy) _shWhy = 8;   // Metal 135: path (b) (no usable LINEAR image for this descriptor)
+    if (!_iosLinear && !_shWhy) _shWhy = 8;   // Path (b) (no usable LINEAR image for this descriptor)
     if (!_iosLinear) {   // path (b): optimal device-local image + a VkBuffer over the import
         VkImageCreateInfo ic = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = iosMut, .imageType = VK_IMAGE_TYPE_2D, .format = _fmt->vk, .extent = { (uint32_t)_w, (uint32_t)_h, 1 },
             .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
@@ -5698,14 +5698,14 @@ N48_DNR(N48Texture)
     if (!n48_radv_open(err)) return nil;
     if (_w > N48R.lim.maxImageDimension2D || _h > N48R.lim.maxImageDimension2D) BFAIL(125, @"buffer texture dimensions exceed RADV's 2D limit %u", N48R.lim.maxImageDimension2D);
     BOOL attOK = NO;
-    d = n48_usage_fit(d, _fmt); _usage = d.usage;   // Metal 89
+    d = n48_usage_fit(d, _fmt); _usage = d.usage;
     {   // m11h3: this path used to ask for colour-attachment + input-attachment usage always; m11h9: only when RADV supports them (A8 never), and a render target needs them
         VkFormatFeatureFlags ff = n48_fmt_feats(_fmt), nd = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
             ((d.usage & MTLTextureUsageRenderTarget) ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0) | ((d.usage & MTLTextureUsageShaderWrite) ? VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT : 0);
         if ((ff & nd) != nd) BFAIL(131, @"pixel format %lu (vk %d): RADV features 0x%x lack 0x%x", (unsigned long)_pf, _fmt->vk, ff, nd & ~ff);
         attOK = !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
     }
-    // Metal 215 (23 Nov 2026): A TEXTURE OVER A BUFFER SHARES THE BUFFER'S MEMORY, as on Apple's drivers. Until 214 it was an optimal-tiled
+    // A TEXTURE OVER A BUFFER SHARES THE BUFFER'S MEMORY, as on Apple's drivers. Until 214 it was an optimal-tiled
     // image of its own (copy path b): the buffer's bytes were copied into it at its first use in every command buffer and copied back after
     // every write. Geekbench 7's Photo Filter makes two 87 MB RGBA textures over buffers every iteration: ~12 ms of copies on the GPU per
     // iteration (the 1.4-3 ms "B" passes) and 1.5 ms per texture creation. Now, when Vulkan's linear layout of the image is exactly the
@@ -5788,8 +5788,8 @@ N48_DNR(N48Texture)
 - (BOOL)n48IsDisp { return _disp; }
 - (const uint8_t *)n48IBase { return _ibase; }
 - (BOOL)n48OwnMemory { return _root ? [_root n48OwnMemory] : (_ios == NULL && _hostBuf == nil); }
-- (IOSurfaceRef)n48IOSRef { return _iosNoBase ? NULL : _ios; }   // P4: a base-less texture is not an IOSurface-coherent texture (sid tracking, CRC) 
-- (VkBuffer)n48DispBuf { struct n48sh_e *e_ = [self n48Shadow]; if (e_ && e_->disp && e_->buf) return e_->buf;   // Metal 272: the frame is in the VRAM shadow
+- (IOSurfaceRef)n48IOSRef { return _iosNoBase ? NULL : _ios; }   // P4: a base-less texture is not an IOSurface-coherent texture (sid tracking, CRC)
+- (VkBuffer)n48DispBuf { struct n48sh_e *e_ = [self n48Shadow]; if (e_ && e_->disp && e_->buf) return e_->buf;   // The frame is in the VRAM shadow
     return _ibuf ? _ibuf : _dbuf; }
 - (BOOL)n48DispImgOnly { return _disp && _iosNoBase && !_ibuf && !_dbuf; }
 - (unsigned)n48DispSid { return (_disp && _ios) ? (unsigned)IOSurfaceGetID(_ios) : 0; }
@@ -5803,8 +5803,8 @@ N48_DNR(N48Texture)
     else { *sid = _ios ? (uint32_t)IOSurfaceGetID(_ios) : 0; *off = (uint64_t)_ioff; }
 }
 - (BOOL)n48IOSLinear { return _iosLinear; }
-- (struct n48sh_e *)n48Shadow { return _root ? [_root n48Shadow] : _shadow; }   // Metal 132
-- (uint8_t)n48ShWhy { return _root ? [_root n48ShWhy] : _shWhy; }   // Metal 135
+- (struct n48sh_e *)n48Shadow { return _root ? [_root n48Shadow] : _shadow; }
+- (uint8_t)n48ShWhy { return _root ? [_root n48ShWhy] : _shWhy; }
 - (N48Texture *)n48Base { return _root ? _root : self; }
 - (VkBuffer)n48IOSBuffer { return _hostBuf ? [_hostBuf vkBuffer] : _ibuf; }
 - (size_t)n48IOSBytesPerRow { return _ibpr; }
@@ -5825,7 +5825,7 @@ N48_DNR(N48Texture)
     if (upload) for (uint64_t z=0;z<r.size.depth;z++) for (uint64_t y=0;y<p.rows;y++)
         memcpy((uint8_t *)[stg contents]+(z*p.rows+y)*p.tight_row,(const uint8_t *)bytes+z*p.image+y*p.row,p.tight_row);
     VkImageLayout was=[self layout];
-    BOOL ok=n48_oneshot_x(&e,upload?@[stg,self]:nil,upload&&n48os_async(),^(VkCommandBuffer cmd) {   // Metal 151: an upload is not waited for (applications)
+    BOOL ok=n48_oneshot_x(&e,upload?@[stg,self]:nil,upload&&n48os_async(),^(VkCommandBuffer cmd) {   // An upload is not waited for (applications)
         VkImageLayout use=upload?VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         n48_tex_to(cmd,self,use);
         VkBufferImageCopy bic={ .imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,(uint32_t)lvl+self->_vlevel,(uint32_t)slice+self->_vslice,1},
@@ -5850,9 +5850,9 @@ N48_DNR(N48Texture)
         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
-        if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf n48DidModify:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // Metal 200: the rows reach the video-memory copy the next upload reads
-        if (_shadow) n48sh_invalidate(_shadow);                                        // Metal 132: the pages changed under the shadow
-        else if (_ios && n48sh_bump_size(_ios)) { n48sh_latch(); if (N48SH.on || n48b275_on()) n48sh_bump(_ios); }   // Metal 275: from 4 MiB      // ... and other processes' shadows of this surface must see it
+        if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf n48DidModify:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // The rows reach the video-memory copy the next upload reads
+        if (_shadow) n48sh_invalidate(_shadow);                                        // The pages changed under the shadow
+        else if (_ios && n48sh_bump_size(_ios)) { n48sh_latch(); if (N48SH.on || n48b275_on()) n48sh_bump(_ios); }   // From 4 MiB      // ... and other processes' shadows of this surface must see it
         N48LOGR("replaceRegion: %lux%lu into the IOSurface memory", (unsigned long)r.size.width, (unsigned long)r.size.height); return;
     }
     if ([self storageMode] == MTLStorageModePrivate) { N48LOG("replaceRegion: texture %p is Private: CPU access refused (no NSError channel; no-op)", (__bridge void *)self); return; }
@@ -5868,7 +5868,7 @@ N48_DNR(N48Texture)
     for (NSUInteger z = 0; z < nz; z++) for (NSUInteger y = 0; y < r.size.height; y++)
         memcpy((uint8_t *)[stg contents] + (z * r.size.height + y) * rowBytes, (const uint8_t *)bytes + z * bpi + y * bpr, rowBytes);
     VkBuffer sb = [stg vkBuffer];
-    BOOL ok = n48_oneshot_x(&err, @[ stg, self ], n48os_async(), ^(VkCommandBuffer cmd) {   // Metal 151: not waited for (applications)
+    BOOL ok = n48_oneshot_x(&err, @[ stg, self ], n48os_async(), ^(VkCommandBuffer cmd) {   // Not waited for (applications)
         n48_tex_to(cmd, self, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy bic = { .bufferOffset = 0, .bufferRowLength = 0, .bufferImageHeight = 0,
             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + self->_vlevel, n48td_base_layer(self->_is3D, slice) + self->_vslice, 1 }, .imageOffset = { (int32_t)r.origin.x, (int32_t)r.origin.y, (int32_t)r.origin.z },
@@ -5888,14 +5888,14 @@ N48_DNR(N48Texture)
     if ([self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("getBytes: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
-        if (_hostBuf && [_hostBuf n48Twin]) {   // Metal 200: the CPU copy is brought up to date first (waited for), as synchronizeTexture: would
+        if (_hostBuf && [_hostBuf n48Twin]) {   // The CPU copy is brought up to date first (waited for), as synchronizeTexture: would
             N48Buffer *hb = _hostBuf; NSError *se = nil;
             if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) { [hb n48TwinToHost:cmd]; })) N48LOG("Metal 200: getBytes synchronize failed: %s", se.localizedDescription.UTF8String);
         }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy((uint8_t *)dst + y * bpr, _ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, rb);
         return;
     }
-    // Metal 114 (16 Nov 2026): a Private COLOUR texture is read back like a Managed one. The system's icon renderer does exactly this:
+    // A Private COLOUR texture is read back like a Managed one. The system's icon renderer does exactly this:
     // -[RBSurface copyCGImageUsingDevice:] (RenderBox) draws into a Private BGRA8 / RGBA16Float render target and calls getBytes on it
     // (traced in c4/rb/rb.m), which Apple's drivers serve. Our refusal left its destination untouched: every icon iconservicesagent drew
     // through this bundle was blank. The copy below never needed a CPU mapping of the texture (image -> staging buffer on the GPU).
@@ -5933,7 +5933,7 @@ N48_DNR(N48Texture)
 - (uint32_t)n48Levels { return _root ? [_root n48Levels] : (uint32_t)(_levels ? _levels : 1); }
 - (uint32_t)n48ViewLevel { return _vlevel; }
 - (uint32_t)n48ViewSlice { return _vslice; }
-- (uint32_t)n48SliceCount { return _root ? (_arr1D ? (uint32_t)_layers : n48vt_slices(_tdk, (unsigned)_layers)) : [self n48Layers]; }   // Metal 67: the slices addressable THROUGH this object (Metal 71: a 2D-array / cube view names several)
+- (uint32_t)n48SliceCount { return _root ? (_arr1D ? (uint32_t)_layers : n48vt_slices(_tdk, (unsigned)_layers)) : [self n48Layers]; }   // The slices addressable THROUGH this object (Metal 71: a 2D-array / cube view names several)
 - (unsigned)n48Aspects { return n48dp_barrier_aspect(_root ? [_root n48Aspects] : _aspects); }
 - (BOOL)n48IsDS { return (_root ? [_root n48Aspects] : _aspects) != 0 && (_root ? [_root n48Aspects] : _aspects) != N48DP_ASP_COLOR; }
 - (BOOL)n48IsUInt { return _fmt != NULL && (_fmt->flags & N48F_UINT) != 0; }
@@ -5955,17 +5955,17 @@ N48_DNR(N48Texture)
 - (NSUInteger)width { return _w; }
 - (NSUInteger)height { return _h; }
 - (NSUInteger)depth { return _is3D ? _depth : 1; }
-- (NSUInteger)mipmapLevelCount { return _levels ? _levels : 1; }   // Metal 67: a view answers its own level count (1 until Metal 66)
+- (NSUInteger)mipmapLevelCount { return _levels ? _levels : 1; }   // A view answers its own level count (1 until Metal 66)
 - (NSUInteger)sampleCount { return [self n48Samples]; }
 - (NSUInteger)arrayLength { return n48td_array_length(_tdk, (unsigned)_layers); }
 - (NSUInteger)usage { return _usage; }
 - (BOOL)isFramebufferOnly { return NO; }
-- (NSUInteger)firstMipmapInTail { return n48pst_first_tail([self n48Base]); }   // Metal 261: placement sparse textures
+- (NSUInteger)firstMipmapInTail { return n48pst_first_tail([self n48Base]); }   // Placement sparse textures
 - (NSUInteger)tailSizeInBytes { return n48pst_tail_size([self n48Base]); }
 - (BOOL)isSparse { return n48pst_is([self n48Base]); }
 - (MTLTextureSparseTier)sparseTextureTier API_AVAILABLE(macos(26.0)) { return n48pst_is([self n48Base]) && n48ps_res ? MTLTextureSparseTier1 : MTLTextureSparseTierNone; }
 - (BOOL)allowGPUOptimizedContents { return YES; }
-- (id)parentTexture { return _vparent ? _vparent : _root; }   // Metal 71: a view of a view answers that view
+- (id)parentTexture { return _vparent ? _vparent : _root; }   // A view of a view answers that view
 - (NSUInteger)parentRelativeLevel { return _vlevel - (_vparent ? _vparent->_vlevel : 0); }
 - (NSUInteger)parentRelativeSlice { return _vslice - (_vparent ? _vparent->_vslice : 0); }
 - (VkBufferView)n48GLBufferView { return _gl94BufferView; }
@@ -5997,13 +5997,13 @@ N48_RESOURCE_SPI
 - (NSUInteger)resourceIndex { return 0; }
 - (void *)virtualAddress { return [self n48IsIOS] ? (void *)_ibase : NULL; }
 // Views. A 2D view of ONE mip level of a 2D texture: a level range {L,1}, a slice range {0,1}, an optional swizzle, optionally another pixel format of the same size.
-// Metal 48: L may be any level of the root (until Metal 47 only level 0: WindowServer's material / glass effects build their blur pyramid with a compute pass
+// L may be any level of the root (until Metal 47 only level 0: WindowServer's material / glass effects build their blur pyramid with a compute pass
 // per level through such views, got nil, ran with an unbound texture, and the System Information sidebar stayed empty: 2026-11-11 13:11, "levels 3+1").
 // The root must have been created with MTLTextureUsagePixelFormatView when the pixel format changes (that sets VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT), and must not be
 // IOSurface-backed (the IOSurface upload / write-back machinery tracks the root texture object; a view would bypass it).
 - (id)n48View:(MTLPixelFormat)pf type:(MTLTextureType)tt levels:(NSRange)lv slices:(NSRange)sl swizzle:(MTLTextureSwizzleChannels)sw {
-    // Metal 67 (reviewer): besides one level of a 2D texture, a 2D view may name ONE slice of a cube / 2D-array texture and a RANGE of levels.
-    // Metal 71 (reviewer): the view's own type may be 2D-array (a slice range) or cube (six slices of a cube root), and the parent may itself be a view:
+    // Besides one level of a 2D texture, a 2D view may name ONE slice of a cube / 2D-array texture and a RANGE of levels.
+    // The view's own type may be 2D-array (a slice range) or cube (six slices of a cube root), and the parent may itself be a view:
     // the new view is then a view of the ROOT with the offsets added and the swizzles composed (n48_viewtype.h holds the decision).
     // Still nil: cube-array views, a cube view of a 2D-array root, views of 1D / 3D / multisample textures.
     if (_gl94BufferView) {
@@ -6015,7 +6015,7 @@ N48_RESOURCE_SPI
         if (v) v->_vparent=self; return v;
     }
     N48Texture *root = _root ? _root : self;
-    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D;   // Metal 231: 3D views for every client (Edge's Maps)
+    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D;   // 3D views for every client (Edge's Maps)
     const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
     if (why != N48VT_OK) {
         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
@@ -6026,11 +6026,11 @@ N48_RESOURCE_SPI
     NSError *e = nil; N48Texture *v = [[N48Texture alloc] initViewOf:root pixelFormat:pf swizzle:sw level:_vlevel + lv.location levels:lv.length slice:_vslice + sl.location slices:sl.length kind:vt.kind error:&e];
     if (v && _root) v->_vparent = self;
     if (!v) N48LOG("newTextureView: refused: %s (texture pf %lu%s, view pf %lu, swizzle %u%u%u%u)", e.localizedDescription.UTF8String, (unsigned long)_pf,
-                   [self n48IsIOS] ? ([self n48IOSLinear] ? " IOSurface path a" : " IOSurface path b") : "", (unsigned long)pf, sw.red, sw.green, sw.blue, sw.alpha);   // Metal 40: what was asked
+                   [self n48IsIOS] ? ([self n48IOSLinear] ? " IOSurface path a" : " IOSurface path b") : "", (unsigned long)pf, sw.red, sw.green, sw.blue, sw.alpha);   // What was asked
     return v;
 }
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf {
-    // Metal 71 (reviewer): Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
+    // Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
     // which is still exactly what a one-level 2D texture gets)
     return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
                  swizzle:(MTLTextureSwizzleChannels){ MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha }];
@@ -6052,28 +6052,28 @@ N48_RESOURCE_SPI
     // Edge's WebGL canvas (a small surface whose rows are padded: path (b)) asks for exactly such identity views (Metal 40 log: 6980).
     n48vt_t gl94vt = {0};
     const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
-    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1);   // Metal 231: a 3D root takes the GL view rules (3D -> 3D, slice 0, a level range)
+    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1);   // A 3D root takes the GL view rules (3D -> 3D, slice 0, a level range)
     if (glv) {
         int why = n48gl94_view(root->_tdk, n48gl94_slices(root->_tdk,(unsigned)root->_layers), root->_levels ?: 1,
             root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);
         if (why) VFAIL(98,@"GL view: %s",n48vt_why(why));
     } else {
     if (root->_is1D) VFAIL(99, @"views of 1D / 1DArray textures are not implemented");
-    if (slice >= (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1)) VFAIL(98, @"slice %lu of a texture with %u slice(s)", (unsigned long)slice, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // Metal 67: one slice of a cube / 2D array
+    if (slice >= (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1)) VFAIL(98, @"slice %lu of a texture with %u slice(s)", (unsigned long)slice, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // One slice of a cube / 2D array
     if (nsl < 1 || nsl > (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1) - slice || (kind != N48TD_K_2D && kind != N48TD_K_2DARRAY && kind != N48TD_K_CUBE && kind != N48TD_K_CUBEARRAY) || (kind == N48TD_K_2D && nsl != 1) ||
-        ((kind == N48TD_K_CUBE && (nsl != N48TD_CUBE_FACES || !(root->_tdk == N48TD_K_CUBE || root->_cubeOK))) && !(root->_tdk == N48TD_K_CUBEARRAY && nsl == 6))) VFAIL(98, @"%lu slice(s) from %lu as a kind-%u view of a texture with %u slice(s)", (unsigned long)nsl, (unsigned long)slice, kind, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // Metal 71: the view's own type
+        ((kind == N48TD_K_CUBE && (nsl != N48TD_CUBE_FACES || !(root->_tdk == N48TD_K_CUBE || root->_cubeOK))) && !(root->_tdk == N48TD_K_CUBEARRAY && nsl == 6))) VFAIL(98, @"%lu slice(s) from %lu as a kind-%u view of a texture with %u slice(s)", (unsigned long)nsl, (unsigned long)slice, kind, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // The view's own type
     if (kind == N48TD_K_CUBEARRAY && (root->_tdk != N48TD_K_CUBEARRAY || nsl % 6 || slice % 6)) VFAIL(98, @"cube-array view needs whole cubes from a cube-array root");
     if (root->_samples > 1) VFAIL(100, @"views of multisample textures are not implemented");
     }
     const N48Fmt *f = n48_fmt(pf);
-    if (root->_fmt && (root->_fmt->flags & N48F_A8K)) {   // Metal 202: VK_FORMAT_A8_UNORM_KHR is alone in its compatibility class
+    if (root->_fmt && (root->_fmt->flags & N48F_A8K)) {   // VK_FORMAT_A8_UNORM_KHR is alone in its compatibility class
         if (pf != MTLPixelFormatA8Unorm) VFAIL(95, @"views of an A8Unorm render target keep A8Unorm (pixel format %lu asked)", (unsigned long)pf);
         f = root->_fmt; }
     if (root->_aspects) {   // bundle 10: a view of a depth/stencil texture keeps the texture's own format (no reinterpretation) and its single sampling aspect
         if (gl94 && pf==261) { static dispatch_once_t once; dispatch_once(&once,^{ fprintf(stderr,"N48GL109 stencil-view root=%lu view=%lu samples=%lu\n",(unsigned long)root->_pf,(unsigned long)pf,(unsigned long)[root n48Samples]); }); }
         if (pf != root->_pf && !n48gl108_stencil_view(gl94,root->_pf,pf)) VFAIL(101, @"pixel-format views of a depth/stencil texture (%lu -> %lu) are not supported", (unsigned long)root->_pf, (unsigned long)pf);
         f = root->_fmt; }
-    // Metal 67 (reviewer): a BC view inside one Vulkan compatibility class (the sRGB twin, BC4 / BC5 unorm <-> snorm, BC6H sfloat <-> ufloat: Metal's
+    // A BC view inside one Vulkan compatibility class (the sRGB twin, BC4 / BC5 unorm <-> snorm, BC6H sfloat <-> ufloat: Metal's
     // enum pairs them as 2k / 2k + 1) is an ordinary mutable-format view; the image has MUTABLE_FORMAT when it was created with PixelFormatView usage.
     if ((n48bc_bytes(pf) || (root->_fmt->flags & N48F_BC)) && pf!=root->_pf && !(n48bc_bytes(pf) && (root->_fmt->flags & N48F_BC) && ((unsigned long)pf >> 1) == ((unsigned long)root->_pf >> 1)))
         VFAIL(159,@"BC pixel-format reinterpretation outside the format's own compatibility class is not supported");
@@ -6081,19 +6081,19 @@ N48_RESOURCE_SPI
     if ([root n48IsIOS] && f->vk != root->_fmt->vk && !objc_getAssociatedObject(root, &n48ios_mutable_key)) VFAIL(102, @"a view of an IOSurface-backed texture must keep its Vulkan format (%d -> %d): the surface image is not format-mutable", root->_fmt->vk, f->vk);
     if (pf != root->_pf && !n48gl108_stencil_view(gl94,root->_pf,pf)) {
         if (f->bpp != root->_fmt->bpp) VFAIL(95, @"view pixel format %lu has %u bytes per pixel, the texture has %u", (unsigned long)pf, f->bpp, root->_fmt->bpp);
-        // Metal 142: a view that differs only in sRGB-ness needs no PixelFormatView usage (Metal's rule); here for an IOSurface texture whose image is format-mutable.
+        // A view that differs only in sRGB-ness needs no PixelFormatView usage (Metal's rule); here for an IOSurface texture whose image is format-mutable.
         const BOOL twin142 = [root n48IsIOS] && objc_getAssociatedObject(root, &n48ios_mutable_key) && ((unsigned long)pf ^ 1ul) == (unsigned long)root->_pf &&
                              (pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatRGBA8Unorm_sRGB || pf == MTLPixelFormatBGRA8Unorm || pf == MTLPixelFormatBGRA8Unorm_sRGB);
         if (!(root->_usage & MTLTextureUsagePixelFormatView) && !twin142) VFAIL(96, @"the texture was not created with MTLTextureUsagePixelFormatView");
     }
     if (level >= (root->_levels ? root->_levels : 1) || nlev < 1 || nlev > (root->_levels ? root->_levels : 1) - level) VFAIL(103, @"levels %lu+%lu of a %lu-level texture", (unsigned long)level, (unsigned long)nlev, (unsigned long)(root->_levels ? root->_levels : 1));
     _root = root; _dev = root->_dev; _pf = pf; _fmt = f; _usage = root->_usage; _opts = root->_opts; _swz = swz;
-    _vlevel = (uint32_t)level; _vslice = (uint32_t)slice; _w = MAX((NSUInteger)1, root->_w >> level); _h = MAX((NSUInteger)1, root->_h >> level);   // Metal 48: the level's own size
+    _vlevel = (uint32_t)level; _vslice = (uint32_t)slice; _w = MAX((NSUInteger)1, root->_w >> level); _h = MAX((NSUInteger)1, root->_h >> level);   // The level's own size
     if (swz.red > 5 || swz.green > 5 || swz.blue > 5 || swz.alpha > 5) VFAIL(97, @"bad swizzle");
     if (root->_is3D && !glv) VFAIL(99, @"views of 3D textures are not implemented");
     VkComponentMapping vcm = n48_view_map(f, swz);   // composes the client swizzle with the format's own (A8: (0,0,0,R))
-    _levels = nlev; _depth = 1; _viewSwz = YES;   // Metal 67: the view's own level count
-    _tdk = kind; _layers = kind == N48TD_K_2D ? 0 : nsl;   // Metal 71: textureType / arrayLength / n48SliceCount answer for the view's own type
+    _levels = nlev; _depth = 1; _viewSwz = YES;   // The view's own level count
+    _tdk = kind; _layers = kind == N48TD_K_2D ? 0 : nsl;   // textureType / arrayLength / n48SliceCount answer for the view's own type
     if (glv) { _is3D=root->_is3D; _is1D=root->_is1D; _arr1D=kind==N48TD_K_1DARRAY; _depth=MAX((NSUInteger)1,root->_depth >> level); _samples=root->_samples; _aspects=root->_aspects; _layers=gl94vt.layersIvar; }
     VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = [root vkImage],
         .viewType = glv ? (VkImageViewType)gl94vt.vkViewType : kind == N48TD_K_CUBEARRAY ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : kind == N48TD_K_CUBE ? VK_IMAGE_VIEW_TYPE_CUBE : kind == N48TD_K_2DARRAY ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, .format = f->vk,
@@ -6229,7 +6229,7 @@ static BOOL n48_heap_tex_sa(MTLTextureDescriptor *d, NSUInteger *size, NSUIntege
 
 // ---------------------------------------------------------------------------------------------------------------
 #include "n48_heap_memory.inc" // M65 implementation
-#include "n48_ps260.inc" // Metal 260: placement sparse buffers
+#include "n48_ps260.inc" // Placement sparse buffers
 // 11e binding model (metal2vulkan docs/REFLECTION.md, "Descriptor ABI (binding map)"; src/reflect/mod.rs constants).
 // Every descriptor-backed Metal resource is a descriptor in ONE set; within the set (default ABI):
 //   [[buffer(n)]]  -> binding n (0..31), storage buffer        [[texture(n)]] sampled  -> binding 32+n (32..159), sampled image
@@ -6251,7 +6251,7 @@ static VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err) {
     VkSamplerAddressMode am[3]; int in[3] = { c->as, c->at, c->ar }; BOOL zero = NO;
     for (int i = 0; i < 3; i++) switch (in[i]) {
         case 0: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;   // MTLSamplerAddressModeClampToEdge
-        case 1: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;   // Metal 145 (tests/suite address_modes): MirrorClampToEdge gave a NIL sampler. RADV maps the mode itself (radv_tex_wrap) whatever the device was created with
+        case 1: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;   // (tests/suite address_modes) MirrorClampToEdge gave a NIL sampler. RADV maps the mode itself (radv_tex_wrap) whatever the device was created with
         case 2: am[i] = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
         case 3: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
         case 4: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; zero = YES; break;   // ClampToZero
@@ -6267,7 +6267,7 @@ static VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err) {
         .compareEnable = c->cmp > 0, .compareOp = (VkCompareOp)c->cmp,   // MTLCompareFunction 0..7 == VkCompareOp 0..7 (Never..Always); Never = no compare
         .minLod = c->mipF == 0 || c->unnorm ? 0.0f : c->lodMin, .maxLod = c->mipF == 0 || c->unnorm ? 0.0f : (c->lodMax > 1000.0f ? 1000.0f : c->lodMax),
         .borderColor = bc, .unnormalizedCoordinates = c->unnorm };
-    if (n48m145_aniso && c->aniso > 1.0f && !c->unnorm) {   // Metal 145: maxAnisotropy was ignored
+    if (n48m145_aniso && c->aniso > 1.0f && !c->unnorm) {   // maxAnisotropy was ignored
         sc.anisotropyEnable = VK_TRUE; sc.maxAnisotropy = c->aniso < N48R.lim.maxSamplerAnisotropy ? c->aniso : N48R.lim.maxSamplerAnisotropy;
     }
     if (c->unnorm && c->magF != c->minF) { if (err) *err = n48_err(71, @"unnormalized-coordinate sampler needs min filter == mag filter"); return VK_NULL_HANDLE; }
@@ -6382,7 +6382,7 @@ N48_DNR(N48Fence)
     - (void)useResourceGroup:(id)g usage:(NSUInteger)u stages:(NSUInteger)st { (void)g; (void)u; (void)st; N48_ONCE("useResourceGroup: ignored"); }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Bundle 14: in-process shader translation (an internal design note). The policy, the cache, the crash markers, the reader and the engine are in n48_xlate.h (host tests test-xlate.c and
+// Bundle 14: in-process shader translation. The policy, the cache, the crash markers, the reader and the engine are in n48_xlate.h (host tests test-xlate.c and
 // test-xlate-corpus.sh run that very header); this is the glue. A spvcache miss in an ADMITTED APPLICATION (or an N48M_ALLOW root tool with N48M_TEST_INPROC=1) is translated inside the process by the
 // operating system's own LLVM (the bitcode reader, loaded on the first miss only) and Resources/libn48xlate.dylib (the LGPL translator), and installed in the user's cache directory
 // <confstr user cache dir>/com.navi48.xlate/<K>/. WindowServer NEVER applies: it keeps the precompiled spvcache plus the daemon and loads neither library.
@@ -6441,7 +6441,7 @@ static void n48x_setup_locked(void) {
     if (tu && tu[0]) snprintf(ucd, sizeof ucd, "%s", tu);
     else { const size_t cn = confstr(_CS_DARWIN_USER_CACHE_DIR, ucd, sizeof ucd); if (cn == 0 || cn > sizeof ucd) ucd[0] = 0; }
     char parent[N48X_PATH_MAX];
-    // Metal 269: an older Chromium GPU process (Electron 12) gets NO user cache directory from confstr (its sandbox blocks the lookup). Every GL
+    // An older Chromium GPU process (Electron 12) gets NO user cache directory from confstr (its sandbox blocks the lookup). Every GL
     // pipeline then failed ("GL pipeline translation failed") and WebGL drew magenta. Such a process now takes the same fallbacks as a
     // non-writable one below (TemporaryItems, then memory only). Kill: /private/tmp/n48m-nonoucd269.
     const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, ucd, key);
@@ -6458,7 +6458,7 @@ static void n48x_setup_locked(void) {
         if (tn == 0 || tn > sizeof tmpd || !n48x_sandbox_cache_base(base, sizeof base, tmpd) || n48x_mkdir_checked(base) != 0 ||
             !n48x_parent_path(parent, sizeof parent, base) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, base, key) ||
             n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
-            // Metal 119: a sandbox with no file-write rule at all (Firefox's GPU process). Translation used to be unavailable there, every
+            // A sandbox with no file-write rule at all (Firefox's GPU process). Translation used to be unavailable there, every
             // pipeline of its OpenGL context failed and Apple's GL layer drew with its software renderer. The results now stay in memory
             // (n48_xmem.h): the "directory" is the name mem:<key>, nothing is written, and each start of the process translates again.
             snprintf(N48XL.dir, sizeof N48XL.dir, N48XM_PREFIX "%s", key);
@@ -6489,7 +6489,7 @@ static BOOL n48x_sandboxed(void) {
     pthread_mutex_unlock(&N48XL.mu);
     return r;
 }
-// Metal 119: one cache file's content, from a directory or from the memory-only store ("mem:<key>": the bytes are never freed, so no copy).
+// One cache file's content, from a directory or from the memory-only store ("mem:<key>": the bytes are never freed, so no copy).
 static BOOL n48x_dir_is_mem(NSString *dir) { return [dir hasPrefix:@N48XM_PREFIX]; }
 static NSData *n48x_dir_read(NSString *dir, NSString *sha, const char *ext) {
     if (n48x_dir_is_mem(dir)) {
@@ -6536,13 +6536,13 @@ static BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     if (!bc.length) return NO;
-    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // Metal 40: the rsc-specific key when the function asks for the sample count
+    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // The rsc-specific key when the function asks for the sample count
     uint32_t rsc = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage is translated with its dependencies and cached under the linked key
     if (lk) { sha = lk->lsha; rsc = 0; }
     NSString *name = [fn respondsToSelector:@selector(name)] ? [fn name] : @"";
     char spvp[N48X_PATH_MAX]; struct stat sb;
-    if (n48x_dir_is_mem(dir)) { char nm[N48XM_NAME_MAX]; if (n48xm_name(nm, sizeof nm, sha.UTF8String, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), nm)) return YES; }   // Metal 119
+    if (n48x_dir_is_mem(dir)) { char nm[N48XM_NAME_MAX]; if (n48xm_name(nm, sizeof nm, sha.UTF8String, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), nm)) return YES; }
     else
     if (n48x_file_path(spvp, sizeof spvp, dir.fileSystemRepresentation, sha.UTF8String, N48X_EXT_SPV) && stat(spvp, &sb) == 0 && S_ISREG(sb.st_mode)) return YES;   // installed meanwhile (another thread / process)
     pthread_mutex_lock(&N48XL.mu);
@@ -6564,7 +6564,7 @@ static BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
         rc = ld ? n48x_engine_run_linked(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, ld, nd, waitMs, err, sizeof err) : N48X_E_IO;
         free(ld);
     } else
-    rc = n48x_engine_run_linked_rsc(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, NULL, 0, rsc, waitMs, err, sizeof err);   // Metal 40
+    rc = n48x_engine_run_linked_rsc(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, NULL, 0, rsc, waitMs, err, sizeof err);
     const double ms = (double)(n48_now() - t0) / 1e6;
     // M64 (reviewer): with /private/tmp/n48m-xdump present a FAILED in-process translation leaves its exact inputs next to the cache
     // (<cache>/failed-inputs/<key>.<role>.entry.<name>.bc and, for a linked stage, .dep<i>.<symbol>.bc: raw AIR bitcode), so that the
@@ -6713,7 +6713,7 @@ static NSArray<NSString *> *n48_spv_dirs(void) {
 }
 static NSDictionary *n48_meta_for(NSString *sha) {
     NSData *d = nil;
-    for (NSString *dir in n48_spv_dirs()) { d = n48x_dir_read(dir, sha, ".meta.json"); if (d.length) break; }   // Metal 119: a directory or the memory-only store
+    for (NSString *dir in n48_spv_dirs()) { d = n48x_dir_read(dir, sha, ".meta.json"); if (d.length) break; }   // A directory or the memory-only store
     if (!d.length) return nil;
     id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
     return [j isKindOfClass:[NSDictionary class]] ? j : nil;
@@ -6724,7 +6724,7 @@ static int n48_idx(id s, const char *const *tbl) {
     return -1;
 }
 // Static (constexpr) sampler state from a reflection entry -> N48SampCfg (Metal enum values).
-// Metal 196: a constexpr coord::pixel sampler is NOT an unnormalized VkSampler for applications. The translator lowers every sample through
+// A constexpr coord::pixel sampler is NOT an unnormalized VkSampler for applications. The translator lowers every sample through
 // such a sampler itself: texel fetches (nearest, integer, bicubic, the four-fetch linear emulation) or, for a 2D clamp-to-edge linear sample
 // without mips, the hardware filter at uv = coord / size (metal2vulkan sample.rs pixel_linear_hw_coord: "the VkSampler behind a
 // pixel-coordinate Metal sampler is a normalized VkSampler"). An unnormalized VkSampler divided the coordinate twice: every pixel read the
@@ -6797,8 +6797,8 @@ static N48SamplerState *n48_dummy_sampler(id dev);
 // Metal 52 END heap
 // One descriptor binding of a stage, from SPIR-V reflection (+ the meta sidecar for static samplers).
 #include "n48_embedded.h"
-#include "n48_glrefl_impl.inc"   // Metal 85 (reviewer): reflection for the OpenGL renderer's pipelines
-// Metal 140 (20 Nov 2026): a reflection for NATIVE Metal pipelines too. Card evidence (League of Legends 16.23, 20 Nov 03:47): the game
+#include "n48_glrefl_impl.inc"   // Reflection for the OpenGL renderer's pipelines
+// A reflection for NATIVE Metal pipelines too. Card evidence (League of Legends 16.23, 20 Nov 03:47): the game
 // creates its pipelines with -newRenderPipelineStateWithDescriptor:options:reflection:error: (1033 of 1108) and binds its buffers, textures
 // and samplers by what the reflection lists. This bundle returned a reflection only to the OpenGL renderer, so the game bound NOTHING
 // (every draw: "buffer / texture / sampler is used by the shader but was never bound") and its picture stayed black.
@@ -6807,7 +6807,7 @@ static N48SamplerState *n48_dummy_sampler(id dev);
 // offsets) - checked on the card with a harness: identical to -[MTLLibrary reflectionForFunctionWithName:]. Every class and selector is
 // checked first; without them, for a GLIR function, in WindowServer, or with the file below present, nothing changes (no reflection).
 #define N48_NOREFL_FILE "/Library/GPUBundles/Navi48Metal.norefl"
-#include "n48_airrefl_objc.inc"   // Metal 177
+#include "n48_airrefl_objc.inc"
 @interface MTLFunctionReflectionInternal : NSObject
 - (instancetype)initWithDevice:(id)dev libReflectionData:(id)data functionType:(NSUInteger)t;
 - (NSArray *)bindings;
@@ -6874,7 +6874,7 @@ static MTLFunctionReflectionInternal *n48refl_function(id dev, id fn) {
         return nil;
     }
 }
-// Metal 177 (21 Nov 2026): the bindings of a function whose library carries NO reflection data (League of Legends ships stripped
+// The bindings of a function whose library carries NO reflection data (League of Legends ships stripped
 // metallibs and binds everything by name), read from the AIR metadata of its bitcode (n48_airrefl.h). The LLVM text comes from the
 // translator library's reader on the translation worker (one job per bitcode, at most 10 s); the result is kept per bitcode sha.
 // nil = not known (no bitcode, reader unavailable, no stage entry). Kill file: /Library/GPUBundles/Navi48Metal.noairrefl.
@@ -6928,7 +6928,7 @@ static BOOL n48refl_stage(id dev, id fn, NSArray **bindings, NSArray **arguments
     if (!b) return NO;
     *bindings = b; *arguments = b; return YES;
 }
-// Metal 285 (7 Dec 2026): League of Legends black / broken picture, real cause. Apple's render pipeline reflection lists the buffers of the
+// League of Legends black / broken picture, real cause. Apple's render pipeline reflection lists the buffers of the
 // pipeline's VERTEX DESCRIPTOR among the vertex arguments / bindings: "vertexBuffer.<n>" (buffer type, index n, read only), one per buffer the
 // descriptor's attributes at the shader's active inputs read. LoL (LeagueofLegends 0x101973570, read offline from the binary) builds a mask
 // from exactly those names (bit n for every active "vertexBuffer." argument) when it creates a pipeline with its dummy loading descriptor,
@@ -6980,7 +6980,7 @@ static MTLComputePipelineReflection *n48refl_compute(id dev, id fn) {
 }
 typedef struct { uint32_t binding; VkDescriptorType type; uint32_t count; VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
-} N48PB;   // ms: the shader declares texture2d_ms here (Metal 38)
+} N48PB;   // ms: the shader declares texture2d_ms here
 
 // Rewrites every `OpDecorate <id> DescriptorSet 0` of a module to `set` (see the binding-model comment above).
 static NSData *n48_spv_set(NSData *spv, uint32_t set) {
@@ -7108,7 +7108,7 @@ static BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags
     return YES;
 }
 
-// Metal 233: Metal converts a non-normalized integer vertex format (Short2, UChar4, ...) to float when the shader input is a float type
+// Metal converts a non-normalized integer vertex format (Short2, UChar4, ...) to float when the shader input is a float type
 // (ANGLE draws WebGL vertexAttribPointer(SHORT / BYTE, normalized = false) this way: Google Maps' land and water polygons). Vulkan's
 // *_SINT / *_UINT formats must feed integer inputs; the float conversion is the *_SSCALED / *_USCALED format of the same layout. 32-bit
 // integers have no scaled Vulkan format and stay as they are. Kill file /private/tmp/n48m-noscaled233 (read once per process).
@@ -7199,14 +7199,14 @@ static NSString *n48_fn_sha(id fn) {   // sha256(bitcodeData) of a function, nil
     N48LinkCtx *lk_ = n48_lk_for(fn); if (lk_) return lk_->lsha;
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
-    return bc.length ? n48_rsc_key(n48_sha256hex(bc), bc) : nil;   // Metal 40
+    return bc.length ? n48_rsc_key(n48_sha256hex(bc), bc) : nil;
 }
 static int64_t n48hs_wall_ns(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec; }
 // First lookup directory holding a usable file (same order and sanity as the creation-time lookup).
 static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {
     n48hs_obs o = {0};
     for (NSString *dir in n48_spv_dirs()) {
-        if (n48x_dir_is_mem(dir)) {   // Metal 119: an entry of the memory-only store never changes: a fixed, old time stamp
+        if (n48x_dir_is_mem(dir)) {   // An entry of the memory-only store never changes: a fixed, old time stamp
             char nm[N48XM_NAME_MAX]; const void *mp = NULL; size_t ml = 0;
             if (!n48xm_name(nm, sizeof nm, sha.UTF8String, ext) || !n48xm_get(n48xm_shared(), nm, &mp, &ml)) continue;
             n48hs_obs mc = { 1, (uint64_t)ml, 1 };
@@ -7306,7 +7306,7 @@ static BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL need
     uint32_t _m59PushSize; // indirect draws cannot supply a host-built push block
     BOOL _m3Heap;
     // Metal 52 END rpso_ivar
-    BOOL _b284;   // Metal 284: the vertex layout was borrowed (Metal 282/283)
+    BOOL _b284;   // The vertex layout was borrowed (Metal 282/283)
     VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed;
     VkPipelineColorBlendAttachmentState _cba[8]; uint32_t _na; char _vep[128], _fep[128];
     NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _fallback;
@@ -7340,7 +7340,7 @@ static VkRenderPass n48_mk_rp(const VkAttachmentDescription *ads, uint32_t na, u
 
 // Returns the cached SPIR-V for fn, or nil with *err code 40 (no bitcodeData) / 41 (miss, or N48M_FORCE_FALLBACK).
 // *fname gets the function name for logs; *meta the <sha>.meta.json sidecar when present. Reflection reads the entry-point name out of the SPIR-V itself.
-// Metal 35 (B2): is this cached module usable? A refused one is logged once per file and treated as a miss (the next lookup
+// (B2) is this cached module usable? A refused one is logged once per file and treated as a miss (the next lookup
 // directory is tried). In this process's OWN cache directory it is also set aside as <sha>.spv.bad (with its .meta.json), so
 // the translator runs again instead of finding the broken file "already installed"; the bundle's and the daemon's directories
 // are never written.
@@ -7361,7 +7361,7 @@ static BOOL n48_spv_cache_ok(NSData *spv, NSString *path, NSString *sha) {
                       moved ? ", set aside as .bad so it is translated again" : own ? " (could not be set aside)" : " (not our directory: left in place)");
     return NO;
 }
-// Metal 60: synthetic stages are private, memory-only translator results.
+// Synthetic stages are private, memory-only translator results.
 static NSData *n48_mesh_spv(id fn, NSString **name, NSDictionary **meta);
 static BOOL n48_mesh_draw_allowed(id encoder, id pipeline);
 static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSString **fname, NSDictionary **meta) {
@@ -7374,14 +7374,14 @@ static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSStr
         N48_ONCE("function '%s' (class %s) has no bitcodeData: a Core Image / stitched library function (or a binary archive function) the translator cannot see; no pipeline is built for it", (fn && [fn respondsToSelector:@selector(name)]) ? [[fn name] UTF8String] : "?", fn ? class_getName(object_getClass(fn)) : "nil");
         if (err) *err = n48_err(40, [NSString stringWithFormat:@"%s function has no bitcodeData", role]); return nil; }
     if (n48_force_fallback()) { if (err) *err = n48_err(41, [NSString stringWithFormat:@"N48M_FORCE_FALLBACK: %s treated as a spvcache miss", role]); return nil; }
-    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // Metal 40
+    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);
     NSString *path = nil; NSData *spv = nil;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage looks under the linked key first, then under the entry's own sha (an entry that needs none of its dependencies translates alone)
     for (NSString *cs in (lk ? @[ lk->lsha, sha ] : @[ sha ])) {
         for (NSString *dir in n48_spv_dirs()) {   // H2: bundle spvcache first, then the side directory
             path = [dir stringByAppendingPathComponent:[cs stringByAppendingString:@".spv"]];
-            spv = n48x_dir_read(dir, cs, ".spv");   // Metal 119: a directory or the memory-only store
-            if (spv.length && n48_spv_cache_ok(spv, path, cs)) break;   // Metal 35 (B2): the whole module is checked, not only its size
+            spv = n48x_dir_read(dir, cs, ".spv");   // A directory or the memory-only store
+            if (spv.length && n48_spv_cache_ok(spv, path, cs)) break;   // (B2) the whole module is checked, not only its size
             spv = nil;
         }
         if (spv) { sha = cs; break; }
@@ -7397,7 +7397,7 @@ static NSData *n48_spv_lookup(id fn, const char *role, NSError **err, NSString *
     uint64_t t_ = n48_now(); NSData *d = n48_spv_lookup_impl(fn, role, err, fname, meta); n48t_add(&T1.spv, n48_now() - t_); return d;
 }
 
-// Metal 122: a render pipeline WITHOUT a fragment function. Metal allows it (rasterization on, depth / stencil tests and writes happen, no
+// A render pipeline WITHOUT a fragment function. Metal allows it (rasterization on, depth / stencil tests and writes happen, no
 // colour is written): RenderBox draws the edges of large paths into the stencil that way ("path_edges"), and the icon renderer uses it for
 // icons above a certain size. This bundle refused such a pipeline ("fragment function has no bitcodeData"), RenderBox logged a
 // precondition failure and the icon came out empty (16 Nov 2026: Telegram 512 pt @2x blank, 128 pt drawn). The pipeline code is built
@@ -7429,7 +7429,7 @@ static NSData *n48_fs_lookup(MTLRenderPipelineDescriptor *d, NSError **err, NSSt
     return n48_spv_lookup(ff, "fragment", err, fname, meta);
 }
 
-// Metal 172 (21 Nov 2026): the position a vertex shader writes is INVARIANT. A depth pre-pass and the colour pass that follows it (depth
+// The position a vertex shader writes is INVARIANT. A depth pre-pass and the colour pass that follows it (depth
 // test Equal / LessEqual) draw the same mesh with two different vertex functions and need bit-identical depths. A Direct3D-style engine
 // takes that for granted; here RADV optimised the two functions' position arithmetic differently (fused multiply-adds), the depths differed
 // in the last bits and the depth test threw fragments away in patches: Lara's trousers in Rise of the Tomb Raider came out with black,
@@ -7464,9 +7464,9 @@ static VkShaderModule n48_spv_module(const void *code, size_t bytes, const char 
     if (role && !strcmp(role, "vertex") && !n48_is_ws() && !(bytes & 3u)) {
         static _Atomic int off = -1; int o = atomic_load(&off);
         if (o < 0) { o = access("/private/tmp/n48m-noinvariant", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 172: vertex positions are %s", o ? "NOT marked invariant (/private/tmp/n48m-noinvariant)" : "invariant (/private/tmp/n48m-noinvariant turns it off)"); }
-        // Metal 175: the canonicaliser also turns fused multiply-adds into products and sums (a pre-pass written with fma against a colour pass
+        // The canonicaliser also turns fused multiply-adds into products and sums (a pre-pass written with fma against a colour pass
         // written without: far terrain of Rise of the Tomb Raider) and orders sums independently of the vertex attribute location.
-        // Metal 174: first the Position canonicaliser (n48_spvcanon.h): the invariant decoration alone was not enough, the two vertex functions
+        // First the Position canonicaliser (n48_spvcanon.h): the invariant decoration alone was not enough, the two vertex functions
         // of a pre-pass / colour-pass pair come out of the Metal compiler with their additions in a different order. /private/tmp/n48m-noposorder
         // turns it off.
         static _Atomic int coff = -1; int co = atomic_load(&coff); uint32_t *can = NULL; size_t nwc = 0;
@@ -7518,7 +7518,7 @@ static NSArray *n48m149_vary(id fn) {
     SEL sel = NSSelectorFromString(@"bitcodeData");
     NSData *bc = [fn respondsToSelector:sel] ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
     if (!bc.length) return nil;
-    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // Metal 233: a get_num_samples function is read per pipeline sample count (its own key)
+    NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // A get_num_samples function is read per pipeline sample count (its own key)
     const uint32_t rsc233 = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
     static NSMutableDictionary *tab; id hit;
     @synchronized ([N48LinkCtx class]) { if (!tab) tab = [NSMutableDictionary dictionary]; hit = tab[sha]; }
@@ -7631,7 +7631,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     return YES;
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLRenderPipelineDescriptor *)d noFallback:(BOOL)nofb error:(NSError **)err {
-    N48_RSC_SCOPE((uint32_t)(d.rasterSampleCount ? d.rasterSampleCount : 1));   // Metal 40: the sample count every stage lookup / translation of this pipeline uses
+    N48_RSC_SCOPE((uint32_t)(d.rasterSampleCount ? d.rasterSampleCount : 1));   // The sample count every stage lookup / translation of this pipeline uses
     self = [super init];
     if (!self) return nil;
     _dev = dev; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
@@ -7652,7 +7652,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     BOOL fb = NO;
     if (!vsd || !fsd) {
         NSError *e = e1 ? e1 : e2;
-        const BOOL inproc = (e.code == 41 && (!nofb || n48v_has(self) || d.supportIndirectCommandBuffers || n48_rt_is_ray(d.vertexFunction) || n48_rt_is_ray(d.fragmentFunction)) && n48x_active()) ? YES : NO;   // Metal 77 (reviewer): the same for a pipeline with a ray stage (card: "spvcache miss" for the plain stage). Metal 76 (reviewer): M77 forbids the PLACEHOLDER for a pipeline that asks for indirect command buffers (engines set that on every pipeline); its shaders must still be translated in process on a cache miss. Metal 73 (reviewer): a table stage forbids the PLACEHOLDER, not the in-process translation of the pipeline's other, ordinary stage (card probe: "spvcache miss for vertex")
+        const BOOL inproc = (e.code == 41 && (!nofb || n48v_has(self) || d.supportIndirectCommandBuffers || n48_rt_is_ray(d.vertexFunction) || n48_rt_is_ray(d.fragmentFunction)) && n48x_active()) ? YES : NO;   // The same for a pipeline with a ray stage (card: "spvcache miss" for the plain stage). Metal 76 (reviewer): M77 forbids the PLACEHOLDER for a pipeline that asks for indirect command buffers (engines set that on every pipeline); its shaders must still be translated in process on a cache miss. Metal 73 (reviewer): a table stage forbids the PLACEHOLDER, not the in-process translation of the pipeline's other, ordinary stage (card probe: "spvcache miss for vertex")
         if (inproc) {   // bundle 14: translate in this process first (the AIR dump and the daemon wait below are then skipped); a failure or a timeout falls through to today's fallback + hot-swap
             const uint64_t dl = n48_now() + (uint64_t)N48G_SYNC_WAIT_MS * 1000000ull;
             const BOOL tv = vsd ? YES : n48x_translate_fn(d.vertexFunction, "vertex", dl), tf = fsd ? YES : n48x_translate_fn(d.fragmentFunction, "fragment", dl);
@@ -7697,7 +7697,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
         // Vulkan PointCoord appears lower-left after GL's viewport convention on this path.
         BOOL flip = !n48gl94_bool(d,@"isPointCoordLowerLeft");
         if (!n48gl94_spv(vsd.bytes,vsd.length/4,1,0,&v,&nv) || !n48gl94_spv(fsd.bytes,fsd.length/4,0,flip,&f,&nf)) {
-            free(v);free(f);   // reviewer (Metal 94): a module the post-pass does not understand is used AS TRANSLATED (as until Metal 93), not refused
+            free(v);free(f);   // reviewer: a module the post-pass does not understand is used AS TRANSLATED (as until Metal 93), not refused
             N48_ONCE("GL builtin post-pass: unsupported SPIR-V interface; the pipeline keeps the translated modules (no default PointSize / PointCoord flip)");
         } else {
         if (nv*4 > vsd.length) N48_ONCE("GL vertex post-pass: added default PointSize = 1");
@@ -7710,7 +7710,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     NSData *fsp = nil;
     if (!fb && d.fragmentFunction && n48x_active() && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48glrefl_is_gl(d.vertexFunction) && !n48glrefl_is_gl(d.fragmentFunction) &&
         !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction))
-        fsd = n48m149_link(d.vertexFunction, d.fragmentFunction, vsd, fsd, _vnm, _fnm);   // Metal 149: fragment inputs take the locations of the vertex outputs of the same names
+        fsd = n48m149_link(d.vertexFunction, d.fragmentFunction, vsd, fsd, _vnm, _fnm);   // Fragment inputs take the locations of the vertex outputs of the same names
     if (!fb) {
         char why[256] = "";
         // Metal 52 BEGIN fs_set: step E. With the switch on the heap's set keeps its number (every other set still becomes set 1).
@@ -7750,7 +7750,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
         if (n48bc_bytes(ca.pixelFormat)) { if (err) *err=n48_err(159,@"BC render attachment formats are unsupported"); return nil; }
         if (!f) { N48LOG("pipeline: colour attachment %lu pixel format %lu has no Vulkan mapping in the format table", (unsigned long)i, (unsigned long)ca.pixelFormat);
                   if (err) *err = n48_err(43, [NSString stringWithFormat:@"unsupported colour attachment format %lu", (unsigned long)ca.pixelFormat]); free(rv); free(rf); return nil; }
-        if ((f->flags & N48F_A8) && n48a8k_dev) f = &n48_fmt_a8k;   // Metal 202: the attachment is VK_FORMAT_A8_UNORM_KHR (the fragment's alpha is written)
+        if ((f->flags & N48F_A8) && n48a8k_dev) f = &n48_fmt_a8k;   // The attachment is VK_FORMAT_A8_UNORM_KHR (the fragment's alpha is written)
         if (f->flags & N48F_A8) { N48LOG("pipeline: colour attachment %lu is A8Unorm: not supported (the fragment's alpha cannot be written into an R8 attachment)", (unsigned long)i);
                   if (err) *err = n48_err(43, @"unsupported colour attachment format 1 (A8Unorm render targets are not supported)"); free(rv); free(rf); return nil; }
         if (!n48_radv_open(err)) { free(rv); free(rf); return nil; }
@@ -7824,8 +7824,8 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     if (!n48_stage_dsl(rv, 0, dev, n48_tess_flags(self), mv_, &_dsl[0], &_pbV, &_npbV, _owned, &le) ||
         !n48_stage_dsl(rf, 1, dev, VK_SHADER_STAGE_FRAGMENT_BIT, mf_, &_dsl[1], &_pbF, &_npbF, _owned, &le)) {
         if (err) *err = le; free(rv); free(rf); return nil; }
-    if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) objc_setAssociatedObject(self, &n48glrefl_key, @[mv_ ?: @{}, mf_ ?: @{}], OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // Metal 85: GL processes only
-    if (atomic_load_explicit(&n48gl_live, memory_order_relaxed) && n48glrefl_is_gl(d.vertexFunction)) objc_setAssociatedObject(self, &n48glclip_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // Metal 88
+    if (atomic_load_explicit(&n48gl_live, memory_order_relaxed)) objc_setAssociatedObject(self, &n48glrefl_key, @[mv_ ?: @{}, mf_ ?: @{}], OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // GL processes only
+    if (atomic_load_explicit(&n48gl_live, memory_order_relaxed) && n48glrefl_is_gl(d.vertexFunction)) objc_setAssociatedObject(self, &n48glclip_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     _gl92 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) && n48glrefl_is_gl(d.vertexFunction);
     if (_gl92) {
         _gl92LogicOn = n48gl94_bool(d, @"isLogicOperationEnabled") && n48gl92_features.logicOp;
@@ -7862,11 +7862,11 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     // Vertex input: for every SPIR-V input Location, the descriptor's attribute of that index (format, offset, bufferIndex) and its
     // buffer layout (stride, step function). A Location without a descriptor attribute reads binding 31 (stride 0, a null buffer).
     MTLVertexDescriptor *vd = d.vertexDescriptor; BOOL dummy = NO;
-    // Metal 282 (7 Dec 2026): LoL black scene. At draw time the game re-creates pipelines whose vertex function has [[stage_in]] inputs
+    // LoL black scene. At draw time the game re-creates pipelines whose vertex function has [[stage_in]] inputs
     // WITHOUT a vertex descriptor (newRenderPipelineStateWithDescriptor:error:), after creating the same vertex function with a full descriptor
     // during loading. Those inputs were fed zeros = every vertex at the origin = nothing drawn. Remember the last complete descriptor per vertex
     // function (bitcode sha) and use it when a later pipeline of the same function has none. Kill: /private/tmp/n48m-novd282 (old behaviour).
-    // Metal 283: key by (vertex, fragment) function pair first (LoL builds up to ~200 pipelines per vertex function during loading; "last per
+    // Key by (vertex, fragment) function pair first (LoL builds up to ~200 pipelines per vertex function during loading; "last per
     // vertex function" picked a wrong layout = tangled geometry), vertex function second; log how many distinct layouts each vertex function had.
     if (rv && rv->nva > 0 && access("/private/tmp/n48m-novd282", F_OK) != 0) {
         BOOL complete = vd != nil;
@@ -7909,7 +7909,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
         MTLVertexAttributeDescriptor *a = vd ? vd.attributes[loc] : nil;
         if (a && a.format != MTLVertexFormatInvalid) {
             VkFormat vf = n48_vkvfmt(a.format); NSUInteger bi = a.bufferIndex;
-            if (n48_vk_is_float(rv->va[i].format)) {   // Metal 233: integer data into a float input = Metal's conversion (SCALED)
+            if (n48_vk_is_float(rv->va[i].format)) {   // Integer data into a float input = Metal's conversion (SCALED)
                 const VkFormat sf = n48_vk_scaled233(vf);
                 if (sf != vf) { static _Atomic int told233v; if (atomic_fetch_add(&told233v, 1) < 4) N48LOG("Metal 233: vertex attribute %u: integer format %d into a float input -> scaled format %d", loc, vf, sf); vf = sf; }
             }
@@ -7929,7 +7929,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
             _via[_nvia++] = (VkVertexInputAttributeDescription){ loc, (uint32_t)bi, vf, (uint32_t)a.offset };
         } else {
             N48LOG("pipeline: WARN shader input location %u has no vertex-descriptor attribute: reads a zero-stride null binding", loc);
-            // Metal 281 (7 Dec 2026, diagnostic only): LoL black scene. What the descriptor really holds when a shader input has no attribute.
+            // (diagnostic only) LoL black scene. What the descriptor really holds when a shader input has no attribute.
             if (!dummy) {
                 static _Atomic int told281; const int n281 = atomic_fetch_add(&told281, 1);
                 if (n281 < 40) {
@@ -7969,7 +7969,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     // Metal 51 BEGIN render_pipeline_capture: opt-in metadata only; legacy GPU creation is unchanged.
     if (n48_m4_status() == N48M4_ENABLED) n48_m4_note_render_pipeline(self, d);
     // Metal 51 END render_pipeline_capture
-    if (d.maxVertexAmplificationCount > 1 && n48amp263_on() && !n48_is_ws()) objc_setAssociatedObject(self, &n48amp263_key, [d copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // Metal 263
+    if (d.maxVertexAmplificationCount > 1 && n48amp263_on() && !n48_is_ws()) objc_setAssociatedObject(self, &n48amp263_key, [d copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return self;
 }
 - (uint32_t)n48DSKey:(const void *)dsinfo {
@@ -7992,12 +7992,12 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     VkPipelineInputAssemblyStateCreateInfo ia = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = topo, .primitiveRestartEnable = strip };
     VkPipelineViewportStateCreateInfo vps = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1 };
     VkPipelineViewportDepthClipControlCreateInfoEXT glClip = { .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT, .negativeOneToOne = VK_TRUE };
-    if (n48gl_clipctl && atomic_load_explicit(&n48gl_live, memory_order_relaxed) && objc_getAssociatedObject(self, &n48glclip_key)) vps.pNext = &glClip;   // Metal 88: a GL pipeline (z in [-w, w])
+    if (n48gl_clipctl && atomic_load_explicit(&n48gl_live, memory_order_relaxed) && objc_getAssociatedObject(self, &n48glclip_key)) vps.pNext = &glClip;   // A GL pipeline (z in [-w, w])
     VkPipelineRasterizationStateCreateInfo rs = { .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = cull, .frontFace = front, .lineWidth = 1.0f, .depthBiasEnable = _pc.depthBias ? VK_TRUE : VK_FALSE };   // bundle 10: the bias VALUES are dynamic (setDepthBias:), on for depth pipelines only
     VkPipelineMultisampleStateCreateInfo ms = { .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = (VkSampleCountFlagBits)_pc.samples, .alphaToCoverageEnable = _pc.alphaToCoverage ? VK_TRUE : VK_FALSE };
     VkSampleLocationEXT spl[16]; VkPipelineSampleLocationsStateCreateInfoEXT spi = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT };
-    if (n48sp_buildn && n48sp_buildn == _pc.samples && n48sp_buildn <= 8) {   // Metal 257: the pass's programmable sample positions, static in this variant
+    if (n48sp_buildn && n48sp_buildn == _pc.samples && n48sp_buildn <= 8) {   // The pass's programmable sample positions, static in this variant
         for (uint32_t i = 0; i < n48sp_buildn; i++) { spl[i].x = (float)((n48sp_build >> (8 * i)) & 15u) / 16.0f; spl[i].y = (float)((n48sp_build >> (8 * i + 4)) & 15u) / 16.0f; }
         spi.sampleLocationsEnable = VK_TRUE;
         spi.sampleLocationsInfo = (VkSampleLocationsInfoEXT){ .sType = VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT, .sampleLocationsPerPixel = (VkSampleCountFlagBits)n48sp_buildn,
@@ -8013,7 +8013,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     VkDynamicState dyn[9]; for (unsigned i = 0; i < _pc.ndyn && i < 8; i++) dyn[i] = (VkDynamicState)_pc.dyn[i];   // bundle 10: viewport, scissor, blend constants (+ stencil masks / reference and depth bias for a depth/stencil pipeline)
     VkPipelineDynamicStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = _pc.ndyn, .pDynamicStates = dyn };
     #include "n48_gl92_pipeline.inc"
-    if (!_gl92 && (cull & ~3u)) {   // Metal 145: a plain Metal pipeline drawn with fill mode Lines and / or depth clip mode Clamp (the encoder's _m145Raster)
+    if (!_gl92 && (cull & ~3u)) {   // A plain Metal pipeline drawn with fill mode Lines and / or depth clip mode Clamp (the encoder's _m145Raster)
         rs.cullMode = cull & 3; rs.polygonMode = (VkPolygonMode)n48gl92_polygon(cull); rs.depthClampEnable = (cull & N48GL_CLAMP) != 0;
     }
     VkGraphicsPipelineCreateInfo gpc = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st, .pVertexInputState = &vi,
@@ -8026,7 +8026,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     return p;
 }
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front { return [self pipelineForTopology:topo cull:cull front:front ds:[self n48DSKey:NULL]]; }
-// Metal 257: a variant for a pass with programmable sample positions (sp = 8 bits per sample: x low nibble, y high nibble, in 1/16 pixel).
+// A variant for a pass with programmable sample positions (sp = 8 bits per sample: x low nibble, y high nibble, in 1/16 pixel).
 - (VkPipeline)pipelineForTopology:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk sp:(uint64_t)sp n:(uint32_t)n {
     if (!n) return [self pipelineForTopology:topo cull:cull front:front ds:dk];
     NSArray *k = @[ @((uint64_t)topo | ((uint64_t)cull << 8) | ((uint64_t)front << 16) | ((uint64_t)dk << 24)), @(sp), @(n) ];
@@ -8055,7 +8055,7 @@ static NSData *n48m149_link(id vfn, id ffn, NSData *vsd, NSData *fsd, const char
     return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
 }
 - (void)dealloc {
-    if (!n48_is_ws()) {   // Metal 193 (n48_psodiag.h): who releases render pipelines
+    if (!n48_is_ws()) {   // (n48_psodiag.h) who releases render pipelines
         static _Atomic uint64_t d193; const uint64_t k = atomic_fetch_add(&d193, 1);
         if (n48pd_take(k, 48, 256)) { char f[820]; n48pd_frames(f, sizeof f, 1, 7);
             N48LOG("Metal 193 PSO-DIAG dealloc #%llu N48RenderPipelineState %p label '%s'; callers: %s", (unsigned long long)k, (__bridge void *)self, _lbl ? _lbl.UTF8String : "", f); }
@@ -8078,7 +8078,7 @@ N48_DNR(N48RenderPipelineState)
 - (VkPipelineLayout)layout { return _pl; }
 - (VkDescriptorSetLayout)dsl:(int)i { return _dsl[i]; }
 - (BOOL)fetch { return _fetch; } - (uint32_t)fetchMax { return _fetchMax; }
-- (BOOL)n48Amp263Fallback { return _fallback; }   // Metal 263
+- (BOOL)n48Amp263Fallback { return _fallback; }
 - (const N48PB *)pbV { return _pbV; } - (uint32_t)npbV { return _npbV; } - (const N48PB *)pbF { return _pbF; } - (uint32_t)npbF { return _npbF; }
 // Metal 52 BEGIN rpso_impl: step E
 - (BOOL)n48Heap { return _m3Heap; }
@@ -8116,7 +8116,7 @@ static N48Buffer *n48_dummy_buffer(id dev) {
     }
     return b;
 }
-// Metal 284: 16 MiB of zeros for a borrowed vertex layout whose buffer the application did not bind (strided reads stay in range for
+// 16 MiB of zeros for a borrowed vertex layout whose buffer the application did not bind (strided reads stay in range for
 // up to 1M vertices at 16 bytes).
 static N48Buffer *n48_zero284(id dev) {
     static N48Buffer *b; static dispatch_once_t o;
@@ -8330,20 +8330,20 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
     BOOL _m3Heap;
     // Metal 52 END cpso_ivar
     uint32_t _local[3]; int _mode; uint32_t _pcOff; char _ep[128]; char _fdn[96]; NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _noop;
-    uint32_t _sinMask; char _sinKind[31];   // Metal 163: kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
+    uint32_t _sinMask; char _sinKind[31];   // Kernel stage-in attributes of this kernel (bit = attribute index) and their shader type ('f' float, 'u' unsigned, 'i' signed)
     id _hsFn; _Atomic(uintptr_t) _realp;   // hot-swap (placeholder only): the kernel function to rebuild from; the published real object (+1, written once)
-    uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // Metal 212: the kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
-    uint32_t _bufWr; BOOL _bufWrKnown;   // Metal 213: bit i = the kernel may WRITE [[buffer(i)]] (meta "access" is not ReadOnly / Unused)
+    uint8_t _argKind[48], _argIdx[48]; uint32_t _nargs, _ntexArgs;   // The kernel's arguments in signature order ('b' buffer / 't' texture, Metal index); 0 = unknown
+    uint32_t _bufWr; BOOL _bufWrKnown;   // Bit i = the kernel may WRITE [[buffer(i)]] (meta "access" is not ReadOnly / Unused)
     N48LinkCtx *_hsLk;   // build 18 (P3): the kernel's link context at creation (nil = none); the rebuild on the watcher thread installs it
 }
 - (instancetype)initWithDevice:(id)dev function:(id)fn error:(NSError **)err;
 - (instancetype)initPlaceholderWithDevice:(id)dev function:(id)fn;   // #12 R1: valid state whose dispatches encode nothing (hot-swapped when the .spv + .meta.json appear)
 - (N48ComputePipelineState *)n48Real;
-- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt;   // Metal 212
-- (BOOL)n48BufWritable:(uint32_t)i;   // Metal 213
+- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt;
+- (BOOL)n48BufWritable:(uint32_t)i;
 - (BOOL)n48HotRebuild;
 - (BOOL)noop;
-- (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;   // Metal 163
+- (uint32_t)n48SinMask; - (char)n48SinKind:(uint32_t)a;
 - (VkPipeline)pipelineForLocal:(const uint32_t *)l;
 - (VkPipelineLayout)layout; - (VkDescriptorSetLayout)dsl; - (const N48PB *)pb; - (uint32_t)npb;
 // Metal 52 BEGIN cpso_api: step E
@@ -8364,8 +8364,8 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
     return self;
 }
 - (N48ComputePipelineState *)n48Real { uintptr_t p = n48hs_load(&_realp); return p ? (__bridge N48ComputePipelineState *)(void *)p : nil; }
-- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt { *k = _argKind; *i = _argIdx; *nt = _ntexArgs; return _nargs; }   // Metal 212
-- (BOOL)n48BufWritable:(uint32_t)i { return !_bufWrKnown || i >= 31 || ((_bufWr >> i) & 1u); }   // Metal 213: unknown = may write
+- (uint32_t)n48ArgKinds:(const uint8_t **)k idx:(const uint8_t **)i texArgs:(uint32_t *)nt { *k = _argKind; *i = _argIdx; *nt = _ntexArgs; return _nargs; }
+- (BOOL)n48BufWritable:(uint32_t)i { return !_bufWrKnown || i >= 31 || ((_bufWr >> i) & 1u); }   // Unknown = may write
 // Runs on the watcher queue: a NEW pipeline object through the normal init (a miss or an unusable .meta.json fails it, nothing is published).
 - (BOOL)n48HotRebuild {
     if (!_hsFn) return NO;
@@ -8398,7 +8398,7 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
     else if ([kd isKindOfClass:[NSDictionary class]] && kd[@"ThreadsDynamic"]) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
     for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
-    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Metal 212: argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
+    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
         BOOL ok212 = YES, ok213 = YES; uint32_t n212 = 0, t212 = 0, wr213 = 0;
         for (NSDictionary *b_ in meta[@"bindings"]) {
             if (![b_ isKindOfClass:[NSDictionary class]]) { ok212 = NO; break; }
@@ -8407,11 +8407,11 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
             if (!(isb || ist) || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]] || n212 >= 48) { ok212 = NO; break; }
             const uint32_t mi = [b_[@"metal_index"] unsignedIntValue]; if (mi > 127) { ok212 = NO; break; }
             _argKind[n212] = isb ? 'b' : 't'; _argIdx[n212] = (uint8_t)mi; n212++; t212 += ist;
-            if (isb && mi < 31) { NSString *ac = [b_[@"access"] isKindOfClass:[NSString class]] ? b_[@"access"] : nil; if (!ac) ok213 = NO; else if (!([ac isEqualToString:@"ReadOnly"] || [ac isEqualToString:@"Unused"])) wr213 |= 1u << mi; }   // Metal 213
+            if (isb && mi < 31) { NSString *ac = [b_[@"access"] isKindOfClass:[NSString class]] ? b_[@"access"] : nil; if (!ac) ok213 = NO; else if (!([ac isEqualToString:@"ReadOnly"] || [ac isEqualToString:@"Unused"])) wr213 |= 1u << mi; }
         }
         _nargs = ok212 ? n212 : 0; _ntexArgs = ok212 ? t212 : 0; _bufWr = wr213; _bufWrKnown = ok212 && ok213;
     }
-    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {   // Metal 163
+    if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *b_ in meta[@"bindings"]) {
         if (![b_ isKindOfClass:[NSDictionary class]] || ![b_[@"kind"] isEqual:@"KernelStageInput"] || ![b_[@"metal_index"] isKindOfClass:[NSNumber class]]) continue;
         const uint32_t a_ = [b_[@"metal_index"] unsignedIntValue]; if (a_ >= 31) continue;
         NSString *tn = [b_[@"type_name"] isKindOfClass:[NSString class]] ? b_[@"type_name"] : @"float4";
@@ -8444,7 +8444,7 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
     if (vr != VK_SUCCESS) { if (err) *err = n48_err(46, [NSString stringWithFormat:@"vkCreatePipelineLayout(compute) = %d", vr]); return nil; }
     VkPipeline p = [self pipelineForLocal:_local];
     if (!p) { if (err) *err = n48_err(65, @"vkCreateComputePipelines failed"); return nil; }
-    strlcpy(_fdn, fname.UTF8String ?: "", sizeof _fdn);   // Metal 165: the frame dump names a kernel by its Metal function, not by the SPIR-V entry point ("main")
+    strlcpy(_fdn, fname.UTF8String ?: "", sizeof _fdn);   // The frame dump names a kernel by its Metal function, not by the SPIR-V entry point ("main")
     N48LOG("N48ComputePipelineState %p '%s': local %u,%u,%u, %s, %u bindings, push constants %u B", (__bridge void *)self, fname.UTF8String, _local[0], _local[1], _local[2],
            _mode ? "ThreadsDynamic" : "Workgroups", _npb, _pcSize);
     return self;
@@ -8477,7 +8477,7 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
     free(_pb);
     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);
 }
-// Metal 145 (census): answers instead of "unrecognized selector".
+// (census) answers instead of "unrecognized selector".
 - (uint64_t)gpuResourceID { return 0; }   // MTLResourceID is one 64-bit word, returned in the same register (the type itself is macOS 13+)
 - (MTLSize)requiredThreadsPerThreadgroup { return MTLSizeMake(0, 0, 0); }
 - (id)reflection { return nil; }
@@ -8488,7 +8488,7 @@ static int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region 
 - (id)functionHandleWithBinaryFunction:(id)f { (void)f; return nil; }
 - (id)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"additional binary functions are not supported"); return nil; }
 - (id)newComputePipelineStateWithBinaryFunctions:(NSArray *)f error:(NSError **)e { (void)f; if (e) *e = n48_err(145, @"binary functions are not supported"); return nil; }
-- (const char *)n48fdKernel { return _fdn[0] ? _fdn : _ep; }   // Metal 148 (frame dump): the kernel entry point's name
+- (const char *)n48fdKernel { return _fdn[0] ? _fdn : _ep; }   // (frame dump) the kernel entry point's name
 N48_DNR(N48ComputePipelineState)
 - (VkPipelineLayout)layout { return _pl; } - (VkDescriptorSetLayout)dsl { return _dsl; } - (const N48PB *)pb { return _pb; } - (uint32_t)npb { return _npb; }
 // Metal 52 BEGIN cpso_impl: step E
@@ -8516,15 +8516,15 @@ N48_DNR(N48ComputePipelineState)
 @interface N48CommandQueue : _MTLCommandQueue {
     VkCommandPool _pool; dispatch_queue_t _cq; id _ndev;
     NSUInteger _gprio, _bprio; id _compQ;   // gap census: SkyLight's priority / completion-queue setters (recorded only)
-    pthread_mutex_t _plk;   // Metal 178: guards _pool (allocate / free of command buffers) instead of the queue-submit lock
-    os_unfair_lock _rcl; VkCommandBuffer _rc[256]; int _nrc;   // Metal 179: finished Vulkan command buffers kept for the next command buffer (begin resets them)
+    pthread_mutex_t _plk;   // Guards _pool (allocate / free of command buffers) instead of the queue-submit lock
+    os_unfair_lock _rcl; VkCommandBuffer _rc[256]; int _nrc;   // Finished Vulkan command buffers kept for the next command buffer (begin resets them)
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err;
 - (VkCommandPool)pool;
-- (pthread_mutex_t *)n48PoolLock;   // Metal 178
-- (dispatch_queue_t)n48CQ;          // Metal 178
-- (VkCommandBuffer)n48TakeCB;         // Metal 179
-- (BOOL)n48GiveCB:(VkCommandBuffer)c; // Metal 179
+- (pthread_mutex_t *)n48PoolLock;
+- (dispatch_queue_t)n48CQ;
+- (VkCommandBuffer)n48TakeCB;
+- (BOOL)n48GiveCB:(VkCommandBuffer)c;
 @end
 
 // CRC diagnostic, completion time (fence done, the copy ran): A1, B, A2. Returns the record the present step uses for C (nil when the check cannot run).
@@ -8559,22 +8559,22 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 }
 
 @interface N48CommandBuffer : _MTLCommandBuffer {
-    NSMutableArray *_wb210;   // Metal 210: aligned copies of misaligned compute buffer bindings, written back after the dispatch
+    NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
     VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
-    __unsafe_unretained id _devU;   // Metal 189: see N48RenderEncoder._devU
-    uintptr_t *_rset; uint32_t _rcap, _rn;   // Metal 187: pointers already in _refs
+    __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
+    uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
-    NSMutableArray *_lb213;   // Metal 213: linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
-    BOOL _waited214;   // Metal 214: someone waits on this command buffer (-waitUntilCompleted / -waitUntilScheduled); guarded by N48B.mu
+    NSMutableArray *_lb213;   // Linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
+    BOOL _waited214;   // Someone waits on this command buffer (-waitUntilCompleted / -waitUntilScheduled); guarded by N48B.mu
     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
     uint64_t _dseq;   // S5.2a/#12: frame sequence, taken at submission (under the submit lock) = GPU order
-    NSMutableArray *_pdr;   // Metal 152: drawables to present when the GPU has finished this command buffer (applications)
-    NSMutableArray *_canon;   // Metal 162: textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
-    BOOL _bkIn;   // Metal 161: this buffer is counted in the process's GPU backlog (from its submission to its end)
-    dispatch_semaphore_t _swSem;   // Metal 160: -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
-    IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Metal 158: surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
+    NSMutableArray *_pdr;   // Drawables to present when the GPU has finished this command buffer (applications)
+    NSMutableArray *_canon;   // Textures this buffer used as render-pass attachments (returned to the sampled layout at its end)
+    BOOL _bkIn;   // This buffer is counted in the process's GPU backlog (from its submission to its end)
+    dispatch_semaphore_t _swSem;   // -commitAndWaitUntilSubmitted waits on this until the GPU has finished the buffer
+    IOSurfaceRef _pwS[6]; int _nPw; uint32_t _rwUsedUs;   // Surfaces marked "write pending" by this command buffer; microseconds WindowServer waited for other writers while encoding it
     uint32_t _dsid;   // #12: IOSurface id of the display surface this cb writes (0 = unknown)
     int _dcls; uint64_t _dcid, _dbid;   // #12 D2: write class of the presented frame; chain id of this frame and of its base (0 = full copy)
     int _dslot;   // S5.2a: the scanout slot this command buffer's appended copy targets (-1 = none)
@@ -8583,43 +8583,43 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
     struct n48dw { __unsafe_unretained N48Texture *t; uint32_t mask; const void *lastpso; char fns[128]; n48df_wr_t wr; } _dw[4]; int _ndw;   // native #12 P1: per display surface written, how it was written
     // Metal 54 BEGIN catchup_ivar: this command buffer is a display catch-up (n48_catchup.h): it only presents a surface an earlier frame wrote.
     BOOL _cuIs, _cuPlanned; int _cuInst; uint64_t _cuSeq, _cuT0; uint32_t _cuMask, _cuTries; N48Texture *_cuTex;
-    uint32_t _dropSid, _dropMask; int _dropInst; N48Texture *_dropTex;   // Metal 238: this frame wanted a slot for that surface and got none (n48DispSeq)
+    uint32_t _dropSid, _dropMask; int _dropInst; N48Texture *_dropTex;   // This frame wanted a slot for that surface and got none (n48DispSeq)
     // Metal 54 END catchup_ivar
     uint64_t _tBeg; BOOL _frame;   // native #12 T1: creation time; wrote a display surface (a "frame")
     uint64_t _cbid, _tcommit; uint32_t _cbw[N48CB_MAXW], _cbr[N48CB_MAXR], _ncbw, _ncbr; int _cbcls; uint32_t _cbdsid;   // Stage 0b: log id, commit time, IOSurface ids written / read (sampled or loaded), display write class+1 and sid
     NSMutableArray *_evWait, *_evSig; NSUInteger _prot;   // gap census: encodeWaitForEvent / encodeSignalEvent (CPU emulation), protection options
     uint64_t _pser;   // P1: fence serial taken when this command buffer was created (0 = pool OFF); closed when its fence completed / it failed to submit / it was dropped unsubmitted
     struct n48ojob { n48occ *o; VkQueryPool qp; uint32_t base; } *_oj; uint32_t _noj, _coj; NSMutableArray *_ojb; NSMutableArray *_qpools; uint32_t _qpUsed; VkQueryPool _qpCur;   // build 18 (P2): per-pass occlusion jobs (+ their visibility buffers), the query pools of this command buffer, the chunk cursor of the newest one
-    struct { struct n48sh_e *e; int32_t y0, y1; uint32_t why; } _shR[16]; int _nShR; BOOL _shInRP;   // Metal 132: rows of each shadow written by draws in this buffer (full = 0..height)
+    struct { struct n48sh_e *e; int32_t y0, y1; uint32_t why; } _shR[16]; int _nShR; BOOL _shInRP;   // Rows of each shadow written by draws in this buffer (full = 0..height)
     struct n48sh_e *_shSeedE[16]; uint32_t _shSeedV[16]; int _nShSeed; IOSurfaceRef _shBump[64]; int _nShBump;   /* Metal 275: 8 -> 64 */   // Metal 132: seeds to record / surfaces to bump when this command buffer completed
     n48uc_list _uc; BOOL _ucLive; n48ia _ia;   // build 16: F3 the surfaces this command buffer use-counts while in flight (n48UCRelease gives them back, exactly once); P1 the per-range aliasing state
 }
-- (BOOL)n48Batchable;   // Metal 178
-- (BOOL)n48Waited214; - (void)n48SetWaited214;   // Metal 214 (call with N48B.mu held)
-- (void)n48SetFenceBox:(id)box fence:(VkFence)f;   // Metal 178
+- (BOOL)n48Batchable;
+- (BOOL)n48Waited214; - (void)n48SetWaited214;   // call with N48B.mu held
+- (void)n48SetFenceBox:(id)box fence:(VkFence)f;
 - (void)n48M77BeginEncoder;
 - (void)n48M77DidDispatch;
 - (BOOL)n48M77CPUIndirect;
-- (void)n48PdFire;   // Metal 152
-- (void)n48BkIn;   // Metal 161
-- (void)n48CanonNote:(id)t;   // Metal 162
-- (BOOL)n48LateSchedule;   // Metal 157
-- (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;   // Metal 158
+- (void)n48PdFire;
+- (void)n48BkIn;
+- (void)n48CanonNote:(id)t;
+- (BOOL)n48LateSchedule;
+- (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;
 - (void)n48PoolDone;
-- (void)n48AfterComplete:(VkResult)r;   // Metal 207
+- (void)n48AfterComplete:(VkResult)r;
 - (BOOL)n48DpUncertain:(VkResult)r;
 - (void)n48DpRetainUnknown:(VkResult)r;
 - (n48occ *)n48OccNew:(N48Buffer *)vb accumulate:(int)acc pool:(VkQueryPool *)qp base:(uint32_t *)base;   // build 18 (P2)
 - (void)n48OccResolve;   // build 18 (P2): called from n48PoolDone
 - (BOOL)n48WaitEvents:(NSError **)err;
-- (void)n48IFRegister;   // Metal 184
+- (void)n48IFRegister;
 - (uint64_t)n48TBegin;
 - (BOOL)n48IsFrame;
 - (void)n48SignalEvents;
 - (BOOL)n48IOFirstTouch:(N48Texture *)t;
 - (n48ia_act)n48IOAlias:(N48Texture *)t need:(BOOL)need write:(BOOL)w;
-- (n48ia_act)n48IOAliasShadow:(N48Texture *)t need:(BOOL)need write:(BOOL)w;   // Metal 132: every texture of one shadow is ONE aliasing object (they share the image memory)
-- (BOOL)n48SHFlush:(uintptr_t)key endPass:(void (^)(void))endPass;   // Metal 132: write a dirty shadow back now (another wrapper of the surface needs the pages)
+- (n48ia_act)n48IOAliasShadow:(N48Texture *)t need:(BOOL)need write:(BOOL)w;   // Every texture of one shadow is ONE aliasing object (they share the image memory)
+- (BOOL)n48SHFlush:(uintptr_t)key endPass:(void (^)(void))endPass;   // Write a dirty shadow back now (another wrapper of the surface needs the pages)
 - (void)n48SHSeed:(struct n48sh_e *)e seed:(uint32_t)seed;
 - (void)n48SHBump:(IOSurfaceRef)s;
 - (void)n48SHComplete:(BOOL)ok;
@@ -8630,12 +8630,12 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 - (uint32_t)n48SHWhy:(struct n48sh_e *)e;   // build 16 (P1): the aliasing decision for this touch
 - (N48Texture *)n48IOTex:(uintptr_t)key;
 - (void)n48IOUnwrite:(N48Texture *)t;
-- (void)n48TwinFlush:(N48Buffer *)b;   // Metal 200
+- (void)n48TwinFlush:(N48Buffer *)b;
 - (void)n48UCRelease;
 - (void)n48IOWritten:(N48Texture *)t;
-- (void)n48LinBufUse:(N48Buffer *)b written:(BOOL)wr;   // Metal 213
-- (BOOL)n48LinStaleTake:(N48Texture *)t;                // Metal 213
-- (BOOL)n48LinAny;                                       // Metal 213
+- (void)n48LinBufUse:(N48Buffer *)b written:(BOOL)wr;
+- (BOOL)n48LinStaleTake:(N48Texture *)t;
+- (BOOL)n48LinAny;
 - (void)n48CBRead:(N48Texture *)t;   // Stage 0b: t's IOSurface is sampled / loaded by this command buffer
 - (void)n48CBSubmit:(uint64_t)tq;    // Stage 0b: call with the submit lock held, right before vkQueueSubmit (after n48DispSeq)
 - (void)n48CBDrop;
@@ -8643,7 +8643,7 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 - (void)n48DispDraw:(N48Texture *)t bits:(uint32_t)bits rect:(n48df_rect_t)r w:(uint32_t)w h:(uint32_t)h clear:(BOOL)clr src:(N48Texture *)src vp:(MTLViewport)vp sc:(MTLScissorRect)sc;   // native #12 D1: the extent of one draw
 - (void)n48DispNote:(N48Texture *)t bits:(uint32_t)bits pso:(N48RenderPipelineState *)p;   // native #12 P1: a write of kind `bits` to t (ignored unless t is a display surface)
 - (VkCommandBuffer)vk;
-- (void)n48Ser243;   // Metal 243: takes the fence serial at the first use
+- (void)n48Ser243;   // Takes the fence serial at the first use
 - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb;
 - (BOOL)n48Finish:(NSError **)err;      // vkEndCommandBuffer
 - (BOOL)n48DispSeq;
@@ -8661,11 +8661,11 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 - (BOOL)n48Bytes:(const void *)p length:(NSUInteger)n buffer:(N48Buffer * __strong *)ob offset:(NSUInteger *)oo;
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
-- (void)n48WB210Flush;   // Metal 210
+- (void)n48WB210Flush;
 @end
 
 // ---------------------------------------------------------------------------------------------------------------
-// Metal 178 (21 Nov 2026): batched submission. Apple's OpenGL layer commits a command buffer for every glBufferSubData of a buffer the
+// Batched submission. Apple's OpenGL layer commits a command buffer for every glBufferSubData of a buffer the
 // current one uses (GLDContextRec::flushResource -> flushContext -> -commitAndWaitUntilSubmitted): Euro Truck Simulator 2 committed
 // 15 000 - 39 000 command buffers a second, and each one cost a kernel submission, a fence, a fence wait on the completion thread and
 // the queue lock it shares with -dealloc (sample of the game at 8 FPS: a third of the main thread in -commitAndWaitUntilSubmitted).
@@ -8675,14 +8675,14 @@ static n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq) {
 // GPU order stays the commit order of the process), when someone waits on a command buffer (-waitUntilScheduled / -waitUntilCompleted),
 // and at the latest N48B_DELAY_NS after its first command buffer. Off: /private/tmp/n48m-nobatch or /Library/GPUBundles/Navi48Metal.nobatch.
 // ---------------------------------------------------------------------------------------------------------------
-// Metal 221 (23 Nov 2026): an OpenCL process waits for nearly every kernel (Geekbench calls clWaitForEvents after each one; its
+// An OpenCL process waits for nearly every kernel (Geekbench calls clWaitForEvents after each one; its
 // machine-learning workloads run hundreds of small kernels per image), so the submit -> completion round trip is its speed. Measured
 // (lol-test/ocl/bench, launch + clFinish): 0.115 ms batched, 0.099 ms submitted at once; raw Vulkan (lol-test/fencelat) sees an
 // empty submit signalled after ~39 us when the fence is polled and ~49 us through vkWaitForFences. So in an OpenCL process command
-// buffers are not batched (Metal 178) and the completion thread polls the fence for up to 150 us before it blocks.
+// buffers are not batched and the completion thread polls the fence for up to 150 us before it blocks.
 // Off: /private/tmp/n48m-nocl221 (read once).
 static BOOL n48cl220_process(void);
-static BOOL n48cl221_latency(void) {   // Metal 222: asked at every use (the process becomes an OpenCL one at its first OpenCL pipeline)
+static BOOL n48cl221_latency(void) {   // Asked at every use (the process becomes an OpenCL one at its first OpenCL pipeline)
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nocl221", F_OK) == 0;
     return !off && n48cl220_process();
 }
@@ -8692,7 +8692,7 @@ static void n48cl221_spin(VkFence f) {
     while (vkGetFenceStatus(N48R.dev, f) == VK_NOT_READY && n48_now() < end) {}
 }
 #define N48B_MAX 32
-#define N48B_DELAY_NS 150000ull   // Metal 179: 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
+#define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
 @interface N48FenceBox : NSObject { @public VkFence f; }
 @end
 @implementation N48FenceBox
@@ -8747,7 +8747,7 @@ static void n48b_flush_locked(int why) {
         }
         return;
     }
-    if (n48bk_on()) for (N48CommandBuffer *cb in cbs) [cb n48BkIn];   // Metal 161
+    if (n48bk_on()) for (N48CommandBuffer *cb in cbs) [cb n48BkIn];
     for (N48CommandBuffer *cb in cbs) [cb didScheduleWithStartTime:t0 endTime:t1 error:nil];
     const VkFence fence = box->f; const uint64_t tenq = n48_now();
     dispatch_async([q n48CQ], ^{
@@ -8755,7 +8755,7 @@ static void n48b_flush_locked(int why) {
         __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
         n48t_add(&T1.wake, n48_now() - tenq);
         VkResult wr = VK_TIMEOUT; int slices = 0;
-        n48cl221_spin(fence);   // Metal 221
+        n48cl221_spin(fence);
         while (wr == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap (as for a single command buffer)
             wr = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
             if (wr == VK_TIMEOUT) N48LOG("vkWaitForFences (batch of %u): slice %d timed out", k, slices);
@@ -8769,7 +8769,7 @@ static void n48b_flush_locked(int why) {
             if (wr == VK_SUCCESS || (wr == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:wr])) [keep n48PoolDone];
             [keep n48CBFence:(int)wr]; [keep n48DispDone:wr]; [keep n48PdFire]; [keep n48SignalEvents];
             [q commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
-            [keep n48AfterComplete:wr];   // Metal 207
+            [keep n48AfterComplete:wr];
         }
         if (!werr) n48_mark_clean();
     });
@@ -8778,7 +8778,7 @@ static void n48b_flush(int why) {
     if (atomic_load(&N48B.state) != 1) return;
     pthread_mutex_lock(&N48B.mu); n48b_flush_locked(why); pthread_mutex_unlock(&N48B.mu);
 }
-// Metal 214 (22 Nov 2026): A WAITER NO LONGER WAITS FOR THE BATCH TIMER. -commit reaches the queue (n48b_add) asynchronously, so the
+// A WAITER NO LONGER WAITS FOR THE BATCH TIMER. -commit reaches the queue (n48b_add) asynchronously, so the
 // flush in -waitUntilCompleted often ran BEFORE its command buffer was in the batch: the buffer then sat in the batch until the
 // dispatch_after timer fired, and GCD stretched that 150 us timer to ~1 ms (timer coalescing). Every commit + waitUntilCompleted of a
 // plain command buffer took 1.08 ms instead of 0.055 ms (lol-test/rtt; /private/tmp/n48m-nobatch: 0.055 ms) - Geekbench 7 waits on
@@ -8809,11 +8809,11 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     if (!n48b_cbs) n48b_cbs = [NSMutableArray array];
     if (!n48b_cbs.count) {
         N48B.t0 = n48_now(); const uint64_t g = ++N48B.gen;
-        n48b_arm_timer(g);   // Metal 214: strict timer
+        n48b_arm_timer(g);   // Strict timer
     }
     [n48b_cbs addObject:cb]; n48b_q = q;
     if (n48b_cbs.count >= N48B_MAX) n48b_flush_locked(N48B_FULL);
-    else if (!n48w214_off() && [cb n48Waited214]) n48b_flush_locked(N48B_WAIT);   // Metal 214: its waiter is already waiting
+    else if (!n48w214_off() && [cb n48Waited214]) n48b_flush_locked(N48B_WAIT);   // Its waiter is already waiting
     pthread_mutex_unlock(&N48B.mu);
 }
 
@@ -8824,7 +8824,7 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     // storage (the observed dispatch_release(NULL) crash).
     id qd = desc ? [desc copy] : [[NSClassFromString(@"MTLCommandQueueDescriptor") alloc] init];
     if ([[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] == 0) [qd setValue:@64 forKey:@"maxCommandBufferCount"];   // base asserts on 0
-    if (n48b_on() && [[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] < 256) [qd setValue:@256 forKey:@"maxCommandBufferCount"];   // Metal 178: a batch holds up to 32 of them until it is sent; Apple's OpenGL layer then waited for free ones in -commandBuffer
+    if (n48b_on() && [[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] < 256) [qd setValue:@256 forKey:@"maxCommandBufferCount"];   // A batch holds up to 32 of them until it is sent; Apple's OpenGL layer then waited for free ones in -commandBuffer
     self = [super initWithDevice:dev descriptor:qd];
     if (!self) { if (err) *err = n48_err(50, @"_MTLCommandQueue initWithDevice:descriptor: returned nil"); return nil; }
     VkCommandPoolCreateInfo cpc = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = N48R.qfi,
@@ -8877,8 +8877,8 @@ N48_DNR(N48CommandQueue)
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER finish ok=%d",(__bridge void *)cb,ok);
         BOOL isFrame = [cb n48IsFrame];
         if (isFrame) { atomic_fetch_add(&n48_t1_frames, 1); uint64_t lf = atomic_exchange(&n48_t1_lastframe, t0); if (lf) n48t_add(&T1.fgap, t0 - lf); }
-        if (ok && n48b_on() && !n48cl221_latency() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 178 (Metal 222: not in an OpenCL process; the pool lock choice stays n48b_on())
-        n48b_flush(N48B_OTHER);   // Metal 178: whatever was batched goes first (commit order = GPU order)
+        if (ok && n48b_on() && !n48cl221_latency() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 222: not in an OpenCL process; the pool lock choice stays n48b_on()
+        n48b_flush(N48B_OTHER);   // Whatever was batched goes first (commit order = GPU order)
         if (ok) ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks the submission, in commit order
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
         VkFence fence = VK_NULL_HANDLE;
@@ -8898,15 +8898,15 @@ N48_DNR(N48CommandQueue)
             if (dpAdmitted) [cb n48CBSubmit:t0];   // Stage 0b
             if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit admitted=%d",(__bridge void *)cb,dpAdmitted);
             VkResult r = dpAdmitted ? vkQueueSubmit(N48R.q, 1, &si, fence) : VK_ERROR_UNKNOWN;
-            if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Metal 184: its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
+            if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
             pthread_mutex_unlock(&N48R.qlock);
             N48LOGR("vkQueueSubmit = %d", r);
             if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
         }
         uint64_t t1 = n48_now();
         if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
-        if (ok && n48bk_on()) [cb n48BkIn];   // Metal 161: on the GPU from now on
-        const BOOL lateSched = ok && [cb n48LateSchedule];   // Metal 157: reported after the fence instead (below)
+        if (ok && n48bk_on()) [cb n48BkIn];   // On the GPU from now on
+        const BOOL lateSched = ok && [cb n48LateSchedule];   // Reported after the fence instead (below)
         if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
         N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
         if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
@@ -8920,7 +8920,7 @@ N48_DNR(N48CommandQueue)
         long tms = testMs;
         uint64_t tenq = n48_now();
         dispatch_async(_cq, ^{
-            n48bk_tl_completion = 1;   // Metal 161 (cleared by the next line's scope end below: every return path of this block)
+            n48bk_tl_completion = 1;   // cleared by the next line's scope end below: every return path of this block
             __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
             n48t_add(&T1.wake, n48_now() - tenq);
             NSError *werr = nil; VkResult r = VK_TIMEOUT; int slices = 0; BOOL delivered = NO;
@@ -8930,14 +8930,14 @@ N48_DNR(N48CommandQueue)
                 if (r == VK_TIMEOUT) {
                     werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d (TIMEOUT after %ld ms; test hook, GPU still busy)", r, tms]);
                     [keep n48DpRetainUnknown:r]; // early timeout is not a completed GPU fence
-                    if (lateSched) [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];   // Metal 157: never completed without having been scheduled
+                    if (lateSched) [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];   // Never completed without having been scheduled
                     [keep n48PdFire]; [keep n48SignalEvents];
                     [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
                     N48LOG("TEST_TIMEOUT: commandBufferDidComplete(error) sent; still waiting the fence before release");
                     delivered = YES;
                 }
             }
-            if (!testWait) n48cl221_spin(fence);   // Metal 221
+            if (!testWait) n48cl221_spin(fence);
             while (r == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap
                 r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
                 if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
@@ -8953,15 +8953,15 @@ N48_DNR(N48CommandQueue)
             N48LOGR("fence wait done = %d after %d slice(s)", r, slices);
             [keep n48CBFence:(int)r];   // Stage 0b
             [keep n48DispDone:r];   // S5.2a: present the appended copy's slot (VK_SUCCESS only)
-            if (lateSched) {   // Metal 157: the GPU has finished: now it is "scheduled"
+            if (lateSched) {   // The GPU has finished: now it is "scheduled"
                 static _Atomic uint64_t nLate; const uint64_t k = atomic_fetch_add(&nLate, 1) + 1;
                 if (k <= 3 || k % 5000 == 0) N48LOG("Metal 157: late schedule #%llu, %.2f ms after the submission", (unsigned long long)k, (double)(n48_now() - t1) / 1e6);
                 [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];
             }
-            [keep n48PdFire];   // Metal 152: the frame is rendered: now the drawable goes to its layer
+            [keep n48PdFire];   // The frame is rendered: now the drawable goes to its layer
             [keep n48SignalEvents];
             [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
-            [keep n48AfterComplete:r];   // Metal 207
+            [keep n48AfterComplete:r];
             N48LOGR("commandBufferDidComplete sent");
             if (!werr) n48_mark_clean();
         });
@@ -8999,7 +8999,7 @@ static void n48_ios_writeback(VkCommandBuffer cmd, N48Texture *t) {
     VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT };
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
 }
-// Metal 132: copies between a texture's shared VRAM shadow and the surface's pages (bytesPerRow x height from offset 0: the eligible surfaces have one plane).
+// Copies between a texture's shared VRAM shadow and the surface's pages (bytesPerRow x height from offset 0: the eligible surfaces have one plane).
 static void n48sh_copy(VkCommandBuffer cmd, N48Texture *t, BOOL toShadow) {
     struct n48sh_e *e = [t n48Shadow];
     VkDeviceSize n = (VkDeviceSize)e->bpr * e->h; if (n > e->alloc) n = e->alloc;
@@ -9056,7 +9056,7 @@ static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, 
         }
     }
     if (write) [cb n48SHWrite:e need:need];
-    if ((d.upload || write) && !e->disp) n48sh_note(e->sid, e->alloc, changed, 0);   // Metal 272: display surfaces are never opted out   // only CPU-changed pages opt a surface out now: partial GPU writes are written back by rows
+    if ((d.upload || write) && !e->disp) n48sh_note(e->sid, e->alloc, changed, 0);   // Display surfaces are never opted out   // only CPU-changed pages opt a surface out now: partial GPU writes are written back by rows
     return did;
 }
 // P6: the D-copy of a display texture that has only a VkImage (protected IOSurface, no CPU mapping): image -> scanout slot buffer. Layout: the image is moved to TRANSFER_SRC_OPTIMAL with n48_tex_to
@@ -9081,12 +9081,12 @@ static void n48s_record_copy_img(VkCommandBuffer cmd, N48Texture *t, const n48df
     vkCmdCopyImageToBuffer(cmd, [t vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, xd ? N48XI(pl->inst).buf[slot] : N48S.buf[slot], 1, &bic);   // the planned instance's slot buffer
     atomic_fetch_add(&n48s_imgcopies, 1);
 }
-// Metal 44 (B2 HiDPI, route G): the D-copy of a DP display texture LARGER than the plane. Source = the texture's VkImage (path (a): the linear image over the surface's pages; path (b) / P6: the optimal image the
+// (B2 HiDPI, route G) the D-copy of a DP display texture LARGER than the plane. Source = the texture's VkImage (path (a): the linear image over the surface's pages; path (b) / P6: the optimal image the
 // frame was rendered into), blitted with a linear filter into a plane-size intermediate image of the same VkFormat (so the bytes are not converted), which is then copied into the slot buffer at the plane's pitch.
 // n48s_scale_image: the intermediate for this format, created on first use; VK_NULL_HANDLE = this format cannot be scaled here (logged once; the frame is then not copied, nothing else changes).
 // The intermediate is shared by every command buffer: each use is self-contained (UNDEFINED -> TRANSFER_DST, blit, -> TRANSFER_SRC, copy) and command buffers execute in submission order on the one queue.
 static _Atomic uint64_t n48s_scaledcopies;
-// Metal 229 (28 Nov 2026): the intermediate may have ANOTHER format than the source (srcFmt != fmt): the blit then converts (an 'l10r' display surface
+// The intermediate may have ANOTHER format than the source (srcFmt != fmt): the blit then converts (an 'l10r' display surface
 // into an ARGB8888 slot). The source's blit features are checked for srcFmt; a refused conversion is remembered apart (n48s_convbad) so that it never stops the
 // same-format copies.
 static _Atomic int n48s_convbad;
@@ -9095,13 +9095,13 @@ static int n48s_conv_src_ok(VkFormat srcFmt, BOOL srcLinear) {
     const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     return ((srcLinear ? fp.linearTilingFeatures : fp.optimalTilingFeatures) & need) == need;
 }
-static VkImage n48s_scale_image2(VkFormat srcFmt, VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) {      // Metal 50: the intermediate has the PLANNED instance's plane size (pw x ph)
+static VkImage n48s_scale_image2(VkFormat srcFmt, VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) {      // The intermediate has the PLANNED instance's plane size (pw x ph)
     VkImage out = VK_NULL_HANDLE;
     pthread_mutex_lock(&N48S.smu);
     int k = -1, fr = -1;
     for (int i = 0; i < 6; i++) { if (N48S.simg[i].img != VK_NULL_HANDLE && N48S.simg[i].fmt == fmt && N48S.simg[i].w == pw && N48S.simg[i].h == ph) k = i; else if (N48S.simg[i].img == VK_NULL_HANDLE && fr < 0) fr = i; }
     if (k >= 0) { if (srcFmt == fmt || n48s_conv_src_ok(srcFmt, srcLinear)) out = N48S.simg[k].img; }
-    else if (fr >= 0 && (srcFmt == fmt ? N48S.sbad != (int)fmt : !atomic_load(&n48s_convbad))) {   // Metal 226: the refusal is remembered per format (a 10-bit format that cannot be scaled must not stop the 8-bit copies)
+    else if (fr >= 0 && (srcFmt == fmt ? N48S.sbad != (int)fmt : !atomic_load(&n48s_convbad))) {   // The refusal is remembered per format (a 10-bit format that cannot be scaled must not stop the 8-bit copies)
         VkFormatProperties fp = {0}, fps = {0}; vkGetPhysicalDeviceFormatProperties(N48R.pd, fmt, &fp); vkGetPhysicalDeviceFormatProperties(N48R.pd, srcFmt, &fps);
         const VkFormatFeatureFlags sf = srcLinear ? fps.linearTilingFeatures : fps.optimalTilingFeatures, sneed = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
                                    dneed = VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
@@ -9132,11 +9132,11 @@ static VkImage n48s_scale_image2(VkFormat srcFmt, VkFormat fmt, BOOL srcLinear, 
     return out;
 }
 static VkImage n48s_scale_image(VkFormat fmt, BOOL srcLinear, uint32_t pw, uint32_t ph) { return n48s_scale_image2(fmt, fmt, srcLinear, pw, ph); }
-// Metal 229: is the 10-bit -> ARGB8888 conversion of display surfaces allowed at all (kill file, read once per process)
+// Is the 10-bit -> ARGB8888 conversion of display surfaces allowed at all (kill file, read once per process)
 static int n48s_conv10_on(void) { static _Atomic int v = -1; int x = atomic_load(&v); if (x < 0) { x = access("/private/tmp/n48m-noconv10", F_OK) != 0; atomic_store(&v, x); } return x; }
 static void n48s_record_scaled(VkCommandBuffer cmd, N48Texture *t, VkImage si, const n48df_plan_t *pl) {
     const VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    const n48x_desc_t *const xd = n48x_desc((uint32_t)pl->inst);      // Metal 50: the planned instance's plane and slot buffer (the DP's for instance 0)
+    const n48x_desc_t *const xd = n48x_desc((uint32_t)pl->inst);      // The planned instance's plane and slot buffer (the DP's for instance 0)
     const uint32_t ppw = xd ? xd->w : N48S.pw, pph = xd ? xd->h : N48S.ph, ppitch = xd ? xd->pitch_bytes : N48S.pitch;
     n48_tex_to(cmd, t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkImageMemoryBarrier b1 = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -9160,15 +9160,15 @@ static void n48s_record_scaled(VkCommandBuffer cmd, N48Texture *t, VkImage si, c
 // Returns YES when commands were recorded. The caller guarantees [t n48IsIOS].
 static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
 static BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
-    if (write && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // Metal 153: the first write of this command buffer to the surface
-    if (!write && need && n48_is_ws() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // Metal 158: WindowServer reads a surface only when no write to it is pending
+    if (write && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // The first write of this command buffer to the surface
+    if (!write && need && n48_is_ws() && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) [cb n48RwCharge:n48rw_wait((IOSurfaceRef)[t n48UCSurface], [cb n48RwLeft])];   // WindowServer reads a surface only when no write to it is pending
     struct n48sh_e *se_ = [t n48Shadow];
-    if (se_) return n48sh_touch(cb, t, se_, need, write, endPass);   // Metal 132
+    if (se_) return n48sh_touch(cb, t, se_, need, write, endPass);
     const BOOL first = [cb n48IOFirstTouch:t];
     const n48ia_act d = [cb n48IOAlias:t need:need write:write];
     BOOL did = NO;
-    const BOOL stale213 = !first && [cb n48LinStaleTake:t];   // Metal 213: the buffer under this linear texture was written since the image was copied
-    if (d.flush && [cb n48SHFlush:d.flush endPass:endPass]) did = YES;   // Metal 132: a dirty shadow of this surface goes back to the pages first (every process, WindowServer too)
+    const BOOL stale213 = !first && [cb n48LinStaleTake:t];   // The buffer under this linear texture was written since the image was copied
+    if (d.flush && [cb n48SHFlush:d.flush endPass:endPass]) did = YES;   // A dirty shadow of this surface goes back to the pages first (every process, WindowServer too)
     if (!n48_ioalias_acts()) {
         if (d.flush) atomic_fetch_add(&N48LED.iaWsFlush, 1);
         if (d.reupload) atomic_fetch_add(&N48LED.iaWsReup, 1);
@@ -9195,7 +9195,7 @@ static BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL w
 }
 // Call OUTSIDE a render pass. needContents NO = the caller clears the whole texture, so the upload is skipped.
 static void n48_ios_usek(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write, uint32_t kind) {
-    t = [t n48Base];   // Metal 40: a view of an IOSurface texture is uploaded / written back / alias-tracked as its root
+    t = [t n48Base];   // A view of an IOSurface texture is uploaded / written back / alias-tracked as its root
     if (![t n48IsIOS]) {
         if ([t n48DispImgOnly]) {   // P6: a protected display surface has no host copy to upload or write back; it only needs to be retained and recorded as written so the D-copy reads its image
             (void)[cb n48IOFirstTouch:t];
@@ -9215,7 +9215,7 @@ static void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, 
 // OFF (13 Nov: the user's complaint was frame RATE, not stale frames, and the attempts only added work to an overloaded present path);
 // the file /private/tmp/n48m-catchup turns it on while the process runs (looked at once a second).
 #include "n48_catchup.h"
-static struct { pthread_mutex_t mu; n48cu c; dispatch_queue_t dq; uint64_t offAt, logAt; int off; uint64_t forceUntil[N48CU_INST]; } N48CU = { .mu = PTHREAD_MUTEX_INITIALIZER };   // Metal 238: forceUntil = a catch-up that must run although the switch is off
+static struct { pthread_mutex_t mu; n48cu c; dispatch_queue_t dq; uint64_t offAt, logAt; int off; uint64_t forceUntil[N48CU_INST]; } N48CU = { .mu = PTHREAD_MUTEX_INITIALIZER };   // forceUntil = a catch-up that must run although the switch is off
 static N48Texture *n48cu_tex[N48CU_INST];          // the surface of each remembered frame (under N48CU.mu)
 static N48CommandQueue *n48cu_q[N48CU_INST];       // ... and the queue its frame was committed on
 static void n48cu_b_run(int inst);
@@ -9284,7 +9284,7 @@ static void n48cu_b_run(int inst) {
     n48cu_pend p; N48Texture *t = nil; N48CommandQueue *q = nil;
     pthread_mutex_lock(&N48CU.mu);
     const uint64_t now = n48_now();
-    const int on_ = n48cu_b_on_locked(now) || (n48cu_inst_ok(inst) && now < N48CU.forceUntil[inst]);   // Metal 238: or a forced one is due
+    const int on_ = n48cu_b_on_locked(now) || (n48cu_inst_ok(inst) && now < N48CU.forceUntil[inst]);   // Or a forced one is due
     const int go = on_ && n48cu_take(&N48CU.c, inst, now, &p);
     if (go) { t = n48cu_tex[inst]; q = n48cu_q[inst]; n48cu_tex[inst] = nil; n48cu_q[inst] = nil; }
     pthread_mutex_unlock(&N48CU.mu);
@@ -9384,7 +9384,7 @@ static void n48if_drop(void *cb) {
     }
     pthread_mutex_unlock(&n48if_mu);
 }
-static int n48ser243_on(void) {   // Metal 243: decided once per process
+static int n48ser243_on(void) {   // Decided once per process
     static _Atomic int st; int v = atomic_load(&st);
     if (!v) { v = access("/private/tmp/n48m-noser243", F_OK) == 0 ? 1 : 2; atomic_store(&st, v); }
     return v == 2;
@@ -9414,9 +9414,9 @@ static BOOL n48pd_late(void) {
 - (void)n48CanonNote:(id)t { if (!t) return; if (!_canon) _canon = [NSMutableArray array]; if ([_canon indexOfObjectIdenticalTo:t] == NSNotFound) [_canon addObject:t]; }
 - (void)n48BkIn { BOOL add = NO; @synchronized (self) { if (!_bkIn) { _bkIn = YES; add = YES; } } if (add) n48bk_push(); }
 - (void)n48PdFire {
-    { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Metal 161: off the GPU
-    { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }   // Metal 160
-    [self n48PwClear];   // Metal 158: the GPU is finished with (or never got) this buffer's writes
+    { BOOL was; @synchronized (self) { was = _bkIn; _bkIn = NO; } if (was) n48bk_pop(); }   // Off the GPU
+    { dispatch_semaphore_t sw; @synchronized (self) { sw = _swSem; _swSem = nil; } if (sw) dispatch_semaphore_signal(sw); }
+    [self n48PwClear];   // The GPU is finished with (or never got) this buffer's writes
     NSArray *a; @synchronized (self) { a = _pdr; _pdr = nil; }
     for (NSArray *e in a) {
         id d = e[0]; const int k = [e[1] intValue]; const CFTimeInterval t = [e[2] doubleValue];
@@ -9436,7 +9436,7 @@ static BOOL n48pd_late(void) {
     [_iot addObject:t]; [self n48Retain:t];
     n48_led_latch();
     if ([t n48UCSurface]) {   // F3: from the first touch until the command buffer is finished with the GPU the surface is use-counted (n48UCRelease); a buffer-backed texture has no surface and no ledger entry
-        // Metal 91 (reviewer): never in a process of the OpenGL-on-Metal renderer. Its flushContext waits (IOSurfaceIsInUse -> a semaphore
+        // Never in a process of the OpenGL-on-Metal renderer. Its flushContext waits (IOSurfaceIsInUse -> a semaphore
         // signalled by its use-count-zero callback) for the target surface to be free BEFORE it commits the command buffer that draws into
         // it; our count, taken at the first touch of that still uncommitted buffer, made it wait for itself (card: OBS's graphics thread
         // parked for ever in GLDContextRec::flushContext; gone with the n48m-nousecount switch). The renderer does its own use-counting.
@@ -9450,7 +9450,7 @@ static BOOL n48pd_late(void) {
     return n48ia_touch(&_ia, sid, off, (uintptr_t)(__bridge void *)t, [t n48IOSLinear] ? 0 : 1, need ? 1 : 0, w ? 1 : 0);
 }
 - (N48Texture *)n48IOTex:(uintptr_t)key { for (N48Texture *x in _iot) if ((uintptr_t)(__bridge void *)x == key) return x; return nil; }
-// Metal 132 ---------------------------------------------------------------------------------------------------------
+// -------------------------------------------------------------------------------------------------------
 - (n48ia_act)n48IOAliasShadow:(N48Texture *)t need:(BOOL)need write:(BOOL)w {
     uint32_t sid = 0; uint64_t off = 0; [t n48AliasKey:&sid off:&off];
     return n48ia_touch(&_ia, sid, off, (uintptr_t)[t n48Shadow], 1, need ? 1 : 0, w ? 1 : 0);
@@ -9475,7 +9475,7 @@ static BOOL n48pd_late(void) {
 - (void)n48SHBump:(IOSurfaceRef)s {
     for (int i = 0; i < _nShBump; i++) if (_shBump[i] == s) return;
     if (_nShBump < 64) { _shBump[_nShBump++] = (IOSurfaceRef)CFRetain(s); return; }
-    // Metal 275: more surfaces than the list holds (a browser frame writes many tiles): bump now as well, so no write goes unseen
+    // More surfaces than the list holds (a browser frame writes many tiles): bump now as well, so no write goes unseen
     n48sh_bump(s); { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) N48LOG("Metal 275: more than 64 surfaces to bump in one command buffer: surface %u bumped at commit", (unsigned)IOSurfaceGetID(s)); }
 }
 // ok = the GPU finished this buffer (VK_SUCCESS): the shadows it synchronised equal the pages at the noted seeds; GPU writes that bypassed a shadow bump the seed.
@@ -9512,12 +9512,12 @@ static BOOL n48pd_late(void) {
     *y0 = _shR[i].y0; *y1 = _shR[i].y1; return *y1 > *y0;
 }
 - (void)n48IOUnwrite:(N48Texture *)t { [_iow removeObjectIdenticalTo:t]; }
-// Metal 200: before a twin buffer is synchronized to the CPU, the linear textures over it that this command buffer wrote are copied back to
+// Before a twin buffer is synchronized to the CPU, the linear textures over it that this command buffer wrote are copied back to
 // the buffer's video-memory copy NOW (their end-of-command-buffer write-back would come after the synchronize).
 - (void)n48TwinFlush:(N48Buffer *)b {
     for (N48Texture *x in [_iow copy]) if ([x n48HostBuf] == b && [x n48IsIOS] && ![x n48Shadow]) { n48_ios_writeback(_vk, x); n48_full_barrier(_vk); [self n48IOUnwrite:x]; }
 }
-// Metal 213 (22 Nov 2026): A BUFFER AND THE LINEAR TEXTURE OVER IT, USED IN TURN INSIDE ONE COMMAND BUFFER. A linear texture over a buffer
+// A BUFFER AND THE LINEAR TEXTURE OVER IT, USED IN TURN INSIDE ONE COMMAND BUFFER. A linear texture over a buffer
 // has its own image (path b): it was copied from the buffer at its first use in a command buffer and copied back at the END of the command
 // buffer. Geekbench 7's RAW workload does, in one command buffer: correct_brightness writes buffer B; MPS (F13V / F13H, a separable
 // 13-tap filter) reads B and writes A, both as TEXTURES; quantize reads A as a BUFFER. quantize read A's old bytes (the unfiltered,
@@ -9559,13 +9559,13 @@ static BOOL n48lin213_off(void) { static int v = -1; if (v < 0) v = access("/pri
 - (uint64_t)n48TBegin { return _tBeg; }
 - (BOOL)n48IsFrame { return _frame; }
 - (void)n48IOWritten:(N48Texture *)t {
-    t = [t n48Base];   // Metal 40: the write-back list holds roots only
+    t = [t n48Base];   // The write-back list holds roots only
     if ([_iow indexOfObjectIdenticalTo:t] == NSNotFound) [_iow addObject:t];
     if ([t n48IsIOS] && [t n48IOSRef]) _ncbw = n48cb_addsid(_cbw, _ncbw, N48CB_MAXW, IOSurfaceGetID([t n48IOSRef]));
     else if ([t n48DispImgOnly]) _ncbw = n48cb_addsid(_cbw, _ncbw, N48CB_MAXW, [t n48DispSid]);   // P6: the transaction correlation also sees protected display surfaces
 }
 - (void)n48CBRead:(N48Texture *)t { t = [t n48Base]; if (t && [t n48IsIOS] && [t n48IOSRef]) _ncbr = n48cb_addsid(_cbr, _ncbr, N48CB_MAXR, IOSurfaceGetID([t n48IOSRef])); }
-// Metal 179: Apple's OpenGL layer runs in this process (its renderer is loaded). It paces itself (it waits for its own buffers and the swap);
+// Apple's OpenGL layer runs in this process (its renderer is loaded). It paces itself (it waits for its own buffers and the swap);
 // the backlog cap of Metal 161 / 176 made Euro Truck Simulator 2's thousands of tiny command buffers a frame wait in -commit (10 % of the main thread).
 static BOOL n48_is_gl_client(void) {
     static _Atomic int st; int s = atomic_load(&st);
@@ -9573,7 +9573,7 @@ static BOOL n48_is_gl_client(void) {
     return s == 1;
 }
 // Stage 0b. -commit is stamped, logged, then handed to Metal's own implementation unchanged.
-- (void)n48Ser243 { if (!_pser && N48P.on) { @synchronized (self) { if (!_pser) _pser = n48_fence_open(); } } }   // Metal 243: first use
+- (void)n48Ser243 { if (!_pser && N48P.on) { @synchronized (self) { if (!_pser) _pser = n48_fence_open(); } } }   // First use
 - (void)commit {
     [self n48Ser243];
     _tcommit = n48_now();
@@ -9585,7 +9585,7 @@ static BOOL n48_is_gl_client(void) {
         n48cbl_line_locked("C t=%llu cb=%llu q=%#llx tid=%llu w=%s r=%s", (unsigned long long)_tcommit, (unsigned long long)_cbid, (unsigned long long)(uintptr_t)(__bridge void *)_nq, (unsigned long long)tid, w, r);
         pthread_mutex_unlock(&N48CB.mu);
     }
-    if (_iow.count && ![self n48Error] && n48pw_writer_on()) {   // Metal 158: from here until the end of this buffer its IOSurfaces carry "write pending"
+    if (_iow.count && ![self n48Error] && n48pw_writer_on()) {   // From here until the end of this buffer its IOSurfaces carry "write pending"
         for (N48Texture *t in _iow) {
             IOSurfaceRef s = [t n48UCSurface]; if (!s) continue;
             BOOL have = NO, add = NO;
@@ -9593,30 +9593,30 @@ static BOOL n48_is_gl_client(void) {
             if (add) n48pw_add(s, 1);
         }
     }
-    if (_evSig.count && !_evWait.count && !_m77Encoders && !_iot.count && !_iow.count && !_encErr && !_pdr.count && n48so_on()) {   // Metal 182: a signal-only buffer
+    if (_evSig.count && !_evWait.count && !_m77Encoders && !_iot.count && !_iow.count && !_encErr && !_pdr.count && n48so_on()) {   // A signal-only buffer
         static _Atomic uint64_t nso; const uint64_t k = atomic_fetch_add(&nso, 1) + 1;
         for (NSArray *w in _evSig) {
             n48so_add((__bridge void *)_nq, (__bridge void *)self, w[0], [w[1] unsignedLongLongValue]);
             if (k <= 5 || k % 5000 == 0) N48LOG("Metal 182: signal-only command buffer #%llu %p: event %p value %llu (queue %p)", (unsigned long long)k, (__bridge void *)self, (__bridge void *)w[0], [w[1] unsignedLongLongValue], (__bridge void *)_nq);
         }
     }
-    if (_pser && n48res230_on()) {   // Metal 230: every resource this buffer uses is busy until its fence serial completes
+    if (_pser && n48res230_on()) {   // Every resource this buffer uses is busy until its fence serial completes
         for (id o in _refs) {
             if ([o isKindOfClass:[N48Buffer class]]) [(N48Buffer *)o n48MarkBusy230:_pser];
             else if ([o isKindOfClass:[N48Texture class]]) { [(N48Texture *)o n48MarkBusy230:_pser]; id pt = [(N48Texture *)o parentTexture]; if ([pt isKindOfClass:[N48Texture class]]) [(N48Texture *)pt n48MarkBusy230:_pser]; }
         }
     }
     [super commit];
-    if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Metal 161: do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
+    if (n48bk_on() && !n48_is_gl_client()) n48bk_wait();   // Do not let this process run further ahead of the GPU than the cap (Metal 179: not for OpenGL)
 }
-// Metal 160 (20 Nov 2026): -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
+// -commitAndWaitUntilSubmitted of an application's command buffer that wrote an IOSurface returns when the GPU has
 // FINISHED it. This is the call Apple's OpenGL layer flushes with (sample of Unigine Heaven: CGLFlushDrawable -> glSwap_Exec /
 // gldPresentFramebufferData -> GLDContextRec::flushContext -> -[_MTLCommandBuffer commitAndWaitUntilSubmitted]); right after it the layer
 // swaps its window surface. On Apple's drivers "submitted" means the kernel knows the pending write and makes WindowServer's read wait
 // for it; here WindowServer read the surface before the frame was in it and showed the picture that surface held two frames ago
 // (a recording of Heaven, frames A B A A C: lol-test/../video/vana.py finds them). Metal 156 waited inside -commit, which this method
 // calls BEFORE it submits: every wait ran out. Waiting after the base implementation has returned waits for a buffer that is on the GPU.
-// At most 100 ms. Not for a buffer with a deferred -presentDrawable: (Metal 152). Off: /private/tmp/n48m-nosubmitwait.
+// At most 100 ms. Not for a buffer with a deferred -presentDrawable:. Off: /private/tmp/n48m-nosubmitwait.
 // Metal 178b: the wait is only needed for the flush that ENDS a frame (Apple's OpenGL layer: gldPresentFramebufferData -> flushContext ->
 // -commitAndWaitUntilSubmitted, then the swap). Euro Truck Simulator 2 also flushed ~800 times a second from glBufferSubData into its window
 // surface (GLDContextRec::flushResource), and waiting ~0.8 ms for each of those cost most of the frame (10 FPS). The caller is found on the
@@ -9633,7 +9633,7 @@ static BOOL n48_gl_present_caller(void) {
     }
     if (s == 2) return YES;
     void *fr[12]; const int n = backtrace(fr, 12);
-    for (int i = 1; i < n && i < 6; i++) { const uintptr_t a = (uintptr_t)fr[i], b = (uintptr_t)sym; if (a > b && a - b < 0x6F4u) return YES; }   // Metal 180: inside gldPresentFramebufferData itself (0x6F3 bytes on macOS 26.7; dladdr's nearest export also matched the internal functions after it)
+    for (int i = 1; i < n && i < 6; i++) { const uintptr_t a = (uintptr_t)fr[i], b = (uintptr_t)sym; if (a > b && a - b < 0x6F4u) return YES; }   // Inside gldPresentFramebufferData itself (0x6F3 bytes on macOS 26.7; dladdr's nearest export also matched the internal functions after it)
     return NO;
 }
 - (void)commitAndWaitUntilSubmitted {
@@ -9653,7 +9653,7 @@ static BOOL n48_gl_present_caller(void) {
         if (k <= 6 || k % 2000 == 0) N48LOG("Metal 160: submit wait #%llu: %llu us%s (total %llu ms, %llu ran out)", (unsigned long long)k, (unsigned long long)d, to ? " RAN OUT" : "", (unsigned long long)(atomic_load(&us) / 1000ull), (unsigned long long)atomic_load(&lateN));
     }
 }
-// Metal 157 (20 Nov 2026): for an application's command buffer that WROTE an IOSurface and presents no drawable through -presentDrawable:,
+// For an application's command buffer that WROTE an IOSurface and presents no drawable through -presentDrawable:,
 // "scheduled" is reported when the GPU has FINISHED it, not right after the submission. Whoever shows that surface next (Apple's OpenGL
 // layer swapping its window surface after waiting for "scheduled", a scheduled handler that presents, another process) acts on that
 // notification, and on Apple's drivers the kernel then makes the reader wait for the pending write. Here nothing does: with the GPU busy
@@ -9662,8 +9662,8 @@ static BOOL n48_gl_present_caller(void) {
 // has returned, so every wait ran into its 60 ms limit (smooth, but a few frames a second). Off: /private/tmp/n48m-earlyschedule.
 - (BOOL)n48LateSchedule {
     static _Atomic int st; int v = atomic_load(&st);
-    // Metal 158: OFF unless /private/tmp/n48m-lateschedule exists. Card: Heaven was fast again with it but still jumped back (the OpenGL layer does not wait for "scheduled"); the reader-side wait of Metal 158 replaces it.
-    // Metal 244 (3 Dec 2026): ON by default in a Chromium GPU process (argument --type=gpu-process: Chrome, Edge, every Electron app).
+    // OFF unless /private/tmp/n48m-lateschedule exists. Card: Heaven was fast again with it but still jumped back (the OpenGL layer does not wait for "scheduled"); the reader-side wait of Metal 158 replaces it.
+    // ON by default in a Chromium GPU process (argument --type=gpu-process: Chrome, Edge, every Electron app).
     // Chromium hands its window surface to the browser process (and so to WindowServer) as soon as -waitUntilScheduled returns (ANGLE's
     // eglWaitUntilWorkScheduledANGLE, Dawn's WaitForCommandsToBeScheduled); on Apple's drivers the kernel then orders WindowServer's read
     // behind the pending write. Here nothing did: typed text and opened menus in Electron apps (Claude, 3 Dec 2026) vanished for a moment and
@@ -9745,9 +9745,9 @@ static BOOL n48_gl_present_caller(void) {
     _dslot = -1; _nq = q; _rps = [NSMutableArray array]; _fbs = [NSMutableArray array]; _refs = [NSMutableArray array]; _pools = [NSMutableArray array];
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = [_nq pool],
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
-    pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;   // Metal 178: the pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
+    pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;   // The pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
     VkResult vr = VK_SUCCESS;
-    if (!(n48b_on() && (_vk = [_nq n48TakeCB]))) {   // Metal 179: a kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
+    if (!(n48b_on() && (_vk = [_nq n48TakeCB]))) {   // A kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
         pthread_mutex_lock(plk_);
         vr = vkAllocateCommandBuffers(N48R.dev, &ai, &_vk);
         pthread_mutex_unlock(plk_);
@@ -9757,14 +9757,14 @@ static BOOL n48_gl_present_caller(void) {
     vr = vkBeginCommandBuffer(_vk, &bi);
     if (vr != VK_SUCCESS) { N48LOG("vkBeginCommandBuffer = %d", vr); return nil; }
     _tBeg = n48_now();
-    // Metal 239: in WindowServer every command buffer starts with a full barrier (all earlier commands on the queue, all memory). A texture
+    // In WindowServer every command buffer starts with a full barrier (all earlier commands on the queue, all memory). A texture
     // already in the layout a pass wants gets no barrier from n48_tex_to, so a command buffer that SAMPLES a surface the previous one
     // RENDERED could start reading while the GPU still wrote it. RX 9060 XT tester (3 Dec 2026, rc6e): every on-screen frame is CoreDisplay's
     // final pass reading the working surface the composite command buffer drew ~0.25 ms before it was committed (GPU clock capped, each
     // command buffer ~3.8 ms): the glass strips drawn last at the top (menu bar, browser tab strip) went missing for one refresh.
     // Off (looked at once a second): /private/tmp/n48m-nohead239.
     if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); atomic_fetch_add(&n48s_head239_n, 1); }
-    // Metal 243 (3 Dec 2026): the fence serial is taken at the command buffer's FIRST USE (an encoder, an event, a present, commit), not at
+    // The fence serial is taken at the command buffer's FIRST USE (an encoder, an event, a present, commit), not at
     // its creation. The pool reuses freed memory, descriptor pools and host imports only when every serial opened before the free has
     // closed, and a command buffer that is created and then left alone kept its serial open for as long as it lived. Dawn (WebGPU, and
     // Chromium's own Graphite compositor) keeps ONE not-yet-committed command buffer per device at all times; a WebGPU device that goes idle
@@ -9779,14 +9779,14 @@ static BOOL n48_gl_present_caller(void) {
     return self;
 }
 - (void)dealloc {
-    free(_rset); _rset = NULL;   // Metal 187
+    free(_rset); _rset = NULL;
     // Metal 51 BEGIN dealloc_lock: private M4 pool free cannot race deferred replay/finalization.
     NSRecursiveLock *m4PoolLock = n48_m4_pool_lock(_nq); [m4PoolLock lock];
     // Metal 51 END dealloc_lock
     [self n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // native retention precedes releasing any command-buffer source/reference
-    if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Metal 132: never completed (or never submitted): record nothing, release the retained surfaces
-    if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // Metal 158: a committed buffer that never reached its end
-    if (_bkIn) { _bkIn = NO; n48bk_pop(); }   // Metal 161
+    if (_nShBump || _nShSeed) [self n48SHComplete:NO];   // Never completed (or never submitted): record nothing, release the retained surfaces
+    if (_nPw) { for (int i = 0; i < _nPw; i++) { n48pw_add(_pwS[i], -1); CFRelease(_pwS[i]); } _nPw = 0; }   // A committed buffer that never reached its end
+    if (_bkIn) { _bkIn = NO; n48bk_pop(); }
     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
     if (N48R.ok) {
@@ -9799,8 +9799,8 @@ static BOOL n48_gl_present_caller(void) {
         for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
         for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
-        if (_fence && !_fbox) vkDestroyFence(N48R.dev, _fence, NULL);   // Metal 178: a batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
-        if (_vk && _nq && !(n48b_on() && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Metal 179: kept when the GPU is done with it (or it never went there)
+        if (_fence && !_fbox) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
+        if (_vk && _nq && !(n48b_on() && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
     }
     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
     [m4PoolLock unlock];
@@ -9820,7 +9820,7 @@ N48_DNR(N48CommandBuffer)
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v { [self encodeWaitForEvent:e value:v timeout:60000]; }
 - (void)encodeWaitForEvent:(id)e value:(uint64_t)v timeout:(uint32_t)ms {
     [self n48Ser243];
-    // Metal 183 (22 Nov 2026): a wait that THIS buffer's own earlier -encodeSignalEvent: satisfies is GPU order inside the buffer, not a
+    // A wait that THIS buffer's own earlier -encodeSignalEvent: satisfies is GPU order inside the buffer, not a
     // wait before the submission. MoltenVK encodes vkCmdSetEvent / vkCmdWaitEvents of one Vulkan command buffer this way (Euro Truck
     // Simulator 2 entering the world: four new VkEvents a frame, set then waited in the same buffer). Waiting for them before vkQueueSubmit
     // waited for a signal that only this buffer's completion gives: the queue hung, then the buffer failed after 60 s (DEVICE_LOST in the
@@ -9839,7 +9839,7 @@ N48_DNR(N48CommandBuffer)
             return;
         }
     }
-    if (n48if_on()) n48_full_barrier(_vk);   // Metal 184: the place where a GPU-ordered wait takes effect
+    if (n48if_on()) n48_full_barrier(_vk);   // The place where a GPU-ordered wait takes effect
     if (!_evWait) _evWait = [NSMutableArray array];
     [_evWait addObject:@[ e, @(v), @(ms) ]]; [self n48Retain:e];
 }
@@ -9848,7 +9848,7 @@ N48_DNR(N48CommandBuffer)
     for (NSArray *w in _evWait) {
         id e = w[0]; uint64_t v = [w[1] unsignedLongLongValue]; uint32_t ms = [w[2] unsignedIntValue];
         if (![e respondsToSelector:@selector(waitUntilSignaledValue:timeoutMS:)]) { if (err) *err = n48_err(56, @"encodeWaitForEvent: the event cannot be waited on from the CPU"); return NO; }
-        if (n48if_on() && [(id<MTLSharedEvent>)e signaledValue] < v && n48if_has(e, v)) {   // Metal 184: the signal is already on the GPU, earlier in queue order
+        if (n48if_on() && [(id<MTLSharedEvent>)e signaledValue] < v && n48if_has(e, v)) {   // The signal is already on the GPU, earlier in queue order
             static _Atomic uint64_t ngpu; const uint64_t k = atomic_fetch_add(&ngpu, 1) + 1;
             if (k <= 5 || k % 10000 == 0) N48LOG("Metal 184: wait #%llu for value %llu left to the GPU (its signal is already submitted)", (unsigned long long)k, (unsigned long long)v);
             continue;
@@ -9856,14 +9856,14 @@ N48_DNR(N48CommandBuffer)
         uint64_t t0 = n48_now();
         BOOL ok;
         if (!n48so_on()) ok = [(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:ms];
-        else {   // Metal 182: in slices; between them a promise of a later signal-only buffer of this queue may release the wait
+        else {   // In slices; between them a promise of a later signal-only buffer of this queue may release the wait
             ok = NO; BOOL said = NO; uint64_t lim = (uint64_t)ms * 1000000ull;
             for (;;) {
                 const uint64_t el = n48_now() - t0;
                 if (el >= lim) break;
                 uint64_t sl = el < 100000000ull ? 5 : 20; if ((lim - el) / 1000000ull < sl) sl = (lim - el) / 1000000ull + 1;
                 if ([(id<MTLSharedEvent>)e waitUntilSignaledValue:v timeoutMS:(uint32_t)sl]) { ok = YES; break; }
-                if (n48if_on() && n48if_has(e, v)) { ok = YES; break; }   // Metal 184: the signal reached the GPU meanwhile (another queue's thread)
+                if (n48if_on() && n48if_has(e, v)) { ok = YES; break; }   // The signal reached the GPU meanwhile (another queue's thread)
                 const uint64_t pv = n48so_take((__bridge void *)_nq, e, v);
                 if (pv) {
                     if ([(id<MTLSharedEvent>)e signaledValue] < pv) [(id<MTLSharedEvent>)e setSignaledValue:pv];
@@ -9885,7 +9885,7 @@ N48_DNR(N48CommandBuffer)
     return YES;
 }
 - (void)n48SignalEvents {
-    if (n48if_on()) n48if_drop((__bridge void *)self);   // Metal 184
+    if (n48if_on()) n48if_drop((__bridge void *)self);
     for (NSArray *w in _evSig) {
         id e = w[0];
         const uint64_t sv = [w[1] unsignedLongLongValue];
@@ -9901,17 +9901,17 @@ N48_DNR(N48CommandBuffer)
 - (id)device { return [_nq device]; }
 - (VkFence)fence { return _fence; }
 - (void)setFence:(VkFence)f { _fence = f; }
-- (void)n48SetFenceBox:(id)box fence:(VkFence)f { _fbox = box; _fence = f; }   // Metal 178
-// Metal 178: may this command buffer wait in a batch? Only when nothing outside this process's GPU order depends on WHEN it is submitted.
+- (void)n48SetFenceBox:(id)box fence:(VkFence)f { _fbox = box; _fence = f; }
+// May this command buffer wait in a batch? Only when nothing outside this process's GPU order depends on WHEN it is submitted.
 - (BOOL)n48Batchable {
-    if (_encErr || _schedH || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;   // Metal 180: _schedH (MoltenVK presents its drawable from a scheduled handler)
+    if (_encErr || _schedH || _iot.count || _iow.count || _evWait.count || _evSig.count || _dslot >= 0 || _dcrc || _cuIs || _frame || _ndw || _nPw || _swSem || _dpTicket || _nShBump || _nShSeed) return NO;   // _schedH (MoltenVK presents its drawable from a scheduled handler)
     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
     return r;
 }
-- (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Metal 180: whoever waits for "scheduled" is told at once (never batched)
+- (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Whoever waits for "scheduled" is told at once (never batched)
 - (BOOL)n48Waited214 { return _waited214; }
 - (void)n48SetWaited214 { _waited214 = YES; }
-static void n48b_wait_mark(N48CommandBuffer *cb) {   // Metal 214
+static void n48b_wait_mark(N48CommandBuffer *cb) {
     if (atomic_load(&N48B.state) != 1) return;
     pthread_mutex_lock(&N48B.mu); [cb n48SetWaited214]; n48b_flush_locked(N48B_WAIT); pthread_mutex_unlock(&N48B.mu);
 }
@@ -9920,7 +9920,7 @@ static void n48b_wait_mark(N48CommandBuffer *cb) {   // Metal 214
 - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb {
     [_rps addObject:[NSValue valueWithPointer:(void *)rp]]; [_fbs addObject:[NSValue valueWithPointer:(void *)fb]];
 }
-// Metal 187: an object already in _refs (which only grows until -dealloc) is not added again: the pointer set below skips the NSMutableArray
+// An object already in _refs (which only grows until -dealloc) is not added again: the pointer set below skips the NSMutableArray
 // insert and n48_heap_note_reference (class checks; it only sets a flag) for the same texture / buffer bound by draw after draw.
 // Off: /private/tmp/n48m-noretaindedupe (latched per process).
 static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&st); if (!v) { v = access("/private/tmp/n48m-noretaindedupe", F_OK) == 0 ? 2 : 1; atomic_store(&st, v); } return v == 1; }
@@ -9950,7 +9950,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     }
 } // non-consuming: an early timeout callback and a later successful fence share one exact ticket
 - (void)n48DispDone:(VkResult)r {
-    [self n48SHComplete:r == VK_SUCCESS];   // Metal 132: shadow seeds / seed bumps of this buffer (every completion and failure passes here, before the application's completion handlers)
+    [self n48SHComplete:r == VK_SUCCESS];   // Shadow seeds / seed bumps of this buffer (every completion and failure passes here, before the application's completion handlers)
     [self n48DpRetainUnknown:r]; // before completion handlers can release sources; serial queue still owns the ticket
     int s = _dslot; if (s < 0) return; _dslot = -1;
     // Metal 54 BEGIN catchup_done: a cancelled catch-up (a newer frame of this display was dropped meanwhile) completes as a stale frame: slot released, nothing shown
@@ -9986,7 +9986,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (_cuIs && _dslot >= 0) _dseq = _cuSeq;
     // Metal 54 END catchup_seq
     if (_dslot >= 0 && (_dsid || _dcid)) { pthread_mutex_lock(&N48S.mu); n48df_t *const dsm = n48x_desc((uint32_t)_dinst) ? &N48XI(_dinst).sm : &N48S.sm; if (_dsid) n48df_submit(dsm, _dslot, _dsid, _dseq); n48df_chain_submit(dsm, _dslot, _dcid, _dbid); pthread_mutex_unlock(&N48S.mu); }   // #12: only frames WITH a slot supersede earlier ones
-    // Metal 238: this frame got no slot. A frame of the SAME surface still in flight (submitted before this one) shows the surface before this
+    // This frame got no slot. A frame of the SAME surface still in flight (submitted before this one) shows the surface before this
     // command buffer's passes: it is superseded like under n48df_submit, and the finished surface is shown by a forced catch-up.
     if (_dslot < 0 && _dropSid && !_cuIs) {
         int n = 0;
@@ -10001,7 +10001,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (_ended) return _encErr == nil;
     _ended = YES;
     if (_encErr) { if (err) *err = _encErr; return NO; }   // never submit a command buffer whose encoding failed
-    // Metal 162 (20 Nov 2026): a texture that can be SAMPLED is left in its sampled layout at the end of every command buffer that used it as
+    // A texture that can be SAMPLED is left in its sampled layout at the end of every command buffer that used it as
     // an attachment. The layout of an image is tracked once per texture, at ENCODING time, while the GPU runs the buffers in COMMIT order.
     // A renderer that encodes its passes on several threads (Rise of the Tomb Raider: two task-queue threads plus the submitting one) can
     // encode "sample the shadow / depth texture" before "render into it" although the render comes first on the GPU: the sampling pass then
@@ -10027,7 +10027,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         }
         _canon = nil;
     }
-    {   // Metal 132: a shadow is written back once per buffer (several textures may share it); a GPU write that bypassed a shadow bumps the surface's seed at completion
+    {   // A shadow is written back once per buffer (several textures may share it); a GPU write that bypassed a shadow bumps the surface's seed at completion
         struct n48sh_e *done[16]; int nd_ = 0;
         for (N48Texture *t in _iow) {
             struct n48sh_e *e = [t n48Shadow];
@@ -10036,7 +10036,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
                 if (seen) continue;
                 if (nd_ < 16) done[nd_++] = e;
                 int32_t y0_ = 0, y1_ = 0;
-                if (e->disp) {   // Metal 272: the pages of a display surface are brought up to date at most once every N48D272_WB_NS (whole surface: skipped frames' rows are not tracked)
+                if (e->disp) {   // The pages of a display surface are brought up to date at most once every N48D272_WB_NS (whole surface: skipped frames' rows are not tracked)
                     const uint64_t now_ = n48_now();
                     if (now_ - e->wbNs < N48D272_WB_NS) { e->dirty = 1; atomic_fetch_add(&n48d272_wbSkips, 1); continue; }
                     e->wbNs = now_; e->dirty = 0; atomic_fetch_add(&n48d272_wbDone, 1);
@@ -10044,7 +10044,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
                     continue;
                 }
                 if ([self n48SHRange:e y0:&y0_ y1:&y1_]) {
-                    const uint32_t why_ = [self n48SHWhy:e];   // Metal 134: why a whole surface went back (diagnostic counters)
+                    const uint32_t why_ = [self n48SHWhy:e];   // Why a whole surface went back (diagnostic counters)
                     if (y1_ - y0_ >= (int32_t)e->h) atomic_fetch_add(why_ & 1u ? &N48SH.wbUntracked : why_ & 2u ? &N48SH.wbClear : why_ & 4u ? &N48SH.wbNoEntry : &N48SH.wbDrawFull, 1);
                     n48sh_writeback_rows(_vk, t, y0_, y1_); [self n48SHSeed:e seed:IOSurfaceGetSeed(e->owner)];
                 }
@@ -10052,7 +10052,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             }
             n48_ios_writeback(_vk, t);
             IOSurfaceRef ws_ = [t n48IOSRef];
-            if (ws_ && n48sh_bump_size(ws_)) {   // Metal 275: from 4 MiB (WindowServer's smallest shadow), was this process's own minimum
+            if (ws_ && n48sh_bump_size(ws_)) {   // From 4 MiB (WindowServer's smallest shadow), was this process's own minimum
                 n48sh_latch();
                 if (N48SH.on || n48b275_on()) {
                     [self n48SHBump:ws_];
@@ -10078,26 +10078,26 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         if (dt) {
             _frame = YES; _cbcls = n48df_class(dmask) + 1; _cbdsid = [dt n48DispSid];
             BOOL imgsrc = [dt n48DispImgOnly];   // P6: a protected display surface: copy from its VkImage
-            uint32_t pgen = 0;   // Metal 49: the instance-geometry generation of the size gate
+            uint32_t pgen = 0;   // The instance-geometry generation of the size gate
             int pinst = 0, ptent = 0;   // bundle 13/15: the instance this frame is PLANNED for (0 = the DP, 1 = the monitor A, 2 = the monitor B) and whether the plan is only tentative (unknown surface: instance 0 only)
             BOOL take = n48s_disp_account(dmask, [dt n48DispSid], dfns, atomic_fetch_add(&N48S.cbno, 1) + 1, dwr, &pinst, &ptent, &pgen);   // native #12 P1/P2/D1: only a presentable frame takes a slot
-            if (take) n48p274_pace(pinst);   // Metal 274: at most one present per 6 ms per display
+            if (take) n48p274_pace(pinst);   // At most one present per 6 ms per display
             n48df_plan_t pl; pl.slot = -1; pl.inst = 0; pl.tent = 0;
             const n48x_desc_t *const pxd = n48x_desc((uint32_t)pinst);   // bundle 15: the planned instance's geometry (the DP's plane for instance 0)
             const uint32_t gw_ = pxd ? pxd->w : N48S.pw, gh_ = pxd ? pxd->h : N48S.ph, gp_ = pxd ? pxd->pitch_bytes : N48S.pitch;
             // bundle 17 (R-B1): the width / height check applies to EVERY frame, not only the image-sourced ones; a buffer-sourced frame (the surface's pages) also needs bytes-per-row == the plan's pitch (the copy reads pitch*height bytes of the surface)
-            // Metal 44: a DP surface larger than the plane (same aspect, at most 2x): downsized into the slot from its VkImage. The intermediate image is found BEFORE a slot is taken.
-            // Metal 50: the same for an HDMI-class instance, against ITS plane (gw_ x gh_ is the planned instance's geometry)
+            // A DP surface larger than the plane (same aspect, at most 2x): downsized into the slot from its VkImage. The intermediate image is found BEFORE a slot is taken.
+            // The same for an HDMI-class instance, against ITS plane (gw_ x gh_ is the planned instance's geometry)
             const BOOL scaled = N48S.scaleOn && n48x_dp_scaled_ok(gw_, gh_, (uint32_t)[dt width], (uint32_t)[dt height], (uint32_t)[dt width] * 4u) && (imgsrc || [dt n48IOSBytesPerRow] == [dt width] * 4u);
             VkImage simg = VK_NULL_HANDLE;
-            // Metal 229: an 'l10r' display surface goes into its slot as ARGB8888 (one converting blit into an ARGB8888 intermediate, then the usual copy) unless it is the DP's
+            // An 'l10r' display surface goes into its slot as ARGB8888 (one converting blit into an ARGB8888 intermediate, then the usual copy) unless it is the DP's
             // frame in HDR mode. Reasons: the kernel scans the DP plane as format 8 during every rate operation (the boot's 160 Hz round: a 10-bit login screen showed false
             // colours for its ~2.7 s), and the planes of the other instances have no 10-bit format at all. No intermediate / no blit features: exactly Metal 228's copy.
             const BOOL l10_ = [dt n48DispPF] == N48S_FOURCC_L10R;
             const VkFormat vf_ = [dt vkFormat];   // the blit converts only from a real 10-bit view (a BGRA8 view of the surface would copy the bits unchanged)
-            // Metal 277: on the DP the 10-bit frame goes raw whenever the kernel says so (HDR or not); ARGB8888 under a format hold, as in 229
+            // On the DP the 10-bit frame goes raw whenever the kernel says so (HDR or not); ARGB8888 under a format hold, as in 229
             // outside HDR when the switch file is there or the kernel does not answer. The other monitors: always ARGB8888 (no 10-bit plane there).
-            if (pinst == N48X_PLAN_DP) n48s_vivid278();   // Metal 278
+            if (pinst == N48X_PLAN_DP) n48s_vivid278();
             BOOL conv = NO;
             if (l10_ && n48s_conv10_on()) {
                 if (pinst != N48X_PLAN_DP) conv = YES;
@@ -10131,12 +10131,12 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
             if (take) {
                 if (sl >= 0) { if (_cuIs) _cuPlanned = YES; else n48cu_b_taken(pinst); }
                 else if (_cuIs) { _cuPlanned = YES; n48cu_b_unplanned(self, YES); }
-                else { n48cu_b_note(pinst, dt, dmask, _nq); _dropSid = [dt n48DispSid]; _dropMask = dmask; _dropInst = pinst; _dropTex = dt; }   // Metal 238
+                else { n48cu_b_note(pinst, dt, dmask, _nq); _dropSid = [dt n48DispSid]; _dropMask = dmask; _dropInst = pinst; _dropTex = dt; }
             }
             // Metal 54 END catchup_finish
-            if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);   // Metal 125
+            if (take && n48pe_tl_waited) n48cbl_wait(_cbid, n48pe_tl_waited, sl);
             if (sl >= 0) { n48_full_barrier(_vk); if (blit_) n48s_record_scaled(_vk, dt, simg, &pl); else if (imgsrc) n48s_record_copy_img(_vk, dt, &pl); else n48s_record_copy(_vk, [dt n48DispBuf], &pl); n48_full_barrier(_vk); if (pl.inst == 0 && n48cbl_on()) n48lum_record(_vk, sl); _dslot = sl; _dinst = pl.inst; _dcls = n48df_class(dmask); _dcid = pl.id; _dbid = pl.baseid; _dsid = [dt n48DispSid];
-                if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // Metal 225: what this DP slot now holds
+                if (pl.inst == 0 && sl < (int)N48N_SCAN_MAX_SLOTS) {   // What this DP slot now holds
                     const uint8_t f = (l10_ && !conv) ? 10 : 8;   // the surface's own code (the one classified), not the view format; Metal 229: 8 when the copy converted it
                     if (atomic_exchange(&n48s_slotfmt[sl], f) != f) { static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 16) N48LOG("scanout: DP slot %d now holds %s (display surface %u)", sl, f == 10 ? "ARGB2101010 (10 bpc)" : "ARGB8888", [dt n48DispSid]); }
                 } }
@@ -10150,7 +10150,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (r != VK_SUCCESS) { [self n48DispDone:r]; if (err) *err = n48_err(55, [NSString stringWithFormat:@"vkEndCommandBuffer = %d", r]); return NO; }
     return YES;
 }
-// Metal 130 (17 Nov 2026, OBS 4K60 through Apple's GL-on-Metal renderer, which gives EVERY render pass a visibility result buffer): a sample of OBS showed 38 % of its
+// (OBS 4K60 through Apple's GL-on-Metal renderer, which gives EVERY render pass a visibility result buffer) a sample of OBS showed 38 % of its
 // graphics thread inside vkCreateQueryPool below (a kernel buffer create + address map per pool) and its serial completion queue 61 % inside vkDestroyQueryPool (-dealloc),
 // so every waitUntilCompleted (glMapBuffer of OBS's readback buffers) waited ~10 ms behind pool destruction. Occlusion query pools are now KEPT: a command buffer whose
 // fence has signalled (or that was never submitted) hands its pools to this list at dealloc and n48OccNew takes one from it before it creates one. Nothing else changes:
@@ -10184,7 +10184,7 @@ static BOOL n48qp_give(VkQueryPool q) {   // NO: the list is full (or off); the 
     if (N48R.occOK) {
         if (!_qpCur || _qpUsed + N48OCC_MAXQ > 2 * N48OCC_MAXQ) {
             VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 2 * N48OCC_MAXQ };
-            VkQueryPool np = n48qp_take(); VkResult r = np != VK_NULL_HANDLE ? VK_SUCCESS : vkCreateQueryPool(N48R.dev, &qi, NULL, &np);   // Metal 130: a kept pool first
+            VkQueryPool np = n48qp_take(); VkResult r = np != VK_NULL_HANDLE ? VK_SUCCESS : vkCreateQueryPool(N48R.dev, &qi, NULL, &np);   // A kept pool first
             if (r == VK_SUCCESS) { if (!_qpools) _qpools = [NSMutableArray array]; [_qpools addObject:[NSValue valueWithPointer:(void *)np]]; _qpCur = np; _qpUsed = 0; }
             else { N48LOG("occlusion: vkCreateQueryPool = %d: this pass answers visible", r); _qpCur = VK_NULL_HANDLE; }
         }
@@ -10223,7 +10223,7 @@ static BOOL n48qp_give(VkQueryPool q) {   // NO: the list is full (or off); the 
     }
     [_ojb removeAllObjects];
 }
-// Metal 185 (22 Nov 2026): the kept VkCommandBuffer is reset HERE, on the completion thread, as soon as the GPU is done with it. Before,
+// The kept VkCommandBuffer is reset HERE, on the completion thread, as soon as the GPU is done with it. Before,
 // vkBeginCommandBuffer reset it when the next MTLCommandBuffer was made, on the application's thread: Euro Truck Simulator 2's main
 // thread (MoltenVK makes its command buffers there) spent 19 % in radv_reset_cmd_buffer -> radv_amdgpu_winsys_bo_destroy. A reset buffer
 // is in the initial state, so the begin does no reset. Under the queue's pool lock, as allocation and freeing. Off: /private/tmp/n48m-nobgreset.
@@ -10232,7 +10232,7 @@ static BOOL n48_bgreset_on(void) {
     if (!s) { s = access("/private/tmp/n48m-nobgreset", F_OK) == 0 ? 2 : 1; atomic_store(&st, s); }
     return s == 1;
 }
-// Metal 207 (22 Nov 2026): a COMPLETED command buffer holds no GPU resources, as in Metal, even while the application keeps it.
+// A COMPLETED command buffer holds no GPU resources, as in Metal, even while the application keeps it.
 // Before, its descriptor pools (80 KiB of GTT each) and its upload ring / referenced resources were released only at -dealloc. Geekbench 7
 // (and MPSGraph) keep every command buffer of a run for its timestamps: after ~2000 of them `radv/amdgpu: Failed to allocate a buffer`
 // (81920 B, GTT), "vkCreateDescriptorPool = -2", a nil -commandBuffer, and MPSGraph crashed on the nil it got back (22 Nov 13:10).
@@ -10261,7 +10261,7 @@ static BOOL n48_earlyfree_on(void) {
 }
 - (void)n48PoolDone {
     _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
-    if (N48R.ok && _pools.count && n48_earlyfree_on()) {   // Metal 207: back to the free list now, not at -dealloc
+    if (N48R.ok && _pools.count && n48_earlyfree_on()) {   // Back to the free list now, not at -dealloc
         for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }
         [_pools removeAllObjects]; _pool = VK_NULL_HANDLE;
         static _Atomic uint64_t nEarly; const uint64_t k = atomic_fetch_add(&nEarly, 1) + 1;
@@ -10291,7 +10291,7 @@ static BOOL n48_earlyfree_on(void) {
             VkDescriptorPoolSize sz[8] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
                                            { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
             VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
-            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Metal 180: texture buffers for every application
+            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Texture buffers for every application
             VkDescriptorPool reuse_ = n48_dp_take();   // P1: a fence-cleared, reset pool of an earlier command buffer (VK_NULL_HANDLE when OFF)
             if (reuse_) _pool = reuse_;
             else {
@@ -10342,10 +10342,10 @@ static BOOL n48_earlyfree_on(void) {
     return YES;
 }
 // Writes the descriptors of one stage's set from the encoder's bound state (see the binding-model comment).
-// Metal 210: kill file /private/tmp/n48m-nowb210 (read once): misaligned compute bindings are again input-only copies.
-// Metal 280 (6 Dec 2026): Photoshop text appeared only in parts of the canvas and vanished where it was moved. A dispatch binds the same
+// Kill file /private/tmp/n48m-nowb210 (read once): misaligned compute bindings are again input-only copies.
+// Photoshop text appeared only in parts of the canvas and vanished where it was moved. A dispatch binds the same
 // buffer at several byte offsets that are not multiples of 4 (glyph / mask bytes); each such binding is an aligned copy of [offset, end)
-// written back after the dispatch (Metal 210). The copy of a binding the shader only READS still held the bytes from before the dispatch,
+// written back after the dispatch. The copy of a binding the shader only READS still held the bytes from before the dispatch,
 // and its write-back (the whole tail of the buffer) overwrote what the dispatch had just written through another binding of that buffer.
 // Now only bindings the shader may write are written back: the translator decorates every buffer its body never writes NonWritable.
 // A module without the decoration (older cache) is treated as written, as before. Kill file /private/tmp/n48m-nowr280 (read once).
@@ -10362,11 +10362,11 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
     [_wb210 removeAllObjects];
 }
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm {
-    if (!strcmp(nm, "compute")) [_wb210 removeAllObjects];   // Metal 210: only this dispatch's copies are written back
+    if (!strcmp(nm, "compute")) [_wb210 removeAllObjects];   // Only this dispatch's copies are written back
     if (!n48_rt_fill(self,set,pb,n,st)) return NO; // M72
     enum { MAXW = 96, MAXI = 640 };
     if (n > MAXW) { [self n48Fail:[NSString stringWithFormat:@"%s stage has %u descriptors (> %d)", nm, n, MAXW]]; return NO; }
-    VkWriteDescriptorSet w[MAXW]; VkDescriptorBufferInfo bi[MAXI]; VkDescriptorImageInfo ii[MAXI]; VkBufferView bv[MAXI]; uint32_t nbi = 0, nii = 0; __unsafe_unretained id dev = _devU; if (!dev) { _devU = [self device]; dev = _devU; }   // Metal 189
+    VkWriteDescriptorSet w[MAXW]; VkDescriptorBufferInfo bi[MAXI]; VkDescriptorImageInfo ii[MAXI]; VkBufferView bv[MAXI]; uint32_t nbi = 0, nii = 0; __unsafe_unretained id dev = _devU; if (!dev) { _devU = [self device]; dev = _devU; }
     for (uint32_t i = 0; i < n; i++) {
         const N48PB *p = &pb[i];
         if (p->count > MAXI - nbi || p->count > MAXI - nii) { [self n48Fail:[NSString stringWithFormat:@"%s binding %u: too many array descriptors", nm, p->binding]]; return NO; }
@@ -10394,7 +10394,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 if (!b) { N48LOG("WARN %s buffer(%u) is used by the shader but was never bound: zero-filled dummy", nm, ix); b = n48_dummy_buffer(dev); off = 0; }
                 if (!b) { [self n48Fail:@"no dummy buffer"]; return NO; }
                 if (align && off % align) {
-                    // Metal 155 (20 Nov 2026): Metal accepts any byte offset for a buffer binding, Vulkan only multiples of the device's alignment (4).
+                    // Metal accepts any byte offset for a buffer binding, Vulkan only multiples of the device's alignment (4).
                     // Apple's OpenGL layer binds client vertex / index data where the application put it: Unigine Heaven's first frames bound
                     // "compute buffer(0)" at offset 38190, the command buffer was failed and nothing was drawn. The bytes from the offset to the
                     // end of the buffer are now bound through an aligned copy: in a compute encoder a GPU copy recorded right here (exact, the
@@ -10413,7 +10413,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                                 const VkBufferCopy rg = { .srcOffset = off, .dstOffset = 0, .size = n_ };
                                 vkCmdCopyBuffer(_vk, [b vkBuffer], [cb_ vkBuffer], 1, &rg); n48_full_barrier(_vk);
                                 done = YES;
-                                // Metal 210 (22 Nov 2026): what the kernel writes into the copy goes back to the application's buffer after the
+                                // What the kernel writes into the copy goes back to the application's buffer after the
                                 // dispatch. MPSGraph concatenates float16 tensors by writing the second input at an odd half offset (13 channels
                                 // = byte offset 26): its output was lost and the region kept old / uninitialised bytes (NaN; lol-test/mlcat).
                                 if (!n48wb210_off() && (p->wr || n48wr280_off())) { if (!_wb210) _wb210 = [NSMutableArray array]; [_wb210 addObject:@[ cb_, b, @(off), @(n_) ]]; }
@@ -10447,7 +10447,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
             }
             break;
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: {
-            if (n48_is_ws() || p->binding < 32 || p->binding >= 160 || p->count > 160-p->binding) { [self n48Fail:@"invalid texel-buffer binding"]; return NO; }   // Metal 180: not only OpenGL
+            if (n48_is_ws() || p->binding < 32 || p->binding >= 160 || p->count > 160-p->binding) { [self n48Fail:@"invalid texel-buffer binding"]; return NO; }   // Not only OpenGL
             w[i].pTexelBufferView=&bv[nbi];
             for (uint32_t k=0;k<p->count;k++) {
                 N48Texture *t=st->tex[p->binding-32+k]; bv[nbi]=[t n48GLBufferView];
@@ -10474,7 +10474,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
             w[i].pImageInfo = &ii[nii];
             for (uint32_t k = 0; k < p->count; k++) {
                 uint32_t ix = p->binding - 480 + k; N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
-                if (!t) {   // Metal 232: Metal lets a kernel declare writable textures it never touches (ANGLE's 3D mipmap kernel binds only the levels that exist):
+                if (!t) {   // Metal lets a kernel declare writable textures it never touches (ANGLE's 3D mipmap kernel binds only the levels that exist):
                             // the slot gets another storage texture bound to the same dispatch as a stand-in (never written: the shader guards it). No stand-in: refused as before.
                     for (uint32_t j = 0; j < n && !t; j++) {
                         if (pb[j].type != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE || pb[j].embedded.kind) continue;
@@ -10484,7 +10484,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 }
                 if (!t) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is used by the shader but was never bound", nm, ix]]; return NO; }
                 if ([t n48IsBC]) { [self n48Fail:@"BC textures cannot be storage images"]; return NO; }
-                if ([t n48Samples] > 1) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is a %lu-sample texture: a multisample texture cannot be written by a shader here (it has no storage usage)", nm, ix, (unsigned long)[t n48Samples]]]; return NO; }   // Metal 39
+                if ([t n48Samples] > 1) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is a %lu-sample texture: a multisample texture cannot be written by a shader here (it has no storage usage)", nm, ix, (unsigned long)[t n48Samples]]]; return NO; }
                 [self n48Retain:t];
                 ii[nii++] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, [t n48AttViewLevel:0], VK_IMAGE_LAYOUT_GENERAL };   // storage images: single-level, identity-swizzle view
             }
@@ -10680,13 +10680,13 @@ static float n48fd_half(uint16_t h) {   // IEEE half -> float
     else if (e == 31) u = s | 0x7f800000u | (m << 13); else u = s | ((e + 112u) << 23) | (m << 13);
     float f; memcpy(&f, &u, 4); return f;
 }
-// Metal 167: the pixel probe (n48pb_on below) uses the same dump with a crop rectangle (fractions of the texture: x, y, w, h) at up to 512
+// The pixel probe (n48pb_on below) uses the same dump with a crop rectangle (fractions of the texture: x, y, w, h) at up to 512
 // pixels wide, its own budget, and block-compressed sources (blitted, so decoded) when the format can be a blit source.
 static _Atomic int n48pb_left; static _Atomic uint32_t n48pb_maxw;
 static void n48fd_dump_x(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label, const float *crop, BOOL probe);
 static void n48fd_dump(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label) { n48fd_dump_x(cb, src, level, slice, kind, att, label, NULL, NO); }
 static void n48fd_dump_x(N48CommandBuffer *cb, N48Texture *src, uint32_t level, uint32_t slice, char kind, int att, NSString *label, const float *crop, BOOL probe) {   // kind: a = colour attachment, f = fragment texture (input), c = texture bound to a compute encoder
-    // Metal 165: a 3D texture is dumped one depth slice at a time (`slice` is then the z of the slice; the fog volume of Rise of the Tomb Raider held NaNs nobody could see)
+    // A 3D texture is dumped one depth slice at a time (`slice` is then the z of the slice; the fog volume of Rise of the Tomb Raider held NaNs nobody could see)
     const BOOL is3 = src && [src textureType] == MTLTextureType3D;
     if (!src || [src n48Aspects] != VK_IMAGE_ASPECT_COLOR_BIT || [src n48Samples] > 1 || ([src n48FmtFlags] & (N48F_INT | (probe ? 0u : N48F_BC))) || level >= [src n48Levels]) return;
     if ([src n48FmtFlags] & N48F_BC) { VkFormatProperties fp = {0}; if (vkGetPhysicalDeviceFormatProperties) vkGetPhysicalDeviceFormatProperties(N48R.pd, [src vkFormat], &fp); if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) return; }
@@ -10765,7 +10765,7 @@ static BOOL n48pb_on(void) {
     }
     return atomic_load(&n48pb_left) > 0;
 }
-// Metal 171: the pixel probe also saves DEPTH textures bound to a selected draw (a shadow map cannot be blitted into a colour image): level 0,
+// The pixel probe also saves DEPTH textures bound to a selected draw (a shadow map cannot be blitted into a colour image): level 0,
 // slice 0, copied as it is (at most 4096 x 4096) into p<seq>-t<slot>-<w>x<h>-pf<format>-<w>x<h>.d16 (16-bit unsigned) or .d32 (floats).
 static void n48pb_depthdump(N48CommandBuffer *cb, N48Texture *src, int idx, NSString *label) {
     if (!src || !([src n48Aspects] & VK_IMAGE_ASPECT_DEPTH_BIT) || [src n48Samples] > 1) return;
@@ -10794,7 +10794,7 @@ static void n48pb_depthdump(N48CommandBuffer *cb, N48Texture *src, int idx, NSSt
         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
     }];
 }
-// Metal 170: the pixel probe also saves the buffers bound to a selected draw (what the GPU sees at that point of the command buffer: a
+// The pixel probe also saves the buffers bound to a selected draw (what the GPU sees at that point of the command buffer: a
 // GPU copy of up to 64 KiB from the bound offset), as p<seq>-<v|f>b<slot>.bin, with one "buf=" line in index.txt (length, bound offset,
 // storage mode). Found necessary for Rise of the Tomb Raider's layer weights, which live in a per-bone row of a vertex buffer.
 static void n48pb_bufdump(N48CommandBuffer *cb, N48Buffer *src, NSUInteger off, char stage, int idx, NSString *label) {
@@ -10831,7 +10831,7 @@ static void n48pb_bufdump(N48CommandBuffer *cb, N48Buffer *src, NSUInteger off, 
 enum { N48PT_Q = 16384, N48PT_PASSES = 7000, N48PT_OFF = 0xffffffffu };
 static _Atomic int n48pt_left; static _Atomic uint64_t n48pt_next, n48pt_stamp; static _Atomic uint32_t n48pt_q;
 static VkQueryPool n48pt_pool; static PFN_vkCmdWriteTimestamp n48pt_wts; static _Atomic int n48pt_state;   // 0 not tried, 1 ready, -1 unavailable
-// Metal 245 (3 Dec 2026): WindowServer too, with its OWN switch file /private/tmp/n48m-passtime-ws (arming applications does not arm it).
+// WindowServer too, with its OWN switch file /private/tmp/n48m-passtime-ws (arming applications does not arm it).
 // A sandboxed process (a Chromium GPU process: Edge, Chrome, Electron) may not see /private/tmp or write /private/var/tmp: it also looks
 // for <its temporary folder>/n48m-passtime and writes to <its temporary folder>/n48m-frames/<pid>/passtime.txt when the first folder fails.
 static char n48pt_out[512];
@@ -10899,31 +10899,31 @@ static void n48pt_end(N48CommandBuffer *cb, uint32_t q, NSString *label) {
         char line[400]; int ln;
         if (r != VK_SUCCESS || !raw[1] || !raw[3]) ln = snprintf(line, sizeof line, "cb=%p UNAVAILABLE result=%d avail=%llu/%llu %s\n", (__bridge void *)done, r, raw[1], raw[3], label.UTF8String ?: "-");
         else ln = snprintf(line, sizeof line, "cb=%p ns=%.0f ticks=%llu start=%llu %s\n", (__bridge void *)done, (double)(raw[2] - raw[0]) * period, raw[2] - raw[0], raw[0], label.UTF8String ?: "-");
-        (void)pid; const int fi = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND, 0644);   // Metal 245: the folder picked when it was armed
+        (void)pid; const int fi = open(n48pt_out, O_WRONLY | O_CREAT | O_APPEND, 0644);   // The folder picked when it was armed
         if (fi >= 0) { if (ln > 0) (void)write(fi, line, (size_t)(ln < (int)sizeof line ? ln : (int)sizeof line - 1)); close(fi); }
     }];
 }
-static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error);   // Metal 263 (n48_amp263.inc)
+static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_t count, uint32_t view, uint32_t layer, NSError **error);   // n48_amp263.inc
 @interface N48RenderEncoder : _MTLCommandEncoder {
     NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty;
-    uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Metal 146: level and slice of each colour attachment, for the frame dump
+    uint8_t _fdLvl[9]; uint16_t _fdSlc[9]; uint32_t _ptq;   // Level and slice of each colour attachment, for the frame dump
     N48CommandBuffer *_cb; BOOL _ended, _inPass, _begun; uint32_t _w, _h, _na; NSString *_lbl;
-    BOOL _n48Made;   // Metal 72 (reviewer): the init finished; a refused pass (init returned nil) leaves it NO
+    BOOL _n48Made;   // The init finished; a refused pass (init returned nil) leaves it NO
     VkRenderPass _rp1; BOOL _rp1c; VkFramebuffer _fb, _fbf; VkClearValue _cvs[9]; VkAttachmentDescription _ads[9];
     VkImageView _views[9]; N48Texture *_tex[9]; VkImageLayout _curLay[9]; BOOL _fetch;   // bundle 10: slot [_na] is the depth/stencil attachment when _nd == 1; 11e-2: _fetch = the current/next pass is the framebuffer-fetch shape
     uint32_t _nd; VkFormat _dsVkFmt; unsigned _encSamples;   // bundle 10: depth/stencil attachment present; its VkFormat (UNDEFINED = none); the pass's sample count (0 until the first attachment, then >= 1)
     id _rtex[8]; uint32_t _slvl[8], _sslice[8], _rlvl[8], _rslice[8]; NSUInteger _sact[8];   // bundle 10: per colour attachment the resolve texture (+ level, slice), its source level / slice and the store action
     N48DSInfo _dsi; uint32_t _sref[2]; float _bias[3];   // bundle 10: the bound MTLDepthStencilState, the stencil reference values (front, back) and depth bias (constant, clamp, slope)
     BOOL _gl92Live, _gl92Draw; unsigned _gl92Raster; VkCullModeFlags _vkCull; float _gl92Width;
-    unsigned _m145Raster;   // Metal 145: N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
+    unsigned _m145Raster;   // N48GL_LINE / N48GL_CLAMP of a plain Metal application (see setDepthClipMode:)
     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
-    __unsafe_unretained id _devU;   // Metal 189: the device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
+    __unsafe_unretained id _devU;   // The device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
-    uint32_t _fbLayers;   // Metal 202: the framebuffer's layer count (renderTargetArrayLength when every attachment could be attached layered, else 1 as before)
-    uint64_t _n48sp; uint32_t _n48spn;   // Metal 257: the pass's programmable sample positions (0 = the standard ones)
-    NSUInteger _amp263n; BOOL _amp263in; uint32_t _amp263layer[8], _amp263vp[8]; MTLViewport _amp263vps[16]; MTLScissorRect _amp263srs[16]; NSUInteger _amp263nvp, _amp263nsr;   // Metal 263: amplification count + view mappings, all viewports / scissors
+    uint32_t _fbLayers;   // The framebuffer's layer count (renderTargetArrayLength when every attachment could be attached layered, else 1 as before)
+    uint64_t _n48sp; uint32_t _n48spn;   // The pass's programmable sample positions (0 = the standard ones)
+    NSUInteger _amp263n; BOOL _amp263in; uint32_t _amp263layer[8], _amp263vp[8]; MTLViewport _amp263vps[16]; MTLScissorRect _amp263srs[16]; NSUInteger _amp263nvp, _amp263nsr;   // Amplification count + view mappings, all viewports / scissors
     uint32_t _clrm; NSUInteger _dvc;   // #12 D2: attachments whose load action was Clear and not yet consumed by a presentable draw; vertex/index count of the draw being prepared (diagnostic)
 }
 - (instancetype)initWithCommandBuffer:(id)cb descriptor:(MTLRenderPassDescriptor *)d;
@@ -10942,7 +10942,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
     }
     _dcOn = N48DO.on; if (_dcOn) n48dc_enc_init(&_dc);
     VkImageView views[9]; uint32_t na = 0; _dsi = n48_dsinfo_default();
-    // Metal 202: layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
+    // Layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
     // 3D render target) and gets a framebuffer of that many layers, so [[render_target_array_index]] (BuiltIn Layer) picks the layer. Until Metal 201 every
     // draw went to the first layer. An attachment that cannot be attached so keeps the old single-layer view and the pass the old one-layer framebuffer.
     const NSUInteger rtal202 = ([d respondsToSelector:@selector(renderTargetArrayLength)] && access("/private/tmp/n48m-nolayered", F_OK) != 0) ? d.renderTargetArrayLength : 0;
@@ -10960,27 +10960,27 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
         _encSamples = (unsigned)tsm;
         // m11h9: a mip level of a 2D texture can be the attachment (the compositor renders into the base level of mipmapped textures and generates the rest)
         NSUInteger lvl = ca.level;
-        const BOOL plane3d = [t n48Rt3D] && ca.depthPlane < MAX((NSUInteger)1, [t depth] >> lvl);   // Metal 202: a depth plane of a 3D render target
+        const BOOL plane3d = [t n48Rt3D] && ca.depthPlane < MAX((NSUInteger)1, [t depth] >> lvl);   // A depth plane of a 3D render target
         if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || (ca.depthPlane != 0 && !plane3d)) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); return nil; }
         if (na == 0) { _w = (uint32_t)MAX((NSUInteger)1, t.width >> lvl); _h = (uint32_t)MAX((NSUInteger)1, t.height >> lvl); }
-        [_cb n48SHInRP:YES];   // Metal 132: a shadow attachment that loads its contents is written back by the rows its draws cover
+        [_cb n48SHInRP:YES];   // A shadow attachment that loads its contents is written back by the rows its draws cover
         n48_ios_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // 11h.6: IOSurface contents are never discarded (only Clear skips the upload)
         [_cb n48SHInRP:NO];
         [_cb n48DispNote:t bits:(N48DF_W_PASS | (ca.loadAction == MTLLoadActionClear ? N48DF_W_CLEAR : 0)) pso:nil];   // native #12 P1
         BOOL load = (ca.loadAction == MTLLoadActionLoad || ([[t n48Base] n48IsIOS] && ca.loadAction != MTLLoadActionClear)) && [t layout] != VK_IMAGE_LAYOUT_UNDEFINED;
         // The layout of a texture is tracked for the WHOLE image. A render pass only transitions its attachment's level, so a multi-level texture is moved to the attachment layout
         // explicitly (outside any pass: the previous encoder has ended) and the pass then starts from that layout.
-        // Metal 166 (21 Nov 2026): a 3D texture too. Its pass covers one depth plane, so a first pass that CLEARS left every other plane with
+        // A 3D texture too. Its pass covers one depth plane, so a first pass that CLEARS left every other plane with
         // whatever the recycled memory held and marked the texture as written: no fresh clear ever came. Rise of the Tomb Raider opens its
         // three 160x90x64 fog volumes that way (a pass with no draws); the fog kernels then read stale memory as their history, the NaNs in
         // it never left, and the whole picture went black (menu on the snowy ridge). As a whole image it passes through n48_tex_to, which
         // clears a never-written texture.
         BOOL wholeImg = [t n48Levels] > 1 || [t n48Layers] > 1 || [t depth] > 1;   // bundle 9: a layered texture is moved as a whole too (the pass only transitions its one layer)
-        // Metal 45 (n48_fresh_clear_ok): a never-written plain attachment whose pass LOADS starts from zeros, not from whatever the memory held
-        // Metal 124: the same when the pass says DontCare. On the macOS drivers DontCare leaves the (zero-filled) memory of a new texture as it
+        // (n48_fresh_clear_ok) a never-written plain attachment whose pass LOADS starts from zeros, not from whatever the memory held
+        // The same when the pass says DontCare. On the macOS drivers DontCare leaves the (zero-filled) memory of a new texture as it
         // is, and RenderBox opens the brand-new coverage attachment of a shadow's shape pass that way: here it accumulated on top of whatever the
         // recycled memory held and the shadow was lost (Microsoft Edge's icon). Only the FIRST use of a texture; later DontCare passes are unchanged.
-        // Metal 250: a multisample attachment too (n48_fresh.h): its first pass that loads or does not care starts from zeros by the pass's own clear.
+        // A multisample attachment too (n48_fresh.h): its first pass that loads or does not care starts from zeros by the pass's own clear.
         const BOOL firstLoad = !wholeImg && (ca.loadAction == MTLLoadActionLoad || ca.loadAction == MTLLoadActionDontCare) && [t layout] == VK_IMAGE_LAYOUT_UNDEFINED;
         const BOOL freshAtt = firstLoad && n48_fresh_att_ok(t);
         if (firstLoad && !freshAtt) n48_fresh_missed(t, 1, "first pass");
@@ -10993,7 +10993,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
             .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .initialLayout = wholeImg ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : load ? [t layout] : VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
         if (ca.loadAction == MTLLoadActionClear) _clrm |= 1u << na;
-        {   // Metal 202: layered (n layers / planes) or one plane of a 3D render target; otherwise the view as before
+        {   // Layered (n layers / planes) or one plane of a 3D render target; otherwise the view as before
             const uint32_t ly0 = [t n48Rt3D] ? (uint32_t)ca.depthPlane : (uint32_t)ca.slice;
             VkImageView lv202 = layeredOK ? [t n48AttViewLevel:(uint32_t)lvl layer:ly0 count:(uint32_t)rtal202] : VK_NULL_HANDLE;
             if (rtal202 > 1 && !lv202) layeredOK = NO;
@@ -11001,24 +11001,24 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
             views[na] = lv202 ? lv202 : one202[na];
         }
         _views[na] = views[na]; _tex[na] = t; _sf.att[na] = t;
-        _fdLvl[na] = (uint8_t)lvl; _fdSlc[na] = (uint16_t)ca.slice;   // Metal 146
+        _fdLvl[na] = (uint8_t)lvl; _fdSlc[na] = (uint16_t)ca.slice;
         MTLClearColor c = ca.clearColor;
         if ([t n48IsUInt]) {   // bundle 19: an integer attachment is cleared through .uint32 with Metal's conversion (truncate, saturate; measured on an Apple-silicon Mac, n48_intfmt.h); .float32 would put float bits in the texture
-            const unsigned cb_ = n48if2_bits([t n48FmtFlags]), ab_ = n48if2_alpha_bits([t n48FmtFlags]);   // Metal 82: the format's own channel widths (16 for RG16Uint, as before)
+            const unsigned cb_ = n48if2_bits([t n48FmtFlags]), ab_ = n48if2_alpha_bits([t n48FmtFlags]);   // The format's own channel widths (16 for RG16Uint, as before)
             _cvs[na] = (VkClearValue){ .color = { .uint32 = { n48if_clear_u(c.red, cb_), n48if_clear_u(c.green, cb_), n48if_clear_u(c.blue, cb_), n48if_clear_u(c.alpha, ab_) } } };
-        } else if ([t n48IsSInt]) {   // Metal 82: signed integers through .int32
+        } else if ([t n48IsSInt]) {   // Signed integers through .int32
             const unsigned cb_ = n48if2_bits([t n48FmtFlags]);
             _cvs[na] = (VkClearValue){ .color = { .int32 = { n48if_clear_s(c.red, cb_), n48if_clear_s(c.green, cb_), n48if_clear_s(c.blue, cb_), n48if_clear_s(c.alpha, cb_) } } };
         } else
         _cvs[na] = (VkClearValue){ .color = { .float32 = { (float)c.red, (float)c.green, (float)c.blue, (float)c.alpha } } };
         if (freshAtt) { _cvs[na] = (VkClearValue){ .color = { .uint32 = { 0u, 0u, 0u, 0u } } }; n48_fresh_counted(t, ca.loadAction == MTLLoadActionLoad ? "first pass loads" : "first pass does not care"); }
-        // Metal 166: a LAYERED pass (renderTargetArrayLength) that clears, clears every layer / depth plane of the level, not only the one the
+        // A LAYERED pass (renderTargetArrayLength) that clears, clears every layer / depth plane of the level, not only the one the
         // attachment view covers (layered drawing itself is still missing: draws go to the first layer). A 3D texture is cleared this way in
         // every clearing pass: its image cannot be a Vulkan attachment here (no 3D render targets yet; the game passes one created without
         // render-target usage), so the pass's own clear never reached it, and Vulkan cannot clear one depth plane alone: all planes of the
         // level take the clear colour.
         const BOOL layeredPass = [d respondsToSelector:@selector(renderTargetArrayLength)] && d.renderTargetArrayLength > 1;
-        // Metal 202: not for a 3D render target: its pass attaches the plane(s) themselves and the load action clears exactly those (Metal's rule)
+        // Not for a 3D render target: its pass attaches the plane(s) themselves and the load action clears exactly those (Metal's rule)
         if (ca.loadAction == MTLLoadActionClear && wholeImg && tsm <= 1 && vkCmdClearColorImage && ![t n48Rt3D] && ([t depth] > 1 || (layeredPass && [t n48Layers] > 1))) {
             n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             const VkImageSubresourceRange lr = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl + [t n48ViewLevel], 1, [t n48ViewSlice], [t n48Layers] };
@@ -11043,7 +11043,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
         N48Texture *dt = ti; unsigned asp = [dt n48Aspects];
         if (![dt n48IsDS]) { N48LOG("render pass: the depth/stencil attachment texture has a colour pixel format; refused"); return nil; }
         if ((dtI && !(asp & N48DP_ASP_DEPTH)) || (stI && !(asp & N48DP_ASP_STENCIL))) { N48LOG("render pass: the %s attachment texture (pixel format %lu) has no %s aspect; refused", dtI ? "depth" : "stencil", (unsigned long)dt.pixelFormat, dtI ? "depth" : "stencil"); return nil; }
-        if ([dt n48IsView] && asp != n48dp_view_aspect(asp) && ![dt n48AttViewLevel:(uint32_t)(dtI ? da.level : sa.level) layer:(uint32_t)(dtI ? da.slice : sa.slice)]) { N48LOG("render pass: a view of a combined depth/stencil texture: no attachment view with both aspects; refused"); return nil; }   // Metal 233
+        if ([dt n48IsView] && asp != n48dp_view_aspect(asp) && ![dt n48AttViewLevel:(uint32_t)(dtI ? da.level : sa.level) layer:(uint32_t)(dtI ? da.slice : sa.slice)]) { N48LOG("render pass: a view of a combined depth/stencil texture: no attachment view with both aspects; refused"); return nil; }
         if (dtI && stI && (da.level != sa.level || da.slice != sa.slice)) { N48LOG("render pass: the depth and stencil attachments name different levels / slices; refused"); return nil; }
         NSUInteger lvl = dtI ? da.level : sa.level, slc = dtI ? da.slice : sa.slice, dpl = dtI ? da.depthPlane : sa.depthPlane;
         if (lvl >= [dt mipmapLevelCount] || slc >= [dt n48SliceCount] || dpl != 0) { N48LOG("render pass: the depth/stencil attachment level %lu slice %lu depthPlane %lu is outside the texture; refused", (unsigned long)lvl, (unsigned long)slc, (unsigned long)dpl); return nil; }
@@ -11058,7 +11058,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
           if (dtI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: depth attachment resolve: %s; refused", rw); return nil; }
           if (stI && !n48sa_map((unsigned long)sa.storeAction, sa.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: stencil attachment: %s; refused", sat.why); return nil; }
           if (stI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: stencil attachment resolve: %s; refused", rw); return nil; } }
-        // Metal 123: a never-written depth / stencil texture of our own memory that this pass loads starts from zeros (n48_depth.h n48rp_ds_fresh)
+        // A never-written depth / stencil texture of our own memory that this pass loads starts from zeros (n48_depth.h n48rp_ds_fresh)
         n48rp_ds2_t ops2; n48rp_ds_fresh(asp, dtI != nil, (unsigned)da.loadAction, stI != nil, (unsigned)sa.loadAction, [dt layout] == VK_IMAGE_LAYOUT_UNDEFINED, n48_fresh_ds_ok(dt), &ops2);
         const n48rp_ds_t ops = ops2.ops;
         BOOL wholeImg = [dt n48Levels] > 1 || [dt n48Layers] > 1;
@@ -11068,7 +11068,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
             .initialLayout = wholeImg ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : ops.undefinedInitial ? VK_IMAGE_LAYOUT_UNDEFINED : [dt layout], .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
         _cvs[na] = (VkClearValue){ .depthStencil = { ops2.depthZero ? 0.0f : (float)da.clearDepth, ops2.stencilZero ? 0u : (uint32_t)sa.clearStencil } };
         if (ops2.depthZero || ops2.stencilZero) n48_fresh_counted(dt, ops2.depthZero && ops2.stencilZero ? "first pass loads depth + stencil" : ops2.stencilZero ? "first pass loads stencil" : "first pass loads depth");
-        { VkImageView lv202 = layeredOK ? [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc count:(uint32_t)rtal202] : VK_NULL_HANDLE;   // Metal 202
+        { VkImageView lv202 = layeredOK ? [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc count:(uint32_t)rtal202] : VK_NULL_HANDLE;
           if (rtal202 > 1 && !lv202) layeredOK = NO;
           one202[na] = [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc];
           views[na] = lv202 ? lv202 : one202[na]; }
@@ -11079,8 +11079,8 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
                 (unsigned long)lvl, (unsigned long)slc, (unsigned long)tsm, ops.depthLoad, ops.depthStore, ops.stencilLoad, ops.stencilStore);
     }
     if (!_encSamples) _encSamples = 1;
-    if (n48sp_on) {   // Metal 257: positions in [0, 1) quantised to 1/16 (Metal's own granularity); used only when their count is the pass's sample count
-        // Metal 258: Metal asserts unless count is 0 (ask) or exactly the programmed count, so ask first, then read that many.
+    if (n48sp_on) {   // Positions in [0, 1) quantised to 1/16 (Metal's own granularity); used only when their count is the pass's sample count
+        // Metal asserts unless count is 0 (ask) or exactly the programmed count, so ask first, then read that many.
         MTLSamplePosition sp[16]; NSUInteger spn = [d getSamplePositions:NULL count:0];
         if (spn && spn == _encSamples && spn <= 8) {
             [d getSamplePositions:sp count:spn];
@@ -11096,7 +11096,7 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
     _na = na;
     for (uint32_t i = 0; i < na + _nd; i++) _curLay[i] = _ads[i].initialLayout;
     _rp1 = n48_mk_rp_c(_ads, na, _nd, NO, &_rp1c); if (!_rp1) return nil;
-    if (rtal202 > 1 && !layeredOK) {   // Metal 202: an attachment could not be attached layered: every view goes back to one layer (a framebuffer's views must all hold its layer count)
+    if (rtal202 > 1 && !layeredOK) {   // An attachment could not be attached layered: every view goes back to one layer (a framebuffer's views must all hold its layer count)
         for (uint32_t i = 0; i < na + _nd; i++) { views[i] = one202[i]; _views[i] = one202[i]; }
         N48_ONCE("Metal 202: a layered pass (renderTargetArrayLength %lu) has an attachment that cannot be attached layered: draws go to the first layer, as before", (unsigned long)rtal202);
     }
@@ -11108,13 +11108,13 @@ static N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, 
     // Metal's default viewport = the attachment, y down; translated shaders do not flip clip Y (F6): the viewport is emitted with a negative height.
     _vp = (MTLViewport){ 0, 0, _w, _h, 0, 1 }; _sr = (MTLScissorRect){ 0, 0, _w, _h };
     N48LOGR("N48RenderEncoder %p: %u x %u, %u attachment(s); the Vulkan render pass begins at the first draw (or at endEncoding)", (__bridge void *)self, _w, _h, na);
-    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150: query index + 1, 0 = off (the flag file is absent)
+    _ptq = n48pt_begin(_cb) + 1u;   // Query index + 1, 0 = off (the flag file is absent)
     [self n48OccInit:d];   // build 18 (P2): outside any render pass (the previous encoder has ended), so the query reset is legal
     if (_gl92Live && n48gl92_line) n48gl92_line([_cb vk], 1.0f);
     _n48Made = YES;
     return self;
 }
-// Metal 72 (reviewer): a refused render pass returns nil from the init above; ARC then releases the half-made encoder and -[_MTLCommandEncoder dealloc]
+// A refused render pass returns nil from the init above; ARC then releases the half-made encoder and -[_MTLCommandEncoder dealloc]
 // stops the process with "Command encoder released without endEncoding" (card probe m3view2 L5, 13 Nov). The base class is told that this encoder has
 // ended, so the application gets the nil it can test for. An encoder that WAS made and is released without endEncoding still asserts, as Metal does.
 - (void)dealloc { if (!_n48Made && !_ended) [super endEncoding]; }
@@ -11213,7 +11213,7 @@ N48_DNR(N48RenderEncoder)
         if (!rp) { [_cb n48Fail:@"cannot create the continuation / framebuffer-fetch render pass"]; return; }
         if (_fetch) {
             if (!_fbf) {   // the fetch framebuffer: same views, a fetch-shaped (input-attachment) render pass for compatibility
-                VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = _na + _nd, .pAttachments = _views, .width = _w, .height = _h, .layers = _fbLayers ? _fbLayers : 1 };   // Metal 202
+                VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = _na + _nd, .pAttachments = _views, .width = _w, .height = _h, .layers = _fbLayers ? _fbLayers : 1 };
                 VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fbf);
                 if (r != VK_SUCCESS) { _fbf = VK_NULL_HANDLE; if (!rpc) vkDestroyRenderPass(N48R.dev, rp, NULL); [_cb n48Fail:[NSString stringWithFormat:@"vkCreateFramebuffer (fetch) = %d", r]]; return; }
                 [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:_fbf];
@@ -11239,7 +11239,7 @@ N48_DNR(N48RenderEncoder)
 - (void)setRenderPipelineState:(id)pso {
     if (![pso isKindOfClass:[N48RenderPipelineState class]]) {
         N48LOG("setRenderPipelineState: not an N48RenderPipelineState");
-        if (!n48_is_ws()) {   // Metal 193 (n48_psodiag.h): what was passed and by whom
+        if (!n48_is_ws()) {   // (n48_psodiag.h) what was passed and by whom
             static _Atomic uint64_t n193; const uint64_t k = atomic_fetch_add(&n193, 1);
             if (n48pd_take(k, 24, 256)) { char w[160], f[820]; n48pd_what((__bridge const void *)pso, w, sizeof w); n48pd_frames(f, sizeof f, 1, 7);
                 N48LOG("Metal 193 PSO-DIAG set #%llu encoder %p: %s; callers: %s", (unsigned long long)k, (__bridge void *)self, w, f); }
@@ -11256,7 +11256,7 @@ N48_DNR(N48RenderEncoder)
     _cull = m;
     _vkCull = m == MTLCullModeFront ? VK_CULL_MODE_FRONT_BIT : m == MTLCullModeBack ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     if (_gl92Live && _gl92Draw) _vkCull |= _gl92Raster;
-    else if (!_gl92Live) _vkCull |= _m145Raster;   // Metal 145
+    else if (!_gl92Live) _vkCull |= _m145Raster;
 }
 - (void)setFrontFacingWinding:(MTLWinding)w { _wind = w; }
 - (void)setViewport:(MTLViewport)v { _vp = v; _amp263nvp = 0; }
@@ -11266,14 +11266,14 @@ N48_DNR(N48RenderEncoder)
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { _blend[0] = r; _blend[1] = g; _blend[2] = b; _blend[3] = a; }
 - (void)setTriangleFillMode:(MTLTriangleFillMode)m {
     if (_gl92Live && n48gl92_features.fillModeNonSolid && m <= 2) { _gl92Raster = (_gl92Raster & ~(N48GL_LINE | N48GL_POINT)) | (m == 1 ? N48GL_LINE : m == 2 ? N48GL_POINT : 0); [self setCullMode:_cull]; return; }
-    // Metal 145 (tests/suite cull_winding_fill): the same pipeline variant the OpenGL path uses, for every application. The device feature
+    // (tests/suite cull_winding_fill) the same pipeline variant the OpenGL path uses, for every application. The device feature
     // fillModeNonSolid is enabled for applications at device creation (n48_gl92_device.inc); the variant key travels in the cull value's high bits.
     if (!_gl92Live && n48gl92_features.fillModeNonSolid && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_LINE) | (m == 1 ? N48GL_LINE : 0); [self setCullMode:_cull]; return; }
     if (m != MTLTriangleFillModeFill) N48_ONCE("setTriangleFillMode: non-solid mode unavailable");
 }
 - (void)setDepthClipMode:(NSUInteger)m {
     if (_gl92Live && n48gl92_features.depthClamp) { _gl92Raster = (_gl92Raster & ~N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
-    // Metal 145 (tests/suite depth_clip_clamp): depth clamp for every application (shadow passes use it), see setTriangleFillMode:.
+    // (tests/suite depth_clip_clamp) depth clamp for every application (shadow passes use it), see setTriangleFillMode:.
     if (!_gl92Live && n48gl92_features.depthClamp && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
     if (m) N48_ONCE("setDepthClipMode: Clamp unavailable");
 }
@@ -11347,13 +11347,13 @@ N48_ENCODER_NOOPS
 - (void)setVertexSamplerState:(id)s atIndex:(NSUInteger)i { [self n48SetSampler:s index:i frag:NO]; }
 - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i { [self n48SetSampler:s index:i frag:YES]; }
 - (void)setVertexSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { if (_gl92Live && [s isKindOfClass:[N48SamplerState class]]) s = [s n48GLMin:a max:b]; [self n48SetSampler:s index:i frag:NO]; }
-// Metal 145: protocol methods the census listed as missing (an application that sends one got "unrecognized selector" = a crash).
+// Protocol methods the census listed as missing (an application that sends one got "unrecognized selector" = a crash).
 - (void)setVertexSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {
     for (NSUInteger k = 0; s && k < r.length; k++) [self setVertexSamplerState:s[k] lodMinClamp:a ? a[k] : 0.0f lodMaxClamp:b ? b[k] : FLT_MAX atIndex:r.location + k]; }
 - (void)setFragmentSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {
     for (NSUInteger k = 0; s && k < r.length; k++) [self setFragmentSamplerState:s[k] lodMinClamp:a ? a[k] : 0.0f lodMaxClamp:b ? b[k] : FLT_MAX atIndex:r.location + k]; }
 - (void)setDepthTestMinBound:(float)lo maxBound:(float)hi { if (lo > 0.0f || hi < 1.0f) N48_ONCE("setDepthTestMinBound:maxBound: %g..%g: the depth bounds test is not implemented in this encoder; ignored", (double)lo, (double)hi); }
-// Metal 263: vertex amplification by replay: every draw runs once per view with a pipeline made for that view (amplification_id and
+// Vertex amplification by replay: every draw runs once per view with a pipeline made for that view (amplification_id and
 // _count as constants, the view's render-target-array-index offset added to the layer); the view's viewport-array-index offset selects
 // the viewport / scissor of that draw. Up to 2 views (the Mac2 limit); off with /private/tmp/n48m-noamp263 (then one view is drawn, as before).
 - (void)setVertexAmplificationCount:(NSUInteger)n viewMappings:(const MTLVertexAmplificationViewMapping *)m {
@@ -11390,7 +11390,7 @@ N48_ENCODER_NOOPS
 
 // ---- P5b helpers (only reached when the n48m-drawopt switch is ON) ----
 - (void)n48NeedTex:(N48Texture *)t layout:(VkImageLayout)l {   // the body of needTex in n48PrepareDraw, verbatim
-    if ([[t n48Base] n48IsIOS]) (void)n48_ios_touch(_cb, [t n48Base], YES, l == VK_IMAGE_LAYOUT_GENERAL, ^{   // Metal 40: a view is touched as its root   // 11h.6 / build 16 (P1): upload / flush outside the render pass (splits it if one is open)
+    if ([[t n48Base] n48IsIOS]) (void)n48_ios_touch(_cb, [t n48Base], YES, l == VK_IMAGE_LAYOUT_GENERAL, ^{   // A view is touched as its root   // 11h.6 / build 16 (P1): upload / flush outside the render pass (splits it if one is open)
         if (self->_inPass) { [self n48EndPass]; N48LOGR("render pass split: IOSurface texture %p uploaded", (__bridge void *)t); } });
     [_cb n48CBRead:t];
     if ([t n48DispImgOnly]) (void)[_cb n48IOFirstTouch:t];   // P6: retained for the command buffer, nothing to upload
@@ -11411,7 +11411,7 @@ N48_ENCODER_NOOPS
 // Decision (RADV, radv_cmd_buffer.c): radv_mark_descriptors_dirty() only does `descriptors_state->dirty |= descriptors_state->valid`: bound sets stay valid across vkCmdBindPipeline and are
 // re-flushed by the next draw, so a skipped vkCmdBindDescriptorSets after a pipeline bind leaves RADV with valid state (and radv_bind_descriptor_sets itself skips an already-bound valid set).
 - (BOOL)n48DcStage:(int)idx pb:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dsl:(VkDescriptorSetLayout)dsl name:(const char *)nm cmd:(VkCommandBuffer)cmd {
-    n48dc_psig sig; n48dc_psig_begin(&sig, &_dc.st[idx], _dc.layout, (uint64_t)(uintptr_t)dsl);   // Metal 187: built in the stage's spare buffer
+    n48dc_psig sig; n48dc_psig_begin(&sig, &_dc.st[idx], _dc.layout, (uint64_t)(uintptr_t)dsl);   // Built in the stage's spare buffer
     for (uint32_t i = 0; i < n; i++) {
         const N48PB *p = &pb[i];
         switch (p->type) {
@@ -11470,7 +11470,7 @@ N48_ENCODER_NOOPS
     uint32_t dk = [_pso n48DSKey:&_dsi];   // bundle 10: 0 for a colour-only pipeline
     uint32_t fkey = (uint32_t)front | (dk << 1);   // the last-answer cache compares (topology, cull, front, pso): the depth/stencil variant rides in the front word
     VkPipeline vkp;
-    if (_n48spn) vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk sp:_n48sp n:_n48spn];   // Metal 257
+    if (_n48spn) vkp = [_pso pipelineForTopology:topo cull:cull front:front ds:dk sp:_n48sp n:_n48spn];
     else if (_dcOn) {   // P5b item 3: the last (topology, cull, front, pso) -> VkPipeline answer skips pipelineForTopology's NSNumber / NSLock / NSDictionary
         uint64_t pp;
         if (n48dc_enc_pc_get(&_dc, (uint32_t)topo, (uint32_t)cull, fkey, (__bridge const void *)_pso, &pp)) vkp = (VkPipeline)(uintptr_t)pp;
@@ -11479,7 +11479,7 @@ N48_ENCODER_NOOPS
     if (!vkp) { [_cb n48Fail:@"cannot build a pipeline variant for this draw"]; return NO; }
     const uint32_t *need = [_pso needBindings]; uint32_t nn = [_pso nNeed];
     for (uint32_t i = 0; i < nn; i++) if (need[i] != 31 && !_sv.buf[need[i]].b) {
-        // Metal 284 (7 Dec 2026): LoL draws with a borrowed-layout pipeline (282/283) without binding that layout's buffers; failing the
+        // LoL draws with a borrowed-layout pipeline (282/283) without binding that layout's buffers; failing the
         // whole command buffer lost every draw of the frame. For a borrowed layout: log what IS bound (first 40) and read zeros instead.
         if ([_pso n48Borrowed284] && access("/private/tmp/n48m-nozero284", F_OK) != 0) {
             static _Atomic int told284; if (atomic_fetch_add(&told284, 1) < 40) {
@@ -11495,15 +11495,15 @@ N48_ENCODER_NOOPS
     if (n48_rt_has_pipeline(_pso)) _dcOn=NO; // mutable table snapshots must be refreshed
     if (![_cb n48ResolveEmbedded:[_pso pbV] count:[_pso npbV] state:&_sv] ||
         ![_cb n48ResolveEmbedded:[_pso pbF] count:[_pso npbF] state:&_sf]) return NO;
-    __unsafe_unretained id dev = _devU;   // Metal 189: no retain / release of the device per draw (see _devU)
+    __unsafe_unretained id dev = _devU;   // No retain / release of the device per draw (see _devU)
     if (_dcOn) {   // P5b item 5: the same visit as n48_each_tex, as a plain loop (no heap-copied block)
         [self n48EachTex:[_pso pbV] n:[_pso npbV] state:&_sv dev:dev];
         [self n48EachTex:[_pso pbF] n:[_pso npbF] state:&_sf dev:dev];
     } else {
-    // Metal 188: the block is made only on this path. Defined at function scope it was copied to the heap (ARC: objc_retainBlock) and released
+    // The block is made only on this path. Defined at function scope it was copied to the heap (ARC: objc_retainBlock) and released
     // on EVERY draw although the P5b path never calls it: _Block_copy / _Block_release were 17 % of n48PrepareDraw in Euro Truck Simulator 2.
     void (^needTex)(N48Texture *, VkImageLayout) = ^(N48Texture *t, VkImageLayout l) {
-        if ([[t n48Base] n48IsIOS]) (void)n48_ios_touch(self->_cb, [t n48Base], YES, l == VK_IMAGE_LAYOUT_GENERAL, ^{   // Metal 40: a view is touched as its root   // 11h.6 / build 16 (P1): upload / flush outside the render pass (splits it if one is open)
+        if ([[t n48Base] n48IsIOS]) (void)n48_ios_touch(self->_cb, [t n48Base], YES, l == VK_IMAGE_LAYOUT_GENERAL, ^{   // A view is touched as its root   // 11h.6 / build 16 (P1): upload / flush outside the render pass (splits it if one is open)
             if (self->_inPass) { [self n48EndPass]; N48LOGR("render pass split: IOSurface texture %p uploaded", (__bridge void *)t); } });
         [self->_cb n48CBRead:t];   // Stage 0b: sampled (or storage-accessed) by a render draw
         if ([t n48DispImgOnly]) (void)[self->_cb n48IOFirstTouch:t];   // P6: retained for the command buffer, nothing to upload
@@ -11537,7 +11537,7 @@ N48_ENCODER_NOOPS
     [self n48BeginPass];
     if ([_cb n48Error]) return NO;
     [self n48OccDraw];   // build 18 (P2): the first draw after a visibility mode / offset change (or pass split) begins its query interval
-    for (uint32_t i = 0; i < _na; i++) {   // Metal 132: the rows this draw can write in a shadow attachment (viewport x scissor)
+    for (uint32_t i = 0; i < _na; i++) {   // The rows this draw can write in a shadow attachment (viewport x scissor)
         struct n48sh_e *se_ = [_tex[i] n48Shadow];
         if (se_) { const n48df_rect_t rs_ = n48df_draw_rect(_vp.originX, _vp.originY, _vp.width, _vp.height, (int64_t)_sr.x, (int64_t)_sr.y, (int64_t)_sr.width, (int64_t)_sr.height, _w, _h); [_cb n48SHRows:se_ y0:rs_.y0 y1:rs_.y1]; }
     }
@@ -11580,7 +11580,7 @@ N48_ENCODER_NOOPS
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, vkp);
     VkViewport vp = { (float)_vp.originX, (float)(_vp.originY + _vp.height), (float)_vp.width, -(float)_vp.height, (float)_vp.znear, (float)_vp.zfar };
     VkRect2D sc = { { (int32_t)_sr.x, (int32_t)_sr.y }, { (uint32_t)_sr.width, (uint32_t)_sr.height } };
-    // Metal 186 (22 Nov 2026): dynamic state and vertex buffers are set only when they differ from what this render pass last set (the cache
+    // Dynamic state and vertex buffers are set only when they differ from what this render pass last set (the cache
     // is forgotten with the bound pipeline: new pass, barrier, meta operation; stencil/bias also when another pipeline is bound). Euro Truck
     // Simulator 2 sends ~3800 draws a frame with mostly the same viewport, scissor, blend constants and vertex buffers; every vkCmdSet* made
     // RADV re-emit the graphics state. Off: /private/tmp/n48m-nodyncache (latched per process).
@@ -11599,7 +11599,7 @@ N48_ENCODER_NOOPS
     for (uint32_t i = 0; i < nn; i++) {
         N48Buffer *b; NSUInteger off;
         if (need[i] == 31) { b = n48_dummy_buffer(dev); off = 0; if (!b) { [_cb n48Fail:@"no dummy buffer"]; return NO; } [_cb n48Retain:b]; }
-        else if (!_sv.buf[need[i]].b) { b = n48_zero284(dev); off = 0; if (!b) { [_cb n48Fail:@"no zero buffer (284)"]; return NO; } [_cb n48Retain:b]; }   // Metal 284 (borrowed layout only, checked above)
+        else if (!_sv.buf[need[i]].b) { b = n48_zero284(dev); off = 0; if (!b) { [_cb n48Fail:@"no zero buffer (284)"]; return NO; } [_cb n48Retain:b]; }   // borrowed layout only, checked above
         else { b = _sv.buf[need[i]].b; off = _sv.buf[need[i]].off; }
         VkBuffer vb = [b vkBuffer]; VkDeviceSize vo = off;
         if (!dyc || n48dc_vb_changed(&_dc, need[i], (uint64_t)(uintptr_t)vb, (uint64_t)vo)) vkCmdBindVertexBuffers(cmd, need[i], 1, &vb, &vo);
@@ -11625,7 +11625,7 @@ N48_ENCODER_NOOPS
 }
 // M59: no argument readback, no guessed CPU counts, including zero-count GPU commands.
 - (void)drawPrimitives:(MTLPrimitiveType)t indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
-    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }   // Metal 263
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,0)) return;
     N48RenderPipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
@@ -11639,7 +11639,7 @@ N48_ENCODER_NOOPS
     if ([self n48PrepareDraw:n48_topo(t)]) n48_DrawIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndirectCommand));
 }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off indirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset {
-    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexType:it indexBuffer:ib indexBufferOffset:off indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }   // Metal 263
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexType:it indexBuffer:ib indexBufferOffset:off indirectBuffer:buffer indirectBufferOffset:offset]; }]; return; }
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect indexed draw after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,1)) return;
     N48RenderPipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
@@ -11657,11 +11657,11 @@ N48_ENCODER_NOOPS
     n48_DrawIndexedIndirect([_cb vk],[(N48Buffer *)buffer vkBuffer],offset,1,sizeof(VkDrawIndexedIndirectCommand));
 }
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi {
-    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:bi]; }]; return; }   // Metal 263
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:bi]; }]; return; }
     _dvc = c * (ic ? ic : 1);
     if ([self n48PrepareDraw:n48_topo(t)]) { vkCmdDraw([_cb vk], (uint32_t)c, (uint32_t)ic, (uint32_t)s, (uint32_t)bi); [self n48Probe]; }
 }
-// Metal 167: the pixel probe after one draw (see n48pb_on). The pass is ended; the next draw continues it (loads what was stored).
+// The pixel probe after one draw (see n48pb_on). The pass is ended; the next draw continues it (loads what was stored).
 - (void)n48Probe {
     if (!n48pb_on() || _ended || !_inPass || [_cb n48Error] || !_na || !_tex[0] || _w < 1280u) return;
     const char *fn = _pso ? [_pso n48fdFrag] : "-";
@@ -11669,7 +11669,7 @@ N48_ENCODER_NOOPS
     if (sel) { const char *q = strstr(fn, "_main_"); q = q ? q + 6 : fn; if (strncmp(q, n48pb_fs, strlen(n48pb_fs)) != 0) return; }
     [self n48EndPass];
     NSString *lb = [NSString stringWithFormat:@"D:%s|%s:draw=%u", fn, _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];
-    // Metal 173: the raster / depth state of a selected draw, in the log (what the game asked for: compare function, depth write, bias, cull, winding)
+    // The raster / depth state of a selected draw, in the log (what the game asked for: compare function, depth write, bias, cull, winding)
     if (sel) N48LOG("probe state: draw %u %s | %s: depth compare %lu write %d, bias %g clamp %g slope %g, cull %lu winding %lu raster 0x%x, viewport %g,%g %gx%g z %g..%g, scissor %lu,%lu %lux%lu, stencil ref %u/%u, vertices %lu",
         (unsigned)_dc.draws, fn, _pso ? [_pso n48VName] : "-", _dsi.cmp, _dsi.write, (double)_bias[0], (double)_bias[1], (double)_bias[2], (unsigned long)_cull, (unsigned long)_wind, (unsigned)_m145Raster,
         _vp.originX, _vp.originY, _vp.width, _vp.height, _vp.znear, _vp.zfar, (unsigned long)_sr.x, (unsigned long)_sr.y, (unsigned long)_sr.width, (unsigned long)_sr.height, _sref[0], _sref[1], (unsigned long)_dvc);
@@ -11683,13 +11683,13 @@ N48_ENCODER_NOOPS
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:1 baseInstance:0]; }
 - (void)drawPrimitives:(MTLPrimitiveType)t vertexStart:(NSUInteger)s vertexCount:(NSUInteger)c instanceCount:(NSUInteger)ic { [self drawPrimitives:t vertexStart:s vertexCount:c instanceCount:ic baseInstance:0]; }
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)t indexCount:(NSUInteger)c indexType:(MTLIndexType)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)off instanceCount:(NSUInteger)ic baseVertex:(NSInteger)bv baseInstance:(NSUInteger)bi {
-    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:off instanceCount:ic baseVertex:bv baseInstance:bi]; }]; return; }   // Metal 263
+    if (_amp263n > 1 && !_amp263in) { [self n48Amp263Replay:^{ [self drawIndexedPrimitives:t indexCount:c indexType:it indexBuffer:ib indexBufferOffset:off instanceCount:ic baseVertex:bv baseInstance:bi]; }]; return; }
     if (![ib isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"drawIndexedPrimitives: index buffer is not an N48Buffer"]; return; }
     NSUInteger isz = it == MTLIndexTypeUInt32 ? 4 : 2;
     if (off % isz) { [_cb n48Fail:@"index buffer offset is not a multiple of the index size"]; return; }
     _dvc = c * (ic ? ic : 1);
     if (![self n48PrepareDraw:n48_topo(t)]) return;
-    { VkBuffer ivb = [(N48Buffer *)ib vkBuffer];   // Metal 186: the same index buffer at the same offset is neither retained nor bound again in this pass
+    { VkBuffer ivb = [(N48Buffer *)ib vkBuffer];   // The same index buffer at the same offset is neither retained nor bound again in this pass
       if (!(_dcOn && n48_dyncache_on()) || n48dc_ib_changed(&_dc, (uint64_t)(uintptr_t)ivb, (uint64_t)off, (uint32_t)it)) {
           [_cb n48Retain:ib];
           vkCmdBindIndexBuffer([_cb vk], ivb, off, it == MTLIndexTypeUInt32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); } }
@@ -11713,16 +11713,16 @@ N48_ENCODER_NOOPS
     if (_inPass) { [self n48EndPass]; }
     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
     n48_full_barrier([_cb vk]);
-    // Metal 171: probe keyword "zpass" (in place of a fragment prefix): the depth attachment of every depth-only pass (a shadow map) when it ends
+    // Probe keyword "zpass" (in place of a fragment prefix): the depth attachment of every depth-only pass (a shadow map) when it ends
     if (n48pb_on() && !strcmp(n48pb_fs, "zpass") && !_na && _nd && _tex[0] && ![_cb n48Error])
         n48pb_depthdump(_cb, _tex[0], 99, [NSString stringWithFormat:@"Z:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws]);
     if (n48fd_on() && ![_cb n48Error]) {   // Metal 146 / 148 (no-op unless the flag file exists)
-        NSString *lb = [NSString stringWithFormat:@"R:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];   // Metal 149: fragment | vertex function names of the LAST pipeline
+        NSString *lb = [NSString stringWithFormat:@"R:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws];   // Fragment | vertex function names of the LAST pipeline
         for (uint32_t i = 0; i < _na && i < 8; i++) n48fd_dump(_cb, _tex[i], _fdLvl[i], _fdSlc[i], 'a', (int)i, lb);
         for (int i = 0; i < 128; i++) { N48Texture *ft = _sf.tex[i]; if (!ft) continue; BOOL att = NO; for (uint32_t k = 0; k < _na && k < 9; k++) att |= (_tex[k] == ft);
             if (!att) n48fd_dump(_cb, ft, 0, 0, 'f', i, lb); }
     }
-    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h]);   // Metal 150
+    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"R:%s|%s:draws=%u:%ux%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws, _w, _h]);
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48RenderEncoder endEncoding (render pass ended)");
     [super endEncoding];
@@ -11745,7 +11745,7 @@ N48_ENCODER_NOOPS
 // converted copy made on the CPU from the buffer's contents (any stride, the vertex formats below, the indexed step function through the
 // index buffer). Not handled (left as before, said once): the y / constant step functions, a source buffer without CPU contents.
 static const void *kN48SinKey = &kN48SinKey;
-// Metal 209 (22 Nov 2026): the descriptor's linked functions stay with the pipeline for the threadgroup specialisation (n48_m4tg104.inc).
+// The descriptor's linked functions stay with the pipeline for the threadgroup specialisation (n48_m4tg104.inc).
 // MPS / MPSGraph link their prefix / postfix hooks as privateFunctions into every NDArray kernel; the specialisation only saw the bare
 // entry (n48tg195_keep records a one-function descriptor), the translator refused it ("unsupported Metal visible function reference") and
 // the dispatch ran without its threadgroup memory: softmax, mean, normalization and several convolutions wrote zeros (lol-test/mlops),
@@ -11755,7 +11755,7 @@ static BOOL n48tg209_off(void) { static int v = -1; if (v < 0) v = access("/priv
 static id n48sin_keep(id pso, MTLComputePipelineDescriptor *d) {
     MTLStageInputOutputDescriptor *sd = d.stageInputDescriptor;
     if (pso && sd) objc_setAssociatedObject(pso, kN48SinKey, [sd copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    MTLLinkedFunctions *lf = d.linkedFunctions;   // Metal 209
+    MTLLinkedFunctions *lf = d.linkedFunctions;
     if (pso && lf && !n48tg209_off() && (lf.functions.count || lf.privateFunctions.count || lf.groups.count || lf.binaryFunctions.count))
         objc_setAssociatedObject(pso, kN48TG209LinksKey, [lf copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return pso;
@@ -11816,7 +11816,7 @@ static uint32_t n48sin_fmt_bytes(MTLAttributeFormat fmt) {   // the bytes one el
     default: return 0;
     }
 }
-// Metal 219 (23 Nov 2026): OpenCL on Metal. Apple's OpenCL (AppleMetalOpenGLRenderer, "GLD") makes its compute pipelines with
+// OpenCL on Metal. Apple's OpenCL (AppleMetalOpenGLRenderer, "GLD") makes its compute pipelines with
 // -setOpenCLModeEnabled:YES and, when the vendor compiler returns no linker-script plist (pluginReturnData nil, as here), binds
 // GLDQueueRec::executeKernel's way: buffer 0 = 16 bytes of global offset / work_dim, 1 = printf buffer, 2 = image-type buffer, then
 // every __global/__constant pointer and by-value argument at 3, 4, ... in argument order (by-values with setBytes); __local, images
@@ -11860,7 +11860,7 @@ static BOOL n48cl219_mode(MTLComputePipelineDescriptor *d) {
 static void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r) {
     if (!p || !n48cl219_mode(d)) return;
     objc_setAssociatedObject(p, &n48cl219_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    n48cl222_mark_seen();   // Metal 222
+    n48cl222_mark_seen();
     N48_ONCE("Metal 219: OpenCL-mode compute pipeline (%s): buffer indices 3.. map to 0..", [[d.computeFunction name] UTF8String] ?: "?");
     if (!r) return;
     MTLAutoreleasedComputePipelineReflection *rp = (MTLAutoreleasedComputePipelineReflection *)r;
@@ -11873,19 +11873,19 @@ static void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r
     c->_a = a; *rp = c;
 }
 @interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
-    MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;   // Metal 163
-    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219; }   // Metal 195: dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+    MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;
+    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219; }   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
 @end
 
-static const char n48_m101_descriptor_key;   // Metal 195: defined (tentatively) again in n48_m4dispatch101.inc
+static const char n48_m101_descriptor_key;   // Defined (tentatively) again in n48_m4dispatch101.inc
 static N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base, const uint32_t lengths[31], NSError **error);   // n48_m4tg104.inc
 @implementation N48ComputeEncoder
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy {
     (void)dummy;
     self = [super initWithCommandBuffer:cb]; if (!self) return nil;
     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,1); N48LOGR("N48ComputeEncoder %p", (__bridge void *)self);
-    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150
+    _ptq = n48pt_begin(_cb) + 1u;
     return self;
 }
 N48_DNR(N48ComputeEncoder)
@@ -11895,12 +11895,12 @@ N48_DNR(N48ComputeEncoder)
 - (NSUInteger)dispatchType { return 0; }
 - (void)setComputePipelineState:(id)p {
     if (![p isKindOfClass:[N48ComputePipelineState class]]) { [_cb n48Fail:@"setComputePipelineState: not an N48ComputePipelineState"]; return; }
-    _pso = p; [_cb n48Retain:p]; _tg195User = p;   // Metal 195
-    _sin = objc_getAssociatedObject(p, kN48SinKey);   // Metal 163: the stage input descriptor this pipeline was made with (nil = none)
-    _cl219 = objc_getAssociatedObject(p, &n48cl219_key) ? 3u : 0u;   // Metal 219
+    _pso = p; [_cb n48Retain:p]; _tg195User = p;
+    _sin = objc_getAssociatedObject(p, kN48SinKey);   // The stage input descriptor this pipeline was made with (nil = none)
+    _cl219 = objc_getAssociatedObject(p, &n48cl219_key) ? 3u : 0u;
 }
 - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i {
-    if (_cl219) { if (i < _cl219) return; i -= _cl219; }   // Metal 219: OpenCL-mode pipeline (setBytes comes through here too)
+    if (_cl219) { if (i < _cl219) return; i -= _cl219; }   // OpenCL-mode pipeline (setBytes comes through here too)
     if(i<31)n48v_unbind(self,i,2);
     if (i >= 31 || (b && ![b isKindOfClass:[N48Buffer class]])) { [_cb n48Fail:@"compute setBuffer: bad index or class"]; return; }
     _st.buf[i].b = b; _st.buf[i].off = o; [_cb n48Retain:b];
@@ -11921,12 +11921,12 @@ N48_DNR(N48ComputeEncoder)
     if (i >= 16 || (s && ![s isKindOfClass:[N48SamplerState class]])) { [_cb n48Fail:@"compute setSamplerState: bad index or class"]; return; }
     _st.smp[i] = s; [_cb n48Retain:s];
 }
-- (void)setSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {   // Metal 145 (census)
+- (void)setSamplerStates:(const id __unsafe_unretained *)s lodMinClamps:(const float *)a lodMaxClamps:(const float *)b withRange:(NSRange)r {   // census
     (void)a; (void)b; for (NSUInteger k = 0; s && k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
-- (void)setStageInRegion:(MTLRegion)r { _sinRegion = r; _sinRegionSet = YES; }   // Metal 163
+- (void)setStageInRegion:(MTLRegion)r { _sinRegion = r; _sinRegionSet = YES; }
 - (void)setSamplerState:(id)s lodMinClamp:(float)a lodMaxClamp:(float)b atIndex:(NSUInteger)i { (void)a; (void)b; [self setSamplerState:s atIndex:i]; }
 - (void)setSamplerStates:(const id __unsafe_unretained *)s withRange:(NSRange)r { for (NSUInteger k = 0; k < r.length; k++) [self setSamplerState:s[k] atIndex:r.location + k]; }
-// Metal 195: dynamic threadgroup memory ([[threadgroup(n)]] kernel arguments sized by the encoder). Until Metal 194 the lengths were ignored and
+// Dynamic threadgroup memory ([[threadgroup(n)]] kernel arguments sized by the encoder). Until Metal 194 the lengths were ignored and
 // such kernels ran with the translator's default allocation (lol-test/tgmem: 4096 of 8704 values wrong; Premiere's MotionRenderQuadKernel /
 // MotionKernel gave a black or flat picture). The lengths are kept here and, at dispatch, the pipeline is swapped for its M104 threadgroup
 // specialisation (n48_m4tg104.inc: the kernel's AIR translated again with these allocations, cached per pipeline and length set).
@@ -11951,7 +11951,7 @@ static BOOL n48tg195_off(void) {
         id d = objc_getAssociatedObject(_tg195User, &n48_m101_descriptor_key);
         if (d) objc_setAssociatedObject(base, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (!objc_getAssociatedObject(base, kN48TG209LinksKey)) {   // Metal 209: and its linked functions
+    if (!objc_getAssociatedObject(base, kN48TG209LinksKey)) {   // And its linked functions
         id lf = objc_getAssociatedObject(_tg195User, kN48TG209LinksKey);
         if (lf) objc_setAssociatedObject(base, kN48TG209LinksKey, lf, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -11973,10 +11973,10 @@ N48_ENCODER_NOOPS
 
 // grid: threads (dispatchThreads) or groups*tpt (dispatchThreadgroups). The Metal call's threadsPerThreadgroup must equal the local size the
 // module was translated with (meta local_size); otherwise the command buffer completes with an NSError instead of dispatching.
-// Metal 163: binds the kernel's stage-in attributes for one dispatch (see the comment above n48sin_keep). The encoder's buffer slots of
+// Binds the kernel's stage-in attributes for one dispatch (see the comment above n48sin_keep). The encoder's buffer slots of
 // the attribute numbers are replaced for the length of the dispatch and put back afterwards.
 - (void)n48Dispatch:(MTLSize)grid tpt:(MTLSize)tpt exactThreads:(BOOL)exact {
-    [self n48TG195Prepare];   // Metal 195
+    [self n48TG195Prepare];
     const uint32_t mask = (_sin && !_sinActive && _pso && !n48_is_ws()) ? [([_pso n48Real] ?: _pso) n48SinMask] : 0;
     if (!mask) { [self n48DispatchInner:grid tpt:tpt exactThreads:exact]; return; }
     N48BufSlot saved[31]; memcpy(saved, _st.buf, sizeof saved);
@@ -12005,7 +12005,7 @@ N48_ENCODER_NOOPS
             direct ? "bound in place" : (!indexed && (fmt == MTLAttributeFormatFloat4 || fmt == MTLAttributeFormatInt4 || fmt == MTLAttributeFormatUInt4) && count <= 262144u) ? "gathered on the GPU" : "converted copy (CPU)");
         if (direct) { _st.buf[a].b = src; _st.buf[a].off = base + origin * 16; continue; }
         const NSUInteger sl = [src length];
-        // Metal 164: an attribute that needs no conversion (16 raw bytes: float4 / int4 / uint4) but sits in a wider element is gathered ON THE
+        // An attribute that needs no conversion (16 raw bytes: float4 / int4 / uint4) but sits in a wider element is gathered ON THE
         // GPU: one copy region per element into a temporary buffer of 16-byte elements. Exact at execution time, and it works for a buffer
         // without CPU contents (Rise of the Tomb Raider: two float4 attributes at offsets 0 and 16 of 32-byte elements in buffer 30, which
         // is usually GPU-only: Metal 163 said "no CPU contents: bound as before" for those and nothing changed on the screen).
@@ -12098,7 +12098,7 @@ N48_ENCODER_NOOPS
     n48_each_tex([_pso pb], [_pso npb], &_st, dev, ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
     VkCommandBuffer cmd = [_cb vk];
     VkDescriptorSet s = VK_NULL_HANDLE;
-    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Metal 213: buffers of this kernel that have a linear texture used in this command buffer
+    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Buffers of this kernel that have a linear texture used in this command buffer
         for (uint32_t i213 = 0; i213 < [_pso npb]; i213++) if ((pb213[i213].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb213[i213].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb213[i213].binding < 31)
             for (uint32_t k213 = 0; k213 < pb213[i213].count && pb213[i213].binding + k213 < 31; k213++) [_cb n48LinBufUse:_st.buf[pb213[i213].binding + k213].b written:[_pso n48BufWritable:pb213[i213].binding + k213]]; }
     if ([_pso npb]) { s = [_cb n48AllocSet:[_pso dsl]]; if (!s || ![_cb n48FillSet:s bindings:[_pso pb] count:[_pso npb] state:&_st stage:"compute"]) return; }
@@ -12124,20 +12124,20 @@ N48_ENCODER_NOOPS
         }
         N48LOGR("compute dispatch: threads %u,%u,%u local %u,%u,%u -> %d region(s)", threads[0], threads[1], threads[2], nom[0], nom[1], nom[2], nr);
     }
-    n48_full_barrier(cmd); [_cb n48WB210Flush];   // Metal 210
+    n48_full_barrier(cmd); [_cb n48WB210Flush];
 }
 - (void)dispatchThreadgroupsWithIndirectBuffer:(id)buffer indirectBufferOffset:(NSUInteger)offset threadsPerThreadgroup:(MTLSize)tpt {
     if (_ended || [_cb n48Error]) { if (_ended) [_cb n48Fail:@"indirect dispatch after endEncoding"]; return; }
     if (!n48_indirect_buffer(_cb,buffer,offset,2)) return;
     if (!_pso) { [_cb n48Fail:@"indirect dispatch without a compute pipeline"]; return; }
-    [self n48TG195Prepare];   // Metal 195
+    [self n48TG195Prepare];
     N48ComputePipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
     if(!n48v_prepare(self,_pso,_cb,&_st,2))return;
     if (n48i_dispatch([_pso mode],[_pso pcSize],[_pso noop],n48_DispatchIndirect!=NULL,1)!=N48I_GPU) {
         // Reviewer: every kernel the translator produces today is ThreadsDynamic (the grid reaches the shader in push constants), so a
         // refusal would make this call useless. Until the translator has a GPU-grid contract the threadgroup counts are read from the
         // buffer's CPU contents at encode time: right when the application wrote them on the CPU, STALE when a GPU pass writes them.
-        // Metal 76 (reviewer): M77 failed the WHOLE command buffer here whenever any encoder or dispatch came first, even one that never touched
+        // M77 failed the WHOLE command buffer here whenever any encoder or dispatch came first, even one that never touched
         // the grid buffer: an application that writes the counts on the CPU (what worked until Metal 75) would lose its frame. The hazard is
         // real only for counts written by the GPU in this command buffer, which this bundle cannot tell apart; it is logged once and the
         // CPU snapshot is used as before. (A GPU-grid contract in the translator is the real fix.)
@@ -12179,7 +12179,7 @@ N48_ENCODER_NOOPS
     n48_each_tex([_pso pb], [_pso npb], &_st, dev, ^(N48Texture *t, VkImageLayout l) { n48_ios_usek(self->_cb, t, YES, l == VK_IMAGE_LAYOUT_GENERAL, N48DF_W_COMPUTE); n48_tex_to([self->_cb vk], t, l); });
     VkCommandBuffer cmd = [_cb vk];
     VkDescriptorSet s = VK_NULL_HANDLE;
-    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Metal 213: buffers of this kernel that have a linear texture used in this command buffer
+    if ([_cb n48LinAny]) { const N48PB *pb213 = [_pso pb];   // Buffers of this kernel that have a linear texture used in this command buffer
         for (uint32_t i213 = 0; i213 < [_pso npb]; i213++) if ((pb213[i213].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb213[i213].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) && pb213[i213].binding < 31)
             for (uint32_t k213 = 0; k213 < pb213[i213].count && pb213[i213].binding + k213 < 31; k213++) [_cb n48LinBufUse:_st.buf[pb213[i213].binding + k213].b written:[_pso n48BufWritable:pb213[i213].binding + k213]]; }
     if ([_pso npb]) { s = [_cb n48AllocSet:[_pso dsl]]; if (!s || ![_cb n48FillSet:s bindings:[_pso pb] count:[_pso npb] state:&_st stage:"compute"]) return; }
@@ -12190,9 +12190,9 @@ N48_ENCODER_NOOPS
     if (s) vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,0,NULL);
     [_cb n48M77DidDispatch];
     n48_DispatchIndirect(cmd,[(N48Buffer *)buffer vkBuffer],offset);
-    n48_full_barrier(cmd); [_cb n48WB210Flush];   // Metal 210
+    n48_full_barrier(cmd); [_cb n48WB210Flush];
 }
-// Metal 165 (frame dump): after every dispatch, three depth slices (1/8, 1/2, 7/8) of every 3D texture bound to the encoder, labelled with the kernel that just ran
+// (frame dump) after every dispatch, three depth slices (1/8, 1/2, 7/8) of every 3D texture bound to the encoder, labelled with the kernel that just ran
 - (void)n48Fd3D {
     if (!n48fd_on() || [_cb n48Error] || _ended) return;
     NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
@@ -12207,11 +12207,11 @@ N48_ENCODER_NOOPS
     if (_ended) return;
     _ended = YES;
     n48_full_barrier([_cb vk]);
-    if (n48fd_on() && ![_cb n48Error]) {   // Metal 148 (no-op unless the flag file exists)
+    if (n48fd_on() && ![_cb n48Error]) {   // no-op unless the flag file exists
         NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
         for (int i = 0; i < 128; i++) if (_st.tex[i] && [_st.tex[i] textureType] != MTLTextureType3D) n48fd_dump(_cb, _st.tex[i], 0, 0, 'c', i, lb);   // 3D textures: after every dispatch (n48Fd3D)
     }
-    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"]);   // Metal 150
+    if (_ptq) n48pt_end(_cb, _ptq - 1u, [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"]);
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48ComputeEncoder endEncoding");
     [super endEncoding];
@@ -12245,7 +12245,7 @@ static BOOL n48_blit_region_ok(N48Texture *t, MTLOrigin o, MTLSize sz, NSUIntege
     self = [super initWithCommandBuffer:cb];
     if (!self) return nil;
     _cb = cb; n48_rt_gpu_encoder(cb); [_cb n48M77BeginEncoder]; n48ctr_begin(self,cb,nil,2); // M72, M77
-    _ptq = n48pt_begin(_cb) + 1u;   // Metal 150
+    _ptq = n48pt_begin(_cb) + 1u;
     N48LOGR("N48BlitEncoder %p", (__bridge void *)self);
     return self;
 }
@@ -12311,7 +12311,7 @@ N48_DNR(N48BlitEncoder)
     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad classes"]; return; }
     N48Texture *a = src, *b = dst; [_cb n48Retain:a]; [_cb n48Retain:b];
     if ([a n48IsBC] || [b n48IsBC]) {
-        // Metal 143 (20 Nov 2026): Rise of the Tomb Raider streams its BC textures with texture-to-texture copies; 336 of them were refused in
+        // Rise of the Tomb Raider streams its BC textures with texture-to-texture copies; 336 of them were refused in
         // one start and each refusal failed the whole command buffer (never submitted), so everything encoded with it was lost.
         // Accepted now, as Metal and vkCmdCopyImage do: the two formats of one compatibility class (the sRGB twin, BC4 / BC5 unorm <-> snorm,
         // BC6H float <-> ufloat: Metal's enum pairs them as 2k / 2k + 1), and different texture types as long as both are 2D-layered or both
@@ -12327,7 +12327,7 @@ N48_DNR(N48BlitEncoder)
         }
     }
     if ([a n48Aspects] != [b n48Aspects] || [a n48Samples] != [b n48Samples]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: the textures differ in aspects (colour / depth / stencil) or sample count"]; return; }   // bundle 10
-    // Metal 145 (20 Nov 2026, tests/suite bc_copy_rounded_small_levels): a Direct3D-style engine copies the small levels of a BC texture with
+    // (tests/suite bc_copy_rounded_small_levels) a Direct3D-style engine copies the small levels of a BC texture with
     // a BLOCK-ROUNDED size (4x4 from a 2x2 or 1x1 level; Rise of the Tomb Raider: 84 such copies per start). The size is clamped to the
     // edge of both levels, which is what the copy means and what vkCmdCopyImage accepts. A region that is still not possible is SKIPPED with
     // its numbers; it no longer fails the command buffer (a failed command buffer is never submitted: everything encoded with it was lost).
@@ -12350,7 +12350,7 @@ N48_DNR(N48BlitEncoder)
                 (unsigned long)b.width, (unsigned long)b.height, (unsigned long)dl, (unsigned long)ds, (unsigned long)dorg.x, (unsigned long)dorg.y, (unsigned long)dorg.z,
                 (unsigned long)sz.width, (unsigned long)sz.height, (unsigned long)sz.depth);
         return; }
-    n48_ios_use(_cb, a, YES, NO); [_cb n48SHInRP:YES]; n48_ios_usek(_cb, b, YES, YES, N48DF_W_BLIT); [_cb n48SHInRP:NO];   // Metal 134: rows of the region (see copyFromBuffer)
+    n48_ios_use(_cb, a, YES, NO); [_cb n48SHInRP:YES]; n48_ios_usek(_cb, b, YES, YES, N48DF_W_BLIT); [_cb n48SHInRP:NO];   // Rows of the region (see copyFromBuffer)
     { struct n48sh_e *se_ = [b n48Shadow]; if (se_) { if (dl == 0) [_cb n48SHRows:se_ y0:(int32_t)dorg.y y1:(int32_t)(dorg.y + sz.height)]; else [_cb n48SHWrite:se_ need:NO]; } }
     VkCommandBuffer cmd = [_cb vk];
     BOOL a3 = [a textureType] == MTLTextureType3D, b3 = [b textureType] == MTLTextureType3D;
@@ -12366,7 +12366,7 @@ N48_DNR(N48BlitEncoder)
     if (!src || !dst) { N48_ONCE("blit copyFromBuffer:toBuffer: nil source or destination: this copy is skipped (Metal 140; a resource this bundle refused to create?)"); return; }
     if (![src isKindOfClass:[N48Buffer class]] || ![dst isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit copyFromBuffer:toBuffer: bad classes"]; return; }
     [_cb n48Retain:src]; [_cb n48Retain:dst];
-    if ([_cb n48LinAny]) { [_cb n48LinBufUse:src written:NO]; [_cb n48LinBufUse:dst written:YES]; }   // Metal 213
+    if ([_cb n48LinAny]) { [_cb n48LinBufUse:src written:NO]; [_cb n48LinBufUse:dst written:YES]; }
     VkBufferCopy bc = { so, doff, size };
     vkCmdCopyBuffer([_cb vk], [(N48Buffer *)src vkBuffer], [(N48Buffer *)dst vkBuffer], 1, &bc);
     n48_full_barrier([_cb vk]);
@@ -12374,7 +12374,7 @@ N48_DNR(N48BlitEncoder)
 - (void)fillBuffer:(id)buf range:(NSRange)r value:(uint8_t)v {
     if (![buf isKindOfClass:[N48Buffer class]]) { [_cb n48Fail:@"blit fillBuffer: bad class"]; return; }
     [_cb n48Retain:buf];
-    if ([_cb n48LinAny]) [_cb n48LinBufUse:buf written:YES];   // Metal 213
+    if ([_cb n48LinAny]) [_cb n48LinBufUse:buf written:YES];
     uint32_t w = v * 0x01010101u;
     vkCmdFillBuffer([_cb vk], [(N48Buffer *)buf vkBuffer], r.location, r.length, w);
     n48_full_barrier([_cb vk]);
@@ -12386,7 +12386,7 @@ N48_ENCODER_NOOPS
 // destination are different levels, so the regions never overlap); each blit is ordered after the previous by a full memory barrier.
 - (void)generateMipmapsForTexture:(id)tex {
     if (![tex isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit generateMipmapsForTexture: bad class"]; return; }
-    N48Texture *t = tex; uint32_t nl = (uint32_t)[t mipmapLevelCount];   // Metal 71: a view's own levels and slices (a root: all of them, as before)
+    N48Texture *t = tex; uint32_t nl = (uint32_t)[t mipmapLevelCount];   // A view's own levels and slices (a root: all of them, as before)
     const uint32_t gl0 = [t n48ViewLevel], gs0 = [t n48ViewSlice], gsn = [t n48IsView] ? [t n48SliceCount] : [t n48Layers];
     if ([t n48IsBC]) { [_cb n48Fail:@"generateMipmapsForTexture: compressed BC mipmaps must be supplied by the application"]; return; }
     if ([t n48IsDS] || [t n48Samples] > 1) { [_cb n48Fail:@"blit generateMipmapsForTexture: depth/stencil and multisample textures cannot be mip-mapped here"]; return; }   // bundle 10
@@ -12409,7 +12409,7 @@ N48_ENCODER_NOOPS
     n48_full_barrier(cmd);
     N48LOG("blit generateMipmapsForTexture: %u levels of %lux%lux%lu (vk format %d, %s filter)", nl, (unsigned long)[t width], (unsigned long)[t height], (unsigned long)[t depth], [t vkFormat], fl == VK_FILTER_LINEAR ? "linear" : "nearest");
 }
-- (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl sliceCount:(NSUInteger)nsl levelCount:(NSUInteger)nlv {   // Metal 145 (census)
+- (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl sliceCount:(NSUInteger)nsl levelCount:(NSUInteger)nlv {   // census
     if (!src || !dst) { N48_ONCE("blit copyFromTexture (slices / levels): nil source or destination: skipped"); return; }
     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { N48_ONCE("blit copyFromTexture (slices / levels): bad classes: skipped"); return; }
     N48Texture *a = src, *b = dst;
@@ -12421,7 +12421,7 @@ N48_ENCODER_NOOPS
     }
 }
 - (void)copyFromTexture:(id)src toTexture:(id)dst {
-    // Metal 143: the whole-texture copy is every slice and every mip level the two textures have in common (Metal's rule), BC textures
+    // The whole-texture copy is every slice and every mip level the two textures have in common (Metal's rule), BC textures
     // included. It was level 0 of slice 0 only, and for a BC texture it failed the whole command buffer.
     if (!src || !dst) { N48_ONCE("blit copyFromTexture:toTexture: (whole texture) nil source or destination: skipped"); return; }
     if (![src isKindOfClass:[N48Texture class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: bad source class"]; return; }
@@ -12467,9 +12467,9 @@ N48_ENCODER_NOOPS
     if (_ended) return;
     _ended = YES;
     n48_full_barrier([_cb vk]);
-    if (_ptq) n48pt_end(_cb, _ptq - 1u, @"B");   // Metal 150
+    if (_ptq) n48pt_end(_cb, _ptq - 1u, @"B");
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
-    N48LOGR("N48BlitEncoder endEncoding");   // Metal 185: rate-limited (ETS2: ~600 a second)
+    N48LOGR("N48BlitEncoder endEncoding");   // Rate-limited (ETS2: ~600 a second)
     [super endEncoding];
 }
 @end
@@ -12491,7 +12491,7 @@ N48_ENCODER_NOOPS
 
 // MTLGPUFamily values: n48_gate.h (N48G_FAMILY_*, n48g_supports_family).
 
-// Metal 43 (C4b): the kernel's real limits (n48_limits.h). Until Metal 42: 4 GiB buffers and a 12 GiB working set, vulkaninfo's heap sizes,
+// (C4b) the kernel's real limits (n48_limits.h). Until Metal 42: 4 GiB buffers and a 12 GiB working set, vulkaninfo's heap sizes,
 // which the kernel never granted to an application.
 #define N48_MAX_BUFFER_LENGTH        n48_max_buffer_len()   /* Metal 264 */
 
@@ -12509,13 +12509,13 @@ static enum n48m4_status n48_m4_status(void) {
     });
     return status;
 }
-// Metal 51: a single error path uses the latched policy and never initializes RADV.
+// A single error path uses the latched policy and never initializes RADV.
 static NSError *n48_m4_error(SEL selector, NSString *reason) {
     enum n48m4_status status = n48_m4_status();
     NSString *why = status == N48M4_ENABLED ? reason : [NSString stringWithUTF8String:n48m4_status_reason(status)];
     return n48_err(1510, [NSString stringWithFormat:@"Metal 51 %s: %@", sel_getName(selector), why]);
 }
-// Metal 51: each expansion has its own N48_ONCE, including selectors with no NSError parameter.
+// Each expansion has its own N48_ONCE, including selectors with no NSError parameter.
 #define N48_M4_REFUSE(errp, why, result) do { \
     NSError *e_ = n48_m4_error(_cmd, (why)); \
     N48_ONCE("%s", e_.localizedDescription.UTF8String); \
@@ -12523,10 +12523,10 @@ static NSError *n48_m4_error(SEL selector, NSString *reason) {
     return (result); \
 } while (0)
 
-// Metal 51: object methods use the same process-latched gate as device factories.
+// Object methods use the same process-latched gate as device factories.
 #define N48_M4_GUARD(result) do { if (n48_m4_status() != N48M4_ENABLED) N48_M4_REFUSE(NULL, @"Metal 4 is unavailable", result); } while (0)
 
-// Metal 51: registries retain no resources. A per-object associated lease retires
+// Registries retain no resources. A per-object associated lease retires
 // its token at destruction; weak lookup becomes nil before deallocation begins.
 // Address values are never recycled. Resource IDs change generation on reuse.
 #include "n48_m81_address.inc"
@@ -12588,7 +12588,7 @@ static NSError *n48_m4_error(SEL selector, NSString *reason) {
     N48_M4_GUARD(0);
     if (!object) return 0;
     static char leaseKey;
-    // Metal 51: one lease per resource, with resource -> registry lock order only.
+    // One lease per resource, with resource -> registry lock order only.
     @synchronized (object) {
         N48M4Lease *old = objc_getAssociatedObject(object, &leaseKey);
         if (old) return old->value;
@@ -12616,7 +12616,7 @@ static NSError *n48_m4_error(SEL selector, NSString *reason) {
     }
 }
 - (void)retire:(N48M4Lease *)lease {
-    // Metal 51: cleanup is unconditional, including failed initialization; never
+    // Cleanup is unconditional, including failed initialization; never
     // calls resource methods or resurrects an object whose weak pointer is cleared.
     @synchronized (self) {
         // Metal 52 BEGIN reg_retire: step E. The heap slot first (the dummy), then the ID.
@@ -12640,7 +12640,7 @@ static NSError *n48_m4_error(SEL selector, NSString *reason) {
         id object = [_objects objectForKey:@(identity)];
         if (![object isKindOfClass:[N48Buffer class]] || [object device] != device) return nil;
         if (offset) *offset = delta;
-        return object; // Metal 51: ARC strong local survives the registry lock and weak-map race.
+        return object; // ARC strong local survives the registry lock and weak-map race.
     }
 }
 - (id)objectForID:(uint64_t)value kind:(uint32_t)kind device:(id)device {
@@ -12677,14 +12677,14 @@ static id n48eb_lookup(uint64_t handle, uint32_t kind, id device) {
     if (kind == N48EB_STORAGE && !([(N48Texture *)object usage] & MTLTextureUsageShaderWrite)) return nil;
     return object;
 }
-// Metal 51: only buffers receive addresses; each heap buffer has its own range.
+// Only buffers receive addresses; each heap buffer has its own range.
 // The shared legacy macro retains its exact old log and zero return when disabled.
 static uint64_t n48_m4_buffer_address(id resource) {
     if (n48_m3_status() == N48M3_ENABLED) return 0; // M81 never export a synthetic address in a real-address process
     if (![resource isKindOfClass:[N48Buffer class]]) return 0;
     return [[N48M4Registry shared] registerObject:resource kind:0 length:[resource length]];
 }
-// Metal 51: SDK MTLTexture.h / MTLSampler.h declare this getter. Metal 50 had
+// SDK MTLTexture.h / MTLSampler.h declare this getter. Metal 50 had
 // no local gpuResourceID getter/log; the explicit disabled answer here is zero.
 @interface N48Texture (Metal51ID)
 - (MTLResourceID)gpuResourceID API_AVAILABLE(macos(13.0));
@@ -12712,7 +12712,7 @@ static uint64_t n48_m4_buffer_address(id resource) {
 }
 @end
 
-// Metal 51: private owner checks protect table bridges from mismatched encoder/CB
+// Private owner checks protect table bridges from mismatched encoder/CB
 // pairs. These inspect only this file's own ivars, never framework-private layout.
 @interface N48ComputeEncoder (Metal51Owner)
 - (N48CommandBuffer *)n48M4CommandBuffer;
@@ -12731,18 +12731,18 @@ static id n48_m99_icb_pipeline(id);
 #include "n48_icb_impl.inc" // M61: indirect command buffers (CPU-recorded commands replayed at encode time)
 #include "n48_archive_impl.inc" // M68: archive membership and real cache warming
 
-// Metal 51: API-argument tables resolve tokens into strong objects immediately.
+// API-argument tables resolve tokens into strong objects immediately.
 // Their private apply bridges feed the SAME legacy N48StageState setters; they do
 // not create descriptors, submit work or claim shader-side bindless support.
 #include "n48_m4index99.inc"
 #include "n48_m4as99.h"
 #include "n48_m4function_table.inc"
-static id n48_ml265_tensor_lookup(uint64_t value, id device);   // Metal 265: a tensor by its gpuResourceID (n48_m4tensor104.inc)
-static id n48_t266_record(id tensor);   // Metal 266: the tensor's record buffer = what a shader's tensor argument reads (nil when switched off)
+static id n48_ml265_tensor_lookup(uint64_t value, id device);   // A tensor by its gpuResourceID (n48_m4tensor104.inc)
+static id n48_t266_record(id tensor);   // The tensor's record buffer = what a shader's tensor argument reads (nil when switched off)
 API_AVAILABLE(macos(26.0))
 @interface N48M4ArgumentTable : NSObject <MTL4ArgumentTable> {
     id<MTLDevice> _dev;
-    id _tensors[N48M4TABLE_BUFFERS];   // Metal 265: tensors bound by resource ID (machine-learning encoder)
+    id _tensors[N48M4TABLE_BUFFERS];   // Tensors bound by resource ID (machine-learning encoder)
     NSString *_lbl;
     n48m4table _bindings;
     N48Buffer *_buffers[N48M4TABLE_BUFFERS];
@@ -12753,18 +12753,18 @@ API_AVAILABLE(macos(26.0))
     NSError *_bindingError;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)dev descriptor:(MTL4ArgumentTableDescriptor *)desc;
-// Metal 51: deferred encoding freezes bindings at each consuming draw/dispatch.
+// Deferred encoding freezes bindings at each consuming draw/dispatch.
 - (N48M4ArgumentTable *)n48Snapshot;
-- (id)n48Tensor:(NSUInteger)index;   // Metal 265
+- (id)n48Tensor:(NSUInteger)index;
 - (NSError *)n48Error;
 - (BOOL)n48ApplyCompute:(N48ComputeEncoder *)encoder commandBuffer:(N48CommandBuffer *)cb;
 - (BOOL)n48ApplyRender:(N48RenderEncoder *)encoder fragment:(BOOL)fragment commandBuffer:(N48CommandBuffer *)cb;
 - (BOOL)n48ApplyMesh:(id<MTLRenderCommandEncoder>)encoder object:(BOOL)object commandBuffer:(N48CommandBuffer *)cb;
 - (BOOL)n48Stride:(NSUInteger)index value:(NSUInteger *)value;
 @end
-// Metal 51: void setters have no NSError parameter; keep the first failure for
+// Void setters have no NSError parameter; keep the first failure for
 // the consuming command buffer. Invalid setters never leave a usable partial table.
-// Metal 51: one expansion per setter gives exactly one log site even when a
+// One expansion per setter gives exactly one log site even when a
 // later call hits its sticky error through a different validation branch.
 #define N48_M4_TABLE_FAILURE_SCOPE \
     void (^tableFail_)(enum n48m4table_error, NSString *) = ^(enum n48m4table_error code_, NSString *why_) { \
@@ -12811,9 +12811,9 @@ API_AVAILABLE(macos(26.0))
     N48_M4_GUARD((void)0); N48_M4_TABLE_FAILURE_SCOPE;
     if (!resourceID._impl) { [self setAddress:0 atIndex:bindingIndex]; return; }
     @synchronized(self) {
-        id tensor265=n48_ml265_tensor_lookup(resourceID._impl,_dev);   // Metal 265: a tensor (machine-learning encoder input / output)
+        id tensor265=n48_ml265_tensor_lookup(resourceID._impl,_dev);   // A tensor (machine-learning encoder input / output)
         if(tensor265) {
-            // Metal 266: a shader's tensor argument is lowered to an argument buffer over the tensor's record (libn48xlate tensor266.rs),
+            // A shader's tensor argument is lowered to an argument buffer over the tensor's record (libn48xlate tensor266.rs),
             // so the record is what this buffer slot binds. The machine-learning encoder goes on reading _tensors.
             N48Buffer *record266=n48_t266_record(tensor265);
             if(n48m4table_check(&_bindings,N48M4TABLE_BUFFER,bindingIndex)!=N48M4TABLE_OK || n48m4table_set_buffer(&_bindings,bindingIndex,record266?[record266 n48M3Address]:0,0)!=N48M4TABLE_OK)
@@ -12853,7 +12853,7 @@ API_AVAILABLE(macos(26.0))
         _samplers[bindingIndex] = sampler;
     }
 }
-// Metal 51: deferred dispatch can reject a poisoned snapshot before touching
+// Deferred dispatch can reject a poisoned snapshot before touching
 // legacy texture layouts or command storage. The consuming command records it.
 - (NSError *)n48Error {
     N48_M4_GUARD(nil);
@@ -12863,7 +12863,7 @@ API_AVAILABLE(macos(26.0))
         return nil;
     }
 }
-// Metal 51: snapshot strong references as well as tokens; later application table
+// Snapshot strong references as well as tokens; later application table
 // mutations cannot alter deferred draws or release the resources those draws saw.
 - (id)n48Tensor:(NSUInteger)index { @synchronized (self) { return index < N48M4TABLE_BUFFERS ? _tensors[index] : nil; } }
 - (N48M4ArgumentTable *)n48Snapshot {
@@ -12888,7 +12888,7 @@ API_AVAILABLE(macos(26.0))
             return NO;
         }
         if ([cb n48Error]) return NO;
-        // Metal 51: clear every stage slot, including slots outside this table's
+        // Clear every stage slot, including slots outside this table's
         // capacity, so replacing a table cannot leave stale bindings from its predecessor.
         for (NSUInteger i = 0; i < N48M4TABLE_BUFFERS; i++) [encoder setBuffer:_buffers[i] offset:_bindings.buffers[i].offset atIndex:i];
         for(NSUInteger i=0;i<N48M4TABLE_BUFFERS;i++)if(_resources[i]) {
@@ -12929,10 +12929,10 @@ API_AVAILABLE(macos(26.0))
 #undef N48_M4_TABLE_FAIL
 #undef N48_M4_TABLE_FAILURE_SCOPE
 
-// Metal 51: recognized M4 pipeline facades retain native pipelines with unknown (zero-estimate) footprint.
+// Recognized M4 pipeline facades retain native pipelines with unknown (zero-estimate) footprint.
 static id n48_m4_pipeline_allocation(id allocation);
 
-// Metal 51: the SDK's pending membership and committed ownership are separate.
+// The SDK's pending membership and committed ownership are separate.
 // RADV allocations already stay resident for their whole lifetime. Residency requests
 // therefore change bookkeeping only; endResidency never purges or frees memory.
 API_AVAILABLE(macos(26.0))
@@ -12967,7 +12967,7 @@ API_AVAILABLE(macos(26.0))
     id a = allocation;
     BOOL heap = [a isKindOfClass:[N48Heap class]];
     BOOL texture = [a isKindOfClass:[N48Texture class]];
-    // Metal 51: only known facade types can supply pipeline allocation identity.
+    // Only known facade types can supply pipeline allocation identity.
     id pipeline = n48_m4_pipeline_allocation(a);
     if (!(heap || texture || pipeline || [a isKindOfClass:[N48Buffer class]]) || [a device] != _dev) {
         N48_ONCE("Metal 51 addAllocation: expected a buffer, texture, heap or M4 pipeline from this device"); return;
@@ -12975,7 +12975,7 @@ API_AVAILABLE(macos(26.0))
     id backing = pipeline ?: (texture ? [(N48Texture *)a n48Base] : a);
     id ownerHeap = (heap || pipeline) ? nil : [backing heap];
     if (pipeline) N48_ONCE("Metal 51 residency: pipeline footprint is unavailable; retaining allocation with a zero estimate");
-    // Metal 51: dedup views by their image owner, and heap children by the heap budget
+    // Dedup views by their image owner, and heap children by the heap budget
     // only when that heap itself is present. Buffer-backed images remain distinct.
     n48m4res_entry e = { .identity = (uint64_t)(uintptr_t)(__bridge void *)a,
         .backing = (uint64_t)(uintptr_t)(__bridge void *)backing,
@@ -13038,25 +13038,25 @@ API_AVAILABLE(macos(26.0))
 }
 @end
 
-// Metal 51: immutable pipeline metadata validates the deferred legacy adapters.
+// Immutable pipeline metadata validates the deferred legacy adapters.
 #include "n48_m4render103.inc"
 #include "n48_m4pipeline.inc"
-// Metal 51: compiler-returned pipeline facades leave legacy public classes unchanged.
+// Compiler-returned pipeline facades leave legacy public classes unchanged.
 #include "n48_m4dispatch101.inc"
 #include "n48_m4binary102.inc"
 #include "n48_m4pso.inc"
 #include "n48_m4icb99.inc"
 #include "n48_m4icb102.inc"
 #include "n48_m4icb100_gpu.inc"
-// Metal 51: compiler descriptors route through existing library and pipeline factories.
-#include "n48_ml265.inc"   // Metal 265: machine-learning pipeline + job (the encoder is in n48_m4command.inc)
+// Compiler descriptors route through existing library and pipeline factories.
+#include "n48_ml265.inc"   // Machine-learning pipeline + job (the encoder is in n48_m4command.inc)
 #include "n48_m4compiler.inc"
-// Metal 51: deferred command/allocator/queue and blit adapters share legacy execution.
+// Deferred command/allocator/queue and blit adapters share legacy execution.
 #include "n48_m81_counter.inc"
 #include "n48_m81_acceleration.inc"
 #include "n48_m4command.inc"
 
-// Metal 51: signatures from this SDK's MTLDevice.h, including non-object queries.
+// Signatures from this SDK's MTLDevice.h, including non-object queries.
 @interface Navi48Device (Metal51)
 - (nullable id<MTLResidencySet>) newResidencySetWithDescriptor:(MTLResidencySetDescriptor *)desc error:(NSError *__nullable*)error API_AVAILABLE(macos(15.0), ios(18.0));
 - (MTLSizeAndAlign)tensorSizeAndAlignWithDescriptor:(MTLTensorDescriptor *)descriptor API_AVAILABLE(macos(26.0), ios(26.0));
@@ -13079,8 +13079,8 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLFunctionHandle>)functionHandleWithBinaryFunction:(id<MTL4BinaryFunction>)function API_AVAILABLE(macos(26.0), ios(26.0));
 @end
 @implementation Navi48Device (Metal51)
-- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4)) { return n48_radv_open(NULL) && n48ps_ok(); } // Metal 260 (was M95: NO)
-// Metal 51: generation-tracked allocator factories use identical opt-in/availability gates.
+- (BOOL)supportsPlacementSparse API_AVAILABLE(macos(26.4)) { return n48_radv_open(NULL) && n48ps_ok(); } // was M95: NO
+// Generation-tracked allocator factories use identical opt-in/availability gates.
 - (id<MTL4CommandAllocator>)newCommandAllocator {
     if (n48_m4_status() == N48M4_ENABLED) {
         if (@available(macOS 26.0, *)) {
@@ -13101,7 +13101,7 @@ API_AVAILABLE(macos(26.0))
     }
     N48_M4_REFUSE(error, descriptor ? @"could not allocate an empty command allocator" : @"command allocator descriptor is nil", nil);
 }
-// Metal 51: only a layout query, not a claim that a timestamp heap can be created.
+// Only a layout query, not a claim that a timestamp heap can be created.
 - (NSUInteger)sizeOfCounterHeapEntry:(MTL4CounterHeapType)type {
     if (n48_m4_status() == N48M4_ENABLED) {
         if (@available(macOS 26.0, *)) {
@@ -13113,7 +13113,7 @@ API_AVAILABLE(macos(26.0))
     }
     N48_M4_REFUSE(NULL, @"invalid or unsupported counter heap type", 0);
 }
-// Metal 51: enable validated wrapper factories; remaining unsupported factories still refuse.
+// Enable validated wrapper factories; remaining unsupported factories still refuse.
 - (id<MTL4CommandQueue>)newMTL4CommandQueue {
     if (n48_m4_status() == N48M4_ENABLED) {
         if (@available(macOS 26.0, *)) {
@@ -13172,7 +13172,7 @@ API_AVAILABLE(macos(26.0))
     return [[N48M108TextureViewPool alloc] initWithDevice:(id<MTLDevice>)self descriptor:descriptor error:error];
 }
 - (id<MTL4Compiler>)newCompilerWithDescriptor:(MTL4CompilerDescriptor *)descriptor error:(NSError **)error {
-    // Metal 51: the compiler translates descriptors through existing creation paths.
+    // The compiler translates descriptors through existing creation paths.
     NSString *reason = @"descriptor: expected MTL4CompilerDescriptor";
     if (n48_m4_status() == N48M4_ENABLED) {
         if (@available(macOS 26.0, *)) {
@@ -13207,7 +13207,7 @@ API_AVAILABLE(macos(26.0))
     N48_M4_GUARD(nil);
     return [[N48M81CounterHeap alloc] initWithDevice:(id<MTLDevice>)self descriptor:descriptor error:error];
 }
-// Metal 51: companion APIs must refuse too, rather than fall into an unverified superclass path.
+// Companion APIs must refuse too, rather than fall into an unverified superclass path.
 - (id<MTLResidencySet>)newResidencySetWithDescriptor:(MTLResidencySetDescriptor *)desc error:(NSError **)error {
     if (n48_m4_status() == N48M4_ENABLED) {
         if (@available(macOS 26.0, *)) {
@@ -13234,7 +13234,7 @@ API_AVAILABLE(macos(26.0))
     N48_M4_REFUSE(NULL, @"binary function linking is not supported by the fixed translator interface", nil);
 }
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options placementSparsePageSize:(MTLSparsePageSize)placementSparsePageSize {
-    // Metal 260: a placement sparse buffer (n48_ps260.inc); nil when the device / kernel cannot.
+    // A placement sparse buffer (n48_ps260.inc); nil when the device / kernel cannot.
     if (!n48_radv_open(NULL) || !n48ps_ok()) N48_M4_REFUSE(NULL, @"placement sparse buffers need kernel 0.1.126+ (PRT) and the sparse device features", nil);
     return n48ps_new_buffer(self, length, options, (NSInteger)placementSparsePageSize);
 }
@@ -13445,7 +13445,7 @@ static id n48ae_hook_reflection(id fn, SEL cmd, NSUInteger index, MTLArgument *_
     if (reflection) *reflection = nil;
     return n48ae_new_encoder(fn, index);
 }
-// Metal 219: -[_MTLFunction reflectionWithOptions:pipelineLibrary:] asks the device's compiler service, which this device does not have,
+// -[_MTLFunction reflectionWithOptions:pipelineLibrary:] asks the device's compiler service, which this device does not have,
 // so it answered nil and Apple's OpenCL (GLDComputeProgramRec::buildComputeProgram) saw kernels without arguments
 // (CL_KERNEL_NUM_ARGS 0, clSetKernelArg -49, Geekbench OpenCL stopped). For a function of this device the arguments come from the AIR
 // metadata (Metal 177 + 218 + 219: by-value = type 22, __local = threadgroup memory, isConstantBuffer).
@@ -13465,7 +13465,7 @@ static id n48cl219_hook_refl(id fn, SEL cmd, NSUInteger opt, id lib) {
     NSArray *a = n48air_fn_bindings(fn);
     if (!a) return r;
     N48_ONCE("Metal 219: function reflection from AIR metadata for %s (%lu arguments)", [[fn name] UTF8String] ?: "?", (unsigned long)a.count);
-    if ([[fn name] hasPrefix:@"__entry_"]) n48cl222_mark_seen();   // Metal 223: Apple's OpenCL builds a program (its kernels are "__entry_<name>"): an OpenCL process from here, before its buffers are made
+    if ([[fn name] hasPrefix:@"__entry_"]) n48cl222_mark_seen();   // Apple's OpenCL builds a program (its kernels are "__entry_<name>"): an OpenCL process from here, before its buffers are made
     N48CLFnRefl219 *o = [N48CLFnRefl219 new]; o->_a = a; return o;
 }
 static void n48cl219_install_hook(void) {
@@ -13566,8 +13566,8 @@ static void n48_census_log(void) {
     }
     NSError *err = nil;
     const BOOL gld = n48gld220_caller(__builtin_return_address(0));
-    if (gld && access("/private/tmp/n48m-nozero220-off", F_OK) != 0) options |= N48_OPT_NOZERO;   // Metal 220: OpenGL / OpenCL promise no initial contents
-    const int force = gld && ((options >> 4) & 0xF) == 1 && n48tw214_rule() != 0 && n48cl220_process() && access("/private/tmp/n48m-noglmanaged223", F_OK) != 0;   // Metal 223 (OpenCL processes only)
+    if (gld && access("/private/tmp/n48m-nozero220-off", F_OK) != 0) options |= N48_OPT_NOZERO;   // OpenGL / OpenCL promise no initial contents
+    const int force = gld && ((options >> 4) & 0xF) == 1 && n48tw214_rule() != 0 && n48cl220_process() && access("/private/tmp/n48m-noglmanaged223", F_OK) != 0;   // OpenCL processes only
     n48tw223_force = force;
     N48Buffer *b = [[N48Buffer alloc] initWithDevice:self length:length options:options error:&err];
     n48tw223_force = 0;
@@ -13578,7 +13578,7 @@ static void n48_census_log(void) {
 - (id)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options {
     N48LOG("newBufferWithBytes:length:%lu options:0x%lx", (unsigned long)length, (unsigned long)options);
     N48Buffer *b = [self newBufferWithLength:length options:options];
-    if (b && [b contents] && bytes) { memcpy([b contents], bytes, length); [b n48DidModify:NSMakeRange(0, length)]; }   // Metal 200: a twin buffer gets the bytes in video memory too (214: no mark)
+    if (b && [b contents] && bytes) { memcpy([b contents], bytes, length); [b n48DidModify:NSMakeRange(0, length)]; }   // A twin buffer gets the bytes in video memory too (214: no mark)
     else if (b && bytes) N48LOG("newBufferWithBytes: buffer has no CPU mapping (Private): contents NOT copied");
     return b;
 }
@@ -13593,19 +13593,19 @@ static void n48_census_log(void) {
 }
 
 // ---- 11e R2: compute pipelines from the SPIR-V cache (a miss dumps the AIR; in WindowServer it returns a no-op placeholder (#12 R1), elsewhere an NSError) ----
-// Metal 195: a classic pipeline remembers its function (as a one-function descriptor) for the threadgroup specialisation; M4 pipelines already carry theirs.
+// A classic pipeline remembers its function (as a one-function descriptor) for the threadgroup specialisation; M4 pipelines already carry theirs.
 static void n48tg195_keep(N48ComputePipelineState *p, id fn) {
     if (!p || !fn || n48tg195_off() || objc_getAssociatedObject(p, &n48_m101_descriptor_key)) return;
     MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = fn;
     objc_setAssociatedObject(p, &n48_m101_descriptor_key, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry point creates its pipeline (those get descriptor-specific associated state: not shared)
+static __thread int n48pc217_desc;   // Set while a descriptor entry point creates its pipeline (those get descriptor-specific associated state: not shared)
 - (id)n48NewComputePipeline217d:(id)fn error:(NSError **)error { n48pc217_desc++; id p = [self n48NewComputePipeline:fn error:error]; n48pc217_desc--; return p; }
 - (id)n48NewComputePipeline:(id)fn error:(NSError **)error {
-    if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+    if (error) *error = nil;   // Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
     NSError *e = nil;
     N48_LK_SCOPE;   // build 18 (P3): the descriptor variants install the kernel's link context just before calling this; a plain function-based call must never see an old one
-    // Metal 217 (23 Nov 2026): A PROCESS-WIDE CACHE OF COMPUTE PIPELINES for plain kernels (no link context). Applications that make the
+    // A PROCESS-WIDE CACHE OF COMPUTE PIPELINES for plain kernels (no link context). Applications that make the
     // same pipeline again and again (Geekbench 7 Video Filter: ~40 a frame, 882 in a run; Photo Filter ~11 a frame; games compiling on the
     // fly) paid ~0.14 ms each, mostly reading the translated SPIR-V back from the disk cache and parsing its JSON sidecar. A pipeline state
     // is immutable, so the same object is handed out again for a function with the same bitcode (SHA-256, remembered on the function
@@ -13674,7 +13674,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 - (id)newComputePipelineStateWithFunction:(id)fn options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,nil,o,error)) return nil;
     (void)o; N48LOG("newComputePipelineStateWithFunction:options:reflection:error:"); id p140 = [self n48NewComputePipeline:fn error:error];
-    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, fn); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
+    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, fn); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }
     return p140; }
 - (void)newComputePipelineStateWithFunction:(id)fn completionHandler:(void (^)(id, NSError *))h {
     N48LOG("newComputePipelineStateWithFunction:completionHandler:"); NSError *e = nil; id p = [self n48NewComputePipeline:fn error:&e]; if (h) h(p, e); }
@@ -13684,7 +13684,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 // native #12 luma: QuartzCore's CA::OGL::MetalContext::get_compute_pipeline (compute_average_luma, glass backdrop tint, Reduce Transparency off) sends
 // -newComputePipelineStateWithDescriptor:error: (CONFIRMED: selector reference at QuartzCore 0x7ff80d2e6c74 resolves through the cache). That selector was not
 // implemented here, the inherited one returned nil although the spvcache has the kernel, and QuartzCore aborts on nil (abort_with_payload, function=compute_average_luma).
-#include "n48_prelink210.inc"   // Metal 210
+#include "n48_prelink210.inc"
 - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error {
     d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:error:"); id p219 = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d); n48cl219_mark(self, d, p219, NULL); return p219; }
 - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d completionHandler:(void (^)(id, NSError *))h {
@@ -13692,8 +13692,8 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 - (id)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o reflection:(void *)r error:(NSError **)error {
     if ((o & MTLPipelineOptionFailOnBinaryArchiveMiss) && !n48ar_check(self,d,o,error)) return nil;
     (void)o; d = n48pl_rewrite(self, d); n48x_linkage_compute(d); N48LOG("newComputePipelineStateWithDescriptor:options:reflection:error:"); id p140 = n48sin_keep([self n48NewComputePipeline217d:d.computeFunction error:error], d);
-    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }   // Metal 140
-    n48cl219_mark(self, d, p140, r);   // Metal 219
+    if (p140 && r) { MTLComputePipelineReflection *c140 = n48refl_compute(self, d.computeFunction); if (c140) *(MTLAutoreleasedComputePipelineReflection *)r = c140; }
+    n48cl219_mark(self, d, p140, r);
     return p140; }
 - (void)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(NSUInteger)o completionHandler:(void (^)(id, id, NSError *))h {
     if (o & MTLPipelineOptionFailOnBinaryArchiveMiss) { NSError *miss=nil; if (!n48ar_check(self,d,o,&miss)) { if(h)h(nil,nil,miss); return; } }
@@ -13723,7 +13723,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 // ---- 12: client-memory buffers and textures (QuartzCore: -newTiledTextureWithBytesNoCopy:length:descriptor:offset:bytesPerRow:, 4 per second at the login screen) ----
 - (id)newBufferWithBytesNoCopy:(void *)p length:(NSUInteger)len options:(MTLResourceOptions)o deallocator:(void (^)(void *, NSUInteger))d {
     N48LOGR("newBufferWithBytesNoCopy:length:%lu options:0x%lx", (unsigned long)len, (unsigned long)o);
-    // Metal 220: GLD wraps the caller's memory (Shared + its bit 20) for every clEnqueueRead/WriteBuffer; importing it pins the pages each
+    // GLD wraps the caller's memory (Shared + its bit 20) for every clEnqueueRead/WriteBuffer; importing it pins the pages each
     // time (1 MiB: 2.9 ms, 0.4 GB/s). Refused below 64 MiB, GLD copies through its own staging buffer (1 MiB: 0.27 ms); larger wraps stay
     // imported (its staging path is slower there). /private/tmp/n48m-wrap220 keeps every wrap.
     if (((o >> 4) & 0xF) == 0 && (o & (1ull << 20)) && len < (64u << 20) && n48gld220_caller(__builtin_return_address(0)) && access("/private/tmp/n48m-wrap220", F_OK) != 0) {
@@ -13731,7 +13731,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
         return nil;   // a refused buffer never owned the memory: the deallocator is not called
     }
     if (n48tw220_want(o, len) && (uint64_t)len > N48_IMPORT_MAX_BO && access("/private/tmp/n48m-nopieces223", F_OK) != 0 && p
-        && !((uintptr_t)p & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095)) && !(len & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095))) {   // Metal 223
+        && !((uintptr_t)p & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095)) && !(len & (N48R.hostAlign ? N48R.hostAlign - 1 : 4095))) {
         // larger than one import (Geekbench OpenCL Feature Matching's 547 MiB scale-space cube was refused, became host memory, and its
         // copy kernel ran over PCIe at ~41 GB/s): import the client's memory in pieces of <= N48_IMPORT_MAX_BO as the twin's CPU copy. The
         // client's deallocator runs once, after the last piece is released; never if the twin is not made (a refused buffer never owns it).
@@ -13751,7 +13751,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
         N48LOG("Metal 223: pieced twin of %lu bytes refused (%s): the renderer falls back", (unsigned long)len, e3.localizedDescription.UTF8String ?: "?");
         return nil;
     }
-    if (n48tw220_want(o, len)) {   // Metal 220
+    if (n48tw220_want(o, len)) {
         NSError *e2 = nil; N48Buffer *cpu = [[N48Buffer alloc] initWithDevice:self bytesNoCopy:p length:len options:o & ~(NSUInteger)0xF0 deallocator:d error:&e2];
         if (cpu) {
             N48Buffer *t = [[N48Buffer alloc] initN48TwinOfNoCopy:cpu device:self length:len options:o error:&e2];
@@ -13854,7 +13854,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 // ---- 10d: pipeline creation from the SPIR-V cache; a miss dumps the AIR and returns an NSError (all four forms;
 // MTLCompiler is nil on _MTLDevice, F1) ----
 - (id)n48NewPipeline:(MTLRenderPipelineDescriptor *)d error:(NSError **)error {
-    if (error) *error = nil;   // Metal 194: Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
+    if (error) *error = nil;   // Metal clears the error on success; Premiere (DS::BuildPipelineState) passes an uninitialised NSError* and drops the pipeline when it is not nil
     NSError *e = nil;
     N48_LK_SCOPE;   // build 18 (P3): the link contexts live for this creation only
     n48x_linkage_render(d);   // bundle 14 (section 3): one LINKAGE IGNORED line per pipeline whose descriptor links functions
@@ -13875,12 +13875,12 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
     (void)opts;
     N48LOG("newRenderPipelineStateWithDescriptor:options:reflection:error:");
     id p85 = [self n48NewPipeline:d error:error];
-    if (p85 && refl && atomic_load_explicit(&n48gl_live, memory_order_relaxed)) {   // Metal 85: the OpenGL renderer binds uniforms / textures by this reflection
+    if (p85 && refl && atomic_load_explicit(&n48gl_live, memory_order_relaxed)) {   // The OpenGL renderer binds uniforms / textures by this reflection
         SEL bc85 = NSSelectorFromString(@"bitcodeData"); id vf85 = d.vertexFunction;
         NSData *vb = [vf85 respondsToSelector:bc85] ? ((NSData *(*)(id, SEL))objc_msgSend)(vf85, bc85) : nil;
         MTLRenderPipelineReflection *r85 = (vb && n48glir_is(vb.bytes, vb.length)) ? n48glrefl_make(objc_getAssociatedObject(p85, &n48glrefl_key)) : nil;
         if (r85) *(MTLAutoreleasedRenderPipelineReflection *)refl = r85;
-    } else if (p85 && refl) {   // Metal 140: a native Metal pipeline
+    } else if (p85 && refl) {   // A native Metal pipeline
         MTLRenderPipelineReflection *r140 = n48refl_render(self, d.vertexFunction, d.fragmentFunction, d.vertexDescriptor);
         if (r140) *(MTLAutoreleasedRenderPipelineReflection *)refl = r140;
     }
@@ -13895,7 +13895,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
     (void)opts;
     N48LOG("newRenderPipelineStateWithDescriptor:options:completionHandler:");
     NSError *e = nil; id p = [self n48NewPipeline:d error:&e];
-    if (h) h(p, (p && !atomic_load_explicit(&n48gl_live, memory_order_relaxed)) ? n48refl_render(self, d.vertexFunction, d.fragmentFunction, d.vertexDescriptor) : nil, e);   // Metal 140
+    if (h) h(p, (p && !atomic_load_explicit(&n48gl_live, memory_order_relaxed)) ? n48refl_render(self, d.vertexFunction, d.fragmentFunction, d.vertexDescriptor) : nil, e);
 }
 
 // Diagnostic: name any selector Metal sends that we (and our superclasses) do not implement, before the
@@ -13909,7 +13909,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 - (instancetype)initWithAcceleratorPort:(uint32_t)port {
     os_log(OS_LOG_DEFAULT, "Navi48Metal: initWithAcceleratorPort 0x%x", port);
     if (n48_stderr_on()) fprintf(stderr, "Navi48Metal: initWithAcceleratorPort 0x%x\n", port);
-    if (port) atomic_store(&n48_name_port, port);   // Metal 286
+    if (port) atomic_store(&n48_name_port, port);
     const char *why = n48_admit(port);   // 11b: process filter, kill file, Ready, crash counter
     self = [super initWithAcceleratorPort:port];
     if (why) {
@@ -13923,7 +13923,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
     os_log(OS_LOG_DEFAULT, "Navi48Metal: initWithAcceleratorPort 0x%x -> %{public}s", port, self ? "ok" : "nil");
     // Metal 56 BEGIN hook_init: no runtime mutation or log with the switch off.
     if (self && n48_m3_status() == N48M3_ENABLED) n48ae_install_hooks();
-    if (self && !n48_is_ws()) n48cl219_install_hook();   // Metal 219 (never in WindowServer)
+    if (self && !n48_is_ws()) n48cl219_install_hook();   // never in WindowServer
     // Metal 56 END hook_init
     if (self) n48_census_log();   // build 18: once per process that got a device
     if (self && n48_is_ws() && !n48_acc_port) n48_acc_port = port;   // bundle 11: WindowServer reads the kernel's surface table through the parent (the nub) of this accelerator
@@ -13936,7 +13936,7 @@ static __thread int n48pc217_desc;   // Metal 217: set while a descriptor entry 
 // (SUSPECTED from -[_MTLDevice name] at 0x7ff80f49a2f6; fallback string "Unnamed_GPU") -> "AMD Radeon RX 9070 XT" / "... RX 9060 XT".
 - (NSString *)vendorName  { n48gl109_early(__builtin_return_address(0)); return @"AMD"; }
 - (NSString *)familyName  { return @"Radeon"; }
-// Metal 286 (8 Dec 2026, a tester's RX 9060 XT: Geekbench listed the device as "AMD Radeon RX 9070 XT"): the product name is the card's own.
+// (a tester's RX 9060 XT: Geekbench listed the device as "AMD Radeon RX 9070 XT") the product name is the card's own.
 // First the kernel's answer: the "model" string of the Navi48MetalNub above this accelerator ("AMD Radeon RX 9060 XT" on a Navi 44; the PCI
 // device's own "model" is not asked, a boot loader may have written anything there). A sandbox that hides the property leaves the graphics
 // core version the probe read (12.0.0 = Navi 44). Neither = the name until 285. Kill file: /private/tmp/n48m-noname286.
@@ -13970,7 +13970,7 @@ static NSString *n48_product_name(void) {
     return name;
 }
 - (NSString *)productName { return n48_product_name(); }
-// Metal 145 (tests/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none): storage images are read and
+// (tests/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none) storage images are read and
 // written without a format qualifier (shaderStorageImageRead/WriteWithoutFormat), which is what tier 2 asks for. WindowServer keeps its answer.
 - (NSUInteger)readWriteTextureSupport {
     if (n48_is_ws()) { Class sc = class_getSuperclass([Navi48Device class]);
@@ -13984,7 +13984,7 @@ static NSString *n48_product_name(void) {
 - (int)llvmVersion { return 0x7d17; }
 
 #if N48_9D
-// Metal 79 (reviewer): the family answer for applications. YES only in a process where the Metal 3 implementation runs and whose Vulkan device was
+// The family answer for applications. YES only in a process where the Metal 3 implementation runs and whose Vulkan device was
 // created with buffer device addresses and the resource-ID descriptor arrays (argument buffers tier 2 stand on both). Capabilities that are still
 // missing answer for themselves (supportsDynamicLibraries NO, supportsPrimitiveMotionBlur NO, gpuResourceID 0 for acceleration structures).
 static BOOL n48_m3_family_ready(void) {
@@ -13992,7 +13992,7 @@ static BOOL n48_m3_family_ready(void) {
     const BOOL open = n48_radv_open(NULL);
     return n48m3d_family(1, open, open && N48R.m3.addresses, open && N48R.m3.bindless) ? YES : NO;
 }
-static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per process
+static BOOL n48_mac1_killed(void) {   // (n48_mac1.h) read once per process
     static int v = -1;
     if (v < 0) v = (access(N48_NOMAC1_FILE, F_OK) == 0 || access(N48_NOMAC1_TMP_FILE, F_OK) == 0) ? 1 : 0;
     return v == 1;
@@ -14019,8 +14019,8 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
     if (n48_m3_family_ready()) { N48_ONCE("argumentBuffersSupport -> Tier2 (1) for this application (Metal 79)"); return (NSUInteger)n48m3d_argbuf_tier(1); }
     N48_ONCE("argumentBuffersSupport -> Tier1 (0) for this application: argument buffers beyond the basics are not implemented"); return (NSUInteger)N48G_ARGBUF_TIER1; }
 - (NSUInteger)maxBufferLength                { return (NSUInteger)N48_MAX_BUFFER_LENGTH; }
-- (uint64_t)recommendedMaxWorkingSetSize     { return n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)); }   // Metal 139: the card's size when the budget is the whole pools
-// Metal 141 (20 Nov 2026): the inherited -[MTLIOAccelDevice dedicatedMemorySize] answers 1 GiB for this device (measured: 1073741824), and
+- (uint64_t)recommendedMaxWorkingSetSize     { return n48l_reported_set(atomic_load(&n48_budget_cap), atomic_load(&n48_card_bytes)); }   // The card's size when the budget is the whole pools
+// The inherited -[MTLIOAccelDevice dedicatedMemorySize] answers 1 GiB for this device (measured: 1073741824), and
 // macOS's OpenGL-on-Metal renderer reports that number as the renderer's video memory (CGLDescribeRenderer kCGLRPVideoMemoryMegabytes = 1024).
 // Feral's "Rise of the Tomb Raider" refuses a card with less than 1500 MB ("graphics card not supported"). An application is told the card's
 // size (the registry's VRAM,totalMB, read by the application probe); WindowServer and a process without that number keep the inherited answer.
@@ -14029,7 +14029,7 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 - (BOOL)isHeadless       { return n48_headless(); }   // 11b: YES unless /private/tmp/n48m-headless-no exists (read once per process)
 - (BOOL)isLowPower       { return NO; }
 - (BOOL)isRemovable      { return NO; }
-// Metal 120: where the card is. MTLIOAccelDevice works this out from registry properties (built-in, IOPCITunnelled, AAPL,slot-name). A sandbox
+// Where the card is. MTLIOAccelDevice works this out from registry properties (built-in, IOPCITunnelled, AAPL,slot-name). A sandbox
 // that filters those reads (Firefox's decoder process: its profile lists the readable properties and AAPL,slot-name is not one) gets
 // "unspecified", and VideoToolbox's decoder selection then finds no hardware decoder for VP9 / HEVC (VTDecompressionSessionCreate = -12906)
 // although the decoder is there. This card is a PCIe slot card: when the base class cannot tell, that is the answer.
@@ -14042,9 +14042,9 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 
 @end
 
-// Metal 60: all mesh implementation lives at this one include.
+// All mesh implementation lives at this one include.
 #include "n48_mesh_impl.inc"
-#include "n48_amp263.inc"   // Metal 263
+#include "n48_amp263.inc"
 #include "n48_parallel_impl.inc"
 #include "n48_io_impl.inc"
 #include "n48_tess_impl.inc" // M67 implementation
@@ -14052,18 +14052,18 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 #include "n48_m4as99.inc"
 #include "n48_m4as102.inc"
 #include "n48_vft_impl.inc" // M71 implementation
-// Metal 254: barycentric coordinates are advertised only when the device enabled the extension (otherwise the system's own answer).
+// Barycentric coordinates are advertised only when the device enabled the extension (otherwise the system's own answer).
 @implementation Navi48Device (Metal254Bary)
 - (BOOL)supportsShaderBarycentricCoordinates { if (n48_radv_open(NULL) && n48bary_on) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
 - (BOOL)areBarycentricCoordsSupported { return [self supportsShaderBarycentricCoordinates]; }
 @end
-// Metal 256: raster order groups only when the device enabled the pixel interlock (otherwise the system's own answer).
-// Metal 259: pull-model interpolation (interpolant<T, P>::interpolate_at_center / centroid / offset / sample): the translator lowers all four to
+// Raster order groups only when the device enabled the pixel interlock (otherwise the system's own answer).
+// Pull-model interpolation (interpolant<T, P>::interpolate_at_center / centroid / offset / sample): the translator lowers all four to
 // GLSL.std.450 InterpolateAt* (core Vulkan, InterpolationFunction capability). Metal 3 applications; /private/tmp/n48m-nopull259 = the old answer.
 @implementation Navi48Device (Metal259Pull)
 - (BOOL)supportsPullModelInterpolation { if (n48_radv_open(NULL) && n48_m3_status() == N48M3_ENABLED && !n48_is_ws() && access("/private/tmp/n48m-nopull259", F_OK) != 0) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
 @end
-// Metal 257: programmable sample positions when the device enabled VK_EXT_sample_locations; standard (D3D / Vulkan) default positions.
+// Programmable sample positions when the device enabled VK_EXT_sample_locations; standard (D3D / Vulkan) default positions.
 @implementation Navi48Device (Metal257SamplePositions)
 - (BOOL)areProgrammableSamplePositionsSupported { if (n48_radv_open(NULL) && n48sp_on) return YES; Class sc = class_getSuperclass([Navi48Device class]); if (!sc || !class_respondsToSelector(sc, _cmd)) return NO; struct objc_super s = { self, sc }; return ((BOOL(*)(struct objc_super *, SEL))objc_msgSendSuper)(&s, _cmd); }
 - (BOOL)programmableSamplePositionsSupported { return [self areProgrammableSamplePositionsSupported]; }
@@ -14084,5 +14084,5 @@ static BOOL n48_mac1_killed(void) {   // Metal 192 (n48_mac1.h): read once per p
 #include "n48_m77_impl.inc" // M77 replay extensions
 #include "n48_m4icb103.inc"
 #include "n48_gl108_capabilities.inc"
-#include "n48_gl_impl.inc" // Metal 83 (reviewer): private selectors of the OpenGL-on-Metal renderer
-#include "n48_quirk_obs.inc" // Metal 92 (reviewer): OBS asks ScreenCaptureKit for RGhA streams, which Intel WindowServers refuse
+#include "n48_gl_impl.inc" // Private selectors of the OpenGL-on-Metal renderer
+#include "n48_quirk_obs.inc" // OBS asks ScreenCaptureKit for RGhA streams, which Intel WindowServers refuse

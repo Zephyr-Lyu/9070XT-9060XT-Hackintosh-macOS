@@ -6,7 +6,7 @@
 //  had not retired within the 2 s of the close's wait while the GPU was still making progress (work of other sessions was
 //  queued ahead on the one in-order ring). That work retires a moment later - and the slot, its memory and its page tables
 //  stayed lost: with 7 application slots, seven such closes end application Metal until the next boot.
-//  0.0.814: the close records WHY the slot is DEAD. Only "own work unproven, GPU not HUNG, an application session without
+// The close records WHY the slot is DEAD. Only "own work unproven, GPU not HUNG, an application session without
 //  DP / scanout pins" is reclaimable. At the next open the kernel looks again: once the ring's retired seqno has passed the
 //  session's last seqno (or the seqno count restarted, which happens only with an idle ring), the deferred close is run:
 //  park the context, release the BOs, clear the fence PTEs, return the page-table blocks, slot FREE.

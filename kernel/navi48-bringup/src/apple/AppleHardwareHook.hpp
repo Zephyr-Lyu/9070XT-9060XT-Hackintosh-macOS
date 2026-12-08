@@ -31,7 +31,7 @@
 #pragma once
 #include <stdint.h>
 #include "ws_resprov.h"   // : n48_rp_copy (pure C, no kernel types)
-#include "gfx_heapgen.h"  // build 0.0.495: n48_hg_patch / n48_hg_poison (pure C, no kernel types)
+#include "gfx_heapgen.h"  // N48_hg_patch / n48_hg_poison (pure C, no kernel types)
 
 namespace n48 {
 
@@ -61,7 +61,7 @@ uint32_t hw_hook_reg_writes();   // MMIO writes intercepted and blocked
 // never reached and panics if called (it programs GFX10 VM registers).
 // Mirror Apple's GART mappings into our own page table (GFX12 PTEs).
 // Opt-in via boot-arg navi48-mirror-gart=1. UNTESTED on hardware.
-// 0.0.386 — derive the host-page range guard's RAM top from the EFI memory map, once, at start().
+// Derive the host-page range guard's RAM top from the EFI memory map, once, at start().
 // READ-ONLY and idempotent: it maps boot_args' descriptor array, validates it, and either widens the guard's bound or
 // leaves it at 0.0.385's 0x800000000 constant. It NEVER narrows it. Safe to call before anything else is set up; it
 // touches no hardware register and installs no hook. See gfx_ramtop.h for the derivation and its refusals.
@@ -72,7 +72,7 @@ void hw_hook_arv_probe(char *out, unsigned long cap);
 void hw_hook_arv_watch_start();          // 918: the ARV watch (NVRAM breadcrumb for the APFS boot panic)
 const char *hw_hook_arv_prev();         // 918: the breadcrumb the previous boot left ("none")
 const char *hw_hook_arv_summary();      // 918: this boot's watch ("running" until it ends)
-// 0.0.612 (review item A): the top of DRAM as the EFI memory map derived it (the first byte above the highest RAM descriptor), or 0 when the map was not read cleanly (the guard then sits on the
+// (review item A) the top of DRAM as the EFI memory map derived it (the first byte above the highest RAM descriptor), or 0 when the map was not read cleanly (the guard then sits on the
 // legacy 32 GiB constant, which is BELOW real RAM on this machine: not a bound to refuse pages by). Read-only.
 uint64_t hw_hook_ramtop_derived_or_zero();
 
@@ -199,18 +199,18 @@ uint32_t hw_hook_stamp_gap();
 uint32_t hw_hook_gfx_census(uint64_t arg, uint64_t *out, unsigned count);
 // 0.0.278, action 62 `gfxneuter [1|2]`: VMID-2 INDIRECT_BUFFER packets NOPed in Apple's GFX ring before the doorbell.
 uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count);
-// 0.0.282: action 64 `gfxcapture [1|2]` - READ-ONLY capture at the source hook into the binary capture ring.
+// Action 64 `gfxcapture [1|2]` - READ-ONLY capture at the source hook into the binary capture ring.
 uint32_t hw_hook_gfx_capture(uint64_t arg, uint64_t *out, unsigned count);
-// 0.0.283: action 65 `gfxprobe [1|2]` - the copy-back probe (fills SecurityAgent's last VRAM drawable with magenta).
+// Action 65 `gfxprobe [1|2]` - the copy-back probe (fills SecurityAgent's last VRAM drawable with magenta).
 uint32_t hw_hook_gfx_probe(uint64_t arg, uint64_t *out, unsigned count);
-// 0.0.286: the display-pipe safety core's GFX-ring WRITE_DATA guard (mode 1 arms, 0 reads) and whether the GFX
+// The display-pipe safety core's GFX-ring WRITE_DATA guard (mode 1 arms, 0 reads) and whether the GFX
 // writeTail hook it lives in is installed this boot.
 uint32_t hw_hook_dpg_writedata(uint32_t mode, uint64_t *out, unsigned count);
 bool hw_hook_gfx_ring_hooked(void);
 uint32_t hw_hook_run_checktimestamps();
 uint32_t hw_hook_run_advance();
 
-// MILESTONE 3 step 1 (0.0.235) — the IH -> Apple completion bridge. On an
+// MILESTONE 3 step 1 — the IH -> Apple completion bridge. On an
 // end-of-pipe IH entry, call Apple's own AMDSWScheduler::checkTimestamps so a
 // command buffer retires WITHOUT a blocked client and without the forced
 // `runcheckts` verb. Armed by `accel eopbridge 1` or boot-arg
@@ -222,11 +222,11 @@ uint32_t hw_hook_run_advance();
 //             armed, entries, calls, skipped, retired, refused, lastReason,
 //             lastChan, lastSubmitted, lastCompleted, lastAfter.
 uint32_t hw_hook_eop_bridge_fire(uint32_t clientId);
-// 0.0.270: the same bridge for the SDMA trap (IH client 0x0a src 49), one entry per drained frame.
+// The same bridge for the SDMA trap (IH client 0x0a src 49), one entry per drained frame.
 uint32_t hw_hook_sdma_trap_bridge_fire(uint32_t clientId);
 uint32_t hw_hook_eop_bridge_control(uint32_t mode, uint64_t *out, unsigned count);
 
-// MILESTONE 3 step 3 (0.0.237) — the boot chain. Folds the per-boot ssh verb
+// MILESTONE 3 step 3 — the boot chain. Folds the per-boot ssh verb
 // sequence into the kext's own start path as standing hooks, behind the boot-arg
 // navi48-boot-chain (a bitmask, default 0 = OFF; bit 0 = the accelerator-start
 // chain, bit 1 = the submission-time takeover). Every verb keeps working.
@@ -240,7 +240,7 @@ void     hw_hook_boot_chain_configure(uint32_t mode);
 uint64_t hw_hook_uptime_us();
 void     hw_hook_boot_chain_arm();
 uint32_t hw_hook_boot_chain_state(uint64_t *out, unsigned count);
-// 0.0.269: `drain` (action 58), READ-ONLY - the drain's state and counters (13 out-scalars) and a
+// `drain` (action 58), READ-ONLY - the drain's state and counters (13 out-scalars) and a
 // summary with the per-ring and per-pid tables in the log. The drain itself arms from the boot chain (bit 2).
 uint32_t hw_hook_drain_state(uint64_t *out, unsigned count);
 
@@ -278,7 +278,7 @@ uint32_t hw_hook_kiq_enable();
 // (with whatever was actually read), because rule 14 says the result must have a
 // return path that no log flood can erase.
 //
-// 0.0.176 — EXACTLY 13 fields, and that is a hard ceiling, not a style choice:
+// EXACTLY 13 fields, and that is a hard ceiling, not a style choice:
 // IOConnectCallScalarMethod's io_scalar_inband64_t is uint64_t[16]
 // (device_types.h:105) and outExtra starts at scalarOutput[3], so extras 3..15
 // is all there is. Adding a 14th field silently loses it on the way out.
@@ -403,7 +403,7 @@ void hw_hook_note_apple_sdma_queue(const AppleSdmaQueueParams &p);
 // consults hw_hook_sdmamap_doorbell_for() per (queue type, inst); a queue with
 // no mapping keeps the private aperture word it has always been handed.
 bool hw_hook_sdmamap_armed();
-// 0.0.196: has `sdmamap` claimed a hardware queue for THIS (queue type, inst)?
+// Has `sdmamap` claimed a hardware queue for THIS (queue type, inst)?
 // Slot 36 asks per queue instead of testing a hardcoded (10,1).
 bool hw_hook_sdmamap_doorbell_for(uint32_t queue, uint32_t inst,
                                   uint32_t *dbIndexOut);
@@ -426,7 +426,7 @@ struct SdmaMapInfo {
     // Not scalars — log-only, filled by both verbs.
     uint32_t regDoorbell, regDoorbellOff, ringFlags, q1TestResult;
     uint64_t oldDoorbellPtr, newDoorbellPtr, frameBase;
-    // 0.0.196: how many Apple rings this run put on hardware and how many it
+    // How many Apple rings this run put on hardware and how many it
     // could not. They ride back packed into one out-scalar, so the 13-scalar
     // ABI ceiling is unchanged.
     uint32_t mappedCount, unmappedCount;
@@ -586,7 +586,7 @@ uint32_t hw_hook_vm_context_observe(uint64_t arg, uint64_t *out, unsigned count)
 //      (unmapVA fires << 48) | (root freed << 32) | (root survived << 16) | zero-at-entry.
 // 13 extras is a hard ceiling (see kAccelExtraScalars), which is why these are packed.
 uint32_t hw_hook_root_write(uint64_t arg, uint64_t *out, unsigned count);
-// 0.0.261: re-arm the root PDE AFTER Apple's deferred clearWithDMA has drained
+// Re-arm the root PDE AFTER Apple's deferred clearWithDMA has drained
 // through our own sdmamap takeover, and dump every pending packet that touches the root
 // page with no opcode filter. Argument 0 REPORTS ONLY; 1 performs the re-arm. The write
 // goes through the single rootwrite_arm_context path - no new write machinery.
@@ -620,7 +620,7 @@ uint32_t hw_resprov_note_copy(n48_rp_copy *c, int32_t pid, uint64_t *ctxOut, uin
 // 256B_D@8bpp) through n48_rp_retile_kind/n48_rp_shape_check_kind, in addition to the always-on 32bpp 4KB_D_X path.
 // Acts only while hw_resprov_on() is also true, exactly like every other resprov behaviour.
 bool hw_resprov_kinds_on();
-// build 0.0.486, switch 59 (DEFAULT OFF; an internal design note): the backing-sourced copy of a texture whose
+// build 0.0.486, switch 59 (DEFAULT OFF): the backing-sourced copy of a texture whose
 // system-memory backing is LINEAR (ws_resprov.h section 6). hw_resprov_lin_on: hw_resprov_on() AND switch 59.
 // hw_resprov_lin_note: one copy-side event (ws_resprov.h N48_RP_LINEV_*), counted for switch 59's report line.
 bool hw_resprov_lin_on();
@@ -631,9 +631,9 @@ void hw_resprov_lin_note(uint32_t ev);
 // 0 hold; counted, the first holds logged) - asked by dpg_perform ONLY while hw_p73_on(). hw_p73_flush_held: the flush-hook
 // copy (Navi48AccelPeer.cpp) skipped a copy because the switch is ON.
 uint32_t hw_p73_on();
-// build 0.0.518: 1 while a commit arm stands (level COMMIT or the shot ARMED) - flip mode's A/B test refuses then.
+// 1 while a commit arm stands (level COMMIT or the shot ARMED) - flip mode's A/B test refuses then.
 uint32_t hw_cm_armed();
-// build 0.0.526 (; gfx_ks81.h items 1 and 5): asked by navi48_vram_read_mm/_write_mm ONLY inside switch 37's yield
+// (gfx_ks81.h items 1 and 5) asked by navi48_vram_read_mm/_write_mm ONLY inside switch 37's yield
 // branch. hw_mkh_gate: 0 = the caller holds no keystone withdrawal marker (yield as today); else a token - with
 // N48_MKH_GATE_SKIP set (switch 81 M4) the holder goes straight to IOLockLock; otherwise its spin is accounted by hw_mkh_spin.
 uint32_t hw_mkh_gate(uintptr_t caller);
@@ -653,7 +653,7 @@ void hw_p73_delivered();   // build 0.0.521 Part E: the copy 73 let through reac
 uint32_t hw_p95_on();
 uint32_t hw_p95_present(uint64_t *phys, uint64_t *len, uint32_t *pw, uint32_t *ph, uint32_t *stride, uint32_t *surfW,
                         uint32_t *surfH, uint32_t *swz, uint64_t presentNo);
-// build 0.0.539: dpg_perform, after its copy returned (made 1 = the copy happened): a replay chosen at THIS
+// dpg_perform, after its copy returned (made 1 = the copy happened): a replay chosen at THIS
 // present is re-checked (its slot's seq, state and gate stamp against the pick's) and a race counted and logged (capped). Log-only.
 void hw_p95_after_copy(uint64_t presentNo, uint32_t made);
 // build 0.0.531 item 4 (log-only): the timed pageTexture entry (Navi48AccelPeer.cpp) hands its start (clock_get_uptime ticks);
@@ -670,9 +670,9 @@ void hw_wt_pagein(uint64_t t0);
 bool hw_hg_on();
 // build 0.0.496 F1: hw_hg_copy_begin also returns the registry sequence at the copy's start (`regSeqOut`); hw_hg_copy_end
 // takes the copy's patch count (whatever `clean` says) and that sequence, and prunes (n48_hg_reg_prune) before it completes.
-// build 0.0.511 (MEDIUM-1 of the 0.0.510 review): `mayWait` = gfx_heapgen.h n48_hg_copy_may_wait (the copy is
+// (MEDIUM-1 of the 0.0.510 review) `mayWait` = gfx_heapgen.h n48_hg_copy_may_wait (the copy is
 // fully patched); switch 72's wait is taken only then - any other copy bumps at once, as 0.0.509 did.
-// build 0.0.533 (switch 88, an internal design note): `id` is the copy's identity (the resource, its GPU VA and length, the
+// (switch 88) `id` is the copy's identity (the resource, its GPU VA and length, the
 // copying pid); hw_hg_copy_begin records the copy under gHgLock in the bump's own section and returns the record's token in
 // `id->tok` (null `id`: the untracked copy, an UNKNOWN range); hw_hg_copy_end closes that record by `tok88`.
 uint32_t hw_hg_copy_begin(uint64_t vramLo, uint64_t vramHi, const n48_hg_patch *p, uint32_t np, uint32_t npoison, uint64_t *regSeqOut,
@@ -684,18 +684,18 @@ void hw_hg_note_substituted(uint64_t vram, uint32_t nb);
 // build 0.0.509 item 2 (F-2): a fast-copy chunk of a copy that bumped (switch 63) whose fence did not land: its range is
 // poisoned for the rest of the boot (gfx_heapgen.h n48_hg_poison_add_sticky; no clean copy clears it). Leaf lock only.
 void hw_hg_poison_sticky(const n48_hg_poison *e);
-// build 0.0.527 (an internal design note; gfx_sk82.h), switch 82's reads of this file's state, READ-ONLY: the arm level
+// build 0.0.527, switch 82's reads of this file's state, READ-ONLY: the arm level
 // (gXdArm), the ring neuter (gGfxNeuter), whether a committed frame is still PENDING/COMMITTED in the flight ring (gKsRing), and
 // WindowServer's binding (gen << 32 | the bound context's seq, 0 when not bound). None takes a lock.
 uint32_t hw_sk82_arm_level();
 uint32_t hw_sk82_neuter();
 uint32_t hw_sk82_flight_live();
-// build 0.0.536 (switch 92, gfx_rv92.h): hw_rv92_on - switch 92 is ON (the residency copy then writes the RectPosTexFast_VS
+// (switch 92, gfx_rv92.h) hw_rv92_on - switch 92 is ON (the residency copy then writes the RectPosTexFast_VS
 // v3 alternative); hw_rv92_note - one such substitution was written (N48_RV92_NEW) or ON found no alternative and wrote today's
 // image (N48_RV92_NOALT): the `rect92:` report's last two counters. Neither takes a lock or touches hardware.
 bool hw_rv92_on();
 void hw_rv92_note(uint32_t why);
-// build 0.0.529 (fix pass MF-5): the bound WindowServer pid, -1 when WindowServer is not BOUND. Read-only.
+// (fix pass MF-5) the bound WindowServer pid, -1 when WindowServer is not BOUND. Read-only.
 int64_t hw_d84_ws_pid();
 uint64_t hw_sk82_ws_binding();
 

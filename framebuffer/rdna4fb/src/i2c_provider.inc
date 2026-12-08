@@ -5,7 +5,7 @@
 #include "i2c_owner_provider.inc"
 #include "i2c_local_provider.inc"
 
-// Reviewer (0.0.22): overriding doI2CRequest removes ONE entry from the 0.0.21 undefined-symbol list
+// Reviewer: overriding doI2CRequest removes ONE entry from the 0.0.21 undefined-symbol list
 // (__ZN13IOFramebuffer12doI2CRequestEjP14IOI2CBusTimingP12IOI2CRequest, formerly in the vtable slot). A removed import cannot
 // fail to bind, so no dummy reference keeps it; the list must otherwise be identical.
 
@@ -96,7 +96,7 @@ IOReturn RDNA4FB::doI2CRequest(UInt32 bus,IOI2CBusTiming *timing,IOI2CRequest *r
         reinterpret_cast<const uint8_t *>(request->sendBuffer),
         reinterpret_cast<uint8_t *>(request->replyBuffer),
         request->sendBytes,request->replyBytes,delayNs/1000+(delayNs%1000!=0)};
-    // Reviewer (0.0.22): the reserved fields arrive unchanged from user space (IOI2CInterfaceUserClient::extIO, macOS 26.7.2
+    // Reviewer: the reserved fields arrive unchanged from user space (IOI2CInterfaceUserClient::extIO, macOS 26.7.2
     // disassembly) and nothing here reads them: a client that leaves them unset must not be refused.
     request->sendBytes=0;request->replyBytes=0;
     IOReturn result=i2cResult(I2cAux::validate(r));

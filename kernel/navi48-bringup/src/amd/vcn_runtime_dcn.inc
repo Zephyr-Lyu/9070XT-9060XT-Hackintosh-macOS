@@ -3,7 +3,7 @@ static uint32_t gVcnrtDisplayHeld;
 // VCN48-BEGIN
 bool vcnrtDisplayHeld(){return __atomic_load_n(&gVcnrtDisplayHeld,__ATOMIC_ACQUIRE)!=0;}
 // VCN48-END
-// 0.1.129 (video at the main's 60 Hz after a 160 / 144 / 120 boot): boot-arg navi48-vcnrates, bit 0 (default on) = a COMPLETED
+// (video at the main's 60 Hz after a 160 / 144 / 120 boot) boot-arg navi48-vcnrates, bit 0 (default on) = a COMPLETED
 // return to the saved 60 Hz mode no longer counts as a retained display owner. Before, the first forward round left the HDMI lease
 // presentation-only for the whole boot and the returned hold "blocks stop", so every power-up after the user picked 60 Hz was refused
 // with 160Hz-state-held. Measured 5 Dec 2026 on kernel 0.1.128: main 3008x1692 @ 60 after a 160 boot, decode refused (VCNRT up
@@ -78,12 +78,12 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
                 gTrialGate.phase()==1u||modeTrialBusy()||
                 __atomic_load_n(&gMtHoldAlive,__ATOMIC_ACQUIRE)||
                 __atomic_load_n(&gMtWdAlive,__ATOMIC_ACQUIRE)||n48mt::ld(gMt.launching))?1u:0u;
- if(vcnrtRetainedBlocks())s.activity|=2u;   // 0.1.129 (was: hold blocks stop || lease blocked)
+ if(vcnrtRetainedBlocks())s.activity|=2u;   // was: hold blocks stop || lease blocked
  uint32_t otg=0,ht=0,vt=0;uint64_t hz=0;
  // Read the live main raster and DTO, not the menu's requested rate.
  if(!modeTrialBusy()&&vbl_raster(&otg,&ht,&vt,&hz)&&otg==0&&ht&&vt){
   s.mainMilliHz=uint32_t(hz*1000ull/(uint64_t(ht)*vt));
-  // 0.1.9: a foreign main display within the proven pixel clock: displayReason() admits its own steady rate (vcn_runtime_pure.h)
+  // A foreign main display within the proven pixel clock: displayReason() admits its own steady rate (vcn_runtime_pure.h)
   if(dpMainForeign()&&hz&&hz<=n48vcnrt::kForeignMaxPixHz)s.activity|=4u;
  }
  for(unsigned i=0;i<4;++i){
@@ -120,7 +120,7 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
  }
  return ok?Code::Ok:Code::Frames;
 }
-// 0.1.104: RX 9060 XT trial, NVRAM navi48-n44vcn (bit 0: the display's "memory clock change allowed" signal is forced to "allowed"
+// RX 9060 XT trial, NVRAM navi48-n44vcn (bit 0: the display's "memory clock change allowed" signal is forced to "allowed"
 // for the time of a VCN power request; bit 1: it stays forced afterwards). Off unless asked.
 // 3 Dec 2026, tester's card, main display at 75 Hz (kernels 0.1.101 .. 0.1.103): the firmware does not answer PowerUpVcn within 6 s,
 // at 60 Hz with the same raised display clocks it answers at once. Holding FCLK (navi48-n44mem=3) and the DAL notice
@@ -132,7 +132,7 @@ n48vcnrt::Code vcnrtDisplaySample(n48vcnrt::Snapshot&s,bool measure) {
 // Only with the UCLK hard minimum acknowledged (the memory clock stays at its top speed, so the firmware has no switch to make in
 // the forced window); the two bits only, read back, put back as they were after the request unless bit 1 says to keep them.
 // Value 3 ran on the tester's card (3 Dec 2026, kernel 0.1.104): 4K60 AV1 decoded by the card at 75 Hz.
-// 0.1.105: AUTOMATIC on the RX 9060 XT (NVRAM navi48-n44vcn absent / 0; 1 and 3 as before; 4 = off). Idea from Garnet
+// AUTOMATIC on the RX 9060 XT (NVRAM navi48-n44vcn absent / 0; 1 and 3 as before; 4 = off). Idea from Garnet
 // (InSnh-Gd/Garnet, MIT, amd/garnet_vcn_pstate_guard_pure.h: probe_short_vblank): before a VCN power request, every lit OTG's
 // vertical blank is measured from its own registers (active height, totals, pixel clock: DP_DTO phase / modulo, else
 // HUBPREQ REF_FREQ_TO_PIX_FREQ) and compared with the UCLK p-state watermark the firmware left in the hub

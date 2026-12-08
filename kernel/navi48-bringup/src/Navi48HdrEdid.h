@@ -1,4 +1,4 @@
-// 0.1.154: what a monitor's EDID says about HDR, for the second display's HDR10 rows (the nub) and its HDR static metadata packet.
+// What a monitor's EDID says about HDR, for the second display's HDR10 rows (the nub) and its HDR static metadata packet.
 // The parse is RDNA4FB's (hdrcaps.hpp rdna4hdr::parse / offered / max_nits, the rule of 24 Nov 2026: HDR is keyed on the MONITOR, never on
 // the card): an EDID CTA-861 extension carrying an HDR Static Metadata Data Block (extended tag 6) whose EOTF byte has the SMPTE ST 2084 bit.
 // Pure, no I/O.

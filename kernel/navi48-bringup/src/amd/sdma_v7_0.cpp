@@ -715,7 +715,7 @@ sdma_program_external_queue_ex(const DeviceContext &dev, SDMAInstance &inst,
                                uint64_t wptr_poll_addr_in, bool enable_ring,
                                uint32_t queue)
 {
-    // 0.0.196: QUEUE0 is OURS on both instances and is never programmable from
+    // QUEUE0 is OURS on both instances and is never programmable from
     // here; QUEUE7 is the last block the header defines (kSDMAQueuesPerInstance).
     if (queue == 0 || queue >= kSDMAQueuesPerInstance) {
         SDMA_LOG("sdma_program_external_queue_ex: queue %u is out of range "
@@ -828,7 +828,7 @@ sdma_program_external_queue_ex(const DeviceContext &dev, SDMAInstance &inst,
 }
 
 //------------------------------------------------------------------
-// sdma_disable_external_queue — THE ESCAPE HATCH (0.0.185).
+// sdma_disable_external_queue — THE ESCAPE HATCH.
 //
 // Two register writes, both QUEUE1-scoped. After them the engine fetches nothing
 // from QUEUE1 whatever its RB_BASE still says, and QUEUE0 (our live copy_linear
@@ -1084,7 +1084,7 @@ sdma_q1_selftest(DeviceContext &dev, GMCContext &gmc, SDMAInstance &inst,
 }
 
 //------------------------------------------------------------------
-// sdma_srbm_selftest (0.0.191) — does SDMA_OP_SRBM_WRITE change a register?
+// sdma_srbm_selftest — does SDMA_OP_SRBM_WRITE change a register?
 //
 // See amdgpu_sdma.h for the question, the two operand encodings and the leg
 // numbering. Nothing here runs unless navi48-srbm-test=1.
@@ -1381,7 +1381,7 @@ sdma_ring_write(const DeviceContext &dev, SDMAInstance &inst,
     // Ensure HDP write buffers drain so the engine sees the new
     // packets when it processes the doorbell.
     amdgpu_hdp_flush(dev);
-    // 0.0.343 — sdma-wptr-freerunning. The POINTER, upstream's ptr_mask
+    // Sdma-wptr-freerunning. The POINTER, upstream's ptr_mask
     // (amdgpu_ring.c:134/347-349), which is all-ones for SDMA v7. Masking it here with buf_mask was
     // the bug: it folded the wptr to 0 every 4096 dwords, so sdma_kick_doorbell handed the engine a
     // value that went backwards and the engine executed nothing from that submission on.
@@ -1649,7 +1649,7 @@ sdma_copy_linear_test(const DeviceContext &dev, SDMAInstance &inst,
     pkt[n++] = static_cast<uint32_t>(src_bus >> 32);
     pkt[n++] = static_cast<uint32_t>(dst_bus);
     pkt[n++] = static_cast<uint32_t>(dst_bus >> 32);
-    // 0.0.339: the DCC/compression control dword exists ONLY when CPV is set.
+    // The DCC/compression control dword exists ONLY when CPV is set.
     // Emitting it with CPV clear would desynchronise the ring.
     if (cpv) pkt[n++] = 0;                 // CPV byte
     // FENCE — engine writes fence_value to fence_gpu after the copy.
@@ -1690,7 +1690,7 @@ sdma_copy_linear_test(const DeviceContext &dev, SDMAInstance &inst,
 }
 
 //------------------------------------------------------------------
-// sdma_ib_copy_linear_test (0.0.193) — the SAME COPY_LINEAR packet, but
+// sdma_ib_copy_linear_test — the SAME COPY_LINEAR packet, but
 // executed from an INDIRECT_BUFFER that carries a VMID, so `src` and `dst` are
 // VIRTUAL addresses resolved through that VMID's page table instead of VMID-0
 // MC addresses.
@@ -2026,7 +2026,7 @@ sdma_vram_copy_test(DeviceContext &dev, GMCContext &gmc, SDMAInstance &inst,
 }
 
 //------------------------------------------------------------------
-// sdma_vram_copy_sweep (0.0.339) — WHY THIS EXISTS.
+// sdma_vram_copy_sweep — WHY THIS EXISTS.
 //
 // sdma_vram_copy_test above PASSES — `mismatched=0/1024`, SDMA0, VRAM
 // 0x200c000 -> 0x2010000 — in every one of the seven broken-era boots that
@@ -2149,7 +2149,7 @@ sdma_vram_copy_sweep(DeviceContext &dev, GMCContext &gmc, SDMAInstance &inst)
         { 0x00000u, 0x10000u, 64u * 1024u, 1, "64K adjacent, different address" },
         { 0x00000u, 0x20000u, 64u * 1024u, 0, "SIZE axis 64K, CPV=0" },
         { 0x18000u, 0x28000u, 64u * 1024u, 0, "PRE-FLIGHT geometry, CPV=0" },
-        // 0.0.340: three IN-BOOT REPEATS, appended so cases 0-12 keep their
+        // Three IN-BOOT REPEATS, appended so cases 0-12 keep their
         // exact addresses, sizes, order and pattern and stay comparable with
         // run sweep1. They answer the one thing sweep1 could not: is the fault
         // DETERMINISTIC by address, or does the same address pair give a
@@ -2184,7 +2184,7 @@ sdma_vram_copy_sweep(DeviceContext &dev, GMCContext &gmc, SDMAInstance &inst)
 
         // Controls BEFORE the copy: did the pattern land, did the poison land?
         //
-        // 0.0.340 — THE ONE sweep1 DID NOT HAVE, and the one its result demands.
+        // THE ONE sweep1 DID NOT HAVE, and the one its result demands.
         // In sweep1 every wrong dword the map printed was 0x00000000, the poison
         // had gone, and the failures tracked the SOURCE address rather than the
         // destination. The hypothesis that fits is that our own BAR0 staging is
@@ -2219,7 +2219,7 @@ sdma_vram_copy_sweep(DeviceContext &dev, GMCContext &gmc, SDMAInstance &inst)
         uint32_t dCnt[16] = { 0 };
         uint32_t nKeys = 0, dOther = 0;
         uint32_t sIdx[24] = { 0 }, sGot[24] = { 0 }, nS = 0;
-        // 0.0.340: the DISPLACED samples, collected separately. In run sweep1
+        // The DISPLACED samples, collected separately. In run sweep1
         // every one of the first 64 mismatches was 0x00000000, so the 64
         // sampled mismatches carried no permutation at all while the delta
         // histogram showed 960 displaced dwords existed. These are the ones

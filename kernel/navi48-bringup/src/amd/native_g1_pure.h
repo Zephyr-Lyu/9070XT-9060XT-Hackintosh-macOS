@@ -1,6 +1,6 @@
 //
 //  native_g1_pure.h - the PURE half of GPU-apps stage G1 (kext 0.0.623): recovering the native kernel GFX queue from a submission that never
-//  retires, WITHOUT a reboot (an internal design note section 4, G1). No kernel header is included: tests/native_g1_test.cpp compiles
+//  retires, WITHOUT a reboot. No kernel header is included: tests/native_g1_test.cpp compiles
 //  this file and drives the very decision functions and run templates the kext calls (native_s1c.cpp, n1c_g1_*), with a fake environment.
 //
 //  DEFAULT OFF: the three accel verbs exist only when the boot-arg navi48-g1=1 was latched (latch_value / action_admitted); with it absent the
@@ -57,8 +57,8 @@ enum Code : uint32_t {
     kTestSubmitFailed = 14u,  // the ring refused the submit (closed normally, or leaked if that latched HUNG)
     // hangrecover decisions
     kRecOk = 0u, kRecOff = 1u, kRecBadMethod = 2u, kRecNoTest = 3u, kRecNotHung = 4u, kRecTooMany = 5u,
-    kRecMesTimedOut = 6u,     // 0.0.626 (F3): a MES frame timed out earlier in this boot; every MES method is refused (only release and abandon remain)
-    kRecRemapNeedsReset = 7u, // 0.0.626 (F2): `remap` alone is refused unless the most recent RESET on this hang was acknowledged (act rc 0)
+    kRecMesTimedOut = 6u,     // (F3) a MES frame timed out earlier in this boot; every MES method is refused (only release and abandon remain)
+    kRecRemapNeedsReset = 7u, // (F2) `remap` alone is refused unless the most recent RESET on this hang was acknowledged (act rc 0)
     // hangrecover outcomes
     kRecRecovered = 20u,      // a method's probe VERIFIED: HUNG cleared, the test context closed normally (BO freed, CONTEXT8 parked)
     kRecAllFailed = 21u,      // no method verified: HUNG stays latched (today's behaviour), the test context keeps holding the GPU
@@ -94,7 +94,7 @@ constexpr uint32_t test_decide(bool latchOn, uint32_t mode, bool testHolds, bool
     return kTestOk;
 }
 // hangrecover. testHolds = the test context holds the session; hung = the HUNG latch; attempts = attempts already made on this hang.
-// 0.0.626: mesTimedOut = a MES frame has timed out (kIOReturnTimeout, 0xe00002d6) at any time in this boot: the firmware may still own the queue, so NO further
+// mesTimedOut = a MES frame has timed out (kIOReturnTimeout, 0xe00002d6) at any time in this boot: the firmware may still own the queue, so NO further
 // MES frame is sent (uses_mes methods are refused with kRecMesTimedOut; release and abandon send none). resetAcked = the most recent MES RESET on this hang was
 // acknowledged (act rc 0); a standalone `remap` needs it (upstream amdgpu_gfx_mes_reset_queue_start only reinitialises the queue after a reset it got an answer
 // to). There is NO override verb: the refusal is final for that state.
@@ -234,7 +234,7 @@ inline RecoverRep recover_run(E &e, uint32_t method, uint32_t firstIdx) {
         if (a.method == kMethMesReset && a.actRc == 0u) resetAcked = true;
         if (a.actRc != 0u) {
             a.status = attempt_status(false, false, false, false); e.note(a);
-            // 0.0.626 (F2): in auto mode a failed or unacknowledged RESET ENDS the run (no REMOVE_QUEUE / remap), as upstream amdgpu_gfx_mes_reset_queue_start returns on a
+            // (F2) in auto mode a failed or unacknowledged RESET ENDS the run (no REMOVE_QUEUE / remap), as upstream amdgpu_gfx_mes_reset_queue_start returns on a
             // reset failure; (F3) a MES timeout in ANY step ends it too: the firmware may still own the queue, so no further MES frame is sent in this run.
             if ((method == kMethAuto && a.method == kMethMesReset) || a.actRc == kMesTimeoutRc) break;
             continue;

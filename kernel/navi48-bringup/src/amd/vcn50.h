@@ -71,7 +71,7 @@ n48vcnrt::Code vcn50Power(const DeviceContext&,bool,n48vcn50::Evidence&);
 n48vcnrt::Code vcn50Transport(const DeviceContext&,bool,uint32_t&,uint32_t&);
 // REVIEW 960: the power hints of the VCN power transaction (vcn_hint_pure.h; vcn50_smu.inc). Set: the request list (an entry that
 // fails its check is no request); they take effect at the NEXT power-up. Describe: the request and the firmware's last answers.
-void vcn50HintSet(const uint32_t*words,unsigned count);   // 0.0.961: a list of up to n48vhint::kMaxHints entries
+void vcn50HintSet(const uint32_t*words,unsigned count);   // A list of up to n48vhint::kMaxHints entries
 void vcn50HintDescribe(char*,size_t);
 }
 namespace n48dcn {

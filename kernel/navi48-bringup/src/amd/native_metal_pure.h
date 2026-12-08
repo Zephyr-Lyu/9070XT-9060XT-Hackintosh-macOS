@@ -33,8 +33,8 @@ struct GateIn {
     bool     s1bPositive;  // ... and reported POSITIVE PASS
     bool     s1bStopped;   // a latched stop fired
     bool     hung;         // the GPU was declared HUNG this boot
-    bool     dispNub;      // 0.0.652 (M5): a Navi48DisplayNub is published (fbpublish 2): the Metal nub (and with it the display pipe's accelerator) must not appear on this boot
-    bool     m6 = false;   // 0.0.659 (M6 Stage 1a, R3): boot-arg navi48-m6 == 1 (latched): the display-nub interlock is lifted (the routing guard replaces it)
+    bool     dispNub;      // A Navi48DisplayNub is published (fbpublish 2): the Metal nub (and with it the display pipe's accelerator) must not appear on this boot
+    bool     m6 = false;   // (M6 Stage 1a, R3) boot-arg navi48-m6 == 1 (latched): the display-nub interlock is lifted (the routing guard replaces it)
 };
 // The verdict order is part of the contract: cheapest / most specific first, the state last.
 inline uint32_t publish_verdict(const GateIn &g, State st) {
@@ -156,7 +156,7 @@ inline int task_window(uint32_t kind, uint64_t *size, uint64_t *reserve) {
 // Default 0 (every optional factory of the aux kext returns NULL: NATIVE-S3 "before 9e: NULL"). boot-arg navi48-metal-fact=<mask> enables the optional aux classes (bit 0 SysMemory, 1 MemoryMap, 2 VidMemory, 3 Resource, 4 2DContext, 5 SharedUserClient, 6 CommandQueue).
 inline uint32_t factory_mask(bool argPresent, uint32_t argValue) { return argPresent ? (argValue & N48_FACT_ALL) : 0u; }
 
-// ---- the generic virtual hook (0.0.611) ------------------------------------------------------------------------------------------------------------------
+// ---- the generic virtual hook ------------------------------------------------------------------------------------------------------------------
 // The aux kext's trampolines call ops->vhook(cls, slot, ...) on every hooked slot; return 1 = handled (*ret is the slot's return value), else the aux default.
 // (1) Logging is rate limited per (cls, slot): the first kVhookLogFirst calls log a full line, then one count line every kVhookLogEvery calls (a hooked slot on a hot
 // path, e.g. eventTimeout from gart_collector on the workloop, must not flood the log).
@@ -217,7 +217,7 @@ constexpr bool ready_sticky_after(bool stickyNo, bool hangEvent) { return sticky
 
 // ---- the ops table's identity ----------------------------------------------------------------------------------------------------------------------------
 constexpr uint32_t kOpsFlags = N48_METAL_F_SOFTWARE_ONLY;
-constexpr uint64_t kOpsCaps = N48_CAP_VHOOK | N48_CAP_NATIVE_OPEN;   // 0.0.656 (G6): + native_open (ABI 3)
+constexpr uint64_t kOpsCaps = N48_CAP_VHOOK | N48_CAP_NATIVE_OPEN;   // (G6) + native_open (ABI 3)
 
 // ---- native_open (ops ABI 3, 0.0.656, G6): the aux accelerator's newUserClient hands an 'N48N' open here -----------------------------------------------------------------
 // The answer is an IOReturn (kOk = 0 = "a client is being returned"); it is NEVER a bool. The checks, in order: the type is 'N48N' (anything else is Unsupported: the aux kext only calls us for it); a live device whose context

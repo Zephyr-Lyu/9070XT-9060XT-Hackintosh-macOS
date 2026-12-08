@@ -50,28 +50,28 @@ enum Navi48Selector {
     // userspace, so a full buffer silently discarded every NEW line while
     // still reading back complete. That cost fifteen void captures.
     kNavi48SelLogReset        = 14,  // no args
-    // 0.0.276: drop the FIRST `upTo` bytes of the driver log - bytes a reader has already copied out -
+    // Drop the FIRST `upTo` bytes of the driver log - bytes a reader has already copied out -
     // keeping everything appended since. `navi48test logstream` reads, appends to a file, F_FULLFSYNCs, then consumes,
     // so the ring never fills and a panic cannot take the log with it (rule 92).
     // in: upTo   out scalars: bytes still held, total consumed since boot, total bytes dropped while full, overflow flag
     kNavi48SelLogConsume      = 15,
-    // 0.0.282: the binary CAPTURE ring (amd/n48cap.h), streamed exactly like the log. ReadCap: in offset, out struct
+    // The binary CAPTURE ring (amd/n48cap.h), streamed exactly like the log. ReadCap: in offset, out struct
     // bytes (at most NAVI48_UC_MAX_XFER), out scalar held bytes. CapConsume: in upTo; out held, consumed total, dropped total,
     // records appended total.
     kNavi48SelReadCap         = 16,
     kNavi48SelCapConsume      = 17,
-    // build 0.0.542 (apple/scanout_full.h): the capture `accel scanout 9` (`scanout full`) published - its 256-byte header then
+    // (apple/scanout_full.h) the capture `accel scanout 9` (`scanout full`) published - its 256-byte header then
     // the whole scanned-out surface. in: offset; out struct bytes (at most NAVI48_UC_MAX_XFER); out scalars: the capture's total
     // bytes (0 = none published), its number this boot. Read-only; `accel scanout 10` frees it. An older kext answers unsupported.
     kNavi48SelReadScanFull    = 18,
     kNavi48SelClockDiag = 19, // no input; fixed raw driver-info capture, once per boot
     kNavi48SelDpmDiag = 20, // fixed query-only DAL diagnostics; no inputs
-    // 0.0.673: the one-shot DP 4K120 LINK TEST (dcn/navi48_dp_linktest.inc). in: op (0 status, 1 plan = read-only preconditions,
+    // The one-shot DP 4K120 LINK TEST (dcn/navi48_dp_linktest.inc). in: op (0 status, 1 plan = read-only preconditions,
     // 2 go), magic (go only: n48dplt::kGoMagic); out struct Navi48Dp120Report. Needs boot-arg navi48-dp120-linktest=1. Go writes the
     // display: main 4K120 frozen, HDMI 165 kept, NO 4K60 return in this build - a reboot ends it.
     // 0.0.699 appends op3 + kClockOnlyMagic: clock-only, main60/HDMI165, no display transition.
     kNavi48SelDp120LinkTest = 21,
-    // 0.0.681: independent, opt-in PPSMC UCLK descriptor investigation.
+    // Independent, opt-in PPSMC UCLK descriptor investigation.
     // op0 = cached CPU status, op1 + magic = one fixed four-query sequence.
     // No modeset/policy/clock setter; never called by startup or DP GO.
     kNavi48SelPpsmcUclkProbe = 22,
@@ -93,8 +93,8 @@ enum Navi48Selector {
     kNavi48SelDmubBoot = 32, // roadmap-4k160 D3: op 2 plan (read-only), op 1 + magic: start the DAL DMCUB after D2 + one QUERY_FEATURE_CAPS
     kNavi48SelDpTimingKeys = 33, // roadmap-4k160 795: op 0 report, op 1 + magic set, op 2 + magic remove IOFBCurrentPixelClock/Count on RDNA4FB (registry only)
     kNavi48SelDp2 = 34, // roadmap-4k160 853 (C3, M-A): the second DisplayPort link on connector 2 (Navi48Dp2ABI.h): op 0 status, 1 probe, 2 up, 3 down (+ magic)
-    kNavi48SelVrr = 37, // 0.1.145: variable refresh experiment on OTG0: op 0 status, op 1 on (minHz, modeHz, seconds 1..120), op 2 off; out 8 scalars
-    kNavi48SelCursorTest = 36, // 0.1.134: op 0 = cursor traces in the log; op 1 = a test square on both displays for 1..10 s (hardware cursor planes), then back
+    kNavi48SelVrr = 37, // Variable refresh experiment on OTG0: op 0 status, op 1 on (minHz, modeHz, seconds 1..120), op 2 off; out 8 scalars
+    kNavi48SelCursorTest = 36, // Op 0 = cursor traces in the log; op 1 = a test square on both displays for 1..10 s (hardware cursor planes), then back
     kNavi48SelThermalRead = 35, // roadmap-4k160 885: one temperature / fan reading (Navi48ThermalABI.h); read-only, three firmware messages under the kept DisplayPort owner, at most one a second
     kNavi48SelCount
 };
@@ -199,7 +199,7 @@ struct Navi48DpmDiag {
 // structure transfer inside the "small" path and bounds the kernel copy.
 #define NAVI48_UC_MAX_XFER 4096u
 
-// 0.0.263 — the driver log ring's capacity, in ONE place.
+// The driver log ring's capacity, in ONE place.
 //
 // It lived as two independent literals: kN48LogBytes in amd/n48log.h sized the ring, and
 // navi48test.c re-hardcoded `512u*1024u - 1024u` to decide when to print "AT CAPACITY".

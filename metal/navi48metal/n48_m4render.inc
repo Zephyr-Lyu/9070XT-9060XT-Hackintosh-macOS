@@ -1,4 +1,4 @@
-// Metal 51: deferred colour-render adapter; all GPU work stays in N48RenderEncoder.
+// Deferred colour-render adapter; all GPU work stays in N48RenderEncoder.
 #include "n48_m4render.h"
 static n48m4render_texture n48_m4_render_texture(N48Texture *texture) {
     if(!texture) return (n48m4render_texture){0};
@@ -15,7 +15,7 @@ static MTLRenderPassDescriptor *n48_m4_render_pass(MTL4RenderPassDescriptor *inp
     MTL4RenderPassDescriptor *descriptor=[input copy],*defaults=[MTL4RenderPassDescriptor new];
     MTLRenderPassDescriptor *legacy=[MTLRenderPassDescriptor renderPassDescriptor];
     if(!descriptor || !defaults || !legacy) { *reason=@"render pass descriptor allocation failed"; return nil; }
-    // Metal 51: defaults come from the SDK object; no guessed numeric defaults.
+    // Defaults come from the SDK object; no guessed numeric defaults.
     #define N48_M4_PASS_DEFAULT(field) if(descriptor.field!=defaults.field) { *reason=@"render pass field " #field " is unsupported at a nondefault value"; return nil; }
     if(descriptor.renderTargetArrayLength>MIN(32u,N48R.lim.maxFramebufferLayers) || (descriptor.renderTargetArrayLength>1 && (!n48m105_multiview || descriptor.depthAttachment.texture || descriptor.stencilAttachment.texture || descriptor.visibilityResultBuffer))) { *reason=@"M105 layered pass requires enabled multiview, color attachments only and no visibility queries";return nil; }
     legacy.renderTargetArrayLength=descriptor.renderTargetArrayLength;
@@ -96,7 +96,7 @@ API_AVAILABLE(macos(26.0))
     N48M4RenderSlot *slot=_slot; MTLRenderPassDescriptor *pass=_descriptor; NSUInteger count=_info.count; __weak N48M4Record *residentRecord=record;
     @synchronized(record) { [record->_commands addObject:[^(N48CommandBuffer *legacy) {
         if([legacy n48Error]) return;
-        // Metal 51: metadata alone cannot prove view allocation succeeded. The
+        // Metadata alone cannot prove view allocation succeeded. The
         // legacy getter falls back to its sampling view on failure, which is not
         // an exact attachment view for multi-level or layered images.
         for(NSUInteger i=0;i<count;i++) {
@@ -142,7 +142,7 @@ API_AVAILABLE(macos(26.0))
     N48_M4_GUARD((void)0);
     @synchronized(_record) { @synchronized(_record->_allocator) {
         if(!n48m4encoder_usable(&_record->_state,&_encoder)) { N48_M4_COMMAND_REFUSE(@"pipeline setter requires an active render encoder"); }
-        // Metal 51: the compiler returns a protocol facade around this same PSO.
+        // The compiler returns a protocol facade around this same PSO.
         N48RenderPipelineState *legacy=[pipelineState isKindOfClass:[N48M4RenderPipelineState class]] ? [(N48M4RenderPipelineState *)pipelineState n48M4LegacyRenderPipeline] : ([pipelineState isKindOfClass:[N48RenderPipelineState class]] ? (N48RenderPipelineState *)pipelineState : nil);
         if(!legacy || [(id<MTLRenderPipelineState>)legacy device]!=_record->_context->_device) { N48_M4_COMMAND_REFUSE(@"render pipeline class or device is invalid"); }
         _pipeline=legacy;
@@ -230,7 +230,7 @@ API_AVAILABLE(macos(26.0))
         } selector:selector];
     } }
 }
-// Metal 51: direct draw arguments are checked before any legacy uint32 narrowing.
+// Direct draw arguments are checked before any legacy uint32 narrowing.
 - (void)drawPrimitives:(MTLPrimitiveType)primitiveType vertexStart:(NSUInteger)vertexStart vertexCount:(NSUInteger)vertexCount {
     N48_M4_GUARD((void)0); [self drawPrimitives:primitiveType vertexStart:vertexStart vertexCount:vertexCount instanceCount:1 baseInstance:0];
 }
@@ -381,7 +381,7 @@ API_AVAILABLE(macos(26.0))
     [self n48Append:^(N48CommandBuffer *legacy,id<MTLRenderCommandEncoder> render) { [legacy n48Retain:fence]; [(N48RenderEncoder *)render n48Barrier:"Metal 4 fence wait"]; [render waitForFence:fence beforeStages:(MTLRenderStages)beforeEncoderStages]; } selector:_cmd];
 }
 
-// Metal 51: unsupported SDK operations always poison the recording.
+// Unsupported SDK operations always poison the recording.
 - (void)setDepthStoreAction:(MTLStoreAction)storeAction {
     (void)storeAction; N48_M4_COMMAND_REFUSE(@"depth/stencil pass adaptation is not implemented");
 }

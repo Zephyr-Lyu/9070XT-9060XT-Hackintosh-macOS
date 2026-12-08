@@ -1,4 +1,4 @@
-// Metal 119: the translator's memory-only store (pure C; host test tests/test-m119-xmem.c).
+// The translator's memory-only store (pure C; host test tests/test-m119-xmem.c).
 //
 // The in-process translator keeps its results as files (<cache>/<sha>.spv + .meta.json, markers .inflight / .crash / .fail).
 // A process whose sandbox allows no file write at all (Firefox's GPU process: its profile has no file-write rule) could

@@ -1,4 +1,4 @@
-// gfx_capture_scan.h — what a GFX IB points at, for the source capture (0.0.282). Pure C, host-tested by
+// gfx_capture_scan.h — what a GFX IB points at, for the source capture. Pure C, host-tested by
 // tests/gfx_capture_scan_test.cpp; the kext compiles the SAME header.
 //
 // n48_gcap_scan walks one gfx10.3 IB (type-3 packets, type-2 fillers, stops at anything else or a packet running past n) and

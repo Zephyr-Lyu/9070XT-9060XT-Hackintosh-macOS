@@ -1,4 +1,4 @@
-// 0.1.110 (the main display's own rates, wider EDID reading): the timings a monitor lists OUTSIDE the base block and the first CTA block.
+// (the main display's own rates, wider EDID reading) the timings a monitor lists OUTSIDE the base block and the first CTA block.
 // Pure. No I/O.
 // WHY: n48dp2m::build_modes_core / scanned_base read the base block's detailed timings and the FIRST extension when it is a CTA block. Monitors
 // put their high rates elsewhere too:

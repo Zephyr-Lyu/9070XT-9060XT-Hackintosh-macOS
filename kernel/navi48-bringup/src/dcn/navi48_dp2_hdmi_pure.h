@@ -23,7 +23,7 @@ constexpr uint32_t kMaxDviKhz = 165000u;            // single-link TMDS without 
 constexpr uint32_t kAdoptLinkKhz = 123750u;
 constexpr uint32_t kHighTicks = 3u, kLowTicks = 2u, kBackoffTicks = 10u;
 
-// 0.1.110 (HDMI rates on the RX 9060 XT, step 1): the back end as a ROUTE instead of constants. The engine was written for the RX 9070 XT's HDMI
+// (HDMI rates on the RX 9060 XT, step 1) the back end as a ROUTE instead of constants. The engine was written for the RX 9070 XT's HDMI
 // connector (UNIPHY_D); the RX 9060 XT's is UNIPHY_C (AtomBIOS route HDMI-A / 0x330c / 0x2120 / ddc 2 / hpd 3, amd/n48_ports_pure.h). The rule
 // the card's route table gives: phy = link, hpd select = hot-plug pin, HPD_Y byte = pin - 1, PLL = 0x14 + link (ATOM COMBOPHY_PLL0 + link, the
 // same rule as Garnet's pll_id_for_index and RX4Darwin's ModeSet), DIG = link, connector / encoder object = the low bytes. kRouteD holds exactly

@@ -1,4 +1,4 @@
-// gfx_flightring.h — C5 part 1 (0.0.443, an internal design note Q1 "For N flights"): THE FLIGHT RING.
+// gfx_flightring.h — C5 part 1: THE FLIGHT RING.
 // Pure C, host-tested by tests/gfx_flightring_test.cpp (with planted defects); the kext compiles the SAME header.
 // DEFAULT-INERT in the sense every other X-header here is: a zero-initialised ring is sixteen FREE entries, and
 // every function below answers the empty/off case first.

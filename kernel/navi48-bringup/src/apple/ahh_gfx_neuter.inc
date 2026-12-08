@@ -76,7 +76,7 @@
 // [9] render drain state, [10] GFX frames walked, [11] last IB VA, [12] last IB len | raced frames << 32.
 uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
     uint32_t st = 0;
-    // C5 part 2 (an internal design note Q2) — a DEDICATED flag for switch 3's continuous-arm refusal,
+    // C5 part 2 — a DEDICATED flag for switch 3's continuous-arm refusal,
     // rather than reusing `st` (which every branch in this long chain sets independently, and st == 6 is ALREADY
     // used by switch 37's "unknown M" refusal - sharing it would make switch 37's own report line misprint the
     // switch-3-specific sentence below whenever it fired). Declared here, read only by switch 3's own final report
@@ -91,7 +91,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // step 3: arm the translate-or-neuter DECISION. Every frame is still neutered (n48_sd_action at DECIDE), so this
         // cannot regress the engine-liveness recipe of; it only measures. Refused unless the source hook is installed,
         // because the decision has no frames to judge otherwise.
-        // C5 part 2 (an internal design note Q2) — "`gfxneuter 3` (which writes DECIDE) refuses while a
+        // C5 part 2 — "`gfxneuter 3` (which writes DECIDE) refuses while a
         // continuous arm stands". Through 0.0.451 this verb wrote `gXdArm = N48_SD_ARM_DECIDE` unconditionally on
         // success, bypassing n48_cm_shot_cancel/n48_cm_shot_stop entirely and silently dropping a standing COMMIT
         // arm to DECIDE - exactly the STEP10-PLAN Q5 risk the design names ("gfxneuter 3 ... would silently drop a
@@ -105,23 +105,23 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             if (!gXdLock) gXdLock = IOLockAlloc();
             if (!gXdIb)   gXdIb   = static_cast<uint32_t *>(IOMalloc(kXdIbDwords * sizeof(uint32_t)));
             if (!gXdPgm)  gXdPgm  = static_cast<uint32_t *>(IOMalloc(kXdPgmDwords * sizeof(uint32_t)));
-            // 0.0.434: SHADOW mode's second scratch (N48_PGMID_CAP wide). build 0.0.484: 1344 dwords,
+            // SHADOW mode's second scratch (N48_PGMID_CAP wide). build 0.0.484: 1344 dwords,
             // EQUAL to kXdPgmDwords now (gfx_subst_caps.h static_asserts N48_PGMID_CAP <= kXdPgmDwords).
             // Allocated here so mode 3 can never be selected before it exists; modes OFF/1 never touch it.
             if (!gXdPgmT) gXdPgmT = static_cast<uint32_t *>(IOMalloc(N48_PGMID_CAP * sizeof(uint32_t)));
             if (!gXdOut)  gXdOut  = static_cast<uint32_t *>(IOMalloc(kXdIbDwords * sizeof(uint32_t)));   // scratch
-            // 0.0.352: X1's two buffers - the candidate rewritten IB and the read-back. Allocated with the
+            // X1's two buffers - the candidate rewritten IB and the read-back. Allocated with the
             // rest so that a commit can never be attempted with nowhere to put the rewrite; n48_cm_gate refuses on
             // `buffers_ok` if either is missing, and the DECIDE measurement carries on regardless.
             if (!gXdNew)  gXdNew  = static_cast<uint32_t *>(IOMalloc(kXdIbDwords * sizeof(uint32_t)));
             if (!gXdBack) gXdBack = static_cast<uint32_t *>(IOMalloc(kXdIbDwords * sizeof(uint32_t)));
-            // 0.0.370: THE F3 READER IS NO LONGER ARMED HERE. 0.0.363-0.0.369 allocated its lock and buffer on
+            // THE F3 READER IS NO LONGER ARMED HERE. 0.0.363-0.0.369 allocated its lock and buffer on
             // this verb, and f3_reader.h read "allocated" as "armed", so `gfxneuter 3` silently bought a 128 ms-per-frame
             // instrument on Apple's own submit thread. The reader is now `accel gfxneuter 14 | 1 << 8`, off by
             // default, and it allocates its own buffers there. Nothing on this verb touches gF3Lock or gF3Ib any more.
             if (gXdLock && gXdIb && gXdPgm && gXdOut && gfxsrc_xlat_open()) {
                 n48_sd_memo_clear(&gXdMemo, navi48_shadercache_epoch());
-                // 0.0.351: open the attribute ring for the frames this arm is about to judge. Done
+                // Open the attribute ring for the frames this arm is about to judge. Done
                 // HERE, on the caller's thread, because it reads VRAM through the MM window; gfxsrc_policy then
                 // only copies two already-verified words. Re-arming re-derives, so `ringmap` after a first arm is
                 // recoverable with a second `accel gfxneuter 3` rather than a reboot.
@@ -131,7 +131,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             else st = 3;
         }
     } else if ((arg & 0xffull) == 4ull) {
-        // 0.0.371 — THE COMMIT ARM, AND IT IS A ONE-SHOT. `4 | 1 << 8` arms, `4 | 2 << 8` disarms, bare `4`
+        // THE COMMIT ARM, AND IT IS A ONE-SHOT. `4 | 1 << 8` arms, `4 | 2 << 8` disarms, bare `4`
         // reads. From 0.0.352 to 0.0.370 this verb was a REFUSAL and nothing more, and caught that the record had
         // promoted it to a lever anyway: `gXdArm` had exactly two assignments in the tree, DECIDE and OFF, so N48_CM_OK
         // was unreachable for every frame however clean the world. This is that lever.
@@ -167,7 +167,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         req.resprov_on        = gXdResProv ? 1u : 0u;
         req.headless_on       = gXdHeadless ? 1u : 0u;
         const uint32_t missing = n48_cm_arm_missing(&req);
-        // C5 part 2 (an internal design note Q2, build 0.0.460) — THE CONTINUOUS ARM'S OWN REFUSALS, asked
+        // C5 part 2 — THE CONTINUOUS ARM'S OWN REFUSALS, asked
         // ONLY when switch 41 has a request pending (`gXdContN != 0`); named separately from `missing` (the
         // ORIGINAL pre-arm checklist, byte for byte unchanged) so neither can mask the other, and both are checked
         // before anything is armed. Bits, each named on its own line below if set:
@@ -197,7 +197,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         const uint32_t noFaultLatched = (vfArmOk && vfArmLo == 0u) ? 1u : 0u;
         uint32_t contMissing = 0u;
         if (gXdContN) {
-            // build 0.0.517: the judge has no frame cap any more, so there is always room for N commits (bit 0x10
+            // The judge has no frame cap any more, so there is always room for N commits (bit 0x10
             // can no longer be set by the kext; the pure function keeps it for its layout and its host test).
             const uint32_t capRoom = 1u;
             contMissing = n48_cm_cont_arm_missing(gKsDeferOn ? 1u : 0u, gXdFence828 ? 1u : 0u, gXdForgive ? 1u : 0u,
@@ -216,8 +216,8 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         if (m == 2u) {
             did = n48_cm_shot_disarm(&gXdShot);
             if (gXdArm == N48_SD_ARM_COMMIT) gXdArm = N48_SD_ARM_DECIDE;
-            n48_fs_clear(&gFs);   // 0.0.404: the disarm closes the fill-set reservation's window too
-            navi48_fm_disarm();   // build 0.0.518 (switch 74): the disarm puts the display back on A (flip mode OFF)
+            n48_fs_clear(&gFs);   // The disarm closes the fill-set reservation's window too
+            navi48_fm_disarm();   // (switch 74) the disarm puts the display back on A (flip mode OFF)
         } else if (m == 1u) {
             if (!missing && !contMissing && !ehRefused) {
                 const n48_cm_ws_mark wsAt = xd_ws_mark();
@@ -256,7 +256,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                     gXdContLog = {};
                     gXdContLastCommitUs = 0u;
                 } else {
-                    // 0.0.381: the budget is read HERE and frozen into the shot. gXdShotBudget is 1 at
+                    // The budget is read HERE and frozen into the shot. gXdShotBudget is 1 at
                     // boot and 1 by default, and at 1 n48_cm_shot_spend moves ARMED -> SPENT on the first accepted
                     // spend, which is the one-shot 0.0.380 shipped. `accel gfxneuter 20 | N << 8` is the only thing
                     // that changes it. UNCHANGED from 0.0.451: this branch runs whenever switch 41 was never
@@ -264,20 +264,20 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                     n48_cm_shot_arm(&gXdShot, &wsAt, latch_now_us(), gXdShotBudget);
                 }
                 gXdArm = N48_SD_ARM_COMMIT;
-                (void)gfxsrc_spill_arm();   // build 0.0.522 (switch 76): the spill row, reserved at the arm (76 OFF: nothing)
-                // 0.0.404: the arm OPENS the fill-set reservation with a fresh member set and count when
+                (void)gfxsrc_spill_arm();   // (switch 76) the spill row, reserved at the arm (76 OFF: nothing)
+                // The arm OPENS the fill-set reservation with a fresh member set and count when
                 // switch 33 is on. With it off this is one branch that changes nothing the gate reads, and the whole
                 // reservation is absent from the boot. `gfxneuter 33 | M << 8` must be thrown BEFORE this arm.
-                // 0.0.420 (P1): the SAME scope is opened for the SECOND window when switch 35 is on, so its plane
+                // (P1) the SAME scope is opened for the SECOND window when switch 35 is on, so its plane
                 // commit/expiry counters and its 60-frame bound are also per arm. With BOTH switches off nothing opens.
                 if (gFs.on || gFs.plane_on) n48_fs_open(&gFs);
-                n48_fs85_open(&gFs85);   // build 0.0.530: switch 85's per-scope fields start fresh with the same arm
+                n48_fs85_open(&gFs85);   // Switch 85's per-scope fields start fresh with the same arm
                 n48_fs_nop_open(&gFsNop);   // build 0.0.532 item 11 (a): the walk-NOPed marks start fresh with the window
                 if (gFs.on || gFs.plane_on) n48_fs_seat_geo(&gFs, fs_geo_now());   // build 0.0.544 4b: members by console size
-                // build 0.0.548: the learner starts fresh with the scope; LEARNED seats both members UNLEARNED
+                // The learner starts fresh with the scope; LEARNED seats both members UNLEARNED
                 // (they are learned from this arm's own frames). TABLED: not reached.
                 if (gFs.on && gFsL.mode != N48_FS_MODE_TABLED) { n48_fs_learn_open(&gFsL); n48_fs_learn_seat(&gFs, &gFsL); }
-                // 0.0.402 (b,): a NEW arm scope starts the LUT learn and the thread afresh. H5: gLutHave
+                // (b) a NEW arm scope starts the LUT learn and the thread afresh. H5: gLutHave
                 // is PER ARM SCOPE — cleared here — so 0.0.401's sticky `gLutHave` no longer makes the once-per-scope
                 // resets dead. gLutScope is bumped so the fixed table is scoped to this arm and a thread that survives an
                 // arm boundary refuses it as stale. gLutReady is NOT cleared: a LUT already written and read back stands.
@@ -361,7 +361,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             for (uint32_t b = 1u; b <= N48_CM_ARM_ALL; b <<= 1)
                 if (missing & b)
                     HWLOG("gfx-commit:   ARM %s: %s", m == 1u ? "REFUSED" : "WOULD REFUSE", n48_cm_arm_item_name(b));
-        if (m != 2u && !missing && m != 1u && !ehRefused)   // build 0.0.490: not while the one-shot would be refused
+        if (m != 2u && !missing && m != 1u && !ehRefused)   // Not while the one-shot would be refused
             HWLOG("gfx-commit:   the pre-arm checklist is CLEAN: `accel gfxneuter 4 | 1 << 8` would arm the one-shot.");
         // The observers and E1, on their own line either way, because they are the two the operator cannot read anywhere
         // else at this instant andC.5 asks for them to be re-read AT the arm rather than taken from minutes earlier.
@@ -374,7 +374,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               req.descport_on ? "ON" : "OFF", req.resprov_on ? "ON" : "OFF", req.headless_on ? "ON" : "OFF",
               req.decide_armed ? "armed at DECIDE" : "NOT armed at DECIDE");
     } else if ((arg & 0xffull) == 8ull) {
-        // 0.0.352 — X1's UNARMED REHEARSAL: `8 | M << 8`, M 0 off / 1 dry. It is NOT an arm level and cannot
+        // X1's UNARMED REHEARSAL: `8 | M << 8`, M 0 off / 1 dry. It is NOT an arm level and cannot
         // become one: n48_cm_gate's first rung is `arm == COMMIT`, which only `gXdArm` sets, and only `4 | 1 << 8` sets that.
         // At M = 1 every frame whose segments all translated has its pages walked for host-memory writability, its IB read
         // back and the read-back compared against the bytes we gathered - with the write REPLACED BY NOTHING. Not free: it
@@ -384,7 +384,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         HWLOG("gfx-commit: rehearsal mode is now %u (0 off, 1 dry: walk, read back, compare - NO WRITE). The COMMIT arm level "
               "is untouched and is still %u (2 = COMMIT); this verb cannot set it.", gXdCommitMode, gXdArm);
     } else if ((arg & 0xffull) == 9ull) {
-        // 0.0.358: THE SDMA DRAIN'S TLB-INVALIDATE ACK WAIT, `9 | M << 8`: M 1 keeps it (the default, upstream's
+        // THE SDMA DRAIN'S TLB-INVALIDATE ACK WAIT, `9 | M << 8`: M 1 keeps it (the default, upstream's
         // sdma_v7_0 wait), M 2 neuters it as 0.0.269-0.0.357 did, `9` alone reads it. Takes effect at the next drained IB. A kept
         // wait whose ACK never comes parks the SDMA ring in the poll (retry 0xfff) - M 2 is the way back without a rebuild.
         const uint32_t m = (uint32_t)(arg >> 8);
@@ -415,7 +415,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdLed.refusedCtx, (unsigned long long)gXdLed.clears, (unsigned long long)gXdLed.unmaps,
               (unsigned long long)gXdDp.unmapLocked, (unsigned long long)gXdDp.unmapBusy, (unsigned long long)gXdLed.asked,
               (unsigned long long)gXdLed.proven, (unsigned long long)gXdLed.overflow);
-        // 0.0.379 — AND WHAT IS ACTUALLY IN IT. item 7: the summary above prints `asked`/`proven` but never
+        // AND WHAT IS ACTUALLY IN IT. item 7: the summary above prints `asked`/`proven` but never
         // the CONTENTS, so a run that proved nothing cannot be told from a run holding the WRONG surfaces. One line per entry,
         // bounded by N48_DL_MAX, plus the classification of why it is empty when it is. Read-only, and off the judged-frame
         // path entirely - this is the operator's own read verb.
@@ -428,11 +428,11 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             HWLOG("descport:   led[%u] ctx %llu va %#llx gfx12 SW_MODE %u base page %#llx (0 = none: never a key)%s", k,
                   (unsigned long long)gXdLed.e[k].ctx, (unsigned long long)gXdLed.e[k].va, gXdLed.e[k].mode,
                   (unsigned long long)gXdLed.e[k].page,
-                  // 0.0.394: name the new state on the entry's own line, and ONLY while it is set - with the
+                  // Name the new state on the entry's own line, and ONLY while it is set - with the
                   // switch off no entry carries the flag, so this line is byte for byte 0.0.393's.
                   (gXdLed.e[k].flags & N48_DL_F_WITHDRAWN)
                       ? " WITHDRAWN-BY-UNMAP (kept across a covering unmap; the key decides at the ask)" : "");
-        // 0.0.446 ( fix (5)): the un-feed path's own counters, on their OWN line so the two lines above
+        // (fix (5)) the un-feed path's own counters, on their OWN line so the two lines above
         // stay byte for byte 0.0.445's. Read-only, operator verb only.
         HWLOG(N48_DL_UNFEED_REPORT_FMT,
               (unsigned long long)gXdLed.unfeedAsks, (unsigned long long)gXdLed.unfeedRemoved, gXdLedUnfeedQ.n,
@@ -451,7 +451,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // before ANY value was substituted - so the tail (elemMismatch and both swizzle/type warning counters) was
         // silently cut on every read of this report. Split into four lines, each under 512 bytes even at the
         // worst-case magnitude for every field (every %llu at UINT64_MAX): 266 / 318 / 259 / 373 bytes measured.
-        // Same `resprov:` prefix on every line, same discipline the project's own tgtsample split (0.0.390) uses.
+        // Same `resprov:` prefix on every line, same discipline the project's own tgtsample split uses.
         HWLOG("resprov: residency provenance is %s%s%s; copies handed in %llu (switch off %llu, lock busy %llu, "
               "WindowServer not bound %llu), RECORDED %llu.",
               gXdResProv ? "ON" : "OFF (default)", (m == 1u || m == 2u) ? "" : " (read only, unchanged)",
@@ -466,7 +466,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdRp.refused[N48_RP_REC_MODE], (unsigned long long)gXdRp.refused[N48_RP_REC_NOT_RETILED],
               (unsigned long long)gXdRp.refused[N48_RP_REC_FULL]);
         HWLOG("resprov: table %u entr(y/ies), asked %llu, proven %llu, stale %llu, walk refused %llu, unmaps %llu, "
-              "sweeps %llu (dropped %llu), dropped %llu.",   // 0.0.523 (item 12(c)): `rebinds` counted SWEEPS (every note_copy)
+              "sweeps %llu (dropped %llu), dropped %llu.",   // (item 12(c)) `rebinds` counted SWEEPS (every note_copy)
               gXdRp.n, (unsigned long long)gXdRp.asked,
               (unsigned long long)gXdRp.proven, (unsigned long long)gXdRp.stale, (unsigned long long)gXdRp.walkRefused,
               (unsigned long long)gXdRp.unmaps, (unsigned long long)gXdRp.sweeps, (unsigned long long)gXdRp.sweepDropped,
@@ -489,7 +489,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdRpUnmapQ.s.lockSpins, (unsigned long long)gXdRpUnmapS.boundedWipes,
               (unsigned long long)gXdRpUnmapS.wholeWipes);
     } else if ((arg & 0xffull) == 17ull) {
-        // 0.0.380: THE EXACT-RANGE UNMAP, `17 | M << 8`: M 1 on, M 2 off, `17` alone reads it. OFF by default, and
+        // THE EXACT-RANGE UNMAP, `17 | M << 8`: M 1 on, M 2 off, `17` alone reads it. OFF by default, and
         // it acts only while the descriptor path (`10 | 1 << 8`) is on. Any change moves the ledger's epoch, so no entry
         // recorded under one drop rule is ever answered under the other.
         const uint32_t m = (uint32_t)(arg >> 8);
@@ -506,7 +506,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdLed.unmapDropped, (unsigned long long)gXdLed.unmapKept,
               (unsigned long long)gXdLed.unmapNoRange);
     } else if ((arg & 0xffull) == 18ull) {
-        // 0.0.380: THE PHYSICAL-PAGE KEY, `18 | M << 8`: M 1 on, M 2 off, `18` alone reads it. OFF by default, and
+        // THE PHYSICAL-PAGE KEY, `18 | M << 8`: M 1 on, M 2 off, `18` alone reads it. OFF by default, and
         // it acts only while the descriptor path (`10 | 1 << 8`) is on. Any change moves the ledger's epoch. It can only ever
         // REFUSE an answer the ledger would otherwise have given.
         const uint32_t m = (uint32_t)(arg >> 8);
@@ -524,7 +524,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdLed.keyNoPage, (unsigned long long)gXdLed.keyCapped,
               (unsigned long long)gXdLed.keyMoved);
     } else if ((arg & 0xffull) == 21ull) {
-        // 0.0.382: THE DEFERRED DRAIN, `21 | M << 8`: M 1 on, M 2 off, `21` alone reads it. OFF by default, and it
+        // THE DEFERRED DRAIN, `21 | M << 8`: M 1 on, M 2 off, `21` alone reads it. OFF by default, and it
         // acts only while the descriptor path (`10 | 1 << 8`) is on. Any change moves the ledger's epoch AND re-seats the
         // clear-ring mark, so no entry recorded under one drop regime is ever answered under the other and no event pushed
         // before the switch is ever replayed into the ledger after it.
@@ -549,7 +549,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gXdDlDrain ? "ON" : "OFF (default)", (m == 1u || m == 2u) ? "" : " (read only, unchanged)",
               (gXdDlDrain && !gXdDescPort) ? " - INERT: the descriptor path is off" : "");
     } else if ((arg & 0xffull) == 22ull) {
-        // 0.0.384 — THE KEYSTONE WITHDRAWAL'S IN-FLIGHT DEFERRAL. `22 | M << 8`: M 1 on, M 2 off, `22`
+        // THE KEYSTONE WITHDRAWAL'S IN-FLIGHT DEFERRAL. `22 | M << 8`: M 1 on, M 2 off, `22`
         // alone reads it. OFF BY DEFAULT AND OFF AT BOOT; 17/18/19/20/21 were taken, so 22 is the next free selector.
         //
         // THIS IS A HARDWARE-PATH SWITCH AND IT CHANGES WHEN OUR OWN PAGE-TABLE WRITE HAPPENS, NOT WHETHER. ON, an
@@ -559,7 +559,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // OFF, every line of this is unreachable: n48_ksd_eval's first clause answers N48_KSD_NOW_OFF and the
         // withdrawal block runs on exactly 0.0.383's condition.
         const uint32_t m = (uint32_t)(arg >> 8);
-        // C5 part 2 (an internal design note Q2) — "switches 22 and 16 REFUSE being turned OFF while a
+        // C5 part 2 — "switches 22 and 16 REFUSE being turned OFF while a
         // continuous arm stands": a continuous arm's OWN arm-time checklist required this switch ON, and its
         // withdrawal-inside-a-flight stop depends on it staying on for as long as the arm does — turning it off
         // mid-arm would silently widen the safety envelope the arm was granted against. Turning it ON, or reading,
@@ -570,7 +570,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         ks_defer_line(m == 2u && contStanding ? "REFUSED - a continuous arm stands"
                                               : (m == 1u || m == 2u) ? "changed by this verb" : "read only, unchanged");
     } else if ((arg & 0xffull) == 23ull) {
-        // 0.0.385 — THE PRE-ARM CARVE FILL. `23 | M << 8`: M 1 on, M 2 off, `23` alone reads it.
+        // THE PRE-ARM CARVE FILL. `23 | M << 8`: M 1 on, M 2 off, `23` alone reads it.
         // OFF BY DEFAULT AND OFF AT BOOT; 17/18/19/20/21/22 were taken, so 23 is the next free selector.
         //
         // THIS SWITCH WRITES VRAM WE OWN, AND ONLY AT `ringmap 1`. On, ringmap's build path pattern-fills the GE ring
@@ -586,7 +586,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         if (m == 1u || m == 2u) gCaFillOn = (m == 1u) ? 1u : 0u;
         ca_fill_line((m == 1u || m == 2u) ? "`gfxneuter 23` changed it" : "`gfxneuter 23` read it only, unchanged");
     } else if ((arg & 0xffull) == 24ull) {
-        // 0.0.386 — THE COMMIT-GATE TARGET BEFORE/AFTER SAMPLE. `24 | M << 8`: M 1 on, M 2 off, `24` alone reads it.
+        // THE COMMIT-GATE TARGET BEFORE/AFTER SAMPLE. `24 | M << 8`: M 1 on, M 2 off, `24` alone reads it.
         // OFF BY DEFAULT AND OFF AT BOOT; 17/18/19/20/21/22/23 were taken, so 24 is the next free selector.
         //
         // THIS SWITCH ADDS READS AND NOTHING ELSE. On, a frame on the armed COMMIT+TRANSLATE path has its own colour
@@ -601,7 +601,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         if (m == 1u || m == 2u) gTsOn = (m == 1u) ? 1u : 0u;
         ts_report_line((m == 1u || m == 2u) ? "`gfxneuter 24` changed it" : "`gfxneuter 24` read it only, unchanged");
     } else if ((arg & 0xffull) == 25ull) {
-        // 0.0.386 — THE HOST-PAGE RAM BOUND'S A/B. `25 | M << 8`: M 1 FORCES THE LEGACY CONSTANT
+        // THE HOST-PAGE RAM BOUND'S A/B. `25 | M << 8`: M 1 FORCES THE LEGACY CONSTANT
         // 0x800000000, M 2 returns to the value derived from the EFI memory map (the DEFAULT), `25` alone reads it.
         // 17/18/19/20/21/22/23/24 were taken, so 25 is the next free selector.
         //
@@ -620,11 +620,11 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         gfxc_ramtop_line((m == 1u || m == 2u) ? "`gfxneuter 25` changed it" : "`gfxneuter 25` read it only, unchanged");
         // No gfxc_reject_line() here: the common report below this chain prints it on EVERY read of this verb.
     } else if ((arg & 0xffull) == 26ull) {
-        // 0.0.387 ( ->) — THE IDLE-TIME RING WRITE. `26 | M << 8`: **M 1 PERFORMS IT NOW** if the
+        // (->) THE IDLE-TIME RING WRITE. `26 | M << 8`: **M 1 PERFORMS IT NOW** if the
         // pipeline is provably idle and refuses loudly otherwise, M 2 LOCKS THE BOOT OUT so no later call can write,
         // `26` alone reads this line and writes nothing. 17..25 were taken, so 26 is the next free selector.
         //
-        // 0.0.388 — **M 3 (`gfxneuter 794`) IS THE SAME ACTION UNDER A NARROWER IDLE RULE.**
+        // **M 3 (`gfxneuter 794`) IS THE SAME ACTION UNDER A NARROWER IDLE RULE.**
         // arm14 asked four times with M 1 and was REFUSED four times by M 1's own GUI_ACTIVE clause, at
         // `GRBM_STATUS 0xa800382c (GUI_ACTIVE 1 CP_BUSY 1 GE_BUSY 0 SPI_BUSY 0), CP_RB0_RPTR 0x80 WPTR 0x80` - i.e.
         // with's own criterion MET and the two units the hypothesis is about IDLE. GUI_ACTIVE has never been
@@ -656,7 +656,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                      : m == 2u ? "`gfxneuter 26 | 2 << 8` LOCKED this boot out"
                                : "`gfxneuter 26` read it only, nothing was written");
     } else if ((arg & 0xffull) == 27ull) {
-        // 0.0.389 (notes 880 H6 (e), 881) — GAP 1 ON THE ARMED PATH. `27 | M << 8`: M 1 ON (= 283), M 2 OFF,
+        // GAP 1 ON THE ARMED PATH. `27 | M << 8`: M 1 ON (= 283), M 2 OFF,
         // `27` alone reads this line and changes nothing. 17..26 were taken, so 27 is the next free selector.
         //
         // THIS SWITCH WRITES NO REGISTER AND NO MEMORY. It sets one flag that `gfxsrc_policy` reads when it builds
@@ -672,7 +672,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         if (changed) gRaOn = f;
         ra_report_line(changed ? "`gfxneuter 27` changed it" : "`gfxneuter 27` read it only, unchanged");
     } else if ((arg & 0xffull) == 28ull) {
-        // 0.0.390 — PER-CONSUMER POSITIVE PROVENANCE. `28 | M << 8`: M 1 ON (= 284), M 2 OFF, `28` alone
+        // PER-CONSUMER POSITIVE PROVENANCE. `28 | M << 8`: M 1 ON (= 284), M 2 OFF, `28` alone
         // reads this line and changes nothing. 17..27 were taken, so 28 is the next free selector ( says the
         // same, and this chain is where it can be checked).
         //
@@ -687,13 +687,13 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // in between is judged with the rule off, and the `cprov:` line says how many asks the rule actually saw.
         const uint32_t m = (uint32_t)(arg >> 8);
         if (m == 1u || m == 2u) gXpOn = (m == 1u) ? 1u : 0u;
-        // D8 (D4-PRIME-FIXES.md item 8,  (B)) — 28 OFF FORCES 40 OFF. D4' (switch 40) can only ever be
+        // D8 — 28 OFF FORCES 40 OFF. D4' (switch 40) can only ever be
         // ARMED while 28 (and 30) are already on (the switch-40 verb's own guard, below); turning 28 off out from
         // under an armed D4' must not leave it silently ON with its own precondition gone. WRITES NO REGISTER.
         if (m == 2u) gD4On = 0u;
         xp_report_line((m == 1u || m == 2u) ? "`gfxneuter 28` changed it" : "`gfxneuter 28` read it only, unchanged");
     } else if ((arg & 0xffull) == 29ull) {
-        // 0.0.394 — KEEP ACROSS A COVERING UNMAP. `29 | M << 8`: M 1 ON, M 2 OFF, `29` alone reads it.
+        // KEEP ACROSS A COVERING UNMAP. `29 | M << 8`: M 1 ON, M 2 OFF, `29` alone reads it.
         // OFF BY DEFAULT AND OFF AT BOOT; 17..28 were taken, so 29 is the next free selector.
         //
         // WHY. arm19b's ledger held our fill's one entry from f1 to f23, and WindowServer's OWN covering unmap of the whole
@@ -727,7 +727,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdLed.keptAcross, (unsigned long long)gXdLed.provenRemap,
               (unsigned long long)gXdLed.movedRemap);
     } else if ((arg & 0xffull) == 30ull) {
-        // 0.0.395 (an internal design note v2 "Switch and identity") — R5′. `30 | M << 8`: M 1 ON, M 2 OFF, `30`
+        // R5′. `30 | M << 8`: M 1 ON, M 2 OFF, `30`
         // alone reads it. OFF BY DEFAULT AND OFF AT BOOT; 17..29 were taken, so 30 is the next free selector (
         // said "30 free"; this chain is where it is checked).
         //
@@ -743,14 +743,14 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // frame judged with 30 off was judged by 0.0.394's rule, and the `cprov:` lines say which answer was read.
         const uint32_t m = (uint32_t)(arg >> 8);
         if (m == 1u || m == 2u) gR5On = (m == 1u) ? 1u : 0u;
-        // D8 (D4-PRIME-FIXES.md item 8,  (B)) — 30 OFF FORCES 40 OFF. Same reasoning as 28's own site
+        // D8 — 30 OFF FORCES 40 OFF. Same reasoning as 28's own site
         // above: D4' may only ever be armed with 30 already on, so turning 30 off must not leave it on regardless.
         if (m == 2u) gD4On = 0u;
-        // 0.0.396 ( binding fix 5): the four R5′ lines belong to 28's switch; with it off there is nothing to print.
+        // (binding fix 5) the four R5′ lines belong to 28's switch; with it off there is nothing to print.
         if (gXpOn) r5_report_lines14();
         cprov_gate_line();
     } else if ((arg & 0xffull) == 31ull) {
-        // 0.0.398 ( DESIGN items 1-3;) — THE FILL-COLOUR RETARGET. `31 | M << 8`: M 1..4 places
+        // (DESIGN items 1-3) THE FILL-COLOUR RETARGET. `31 | M << 8`: M 1..4 places
         // a 16-byte float4 colour preset in the relocation arena and turns the retarget ON; M 0xFF turns it OFF;
         // `31` alone reads this line and changes nothing. OFF BY DEFAULT AND OFF AT BOOT; 17..30 were taken, so 31 is
         // the next free selector (checked against this chain).
@@ -775,13 +775,13 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             gXdFillColorOn = 0u; changed = 1;
         } else if (m >= 1u && m <= 4u) {
             gXdFillColorPreset = m - 1u;
-            // 0.0.400: THE SWITCH MAY TURN ON ONLY THROUGH THE GATE - `ringmap` built and the arena's
+            // THE SWITCH MAY TURN ON ONLY THROUGH THE GATE - `ringmap` built and the arena's
             // placements at the ring region's current VA base. The root[511] clause is GONE: the keystone writes
             // root[511] AFTER translation, for the frame it commits, so requiring it here would refuse on every fresh
             // boot AND refuse the committing fill itself. Otherwise the switch stays OFF and the clause is counted by
             // name.
             const uint32_t gate = gfxsrc_fillcolor_gate(gfxsrc_fillcolor_bound_ctx());
-            if (n48_sp_busy(&gSpill)) {   // build 0.0.522 (fix pass M3b): the spill tier holds the arena
+            if (n48_sp_busy(&gSpill)) {   // (fix pass M3b) the spill tier holds the arena
                 gXdFillColorOn = 0u; st = 5;
                 HWLOG("fill-colour: `gfxneuter 31` ON REFUSED - the spill tier (switch 76) holds the arena (armed %u); nothing placed", gSpill.armed);
             } else if (gate != N48_FILL_GATE_OK) {
@@ -797,7 +797,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         }
         {
             const uint32_t *w = gXdFillColorPresets[gXdFillColorPreset & 3u];
-            // 0.0.399: TWO LINES, because one cannot carry the literal text and every counter under the
+            // TWO LINES, because one cannot carry the literal text and every counter under the
             // logger's 491-byte body cap. The first is the switch and its placement; the second is the counts, the two
             // surviving gate clauses and the root reading (G2). The widths at the widest numerics are asserted by the
             // host test.
@@ -819,7 +819,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                   (unsigned long long)gXdFillColorS.rootLive);
         }
     } else if ((arg & 0xffull) == 32ull) {
-        // 0.0.402 ( "DESIGN FOR 0.0.401 (R2)",a items 1-5,b,-H7) — THE IDENTITY LUT.
+        // ("DESIGN FOR 0.0.401 (R2)",a items 1-5,b,-H7) THE IDENTITY LUT.
         // `32 | M << 8`: M 1 turns the intent ON, M 0xFF turns it OFF, `32` alone reads this line and changes nothing.
         // OFF BY DEFAULT AND OFF AT BOOT; 17..31 were taken, so 32 is the next free selector (checked against this chain).
         //
@@ -848,7 +848,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             gLutOn = 0u; changed = 1;
         } else if (m == 1u) {
             gLutOn = 1u; changed = 1;
-            // 0.0.402: a fresh intent is a fresh arm scope: bump the scope and clear the per-scope learn state
+            // A fresh intent is a fresh arm scope: bump the scope and clear the per-scope learn state
             // (the record attempt, the table, the kick), so the thread starts AT MOST ONCE per scope and never from a
             // previous scope's table. This is the second and last place gLutScope is bumped (the other is the arm).
             gLutScope++;
@@ -859,7 +859,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         lutfill_report_line(m == 0u ? "`gfxneuter 32` read it only, unchanged"
                                     : (changed ? "`gfxneuter 32` CHANGED it" : "`gfxneuter 32` REFUSED it, unchanged"));
     } else if ((arg & 0xffull) == 33ull) {
-        // 0.0.404/0.0.405 (a items 1-7,b,) — THE FIRST-SHOT FILL-SET RESERVATION. `33 | M << 8`:
+        // (a items 1-7,b) THE FIRST-SHOT FILL-SET RESERVATION. `33 | M << 8`:
         // M 1 turns it ON with the instrument fill set {0x400800000, 0x404800000}, M 0xFF turns it OFF, `33` alone reads
         // this line and changes nothing. OFF BY DEFAULT AND OFF AT BOOT; 17..32 were taken, so 33 is the next free selector
         // (checked against this chain).
@@ -895,7 +895,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         fillset_report_line(m == 0u ? "`gfxneuter 33` read it only, unchanged"
                                     : (changed ? "`gfxneuter 33` CHANGED it" : "`gfxneuter 33` REFUSED it, unchanged"));
     } else if ((arg & 0xffull) == 34ull) {
-        // 0.0.409 — THE PAIR PRE-RESOLVE. `34 | M << 8`: M 1 turns it ON, M 0xFF turns it OFF, `34` alone reads
+        // THE PAIR PRE-RESOLVE. `34 | M << 8`: M 1 turns it ON, M 0xFF turns it OFF, `34` alone reads
         // this line and changes nothing. OFF BY DEFAULT AND OFF AT BOOT; 17..33 were taken, so 34 is the next free selector
         // (checked against this chain).
         //
@@ -923,7 +923,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         pairpre_report_line(m == 0u ? "`gfxneuter 34` read it only, unchanged"
                                     : (changed ? "`gfxneuter 34` CHANGED it" : "`gfxneuter 34` REFUSED it, unchanged"));
     } else if ((arg & 0xffull) == 35ull) {
-        // 0.0.420 (an internal design note P1) — THE SECOND WINDOW: HOLD A SHOT FOR THE PLANE. `35 | M << 8`:
+        // THE SECOND WINDOW: HOLD A SHOT FOR THE PLANE. `35 | M << 8`:
         // M 1 turns it ON, M 0xFF turns it OFF, `35` alone reads this line and changes nothing. OFF BY DEFAULT AND OFF AT
         // BOOT; 17..34 were taken, so 35 is the next free selector (checked against this chain).
         //
@@ -964,7 +964,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                                     : (m == 0xFFu && contStanding35) ? "`gfxneuter 35` OFF REFUSED - a continuous arm stands"
                                     : (changed ? "`gfxneuter 35` CHANGED it" : "`gfxneuter 35` REFUSED it, unchanged"));
     } else if ((arg & 0xffull) == 36ull) {
-        // 0.0.426 (an internal design note binding B0) — THE MULTI-IB COMMIT. `36 | M << 8`: M 1 turns it ON, M 0xFF turns
+        // THE MULTI-IB COMMIT. `36 | M << 8`: M 1 turns it ON, M 0xFF turns
         // it OFF, `36` alone reads this line and changes nothing. OFF BY DEFAULT AND OFF AT BOOT; 1..35 were taken, so 36 is
         // the next free selector (re-checked against this chain at HEAD).
         //
@@ -991,7 +991,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         mib_report_line(m == 0u ? "`gfxneuter 36` read it only, unchanged"
                                 : (changed ? "`gfxneuter 36` CHANGED it" : "`gfxneuter 36` REFUSED it, unchanged"));
     } else if ((arg & 0xffull) == 37ull) {
-        // 0.0.433 (an internal design note) — MM-WINDOW PRIORITY FOR THE POLICY PASS. `37 | M << 8`:
+        // MM-WINDOW PRIORITY FOR THE POLICY PASS. `37 | M << 8`:
         // M 1 turns it ON, M 0xFF turns it OFF, `37` alone reads this line and changes nothing. OFF BY DEFAULT AND OFF
         // AT BOOT; 1..36 were taken (re-checked against this chain at HEAD), so 37 is the next free selector.
         //
@@ -1032,7 +1032,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                       : contStanding37 ? " *** REFUSED: a continuous arm stands ***"
                       : (changed ? " - CHANGED BY THIS VERB" : " - REFUSED (unknown M), unchanged"));
     } else if ((arg & 0xffull) == 38ull) {
-        // 0.0.436 (an internal design note Part 1, design "2. M") — PROGRAM-IDENTITY COST.
+        // (design "2. M") PROGRAM-IDENTITY COST.
         // `38 | M << 8`: M 1 = T (head-first read); M 2 = T+M (head-first read, memoised per pass, keyed by
         // (stage,VA) - NOW BUILT); M 3 = SHADOW (run T and HEAD's full read side by side, use HEAD's answer, count
         // disagreements); M 4 = SHADOW-M (run T+M's own path and HEAD's full read side by side, use HEAD's answer,
@@ -1068,7 +1068,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               "disagreements; OFF is 0.0.433's single kXdIdDwords read, byte for byte.",
               modeStr, why);
     } else if ((arg & 0xffull) == 39ull) {
-        // 0.0.435 (an internal design note Part 2) — THE COPY-GUARD POSITIVE CONTROL. `39 | 1 << 8`
+        // THE COPY-GUARD POSITIVE CONTROL. `39 | 1 << 8`
         // opens ONE phantom scope over the whole of measured VRAM, holds it 2 s writing nothing, then closes it
         // (navi48_cg_phantom_scope, Navi48Bringup.cpp) - "confirm free by census": every reader check whose recorded
         // pages fall inside VRAM must refuse IN_FLIGHT for the whole 2 s and return to baseline the instant it closes,
@@ -1086,7 +1086,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
             HWLOG("cguard-sw: phantom-scope control REFUSED (m=%u, only 1 is accepted) - nothing opened, nothing changed.", m);
         }
     } else if ((arg & 0xffull) == 40ull) {
-        // D4' (an internal design note, an internal design note Q5) — THE PER-DRAW READ-SET. `40 | M << 8`: M 1
+        // D4' — THE PER-DRAW READ-SET. `40 | M << 8`: M 1
         // ON (= 296), M 0xFF OFF (= 65320), bare `40` reads and changes nothing. OFF BY DEFAULT AND OFF AT BOOT;
         // 1..39 were taken (re-checked against this chain at HEAD: the D4-PRIME.md census of 1, 2, 5, 6 and masked
         // 3, 4, 7..39 matches this file exactly), so 40 is the next free selector.
@@ -1128,7 +1128,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         (void)changed;
         d4_report_line(why);
     } else if ((arg & 0xffull) == 41ull) {
-        // C5 part 2 (an internal design note Q2, build 0.0.460) — THE CONTINUOUS ARM'S PARAMETERS.
+        // C5 part 2 — THE CONTINUOUS ARM'S PARAMETERS.
         // `41 | N << 8 | T10ms << 18`: N in bits [8:17] (1..1022, the frame budget; raised it from 600, 0x3FF clears), T in bits [18:27] (1..500,
         // 10-ms units, the deadline from the first plane commit). Bare `41` (both fields 0) reads. `N == 0x3FF`
         // (1023, past every legal N and the field's own maximum) is the explicit OFF sentinel — the same shape
@@ -1165,9 +1165,9 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               N48_CM_CONT_N_MAX, N48_CM_CONT_T_MAX, (unsigned long long)(N48_CM_CONT_T_MAX_US / 100000ull),
               N48_CM_CONT_T_UNIT_BIT);
     } else if ((arg & 0xffull) == 42ull) {
-        // R1 (an internal design note Q2) — THE MEMORY-DESTINATION RUNG. `42 | M << 8`: M 1 ENFORCE
+        // R1 — THE MEMORY-DESTINATION RUNG. `42 | M << 8`: M 1 ENFORCE
         // (= 298), M 3 SHADOW (= 810, count only, never refuses), M 0xFF OFF (= 65322, the default and boot value),
-        // bare `42` reads and changes nothing. 40 is D4-PRIME.md's (0.0.439); 41 is RESERVED for C5 - not taken.
+        // bare `42` reads and changes nothing. 40 is D4-PRIME.md's; 41 is RESERVED for C5 - not taken.
         // 1..40 were taken (re-checked against this chain at HEAD), so 41/42 are free and this build takes 42 only.
         //
         // WHAT IT CHANGES. ENFORCE/SHADOW, gfxsrc_policy scans the FINAL CANDIDATE (gXdNew) at its tail for every
@@ -1222,7 +1222,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gMemDst.clause[N48_MD_OWN_IB], (unsigned long long)gMemDst.clause[N48_MD_WAIT_UNSATISFIED],
               (unsigned long long)gMemDst.clause[N48_MD_UNRESOLVED], (unsigned long long)gMemDst.clause[N48_MD_NOT_WRITABLE],
               (unsigned long long)gMemDst.clause[N48_MD_COUNT],
-              (unsigned long long)gMemDst.clause[N48_MD_SEG_REFUSED]);   // build 0.0.492
+              (unsigned long long)gMemDst.clause[N48_MD_SEG_REFUSED]);
         // R9: PER-CLASS COUNTERS, a SEPARATE line (`memdst42c:`) so `memdst42:` above has its own full budget.
         // Printed only on this verb, exactly like the line above. Order: scanned/pkts/waits/writes/clean/refuse.
         HWLOG("memdst42c: class(scanned/pkts/waits/writes/clean/refuse) prod %llu/%llu/%llu/%llu/%llu/%llu "
@@ -1307,7 +1307,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gXdUdReemitOn ? "ON" : "OFF (default)", why, (unsigned long long)gXdUdReemitS.segsOn,
               (unsigned long long)gXdUdReemitS.reemitN);
     } else if ((arg & 0xffull) == 45ull) {
-        // build 0.0.448 item 3 (an internal design note Q4 step 2). `45 | M << 8`: M 1 ON, M 0xFF
+        // build 0.0.448 item 3. `45 | M << 8`: M 1 ON, M 0xFF
         // OFF (the default and the boot value), bare `45` reads and changes nothing. Re-censused against this
         // chain at HEAD: 1..40 and 42..44 taken, 41 RESERVED for C5 (not taken), so this build takes 45 - the
         // next free selector after 44.
@@ -1337,7 +1337,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdFrameLocalS.vouched, (unsigned long long)gXdFrameLocal.asked,
               (unsigned long long)gXdFrameLocal.proven);
     } else if ((arg & 0xffull) == 46ull) {
-        // build 0.0.450 item 1 (T450, an internal design note Q3). `46 | M << 8`: M 1 ON, M 0xFF OFF
+        // build 0.0.450 item 1 (T450). `46 | M << 8`: M 1 ON, M 0xFF OFF
         // (the default and the boot value), bare `46` reads and changes nothing. Re-censused against this chain at
         // HEAD (0.0.449 + T450's pure-header commit, which touched no switch): 1..40 and 42..45 taken, 41 RESERVED
         // for C5 (not taken), so this build takes 46 and 47 - the next two free selectors after 45.
@@ -1437,7 +1437,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         descinvhead_report_line(contRefused49 ? "`gfxneuter 49` REFUSED - a continuous arm stands"
                                                : changed ? "`gfxneuter 49` changed it" : "`gfxneuter 49` read it only, unchanged");
     } else if ((arg & 0xffull) == 51ull) {
-        // build 0.0.470 (an internal design note section 3). `51 | M << 8`: M 1 ON (= 307), M 0xFF OFF
+        // build 0.0.470. `51 | M << 8`: M 1 ON (= 307), M 0xFF OFF
         // (= 65331, the default and the boot value; M 2 is also OFF, the spelling switches 48-52 use), bare `51` reads and
         // changes nothing, any other M is refused unchanged. Re-censused at this build's base (7f075b2): no `== 51ull`
         // selector and no `gfxneuter 51` anywhere in src/ or tools/ (44-50 and 52 taken, 41 reserved for C5); the design
@@ -1504,7 +1504,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         tvscan_report_line(contRefused54 ? "`gfxneuter 54` REFUSED - a continuous arm stands"
                                           : changed54 ? "`gfxneuter 54` changed it" : "`gfxneuter 54` read it only, unchanged");
     } else if ((arg & 0xffull) == 55ull) {
-        // build 0.0.480 (an internal design note Q11 C5). `55 | M << 8`: M 1 ON (= 311), M 2 OFF (= 567,
+        // build 0.0.480. `55 | M << 8`: M 1 ON (= 311), M 2 OFF (= 567,
         // the default and the boot value), bare `55` reads and changes nothing. Re-censused at this build's base (c278d17)
         // and main (52ca774): no `== 55ull` selector and no `gfxneuter 55` anywhere in src/ or tools/ (43-54 taken), so
         // 55 is the next free selector. Joins the continuous mid-arm guard (n48_cm_cont_switch_refused) like 43-54. See
@@ -1518,7 +1518,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         else { changed55 = n48_ra_set(m, &fun); if (changed55) gUnitsOn = fun; }
         units_report_line(contRefused55 ? "`gfxneuter 55` REFUSED - a continuous arm stands"
                                         : changed55 ? "`gfxneuter 55` changed it" : "`gfxneuter 55` read it only, unchanged");
-        retry_report_line("`gfxneuter 55`: 56's state as of this verb");   // build 0.0.481
+        retry_report_line("`gfxneuter 55`: 56's state as of this verb");
     } else if ((arg & 0xffull) == 56ull) {
         // build 0.0.481 ( verdict (D)). `56 | M << 8`: M 1 ON (= 312), M 2 OFF (= 568, the default and the
         // boot value), bare `56` reads and changes nothing. Censused at this build's base (c7f20af = 0.0.480 on 0.0.474): no
@@ -1535,7 +1535,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         retry_report_line(contRefused56 ? "`gfxneuter 56` REFUSED - a continuous arm stands"
                                         : changed56 ? "`gfxneuter 56` changed it" : "`gfxneuter 56` read it only, unchanged");
     } else if ((arg & 0xffull) == 57ull) {
-        // build 0.0.487 (an internal design note Q7, contract C3). `57 | M << 8`: M 1 ON (= 313), M 2 OFF (= 569, the
+        // build 0.0.487. `57 | M << 8`: M 1 ON (= 313), M 2 OFF (= 569, the
         // default and the boot value), bare `57` reads and changes nothing. Re-censused at this build's base (34019fb) and
         // main (70e5b11): no `== 57ull` selector and no `gfxneuter 57` anywhere in src/ or tools/ (43-56 and 58 taken, 57
         // reserved by COMPUTE-N.md). Joins the continuous mid-arm guard (n48_cm_cont_switch_refused) like 43-56 and 58. See
@@ -1549,7 +1549,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         cselide_report_line(contRefused57 ? "`gfxneuter 57` REFUSED - a continuous arm stands"
                                           : changed57 ? "`gfxneuter 57` changed it" : "`gfxneuter 57` read it only, unchanged");
     } else if ((arg & 0xffull) == 58ull) {
-        // build 0.0.485 (an internal design note "The ledger wall (L1, L2)"). `58 | M << 8`: M 1 ON (= 314),
+        // build 0.0.485. `58 | M << 8`: M 1 ON (= 314),
         // M 2 OFF (= 570, the default and the boot value), bare `58` reads and changes nothing. Censused at this build's base
         // (57d2c20): no `== 58ull` selector and no `gfxneuter 58` anywhere in src/ or tools/ (43-56 taken, 57 reserved by
         // an internal design note), so 58 is the next free selector. Joins the continuous mid-arm guard
@@ -1567,7 +1567,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         ledmid_report_line(contRefused58 ? "`gfxneuter 58` REFUSED - a continuous arm stands"
                                          : changed58 ? "`gfxneuter 58` changed it" : "`gfxneuter 58` read it only, unchanged");
     } else if ((arg & 0xffull) == 60ull) {
-        // build 0.0.488 (an internal design note Q2 option (A), Q4). `60 | M << 8`: M 1 ON (= 316), M 2 OFF (= 572, the
+        // build 0.0.488. `60 | M << 8`: M 1 ON (= 316), M 2 OFF (= 572, the
         // default and the boot value), bare `60` reads and changes nothing. Censused at this build's base (34019fb), main
         // (70e5b11) and the two other build worktrees (wt436 34019fb, wtc5 fe2f769): no `== 60ull` selector and no
         // `gfxneuter 60` anywhere in src/ (43-56 and 58 taken, 57 reserved by an internal design note, 59 claimed by
@@ -1629,7 +1629,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                        : changed62 ? " - `gfxneuter 62` CHANGED BY THIS VERB"
                        : m != 0u ? " - `gfxneuter 62` REFUSED (unknown M), unchanged" : " - `gfxneuter 62` read only, unchanged");
     } else if ((arg & 0xffull) == 63ull) {
-        // build 0.0.496 (an internal design note,). `63 | M << 8`: M 1 ON with a sampled MM verify (= 319), M 2 OFF (=
+        // build 0.0.496. `63 | M << 8`: M 1 ON with a sampled MM verify (= 319), M 2 OFF (=
         // 575, the default and the boot value), M 3 ON with every dword verified through the MM window (= 831); bare `63` reads and
         // changes nothing. Censused at this build's base (5064f01): no `63ull` selector and no `gfxneuter 63` anywhere in src/ or
         // tools/ (42-62 taken; gfx_commit_test.cpp listed 63 as unclaimed). ON: each chunk of a residency copy is produced into a
@@ -1688,7 +1688,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                           : changed65 ? " - `gfxneuter 65` CHANGED BY THIS VERB"
                           : m != 0u ? " - `gfxneuter 65` REFUSED (unknown M), unchanged" : " - `gfxneuter 65` read only, unchanged");
     } else if ((arg & 0xffull) == 66ull) {
-        // build 0.0.500 (an internal design note Q4, the reviewer's switch number). `66 | M << 8`: M 1 ON for the U/Y rows
+        // build 0.0.500. `66 | M << 8`: M 1 ON for the U/Y rows
         // (= 322), M 3 ON for the U/Y rows and the AO row (= 834), build 0.0.512: M 7 ON for U/Y, AO AND the glass rows BD / BA
         // (= 1858, xlat12_ib.h XLAT12_DE_CLASS_GLASS), M 2 OFF (= 578, the default and the boot value), bare `66`
         // reads and changes nothing. Censused at this build's base (f935e52) in src/ and tools/: no `66ull` selector and no
@@ -1706,7 +1706,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                               : changed66 ? " - `gfxneuter 66` CHANGED BY THIS VERB"
                               : m != 0u ? " - `gfxneuter 66` REFUSED (unknown M), unchanged" : " - `gfxneuter 66` read only, unchanged");
     } else if ((arg & 0xffull) == 67ull) {
-        // build 0.0.501 (an internal design note Q3, the reviewer's switch number). `67 | M << 8`: M 1 ON (= 323), M 2 OFF
+        // build 0.0.501. `67 | M << 8`: M 1 ON (= 323), M 2 OFF
         // (= 579, the default and the boot value), bare `67` reads and changes nothing. Censused at this build's base (2a23275) in
         // src/ and tools/: no `67ull` selector and no `gfxneuter 67` anywhere (42-66 taken; gfx_commit_test.cpp listed 67 as
         // unclaimed). Joins the continuous mid-arm guard (n48_cm_cont_switch_refused) like 42-66: changed only before an arm.
@@ -1722,7 +1722,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                              : changed67 ? " - `gfxneuter 67` CHANGED BY THIS VERB"
                              : m != 0u ? " - `gfxneuter 67` REFUSED (unknown M), unchanged" : " - `gfxneuter 67` read only, unchanged");
     } else if ((arg & 0xffull) == 68ull) {
-        // build 0.0.503 (an internal design note; the reviewer's switch in place of the design's boot-arg). `68 | M
+        // build 0.0.503. `68 | M
         // << 8`: M 1 ON (= 324), M 2 OFF (= 580, the default and the boot value), bare `68` reads and changes nothing. Censused at
         // this build's base (ee71d84) in src/ and tools/: no `68ull` selector and no `gfxneuter 68` anywhere (42-67 taken;
         // gfx_commit_test.cpp listed 68 as unclaimed). ON: the slot-239 newUserClient hook (Navi48AccelPeer.cpp, installed at the
@@ -1741,7 +1741,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                              : changed68 ? " - `gfxneuter 68` CHANGED BY THIS VERB"
                              : m != 0u ? " - `gfxneuter 68` REFUSED (unknown M), unchanged" : " - `gfxneuter 68` read only, unchanged");
     } else if ((arg & 0xffull) == 69ull) {
-        // build 0.0.505 (an internal design note Q4; the design's "69 if free", re-derived). `69 | M << 8`: M 1 the IB-0
+        // build 0.0.505. `69 | M << 8`: M 1 the IB-0
         // disguise (= 325), M 2 the lead (= 581), M 3 both (= 837), M 0xFF OFF (= 65349, the default and the boot value), bare
         // `69` reads and changes nothing, any other M is refused unchanged. Censused at this build's base (0299a0f9) in src/ and
         // tools/: no `69ull` selector and no `gfxneuter 69` anywhere (3-68 taken; gfx_commit_test.cpp listed 69 as unclaimed).
@@ -1800,7 +1800,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // changed only before an arm. Latched once per pass (gHgPendLatch, with 62's latch). ON: a shader-heap copy that would bump
         // the heap generation waits (at most 100 ms) while a committed frame's ring walk has not answered, then proceeds exactly as
         // before. It writes no register, no page table and nothing of Apple's. OFF clears any flag (a disarm).
-        // build 0.0.532 (; an internal design note item 1): M 3 (= 840) - START-UP SCOPED, HELD TO RETIREMENT.
+        // M 3 (= 840) - START-UP SCOPED, HELD TO RETIREMENT.
         // Only in the pre-plane window (a continuous arm before CONTINUOUS START) the judge's flag is set; the walk no longer ends it;
         // the commit hook's EXIT 3 promotes a SPARED fill with a fence to LIVE, and a bumping copy waits (at most 100 ms, reading the
         // flight's own fence itself) until that fence lands. After START it sets nothing (72 OFF's behaviour). n48_ra_set knows only
@@ -1813,7 +1813,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         int changed72 = 0;
         if (contRefused72) st = 5;
         else { changed72 = n48_hg72_set(m, &fpw); if (changed72) { gHgPendOn = fpw; if (!fpw) hg_pend_disarm(); } }
-        if (changed72) hg_pend_mode3(fpw == N48_HG72_M3 ? 1u : 0u);   // build 0.0.532: M3's own semantics on (840) or off (328/584)
+        if (changed72) hg_pend_mode3(fpw == N48_HG72_M3 ? 1u : 0u);   // M3's own semantics on (840) or off (328/584)
         if (!contRefused72 && !changed72 && m != 0u) st = 11;   // an unknown M: refused, unchanged
         hg_pend_report_line(contRefused72 ? " - `gfxneuter 72` REFUSED: a continuous arm stands, unchanged"
                             : changed72 ? " - `gfxneuter 72` CHANGED BY THIS VERB"
@@ -1877,7 +1877,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gWn75.retired, (unsigned long long)gWn75.kept, (unsigned long long)gWn75.proofs,
               (unsigned long long)gWn75.proofFails, (unsigned long long)gWn75.notRetiredInRing,
               (unsigned long long)gKsRing.noped);
-        HWLOG(N48_WN75_PF_FMT, (unsigned long long)gWn75.proofFailWhy[N48_WN75_PF_PASS],   // build 0.0.520
+        HWLOG(N48_WN75_PF_FMT, (unsigned long long)gWn75.proofFailWhy[N48_WN75_PF_PASS],
               (unsigned long long)gWn75.proofFailWhy[N48_WN75_PF_CP0_UNREADABLE],
               (unsigned long long)gWn75.proofFailWhy[N48_WN75_PF_CP0_PAST],
               (unsigned long long)gWn75.proofFailWhy[N48_WN75_PF_CP1_UNREADABLE],
@@ -1901,7 +1901,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                           : changed76 ? " - `gfxneuter 76` CHANGED BY THIS VERB"
                           : m != 0u ? " - `gfxneuter 76` REFUSED (unknown M), unchanged" : " - `gfxneuter 76` read only, unchanged");
     } else if ((arg & 0xffull) == 77ull) {
-        // build 0.0.523 (an internal design note rev 2; gfx_rnforgive.h). Censused at this build's base (8103cabc)
+        // build 0.0.523. Censused at this build's base (8103cabc)
         // in src/, tests/ and tools/: `(arg & 0xffull) == Nll` selectors 3-76 taken, no `77ull`/`78ull` selector and no `gfxneuter
         // 77`/`78` anywhere; gfx_commit_test.cpp listed 77 and 78 as unclaimed. `77 | M << 8`: M 1 ON (= 333), M 2 OFF (= 589, the
         // default and the boot value), bare `77` reads and changes nothing, any other M is refused unchanged (st 11). Joins the
@@ -1927,7 +1927,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gRn.bounded, (unsigned long long)gRn.lostDrains, (unsigned long long)gRn.retiredIbs,
               n48_rn_verdict(gRn.forgiven, gRn.grantedIbs, gRn.retiredIbs));
     } else if ((arg & 0xffull) == 78ull) {
-        // build 0.0.523 (an internal design note rev 2 items 9-11; gfx_copyguard.h, gfx_cgredo.h). Censused with
+        // build 0.0.523. Censused with
         // 77 above. `78 | M << 8`: M 1 ON (= 334), M 2 OFF (= 590, the default and the boot value), bare `78` reads and changes
         // nothing, any other M is refused unchanged (st 11). Joins the continuous mid-arm guard like 42-77 (latched per pass).
         // It writes no register, no page table and nothing of Apple's: a refused segment is translated once more, and the
@@ -1953,7 +1953,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gCgRedoS.waitUs[0], (unsigned long long)gCgRedoS.waitUs[1],
               (unsigned long long)gCgRedoS.waitUs[2], (unsigned long long)gCgRedoS.waitUs[3]);
     } else if ((arg & 0xffull) == 79ull) {
-        // build 0.0.524 (an internal design note item 1, ; gfx_t0src.h). Censused at this build's base (d9622558) in
+        // build 0.0.524. Censused at this build's base (d9622558) in
         // src/, tests/ and tools/: `(arg & 0xffull) == Nll` selectors 3-78 taken, no `79ull` selector, no `gfxneuter 79` and no
         // SWITCH-GUARD:79 anywhere; gfx_commit_test.cpp listed 79 as unclaimed (`action == 79` in Navi48Bringup.cpp is the verb
         // number space). `79 | M << 8`: M 1 ON (= 335), M 2 OFF (= 591, the default and the boot value), bare `79` reads and
@@ -1971,7 +1971,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                           : changed79 ? " - `gfxneuter 79` CHANGED BY THIS VERB"
                           : m != 0u ? " - `gfxneuter 79` REFUSED (unknown M), unchanged" : " - `gfxneuter 79` read only, unchanged");
     } else if ((arg & 0xffull) == 80ull) {
-        // build 0.0.525 (an internal design note, X1-X2; gfx_cycle80.h). Censused at this build's base (c4cbc423) in src/,
+        // build 0.0.525. Censused at this build's base (c4cbc423) in src/,
         // tests/ and tools/: `(arg & 0xffull) == Nll` selectors 3-79 taken, no `80ull` selector, no `gfxneuter 80` and no
         // SWITCH-GUARD:80 anywhere; gfx_commit_test.cpp listed 80 as unclaimed (`action == 80` in Navi48Bringup.cpp is the verb
         // number space). `80 | M << 8`: M 1 ON (= 336), M 2 OFF (= 592, the default and the boot value), M 3 SHADOW (= 848: every
@@ -2022,7 +2022,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                          : changed81 ? " - `gfxneuter 81` CHANGED BY THIS VERB"
                          : m != 0u ? " - `gfxneuter 81` REFUSED (unknown M), unchanged" : " - `gfxneuter 81` read only, unchanged");
     } else if ((arg & 0xffull) == 82ull) {
-        // build 0.0.527 (an internal design note, ; gfx_sk82.h). Censused at this build's base (8c22b79e) in src/,
+        // build 0.0.527. Censused at this build's base (8c22b79e) in src/,
         // tests/ and tools/: no `(arg & 0xffull) == 82ull` selector, no `gfxneuter 82`, no SWITCH-GUARD:82 anywhere; gfx_commit_test.cpp
         // listed 82 as unclaimed (`action == 82` in Navi48Bringup.cpp and `in == 82` in navi48test.c are the verb number space).
         // `82 | M << 8`: M 1 (= 338) MEASURE: compare and count, never skip, never force a full verify; M 2 (= 594) OFF, the default
@@ -2044,7 +2044,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         const bool contRefused83 = n48_cm_cont_switch_refused(83u, m == 0u ? 1u : 0u, gXdShot.cont, gXdShot.state) != 0u;
         (void)navi48_tlb83_switch(m, contRefused83 ? 1u : 0u, &st);
     } else if ((arg & 0xffull) == 84ull) {
-        // build 0.0.529 (an internal design note item 1; gfx_cg84.h). Censused at this build's base (f824012f) in src/, tests/ and
+        // build 0.0.529. Censused at this build's base (f824012f) in src/, tests/ and
         // tools/: no `(arg & 0xffull) == 84ull` selector, no `gfxneuter 84`, no SWITCH-GUARD:84 anywhere; gfx_commit_test.cpp listed 84
         // as unclaimed (842 = 74 | 3 << 8 is switch 74's force verb, no clash). `84 | M << 8`: M 1 (= 340) SHADOW: the counted check
         // stays the page check and every copy 0.0.528's, keys are kept, the would-be deltas ride the slots and events, and an
@@ -2056,7 +2056,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         const bool contRefused84 = n48_cm_cont_switch_refused(84u, m == 0u ? 1u : 0u, gXdShot.cont, gXdShot.state) != 0u;
         (void)navi48_cg84_switch(m, contRefused84 ? 1u : 0u, &st);
     } else if ((arg & 0xffull) == 85ull) {
-        // build 0.0.530 (an internal design note, gfx_fs85.h): SOURCE FILLS. Censused at this build's base (ab336a80) in
+        // (gfx_fs85.h) SOURCE FILLS. Censused at this build's base (ab336a80) in
         // src/, tests/ and tools/: no `(arg & 0xffull) == 85ull` selector, no `gfxneuter 85`, no SWITCH-GUARD:85 anywhere;
         // gfx_commit_test.cpp listed 85 as unclaimed (N48_C88_PS_ID's `85ull << 32` is an ndw, not a selector). `85 | M << 8`,
         // switch 37's shape: M 1 (= 341) ON, M 0xFF (= 65365) OFF, the default and the boot value; bare `85` reads; any other
@@ -2086,7 +2086,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gFs85.s3_n, (unsigned long long)gFs85.s3_va, gFs85.s3_seq,
               gFs85.ref_left, gFs85.ref_noretire, gFs85.ref_cap);
     } else if ((arg & 0xffull) == 86ull) {
-        // build 0.0.531 ( lever 1; gfx_p86.h): THE PRESENT-TIME RETIREMENT RE-CHECK. Censused at this build's base
+        // (lever 1; gfx_p86.h) THE PRESENT-TIME RETIREMENT RE-CHECK. Censused at this build's base
         // (96820b81) in src/, tests/ and tools/: no `(arg & 0xffull) == 86ull` selector, no `gfxneuter 86`, no SWITCH-GUARD:86
         // anywhere; gfx_commit_test.cpp listed 86 and 87 as unclaimed. `86 | M << 8`: M 1 (= 342) ON, M 2 (= 598) OFF, the default and
         // the boot value; bare `86` reads; any other M is refused unchanged (st 6). Joins the continuous mid-arm guard like 42-85.
@@ -2142,7 +2142,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                         : (m == N48_P87_M_GEOM || m == N48_P87_M_DUMP) ? " - `gfxneuter 87` readback (see the imgdump531 lines)"
                         : " - `gfxneuter 87` REFUSED it (unknown M), unchanged");
     } else if ((arg & 0xffull) == 88ull) {
-        // build 0.0.533 (; an internal design note): SWITCH 88, THE RANGE-PRECISE HEAP-GENERATION JUDGE. Censused at
+        // SWITCH 88, THE RANGE-PRECISE HEAP-GENERATION JUDGE. Censused at
         // this build's base (b126ecd3) in src/, tests/ and tools/: no `(arg & 0xffull) == 88ull` selector, no `gfxneuter 88`, no
         // SWITCH-GUARD:88, no `gfxneuter 344`/`gfxneuter 600` (gfx_commit_test.cpp listed 88 as unclaimed; gfx_clock88.h's 88 is an
         // identity, not a switch). `88 | M << 8`: M 1 ON (= 344), M 2 OFF (= 600, the default and the boot value), bare `88` reads and
@@ -2161,7 +2161,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                          : changed88 ? " - `gfxneuter 88` CHANGED BY THIS VERB"
                          : m != 0u ? " - `gfxneuter 88` REFUSED (unknown M), unchanged" : " - `gfxneuter 88` read only, unchanged");
     } else if ((arg & 0xffull) == 89ull) {
-        // build 0.0.534 ( ranked item 1; fastcopy89.h): SWITCH 89, THE FULL VERIFY OF A FAST-COPY CHUNK BY AN
+        // (ranked item 1; fastcopy89.h) SWITCH 89, THE FULL VERIFY OF A FAST-COPY CHUNK BY AN
         // SDMA READ-BACK. Censused at this build's base (ef162dc5) in src/, tests/ and tools/: no `(arg & 0xffull) == 89ull` selector,
         // no `gfxneuter 89`, no SWITCH-GUARD:89, no `gfxneuter 345`/`gfxneuter 601` (gfx_commit_test.cpp listed 89 as unclaimed).
         // `89 | M << 8`: M 1 ON (= 345), M 2 OFF (= 601, the default and the boot value), M 3 SHADOW (= 857: the read-back AND today's
@@ -2183,7 +2183,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                                   : " - `gfxneuter 89` CHANGED BY THIS VERB")
                            : m != 0u ? " - `gfxneuter 89` REFUSED (unknown M), unchanged" : " - `gfxneuter 89` read only, unchanged");
     } else if ((arg & 0xffull) == 90ull) {
-        // build 0.0.534 ( ranked item 2; gfx_ks90.h): SWITCH 90, THE EXPIRY CHECK DEFERS ON A BUSY gXdLock.
+        // (ranked item 2; gfx_ks90.h) SWITCH 90, THE EXPIRY CHECK DEFERS ON A BUSY gXdLock.
         // Censused at this build's base (ef162dc5) in src/, tests/ and tools/: no `(arg & 0xffull) == 90ull` selector, no `gfxneuter
         // 90`, no SWITCH-GUARD:90, no `gfxneuter 346`/`gfxneuter 602` (gfx_commit_test.cpp listed 90 as unclaimed). `90 | M << 8`: M 1
         // ON (= 346), M 2 OFF (= 602, the default and the boot value), bare `90` reads and changes nothing, any other M is refused
@@ -2200,7 +2200,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                          : changed90 ? " - `gfxneuter 90` CHANGED BY THIS VERB"
                          : m != 0u ? " - `gfxneuter 90` REFUSED (unknown M), unchanged" : " - `gfxneuter 90` read only, unchanged");
     } else if ((arg & 0xffull) == 91ull) {
-        // build 0.0.535 ( fix 1; xlat12_ib.h XLAT12_EXTRA_NCLEAR): SWITCH 91, THE ZERO FILL IN PLACE OF N. Censused
+        // (fix 1; xlat12_ib.h XLAT12_EXTRA_NCLEAR) SWITCH 91, THE ZERO FILL IN PLACE OF N. Censused
         // at this build's base (48740edf) in src/, tests/ and tools/: no `(arg & 0xffull) == 91ull` selector, no `gfxneuter 91`, no
         // SWITCH-GUARD:91, no `gfxneuter 347`/`gfxneuter 603` (gfx_commit_test.cpp listed 91 as unclaimed). `91 | M << 8`: M 1 ON
         // (= 347), M 2 OFF (= 603, the default and the boot value), bare `91` reads and changes nothing, any other M is refused
@@ -2217,7 +2217,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                            : changed91 ? "`gfxneuter 91` CHANGED BY THIS VERB"
                            : m != 0u ? "`gfxneuter 91` REFUSED (unknown M), unchanged" : "`gfxneuter 91` read only, unchanged");
     } else if ((arg & 0xffull) == 93ull) {
-        // build 0.0.537 (; xlat12_ib.h XLAT12_EXTRA_PWS): SWITCH 93, APPLE'S CB/DB BARRIER GETS ITS WAIT BACK ON GFX12.
+        // (xlat12_ib.h XLAT12_EXTRA_PWS) SWITCH 93, APPLE'S CB/DB BARRIER GETS ITS WAIT BACK ON GFX12.
         // Censused at this build's base (12e011c7) in src/ and tools/: no `(arg & 0xffull) == 93ull` selector, no `gfxneuter 93`, no
         // SWITCH-GUARD:93, no `gfxneuter 349`/`gfxneuter 605`, no XLAT12_EXTRA_PWS (gfx_commit_test.cpp listed 93 as unclaimed).
         // `93 | M << 8`: M 1 ON (= 349), M 2 OFF (= 605, the default and the boot value), bare `93` reads and changes nothing, any
@@ -2234,7 +2234,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                           : changed93 ? "`gfxneuter 93` CHANGED BY THIS VERB"
                           : m != 0u ? "`gfxneuter 93` REFUSED (unknown M), unchanged" : "`gfxneuter 93` read only, unchanged");
     } else if ((arg & 0xffull) == 94ull) {
-        // build 0.0.538 ( PLAN item 1; gfx_p94.h): SWITCH 94, PRESENT-TIME PROMOTION WITHOUT gXdLock. Censused at
+        // (PLAN item 1; gfx_p94.h) SWITCH 94, PRESENT-TIME PROMOTION WITHOUT gXdLock. Censused at
         // this build's base (6af255a0) in src/ and tools/ by git grep: no `(arg & 0xffull) == 94ull` selector, no `gfxneuter 94`, no
         // SWITCH-GUARD:94, no `case 94u`, no `gfxneuter 350`/`gfxneuter 606` (gfx_commit_test.cpp listed 94 as unclaimed). `94 | M <<
         // 8`: M 1 ON (= 350), M 2 OFF (= 606, the default and the boot value), bare `94` reads and changes nothing, any other M is
@@ -2259,7 +2259,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                         : contRefused94 ? " - `gfxneuter 94` REFUSED - a continuous arm stands, unchanged"
                         : changed94 ? " - `gfxneuter 94` CHANGED BY THIS VERB" : " - `gfxneuter 94` REFUSED (unknown M), unchanged");
     } else if ((arg & 0xffull) == 95ull) {
-        // build 0.0.538 ( PLAN item 2; gfx_p95.h): SWITCH 95, REPLAY A HELD PRESENT. Censused with 94 above: no
+        // (PLAN item 2; gfx_p95.h) SWITCH 95, REPLAY A HELD PRESENT. Censused with 94 above: no
         // `(arg & 0xffull) == 95ull` selector, no `gfxneuter 95`, no SWITCH-GUARD:95, no `case 95u`, no `gfxneuter 351`/`gfxneuter
         // 607`. `95 | M << 8`: M 1 ON (= 351; turning it ON forgets every remembered present), M 2 OFF (= 607, the default and the
         // boot value), bare `95` reads and changes nothing, any other M is refused unchanged (st 11). Joins the continuous mid-arm
@@ -2388,7 +2388,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               N48_CM_CONT_N_MAX_EXT, N48_CM_SW102_T_MAX, (unsigned long long)(N48_CM_CONT_T_MAX_US_EXT / 1000000ull),
               N48_CM_CONT_N_MAX, (unsigned long long)(N48_CM_CONT_T_MAX_US / 1000000ull));
     } else if ((arg & 0xffull) == 103ull) {
-        // build 0.0.544 ( ranked item (1); gfx_stale103.h): SWITCH 103, THE STALE-INPUT GATE AND THE INTERACTION
+        // (ranked item (1); gfx_stale103.h) SWITCH 103, THE STALE-INPUT GATE AND THE INTERACTION
         // INSTRUMENTS. Censused at this build's base (93845f86) in src/, tests/ and tools/ by git grep: no `(arg & 0xffull) ==
         // 103ull` selector, no `case 103u`, no SWITCH-GUARD:103, no `gfxneuter 103`/`359`/`615`/`871`, no stale103/st103
         // (gfx_commit_test.cpp listed 103 and 104 as unclaimed). `103 | M << 8`: M 1 ON (= 359), M 2 OFF (= 615, the default and
@@ -2407,13 +2407,13 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         } else if (!d103.ok) {
             st = 11; how103 = " - `gfxneuter 103` REFUSED (unknown M or a bad payload), unchanged";
         } else if (n48_ad_verb_refuses_103(m == N48_ST_M_ON ? 1u : 0u, ad112_mode())) {
-            // build 0.0.554 (switch 112): 103 ON is the inverse policy of admit-stale; the two refuse each other
+            // (switch 112) 103 ON is the inverse policy of admit-stale; the two refuse each other
             st = 9; how103 = " - `gfxneuter 103` REFUSED - switch 112 is ON (112 ON and 103 ON refuse each other), unchanged";
         } else if (m == N48_ST_M_ON || m == N48_ST_M_OFF || m == N48_ST_M_SHADOW) {
             __atomic_store_n(&gSt103Mode, m, __ATOMIC_RELEASE);
             gSt103C = n48_st_ctr {};
             gSt103Tab.arm = 0ull;   // the next armed frame re-scopes (empties) the table
-            gSt103Sim.arm = 0ull;   // build 0.0.545: and the simulated-ON table with it
+            gSt103Sim.arm = 0ull;   // And the simulated-ON table with it
             how103 = " - `gfxneuter 103` CHANGED BY THIS VERB (counters and table reset)";
         } else if (m == N48_ST_M_BOX_A || m == N48_ST_M_BOX_B) {
             n48_st_box &bx = m == N48_ST_M_BOX_A ? gSt103BoxA : gSt103BoxB;
@@ -2425,7 +2425,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         }
         st103_report(how103);
     } else if ((arg & 0xffull) == 98ull) {
-        // build 0.0.541 ( item 2; gfx_wc98.h): SWITCH 98, THE PROVENANCE-ASK WALK CACHE. Censused at this
+        // (item 2; gfx_wc98.h) SWITCH 98, THE PROVENANCE-ASK WALK CACHE. Censused at this
         // build's base (2c91d368) in src/ and tools/ by git grep: no `(arg & 0xffull) == 98ull` selector, no `gfxneuter 98`, no
         // SWITCH-GUARD:98, no `case 98u`, no `gfxneuter 354`/`gfxneuter 610`/`gfxneuter 866`, no walkcache98/wc98
         // (gfx_commit_test.cpp listed 98 as unclaimed). `98 | M << 8`: M 1 ON (= 354), M 2 OFF (= 610, the default and the boot
@@ -2479,7 +2479,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                                       : changed99 ? " - `gfxneuter 99` CHANGED BY THIS VERB (counters reset)"
                                       : " - `gfxneuter 99` REFUSED (unknown M), unchanged", &gWoS));
     } else if ((arg & 0xffull) == 96ull) {
-        // build 0.0.540 (-T11; gfx_perf540.h): SWITCH 96, perf540 - THE INSTRUMENT BUILD. Censused at this build's
+        // (-T11; gfx_perf540.h) SWITCH 96, perf540 - THE INSTRUMENT BUILD. Censused at this build's
         // base (71f805d8) in src/, tests/ and tools/ by git grep: no `(arg & 0xffull) == 96ull` selector, no `gfxneuter 96`, no
         // SWITCH-GUARD:96, no `case 96u`, no `gfxneuter 352`/`gfxneuter 608`, no `perf540` (gfx_commit_test.cpp listed 96 as
         // unclaimed). `96 | M << 8`: M 1 ON (= 352), M 2 OFF (= 608, the default and the boot value), bare `96` reads and changes
@@ -2524,7 +2524,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         }
         r5w_report(how104);
     } else if ((arg & 0xffull) == 106ull) {
-        // build 0.0.548 (; gfx_fillset.h n48_fs_learn): SWITCH 106, "fslearn", HOW SWITCH 33's FILL SET PICKS ITS MEMBERS.
+        // (gfx_fillset.h n48_fs_learn) SWITCH 106, "fslearn", HOW SWITCH 33's FILL SET PICKS ITS MEMBERS.
         // Censused at this build's base (01131813) in src/, tests/ and tools/ by git grep: no `(arg & 0xffull) == 106ull` selector, no
         // `case 106u`, no SWITCH-GUARD:106, no `gfxneuter 106`/`362`/`618`/`874` (gfx_commit_test.cpp listed 106 as unclaimed). A switch of
         // its own, not a new M of 33, because the run kit already sends 33 ON (289) and refuses a switch set twice. `106 | M << 8`:
@@ -2554,7 +2554,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               : (contRefused106 || scopeRefused106) ? "`gfxneuter 106` REFUSED - an arm stands, unchanged"
               : changed106 ? "`gfxneuter 106` CHANGED BY THIS VERB" : "`gfxneuter 106` REFUSED (unknown M), unchanged");
     } else if ((arg & 0xffull) == 107ull) {
-        // build 0.0.550 ( PLAN step 1; gfx_lut107.h): SWITCH 107, "lutretry". Censused at this build's base (b22035dc)
+        // (PLAN step 1; gfx_lut107.h) SWITCH 107, "lutretry". Censused at this build's base (b22035dc)
         // in src/, tests/ and tools/ of the worktree and main by git grep: no `(arg & 0xffull) == 107ull` selector, no `case 107u`, no
         // SWITCH-GUARD:107, no `gfxneuter 107`/`363`/`619`/`875` (gfx_commit_test.cpp listed 107 as unclaimed). `107 | M << 8`: M 1 ON
         // (= 363), M 2 OFF (= 619, the default and the boot value), M 3 SHADOW (= 875), bare `107` reads; any other M is refused
@@ -2579,7 +2579,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         }
         lr107_report_line(how107);
     } else if ((arg & 0xffull) == 108ull) {
-        // build 0.0.550 ( PLAN step 1; gfx_cgw108.h): SWITCH 108, "cgwait". Censused with 107 (no `== 108ull`, no
+        // (PLAN step 1; gfx_cgw108.h) SWITCH 108, "cgwait". Censused with 107 (no `== 108ull`, no
         // `case 108u`, no SWITCH-GUARD:108, no `gfxneuter 108`/`364`/`620`; gfx_commit_test.cpp listed 108 as unclaimed). `108 | M << 8`:
         // M 1 ON (= 364), M 2 OFF (= 620, the default and the boot value), bare `108` reads; any other M (SHADOW included: 78 already
         // counts what ON would take on) is refused unchanged (st 11). MID-ARM GUARDED like 107. Setting M resets the counters. It writes
@@ -2606,7 +2606,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gCgw.waitUsMax, (unsigned long long)gCgw.waitUs, (uint32_t)N48_CG_REDO_WAIT_US,
               (unsigned long long)gCgw.redone, (unsigned long long)gCgw.thenOk, (unsigned long long)gCgw.thenRefused);
     } else if ((arg & 0xffull) == 109ull) {
-        // build 0.0.552 ( PLAN (3); gfx_bb552.h, ws_resprov.h n48_rp_record_x): SWITCH 109, "rp109", THE RESPROV TABLE'S
+        // (PLAN (3); gfx_bb552.h, ws_resprov.h n48_rp_record_x) SWITCH 109, "rp109", THE RESPROV TABLE'S
         // CAPACITY. Censused at this build's base (72095986) in src/, tests/ and tools/ of the worktree and main by git grep: no `(arg &
         // 0xffull) == 109ull` selector, no `case 109u`, no SWITCH-GUARD:109, no `gfxneuter 109`/`365`/`621`/`877` (gfx_commit_test.cpp
         // listed 109 as unclaimed). `109 | M << 8`: M 1 ON (= 365), M 2 OFF (= 621, the default and the boot value), M 3 SHADOW (= 877),
@@ -2634,7 +2634,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               N48_RP_MAX, (unsigned long long)gXdRp.recorded, (unsigned long long)gXdRp.refused[N48_RP_REC_FULL], gRp109Lines,
               (unsigned long long)gXdRp.evicted, (unsigned long long)gXdRp.fullOnWould);
     } else if ((arg & 0xffull) == 110ull) {
-        // build 0.0.552 ( PLAN (2); gfx_bb552.h, xlat12_ib.h XLAT12_DE_CLASS_AN): SWITCH 110, "an110", THE AN ROW.
+        // (PLAN (2); gfx_bb552.h, xlat12_ib.h XLAT12_DE_CLASS_AN) SWITCH 110, "an110", THE AN ROW.
         // Censused with 109 (no `== 110ull`, no `case 110u`, no SWITCH-GUARD:110, no `gfxneuter 110`/`366`/`622`/`878`;
         // gfx_commit_test.cpp listed 110 as unclaimed). `110 | M << 8`: M 1 ON (= 366), M 2 OFF (= 622, the default and the boot value),
         // M 3 SHADOW (= 878), bare `110` reads; any other M is refused unchanged (st 11). MID-ARM GUARDED like 109. Setting M resets
@@ -2650,7 +2650,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         } else if (contRefused110 || armRefused110) {
             st = 5; how110 = " - `gfxneuter 110` REFUSED - an arm stands, unchanged";
         } else if (n48_ad_verb_refuses_110(want == N48_BB_ON ? 1u : 0u, ad112_mode())) {
-            // build 0.0.555 (switch 112; ADMIT-STALE-112.md section 2): 110 ON elides AN before the table step; the two refuse each other
+            // (switch 112; ADMIT-STALE-112.md section 2) 110 ON elides AN before the table step; the two refuse each other
             st = 9; how110 = " - `gfxneuter 110` REFUSED - switch 112 is ON (112 ON and 110 ON refuse each other), unchanged";
         } else if (want < N48_BB_MODES) {
             __atomic_store_n(&gAn110Mode, want, __ATOMIC_RELEASE);
@@ -2665,7 +2665,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gAn110S.would, (unsigned long long)gAn110S.refWs, (unsigned long long)gAn110S.refCap,
               (unsigned long long)de515_an_committed());
     } else if ((arg & 0xffull) == 112ull) {
-        // build 0.0.554 (; gfx_admit112.h, an internal design note): SWITCH 112, "admit112", ADMIT STALE. Censused at
+        // (gfx_admit112.h) SWITCH 112, "admit112", ADMIT STALE. Censused at
         // this build's base (bb4360a2) in src/, tests/ and tools/ of the worktree and main by grep: no `(arg & 0xffull) == 112ull` selector, no
         // `case 112u`, no SWITCH-GUARD:112, no `gfxneuter 112`/`368`/`624`/`880` (gfx_commit_test.cpp listed 112 as unclaimed). `112 | M << 8`:
         // M 1 ON (= 368), M 2 OFF (= 624, the default and the boot value), M 3 SHADOW (= 880), bare `112` reads; any other M is refused
@@ -2687,7 +2687,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         } else if (n48_ad_verb_refuses_112(want, st103_mode() == N48_ST_M_ON ? 1u : 0u)) {
             st = 9; how112 = " - `gfxneuter 112` REFUSED - switch 103 is ON (112 ON and 103 ON refuse each other), unchanged";
         } else if (n48_ad_verb_refuses_112_for_110(want, an110_mode() == N48_BB_ON ? 1u : 0u)) {
-            // build 0.0.555: 110 ON is the AN row's elision, ahead of the table step 112 admits at; the two refuse each other
+            // 110 ON is the AN row's elision, ahead of the table step 112 admits at; the two refuse each other
             st = 9; how112 = " - `gfxneuter 112` REFUSED - switch 110 is ON (112 ON and 110 ON refuse each other), unchanged";
         } else {
             __atomic_store_n(&gAd112Mode, want, __ATOMIC_RELEASE);
@@ -2699,7 +2699,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         }
         ad112_report_lines(how112);
     } else if ((arg & 0xffull) == 111ull) {
-        // build 0.0.553 (; gfx_lutidx111.h): SWITCH 111, "lutidx", THE ENTRY SWITCH 32's LEARN READS. Censused at this
+        // (gfx_lutidx111.h) SWITCH 111, "lutidx", THE ENTRY SWITCH 32's LEARN READS. Censused at this
         // build's base (bdab0403) in src/, tests/ and tools/ of the worktree and main by git grep: no `(arg & 0xffull) == 111ull`
         // selector, no `case 111u`, no SWITCH-GUARD:111, no `gfxneuter 111`/`367`/`623`/`879` (gfx_nclear/perf540/pws93/rect92 tests
         // listed 111 as unclaimed). `111 | M << 8`: M 1 ON (= 367), M 2 OFF (= 623, the default and the boot value), M 3 SHADOW
@@ -2748,7 +2748,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                    : contRefused105 ? " - `gfxneuter 105` REFUSED - a continuous arm stands, unchanged"
                    : changed105 ? " - `gfxneuter 105` CHANGED BY THIS VERB (counters reset)" : " - `gfxneuter 105` REFUSED (unknown M), unchanged");
     } else if ((arg & 0xffull) == 92ull) {
-        // build 0.0.536 (; xlat12_ib.h XLAT12_EXTRA_RECT2D, gfx_rv92.h): SWITCH 92, RECTLIST CLEARS THAT CLEAR. Censused
+        // (xlat12_ib.h XLAT12_EXTRA_RECT2D, gfx_rv92.h) SWITCH 92, RECTLIST CLEARS THAT CLEAR. Censused
         // at this build's base (00ff5906) in src/, tests/ and tools/: no `(arg & 0xffull) == 92ull` selector, no `gfxneuter 92`, no
         // SWITCH-GUARD:92, no `gfxneuter 348`/`gfxneuter 604` (gfx_commit_test.cpp listed 92 as unclaimed). `92 | M << 8`: M 1 ON
         // (= 348), M 2 OFF (= 604, the default and the boot value), bare `92` reads and changes nothing, any other M is refused
@@ -2764,7 +2764,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                            : changed92 ? "`gfxneuter 92` CHANGED BY THIS VERB"
                            : m != 0u ? "`gfxneuter 92` REFUSED (unknown M), unchanged" : "`gfxneuter 92` read only, unchanged");
     } else if ((arg & 0xffull) == 59ull) {
-        // build 0.0.486 (an internal design note Q6). `59 | M << 8`: M 1 ON (= 315), M 2 OFF (= 571, the default and
+        // build 0.0.486. `59 | M << 8`: M 1 ON (= 315), M 2 OFF (= 571, the default and
         // the boot value), bare `59` reads and changes nothing. Censused at this build's base (fe2f769) and against the two
         // concurrent candidates (0.0.484 at 822443d, 0.0.485 at c01c7a4): no `== 59ull` selector and no `gfxneuter 59` in src/
         // or tools/ of any of them (55, 56 taken; 57 claimed by COMPUTE-N's design; 58 taken by 0.0.485), so 59 is free.
@@ -2787,13 +2787,13 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdLinS.ev[N48_RP_LINEV_FAILED], (unsigned long long)gXdLinS.ev[N48_RP_LINEV_STEP0],
               (unsigned long long)gXdRp.linProven, (unsigned long long)gXdRp.linNoT, (unsigned long long)gXdRp.linTRefused,
               (unsigned long long)gXdRp.linLedDropped, (unsigned long long)gXdRp.linLedNoExtent, (unsigned long long)gXdLinS.clamps);
-        HWLOG(N48_RP_LIN_REPORT2_FMT, (unsigned long long)gXdLinS.ev[N48_RP_LINEV_CHUNK],   // build 0.0.492
+        HWLOG(N48_RP_LIN_REPORT2_FMT, (unsigned long long)gXdLinS.ev[N48_RP_LINEV_CHUNK],
               (unsigned long long)gXdLinS.ev[N48_RP_LINEV_OLDBLK]);
-        HWLOG(N48_RP_LIN_REPORT3_FMT, (unsigned)N48_RP_KNOWN_N, (unsigned long long)gXdLinS.ev[N48_RP_LINEV_KNOWN],   // 0.0.493
+        HWLOG(N48_RP_LIN_REPORT3_FMT, (unsigned)N48_RP_KNOWN_N, (unsigned long long)gXdLinS.ev[N48_RP_LINEV_KNOWN],
               (unsigned long long)gXdLinS.ev[N48_RP_LINEV_KNOWNKEY], (unsigned long long)gXdLinS.ev[N48_RP_LINEV_KNOWNFAIL],
               (unsigned long long)gXdRp.knownProven, (unsigned long long)gXdRp.knownTRefused);
     } else if ((arg & 0xffull) == 19ull) {
-        // 0.0.381 — EXIT C: THE RUNNING BUDGET. `19 | N << 8` sets N, bare `19` reads it and the rule's
+        // EXIT C: THE RUNNING BUDGET. `19 | N << 8` sets N, bare `19` reads it and the rule's
         // whole request. N = 0 IS OFF, IS THE BOOT VALUE AND IS THE DEFAULT, and the OFF path is 0.0.380's arithmetic
         // line for line. The value-in-the-high-byte idiom is `3 | N << 8`'s (the judged-frame cap), not a mode flag.
         //
@@ -2876,7 +2876,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                   (unsigned long long)gXdRbDet.noPage);
         }
     } else if ((arg & 0xffull) == 20ull) {
-        // 0.0.381 — THE COMMIT ONE-SHOT'S FRAME BUDGET. `20 | N << 8` sets N, bare `20` reads it.
+        // THE COMMIT ONE-SHOT'S FRAME BUDGET. `20 | N << 8` sets N, bare `20` reads it.
         // N = 1 IS THE DEFAULT AND THE BOOT VALUE, and at 1 this is the one-shot 0.0.380 shipped, on every path.
         //
         // WHY IT EXISTS: COMMIT disarms the instant a frame commits. arm9 spent it on `f1` at `sn 0`,
@@ -2901,7 +2901,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gXdShot.last_seq, gXdShot.spent_seq,
               (unsigned long long)gXdCm.commits, (unsigned long long)gXdCm.attempts);
     } else if ((arg & 0xffull) == 13ull) {
-        // 0.0.369 — THE HEADLESS RECOGNISER'S SWITCH: `13 | M << 8`, M 1 on, M 2 off, `13` alone reads it. OFF by
+        // THE HEADLESS RECOGNISER'S SWITCH: `13 | M << 8`, M 1 on, M 2 off, `13` alone reads it. OFF by
         // default and OFF at boot; with it off xlat12_headless.c is linked in and never called, every frame's kind is ENCODER
         // and nothing about the running system differs from 0.0.368. On, and ONLY where xlat12_ib_segments found nothing, the
         // compositor's setup halves are split into render passes. It cannot arm anything: the COMMIT gate's
@@ -2922,7 +2922,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdHl.byWhy[XLAT12_HL_TRAILER], (unsigned long long)gXdHl.byWhy[XLAT12_HL_TOO_MANY],
               "start == head on every segment, xlat12_ib_segments 0 on the same buffer, and passes-found == segments-held");
     } else if ((arg & 0xffull) == 14ull) {
-        // 0.0.370 — THE F3 WRITER-READER'S SWITCH: `14 | M << 8`, M 1 on, M 2 off, `14` alone reads it. OFF by
+        // THE F3 WRITER-READER'S SWITCH: `14 | M << 8`, M 1 on, M 2 off, `14` alone reads it. OFF by
         // default and OFF at boot. Until 0.0.369 the reader had NO off switch: `gfxneuter 3` allocated its buffer and the gate
         // read "allocated" as "armed", so every run that armed the DECISION also paid the reader - up to 128 ms per frame on
         // Apple's own submit thread (hp5; hp9 still paid it). An ARMED run must not carry a measurement instrument, so
@@ -2949,7 +2949,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gF3Lock ? "allocated" : "none", gF3Ib ? "allocated" : "none", gF3.frames, gF3.notArmed,
               (unsigned long long)gF3.usTotal, (unsigned long long)gF3.usMax);
     } else if ((arg & 0xffull) == 12ull) {
-        // 0.0.367 — N1, THE `target-in-vram` RUNG, AS A RUNTIME SWITCH: `12 | M << 8`, M 1 on, M 2 off, `12`
+        // N1, THE `target-in-vram` RUNG, AS A RUNTIME SWITCH: `12 | M << 8`, M 1 on, M 2 off, `12`
         // alone reads it. OFF by default and the default is untouched by this change. Enabling is REFUSED unless a freshly
         // gathered X9 world has every observer live, C13 and C16 included (n48_dep_may_drop_tvram); the refusal names the
         // missing bits. Disabling always succeeds - going back to HEAD's behaviour can never need a precondition.
@@ -2995,12 +2995,12 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                   "without going through the shot's own stop/cancel path.");
         } else {
             gXdArm = N48_SD_ARM_OFF;
-            hg_pend_disarm();   // build 0.0.510 (switch 72): disarmed - no flag outlives the arm
+            hg_pend_disarm();   // (switch 72) disarmed - no flag outlives the arm
         }
     } else if (arg == 6ull) {
         //: place and upload every substitutable VERTEX program into the relocation arena. Writes only our own
         // VRAM, inside the region ringmap carved; nothing else changes and no frame is affected by it.
-        // build 0.0.522 (fix pass M3b): REFUSED while the spill tier holds the arena (armed, or any slice not FREE): a
+        // (fix pass M3b) REFUSED while the spill tier holds the arena (armed, or any slice not FREE): a
         // placement here could reset the arena (a new epoch) and write over a slice a frame may still read.
         if (n48_sp_busy(&gSpill)) {
             st = 5u;
@@ -3008,7 +3008,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         } else
         st = gfxsrc_reloc_upload_all() ? 5u : 0u;
     } else if ((arg & 0xffull) == 16ull) {
-        // 0.0.377 — THE FENCE SWITCH. `16 | 1 << 8` on, `16 | 2 << 8` off, bare `16` reads.
+        // THE FENCE SWITCH. `16 | 1 << 8` on, `16 | 2 << 8` off, bare `16` reads.
         // DEFAULT OFF, OFF AT BOOT, and deliberately NOT a boot-arg: this is the only switch in this verb that
         // changes a dword of APPLE'S OWN INSTRUCTION STREAM, so it must be reachable only by a step the operator
         // typed on the run being measured. It cannot arm anything by itself - the rule's own gate is
@@ -3022,7 +3022,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // fence page (the last 4 KiB of the relocation arena, root[511]), where its DATA_LO carries epoch|ordinal.
         // Four dwords change, length unchanged, nothing appended, nothing synthesized, INT_SEL 0 so no EOP interrupt.
         const uint32_t m = (uint32_t)(arg >> 8);
-        // C5 part 2 (an internal design note Q2) — REFUSED OFF WHILE A CONTINUOUS ARM STANDS, the same rule
+        // C5 part 2 — REFUSED OFF WHILE A CONTINUOUS ARM STANDS, the same rule
         // and the same reason as switch 22's: a continuous arm's own fence-required rung (N48_CM_CONT_NO_FENCE)
         // depends on this switch staying ON for the arm's whole duration, and this is the ONE switch that changes
         // Apple's own instruction stream, so turning it off under a standing continuous arm is refused rather than
@@ -3044,7 +3044,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)gXdF828.byWhy[N48_F828_DST_SEL],
               (unsigned long long)gXdF828.byWhy[N48_F828_LIVE_PAGE_REFUSED],
               (unsigned long long)gXdF828.byWhy[N48_F828_NOT_DEAD], (unsigned long long)gXdF828.byWhy[N48_F828_ARG]);
-        // 0.0.413 (B4): the OWNED-SLOT refusals, each a named counted reason, on their OWN line so the counts line above
+        // (B4) the OWNED-SLOT refusals, each a named counted reason, on their OWN line so the counts line above
         // stays well under n48log's 512-byte cap. 0.0.415 (Q1/Q3): pre-unreadable and multi-segment join them.
         HWLOG("fence828: owned-slot refusals - no-ring %llu, no-root %llu, slot-VA-outside-page %llu, addr-word-unproven "
               "%llu, slot-already-target %llu, epoch-unstampable %llu, region-moved %llu, pre-unreadable %llu, "
@@ -3062,7 +3062,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
         // The answer the whole change exists for, printed on EVERY read so that "no value came back" is a recorded
         // fact and never an absence. The run tooling reads THIS line out of the driver log after the run.
         //
-        // 0.0.378 — IT IS A LATCH NOW, AND IT IS TWO LINES. Until 0.0.377 this branched on gXdF828.post,
+        // IT IS A LATCH NOW, AND IT IS TWO LINES. Until 0.0.377 this branched on gXdF828.post,
         // the LAST read alone, and so `arm8` - which read OUR value back on polls 1..6 of 8 and 0 on polls 7 and 8 -
         // printed "the slot is UNCHANGED", the exact opposite of its own POLL lines. The question this instrument
         // exists to answer is existential ("did the slot EVER hold a value only we write?"), so it is answered by
@@ -3086,7 +3086,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                   w.last_ok ? "" : "(unreadable) ", w.last, w.polls, kXdF828Polls, w.reads_ok);
         }
     } else if ((arg & 0xffull) == 15ull) {
-        // 0.0.372 (notes/M4-PREARM-FORGIVENESS.md) — X9-F's SWITCH. `15 | 1 << 8` on, `15 | 2 << 8` off,
+        // (notes/M4-PREARM-FORGIVENESS.md) X9-F's SWITCH. `15 | 1 << 8` on, `15 | 2 << 8` off,
         // bare `15` reads. DEFAULT OFF, and this is the only switch here that makes a SAFETY CHECK weaker, so the
         // read-out prints the whole request the rule was asked and every clause's own input - an operator must be able
         // to see what a grant would rest on without reading the source.
@@ -3159,7 +3159,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
                   (unsigned long long)gFgLive.own, gFgLive.rows, N48_FG_ROWS, gFgLive.over, gFgLive.incomplete);
         }
     } else if ((arg & 0xffull) == 7ull) {
-        // 0.0.322: SET THE POLICY SAMPLING DIVISOR, `7 | M << 8`, M >= 1; `7` alone reads it back.
+        // SET THE POLICY SAMPLING DIVISOR, `7 | M << 8`, M >= 1; `7` alone reads it back.
         //
         // made the policy pass run on one eligible frame in 8 because in `m4c3` it ran on every one and put
         // WindowServer's longest sync at 2.02x. That was the right call and it is still the right default. But it
@@ -3183,7 +3183,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               gXdPolicyEvery, every ? "" : " (read only, unchanged)");
     }
     const uint32_t rp = navi48_reg_read32(kRegCpRb0Rptr), wp = navi48_reg_read32(kRegCpRb0Wptr);
-    // 0.0.359: "caught up" is RPTR == WPTR MODULO THE RING (gfx_dep.h n48_ring_caught_up; hp1 printed CP BEHIND
+    // "caught up" is RPTR == WPTR MODULO THE RING (gfx_dep.h n48_ring_caught_up; hp1 printed CP BEHIND
     // for 0xe380 / 0x8e380, a caught-up CP on a wrapped ring). Without a trusted ring size the verdict is withheld, not guessed.
     const uint32_t ringDw = gStall.ring;
     const char *cpState = ringDw ? (n48_ring_caught_up(rp, wp, ringDw) ? "CP caught up" : "CP BEHIND")
@@ -3200,58 +3200,58 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           gGn.exemptRefused[N48_GFXN_EX_GATE] + gGn.exemptRefused[N48_GFXN_EX_USED] + gGn.exemptRefused[N48_GFXN_EX_NIB] +
           gGn.exemptRefused[N48_GFXN_EX_THREAD] + gGn.exemptRefused[N48_GFXN_EX_WALK] + gGn.exemptRefused[N48_GFXN_EX_FRAME] +
           gGn.exemptRefused[N48_GFXN_EX_POSITION] + gGn.exemptRefused[N48_GFXN_EX_IDENTITY] +
-          gGn.exemptRefused[N48_GFXN_EX_BASE] + gGn.exemptRefused[N48_GFXN_EX_HEAPGEN]));   // build 0.0.495
+          gGn.exemptRefused[N48_GFXN_EX_BASE] + gGn.exemptRefused[N48_GFXN_EX_HEAPGEN]));
     vm_fault_status_line("gfxneuter report");   // M4-WS-VMID-VALID: read-only, every report
-    // 0.0.386: the host-page range guard's bound and its two reject counters, on EVERY read of this report,
+    // The host-page range guard's bound and its two reject counters, on EVERY read of this report,
     // because arm12's counters incremented before the 12-line cap and the boot total was therefore unobservable.
     gfxc_ramtop_line("gfxneuter report");
     gfxc_reject_line();
-    // 0.0.389 (notes 881): Gap 1's switch and its asks/applied on EVERY read of this report, so a run never has to
+    // Gap 1's switch and its asks/applied on EVERY read of this report, so a run never has to
     // infer from the recipe whether the armed path carried the raster delta.
     ra_report_line("gfxneuter report");
     // build 0.0.453 item 2 (Fix D): the per-draw raster switch and its scoreboard on EVERY read, same discipline.
     rd_report_line("gfxneuter report");
     // build 0.0.453 item 5 (Fix): the head-ACQUIRE_MEM switch on EVERY read, same discipline.
     descinvhead_report_line("gfxneuter report");
-    // build 0.0.454: switch 48 on EVERY read, same discipline.
+    // Switch 48 on EVERY read, same discipline.
     tblreuse_report_line("gfxneuter report");
-    // build 0.0.470: switch 51 on EVERY read, same discipline.
+    // Switch 51 on EVERY read, same discipline.
     t51_report_line("gfxneuter report");
     // build 0.0.455 item 1: switch 52 on EVERY read, same discipline.
     vsknown_report_line("gfxneuter report");
     // build 0.0.456 item 1: switch 53 on EVERY read, same discipline.
     mibreq_report_line("gfxneuter report");
-    scissor499_report_line("gfxneuter report");   // build 0.0.499: no switch, on EVERY read
+    scissor499_report_line("gfxneuter report");   // No switch, on EVERY read
     tvscan_report_line("gfxneuter report");
-    units_report_line("gfxneuter report");   // build 0.0.480: switch 55 on EVERY read, same discipline
-    retry_report_line("gfxneuter report");   // build 0.0.481: switch 56 on EVERY read, same discipline
+    units_report_line("gfxneuter report");   // Switch 55 on EVERY read, same discipline
+    retry_report_line("gfxneuter report");   // Switch 56 on EVERY read, same discipline
     would_report_line();
-    // 0.0.390: the rule's switch and its whole scoreboard on EVERY read of this report, for the same
+    // The rule's switch and its whole scoreboard on EVERY read of this report, for the same
     // reason - so a run never has to infer from the recipe whether the replaced rung was in force.
     xp_report_line("gfxneuter report");
-    // 0.0.421 (MIB-COMMIT B10): the MIB-0 census, on EVERY read of this report, whatever switch was thrown.
+    // (MIB-COMMIT B10) the MIB-0 census, on EVERY read of this report, whatever switch was thrown.
     mib0_report_line();
-    // 0.0.430 ((a)/(c)): the census's two new read-only lines - the segment-stage refusal reasons, and where
+    // ((a)/(c)) the census's two new read-only lines - the segment-stage refusal reasons, and where
     // the single-IB policy pass's time goes. Both print on every read, whatever switch was thrown.
     mib0_seg_report_line();
-    xib_report_line("");   // build 0.0.505: switch 69's census (C4), on every read, whatever switch was thrown
+    xib_report_line("");   // Switch 69's census (C4), on every read, whatever switch was thrown
     mib0_pol_report_line();
-    // 0.0.434 (an internal design note Part 1): the same phases, accumulated separately for
+    // The same phases, accumulated separately for
     // nib >= 2 passes, on its own line beside the single-IB one above.
     mib0_pol2_report_line();
-    // 0.0.446: the per-segment status counter for nib >= 2 frames (gfx_mibseg.h), report-read only.
+    // The per-segment status counter for nib >= 2 frames (gfx_mibseg.h), report-read only.
     mibseg_report_lines();
-    // build 0.0.474 (10B-COVERAGE.md Q4 item 4) — the three NEW boot-total counter lines (contract items 1-3;
+    // (10B-COVERAGE.md Q4 item 4) the three NEW boot-total counter lines (contract items 1-3;
     // item 4 already has one, see unkkeys_report_line's own comment), on every read, whatever switch was thrown.
     nseg0_report_line();
     mibseg_detail_report_line();
     unkkeys_report_line();
-    // 0.0.433 (an internal design note): the MM-window priority counters, beside the policy phases line,
+    // The MM-window priority counters, beside the policy phases line,
     // whatever switch (37) was thrown.
     mmprio_pol_report_line();
-    // 0.0.434: program-identity cost, on every read, whatever switch (38) was thrown.
+    // Program-identity cost, on every read, whatever switch (38) was thrown.
     pgmid_report_line();
-    // 0.0.435: the copy-overlap refusal's live counters, on every read, whatever switch (39) was thrown.
+    // The copy-overlap refusal's live counters, on every read, whatever switch (39) was thrown.
     cguard_report_line();
     for (unsigned i = 0; i < kGfxnPids; i++)
         if (gGnPid[i].frames)
@@ -3266,8 +3266,8 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           (unsigned long long)gGs.refused[1], (unsigned long long)gGs.refused[2], (unsigned long long)gGs.refused[3],
           (unsigned long long)gGs.refused[4], (unsigned long long)gGs.refused[5], (unsigned long long)gGs.passDisarmed,
           (unsigned long long)gPub.entries, (unsigned long long)gPub.publishedEarly);
-    gfxsrc_other_vmid_report();   // 0.0.359
-    ws_ident_report();            // 0.0.362: WindowServer's identity, by owner
+    gfxsrc_other_vmid_report();
+    ws_ident_report();            // WindowServer's identity, by owner
     // step 3 — the decision's own report: the three buckets per pid, the verdict histogram, the (pid, verdict, key) tally
     // and a sample of every distinct program no table holds. This is what a hardware run is read from.
     HWLOG("gfx-xlat: arm %u (0 off, 1 DECIDE, 2 COMMIT)%s; cache open %u (status %d), %u substitutable image(s); frames judged "
@@ -3282,7 +3282,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           (unsigned long long)gXdC.pastMark, (unsigned long long)gXdC.busy, (unsigned long long)gXdC.readerOther,
           (unsigned long long)gXdC.readerNone, (unsigned long long)gXdC.pgmOverflow, (unsigned long long)gXdC.scanOverflow,
           (unsigned long long)gXdC.noPgm);
-    // 0.0.387 — THE PROGRAM TABLE'S OWN LINE. For four runs the frames that named more programs than
+    // THE PROGRAM TABLE'S OWN LINE. For four runs the frames that named more programs than
     // the table holds were tallied as `program-unknown key 0` and read as a shader wall: 285 of arm9's 517 and 282 of
     // arm13's 531 refusals. They are not a shader finding at all - NOT ONE of their programs was examined. The reason
     // now has its own name (`program-table-overflow`), its own frame counter and this line, so the two can never be
@@ -3297,7 +3297,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           "about any shader and must never be added to `program-unknown` - which is what four runs of logs were "
           "doing (notes 855). The item buffer feeding this table is still 64 items per IB and `scan overflow` above "
           "counts what it dropped; a frame that overflowed THAT still refuses later at `target-in-vram`.");
-    // 0.0.351: the ring state, printed on EVERY read of this verb, so "the fields were filled" is a
+    // The ring state, printed on EVERY read of this verb, so "the fields were filled" is a
     // recorded fact and "they were zero" is a recorded fact - never an absence either way. `segments with a ring
     // base 0 / without 0` means the policy pass never ran at all, which is its own finding and not a ring defect.
     HWLOG("gfx-ring: state at this read - %s, ring_va %#llx, gs_sgpr0_va %#llx (%s%s); liveness %s; policy "
@@ -3309,7 +3309,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           gXdRing.opened ? "reason: " : "", gXdRing.opened ? gfxsrc_ring_why(gXdRing.why) : "not opened",
           gXdRing.live ? "LIVE in the armed context's root" : "not live (a COMMIT prerequisite, not an address defect)",
           (unsigned long long)gXdRing.segsWithRing, (unsigned long long)gXdRing.segsWithout);
-    // 0.0.352 — X1: the commit path's own report, printed on EVERY read so that "no frame was rewritten" is
+    // X1: the commit path's own report, printed on EVERY read so that "no frame was rewritten" is
     // a recorded fact and never an absence. `commits` is the only figure that means a client IB reached the CP as OUR stream;
     // while `accel gfxneuter 4` is refused it can only be 0, and a non-zero value with arm != 2 would be a defect.
     HWLOG("gfx-commit: one-shot %s; at arm time WindowServer's binding was binds %llu rebinds %llu unbinds %llu gone %llu, "
@@ -3331,7 +3331,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
     for (uint32_t r = 0; r < N48_CM_REASONS; r++)
         if (gXdCm.byReason[r])
             HWLOG("gfx-commit:   %-20s %llu frame(s)", n48_cm_reason_name(r), (unsigned long long)gXdCm.byReason[r]);
-    // 0.0.353 — X9: the dependency, printed on EVERY read, because "no surface was left stale" must be a recorded
+    // X9: the dependency, printed on EVERY read, because "no surface was left stale" must be a recorded
     // fact and never an absence. The world is what the gate judges; the witness below it is the instrument, and its rows are
     // the surfaces a later, reviewed narrowing of target-in-vram would have to account for.
     {
@@ -3356,7 +3356,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)dw.source_neuters, (unsigned long long)dw.ring_neuters,
               (unsigned long long)dw.neuter_other, (unsigned long long)dw.targets_unknown,
               (unsigned long long)dw.witness_over, (unsigned long long)gXdDep.over, (unsigned long long)gXdDepTrunc);
-        // 0.0.372: X9-F, on its OWN line - the X9 verdict line above is already near n48log's 512-byte cap
+        // X9-F, on its OWN line - the X9 verdict line above is already near n48log's 512-byte cap
         // ( lost one to exactly that), and this is the line that says whether the count above was weakened at all.
         HWLOG("gfx-dep: X9-F (pre-baseline forgiveness, ) is %s; verdict %u (%s), FORGIVEN %llu of the %llu "
               "source-neutered submission(s) counted, so the class above reads %llu. Latch: granted %u, withdrawn %u, "
@@ -3366,12 +3366,12 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               (unsigned long long)(ds.v[N48_DEPC_SRC_NEUTERED] + ds.v[N48_DEPC_SRC_NEUTERED_OTHER]),
               (unsigned long long)dw.source_neuters, gFgLatch.granted, gFgLatch.withdrawn,
               (unsigned long long)gFgLatch.amount);
-        // build 0.0.523 (switch 77): the ring-neuter forgiveness on its OWN line, X9-F's reason (the verdict line above is
+        // (switch 77) the ring-neuter forgiveness on its OWN line, X9-F's reason (the verdict line above is
         // near the 512-byte cap): the class above after the subtraction, the raw count, what was forgiven, the verdict.
         HWLOG(N48_RN_X9_FMT, gRnOn ? "ON" : "OFF (the default; nothing is forgiven)", (unsigned long long)dw.ring_neuters,
               (unsigned long long)ds.v[N48_DEPC_GN_IBS], (unsigned long long)dw.rn_forgiven, ds.rn_clause,
               dw.consumer_enumerated, dw.r5_mode);
-        // 0.0.358: X9 v2 - every class, every observer, every identity, printed on every read.
+        // X9 v2 - every class, every observer, every identity, printed on every read.
         HWLOG("gfx-dep: v2 observers %#x of %#x required (SRC %u RING %u SDMA %u STALL %u EARLY %u; EARLY from the arm-time walk "
               "of [0..%llu): %u packet(s), %u IB(s), %s%s); identities failing %#llx (1 source, 2 ring IBs, 4 ring NOP, 8 ring "
               "frames, 0x10 drain, 0x20 snapshot, 0x40 stall, 0x80 ring exemptions > source translations); counters that went down: %llu "
@@ -3380,7 +3380,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               !!(dw.observers & N48_DEP_OBS_SDMA), !!(dw.observers & N48_DEP_OBS_STALL), !!(dw.observers & N48_DEP_OBS_EARLY),
               (unsigned long long)gRd.preWptr, gRd.prePackets, gRd.preIbs, gRd.preWrapped ? "WRAPPED" : "not wrapped",
               gRd.preStopped ? ", walk STOPPED" : "", (unsigned long long)dw.unaccounted, (unsigned long long)dw.nonmonotone);
-        // 0.0.368: RULE E1's verdict on its OWN line, again at every X9 read, so a log read long after arming
+        // RULE E1's verdict on its OWN line, again at every X9 read, so a log read long after arming
         // still says WHY EARLY is or is not live. Short by construction: (b) - the 512-byte line cap truncated.
         HWLOG("gfx-dep: RULE E1 at arm time: %s, clause %u %s -> EARLY is %s",
               gRd.preE1 ? "PASS" : "REFUSED", gRd.preE1Clause, n48_e1_clause_name(gRd.preE1Clause),
@@ -3455,7 +3455,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               "or non-ring buffer, or unproven) - nothing on this path translates one, so a frame binding one refuses at "
               "`descriptor` (detail 0x1CIII: class C, identity III)", gXdDescRung ? "ON" : "OFF",
               (unsigned long long)gXdRes.descFree, (unsigned long long)gXdRes.descBad);
-    // 0.0.317: the witnesses. `unmatched` above is the SUM of "no row" and "row refused by its profile
+    // The witnesses. `unmatched` above is the SUM of "no row" and "row refused by its profile
     // call"; the split is printed here, and each distinct address the resolver could not identify is named with what
     // the blob still says about it. `sc SC_OK ... name <n>` means the bytes are APPLE'S and the blob knows the
     // program - it is a row we do not ship. `ours 1` means the bytes are one of OUR substituted images with no row.
@@ -3466,7 +3466,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               "refused it; %u distinct address(es) recorded below, %llu beyond the table",
               (unsigned long long)gXdRes.unmatched, (unsigned long long)(gXdRes.unmatched - gXdRes.profileFail),
               (unsigned long long)gXdRes.profileFail, gXdMissN, (unsigned long long)gXdMissOver);
-    // 0.0.318: say the arena gate's state on every read, so "we did not relocate" is a recorded fact and
+    // Say the arena gate's state on every read, so "we did not relocate" is a recorded fact and
     // not an absence. `suppressed` non-zero means the blob still ships something that does not fit its allocation.
     HWLOG("gfx-xlat:   arena gate %s - vertex asks %llu, placements found %llu, placements USED %llu, SUPPRESSED %llu. "
           "In-place substitution keeps the mapVA root write and SQ fetch from OUR leaves off the critical path; a "
@@ -3475,7 +3475,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
           gXdRelocUse ? "ON" : "OFF (0.0.318 default)", (unsigned long long)gXdRes.relocAsked,
           (unsigned long long)(gXdRes.relocPlaced + gXdRes.relocSuppressed), (unsigned long long)gXdRes.relocPlaced,
           (unsigned long long)gXdRes.relocSuppressed);
-    // 0.0.322: every distinct colour target these frames named, and where its first page lives.
+    // Every distinct colour target these frames named, and where its first page lives.
     // `sys 1` is host memory, which WindowServer's CPU compositor can read; `sys 0` is VRAM, which it cannot, and is
     // the whole of the `target-in-vram` rung. The VA is here so a later run can ask whether that same address is
     // SAMPLED by another frame - the difference between "pixels nobody reads" and "an intermediate we would be
@@ -3487,7 +3487,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
               !t.readable ? "UNREADABLE through the submitter's page table"
                           : (t.isSys ? "host memory - the CPU compositor can read it"
                                      : "VRAM - the CPU compositor CANNOT read it: this is the target-in-vram rung"));
-        // 0.0.350: the SAME address in the display shim's coordinate. `pipeshim: ... plane 0 ...
+        // The SAME address in the display shim's coordinate. `pipeshim: ... plane 0 ...
         // VidMemory VRAM %#llx` prints a VRAM offset; so does this line. If they are equal, the frame this build
         // NOPed was drawing into the very buffer the shim presents, and the empty surface of is OUR doing.
         HWLOG("gfx-xlat:   TARGET-VS-PLANE slot %u VA %#llx -> VRAM OFFSET %#llx (%s) - compare with the pipeshim "
@@ -3533,10 +3533,10 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
     if (gXd.sample_overflow) HWLOG("gfx-xlat:   unknown-program samples beyond the ring or repeated: %llu",
                                    (unsigned long long)gXd.sample_overflow);
     const uint64_t refusedAll = gGs.refused[1] + gGs.refused[2] + gGs.refused[3] + gGs.refused[4] + gGs.refused[5];
-    // 0.0.279: [0] armed | source install state << 8, [3] ring read-back mismatches | not-an-IB << 20 | over cap << 40,
+    // [0] armed | source install state << 8, [3] ring read-back mismatches | not-an-IB << 20 | over cap << 40,
     // [4] source-neutered submissions, [5] source-neutered IBs, [6] source refusals | walk-stopped frames << 32,
     // [9] drain state | published-before-hook << 32, [12] last len | raced << 32 (others as 0.0.278).
-    // 0.0.359: [7] CP_RB0_RPTR | the stall detector's trusted ring size in dwords << 32 (0 = unknown), so the CLI
+    // [7] CP_RB0_RPTR | the stall detector's trusted ring size in dwords << 32 (0 = unknown), so the CLI
     // can say "caught up" modulo the ring instead of printing CP BEHIND for a wrapped ring; it decodes the two fields by name.
     const uint64_t v[13] = { (uint64_t)gGfxNeuter | ((uint64_t)gGs.installState << 8), gGn.frames, gGn.ibs,
                              gGn.mismatches | (gGn.notIb << 20) | (gGn.overCap << 40), gGs.neuteredSubs + gGs.neuteredOtherSubs,
@@ -3548,7 +3548,7 @@ uint32_t hw_hook_gfx_neuter(uint64_t arg, uint64_t *out, unsigned count) {
     return st;
 }
 
-// 0.0.286: the display-pipe safety core's GFX-ring guard, defence in depth behind the per-instance pipe and display
+// The display-pipe safety core's GFX-ring guard, defence in depth behind the per-instance pipe and display
 // hooks (DisplayPipeGuard.cpp). While armed, every type-3 WRITE_DATA (op 0x37) this writeTail walk meets is classified by
 // n48_dpg_classify; a register write (DST_SEL 0) into a DCN 4.1 window is rewritten IN THE RING into a same-length NOP before
 // Apple's doorbell store, read back, counted and sampled. Rule 93 applies: the CP may already have been told about these dwords,
@@ -3611,7 +3611,7 @@ uint32_t hw_hook_dpg_writedata(uint32_t mode, uint64_t *out, unsigned count) {
     return st;
 }
 
-// 0.0.358: the WRITE_DATA instrument, called by n48_gfxn_walk on every type-3 packet in walk order - the same
+// The WRITE_DATA instrument, called by n48_gfxn_walk on every type-3 packet in walk order - the same
 // call, at the same point, the walk loop made inline until 0.0.357.
 struct GfxWalkCtx { void *cpu; const volatile uint32_t *g; uint64_t from, n; uint32_t size; };
 static void gfx_walk_pkt(void *ctx, uint64_t i, uint32_t h, uint32_t cnt) {
@@ -3628,7 +3628,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
     gRd.calls++;
     const char *r = reinterpret_cast<const char *>(self);
     const uint64_t wptr = *reinterpret_cast<const volatile uint64_t *>(r + 0x58);
-    // 0.0.279: the publish instrument, at entry. The ring's tail write-back (+0xc8, bytes, what writeTail stores)
+    // The publish instrument, at entry. The ring's tail write-back (+0xc8, bytes, what writeTail stores)
     // and the second write-back (+0xb0, dwords, what AMDRTRing::syncTailWriteback @0xbe1bcb2 stores when +0xa4 bit 0 is set).
     {
         gPub.entries++;
@@ -3638,7 +3638,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
         const uint64_t vC8 = reinterpret_cast<uintptr_t>(wbC8) >= kKernelHalfBase ? *reinterpret_cast<const volatile uint64_t *>(wbC8) : ~0ull;
         const uint64_t vB0 = reinterpret_cast<uintptr_t>(wbB0) >= kKernelHalfBase ? *reinterpret_cast<const volatile uint64_t *>(wbB0) : ~0ull;
         const uint32_t cpw = navi48_reg_read32(kRegCpRb0Wptr), cpr = navi48_reg_read32(kRegCpRb0Rptr);
-        // 0.0.358: the stall detector's sample, from the same two reads.
+        // The stall detector's sample, from the same two reads.
         if (gStall.armed) {
             const uint64_t before = gStall.stalls;
             n48_stall_note(&gStall, cpr, cpw, drain_now_us(), kStallUs);
@@ -3651,7 +3651,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
             }
         }
         // Ahead of what the hook has walked, and not beyond Apple's own ring wptr (a lagging register reads BEHIND, not ahead).
-        // 0.0.359: compared in the UNWRAPPED space CP_RB0_WPTR reads in (gfx_dep.h n48_cp_told_past). 0.0.358
+        // Compared in the UNWRAPPED space CP_RB0_WPTR reads in (gfx_dep.h n48_cp_told_past). 0.0.358
         // compared that register with positions reduced modulo the ring, so after the first wrap this could never fire.
         const bool early = sizeNow != 0u && n48_cp_told_past(cpw, gGfxDone, wptr);
         if (early) gPub.publishedEarly++;
@@ -3670,17 +3670,17 @@ static uint64_t hook_gfxWriteTail(void *self) {
     }
     const uint32_t size = *reinterpret_cast<const uint32_t *>(r + kRingSizeOff);
     void *cpu = *reinterpret_cast<void *const *>(r + kRingCpuBufOff);
-    // 0.0.271: live2 lost the whole render drain here. This condition carried the SDMA drain's
+    // Live2 lost the whole render drain here. This condition carried the SDMA drain's
     // `size <= kDxMaxDwords` (65536), but Apple's GFX ring is 0x80000 bytes = 131072 dwords ([36] startEngineQueue(queue=9
     // inst=0) size=0x80000), so every frame was skipped with no line and no counter - rule 72's own failure. The walk
     // reads the ring in place and copies nothing, so it needs no such bound; every skip is now counted and sampled.
     const bool usable = wptr > gGfxDone && size != 0u && size <= (1u << 24) && cpu &&
                         reinterpret_cast<uintptr_t>(cpu) >= kKernelHalfBase;
     if (!usable) {
-        // build 0.0.527 (SKIP82.md item 4, X2): new ring work this hook does not walk runs un-NOPed: every switch-82 entry.
+        // (SKIP82.md item 4, X2) new ring work this hook does not walk runs un-NOPed: every switch-82 entry.
         if (gN48Sk82Live && wptr != gGfxDone) navi48_sk82_ev(N48_SK82_EV_RUN, 0u, 0u);
         if (gN48D84Live && wptr != gGfxDone) navi48_d84_unknown();   // 0.0.529 fix pass MF-1/S3: un-walked client work
-        // 0.0.358 (M4-X9-COMPLETE.md C11): wptr BELOW the walked mark is Apple resetting the ring, not "no new work".
+        // (M4-X9-COMPLETE.md C11) wptr BELOW the walked mark is Apple resetting the ring, not "no new work".
         // Until 0.0.357 nothing resynced, so every frame until wptr passed the old mark went unwalked AND un-NOPed. It is now
         // counted (X9 v2 refuses on it) and, ONLY while the neuter is armed - where the walk's one action on an IB is a NOP -
         // resynced, so the walk resumes at the next frame. The frame at hand (whose start is unknown) is not walked. Disarmed,
@@ -3703,7 +3703,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
         if (n > size) n = size;
         const uint64_t from = wptr - n;
         const volatile uint32_t *g = reinterpret_cast<const volatile uint32_t *>(cpu);
-        // 0.0.358: the walk is gfx_neuter.h's n48_gfxn_walk (host-tested against a frozen copy of this loop as it
+        // The walk is gfx_neuter.h's n48_gfxn_walk (host-tested against a frozen copy of this loop as it
         // was). It records INDIRECT_BUFFERs of ANY VMID; the VMID-2 list, count and first IB are exactly the old walk's.
         GfxWalkCtx wc { cpu, g, from, n, size };
         static n48_gfxn_walk_t w;       // under gRenderDrainLock; static because it is ~300 bytes on Apple's submit path
@@ -3712,7 +3712,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
         const uint64_t stopAt = w.stop_at; const uint32_t stopHdr = w.stop_hdr;
         if (stopAt != n) gRd.walkStops++;
         const bool armedNow = gGfxNeuter == 1u;
-        // 0.0.359: the ring NOP's position list and the committed frame's exemption, decided ONCE, here, before
+        // The ring NOP's position list and the committed frame's exemption, decided ONCE, here, before
         // anything is counted. With no record in flight - always, unless COMMIT is armed and hook_gfxCommitIB's TRANSLATE
         // branch is inside Apple's original on this very thread - n48_gfxn_nop_list returns 0.0.358's list unchanged and
         // `sparedN` is 0, so every line below runs exactly as it did (tests/gfx_neuter_test.cpp, the frozen-list property).
@@ -3720,11 +3720,11 @@ static uint64_t hook_gfxWriteTail(void *self) {
         if (w.ibs && armedNow) {
             n48_gfxn_exempt_t ex = gCmx;
             ex.same_thread = (gCmx.inflight == 1u && gCmxThread && gCmxThread == current_thread()) ? 1u : 0u;
-            // M4-WS-VMID-VALID, condition (10): read ONLY under a record in flight at COMMIT (0.0.371).
+            // M4-WS-VMID-VALID, condition (10): read ONLY under a record in flight at COMMIT.
             ex.base_valid = (ex.inflight == 1u && gXdArm == N48_SD_ARM_COMMIT) ? wsv_base_valid_now(ex.vmid) : 0u;
             // build 0.0.495 (d), switch 62: asked at the walk, under the same record-in-flight-at-COMMIT condition; the
             // clause is gfx_neuter.h's LAST, so only a frame that would otherwise be SPARED is refused (heap-gen, IB NOPed).
-            // build 0.0.511 (LOW-1 of the 0.0.510 review): and only on the COMMITTING thread - a walk on another
+            // (LOW-1 of the 0.0.510 review) and only on the COMMITTING thread - a walk on another
             // thread must not answer for (and clear switch 72's flag of) a frame it is not walking. No answer changes:
             // n48_gfxn_exempt_why returns N48_GFXN_EX_THREAD for same_thread != 1 before it ever reads heap_refuse.
             ex.heap_refuse = (ex.same_thread && ex.inflight == 1u && gXdArm == N48_SD_ARM_COMMIT) ? hg_exempt_refuse(ex.seq) : 0u;
@@ -3733,7 +3733,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
                 gCmxLastWhy = exWhy;
                 if (exWhy == N48_GFXN_EX_SPARED) {
                     gCmx.used = 1u; gCmxSparedAt = spared;
-                    // 0.0.427 ( condition (1)) — A SPARED MIB FRAME COUNTS EVERY IB IT SPARES. SPARED is
+                    // (condition (1)) A SPARED MIB FRAME COUNTS EVERY IB IT SPARES. SPARED is
                     // frame-level (B8), and `gRd.ibsArmed` books every IB the walk found, so the exemption bucket and
                     // the skip below must use the frame's whole nib. Through 0.0.426 this was 1, so a spared 2-IB frame
                     // was handed to gfx_neuter_frame as `found 1` against an EMPTY position list and booked `over 1`
@@ -3744,7 +3744,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
                 else gGn.exemptRefused[exWhy < N48_GFXN_EX_REASONS ? exWhy : 0u]++;
             }
         }
-        // build 0.0.527 (SKIP82.md item 4, X2): a client IB the walk lets run (SPARED, or the neuter disarmed) writes what switch
+        // (SKIP82.md item 4, X2) a client IB the walk lets run (SPARED, or the neuter disarmed) writes what switch
         // 82 does not enumerate (shader stores included): every entry, BEFORE Apple's original below rings the doorbell.
         if (gN48Sk82Live && w.ibs && (!armedNow || sparedN)) navi48_sk82_ev(N48_SK82_EV_RUN, 0u, 0u);
         if (gN48D84Live && w.ibs && (!armedNow || sparedN)) navi48_d84_unknown();   // 0.0.529 fix pass MF-1/S3: an IB let run
@@ -3755,7 +3755,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
         gRd.framesWalked++;
         gRd.vmid2Ibs += found;
         gRd.packets += pk;
-        if (gGfxCensus) gfx_census_frame(g, from, n, size);   // 0.0.276: read-only, before any translation
+        if (gGfxCensus) gfx_census_frame(g, from, n, size);   // Read-only, before any translation
         if (gRd.framesWalked <= 12)
             HWLOG("render-drain: GFX frame #%llu [%llu..%llu) %llu dw: %u type-3 packet(s), %u VMID-2 INDIRECT_BUFFER(s)%s, %u of "
                   "another VMID; walk %s (stop +%llu header %#010x) (line %llu of at most 12)", (unsigned long long)gRd.framesWalked,
@@ -3763,20 +3763,20 @@ static uint64_t hook_gfxWriteTail(void *self) {
                   found ? "" : " - nothing to translate", w.ibs_other, stopAt == n ? "reached the end" : "STOPPED",
                   (unsigned long long)stopAt, stopHdr, (unsigned long long)gRd.framesWalked);
         gGfxDone = wptr;
-        // 0.0.278: armed, the neuter takes every frame that names a VMID-2 IB and the suite is not attempted.
-        // 0.0.358: ... and every IB of ANY other VMID. The VMID-2 positions come first, exactly the old list, and
+        // Armed, the neuter takes every frame that names a VMID-2 IB and the suite is not attempted.
+        // ... and every IB of ANY other VMID. The VMID-2 positions come first, exactly the old list, and
         // the other VMIDs' after them in a list of their own, so no position the old walk NOPed can be displaced.
-        // 0.0.359: the list is n48_gfxn_nop_list's (above). A SPARED frame has no IB left to NOP, so it is not
+        // The list is n48_gfxn_nop_list's (above). A SPARED frame has no IB left to NOP, so it is not
         // sent to the NOP at all (X9: its IB is the ring NOP identity's exemption bucket, not a NOPed one).
         if (w.ibs > sparedN && armedNow)
             gfx_neuter_frame(cpu, from, wptr, size, ibPos, nIbPos, w.ibs - sparedN, stopAt != n, ibVa, ibLen, w.ibs_other,
                              w.npos_other ? w.vmid_other[0] : 0u);
-        // build 0.0.519 (; gfx_walknop75.h): SWITCH 75's PROOF, taken HERE - after the NOP pass above and BEFORE
+        // (gfx_walknop75.h) SWITCH 75's PROOF, taken HERE - after the NOP pass above and BEFORE
         // Apple's writeTail below rings the doorbell - only while ON and only for a record in flight that this walk REFUSED.
         // OFF this is one load and nothing else.
         if (gWn75On && w.ibs > sparedN && armedNow && gCmx.inflight == 1u && exWhy != N48_GFXN_EX_NONE &&
             exWhy != N48_GFXN_EX_SPARED) {
-            // build 0.0.520 (MEDIUM-1 of the 0.0.519 review): a full fence (every NOP store globally visible),
+            // (MEDIUM-1 of the 0.0.519 review) a full fence (every NOP store globally visible),
             // then a FRESH read of CP_RB0_WPTR. The proof needs the pre-NOP read (gGnPass.cp0) AND this one readable and not
             // past the frame's start (gfx_walknop75.h n48_wn75_proof_strict); else it fails and 75 keeps today's NOT_RUN.
             __asm__ __volatile__("mfence" ::: "memory");
@@ -3787,7 +3787,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
             if (wnOk) gWn75.proofs++;
             else { gWn75.proofFails++; gWn75.proofFailWhy[wnFail < N48_WN75_PFS ? wnFail : (uint32_t)N48_WN75_PF_PASS]++; }
         }
-        // 0.0.362: the suite route (reachable only with the neuter DISARMED) translates a VMID-2 IB in place and
+        // The suite route (reachable only with the neuter DISARMED) translates a VMID-2 IB in place and
         // arms the context CONTEXT2 names - two VMID-2 identities. It now also requires VMID 2 to be WindowServer's BY OWNER
         // right now (bound, VMID 2 recorded for the binding, CONTEXT2 naming its root). Refuse-only; counted.
         const bool suiteWanted = found && gGfxNeuter != 1u && gRenderDrainState == 1 && gRd.attempts < kRenderDrainMaxAttempts;
@@ -3803,7 +3803,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
             gRd.lastIbVa = ibVa; gRd.lastIbLen = ibLen;
             char nm[24] = { 0 };
             proc_selfname(nm, (int)sizeof(nm));
-            // 0.0.271: the RACE witness. The CP must not have fetched this frame yet: read its read and write
+            // The RACE witness. The CP must not have fetched this frame yet: read its read and write
             // pointers (our own MMIO read, not Apple's register object) before the work and again after it. A read pointer
             // already past `from` would mean the CP learns of frames before this doorbell (e.g. a polled write-back).
             const uint32_t rptr0 = navi48_reg_read32(kRegCpRb0Rptr), wptr0 = navi48_reg_read32(kRegCpRb0Wptr);
@@ -3828,7 +3828,7 @@ static uint64_t hook_gfxWriteTail(void *self) {
         }
     }
     const uint64_t rv = reinterpret_cast<Fn>(gOrigRingWriteTail)(self);
-    if (gPub.loggedCalls <= 6u && gPub.entries <= 6u) {   // 0.0.279: the exit side for the first calls, the control for the entry lines
+    if (gPub.loggedCalls <= 6u && gPub.entries <= 6u) {   // The exit side for the first calls, the control for the entry lines
         const void *wbC8 = *reinterpret_cast<void *const *>(r + kRingTailWbOff);
         const uint64_t vC8 = reinterpret_cast<uintptr_t>(wbC8) >= kKernelHalfBase ? *reinterpret_cast<const volatile uint64_t *>(wbC8) : ~0ull;
         HWLOG("gfx-pub: writeTail EXIT #%llu: tail write-back +0xc8 now %#llx, CP_RB0_WPTR %#x (the store writeTail made)",
@@ -3851,7 +3851,7 @@ static void render_drain_report() {
           (unsigned long long)gRd.keystoneNoCtx);
 }
 
-// 0.0.359: WHAT THE ARM-TIME RING HOLDS. hp1: `ARM-TIME WALK ... [0..128): walked, 2 type-3 packet(s), 1
+// WHAT THE ARM-TIME RING HOLDS. hp1: `ARM-TIME WALK ... [0..128): walked, 2 type-3 packet(s), 1
 // INDIRECT_BUFFER(s) of any VMID` and nothing more, so the one IB that keeps X9 v2's EARLY observer dead could not be named.
 // These two print it, READ-ONLY, once per boot: every type-3 packet header the walk passes (first 8), and for each IB its VA,
 // length, VMID and control word, its first dwords read through the RIGHT root - for VMID 0 only our own clear-state page
@@ -3860,7 +3860,7 @@ static void render_drain_report() {
 // PRINTS, the rule  proposes for review (E1): an arm-time IB that is our own CSB page - VMID 0, VA == the page we
 // published, no longer than the 64 bytes we reported, every dword Apple's 1-dword NOP - executes nothing and writes no
 // surface. EARLY's definition is NOT changed by this: X9 v2 still refuses every frame on a boot whose ring held an IB.
-// 0.0.368: RULE E1's input, built by the two callbacks below during the SAME arm-time walk that prints the
+// RULE E1's input, built by the two callbacks below during the SAME arm-time walk that prints the
 // packets, then judged once by n48_e1_eval. It is file-static and used only inside render_drain_arm, which runs once per
 // boot on one thread. `gE1.gathered` is set only at the end of that build, so a walk that never happened, or one that the
 // kext abandoned half way, leaves a zero input - and a zero input refuses (N48_E1_NOT_GATHERED).
@@ -3918,7 +3918,7 @@ static void pre_walk_ib(const void *cpuRing, uint32_t size, uint32_t pos, uint32
     uint32_t total2 = 0, cbs = 0;
     if (got) (void)n48_gcap_scan(buf, got, startVa, items, 16u, &total2);
     for (uint32_t k = 0; k < total2 && k < 16u; k++) if (items[k].kind == N48_GCAP_CB && items[k].va) cbs++;
-    // 0.0.368: RULE E1's IB half, recorded VERBATIM for the first IB the walk found. Nothing is judged here -
+    // RULE E1's IB half, recorded VERBATIM for the first IB the walk found. Nothing is judged here -
     // n48_e1_eval does that, once, below - so the recording cannot accidentally become the decision. The print's own
     // "<= 64 bytes, got == len, nops == len" test is GONE from the decision: it is the "<=" the safety review refused, and
     // it held on hp2. What is printed now is the clause name n48_e1_eval returned.
@@ -3975,7 +3975,7 @@ static uint32_t render_drain_arm() {
     copy[kVtHeaderWords + kRingWriteTailSlot] = reinterpret_cast<void *>(&hook_gfxWriteTail);
     gGfxRingVtRender = copy;
     gGfxDone = *reinterpret_cast<const volatile uint64_t *>(r + 0x58);
-    // 0.0.358: X9 v2's EARLY observer. What the ring already holds at arming ran before any observer existed, so
+    // X9 v2's EARLY observer. What the ring already holds at arming ran before any observer existed, so
     // it is walked once, read-only: EARLY is live only if [0, wptr) did not wrap and holds NO INDIRECT_BUFFER of any VMID.
     // (The memo's first definition - "no client VM context existed" - would refuse every run: WindowServer, SecurityAgent
     // and loginwindow create theirs before the boot chain arms this, wsgc1 driver log lines 2375-2384 vs 2787.)
@@ -3987,7 +3987,7 @@ static uint32_t render_drain_arm() {
         static n48_gfxn_walk_t pw;
         pw = n48_gfxn_walk_t {};
         if (!gRd.preWrapped && cp && reinterpret_cast<uintptr_t>(cp) >= kKernelHalfBase) {
-            // 0.0.359: the walk now names every type-3 packet it passes (first 8), read-only.
+            // The walk now names every type-3 packet it passes (first 8), read-only.
             n48_gfxn_walk(reinterpret_cast<const volatile uint32_t *>(cp), 0u, gGfxDone, sz, &pw, &pre_walk_pkt, cp);
             gRd.preWalked = 1u;
             gRd.preStopped = pw.stop_at != gGfxDone ? 1u : 0u;
@@ -4005,7 +4005,7 @@ static uint32_t render_drain_arm() {
             for (uint32_t k = 0; k < pw.npos2 && k < 4u; k++) pre_walk_ib(cp, sz, pw.pos2[k], k, pw.ibs);
             for (uint32_t k = 0; k < pw.npos_other && k < 4u; k++) pre_walk_ib(cp, sz, pw.pos_other[k], pw.npos2 + k, pw.ibs);
         }
-        // 0.0.368: RULE E1, EVALUATED AND APPLIED. Everything above is what the ring held; this is the one
+        // RULE E1, EVALUATED AND APPLIED. Everything above is what the ring held; this is the one
         // question X9 v2 needs answered - "is that history a history nothing ran unobserved in?" - and the ONLY answer that
         // widens EARLY is "the ring held exactly one INDIRECT_BUFFER, and it was our own clear-state NOP page, on a ring of
         // the same generation Apple mapped, with nothing else in it". Every input is read HERE, at arm time, and latched.
@@ -4040,7 +4040,7 @@ static uint32_t render_drain_arm() {
     }
     gStall = n48_stall {};
     gStall.armed = 1u;
-    // 0.0.359: the ring the CP wraps RPTR at, read ONCE here (a register read, nothing written) and trusted only
+    // The ring the CP wraps RPTR at, read ONCE here (a register read, nothing written) and trusted only
     // when CP_RB0_CNTL's RB_BUFSZ and Apple's ring object name the same size (gfx_dep.h n48_cp_ring_dwords). 0 keeps the raw
     // compare, which can only report MORE parked samples.
     {

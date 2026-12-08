@@ -1,5 +1,5 @@
 //
-//  native_open_policy_pure.h - the pure half of the N48N open policy (kext 0.0.612, milestone #11 step 11c; an internal design note sections 3 and 8). No kernel header:
+//  native_open_policy_pure.h - the pure half of the N48N open policy (kext 0.0.612, milestone #11 step 11c). No kernel header:
 //  tests/native_ws_open_test.cpp compiles this very file and drives it; IOAccelNavi48NativeClient::initWithTask (Navi48NativeClient.cpp) is the only caller.
 //
 //  The policy. Until 0.0.611 the native client admitted exactly one kind of caller: a task with kIOClientPrivilegeAdministrator (root). From 0.0.612 it ALSO admits a task whose
@@ -25,7 +25,7 @@ enum OpenReason : uint32_t {
     kReasonWsArgOff      = 3,   // refused: uid 88 but navi48-metal-ws is not 1 on this boot (the feature does not exist)
     kReasonWsAlreadyOpen = 4,   // refused: uid 88 with the boot-arg, but a native client is already open
     kReasonApp           = 5,   // admitted (0.0.640, GPU-apps G4): a non-root uid >= 501 process on the kernel allow-list, navi48-apps=1 AND navi48-multisession=1
-    kReasonAppNotAllowed = 6,   // refused (0.0.640): uid >= 501, both boot-args set, but the process is not on the allow-list
+    kReasonAppNotAllowed = 6,   // refused: uid >= 501, both boot-args set, but the process is not on the allow-list
     kReasonCount         = 7
 };
 struct OpenDecision { bool admit; OpenReason reason; };
@@ -78,14 +78,14 @@ constexpr bool import_caller_ok(const void *cur, const void *owner) { return own
 // number the ABI does not name) is NotPrivileged for it. An administrator client reaches every selector, exactly as before 0.0.612.
 constexpr bool selector_allowed_for_windowserver(uint32_t sel) {
     return sel == N48DPF_SELECTOR || sel == N48DP_SELECTOR || sel <= (uint32_t)N48N_SEL_SCAN_RELEASE || sel == (uint32_t)N48N_SEL_BO_IMPORT_HOST ||
-           sel == N48N_SEL_SHADOW_BIND || sel == N48N_SEL_SHADOW_SEED ||   // 0.0.963
-           (sel >= (uint32_t)N48N_SEL_SCANX_ACQUIRE && sel <= (uint32_t)N48N_SEL_SCANX_RELEASE);   // 0.0.661 (ABI 1.11): instance 2's scanout - WindowServer's bundle presents the monitor B with them (APPs and the accelerator route still never reach them)
+           sel == N48N_SEL_SHADOW_BIND || sel == N48N_SEL_SHADOW_SEED ||
+           (sel >= (uint32_t)N48N_SEL_SCANX_ACQUIRE && sel <= (uint32_t)N48N_SEL_SCANX_RELEASE);   // (ABI 1.11) instance 2's scanout - WindowServer's bundle presents the monitor B with them (APPs and the accelerator route still never reach them)
 }
 constexpr bool selector_allowed(bool admin, uint32_t sel) { return admin || selector_allowed_for_windowserver(sel); }
 
 // ---- 0.0.656 (G6): the ROUTE a native client is attached through -------------------------------------------------------------------------------------------------
 // A client is attached either to Navi48Bringup (kRouteBringup: the PCI driver, what WindowServer and root tools open, exactly as before) or to the aux kext's Navi48Accelerator (kRouteAccelerator: what a SANDBOXED application
-// opens, because its profile admits user clients on an IOAccelerator service; an internal design note "G6 design"). Admission (initWithTask: allow-list / root / WindowServer identity) is the same on both routes.
+// opens, because its profile admits user clients on an IOAccelerator service). Admission (initWithTask: allow-list / root / WindowServer identity) is the same on both routes.
 // The accelerator route gets the APP selector set (0, 1, 3..8, 21) ONLY, whatever the client's role: selector 20 (Metal nub withdraw) on a client whose provider is the accelerator would terminate the client's own provider from
 // inside externalMethod, 19 publishes the nub the accelerator hangs under, and ReadRegs / the scanout set belong to the Navi48Bringup route.
 enum Route : uint32_t { kRouteBringup = 0, kRouteAccelerator = 1 };

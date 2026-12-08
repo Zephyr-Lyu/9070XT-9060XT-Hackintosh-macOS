@@ -9,7 +9,7 @@
 #include "navi48_dp_ring_return.h"
 #include "navi48_dmub_mode.h"
 namespace {
-// 0.1.43 (S3 resume): hot-plug grace for the return to 60 Hz that runs before a system sleep. The monitor pulls its hot-plug line low
+// (S3 resume) hot-plug grace for the return to 60 Hz that runs before a system sleep. The monitor pulls its hot-plug line low
 // for a moment a few ms after the 160 Hz link stops (0.1.31 / 0.1.41 / 0.1.42: stable rule 0x28f7 bit 8 = the main connector's
 // hot-plug pin read 0 in one guard call, the return ended there). While the grace is on, a low reading of the two hot-plug rules is
 // read again for up to 10 ms before it counts as a refusal; a real unplug stays low and is still refused.
@@ -24,7 +24,7 @@ struct DpTransportProof {
  bool (*modeStage)(void *,dcn41_dp_modeset_stage)=nullptr;
 };
 struct DpTransport {
- uint32_t dmubModeBound=0;   // roadmap-4k160 D4 (0.0.780): n48dmubmode::Mode this transport adopted
+ uint32_t dmubModeBound=0;   // roadmap-4k160 D4: n48dmubmode::Mode this transport adopted
  DpTransportProof proof{};
  uint32_t token=0,generation=0;
  uint64_t start=0,deadline=0,fbBase=0,ringVram=0;
@@ -83,7 +83,7 @@ struct DpTransport {
   StopPreflight=60,StopNextStage,StopDelaySize,StopDelayBudget,
   StopReadContract,StopWriteContract,StopMarkScan,StopMarkLease
  };
- // 0.1.22 (measurement, no behaviour change): where a guard's time goes and when the first real refusal came. Kernel 0.1.21 ran
+ // (measurement, no behaviour change) where a guard's time goes and when the first real refusal came. Kernel 0.1.21 ran
  // this path ~35 % slower than 0.1.20 with machine-identical code (stop checks 2.6 ms against 1.9 ms; 0.1.10: 0.9 ms) and the
  // 160 Hz round then lost the main monitor's hot-plug pin in 4 of 5 boots. Sums only (now_ns at six points of a guard, ~2 % of
  // its time); logged at three existing log sites, never inside the polling path.
@@ -397,7 +397,7 @@ struct DpTransport {
    stop.complete&&stop.consumed&&source.ready&&!source.faulted&&ring.dev==&device&&ring.wptr==ring.rptr&&
    ring.submitted==ring.reported&&__atomic_load_n(&gDmBusy,__ATOMIC_ACQUIRE)!=0u;
  }
- // 0.1.57: which part of completedReturnIdle() is missing (bit set = missing; log only).
+ // Which part of completedReturnIdle() is missing (bit set = missing; log only).
  uint32_t completedReturnMissing()const{
   uint32_t m=0;unsigned b=0;auto need=[&](bool v){if(!v)m|=1u<<b;++b;};
   need(active);need(locked);need(!faulted);need(touched);need(!transferredToReturn);need(!capturing);need(localQualified);need(receiverQualified);
@@ -453,7 +453,7 @@ struct DpTransport {
    if(!q){N48LOG("DP transport begin refused: local guard %u proof-failure %u reason %u address 0x%llx expected 0x%llx observed 0x%llx rom-identity %u",
      g,bootProofFailure,stopAdapterReason,(unsigned long long)stopDiagAddress,(unsigned long long)stopDiagExpected,
      (unsigned long long)stopDiagObserved,romIdentity);cancelUnwritten();return false;}}
-  dmubModeBound=dmubMode();n48dmubmode::DalRing dal{};dmubDalRing(&dal.mc,&dal.size);   // D4 (0.0.780)
+  dmubModeBound=dmubMode();n48dmubmode::DalRing dal{};dmubDalRing(&dal.mc,&dal.size);   // D4
   if(!guard()||dcn41_dev_init(&device,this,ringReadReg,ringWriteReg,delayVoid,gDcn.seg,(uint32_t)(gDcn.dev->rmmioSize/4),0)!=DCN41_OK||
      dcn41_dmub_probe(&device,&observed)!=DCN41_OK||!guard()||!n48dmubmode::acceptBegin(dmubModeBound,observed,dal)){
    N48LOG("DP transport begin refused: dmub mode %u verdict %u dal-fw %u scratch0 0x%x map %u ring 0x%llx fb 0x%llx inbox %u/%u",

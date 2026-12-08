@@ -1,4 +1,4 @@
-// gfx_probe_plan.h — which colour target a GFX IB's LAST draw renders into (0.0.283). Pure C, host-tested by
+// gfx_probe_plan.h — which colour target a GFX IB's LAST draw renders into. Pure C, host-tested by
 // tests/gfx_probe_plan_test.cpp; the kext compiles the SAME header.
 //
 // gfxcap1 showed SecurityAgent's frames are clock-glyph layers: each IB ends in a pass whose colour target 0 is a small

@@ -1,4 +1,4 @@
-// fastcopy.h — build 0.0.496 (an internal design note): THE RESIDENCY COPY THROUGH SDMA, switch 63.
+// fastcopy.h — build 0.0.496: THE RESIDENCY COPY THROUGH SDMA, switch 63.
 //
 // WHY. Every residency copy (pageTexture, system memory -> VRAM) runs through the MM window at 1.87 MB/s (: run10g 1,327
 // copies, 167.7 MB in 89.8 s; ~2.07 us per dword, SUSPECTED ~90% of it the per-batch MM read-back). The hybrid desktop needs
@@ -24,7 +24,7 @@
 //                        producer) -> the expected values snapshotted -> the fence value -> the submission -> the outcome.
 //   n48_fc_verify        the MM-window verify against the snapshot, run by the kext AFTER both locks are released (0.0.514:
 //                        the sampled branch reads its whole plan through ONE `plan` call - one gVramMmLock acquire per chunk).
-//   0.0.509: n48_fc_submit_wait (the submission's order; the fence bound counts from the kick), n48_fc_copy_mode and
+// N48_fc_submit_wait (the submission's order; the fence bound counts from the kick), n48_fc_copy_mode and
 //            n48_fc_cg_close_wrote/n48_fc_hg_clean (F-3: sampled verify never vouches for a switch-62 range), n48_fc_run_dead
 //            (F-2: a timed-out chunk's range stays poisoned for the boot), n48_fc_vmax_note (the verify outlier record).
 //
@@ -456,7 +456,7 @@ typedef struct {
     uint64_t sampled, full_dwords, mismatched;
     uint64_t fallback[N48_FC_MM_REASONS];
     uint64_t fill_fail, refused, ring_fail, verify_read_fail;
-    // build 0.0.509 (appended): item 1 - the gScanoutLock wait per submission (total, max, count); item 2 - chunks whose
+    // (appended) item 1 - the gScanoutLock wait per submission (total, max, count); item 2 - chunks whose
     // range is poisoned for the boot; item 3 - copies upgraded to full verify; item 4 - the verify's wait for gVramMmLock (the
     // MM-window lock, the MM-priority yield included) apart from its reads, and the boot's slowest verify per dword.
     uint64_t lock_wait_us, lock_wait_max_us, lock_waits;

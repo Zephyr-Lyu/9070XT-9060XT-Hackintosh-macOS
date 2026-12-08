@@ -35,7 +35,7 @@ struct DdcResult {
     uint8_t data[N48DR_EDID_BLOCK] = {};
 };
 
-// 0.0.633: the engine sequence below is ONE function shared by ddc_read (EDID block, nread = 128) and scdc_read (SCDC status bytes, nread <= 16): the same arbitration verdict, the same releases, the same
+// The engine sequence below is ONE function shared by ddc_read (EDID block, nread = 128) and scdc_read (SCDC status bytes, nread <= 16): the same arbitration verdict, the same releases, the same
 // bounded poll, the same 17 register write sites. The plan (n48dr_plan_ddc / n48dr_plan_scdc) is the only source of what goes on the bus; nread is the length of the plan's last (read) transaction.
 template <class E>
 inline DdcResult i2c_xfer(E &e, uint32_t line, const n48dr_plan &p, unsigned nread)
@@ -141,7 +141,7 @@ inline DdcResult ddc_read(E &e, uint32_t line, uint32_t block)
     return i2c_xfer(e, line, p, N48DR_EDID_BLOCK);
 }
 
-// 0.0.633: scdcread. One 1-byte register-offset write to the SCDC slave (0x54) then a repeated-start read of len (1..16) bytes, lines 2 / 3 only, offsets 0x00..0x5F only: READ-ONLY toward the sink.
+// Scdcread. One 1-byte register-offset write to the SCDC slave (0x54) then a repeated-start read of len (1..16) bytes, lines 2 / 3 only, offsets 0x00..0x5F only: READ-ONLY toward the sink.
 template <class E>
 inline DdcResult scdc_read(E &e, uint32_t line, uint32_t off, uint32_t len)
 {
@@ -189,7 +189,7 @@ inline uint32_t census_page(E &e, uint32_t page, uint64_t *v)
     if (!n48dr_census_arg_ok(page)) { v[0] = N48DR_BAD_ARG; return N48DR_BAD_ARG; }
     uint32_t vals[N48DR_CENSUS_PER_PAGE] = {};
     const uint32_t n = n48dr_census_in_page(page);
-    for (uint32_t i = 0; i < n; i++) { const struct n48dr_reg *r = n48dr_census_reg(page, i); vals[i] = is_read_hazard(r->base_idx, r->off) ? 0xFFFFFFFFu : e.rd(r->base_idx, r->off); }   // 0.0.628: pages 2.. come from the M4a table
+    for (uint32_t i = 0; i < n; i++) { const struct n48dr_reg *r = n48dr_census_reg(page, i); vals[i] = is_read_hazard(r->base_idx, r->off) ? 0xFFFFFFFFu : e.rd(r->base_idx, r->off); }   // Pages 2.. come from the M4a table
     v[0] = (uint64_t)N48DR_OK | ((uint64_t)page << 8) | ((uint64_t)n << 16);
     n48dr_pack_regs(v, 1u, vals, n);
     return N48DR_OK;

@@ -1,4 +1,4 @@
-// n48_s3ev_pure.h - S3 step 1 (0.1.12): the evidence record of the power messages a driver gets around a system sleep. Pure: no kernel
+// n48_s3ev_pure.h - S3 step 1: the evidence record of the power messages a driver gets around a system sleep. Pure: no kernel
 // headers, host-tested by tests/s3ev_test.cpp. The includer provides snprintf (libkern in the kext, <cstdio> on the host).
 // Nothing here touches hardware; the kext side is src/s3_witness.inc.
 #ifndef N48_S3EV_PURE_H

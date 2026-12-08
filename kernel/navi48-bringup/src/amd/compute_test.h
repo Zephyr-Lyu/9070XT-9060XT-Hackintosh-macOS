@@ -128,7 +128,7 @@ kern_return_t compute_dispatch_test(DeviceContext &dev,
                                     ComputeTestResult *out,
                                     bool hsaAbi = false);
 
-// NATIVE S1b (0.0.600): the hand-written shader's bytes, and compute_dispatch_test's PM4 stream (steps 5 (a)-(k), hsaAbi = false)
+// NATIVE S1b: the hand-written shader's bytes, and compute_dispatch_test's PM4 stream (steps 5 (a)-(k), hsaAbi = false)
 // for a caller-chosen code VA and result VA. `pkt` needs room for 64 dwords; the return is the dword count (0 = refused). No
 // hardware access; the existing compute_dispatch_test is untouched.
 const uint8_t *compute_store_magic_code(uint32_t *size_out);

@@ -25,7 +25,7 @@ constexpr uint32_t kVtg1 = 0x39f1u, kVtg2 = 0x39f2u;               // VTG<n>_CON
 constexpr unsigned kFields = n48hdmiregs::kCount;
 constexpr unsigned kMaxSteps = 192u;
 
-// 0.1.5 (global monitor modes): the PIPE is a parameter. Pipe 1 (the second display) is what every name without "_p" still means, bit for bit;
+// (global monitor modes) the PIPE is a parameter. Pipe 1 (the second display) is what every name without "_p" still means, bit for bit;
 // pipe 0 = the main display when its monitor is not the qualified one (no fixed tables there). DCN 4.1 spacing (dcn41_regs.h): HUBP / HUBPREQ
 // 0xdc (HUBP0_DCHUBP_CNTL 0x5f4, HUBP1 0x6d0, HUBP2 0x7ac), OTG 0x80 (OTG0_OTG_CONTROL 0x1b43, 0x1bc3, 0x1c43), VTG<n>_CONTROL consecutive (0x530 + n).
 constexpr uint32_t kVtg0 = 0x39f0u;
@@ -77,7 +77,7 @@ inline bool image_of_plan(const n48modeplans::Plan &p, Image &out) {
 }
 // 869 (S3b): the image of a timing from the display model's answer for its stream (n48dml.h). One pipe, and no more pipe clock than pipe 1 really has.
 constexpr uint32_t kPipe1DppKhz = 600000u;
-inline bool image_from_model(const n48dml_stream_out &o, const Edid::DetailedTiming &t, Image &out, uint32_t dppMaxKhz = kPipe1DppKhz) {   // 0.1.5: the pipe's clock limit
+inline bool image_from_model(const n48dml_stream_out &o, const Edid::DetailedTiming &t, Image &out, uint32_t dppMaxKhz = kPipe1DppKhz) {   // The pipe's clock limit
     out = {};
     if (o.num_dpps != 1u || o.num_odms != 1u || o.dppclk_khz == 0u || o.dppclk_khz > dppMaxKhz) return false;
     const n48dml_pipe &q = o.pipe[0];
@@ -105,7 +105,7 @@ inline bool image_matches(const Image &v, const Edid::DetailedTiming &t) {
 // ---- 869 (S3b): the modes of the second display are a RUN-TIME table, built once when the link comes up (navi48_dp2_modes_pure.h build_modes).
 // Id 1 is always the boot mode; the others are the display's own timings in the order its EDID lists them.
 constexpr uint32_t kMaxModes = 16u;
-enum : uint32_t { kSrcBoot = 0, kSrcDetailed = 1, kSrcVideoCode = 2, kSrcFixed = 3, kSrcStandard = 4 };      // 4 (0.1.112): an established / standard timing (VESA DMT)
+enum : uint32_t { kSrcBoot = 0, kSrcDetailed = 1, kSrcVideoCode = 2, kSrcFixed = 3, kSrcStandard = 4 };      // 4: an established / standard timing (VESA DMT)
 struct Mode {
     uint32_t id; Edid::DetailedTiming t;
     uint32_t source, vic;        // kSrc*; the CTA video code for kSrcVideoCode
@@ -167,7 +167,7 @@ inline bool same_timing(const Edid::DetailedTiming &a, const Edid::DetailedTimin
     return a.pixelClockKHz == b.pixelClockKHz && a.hActive == b.hActive && a.hBlank == b.hBlank && a.hSyncOffset == b.hSyncOffset && a.hSyncWidth == b.hSyncWidth && a.vActive == b.vActive && a.vBlank == b.vBlank &&
            a.vSyncOffset == b.vSyncOffset && a.vSyncWidth == b.vSyncWidth && a.hSyncPositive == b.hSyncPositive && a.vSyncPositive == b.vSyncPositive && a.interlaced == b.interlaced;
 }
-inline bool base_ok(const Edid::DetailedTiming &t, uint32_t linkKhz, uint32_t dppMaxKhz = kPipe1DppKhz, uint32_t lanes = 4u) {   // 0.1.5: pipe clock and lanes as parameters
+inline bool base_ok(const Edid::DetailedTiming &t, uint32_t linkKhz, uint32_t dppMaxKhz = kPipe1DppKhz, uint32_t lanes = 4u) {   // Pipe clock and lanes as parameters
     if (t.interlaced || t.pixelClockKHz == 0u || t.pixelClockKHz % 10u != 0u || t.pixelClockKHz > dppMaxKhz || t.pixelClockKHz > link_max_khz(linkKhz, lanes)) return false;
     if (t.hBlank <= (uint32_t)t.hSyncOffset + t.hSyncWidth || t.vBlank <= (uint32_t)t.vSyncOffset + t.vSyncWidth || t.hSyncWidth == 0u || t.vSyncWidth == 0u) return false;
     const uint32_t mhz = t.refreshMilliHz();
@@ -213,7 +213,7 @@ enum class Why : uint32_t { Ok = 0, Mode = 1, Same = 2, Clock = 3, Reference = 4
 // boot60: the 60 Hz image (needed whenever 60 Hz is the target).
 // 919 (resolution change): extra: steps the builder places under the OTG update lock after its own (Target::extra): the plane registers of a new size
 // the builder does not write itself (size_steps below). nullptr / 0 = a change of rate on the same plane, as before.
-// 0.1.5: pipe (0 = the main display, 1 = the second display: the default, bit for bit the 0.1.3 plan) and the link's lanes (4 = as before).
+// Pipe (0 = the main display, 1 = the second display: the default, bit for bit the 0.1.3 plan) and the link's lanes (4 = as before).
 inline Why build(const Table &tb, uint32_t mode, uint32_t from, uint32_t dtoModulo, uint32_t linkKhz, const Image *boot60, uint32_t dig, ModeSet::Plan &scratch, Plan &out,
                  const ModeSet::Step *extra = nullptr, size_t nextra = 0u, uint32_t pipe = kPipe, uint32_t lanes = 4u) {
     out = {};

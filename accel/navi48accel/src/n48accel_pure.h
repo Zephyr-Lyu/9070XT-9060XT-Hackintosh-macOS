@@ -1,6 +1,6 @@
 //
 //  n48accel_pure.h - the pure (no IOKit, no kernel) decisions of the Navi48Accel aux kext (route A, milestone #9). Compiled into the kext AND into
-//  tests/host_test.cpp, which drives these very functions (with planted breaks: tests/plant.sh). Design: an internal design note.
+//  tests/host_test.cpp, which drives these very functions (with planted breaks: tests/plant.sh).
 //
 //  THIN BY DESIGN (K3: every rebuild of this kext requires a security approval (Allow click) from the user): only the safety gates, the fixed class graph and the
 //  fail-closed defaults live here. All values, stamp / task / config / factory decisions and logging live in the bring-up kext behind
@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "Navi48MetalOps.h"
-#include "Navi48DisplayOps.h"   // aux 0.0.4 (M5): the framebuffer's snapshot / ops table (byte-identical copy of the bring-up kext's)
+#include "Navi48DisplayOps.h"   // The framebuffer's snapshot / ops table (byte-identical copy of the bring-up kext's)
 
 namespace n48accel {
 
@@ -19,10 +19,10 @@ namespace n48accel {
 // boot-arg navi48-aux=0 disables EVERYTHING this kext does. Absent or any other value: enabled. Every probe/start/factory begins with this test
 // (the N48_AUX_ENTER guard in Navi48Accel.cpp, pinned by tests/host_test.cpp's source scan: it must be the first statement of each entry point).
 inline bool aux_enabled(bool argPresent, uint32_t argValue) { return !(argPresent && argValue == 0u); }
-// 0.0.14 / 0.0.15: the accelerator's link under the GPU's IOPCIDevice (DaVinci Resolve's GPU detection). boot-arg navi48-pcilink:
+// The accelerator's link under the GPU's IOPCIDevice (DaVinci Resolve's GPU detection). boot-arg navi48-pcilink:
 //   absent or >= 2 -> 2: linked AND the IOPCIDevice made the FIRST parent (the nub second): what Resolve's matching needs (0.0.15 default)
 //   1              -> 1: linked as the second parent only (the 0.0.14 behaviour)
-//   0              -> 0: no link at all (0.0.13)
+//   0              -> 0: no link at all
 inline unsigned pcilink_mode(bool argPresent, uint32_t argValue) { return !argPresent ? 2u : argValue == 0u ? 0u : argValue == 1u ? 1u : 2u; }
 
 // ---- the ops table -----------------------------------------------------------------------------------------------------------------------
@@ -31,7 +31,7 @@ enum OpsVerdict : uint32_t { kOpsOk = 0, kOpsNull = 1, kOpsMagic = 2, kOpsAbi = 
 inline OpsVerdict ops_check(const N48MetalOps *o, uint32_t mySize = N48_METAL_OPS_MIN) {
     if (!o) return kOpsNull;
     if (o->magic != N48_METAL_OPS_MAGIC) return kOpsMagic;
-    if (o->abi < N48_METAL_ABI_MIN) return kOpsAbi;             // append-only table: ABI 1 (0.0.612) and every newer abi are accepted (unknown members ignored)
+    if (o->abi < N48_METAL_ABI_MIN) return kOpsAbi;             // append-only table: ABI 1 and every newer abi are accepted (unknown members ignored)
     if (o->size < mySize) return kOpsSize;
     if (!o->device_open || !o->device_close || !o->populate_config || !o->stamp_memory || !o->stamp_va || !o->task_window) return kOpsMissing;
     return kOpsOk;
@@ -94,7 +94,7 @@ inline EmPlan em_init_plan(bool superInitOk, bool haveStampVA) {
     return p;
 }
 
-// ---- the display pipe (ABI 2, aux 0.0.3; an internal design note section 3.4 and the "11h.1 RE facts" section) ---------------------------------
+// ---- the display pipe (ABI 2, aux 0.0.3) ---------------------------------
 // Display is ON only with a table of abi >= 2 whose OWN size covers the ABI-2 members, the ON flag set by the bring-up kext (boot-arg navi48-metal-disp=1
 // latched), and the hook present. The order of the tests matters: nothing past byte 120 is read unless the table says it has it. OFF (an ABI-1 table from the
 // 0.0.612 bring-up kext, a short table, flag 0, no hook, no table) = every display entry point behaves exactly as aux 0.0.2 did: the family's own display pipe,
@@ -111,7 +111,7 @@ inline void *dm_walk_provider(bool dispOn, bool providerIsNub, void *provider, v
 enum PipeChoice : uint32_t { kPipeOurs = 1, kPipeFamily = 2 };
 inline PipeChoice pipe_choice(bool dispOn, bool allocated) { return (dispOn && allocated) ? kPipeOurs : kPipeFamily; }
 
-// ---- the 'N48N' user client on the accelerator (aux 0.0.5, G6; an internal design note "G6 design", section 2) ---------------------------------------------------------------------------------------------
+// ---- the 'N48N' user client on the accelerator (aux 0.0.5, G6) ---------------------------------------------------------------------------------------------
 // Navi48Accelerator overrides IOGraphicsAccelerator2::newUserClient (slot 239, the 4-argument form). A sandboxed application may open any user client on a service that conforms to IOAccelerator; this is how it reaches the
 // bring-up kext's native client. The decision for one open is nuc_plan:
 //   * type != 'N48N'                         -> kNucFamily: the family's own newUserClient, untouched (its per-PID limits and bookkeeping are the family's);
@@ -131,7 +131,7 @@ inline NucPlan nuc_plan(uint32_t type, bool auxOn, bool gatePass, const N48Metal
 constexpr int32_t kIoSuccess = 0, kIoInternalError = (int32_t)0xE00002C9, kIoUnsupported = (int32_t)0xE00002C7, kIoBadArgument = (int32_t)0xE00002C2;
 inline int32_t nuc_result(int32_t rc, bool haveClient) { return rc != kIoSuccess ? rc : (haveClient ? kIoSuccess : kIoInternalError); }
 
-// ---- the monitor B framebuffer (aux 0.0.4, milestone M5; an internal design note "M5 build spec: Navi48Framebuffer for the monitor B", section 2) ----------------------------------------------------------------
+// ---- the monitor B framebuffer (aux 0.0.4, milestone M5) ----------------------------------------------------------------
 // Navi48Framebuffer answers IOFramebuffer's questions from the IMMUTABLE N48DispSnap the bring-up kext took at `fbpublish 2` (Navi48DisplayOps.h). Every answer below is a pure function of the snapshot, host-tested; the class in
 // Navi48Accel.cpp only copies the results into IOKit structures. No register is read or written, nothing is looked up at run time. The shared validators (n48disp_ops_check, n48disp_snap_valid) are in Navi48DisplayOps.h.
 
@@ -139,7 +139,7 @@ inline int32_t nuc_result(int32_t rc, bool haveClient) { return rc != kIoSuccess
 // Navi48DisplayNub, the RUNTIME LAYOUT GATE passed (all 13 classes, IOFramebuffer's 350 slots included: on an fb2 boot no accelerator is probed, so the framebuffer must run the gate itself), the ops table is good (magic / ABI / size /
 // hooks), the snapshot hook answered (rc 0) and the snapshot is valid. Only then does the class call IOFramebuffer::start.
 enum FbStart : uint32_t { kFbStartOk = 0, kFbStartAuxOff = 1, kFbStartMetalWs = 2, kFbStartNotNub = 3, kFbStartOps = 4, kFbStartSnapshot = 5, kFbStartLayout = 6 };
-// 0.0.7 (M6 Stage 1a, R1): boot-arg navi48-m6 == 1 (present AND exactly 1) lifts the framebuffers' refusal to start beside navi48-metal-ws: under that latch the GPU desktop composites EVERY display through its own IOPresentment pipe (the
+// (M6 Stage 1a, R1) boot-arg navi48-m6 == 1 (present AND exactly 1) lifts the framebuffers' refusal to start beside navi48-metal-ws: under that latch the GPU desktop composites EVERY display through its own IOPresentment pipe (the
 // bring-up kext's routing guard keeps a monitor B frame off the DP). Without it (the default, and any other value) the refusal is exactly aux 0.0.6's. The verdict function below is unchanged: start() passes it
 // fb_metal_ws_blocks(), which is "navi48-metal-ws present" with the latch OFF and false with it ON.
 constexpr bool m6_on(bool present, uint32_t value) { return present && value == 1u; }
@@ -154,7 +154,7 @@ inline FbStart fb_start_verdict(bool auxOn, bool metalWsPresent, bool providerIs
     return kFbStartOk;
 }
 
-// 0.0.6 (ABI 2, the monitor A): ONE class, TWO personalities (Navi48DisplayIndex 1 = the monitor B, 2 = the monitor A). The provider's index property decides which geometry the snapshot MUST carry: the ops table is checked FOR THAT INDEX
+// (ABI 2, the monitor A) ONE class, TWO personalities (Navi48DisplayIndex 1 = the monitor B, 2 = the monitor A). The provider's index property decides which geometry the snapshot MUST carry: the ops table is checked FOR THAT INDEX
 // (n48disp_ops_check_for: index 2 needs an ABI-2 table, so an ABI-1 bring-up kext is refused cleanly) and the snapshot must be valid for its own index (n48disp_snap_valid: the per-index geometry table of Navi48DisplayOps.h)
 // AND carry exactly the index of the nub it was fetched from. Nothing is hard-wired to the monitor B's resolution here: the mode, the pixel format, the aperture and the EDID all come from the snapshot.
 inline uint32_t fb_provider_index(bool haveNumber, uint64_t value) { return (haveNumber && (value == N48_DISP_INDEX || value == N48_DISPA_INDEX)) ? (uint32_t)value : 0u; }
@@ -165,7 +165,7 @@ inline uint32_t fb_snap_for_index(const N48DispSnap *s, uint32_t providerIndex) 
 }
 
 // The snapshot's display mode: id 1, depth 0 (the monitor B: its 1080p60 DTD; the monitor A: 1920x1080 @ 60 Hz), from the snapshot; maxDepthIndex 0; Valid | Safe | Default.
-// aux 0.0.8 (ABI 3): `modeset` = n48disp_set_mode_hook(dops) != NULL, i.e. the bring-up kext advertises a qualified transition backend. Without it (every bring-up build so far) the list is
+// (ABI 3) `modeset` = n48disp_set_mode_hook(dops) != NULL, i.e. the bring-up kext advertises a qualified transition backend. Without it (every bring-up build so far) the list is
 // mode 1 alone and every answer below is the 0.0.7 one. With it, the qualified rows of n48disp_mode_for_id whose exact DTD the snapshot's EDID carries are appended (ids 2..4), Valid only:
 // never Safe, never Default, so macOS keeps booting into mode 1. The refresh of a row comes from its own pixel clock and totals, never from a constant.
 constexpr uint32_t kFbModeId = 1u;
@@ -313,7 +313,7 @@ inline bool fb_image_mm(const uint8_t *e, uint32_t length, uint32_t *width, uint
 // (2) DRAWING SIZES LARGER THAN THE PLANE (the HiDPI steps macOS offers on a dense panel). The bring-up kext may list rows whose size is larger than the plane the
 //     snapshot describes; macOS then draws that many pixels and the presentation path brings them down to the plane (the Metal bundle's rule: the plane's aspect ratio, strictly larger,
 //     at most twice as wide, rows of exactly 4 bytes per pixel). Such a row does not fit the snapshot's aperture (buffer A): the framebuffer then answers getApertureRange with a buffer
-//     of its own, as RDNA4FB does (0.0.14). A row is taken when it is an ordinary one (n48disp_mode4_ok) or such a drawing size of at most kFb4DrawCap bytes.
+//     of its own, as RDNA4FB does. A row is taken when it is an ordinary one (n48disp_mode4_ok) or such a drawing size of at most kFb4DrawCap bytes.
 constexpr uint64_t kFb4DrawCap = 128ull << 20;                   // above every size the bounds allow at twice a plane
 inline bool fb4_is_draw_row(const N48DispSnap *s, const N48DispMode4 *m) {
     return s && m && m->w > s->w && m->h > s->h && m->w <= s->w * 2u && (uint64_t)m->w * s->h == (uint64_t)m->h * s->w && m->pitchBytes == m->w * 4u;
@@ -345,16 +345,16 @@ inline uint32_t fb4_collect(const N48DispSnap *s, fb4_mode_at_fn at, void *nub, 
         if (at(nub, ord, &r) != 0) break;
         bool dup = false;
         for (uint32_t k = 0; k < l->n; k++) if (l->m[k].id == r.id) dup = true;
-        if (dup || !fb4_row_ok(s, &r)) { dropped++; continue; }      // 0.0.11: also a drawing size larger than the plane
+        if (dup || !fb4_row_ok(s, &r)) { dropped++; continue; }      // Also a drawing size larger than the plane
         r.flags &= (N48_DM4_VALID | N48_DM4_VRR | N48_DM4_HDR | 0x00ff0000u);          // never Safe, never Default: macOS keeps starting in id 1 (0.0.24: the Variable / HDR10 marks stay, see below)
         l->m[l->n++] = r;
     }
-    // aux 0.0.24: the marks are used only when the bring-up kext lists HDR10 twins (it does so only for an aux that asked, N48_DTR_AUX_HDR). A list without one is
+    // The marks are used only when the bring-up kext lists HDR10 twins (it does so only for an aux that asked, N48_DTR_AUX_HDR). A list without one is
     // answered exactly as aux 0.0.23 did: every extra row a plain row (Valid alone).
     if (!fb4_has_hdr(l)) for (uint32_t i = 1u; i < l->n && i < N48_DISP_MODES4_MAX; i++) l->m[i].flags &= N48_DM4_VALID;
     return dropped;
 }
-// 0.0.11: does this row need the framebuffer's own aperture (its buffer is larger than the snapshot's)?
+// Does this row need the framebuffer's own aperture (its buffer is larger than the snapshot's)?
 inline bool fb4_row_needs_draw(const N48DispSnap *s, const N48DispMode4 *m) { return s && m && (uint64_t)m->pitchBytes * m->h > s->aperLen; }
 // the size of that aperture: the largest such row's buffer, 0 = no row needs one
 inline uint64_t fb4_draw_bytes(const N48DispSnap *s, const Fb4List *l) {

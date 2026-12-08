@@ -24,20 +24,20 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOLocks.h>
-#include <IOKit/IOBufferMemoryDescriptor.h>   // 0.0.14
-#include "cursorscale.hpp"                     // 0.0.15
-#include "modelist.hpp"                        // 0.0.33: rdna4modes::Size in the class
-#include "hidpigen.hpp"                        // 0.0.33: drawing sizes of any panel
-#include "Navi48MainRates.h"                   // 0.0.33: the foreign main monitor's own rates (the bring-up kext's table)
-#include "hdrcaps.hpp"                         // 0.0.27 (HDR stage 1)
-#include "Navi48DpHdr.h"                       // 0.0.28 (HDR stage 2): the private HDR answer to the bring-up kext
-#include "Navi48DpVrr.h"                       // 0.0.58: the private Variable-mode answer to the bring-up kext
-#include "vrrmodes.hpp"                        // 0.0.58: Variable modes
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include "cursorscale.hpp"
+#include "modelist.hpp"                        // Rdna4modes::Size in the class
+#include "hidpigen.hpp"                        // Drawing sizes of any panel
+#include "Navi48MainRates.h"                   // The foreign main monitor's own rates (the bring-up kext's table)
+#include "hdrcaps.hpp"                         // HDR stage 1
+#include "Navi48DpHdr.h"                       // (HDR stage 2) the private HDR answer to the bring-up kext
+#include "Navi48DpVrr.h"                       // The private Variable-mode answer to the bring-up kext
+#include "vrrmodes.hpp"                        // Variable modes
 #include "Navi48FbWriters.h"
 #include "Navi48DpCursor.h"
 #include "Navi48DpMode.h"
 #include "Navi48DpMode2.h"
-#include "Navi48DpWant.h"   // 0.0.11 (A1b)
+#include "Navi48DpWant.h"   // A1b
 #include "dcn41_dp_cursor.h"
 #include <pexpert/pexpert.h>
 
@@ -67,57 +67,57 @@ class RDNA4FB : public IOFramebuffer {
 	dcn41_dp_cursor_single dpCursorReturn {};
 	uint32_t dpOldWidth {0}, dpOldHeight {0}, dpOldColor {0};
 	uint32_t dpPublishedMilliHz {60000};
-	// 0.0.5 (roadmap-4k160): optional fixed refresh LABEL for the single display mode, 0 = off (the default: the
+	// (roadmap-4k160) optional fixed refresh LABEL for the single display mode, 0 = off (the default: the
 	// reported rate is dpPublishedMilliHz exactly as in 0.0.4). Set once in start() from NVRAM rdna4-label-hz=160.
 	// It changes only IODisplayModeInformation.refreshRate (what System Settings shows); no timing, no protocol state.
 	uint32_t dpLabelMilliHz {0};
-	// 0.0.7 (roadmap-4k160 B1): the base-only EDID handed to macOS (edidmonitor.hpp). Built once in start(); the raw cache
+	// (roadmap-4k160 B1) the base-only EDID handed to macOS (edidmonitor.hpp). Built once in start(); the raw cache
 	// (edidData) stays for the kernel side. NVRAM rdna4-edid-full=1 keeps the 0.0.6 behaviour (raw EDID to macOS).
-	// 0.0.8: 0.0.7 built the block in start(), BEFORE the EDID was read (cache empty), so the raw EDID was still served. The
+	// 0.0.7 built the block in start(), BEFORE the EDID was read (cache empty), so the raw EDID was still served. The
 	// block is now built when macOS asks for the EDID (getDDCBlock), from the cache as it is then. start() only reads the switch.
 	bool    edidFull {false};        // NVRAM / boot-arg rdna4-edid-full=1: raw EDID to macOS (0.0.6 behaviour)
 	bool    edidMonitorLogged {false};
-	bool    edidImageLogged {false};   // 0.0.9
-	// 0.0.10 (roadmap-4k160 A1a): the two-mode list (src/modelist.hpp). dpModesRequested = NVRAM / boot-arg rdna4-modes=1, read
+	bool    edidImageLogged {false};
+	// (roadmap-4k160 A1a) the two-mode list (src/modelist.hpp). dpModesRequested = NVRAM / boot-arg rdna4-modes=1, read
 	// once in start(). dpModesState is decided ONCE, at the first question about the mode list (0 undecided, 1 one mode,
 	// 2 two modes), so the count and the list can never disagree. dpWantedMode = the mode macOS selected last (bookkeeping only
 	// in A1a); dpModeSets / dpModeChanges count setDisplayMode calls.
 	uint32_t dpModesRequested {0};   // the VALUE of rdna4-modes (0, 1 = 60 + 160, 2 = 60 + 120 + 160, 3 = 60 + 120 + 144 + 160: 0.0.13)
 	uint32_t dpModesState {0};       // 0 undecided, else 1 + level (1 one mode ... 4 four modes)
 	uint32_t dpWantedMode {1};
-	// 0.0.27 (HDR stage 1, src/hdrcaps.hpp): NVRAM / boot-arg rdna4-hdr (bit mask, 0 / absent = the 0.0.26 behaviour). hdrState
+	// (HDR stage 1, src/hdrcaps.hpp) NVRAM / boot-arg rdna4-hdr (bit mask, 0 / absent = the 0.0.26 behaviour). hdrState
 	// is decided ONCE (0 undecided, 1 not offered, 2 offered, 3 offered + the HDR EDID view is built); the mode-list paths force the
 	// decision on their first call, like dpModesState, so the mode count and the list never disagree.
 	// hdrWanted = macOS selected an HDR10 twin mode (recorded only; nothing on the link changes in stage 1).
 	uint32_t hdrState {0};
 	uint32_t hdrSwitch {0};
 	uint32_t hdrWanted {0};
-	uint32_t hdrChanges {0};       // 0.0.28: every HDR on / off selection
-	// 0.0.55 (10-bit desktop in SDR): NVRAM / boot-arg rdna4-10bit (absent = on where the Navi 48 defaults apply, 0 = off). fb30State
+	uint32_t hdrChanges {0};       // Every HDR on / off selection
+	// (10-bit desktop in SDR) NVRAM / boot-arg rdna4-10bit (absent = on where the Navi 48 defaults apply, 0 = off). fb30State
 	// is decided ONCE at the first question after the EDID is cached (0 undecided, 1 no, 2 yes) so the depth list never changes under
 	// macOS. fbDepthIndex = the depth index macOS selected (0 = 24-bit ARGB8888, 1 = 30-bit ARGB2101010).
 	uint32_t fb30Gate {0};
 	uint32_t fb30State {0};
 	uint32_t fbDepthIndex {0};
 	bool     allow30();
-	// 0.0.58 (Variable modes, src/vrrmodes.hpp): NVRAM / boot-arg rdna4-vrr (absent = on where the Navi 48 defaults apply, 0 = off).
+	// (Variable modes, src/vrrmodes.hpp) NVRAM / boot-arg rdna4-vrr (absent = on where the Navi 48 defaults apply, 0 = off).
 	// vrrState is decided ONCE with the mode list (0 undecided, 1 not offered, 2 offered); vrrWanted = macOS selected a Variable copy.
 	uint32_t vrrGate {0};
 	uint32_t vrrState {0};
 	rdna4vrr::Range vrrRange {};
 	uint32_t vrrWanted {0}, vrrChanges {0};
-	uint32_t vrrRangePublished {0};   // 0.0.59: IOFBTimingRange is on the framebuffer (from the HDR decision or from vrrOffered)
+	uint32_t vrrRangePublished {0};   // IOFBTimingRange is on the framebuffer (from the HDR decision or from vrrOffered)
 	uint64_t vrrChangedAtNs {0};
 	bool     vrrOffered();
 	bool     vrrKnown(uint32_t id);
 	uint32_t vrrCopyCount();
 	void     vrrRecord(bool on, uint32_t id);
-	bool     vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r);   // 0.0.59: a foreign monitor's row at the top of its range
+	bool     vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r);   // A foreign monitor's row at the top of its range
 	IOReturn setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth);
 	uint64_t hdrChangedAtNs {0};
-	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // 0.0.28: the packet, built with the decision (hdrState >= 2)
+	uint8_t  hdrSdp[n48dphdr::SdpBytes] {};   // The packet, built with the decision (hdrState >= 2)
 	bool     hdrSdpOk {false};
-	bool     hdrVscSink {false};    // 0.0.29: DPCD 0x2210 bit 3 of the main display
+	bool     hdrVscSink {false};    // DPCD 0x2210 bit 3 of the main display
 	uint8_t  hdrEdid[256] {};
 	rdna4hdr::Sink hdrSink {};
 	uint32_t hdrSeen[32] {};
@@ -126,24 +126,24 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t hdrDecide(bool force);
 	bool     hdrOffered();
 	bool     hdrOn(uint32_t bit);
-	bool     twinsOn();   // 0.0.60: the HDR10 twins are listed (a foreign monitor's own list: only on DisplayPort)
-	IOReturn mainRowTiming(uint32_t id, bool variable, IOTimingInformation *info);   // 0.0.60: a foreign monitor's mode, timing from its row
+	bool     twinsOn();   // The HDR10 twins are listed (a foreign monitor's own list: only on DisplayPort)
+	IOReturn mainRowTiming(uint32_t id, bool variable, IOTimingInformation *info);   // A foreign monitor's mode, timing from its row
 	void     hdrNote(char kind, IOSelect selector, uintptr_t value);
 	void     hdrPublishRange();
 	IOReturn setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth);
 	uint32_t dpModeSets {0}, dpModeChanges {0};
-	uint64_t dpWantedAtNs {0};   // 0.0.11 (A1b): uptime of the last change of dpWantedMode (dpProtocolLock)
+	uint64_t dpWantedAtNs {0};   // (A1b) uptime of the last change of dpWantedMode (dpProtocolLock)
 	bool     twoModes();      // more than one mode published
-	unsigned modeLevel();     // 0.0.12: 0 one mode, 1 = 60 + 160, 2 = 60 + 120 + 160 (src/modelist.hpp)
-	// 0.0.14 (roadmap-4k160 B2a-0): the extra drawing size (5120 x 2880). dpHiDpiRequested = rdna4-hidpi=1, read once in
+	unsigned modeLevel();     // 0 one mode, 1 = 60 + 160, 2 = 60 + 120 + 160 (src/modelist.hpp)
+	// (roadmap-4k160 B2a-0) the extra drawing size (5120 x 2880). dpHiDpiRequested = rdna4-hidpi=1, read once in
 	// start(); drawAperture = the system-aperture memory of that size (the firmware framebuffer is only 3840 x 2160),
 	// allocated once in start() when requested. modeSizes() = how many extra sizes are published (0 or 1).
 	uint32_t dpHiDpiRequested {0};
 	IOBufferMemoryDescriptor *drawAperture {nullptr};
 	unsigned modeSizes();
-	// 0.0.33: drawSizeOf(index) = the drawing size of a size index for THIS monitor (index 0 = panel); genSizes: at the end of the class.
+	// drawSizeOf(index) = the drawing size of a size index for THIS monitor (index 0 = panel); genSizes: at the end of the class.
 	rdna4modes::Size drawSizeOf(uint32_t index);
-	// 0.0.33 (Navi48MainRates.h): the unqualified monitor's own rates, as the bring-up kext hands them over. mainList() = they are what macOS
+	// (Navi48MainRates.h) the unqualified monitor's own rates, as the bring-up kext hands them over. mainList() = they are what macOS
 	// sees (level 0, at least two rows); mainRow(rate id) = that row or nullptr; mainCount()/mainIdAt() = the published ids (rate | size << 4).
 	bool mainList();
 	const n48mainrates::Row *mainRow(uint32_t rateId);
@@ -340,7 +340,7 @@ class RDNA4FB : public IOFramebuffer {
 	// target for DPCD power writes.
 	uint8_t sinkAuxInst  { 0 };
 	bool    sinkAuxValid { false };
-	// 0.0.22: one I2C bus for this framebuffer's selected DP sink.
+	// One I2C bus for this framebuffer's selected DP sink.
 	bool i2cOwnerEnabled { true };
  IOService *i2cLocalSibling { nullptr }; // retained only for the active request
  bool i2cLegacyLogged { false };
@@ -384,7 +384,7 @@ class RDNA4FB : public IOFramebuffer {
 	bool hwCursorRequested { false };
 	bool hwCursorReady     { false };
 	bool hwCursorVisible   { false };
-	// 0.0.19 (roadmap-4k160 H2): false = the cursor plane is armed for the 160 Hz transition engine (its store, its sprite slot,
+	// (roadmap-4k160 H2) false = the cursor plane is armed for the 160 Hz transition engine (its store, its sprite slot,
 	// its registers) but NOT offered to macOS, which then draws the pointer itself (one display, see initHWCursor).
 	bool hwCursorOffered   { true };
 	IOReturn loadCursorStage(uint32_t w, uint32_t h);   // the part of setCursorImage after the image conversion (locks held by the caller)
@@ -397,7 +397,7 @@ class RDNA4FB : public IOFramebuffer {
 	IOMemoryMap       *cursorMap  { nullptr };
 	volatile uint32_t *cursorVram { nullptr };
 	uint32_t *cursorStage { nullptr };  // convertCursorImage staging buffer
-	uint32_t *cursorScaled { nullptr }; // 0.0.15: the image scaled to panel pixels (drawing size above the panel)
+	uint32_t *cursorScaled { nullptr }; // The image scaled to panel pixels (drawing size above the panel)
 	uint32_t  cursorScaleLogs { 0 };
 	rdna4cursor::Ratio cursorDrawRatio();
 	uint64_t  cursorMcAddr { 0 };       // GPU (MC) address of the sprite
@@ -415,7 +415,7 @@ class RDNA4FB : public IOFramebuffer {
 	uint8_t   cursorImgLogs { 0 };
 	uint8_t   cursorPosLogs { 0 };
 	uint32_t  cursorPosCalls { 0 };
-	// 0.0.44: verify-and-repair of the cursor registers + a debug property (IOLog does not reach any log on this system)
+	// Verify-and-repair of the cursor registers + a debug property (IOLog does not reach any log on this system)
 	uint32_t  curLastW { 0 }, curLastH { 0 };     // the image size last written to the cursor registers
 	uint32_t  curRepairs { 0 }, curBusy { 0 }, curNotReady { 0 }, curHeldCalls { 0 };
 	uint64_t  curRepairAbs { 0 }, curDbgAbs { 0 };
@@ -435,11 +435,11 @@ class RDNA4FB : public IOFramebuffer {
 	uint32_t           vblPeriodUS { 16667 };  // refined from the sink's EDID
 	bool               vblEnabled { false };
 	void fireVBL(IOTimerEventSource *sender);
-	// 0.0.51: hardware-cursor diagnosis (NVRAM rdna4-hwcur2=1 only): IOFramebuffer's shared cursor state every 250 ms
+	// Hardware-cursor diagnosis (NVRAM rdna4-hwcur2=1 only): IOFramebuffer's shared cursor state every 250 ms
 	IOTimerEventSource *shmDbgTimer { nullptr };
 	uint32_t shmDbgTicks { 0 }, curImgCalls { 0 }, curImgLastRc { 0 }, curStateAll { 0 }, curStateLastVis { 0 };
 	void fireShmDbg(IOTimerEventSource *sender);
-	// 0.0.52: CM_BYPASS on pipe 0 (the GOP leaves 1; on DCN 4.01 the cursor blend sits inside the CM, so the sprite never shows)
+	// CM_BYPASS on pipe 0 (the GOP leaves 1; on DCN 4.01 the cursor blend sits inside the CM, so the sprite never shows)
 	uint64_t curCmAbs { 0 }; uint32_t curCmFixes { 0 }, curCmRefused { 0 }, curCmHeld { 0 };
 	void cursorCmFix();
 	// 0.0.52b: the kernel driver may register after this driver's initHWCursor; the offer is then decided when macOS first asks
@@ -477,7 +477,7 @@ public:
 	// IOFramebuffer — current mode
 	IOReturn getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) override;
 	IOReturn setDisplayMode(IODisplayModeID displayMode, IOIndex depth) override;
-	// 0.0.27 (HDR stage 1)
+	// HDR stage 1
 	IOReturn getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) override;
 	IOReturn validateDetailedTiming(void *description, IOByteCount descripSize) override;
 	IOReturn setDetailedTimings(OSArray *array) override;
@@ -493,7 +493,7 @@ public:
 	IOReturn    setAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
 	                                      uintptr_t value) override;
 
-	// 0.0.56: display rotation. IOFBScalerInfo says kIOScaleCanRotate, so System Settings offers the rotation menu; WindowServer draws the
+	// Display rotation. IOFBScalerInfo says kIOScaleCanRotate, so System Settings offers the rotation menu; WindowServer draws the
 	// rotated desktop itself into the panel-sized surface. IOFramebuffer records the choice in the IOFBTransform property (kIOFBSwapAxes 1,
 	// kIOFBInvertX 2, kIOFBInvertY 4), caught here in setProperty. While rotated the hardware pointer is refused (macOS draws the pointer).
 	// Gate: NVRAM / boot-arg rdna4-rotate (absent = on where the Navi 48 defaults apply, 0 = off).
@@ -526,7 +526,7 @@ public:
 
 	// IOFramebuffer — hardware cursor
 	IOReturn setCursorImage(void *cursorImage) override;
-	IOReturn setCursorImageBody(void *cursorImage);   // 0.0.51
+	IOReturn setCursorImageBody(void *cursorImage);
 	IOReturn setCursorState(SInt32 x, SInt32 y, bool visible) override;
 
 	// IOFramebuffer — interrupts (timer-emulated VBL)
@@ -539,18 +539,18 @@ public:
 	// Report that this framebuffer's console is already usable so IOGraphics
 	// does not attempt to reprogram hardware we cannot drive.
 	bool isConsoleDevice() override;
-	// 0.0.33: the drawing sizes of ANY panel (src/hidpigen.hpp), used when the monitor is not the qualified one (mode level 0); computed
+	// The drawing sizes of ANY panel (src/hidpigen.hpp), used when the monitor is not the qualified one (mode level 0); computed
 	// once in start() from the panel size. Kept LAST so that no member of 0.0.32 moves.
 	rdna4hidpi::Sizes genSizes {};
-	// 0.0.33 (Navi48MainRates.h): the table (taken once, only before macOS has asked for the mode list), the switch, what the pipe scans.
+	// (Navi48MainRates.h) the table (taken once, only before macOS has asked for the mode list), the switch, what the pipe scans.
 	n48mainrates::Row mainRows[n48mainrates::kMaxRows] {};
 	volatile uint32_t mainRowCount {0};
 	volatile uint32_t listServed {0};      // macOS asked for the mode list: from now on the list never changes
 	uint32_t mainSwitch {0};               // NVRAM navi48-mainrates=1, or an RX 9060 XT without navi48-nomainrates=1 (0.0.45; read in start())
 	volatile uint32_t mainNowId {0}, mainNowMilliHz {0};
-	// 0.0.39 (S3 resume): this boot is armed for the kernel driver's S3 resume (initForPM); the last power request was "system sleep" (0)
+	// (S3 resume) this boot is armed for the kernel driver's S3 resume (initForPM); the last power request was "system sleep" (0)
 	bool s3ResumeBoot {false}, s3WasAsleep {false};
-	// 0.0.36: the kernel assertion that keeps macOS from starting an idle sleep (initForPM); 0 = none. Kept last.
+	// The kernel assertion that keeps macOS from starting an idle sleep (initForPM); 0 = none. Kept last.
 	uint64_t idleSleepAssertion {0};
 };
 

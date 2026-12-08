@@ -32,7 +32,7 @@ const CardProfile *card_profile_for_device(uint16_t device);
 const CardProfile &card();
 void card_profile_select(const CardProfile *p);
 // Graphics layout from the discovery binary's GC table (Linux amdgpu_discovery_get_gfx_info, gc_info v1.x):
-// what gfx_gpu_early_init needs. Navi 48 keeps its hard-coded layout (0.0.969) and only cross-checks this.
+// what gfx_gpu_early_init needs. Navi 48 keeps its hard-coded layout and only cross-checks this.
 struct CardGcInfo {
     bool     valid;
     uint32_t se, sa_per_se, rb_per_se, cu_per_sa;   // cu_per_sa = 2 * (wgp0 + wgp1) per SA
@@ -42,7 +42,7 @@ bool card_parse_gc_info(const uint8_t *bin, size_t size, CardGcInfo &out);
 void card_set_gc_info(const CardGcInfo &gi);   // once, from start() after the discovery table validated
 const CardGcInfo &card_gc_info();
 
-// 0.0.994 (re-created from 0.0.981 = rc4k, the build that brought the tester's RX 9060 XT to its desktop): tester step 4. Set ONCE in
+// (re-created from 0.0.981 = rc4k, the build that brought the tester's RX 9060 XT to its desktop) tester step 4. Set ONCE in
 // cardConfirmed() on an unproven card whose step is 17 (engines) AND whose NVRAM navi48-nativeboot=1 (RDNA4 Settings "Step 4: desktop";
 // the boot guard writes it back to 0): for THIS boot the native / Metal switches count as present and =1 (navi48-native, -metal, -metal-ws,
 // -metal-disp, -m6, -m6flip, -multisession, -apps, the DP producer) and the native boot waits until RDNA4FB has matched. Never set on a proven card.

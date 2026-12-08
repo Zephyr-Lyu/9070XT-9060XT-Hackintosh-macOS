@@ -1,4 +1,4 @@
-// 0.1.111 (HDMI rates on the RX 9060 XT, step 3): the HDMI row ADOPTS the display that the HdmiC boot path lit on UNIPHY_C (instance 1: OTG1 /
+// (HDMI rates on the RX 9060 XT, step 3) the HDMI row ADOPTS the display that the HdmiC boot path lit on UNIPHY_C (instance 1: OTG1 /
 // DIG2 / PHY C, firmware templates 3 / 5 / 7, the typed CEA 1920x1080@60 in DVI). Pure. No I/O.
 // What adoption is: the engine's state says "the slot's HDMI row is live on route C at mode 1" (no register is written: the picture is the one
 // the boot path made), the mode table is built from THIS monitor's EDID over DDC2, and the display nub hands macOS that table (gDp2Ops4) instead

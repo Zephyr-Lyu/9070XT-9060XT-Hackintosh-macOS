@@ -12,7 +12,7 @@ constexpr uint32_t ReceiverAddress = 0x000;
 constexpr uint32_t ExtendedReceiverAddress = 0x2200;
 constexpr uint32_t DscAddress = 0x060;
 constexpr uint32_t FecAddress = 0x090;
-constexpr uint32_t DprxFeatureAddress = 0x2210;   // RDNA4FB 0.0.29: DPRX_FEATURE_ENUMERATION_LIST (bit 3 = VSC SDP for colorimetry)
+constexpr uint32_t DprxFeatureAddress = 0x2210;   // DPRX_FEATURE_ENUMERATION_LIST (bit 3 = VSC SDP for colorimetry)
 constexpr uint32_t IdentityAddress = 0xffffffff; // EDID recheck, not a DPCD address.
 
 enum class Status { Ok, Argument, Transport, ReplyShape, DeferLimit,
@@ -59,7 +59,7 @@ struct Snapshot {
     uint8_t extendedReceiver[16];
     uint8_t dsc[16];
     uint8_t fec[1];
-    uint8_t dprxFeatures;   // 0.0.29: valid when hasDprx
+    uint8_t dprxFeatures;   // Valid when hasDprx
     bool hasDprx;
     bool hasExtended;
     bool complete;
@@ -94,7 +94,7 @@ inline Status collect(const EdidAux::Transport &io,const uint8_t *base,
     if(status!=Status::Ok) return status;
     status=read(FecAddress,pending.fec,sizeof(pending.fec));
     if(status!=Status::Ok) return status;
-    // 0.0.29: optional (DP 1.4 sinks with the extended field only). A failed read is not a failed snapshot: the feature is then
+    // Optional (DP 1.4 sinks with the extended field only). A failed read is not a failed snapshot: the feature is then
     // simply not claimed (no VSC SDP is ever sent without it).
     if(pending.hasExtended) {
         uint8_t feature[1]={};

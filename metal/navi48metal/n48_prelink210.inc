@@ -1,4 +1,4 @@
-// Metal 210 (22 Nov 2026): COMPUTE PIPELINES WITH LINKED FUNCTIONS ARE LINKED AND INLINED BEFORE TRANSLATION ("prelink").
+// COMPUTE PIPELINES WITH LINKED FUNCTIONS ARE LINKED AND INLINED BEFORE TRANSLATION ("prelink").
 // MPS / MPSGraph link prefix / postfix / middlefix hooks (stitched functions) as linkedFunctions.privateFunctions into every NDArray
 // kernel. The kernel puts its buffer arguments into a private pointer array (%arg.array) and hands the hooks a _MPSKernelInOut that
 // refers to it; the hooks load buffers[k] from there and read / write through them. The translator cannot follow device pointers kept
@@ -97,7 +97,7 @@ static MTLComputePipelineDescriptor *n48pl_build(id dev, MTLComputePipelineDescr
         if (bad) { N48PL.dmod(m); break; }
         for (N48PLP f = N48PL.f0(m); f; f = N48PL.fn(f)) { size_t ln = 0; const char *nm = N48PL.name(f, &ln);
             if (!N48PL.isdecl(f) && !(ln == strlen(entry.UTF8String) && !memcmp(nm, entry.UTF8String, ln))) N48PL.setlink(f, 8 /* LLVMInternalLinkage */); }
-        // Metal 216 (23 Nov 2026): FULL UNROLLING of constant-trip loops before the last SROA. MPS's AMD convolution kernels
+        // FULL UNROLLING of constant-trip loops before the last SROA. MPS's AMD convolution kernels
         // (AMDConvolution::ndArrayConvolution2DAMD_NHWC, depthwiseConv*: Geekbench 7 Background Blur / Face Tracking / Super Resolution) keep a
         // per-thread accumulator float[32][32][4][4][4] (256 KB, the template's upper bound) indexed by loop counters whose trip counts are
         // function constants. Apple's compiler unrolls those loops, the indices become constants and the array becomes registers. Without

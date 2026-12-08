@@ -31,7 +31,7 @@
 // PENDING becomes COMMITTED or WITHDRAWN only at the hook's final outcome, matched by the gate's token seq. So no present can ever
 // see COMMITTED for a P whose outcome is not final.
 //
-// build 0.0.519 (: RUN O's copies #5-#7 were made BEFORE their P's RETIRED line - planes copied mid-draw) - COPY
+// (: RUN O's copies #5-#7 were made BEFORE their P's RETIRED line - planes copied mid-draw) COPY
 // ONLY AFTER THE P's FLIGHT RETIRES. While switch 73 is ON the hook's final SPARED no longer makes the slot COMMITTED: it records
 // the seq as spared (`spared`) and the slot stays PENDING (held). The slot becomes COMMITTED only when BOTH the walk spared that
 // P AND the P's own flight RETIRED - its owned-slot fence read OURS (n48_p73_retired, called by the flight ring's two retirement

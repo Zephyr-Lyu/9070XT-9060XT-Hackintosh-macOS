@@ -1,4 +1,4 @@
-// RDNA4FB 0.0.27 (HDR stage 1): what the monitor's EDID says about HDR, the EDID macOS gets when HDR is offered, the HDR10
+// (HDR stage 1) what the monitor's EDID says about HDR, the EDID macOS gets when HDR is offered, the HDR10
 // "twin" mode ids and the descriptive timings of the driver's modes. Pure; host-tested (tests/hdrcaps_test.cpp).
 //
 // Rule (user, 24 Nov 2026): HDR is keyed on the MONITOR, never on the card. It is offered only when an EDID CTA-861 extension
@@ -23,11 +23,11 @@ constexpr uint32_t kSwRange   = 2u;    // IOFBTimingRange published (SDR + HDR10
 constexpr uint32_t kSwTiming  = 4u;    // getTimingInfoForDisplayMode answers with a detailed timing per driver mode
 constexpr uint32_t kSwTwins   = 8u;    // an HDR10 twin of every driver mode (needs kSwTiming)
 constexpr uint32_t kSwConnect = 16u;   // connection attributes ' bpc', '\0grd', 'colr' answered
-constexpr uint32_t kSwSignal  = 32u;   // 0.0.28: the bring-up kext sends the HDR static metadata packet while macOS selects an HDR10 mode
-constexpr uint32_t kSwVsc     = 64u;   // 0.0.29: with the signal, the VSC SDP (RGB, BT.2020) when the sink lists it (DPCD 0x2210 bit 3)
-constexpr uint32_t kSw10Bit   = 128u;  // 0.0.30: the bring-up kext lists ARGB2101010 for the DP desktop (the 10-bit scanout path, kernel 0.0.996 + Metal 225)
+constexpr uint32_t kSwSignal  = 32u;   // The bring-up kext sends the HDR static metadata packet while macOS selects an HDR10 mode
+constexpr uint32_t kSwVsc     = 64u;   // With the signal, the VSC SDP (RGB, BT.2020) when the sink lists it (DPCD 0x2210 bit 3)
+constexpr uint32_t kSw10Bit   = 128u;  // The bring-up kext lists ARGB2101010 for the DP desktop (the 10-bit scanout path, kernel 0.0.996 + Metal 225)
 constexpr uint32_t kSwAll     = 255u;
-constexpr uint32_t kSwDefault = 127u;  // 0.0.31: what an absent switch means on the card the other defaults apply to (everything but the 10-bit desktop)
+constexpr uint32_t kSwDefault = 127u;  // What an absent switch means on the card the other defaults apply to (everything but the 10-bit desktop)
 
 // ---- EDID ------------------------------------------------------------------------------------------------------------------
 struct Sink {

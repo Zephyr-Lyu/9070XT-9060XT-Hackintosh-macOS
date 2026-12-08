@@ -28,7 +28,7 @@
 //  Deviations from the reference
 //  ==================================================================
 //   1. DriverKit IOBufferMemoryDescriptor + IODMACommand → amdgpu::SysMem
-//      (PORTING.md). There is no IOMMU on this platform, so SysMem.bus
+// . There is no IOMMU on this platform, so SysMem.bus
 //      is the HOST PHYSICAL address, which is not a GPU address: each
 //      MES buffer is additionally bound into the GART with
 //      gmc_bind_existing() and `MESInstance::*_bus` holds the returned
@@ -76,7 +76,7 @@
 //      kicks and fence polls. The reference relied on `volatile` alone.
 //   9. mes_release_storage() added — the dext never freed these buffers.
 //  10. Logging: every programmed address and every touched register is
-//      logged with its before/after value (PORTING.md rule 6). No
+//      logged with its before/after value. No
 //      %{public}s; uint64_t values are cast to unsigned long long.
 //
 //  11. ADDRESSING. The reference addressed every GC register in this file
@@ -97,7 +97,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <IOKit/IOLib.h>
-#include <pexpert/pexpert.h>   // 0.0.819: PE_parse_boot_argn (navi48-userq)
+#include <pexpert/pexpert.h>   // PE_parse_boot_argn (navi48-userq)
 #include <kern/thread_call.h>   // roadmap-4k160 900: the idle poke tick
 #include <kern/clock.h>
 
@@ -109,7 +109,7 @@
 #include "../fw/fw_table.h"
 #include "n48_idlex_pure.h"   // roadmap-4k160 893
 #include "n48_boost_pure.h"   // 0.0.988
-#include "card_profile.h"     // 0.1.78: amdgpu::tester_desktop()
+#include "card_profile.h"     // Amdgpu::tester_desktop()
 
 namespace amdgpu {
 
@@ -951,13 +951,13 @@ static kern_return_t mes_submit_pkt_locked(const DeviceContext &dev, MESContext 
 // QUERY_SCHEDULER_STATUS frame for fence acknowledgement, kick the
 // doorbell, poll the status slot.
 //------------------------------------------------------------------
-// 0.0.626 (G1 review F1 / F3): the per-call fence sequence and the sticky timeout flag. The sequence is the value MES must write into THIS call's status slot
+// (G1 review F1 / F3) the per-call fence sequence and the sticky timeout flag. The sequence is the value MES must write into THIS call's status slot
 // (upstream mes_v12_0_submit_pkt_and_poll_completion uses an incrementing seq): a late completion of an earlier frame writes an earlier value and is never read as
 // this frame's ack. Kept in 1..0x7fffffff (never 0 = the cleared slot, never bit 31 = the error flag the poll tests).
 static volatile uint32_t gMesFenceSeq = 0;
 static volatile uint32_t gMesTimeoutSeen = 0;
 bool mes_timeout_seen() { return __atomic_load_n(&gMesTimeoutSeen, __ATOMIC_SEQ_CST) != 0u; }
-void mes_timeout_reset() { __atomic_store_n(&gMesTimeoutSeen, 0u, __ATOMIC_SEQ_CST); }   // 0.1.32 (S3 resume): a fresh scheduler firmware
+void mes_timeout_reset() { __atomic_store_n(&gMesTimeoutSeen, 0u, __ATOMIC_SEQ_CST); }   // (S3 resume) a fresh scheduler firmware
 
 kern_return_t
 mes_submit_pkt(const DeviceContext &dev, MESContext &mes, MESPipe pipe,
@@ -996,7 +996,7 @@ mes_submit_pkt_locked(const DeviceContext &dev, MESContext &mes, MESPipe pipe,
     const uint64_t status_gpu = inst.wb_bus + 0xC0;
     uint32_t fence_seq;
     do { fence_seq = __atomic_add_fetch(&gMesFenceSeq, 1u, __ATOMIC_SEQ_CST) & 0x7FFFFFFFu; } while (fence_seq == 0u);
-    const uint64_t fence_value = fence_seq;   // 0.0.626 (F1): this frame's own value, compared below (it was the constant 1)
+    const uint64_t fence_value = fence_seq;   // (F1) this frame's own value, compared below (it was the constant 1)
 
     // Patch the embedded MES_API_Status fence_addr / fence_value.
     uint32_t frame[kMES_API_FRAME_DWORDS];
@@ -1074,7 +1074,7 @@ mes_submit_pkt_locked(const DeviceContext &dev, MESContext &mes, MESPipe pipe,
             elapsed += 1000;
         }
     }
-    __atomic_store_n(&gMesTimeoutSeen, 1u, __ATOMIC_SEQ_CST);   // 0.0.626 (F3): sticky for the boot
+    __atomic_store_n(&gMesTimeoutSeen, 1u, __ATOMIC_SEQ_CST);   // (F3) sticky for the boot
     MES_LOG("submit_pkt: pipe %u timeout (last status=%#llx, query=%#llx, "
             "CP_MES_INSTR_PNTR=%#x)",
             p, (unsigned long long)*status_slot,
@@ -1186,7 +1186,7 @@ mes_set_hw_resources(DeviceContext &dev, GMCContext &gmc, MESContext &mes,
     //   use_different_vmid_compute = 1, enable_reg_active_poll = 1,
     //   enable_level_process_quantum_check = 1,
     //   unmapped_doorbell_handling = 1 (basic version)
-    // 0.0.819 (C5 / K1): 2 (basic+, what Linux master sends) only with the boot-arg navi48-userq=1; otherwise unchanged.
+    // (C5 / K1) 2 (basic+, what Linux master sends) only with the boot-arg navi48-userq=1; otherwise unchanged.
     pkt.flags = kSetHwRsrcFlag_disable_reset
               | kSetHwRsrcFlag_disable_mes_log
               | kSetHwRsrcFlag_use_different_vmid_compute
@@ -1294,7 +1294,7 @@ uint32_t mes_userq_mode()
     if (v == 0u) {
         uint32_t a = 0;
         const bool present = PE_parse_boot_argn("navi48-userq", &a, sizeof(a));
-        // 0.1.78: on the RX 9060 XT's desktop step the built-in defaults are off, so navi48-userq was absent = mode 0 = only the 8 static
+        // On the RX 9060 XT's desktop step the built-in defaults are off, so navi48-userq was absent = mode 0 = only the 8 static
         // slots (tester report 203351: 18 opens refused at "8 session(s) open"). There an ABSENT boot-arg now means mode 3, as on the
         // RX 9070 XT. A boot-arg that is present (also =0) still decides; NVRAM navi48-nouserq=1 still forces mode 0 before this read.
         v = 1u + (present ? (a >= 1u && a <= 3u ? a : 0u) : tester_desktop() ? 3u : 0u);
@@ -1303,12 +1303,12 @@ uint32_t mes_userq_mode()
     return v - 1u;
 }
 bool mes_userq_latched_on() { return mes_userq_mode() >= 1u; }
-// 0.0.945: the "wide" user-queue experiment (NVRAM navi48-uqwide, latched in start() before any session can open): a doorbell page of its
+// The "wide" user-queue experiment (NVRAM navi48-uqwide, latched in start() before any session can open): a doorbell page of its
 // own for every application queue and no queue budget (amd/n48_userq_sess_pure.h).
 static volatile uint32_t gUserqWide = 0;
 void mes_userq_set_wide() { __atomic_store_n(&gUserqWide, 1u, __ATOMIC_RELEASE); }
 bool mes_userq_wide() { return __atomic_load_n(&gUserqWide, __ATOMIC_ACQUIRE) != 0u; }
-// 0.1.151: WindowServer first (NVRAM navi48-wsprio). bit 0 = the kernel ring's HQD at the top queue priority (15): at a switch point the
+// WindowServer first (NVRAM navi48-wsprio). bit 0 = the kernel ring's HQD at the top queue priority (15): at a switch point the
 // CP picks it before an application queue. bit 1 = application IBs preemptible (INDIRECT_BUFFER pre_ena): the CP may switch at a draw
 // boundary inside a long application IB; the application queue's state goes to its own shadow / CSA (they exist since 0.0.820).
 static volatile uint32_t gWsPrio = 0;
@@ -1343,7 +1343,7 @@ mes_reset_user_queue(const DeviceContext &dev, MESContext &mes, uint32_t queue_t
     return r;
 }
 
-// 0.0.822 (C5 / K3): 0.0.821 sent RESET hang_detect_only here (mes_v12_0_detect_and_reset_hung_queues, detect_only). MES 0x93 did not
+// (C5 / K3) 0.0.821 sent RESET hang_detect_only here (mes_v12_0_detect_and_reset_hung_queues, detect_only). MES 0x93 did not
 // answer it with the pipe hung (2026-11-11 02:10: timeout, the MES then counted as unresponsive and no reset could be sent). The frame
 // is NOT built any more: this driver never asks the MES which queue is hung.
 
@@ -1427,7 +1427,7 @@ mes_remove_hw_queue(const DeviceContext &dev, MESContext &mes,
                                      kRemoveQueueFlag_unmap_legacy_queue);
 }
 
-// 0.0.623 (G1): the same frame with the flags word given. mes_remove_hw_queue above is exactly this with unmap_legacy_queue (the frame it sent
+// (G1) the same frame with the flags word given. mes_remove_hw_queue above is exactly this with unmap_legacy_queue (the frame it sent
 // before 0.0.623, byte for byte).
 kern_return_t
 mes_remove_hw_queue_flags(const DeviceContext &dev, MESContext &mes,
@@ -1781,7 +1781,7 @@ mes_init_full(DeviceContext &dev, PSPContext &psp,
     // (6) Program aggregated doorbells (5 priority levels). We pick a
     // 5-slot window starting at kMES_AggregatedDoorbellsBase.
     uint32_t doorbells[kMES_PriorityLevels];
-    // 0.0.18: these come from the one owner of the BAR2 layout,
+    // These come from the one owner of the BAR2 layout,
     // DeviceContext::doorbell.index.mes_aggregated[] (amdgpu_ip.h), spaced
     // two DWORDs apart as amdgpu_mes.c:55-56 does, and clear of SDMA's
     // DWORD range. Fall back to the constant if doorbell_init never ran.
@@ -1890,7 +1890,7 @@ static thread_call_t gKickCall = nullptr;
 static volatile uint32_t gKickOn = 0;
 static uint64_t gKickAsked = 0, gKickRuns = 0, gKickIdle = 0, gKickPoked = 0, gKickGaveUp = 0;
 
-// 0.0.988: the busy boost (amd/n48_boost_pure.h). While application queues keep the GPU busy enough, the tick and the kick below skip
+// The busy boost (amd/n48_boost_pure.h). While application queues keep the GPU busy enough, the tick and the kick below skip
 // their poke, so the core reports busy (as in a boot without the idle fix) and the firmware runs it at full clock. Off unless NVRAM
 // navi48-boost armed it for this boot. The state is written under a one-word try-lock (a note that loses the race is dropped: the
 // next one counts); the deadline is read lock-free by the tick and the kick.
@@ -1913,10 +1913,10 @@ void idle_boost_note(uint64_t startNs, uint64_t nowNs)
     gBoostNotes++;
     __atomic_store_n(&gBoostLock, 0u, __ATOMIC_RELEASE);
 }
-static volatile uint32_t gWsPokeOn = 1u;      // 0.1.132: default ON
+static volatile uint32_t gWsPokeOn = 1u;      // Default ON
 static uint64_t gWsPokes = 0, gWsKicks = 0;
 void idle_boost_wspoke_set(bool on) { __atomic_store_n(&gWsPokeOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
-// 0.1.132: WindowServer's frames are on the kernel ring; while they wait there the boost must not leave a stuck core alone
+// WindowServer's frames are on the kernel ring; while they wait there the boost must not leave a stuck core alone
 static inline bool idle_boost_ws_waiting() { return __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) != 0u && n1c_kq_pending(); }
 static inline bool idle_boost_active()
 {
@@ -1954,7 +1954,7 @@ static void idle_poke_kick_run(thread_call_param_t, thread_call_param_t)
     const DeviceContext &dev = *gPokeDev;
     gKickRuns++;
     const bool wsKick = idle_boost_active() && idle_boost_ws_waiting();   // 0.1.132
-    if (idle_boost_active() && !wsKick) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // 0.0.988: applications are working: the core stays "busy"
+    if (idle_boost_active() && !wsKick) { (void)__atomic_add_fetch(&gBoostSkips, 1ull, __ATOMIC_RELAXED); return; }   // Applications are working: the core stays "busy"
     auto rd = [&](uint32_t off) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 0, off)); };
     for (uint32_t look = 0; look < n48idlex::kKickLooks; look++) {
         if (look != 0u) IODelay(n48idlex::kKickAgainUs);
@@ -1998,7 +1998,7 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
     if (st == n48idlex::St::Cpf80) { if (++gCpf80Run > gCpf80RunMax) gCpf80RunMax = gCpf80Run; } else { gCpf80Run = 0; gCpf80Pokes = 0; }
     if (st == n48idlex::St::Idle) { if (++gIdleRun > gIdleRunMax) gIdleRunMax = gIdleRun; } else gIdleRun = 0;
     gPokePrev = st;
-    const bool boost = idle_boost_active();   // 0.0.988: no poke while applications keep the GPU busy
+    const bool boost = idle_boost_active();   // No poke while applications keep the GPU busy
     if (boost) {
         if (st == n48idlex::St::Stuck88) {
             if (idle_boost_ws_waiting()) { if (idle_poke_send(dev)) (void)__atomic_add_fetch(&gWsPokes, 1ull, __ATOMIC_RELAXED); }   // 0.1.132
@@ -2025,7 +2025,7 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
         if (__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE))      // 902: totals since the boot (subtract the line before for an interval)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);
-        if (__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE))      // 0.0.988: totals since the boot
+        if (__atomic_load_n(&gBoostOn, __ATOMIC_ACQUIRE))      // Totals since the boot
             MES_LOG("busy boost: %llu busy periods of application queues noted, armed %llu times, %llu pokes skipped%s | 0.1.132 WindowServer waiting: poked anyway %llu (tick) + %llu (kick) (%s)",
                     (unsigned long long)gBoostNotes, (unsigned long long)gBoostArmed, (unsigned long long)__atomic_load_n(&gBoostSkips, __ATOMIC_RELAXED), idle_boost_active() ? " (active now)" : "",
                     (unsigned long long)__atomic_load_n(&gWsPokes, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&gWsKicks, __ATOMIC_RELAXED), __atomic_load_n(&gWsPokeOn, __ATOMIC_ACQUIRE) ? "ON" : "OFF: NVRAM navi48-wspoke=2");
@@ -2071,7 +2071,7 @@ void idle_poke_stop()
         MES_LOG("idle poke: stopped (%llu sent, %llu failed, %llu ticks)", (unsigned long long)gPokeSent, (unsigned long long)gPokeFailed, (unsigned long long)gPokeTicks);
     }
 }
-// 0.1.29 (S3 resume): stopped AND the thread calls released, so that idle_poke_start can start it again after the wake
+// (S3 resume) stopped AND the thread calls released, so that idle_poke_start can start it again after the wake
 void idle_poke_stop_restartable()
 {
     idle_poke_stop();

@@ -1,4 +1,4 @@
-// scanout_copy.h — milestone 4 route c' wall 3 (0.0.272): the PURE half of the copy into
+// scanout_copy.h — milestone 4 route c' wall 3: the PURE half of the copy into
 // RDNA4FB's scanout. No kernel headers, no hardware: the kext, the host test
 // (tests/scanout_copy_test.cpp) and the PC test client (tools/pc/m4-flush.c) compile this same file.
 //
@@ -157,7 +157,7 @@ static inline uint32_t n48_scanout_plan_rows(const N48ScanoutGeom *g,
     return kScanPlanOk;
 }
 
-// --- the TILED source (0.0.345) ------------------------------------------------------------
+// --- the TILED source ------------------------------------------------------------
 //
 // CONFIRMED the composited surface is tiled, so n48_scanout_row_src above is meaningless for it and the
 // row plan cannot be used on that path. The tiled path plans ONE SDMA COPY_TILED_SUB_WINDOW packet for the
@@ -373,7 +373,7 @@ static inline uint32_t n48_pc_pixel(uint32_t x, uint32_t y, uint32_t w)
     return bars[b & 7u] | ((y & 0xffu) << 24);
 }
 
-// 0.0.345: the DETILE self-test's pattern. One UNIQUE value per position, and the value IS the
+// The DETILE self-test's pattern. One UNIQUE value per position, and the value IS the
 // position: a wrong dword anywhere in the destination names the source pixel it actually came from, so a
 // failure is a map, not a count. Valid for surfaces up to 65536 x 65536.
 static inline uint32_t n48_tile_probe_pixel(uint32_t x, uint32_t y)
@@ -381,7 +381,7 @@ static inline uint32_t n48_tile_probe_pixel(uint32_t x, uint32_t y)
     return ((y & 0xffffu) << 16) | (x & 0xffffu);
 }
 
-// D7 (0.0.417, an internal design note) — THE UNIFORM LINEAR PROBE `accel scanout 8` writes, and the
+// D7 — THE UNIFORM LINEAR PROBE `accel scanout 8` writes, and the
 // value every sampled position must then read back. A uniform (constant) 256-byte block is exactly what DCC
 // detects: with our SDMA's no-PTE write compression ON the block is STORED as a constant code and the raw MM
 // window reads that code, not this value; with `sdmadcc 1` the write is raw and this value comes back. The
@@ -400,7 +400,7 @@ static inline uint32_t n48_live_dim(uint32_t live, uint32_t fallback)
     return (live && live <= 16384u) ? live : fallback;
 }
 
-// --- S5 (an internal design note, 0.0.414): THE BOUNDED SAMPLE SET ------------------------
+// --- S5: THE BOUNDED SAMPLE SET ------------------------
 //
 // The full-geometry self-test samples a surface at every pixel of a handful of named rows and columns plus a
 // 64x64 grid, so a wrong copy is named by position without reading every one of two million pixels. The set

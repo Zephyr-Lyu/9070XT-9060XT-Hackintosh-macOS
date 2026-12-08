@@ -56,8 +56,8 @@
 //    values the frame was judged on come in as `frame_*`, and clause 6 refuses if they differ in any field.
 //  * IT IS IDEMPOTENT (clauses 10-11). An entry already armed for this context is a LOGGED NO-OP that still lets the
 //    frame run once the walks prove the mapping AND the entry's own recorded invalidate acknowledged for the VMID it
-//    is armed on (0.0.374); a second ATTEMPT with no armed entry refuses outright.
-//    K1 (0.0.410) / F1 (0.0.411): "ALREADY ARMED" IS PROVEN BY A LIVE READ of root[511] equal
+//    is armed on; a second ATTEMPT with no armed entry refuses outright.
+//    K1 / F1: "ALREADY ARMED" IS PROVEN BY A LIVE READ of root[511] equal
 //    to the recorded entry, not by the record's `wrote` latch. A record that says `wrote 1 withdrawn 0` while the live
 //    slot differs (arm26's f16: zero, after the deferred withdrawal was applied) is a fail-closed REFUSAL
 //    (REC_MISMATCH) — withdrew K1's re-arm write, so the keystone never repairs the record; the only writers stay
@@ -67,7 +67,7 @@
 //    marker at once (n48_ks_withdraw_hold), so it no longer refuses a frame nothing threatens ('s over-refusal).
 //  * EVERY REFUSAL HAS ITS OWN NAME AND ITS OWN LOG LINE (n48_ks_name).
 //  * THE ARM IS PERMITTED ONLY IF THE MAPPING IS PROVEN AFTERWARDS (n48_ks_arm_permitted): the write must have read
-//    back byte-identical, THE INVALIDATE FOR THE ARMED VMID MUST HAVE BEEN ACKNOWLEDGED (0.0.374), and
+//    back byte-identical, THE INVALIDATE FOR THE ARMED VMID MUST HAVE BEEN ACKNOWLEDGED, and
 //    the post-write walk must resolve EVERY required VA through THAT context's own root. A committed frame never
 //    runs against an unproven mapping - and a mapping the TLB was never told about is not proven, which neither the
 //    read-back nor the walk can see.
@@ -398,7 +398,7 @@ static inline const char *n48_ks_name(uint32_t v)
 
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// 0.0.384 — THE WITHDRAW/RE-ARM WINDOW, AND WHY IT MUST BE DEFERRED WHILE A COMMITTED FRAME IS IN FLIGHT
+// THE WITHDRAW/RE-ARM WINDOW, AND WHY IT MUST BE DEFERRED WHILE A COMMITTED FRAME IS IN FLIGHT
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // THE MECHANISM, from arm10's own log. `hook_unmapVA` takes our entry DOWN on ANY unmap of an armed context: it clears
 // root[511] to zero (low dword first), HDP-flushes, INVALIDATES the armed VMID's GFXHUB TLB, runs Apple's original
@@ -460,7 +460,7 @@ static inline const char *n48_ks_name(uint32_t v)
 //         fence828 switch (`gfxneuter 16 | 1 << 8`) was thrown, the rule found and rewrote the packet, the gate
 //         committed that frame, and a later judged frame polled the slot. If judged frames stop arriving — which is
 //         precisely what a hang does — `ever` stays 0 and clause (b) is the only end.
-//         0.0.418 (E2): `ever` is STICKY and belongs to the last PROMOTED commit, so the answer must also carry that
+// (E2) `ever` is STICKY and belongs to the last PROMOTED commit, so the answer must also carry that
 //         commit's own FLIGHT (`n48_f828_eop_seen`): a later flight whose fence was refused never resets the latch and
 //         must not be answered by it. The `eop` field below is therefore `ks_eop_seen()`, not `watch.ever` alone.
 //     (b) A BOUNDED TIMEOUT. `now_us - start_us >= timeout_us`. SUSPECTED, and justified from the only measured

@@ -12,10 +12,10 @@ constexpr uint64_t kHdrHoldNs = 5000000000ull;
 // gHdrHoldUntil lives beside gScan (0.0.996: navi48_dcn.cpp) so the scan code sees it too
 static uint32_t gHdrDead = 0, gHdrOns = 0, gHdrOffs = 0, gHdrSeenChanges = 0, gHdrLogged = 0;
 static uint8_t gHdrSdp[n48dphdr::SdpBytes] = {};
-static uint32_t gHdrVsc = 0;   // 0.0.995: the VSC SDP was sent with the packet now on
-static uint64_t gHdrSdrUntil = 0;   // 0.1.155: the SDR notice (Navi48DpHdr.h build_sdr) is being sent until then; 0 = none
+static uint32_t gHdrVsc = 0;   // The VSC SDP was sent with the packet now on
+static uint64_t gHdrSdrUntil = 0;   // The SDR notice (Navi48DpHdr.h build_sdr) is being sent until then; 0 = none
 static uint32_t gHdrSdrNotices = 0;
-static uint32_t gHdrVscBpc = 10u;   // 0.1.154: the depth that VSC SDP names (the qualified monitor: always 10)
+static uint32_t gHdrVscBpc = 10u;   // The depth that VSC SDP names (the qualified monitor: always 10)
 static bool hdrAbs(uint32_t off, uint32_t &a) {
  if (!gDcn.dev || !gDcn.armed) return false;
  a = gDcn.seg[2] + off;
@@ -39,7 +39,7 @@ static void dpHdrFail(const char *what, int rc) {
  char text[160]; snprintf(text, sizeof(text), "stopped for this boot: %s failed at step %d (1 read, 2 write, 3 wait, 4 VPG asleep, 5 VPG conflict, 6 read-back, 8 no video)", what, rc);
  dpHdrPublish(text);
 }
-// 0.1.139 (HDR vividness): SDR content in macOS's HDR mode looks pale on an HDR400 panel (sRGB placed correctly inside BT.2020, no SDR
+// (HDR vividness) SDR content in macOS's HDR mode looks pale on an HDR400 panel (sRGB placed correctly inside BT.2020, no SDR
 // boost: CoreDisplay's HDRScalingFactor is 1.0 and can only dim). While the HDR packet is on, the post-blend gamut remap of the desktop's
 // MPCC(s) (MPCC_OGAM<n> gamut remap: COEF_FORMAT = MODE - 1, set A = MODE + 1..6, set B = MODE + 7..12, S2.13 coefficients, MODE 0 bypass /
 // 1 A / 2 B; MPCC_OGAM0 MODE seg3 0x00c9, stride 0x5e: OGAM3 0x01e3 as the census table lists) holds a saturation matrix around the BT.2020
@@ -49,7 +49,7 @@ static void dpHdrFail(const char *what, int rc) {
 constexpr uint32_t kVividDefault = 100u;
 static uint32_t gVividApplied = 0, gVividSet = 0, gVividMask = 0, gVividDead = 0, gVividFails = 0, gVividLogs = 0;
 static inline uint32_t vividModeReg(uint32_t mpcc) { return gDcn.seg[3] + 0x00c9u + 0x5eu * mpcc; }
-// 0.1.140: the key = saturation | brightness gain << 16 (100 | 100 << 16 = identity)
+// The key = saturation | brightness gain << 16 (100 | 100 << 16 = identity)
 static uint32_t vividLevel() {
  uint32_t w = __atomic_load_n(&gHdrVividWant, __ATOMIC_ACQUIRE), g = __atomic_load_n(&gHdrVividGain, __ATOMIC_ACQUIRE);
  if (!w) w = kVividDefault;
@@ -65,7 +65,7 @@ static void vividPublish(const char *text) {
 // coefficient pairs of the saturation matrix M = s*I + (1-s)*1*w^T (w = BT.2020 luma 0.2627 0.6780 0.0593), S2.13, offsets 0
 static void vividCoefs(uint32_t key, uint32_t co[6]) {
  static const int64_t w[3] = { 2627, 6780, 593 };
- const int64_t level = key & 0xffffu, gain = key >> 16;   // 0.1.140: the whole matrix times gain/100 (a PQ code gain: SDR white higher)
+ const int64_t level = key & 0xffffu, gain = key >> 16;   // The whole matrix times gain/100 (a PQ code gain: SDR white higher)
  int32_t c[3][4] = {};
  for (int r = 0; r < 3; ++r)
   for (int j = 0; j < 3; ++j) {
@@ -129,7 +129,7 @@ static void vividApplyLocked(bool pair) {
 // The lock is held. Off if on; records the hold.
 static void dpHdrOffLocked(const char *why) {
  vividBypass(why);   // 0.1.139
- gHdrSdrUntil = 0;   // 0.1.155: whatever was being sent ends here
+ gHdrSdrUntil = 0;   // Whatever was being sent ends here
  dcn41_dp_hdr_state st {};
  if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0) return;
  if (!st.gsp3_on) return;
@@ -141,11 +141,11 @@ static void dpHdrOffLocked(const char *why) {
 }
 // Before every operation that may move the link: the packet off (taking the lock for it), then the hold.
 void dpHdrSuspend(const char *why) {
- vrrSuspendPipe(0u, why);   // 0.1.148: the variable range off before the link may move (0.1.149: the main display's only; the second display's
+ vrrSuspendPipe(0u, why);   // The variable range off before the link may move (0.1.149: the main display's only; the second display's
                            // own operations suspend OTG1, the system sleep both: navi48_dp_want_runtime.inc)
  __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
  if (!gDcn.dev || !gDcn.armed) return;
- vividBypass(why);   // 0.1.139: before the operation, lock or not (the operation has not started yet)
+ vividBypass(why);   // Before the operation, lock or not (the operation has not started yet)
  dcn41_dp_hdr_state st {};
  if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0 || !st.gsp3_on) return;   // the common case: nothing to do, no lock
  if (!dpOperationAcquire()) return;   // busy: whoever holds it is an operation that already ran this suspension

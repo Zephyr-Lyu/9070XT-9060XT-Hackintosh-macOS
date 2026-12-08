@@ -111,7 +111,7 @@ static IOReturn serviceCall(IOService&s,amdgpu::BringupContext&ctx,const uint8_t
  if(!owner||op<N48V_CREATE||op>N48V_ENCODE/* REVIEW 955 */||handle>UINT32_MAX)return kIOReturnBadArgument;
  if(op==N48V_CREATE&&(!in||!n48vcn48::createValid(*static_cast<const n48v_create*>(in))))return kIOReturnBadArgument;
  if((op==N48V_DECODE||op==N48V_ENCODE)&&!in)return kIOReturnBadArgument;
- // 0.0.950: wait for the turn instead of answering Busy; the turn ends after the runtime is left.
+ // Wait for the turn instead of answering Busy; the turn ends after the runtime is left.
  if(!turnBegin())return kIOReturnBusy;
  if(!turnEnter()){turnEnd();return kIOReturnBusy;}
  struct Exit {~Exit(){serviceDrain();leave();turnEnd();}} exit;

@@ -113,13 +113,13 @@ bool dp2RateBusy() { return __atomic_load_n(&gDp2RateBusy, __ATOMIC_ACQUIRE) != 
 uint32_t dp2RateMode() { return dp2e::gRateMode; }
 uint32_t dp2LinkKhz() { return dp2e::gUp ? dp2e::gLinkKhz : 0u; }
 // 869 (S3b): the run-time mode table as the display nub and the vblank sampler need it
-// 0.1.105: while the HDMI row runs with gHdmiSizes, rows of another size are judged against the plane's buffers (4K60 behind a 1080p snapshot)
+// While the HDMI row runs with gHdmiSizes, rows of another size are judged against the plane's buffers (4K60 behind a 1080p snapshot)
 uint64_t dp2RowBufBytes() { return (dp2e::gHdmiLive && dp2e::gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull; }
 bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out) { return s && n48dp2m::row_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, ordinal, out, dp2RowBufBytes(), dp2e::gDownSizes != 0u); }      // 884: + the drawing sizes
 bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id) { return s && n48dp2m::offered_x(dp2e::gModes, *s, dp2e::gDrawSizes != 0u, id, dp2RowBufBytes(), dp2e::gDownSizes != 0u) && n48dp2m::offered_by_sink(dp2e::gModes, dp2e::gSinkMask, n48dp2m::rate_of(id)); }
 // 884: the drawing-size step macOS selected for the second display (0 = the plane's size); the switch that lists the steps. Nothing is programmed by either.
 uint32_t dp2DrawSize() { return dp2e::gDrawSize; }
-void dp2SetDrawSize(uint32_t step) { dp2e::gDrawSize = step < n48dp2m::kStepEnd ? step : 0u; }      // 0.1.112: also the smaller steps
+void dp2SetDrawSize(uint32_t step) { dp2e::gDrawSize = step < n48dp2m::kStepEnd ? step : 0u; }      // Also the smaller steps
 void dp2SetDrawSizes(bool on) { dp2e::gDrawSizes = on ? 1u : 0u; }
 void dp2SetDownSizes(bool on) { dp2e::gDownSizes = on ? 1u : 0u; }      // 0.1.112
 void dp2SetSizes(bool on) { dp2e::gSizes = on ? 1u : 0u; }      // 919: read by the next `up` (the table) and by every size change      // 876: and the display on the link now lists it
@@ -155,7 +155,7 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
     if (!(be & 1u) || (otg & 0x10001u) != 0x10001u || (vs & 0x10001u) != 0x10001u) { out->rc = N48DP2_STATE; out->reason = 54; out->reg = abs2(R.kVidStream); out->value = vs; out->expect = otg; return; }
     dp2RateCore(x, out, mode, t0, false);
 }
-// The change itself (both engine flags held by the caller). idle (0.1.113) = the slot has NO link (the DisplayPort cable left while it scanned another
+// The change itself (both engine flags held by the caller). idle = the slot has NO link (the DisplayPort cable left while it scanned another
 // mode): the plan loses its encoder steps (n48dp2r::idle_plan) and nothing is asked of a stream or a sink; the measurement of the timing generator decides.
 void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode, uint64_t t0, bool idle) {
     using namespace dp2e;
@@ -207,7 +207,7 @@ void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode,
     if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
         if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
         __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);      // from here until the geometry is recorded, an Acquire of instance 1 answers busy
-        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // 0.1.123: black, not the stale picture read with another pitch
+        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // Black, not the stale picture read with another pitch
         (void)scanXRevoke(1u);
         N48LOG("DP2 rate: mode %u -> %u changes the SIZE %ux%u -> %ux%u (pitch %u -> %u bytes; the buffers stay, %u bytes)", from, mode, w->og.surf.w, w->og.surf.h, w->ng.surf.w, w->ng.surf.h,
                w->og.surf.pitch_bytes, w->ng.surf.pitch_bytes, gD1Geom.surf.buf_bytes);
@@ -256,7 +256,7 @@ void dp2RateCore(dp2e::RateRun &x, struct ::Navi48Dp2Report *out, uint32_t mode,
     IOFree(w, sizeof(Work));
 }
 
-// 0.1.113: the UNLINKED slot back to its base raster (mode 1). Seen on 4 Dec 2026: the DisplayPort cable of the second display was pulled while it
+// The UNLINKED slot back to its base raster (mode 1). Seen on 4 Dec 2026: the DisplayPort cable of the second display was pulled while it
 // scanned 165 Hz, then the monitor was plugged into the HDMI connector: op HDMIUP refused (stage 130 reason 132: the HDMI row starts from mode 1 only)
 // and the screen stayed black until the DisplayPort display came back. The pipe keeps running across an unlink, so the ordinary rate plan carries it
 // back: without its encoder steps, judged by the timing generator's frame count. Called inside an op (both engine flags held).

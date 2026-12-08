@@ -1,4 +1,4 @@
-// 0.1.154: HDR on the SECOND DisplayPort display (OTG1, the dp2 engine's connector). The nub (Navi48DisplayNub.cpp) lists an HDR10 twin of every row
+// HDR on the SECOND DisplayPort display (OTG1, the dp2 engine's connector). The nub (Navi48DisplayNub.cpp) lists an HDR10 twin of every row
 // for a DisplayPort monitor whose EDID offers HDR10 (and only for an aux kext that answers them, aux 0.0.24); when macOS selects one it records the
 // wish and the packet (dp2HdrWant). The VRR tick (navi48_vrr_tick.inc) looks here every 500 ms inside its quiet bracket (gVrrProg raised, no display
 // operation holds the display): the HDR Static Metadata SDP (+ the VSC SDP with BT.2020 colorimetry when the sink lists it, DPCD 0x2210 bit 3) goes on
@@ -11,7 +11,7 @@ namespace {
 volatile uint32_t gHdr2Want = 0, gHdr2Changes = 0, gHdr2Dead = 0;
 uint8_t gHdr2Sdp[n48dphdr::SdpBytes] = {};
 uint8_t gHdr2On[n48dphdr::SdpBytes] = {};   // the packet now sent
-uint64_t gHdr2SdrUntil = 0;   // 0.1.155: the SDR notice is being sent until then; 0 = none
+uint64_t gHdr2SdrUntil = 0;   // The SDR notice is being sent until then; 0 = none
 uint32_t gHdr2SdrNotices = 0;
 uint32_t gHdr2Vsc = 0, gHdr2VscBpc = 0, gHdr2Ons = 0, gHdr2Offs = 0, gHdr2Logs = 0;
 IOLock *gHdr2Lock = nullptr;                 // gHdr2Sdp / gHdr2Want against the nub's writer
@@ -39,7 +39,7 @@ void hdr2Fail(const char *what, int rc) {
 }
 void hdr2OffNow(const char *why) {
 	if (!__atomic_load_n(&gHdr2Lock, __ATOMIC_ACQUIRE)) return;   // never wanted in this boot: nothing was sent, no register is read
-	gHdr2SdrUntil = 0;   // 0.1.155: whatever was being sent ends here
+	gHdr2SdrUntil = 0;   // Whatever was being sent ends here
 	if (!gDcn.dev || !gDcn.armed || __atomic_load_n(&gHdr2Dead, __ATOMIC_ACQUIRE) || !dp2e::gUp) return;
 	dcn41_dp_hdr_state st {};
 	if (dcn41_dp_hdr_read(&kHdr2Io, &st) != 0 || !st.gsp3_on) return;
@@ -66,7 +66,7 @@ void hdr2Look() {
 	const auto act = n48dphdr::decide(want && n48dphdr::sdp_ok(sdp), st.gsp3_on, same, stable, now, hold);
 	if (act == n48dphdr::Act::None) return;
 	if (act == n48dphdr::Act::Off) {
-		// 0.1.155: macOS selected an SDR row on a stable link: the SDR notice for 2 s first (Navi48DpHdr.h), then the packet stops
+		// macOS selected an SDR row on a stable link: the SDR notice for 2 s first (Navi48DpHdr.h), then the packet stops
 		const bool after = gHdr2SdrUntil != 0u;
 		if (!want && stable && hdrSdrNoticeOn()) {
 			if (after && now < gHdr2SdrUntil) return;   // the notice is on the wire: wait

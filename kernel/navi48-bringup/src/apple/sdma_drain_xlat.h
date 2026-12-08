@@ -2,7 +2,7 @@
 // functions over a buffer (no kernel types, no globals), so tests/sdma_drain_xlat_test.cpp compiles the
 // IDENTICAL code the kext runs.
 //
-// 0.0.269: MOVED here verbatim from AppleHardwareHook.cpp - the PTEPDE entry re-encoding
+// MOVED here verbatim from AppleHardwareHook.cpp - the PTEPDE entry re-encoding
 // (0.0.193,) and the GCVM register renumbering guard - so the xlatregs verb and the new drain
 // share ONE implementation. Only `static` became `static inline`. Then NEW: the drain's single-pass IB translation
 // and its ring-frame walk.
@@ -20,7 +20,7 @@
 #include "ws_valid.h"   // M4-WS-VMID-VALID: the keep-rule's decision (pure; used only by sdma_drain_translate_ib_keep)
 
 // ---------------------------------------------------------------------------
-// 0.0.193 ( + the the reviewer pass) — THE PTEPDE ENTRY ENCODING.
+// (+ the the reviewer pass) THE PTEPDE ENTRY ENCODING.
 //
 // Apple's AMDGFX10VMM writes gfx10-format page-table entries:
 //   PDE: BFS at 63:59, TRANSLATE_FURTHER at 56, no P bit
@@ -41,7 +41,7 @@ static constexpr uint32_t kPteHiRootG10  = 0x20000000u; // BFS 4 at 63:59 (gfx10
 static constexpr uint32_t kPteHiRootG12  = 0x10000000u; // BFS 4 at 62:58 (gfx12)
 static constexpr uint32_t kPteHiTfG10    = 0x01000000u; // TRANSLATE_FURTHER, bit 56
 static constexpr uint32_t kPteHiIsPte    = 0x80000000u; // gfx12 P, bit 63
-// D3 (0.0.417): entry bit 58 (hi bit 26). gfx10 NOALLOC, set by Apple from VmMapFlags bit 8;
+// D3: entry bit 58 (hi bit 26). gfx10 NOALLOC, set by Apple from VmMapFlags bit 8;
 // on gfx12 the same bit is AMDGPU_PTE_DCC. Counted, never cleared (report only).
 static constexpr uint32_t kPteHiBit58G10Noalloc = 0x04000000u;
 static constexpr uint32_t kPteLoRWX      = 0x00000070u; // EXEC|READ|WRITE, bits 4-6
@@ -68,7 +68,7 @@ struct XlatPteStats {
 // against sdma_v7_0.c:1119-1135 and the r19 dump):
 //   [0] header  [1][2] dst lo/hi  [3][4] flags lo/hi  [5][6] value lo/hi
 //   [7] increment  [8] 0  [9] count-1
-// D3 (0.0.417): `leafBit58` (optional) is incremented for every translated leaf whose SOURCE
+// D3: `leafBit58` (optional) is incremented for every translated leaf whose SOURCE
 // entry bit 58 is set. Apple sets bit 58 (gfx10 NOALLOC) from VmMapFlags bit 8 and this translation passes
 // it through; on gfx12 that same bit is AMDGPU_PTE_DCC, so any such leaf becomes a compressed-write mapping.
 // REPORT ONLY: the re-encode does not change. It is an out-parameter rather than a new XlatPteStats field
@@ -147,7 +147,7 @@ static inline bool gcvm_translatable(uint32_t ipSrc) {
 }
 
 // ===========================================================================
-// 0.0.269 — THE DRAIN'S IB PASS.
+// THE DRAIN'S IB PASS.
 //
 // Strides, each from Apple's OWN emitter in AMDRadeonX6000 (addresses unslid), or from the
 // reference where Apple's matches it:
@@ -187,13 +187,13 @@ struct SdmaDrainIbStats {
     uint32_t regWritesConverted;   // Apple SRBM form -> v7 form, GCVM renumbered (+0x28)
     uint32_t regWritesAlreadyV7;   // header already 0x0000000e
     uint32_t regWritesLeft;        // Apple form, not a translatable GCVM register (a harmless no-op on SDMA 7,)
-    uint32_t regWritesMcExcluded;  // an MC aperture source, deliberately left alone (0.0.52)
+    uint32_t regWritesMcExcluded;  // an MC aperture source, deliberately left alone
     uint32_t ctx2BasesValidated;   // CONTEXT2 PT base given its VALID bit
     uint32_t pollsShifted;         // register-form polls renumbered
     uint32_t pollsNeutered;        // register-form polls with a live mask -> ref 0, mask 0
     uint32_t pollsAlreadyNeutered; // mask already 0 (translated before) - left alone
-    uint32_t pollsKept;            // 0.0.358: TLB-invalidate ACK polls renumbered and KEPT (ref/mask left as Apple wrote them)
-    uint32_t pollsAlreadyKept;     // 0.0.358: a poll this pass kept before, seen again - left alone
+    uint32_t pollsKept;            // TLB-invalidate ACK polls renumbered and KEPT (ref/mask left as Apple wrote them)
+    uint32_t pollsAlreadyKept;     // A poll this pass kept before, seen again - left alone
     XlatPteStats pte;              // ptepde_to_gfx12's own counts
     uint32_t refusedOp;            // opcode that refused (valid when refused)
     uint32_t refusedAt;            // dword index
@@ -203,14 +203,14 @@ struct SdmaDrainIbStats {
     uint32_t ptBaseVmidMask;       // bit v: a REG_WRITE converted in THIS pass targets CONTEXTv's PT base LO or HI (the race record)
     uint32_t wsBasesKept;          // WindowServer's base given bit 0 by the keep-rule (COMMIT armed only)
     uint32_t wsKeepRefused;        // a base-LO write to WindowServer's recorded VMID the keep-rule refused (no HI after it, other root, shape)
-    // D3 (0.0.417), APPENDED at the end so the frozen 0.0.357 layout this struct is memcmp'd
+    // D3, APPENDED at the end so the frozen 0.0.357 layout this struct is memcmp'd
     // against (tests/ws_valid_test.cpp K-P1) is unchanged: translated leaves whose source entry bit 58 was
     // set (gfx10 NOALLOC / gfx12 PTE DCC; REPORT ONLY, changes no output byte).
     uint32_t pteLeafBit58;
 };
 
 // ---------------------------------------------------------------------------
-// 0.0.358 — THE TLB-INVALIDATE ACK WAIT, MADE REAL.
+// THE TLB-INVALIDATE ACK WAIT, MADE REAL.
 //
 // Apple's VM-program IB ends with the textbook set-up-the-context-then-invalidate sequence: REG_WRITE
 // GCVM_INVALIDATE_ENG6_REQ <- 0x00990004 (VMID 2), then a register-form POLL_REGMEM on GCVM_INVALIDATE_ENG6_ACK with

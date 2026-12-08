@@ -35,7 +35,7 @@ static uint32_t uq_flush_mes_vmids() {
     for (uint32_t v = 1u; v <= 7u; v++) { const uint32_t f = flush_vmid(v); if (f != kOk) return f; }
     return kOk;
 }
-// 0.0.944: the session's own VMID (a static slot). An extended slot has none: only the MES' VMIDs can hold its translations.
+// The session's own VMID (a static slot). An extended slot has none: only the MES' VMIDs can hold its translations.
 static uint32_t uq_flush_own(const Session *s) {
     return n48native::g2::slot_static(s->slot) ? flush_vmid(s->vmid) : kOk;
 }
@@ -51,7 +51,7 @@ static inline void uq_note_progress(Session *s, uint64_t re, uint64_t now) {
     }
 }
 static inline bool uq_is_stalled(Session *s, uint64_t re, uint64_t em, uint64_t now) {
-    return n48uqs::stalled(re, em, now, n48uqs::check_from(__atomic_load_n(&s->uqProgressNs, __ATOMIC_ACQUIRE), __atomic_load_n(&s->uqCheckNs, __ATOMIC_ACQUIRE)), n48uqs::kStallNs);   // 0.0.822: 1.5 s, and since the last look at the pipe
+    return n48uqs::stalled(re, em, now, n48uqs::check_from(__atomic_load_n(&s->uqProgressNs, __ATOMIC_ACQUIRE), __atomic_load_n(&s->uqCheckNs, __ATOMIC_ACQUIRE)), n48uqs::kStallNs);   // 1.5 s, and since the last look at the pipe
 }
 
 // The queue's fence did not move for kHangNs with work pending: THIS session is poisoned and its queue leaves the MES (RESET
@@ -82,7 +82,7 @@ static void uq_stall(Session *s, const char *where) {
             gone ? "its queue is out of the MES" : "the MES did NOT confirm the removal (the queue's memory is kept, the slot will be DEAD)", strikes);
 }
 
-// 0.0.821 (C5 / K3): a reset happened (or the pipe is given time): the kernel ring's hang clock and every queue's check time start again.
+// (C5 / K3) a reset happened (or the pipe is given time): the kernel ring's hang clock and every queue's check time start again.
 static void uq_restart_clocks(uint64_t now) {
     if (gHangLock != nullptr) {
         const uint64_t em = emitted_now(), re = retired_now(em);
@@ -97,7 +97,7 @@ static void uq_restart_clocks(uint64_t now) {
 }
 // One look at the pipe (n48uqs::unblock_decide): which user queue, if any, holds it? Called by the kernel ring's stall handler
 // (kernelStalled) and by a queue session whose own clock ran out. One caller at a time (gUqArbLock); may be called with a session lock
-// held, never with gCliLock, gRingLock or gHangLock. Nothing is asked of the MES (0.0.822). Returns the n48uqs::Unblock decision.
+// held, never with gCliLock, gRingLock or gHangLock. Nothing is asked of the MES. Returns the n48uqs::Unblock decision.
 static uint32_t uq_unblock(const char *where, bool kernelStalled) {
     if (!n48uqs::sessions_on(mes_userq_mode()) || gCtx == nullptr || lazy_lock(&gUqArbLock) == nullptr) return (uint32_t)n48uqs::kUbNothing;
     IOLockLock(gUqArbLock);
@@ -172,7 +172,7 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
         em = uq_emitted(s); re = uq_retired(s);
         if (sess_poisoned(s)) return kIOReturnAborted;
         if (res == 0ull || re >= res) {
-            if (n48uqs::idle(re, em)) {   // 0.0.988 (busy boost): the queue is idle again: its busy period is counted once
+            if (n48uqs::idle(re, em)) {   // (busy boost) the queue is idle again: its busy period is counted once
                 const uint64_t st = __atomic_exchange_n(&s->uqBusyStartNs, 0ull, __ATOMIC_ACQ_REL);
                 if (st != 0ull) idle_boost_note(st, now_ns());
             }
@@ -181,7 +181,7 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
         if (hung_now()) return kIOReturnAborted;
         const uint64_t now = now_ns();
         uq_note_progress(s, re, now);
-        if (uq_is_stalled(s, re, em, now)) { uq_on_stall(s, "WaitSeq"); if (sess_poisoned(s)) return kIOReturnAborted; }   // 0.0.821: only the queue that holds the pipe is stalled
+        if (uq_is_stalled(s, re, em, now)) { uq_on_stall(s, "WaitSeq"); if (sess_poisoned(s)) return kIOReturnAborted; }   // Only the queue that holds the pipe is stalled
         const uint64_t el = now - start;
         if (el >= to) break;
         wait_relax(el);
@@ -190,7 +190,7 @@ static IOReturn uq_wait(Session *s, uint64_t target, uint64_t timeoutNs, uint64_
     return kIOReturnSuccess;
 }
 
-// 0.0.949: PARKING (n48_userq_sess_pure.h). Called by uq_create with `self`'s session lock held and no place free: the queue of another
+// PARKING (n48_userq_sess_pure.h). Called by uq_create with `self`'s session lock held and no place free: the queue of another
 // session that is idle is removed from the MES, that session is marked PARKED, and its place is taken for `self`. Another session's
 // lock is only ever TRIED (two sessions parking each other cannot deadlock); a victim that is submitting, waiting or closing right
 // now is simply skipped. Returns true with a place of the budget taken for `self`.
@@ -261,9 +261,9 @@ static void uq_create(Session *s) {
     namespace uq = n48userq;
     DeviceContext &dev = *gCtx->dev;
     UqBlk &b = gUqBlk[s->slot];
-    const uint32_t db = n48uqs::doorbell_dw_for(mes_userq_wide(), dev.doorbell.index.gfx_ring0, dev.doorbell.index.gfx_userqueue_end, s->slot);   // 0.0.945: wide = a doorbell page of its own
+    const uint32_t db = n48uqs::doorbell_dw_for(mes_userq_wide(), dev.doorbell.index.gfx_ring0, dev.doorbell.index.gfx_userqueue_end, s->slot);   // Wide = a doorbell page of its own
     bool tookBudget = false;
-    const bool wasParked = uq_state(s) == (uint32_t)n48uqs::kParked;   // 0.0.949: making the queue AGAIN
+    const bool wasParked = uq_state(s) == (uint32_t)n48uqs::kParked;   // Making the queue AGAIN
     // the hub's context control as this session's own VMID carries it (read only). 0.0.944: an extended slot has no VMID: CONTEXT8's (the same geometry)
     const uint32_t cntl = RREG32(dev, ctx_regs(n48native::g2::slot_static(s->slot) ? s->vmid : kNativeVmid).cntl);
     const char *why = nullptr;
@@ -274,9 +274,9 @@ static void uq_create(Session *s) {
         if (!ctx_geometry_ok(cntl)) { why = "context geometry"; break; }
         if (b.stuck || mes_timeout_seen() || hung_now()) { why = "the slot's queue memory is held by an unconfirmed removal, or the MES / GPU is not answering"; break; }
         if (va_overlap(s->maps, s->mapsHi, n48uqs::kVaLo, n48uqs::kVaHi - n48uqs::kVaLo) >= 0) { why = "a user mapping sits in the reserved range"; break; }
-        // 0.0.945: one place of the queue budget (an extended slot's session reserved its own at the open)
+        // One place of the queue budget (an extended slot's session reserved its own at the open)
         if (!s->uqBudget) {
-            // 0.0.949: no free place = another session's idle queue is parked and its place taken (uq_place_by_parking).
+            // No free place = another session's idle queue is parked and its place taken (uq_place_by_parking).
             if (!uq_budget_take() && !uq_place_by_parking(s)) { why = "every place in the MES is taken by a queue that is busy (or cannot be parked)"; break; }
             s->uqBudget = true; tookBudget = true;
         }
@@ -359,8 +359,8 @@ static void uq_create(Session *s) {
         amdgpu_hdp_flush(dev);
         (void)uq_flush_mes_vmids(); (void)uq_flush_own(s);
     }
-    if (tookBudget && !b.stuck) { uq_budget_give(); s->uqBudget = false; }   // 0.0.945: no queue was made: the place taken above goes back (not after an ADD_QUEUE timeout)
-    if (wasParked && !b.stuck) {   // 0.0.949: it stays PARKED (its seqnos are the queue's): this Submit fails, the next one tries again
+    if (tookBudget && !b.stuck) { uq_budget_give(); s->uqBudget = false; }   // No queue was made: the place taken above goes back (not after an ADD_QUEUE timeout)
+    if (wasParked && !b.stuck) {   // It stays PARKED (its seqnos are the queue's): this Submit fails, the next one tries again
         static uint64_t stays;   // racing writers may lose a count: a log limiter only
         if (++stays <= 16ull || (stays & 255ull) == 0ull)
             N1C_LOG("userq: session %u (slot %u) stays parked: %s (ADD_QUEUE %#x); %llu such Submits this boot", s->id, s->slot, why ? why : "?", add, (unsigned long long)stays);
@@ -375,7 +375,7 @@ static void uq_create(Session *s) {
 static bool uq_try(Session *s) {
     const uint32_t st = uq_state(s);
     if (st == (uint32_t)n48uqs::kActive) return true;
-    if (st == (uint32_t)n48uqs::kParked) {   // 0.0.949: its queue was parked while it was idle: make it again
+    if (st == (uint32_t)n48uqs::kParked) {   // Its queue was parked while it was idle: make it again
         if (sess_poisoned(s)) return false;
         uq_create(s);
         return uq_active(s);
@@ -412,7 +412,7 @@ static uint32_t uq_submit(Session *s, const uint64_t *va, const uint32_t *by, ui
     if (n48uqs::idle(uq_retired(s), em0)) {   // an idle queue becomes busy: the stall clock starts here
         const uint64_t nowBusy = now_ns();
         __atomic_store_n(&s->uqProgressNs, nowBusy, __ATOMIC_RELEASE);
-        __atomic_store_n(&s->uqBusyStartNs, nowBusy, __ATOMIC_RELEASE);   // 0.0.988: ... and the busy period the boost counts
+        __atomic_store_n(&s->uqBusyStartNs, nowBusy, __ATOMIC_RELEASE);   // ... and the busy period the boost counts
     }
     uint32_t *const ring = reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(b.mem.cpu) + (size_t)uq::kPgRing * kPage);
     uint64_t wc = s->uqWc;

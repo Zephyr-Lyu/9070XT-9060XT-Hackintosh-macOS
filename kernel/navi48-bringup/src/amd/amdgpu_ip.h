@@ -368,7 +368,7 @@ namespace PPSMC {
     // See smu_v14_0_set_soft_freq_limited_range (smu_v14_0.c:1099).
     constexpr uint32_t SetSoftMinByFreq           = 0x19;
     constexpr uint32_t SetSoftMaxByFreq           = 0x1A;
-    // 0.1.95: smu_v14_0_2_ppsmc.h PPSMC_MSG_SetHardMinByFreq 0x1B, PPSMC_MSG_GetMaxDpmFreq 0x1E (parameter: clock id << 16 [| MHz])
+    // smu_v14_0_2_ppsmc.h PPSMC_MSG_SetHardMinByFreq 0x1B, PPSMC_MSG_GetMaxDpmFreq 0x1E (parameter: clock id << 16 [| MHz])
     constexpr uint32_t SetHardMinByFreq           = 0x1B;
     constexpr uint32_t GetMinDpmFreq              = 0x1D;   // 0.1.97
     constexpr uint32_t GetMaxDpmFreq              = 0x1E;
@@ -382,7 +382,7 @@ namespace PPSMC {
     constexpr uint32_t PowerDownVcn               = 0x2B;
     constexpr uint32_t PowerUpVcn                 = 0x2A;   // 912: VCN stage 3 (navi48-vcn=3), parameter instance << 16
     constexpr uint32_t PowerDownJpeg              = 0x2D;
-    // 0.0.989: smu_v14_0_2_ppsmc.h PPSMC_MSG_PrepareMp1ForUnload 0x2E (Linux sends it at shutdown: amdgpu_pci_shutdown -> UNLOAD)
+    // smu_v14_0_2_ppsmc.h PPSMC_MSG_PrepareMp1ForUnload 0x2E (Linux sends it at shutdown: amdgpu_pci_shutdown -> UNLOAD)
     constexpr uint32_t PrepareMp1ForUnload        = 0x2E;
 }
 

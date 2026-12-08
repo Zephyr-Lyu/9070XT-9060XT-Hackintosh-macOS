@@ -1,5 +1,5 @@
 // f3_reader.h — WHO WRITES WINDOWSERVER'S F3 TEXTURE (0x400006000)? The full-coverage, read-only reader's decision logic, and the
-// per-frame key/time line (0.0.363). Pure C, host-tested by tests/f3_reader_test.cpp; the kext compiles the SAME header.
+// per-frame key/time line. Pure C, host-tested by tests/f3_reader_test.cpp; the kext compiles the SAME header.
 //
 // hp4 asked F3 through WindowServer's own root and could not settle it: 1 of SecurityAgent's 14 frames had its targets
 // read, 3 of the 4 frames read in full overflowed the 64-item capture scan (n48_gcap_scan lists colour targets LAST, and only the

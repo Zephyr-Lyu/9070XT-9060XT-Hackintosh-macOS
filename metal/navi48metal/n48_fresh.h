@@ -3,7 +3,7 @@
 // The macOS drivers hand out zero-filled memory for a new texture, and applications lean on it: a first pass that loads or does not care,
 // a first read of a texture nothing was written to. Our image memory comes from a recycling pool (n48_pool.h) and holds whatever its last
 // owner left. Metal 45 / 123 / 124 made the FIRST use of a texture start from zeros for single-sample colour and for depth / stencil.
-// Metal 250 (4 Dec 2026): a multisample colour attachment too, when its first pass loads or does not care. A user's Logic Pro mixer
+// A multisample colour attachment too, when its first pass loads or does not care. A user's Logic Pro mixer
 // showed faint shapes of other controls inside empty slots (clean on a Mac); the one kind of colour render target the rule left out
 // was the multisample one ("cleared by its pass" holds only for a pass that clears). The pass's own clear does it, at no extra command.
 // NOT proven to be that application's cause: n48_fresh_missed logs what still starts from old memory.

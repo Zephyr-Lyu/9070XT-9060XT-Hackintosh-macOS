@@ -16,7 +16,7 @@ enum Qualification : uint32_t { Ready, NoOwner, BadStartClock, MemoryPolicyMissi
 struct Control {
     uint32_t token=0; State state=Idle; Result first=Ok;
     bool attempted=false, blocked=false, baseline=false;
-    bool live=false; // 0.0.701: holding the live start clocks, no firmware request was sent
+    bool live=false; // Holding the live start clocks, no firmware request was sent
     n48dal::Decoded base{};
 };
 struct Report { Result result=Refused; uint32_t messages=0, khz=0; bool attempted=false; };
@@ -38,7 +38,7 @@ inline Result fault(Control &c,Report &r,Result why) {
 inline bool alive(const Io&i,const Control&c,uint64_t begin,uint64_t end) {
     const auto t=i.now(i.ctx);return t>=begin&&t<end&&i.owns(i.ctx,c.token);
 }
-// 0.0.701: the live clocks are held exactly: same VCO and the same DISPCLK / DPPCLK DIDs as at the start.
+// The live clocks are held exactly: same VCO and the same DISPCLK / DPPCLK DIDs as at the start.
 inline bool unchanged(const n48dal::Decoded&base,const n48dal::Decoded&d) {
     return d.ok&&d.dentAgree&&d.chgDone&&d.vcoKhz==base.vcoKhz&&d.dispDid==base.dispDid&&d.dppDid==base.dppDid;
 }
@@ -95,7 +95,7 @@ inline Result raise_admitted(const Io&i,Control&c,Report&r,uint32_t token,bool a
     }
     return fault(c,r,Timeout);
 }
-// 0.0.701: the DisplayID 4K120 plan is programmed at the live 600 MHz DISPCLK / DPPCLK (DML need 562.5 MHz),
+// The DisplayID 4K120 plan is programmed at the live 600 MHz DISPCLK / DPPCLK (DML need 562.5 MHz),
 // so the forward path sends NO firmware request. It proves the start clocks once and holds them; verify_held
 // then faults on any drift. Firmware clock requests are not answered while HDMI 165 runs (700 late-DAL query).
 inline Result hold_live(const Io&i,Control&c,Report&r,uint32_t token,bool admitted,uint64_t deadline) {

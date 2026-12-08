@@ -32,7 +32,7 @@ enum PairingRequest {
 
 // Where the per-boot decision came from.
 enum PairingSource {
-    kPairingSrcDefaultOff = 0,   // no boot-arg, no verb: OFF (0.0.267)
+    kPairingSrcDefaultOff = 0,   // no boot-arg, no verb: OFF
     kPairingSrcBootArgOn  = 1,   // navi48-display-pairing=1
     kPairingSrcBootArgOff = 2,   // navi48-display-pairing present with any other value
     kPairingSrcVerbOn     = 3,   // `pairing 1` before fire

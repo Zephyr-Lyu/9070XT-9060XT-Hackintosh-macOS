@@ -1,4 +1,4 @@
-// s3_witness.inc - S3 step 1 (0.1.12), the EVIDENCE of a real system sleep; 0.1.15 adds the card's own state. Included by Navi48Bringup.cpp.
+// s3_witness.inc - S3 step 1, the EVIDENCE of a real system sleep; 0.1.15 adds the card's own state. Included by Navi48Bringup.cpp.
 //
 // Why a separate object: while RDNA4FB / Navi48Accel veto system sleep the machine never reaches S3, so the full driver can never
 // see the S3 messages; and without the vetoes the full driver would wake up on a card it cannot set up again. So the evidence is
@@ -34,22 +34,22 @@ public:
 	n48s3ev::Ring ring {};
 	char text[6144];               // the published list (64 events of at most ~95 characters)
 	char nv[n48s3ev::kNvramMax];
-	// 0.1.15: the card's own state around the sleep (see cardSnap)
+	// The card's own state around the sleep (see cardSnap)
 	IOMemoryMap *regMap = nullptr; volatile uint32_t *reg = nullptr; uint32_t regBytes = 0;
 	IOMemoryMap *vramMap = nullptr; volatile uint32_t *vram = nullptr;
 	uint32_t armId = 0, armBar5 = 0, armBar0 = 0, cardLines = 0;
 	uint32_t vramSeed = 0;         // the pattern last written to the VRAM test page (0 = none)
 	thread_call_t afterWake = nullptr;
-	bool late = false;             // 0.1.17: navi48-s3probe=3: have the driver matched once the after-wake looks are done
-	bool lateNative = false;       // 0.1.19: navi48-s3probe=4: that late start may run the native desktop activation
-	bool cold = false;             // 0.1.20: navi48-s3probe=5: the boot capture (VBIOS window, register census) and the cold light
+	bool late = false;             // Navi48-s3probe=3: have the driver matched once the after-wake looks are done
+	bool lateNative = false;       // Navi48-s3probe=4: that late start may run the native desktop activation
+	bool cold = false;             // Navi48-s3probe=5: the boot capture (VBIOS window, register census) and the cold light
 	// review 0.1.20: the after-wake sequence belongs to ONE wake: a new sleep makes it stale (sleepGen), it needs a full wake
 	// (capsNow has the graphics capability), and once the driver is started this object holds the sleep veto RDNA4FB dropped.
 	volatile uint32_t sleepGen = 0, capsNow = 0;
 	uint64_t lateHold = 0;         // idle sleep assertion taken at the late start (never released: the object lives for the boot)
 	void census(n48bootcap::Column c, const char *why);
 	bool vbiosCapture();
-	// 0.1.18: the Resizable BAR state as the firmware left it at boot (S3 loses it and macOS does not put it back)
+	// The Resizable BAR state as the firmware left it at boot (S3 loses it and macOS does not put it back)
 	n48rebar::Census rebarAtArm {};
 	uint32_t armBarReg[4] = {};    // config 0x10, 0x14 (BAR0 low / high) and 0x18, 0x1c (BAR2 low / high) at boot
 	bool rebarRestore();
@@ -135,7 +135,7 @@ void N48S3Witness::cardSnap(const char *tag, uint32_t seq) {
 	setProperty("Navi48,S3Card", cardText);
 	N48LOG("s3-witness: card %s", line + (line[0] == ';' ? 2 : 0));
 }
-// 0.1.20: the read-only register census of the boot capture (dcn/navi48_s3census_table.h: the registers Linux's display init and our
+// The read-only register census of the boot capture (dcn/navi48_s3census_table.h: the registers Linux's display init and our
 // own engines read or write). Three columns exist: firmware-lit at boot (here, at arm), reset after S3 (here, after the wake and
 // before anything of ours writes), after our DAL firmware start (the driver). Raw BAR5 reads, nothing is written.
 void N48S3Witness::census(n48bootcap::Column c, const char *why) {
@@ -154,7 +154,7 @@ void N48S3Witness::census(n48bootcap::Column c, const char *why) {
 		setProperty("Navi48,S3DcnDiffer", s); N48LOG("s3-witness: bootcap: %s", s);
 	} else N48LOG("s3-witness: bootcap: census column %u (%s): %u rows", (unsigned)c, why, n48bootcap::kCensusRows);
 }
-// 0.1.20: the VBIOS window the firmware's DMUB serves (CW3), read like the driver's boot op reads it at a cold boot (MM_INDEX /
+// The VBIOS window the firmware's DMUB serves (CW3), read like the driver's boot op reads it at a cold boot (MM_INDEX /
 // MM_DATA, absolute dwords of the DMCUB block) but with this object's own BAR5 map: the driver is not attached in this boot and the
 // window is gone after S3. Two passes that must be identical (another MM_INDEX user would corrupt one of them), then the boot op's
 // own validity test. The MM_INDEX pair is the only thing written; the VRAM base comes from the hub's FB location register.
@@ -198,7 +198,7 @@ bool N48S3Witness::vbiosCapture() {
 	return st.vbios != nullptr;
 }
 
-// 0.1.18: the first late start (26 Nov 2026 04:50) stopped before the ladder: after S3 the Resizable BAR control registers are back at
+// The first late start (26 Nov 2026 04:50) stopped before the ladder: after S3 the Resizable BAR control registers are back at
 // their power-on sizes (BAR0 256 MiB instead of the firmware's 1024 MiB, BAR2 2 MiB instead of 256 MiB) while IOPCIFamily still
 // describes the boot-time lengths; macOS restores the ordinary configuration space only (Linux: pci_restore_rebar_state). Put the
 // boot-time sizes back: memory decoding off, the control registers, the BAR registers themselves (their content is undefined after
@@ -276,7 +276,7 @@ void N48S3Witness::afterWakeFire(thread_call_param_t param, thread_call_param_t 
 		N48LOG("s3-late: not requested: card not reachable (id %#x cmd %#x bar5 %#x)", id2, cmd2, bar52);
 		return;
 	}
-	if (self->cold) self->census(n48bootcap::ColWake, "after the wake, before any write of ours");      // 0.1.20: the reset column
+	if (self->cold) self->census(n48bootcap::ColWake, "after the wake, before any write of ours");      // The reset column
 	if (self->cold && n48bootcap::gStore.vbios == nullptr) {
 		self->setProperty("Navi48,S3LateStart", "NOT requested: the boot capture holds no VBIOS window (Navi48,S3Vbios): the cold light could not start the DAL firmware");
 		N48LOG("s3-late: not requested: no VBIOS in the boot capture");
@@ -325,7 +325,7 @@ void N48S3Witness::note(uint32_t kind, uint32_t message, uint32_t flags, uint32_
 	if (persist && n48s3ev::format_nvram(ring, bootSec, nv, sizeof nv) > 0) {
 		if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 			if (OSData *data = OSData::withBytes(nv, static_cast<unsigned int>(strlen(nv)))) {
-				// 0.1.14: the write and its forced sync are counted apart (step 0, 25 Nov 2026: the sync answered false in probe()
+				// The write and its forced sync are counted apart (step 0, 25 Nov 2026: the sync answered false in probe()
 				// while the write itself had worked).
 				wrote = options->setProperty("navi48-s3log", data);
 				synced = wrote && options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-s3log");
@@ -403,7 +403,7 @@ bool N48S3Witness::arm(IOPCIDevice *pci) {
 	UInt8 off = 0;
 	if (pci->findPCICapability(kIOPCIPowerManagementCapability, &off) && off >= 0x40) pmOffset = off;
 	note(n48s3ev::Arm, 0u, 0u, 0u, 0u, true);
-	// 0.1.15: maps for the card-state reads (nothing is written here; the PCI command register is left as the firmware set it)
+	// Maps for the card-state reads (nothing is written here; the PCI command register is left as the firmware set it)
 	armId = pci->configRead32(kIOPCIConfigVendorID);
 	armBar5 = pci->configRead32(kIOPCIConfigBaseAddress5);
 	armBar0 = pci->configRead32(kIOPCIConfigBaseAddress0);
@@ -425,7 +425,7 @@ bool N48S3Witness::arm(IOPCIDevice *pci) {
 		afterWake = thread_call_allocate_with_options(afterWakeFire, this, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);   // review 0.1.20: never two at once
 	}
 	cardSnap("arm", 1u);
-	if (cold && armId == kS3CardId) {      // 0.1.20: the firmware-lit column and the VBIOS window, while both still exist
+	if (cold && armId == kS3CardId) {      // The firmware-lit column and the VBIOS window, while both still exist
 		census(n48bootcap::ColArm, "at arm: the state the firmware left");
 		(void)vbiosCapture();
 	}
@@ -439,7 +439,7 @@ bool N48S3Witness::arm(IOPCIDevice *pci) {
 		{ kIOPMPowerStateVersion1, kIOPMPowerOn, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 },
 		{ kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMPreventSystemSleep, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 } };
 	const IOReturn pr = root ? registerPowerDriver(this, states, 3) : kIOReturnNotReady;
-	// 0.1.14: ask for state 1 ourselves. Without a desire the node may rest in state 0 and then no setPowerState(0) / (1) would be
+	// Ask for state 1 ourselves. Without a desire the node may rest in state 0 and then no setPowerState(0) / (1) would be
 	// recorded around the sleep. A plain "on" request: the state carries no sleep-preventing capability flag, it follows the root.
 	if (pr == kIOPMNoErr) changePowerStateTo(1);
 	notifier = registerPrioritySleepWakeInterest(notice, this, nullptr);

@@ -1,4 +1,4 @@
-// gfx_neuter.h — the one dword the GFX neuter writes (0.0.278). Pure C, host-tested by tests/gfx_neuter_test.cpp;
+// gfx_neuter.h — the one dword the GFX neuter writes. Pure C, host-tested by tests/gfx_neuter_test.cpp;
 // the kext compiles the SAME header.
 //
 // A PM4 type-3 INDIRECT_BUFFER header (0xC0023F00: type 3, count 2, opcode 0x3F) becomes a type-3 NOP of the SAME length

@@ -3,7 +3,7 @@
 //  RDNA4FB
 //
 
-#include <IOKit/pwr_mgt/RootDomain.h>   // 0.0.36: createPMAssertion
+#include <IOKit/pwr_mgt/RootDomain.h>   // createPMAssertion
 #include "framebuffer.hpp"
 #include "edid.hpp"
 #include "dpcdaux.hpp"
@@ -16,7 +16,7 @@
 #include <kern/clock.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
-#include <IOKit/IODeviceTreeSupport.h>   // 0.0.5: gIODTPlane (NVRAM /options)
+#include <IOKit/IODeviceTreeSupport.h>   // gIODTPlane (NVRAM /options)
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSArray.h>
@@ -183,7 +183,7 @@ void RDNA4FB::publishVBIOSInfo() {
 	if (n) {
 		// e.g. "DisplayPort/ddc0/hpd1,DisplayPort/ddc1/hpd2,..."
 		char list[192] {};
-		// 0.0.41 (ports): the same table with the object ids, for the kernel's route table (every port on any card). The old
+		// (ports) the same table with the object ids, for the kernel's route table (every port on any card). The old
 		// "AtomBIOS,Connectors" string stays byte for byte (the kernel's 9070 XT board proof compares it).
 		// e.g. "DisplayPort/3113/211e/0/1,HDMI-A/320c/221e/1/2": connector type / connector objid / encoder objid / ddc line / hpd pin
 		char routes[256] {};
@@ -684,9 +684,9 @@ void RDNA4FB::captureDpcdCapabilities(uint8_t inst, const uint8_t *base) {
 	                                  OSData::withBytes(raw.extendedReceiver,sizeof(raw.extendedReceiver)))) &&
 	        add("DSCCaps",OSData::withBytes(raw.dsc,sizeof(raw.dsc))) &&
 	        add("FECCaps",OSData::withBytes(raw.fec,sizeof(raw.fec))) &&
-	        (!raw.hasDprx || add("DprxFeatures",OSData::withBytes(&raw.dprxFeatures,1))) &&   // 0.0.29
+	        (!raw.hasDprx || add("DprxFeatures",OSData::withBytes(&raw.dprxFeatures,1))) &&
 	        add("CapturePhase",OSString::withCString("boot-after-edid"));
-	// 0.0.29 (HDR): the sink takes the colorimetry from a VSC SDP (DPCD 0x2210 bit 3) -> the bring-up kext may send BT.2020 there
+	// (HDR) the sink takes the colorimetry from a VSC SDP (DPCD 0x2210 bit 3) -> the bring-up kext may send BT.2020 there
 	hdrVscSink = raw.hasDprx && (raw.dprxFeatures & 0x08u);
 	FBLOG("dpcd: AUX%u DPRX features %s0x%02x: VSC SDP colorimetry %s", inst, raw.hasDprx ? "" : "(not read) ", raw.dprxFeatures,
 	      hdrVscSink ? "supported" : "not listed");
@@ -857,7 +857,7 @@ void RDNA4FB::probeEDID() {
 				sinkAuxInst = inst;
 				sinkAuxValid = true;
 				if(cacheAuxEDID(inst, edid)) {
-					// 0.0.48: the COMPLETE EDID next to the base block ("EDID,AUX<n>" stays 128 bytes: every reader of it expects that).
+					// The COMPLETE EDID next to the base block ("EDID,AUX<n>" stays 128 bytes: every reader of it expects that).
 					// The kernel driver builds the main monitor's own rate list from it (Navi48MainRates.h): with the base block alone a
 					// monitor whose high rates are in the extension listed 60 Hz only (GB-2717FF alone on DisplayPort, 4 Dec 2026).
 					snprintf(key, sizeof(key), "EDID,%s%u-Full", bus, inst);
@@ -1652,7 +1652,7 @@ void RDNA4FB::fireVBL(IOTimerEventSource *sender) {
 		sender->setTimeoutUS(__atomic_load_n(&vblPeriodUS, __ATOMIC_ACQUIRE));
 }
 
-static uint32_t rdna4_nvram_decimal(const char *name);   // 0.0.51: used by the diagnosis timer
+static uint32_t rdna4_nvram_decimal(const char *name);   // Used by the diagnosis timer
 void RDNA4FB::fireShmDbg(IOTimerEventSource *sender) {
 	shmDbgTicks++;
 	const StdFBShmem_t *sh = priv;
@@ -1840,8 +1840,8 @@ constexpr uint32_t kCursorPitchCode = 1;              // 0=64,1=128,2=256 px
 constexpr uint32_t kCursorBytes  = kCursorPixels * kCursorPixels * 4;
 } // namespace
 
-static uint32_t rdna4_nvram_decimal(const char *name);   // 0.0.50: defined with the boot switches below
-// 0.0.52: whether an NVRAM variable exists at all (rdna4_nvram_decimal answers 0 for both "0" and absent)
+static uint32_t rdna4_nvram_decimal(const char *name);   // Defined with the boot switches below
+// Whether an NVRAM variable exists at all (rdna4_nvram_decimal answers 0 for both "0" and absent)
 static bool rdna4_nvram_present(const char *name) {
 	bool present = false;
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
@@ -1850,7 +1850,7 @@ static bool rdna4_nvram_present(const char *name) {
 	}
 	return present;
 }
-// 0.0.52: the kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup 0.1.136 publishes "Navi48,CursorCm" = 1)
+// The kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup 0.1.136 publishes "Navi48,CursorCm" = 1)
 static bool rdna4_kernel_cursor_cm() {
 	OSDictionary *match = IOService::serviceMatching("Navi48Bringup");
 	if (!match) return false;
@@ -1862,7 +1862,7 @@ static bool rdna4_kernel_cursor_cm() {
 	k->release();
 	return ok;
 }
-// 0.0.54: the kernel driver's rate rounds compare the 4K front end with the GOP profile (CM_CONTROL = 1) before they pause this driver;
+// The kernel driver's rate rounds compare the 4K front end with the GOP profile (CM_CONTROL = 1) before they pause this driver;
 // with 0.0.52/0.0.53 the boot's 160 Hz round was refused (6 Dec 2026 14:13). Kernel 0.1.137 publishes Navi48,CursorCmHold (1 while a
 // rate operation runs). CM_BYPASS is cleared here only when the kernel driver is found and its hold is 0, or when that kernel has no such
 // property (older kernel: as 0.0.53). Kernel not registered yet (early boot) = not cleared.
@@ -1891,7 +1891,7 @@ void RDNA4FB::cursorCmFix() {
 	// Cleared only while the rest of the CM is the identity amdgpu leaves for an SDR RGB plane; amdgpu always runs with CM_BYPASS = 0.
 	const uint32_t ctl = regReadDmu(2, 0x0d67);
 	if (ctl == 0xFFFFFFFF || !(ctl & 1u)) return;
-	if (!rdna4_kernel_cm_may_clear()) {   // 0.0.54
+	if (!rdna4_kernel_cm_may_clear()) {
 		if (++curCmHeld <= 3u) FBLOG("cursor: CM_BYPASS kept on pipe 0: the kernel driver is not up yet or a rate operation is running");
 		return;
 	}
@@ -1908,7 +1908,7 @@ bool RDNA4FB::initHWCursor() {
 	    fbPhysBase == 0 || fbLength == 0)
 		return false;
 
-	// 0.0.18 (roadmap-4k160 H1, "no HDMI dependency"): with ONE display the hardware cursor is NOT offered to macOS.
+	// (roadmap-4k160 H1, "no HDMI dependency") with ONE display the hardware cursor is NOT offered to macOS.
 	// Measured 11 Nov 2026: with the second (HDMI) display present WindowServer hides this hardware cursor and draws the
 	// pointer into the frame itself (CURSOR0_0 control reads 0x..04 while the pointer is visible on this display). With this
 	// display ALONE it keeps the hardware cursor (thousands of setCursorState calls, visible = 1, registers correct), and under
@@ -1919,14 +1919,14 @@ bool RDNA4FB::initHWCursor() {
 	// with two displays nothing changes.
 	{
 		const uint32_t hpdY = regReadDmu(2, 0x28f7);
-		// 0.0.49: the HDMI monitor ALONE (its pin high, no DisplayPort pin 1..3 high: kernel 0.1.130 boots it as the main display) is
+		// The HDMI monitor ALONE (its pin high, no DisplayPort pin 1..3 high: kernel 0.1.130 boots it as the main display) is
 		// one display too. 0.0.48 offered the hardware cursor there and the desktop had no pointer (6 Dec 2026, XG27UCS on HDMI only).
 		const bool hdmiOnly = hpdY != 0xFFFFFFFF && ((hpdY >> 24) & 1u) != 0u && (hpdY & 0x00010101u) == 0u;
-		// 0.0.50 (6 Dec 2026, TRIAL, NVRAM rdna4-hwcur2=1, default off): offer the hardware cursor here too. Without it WindowServer draws
+		// (TRIAL, NVRAM rdna4-hwcur2=1, default off) offer the hardware cursor here too. Without it WindowServer draws
 		// the pointer into every frame: with Photoshop full screen on the 4K each pointer move re-composited the whole 6016x3384 window with
 		// its glass rim (400+ composites a second, the GPU 50-70 % busy, Photoshop felt laggy). Whether the sprite shows under the
 		// GPU-composited scanout with two DisplayPort monitors is what the trial finds out (11 Nov 2026 it did not, before the 160 Hz engine).
-		// 0.0.52 (6 Dec 2026): offered by default when the kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup >= 0.1.136 publishes
+		// Offered by default when the kernel driver clears CM_BYPASS on the cursor pipes (Navi48Bringup >= 0.1.136 publishes
 		// "Navi48,CursorCm" = 1): verified on two DisplayPort monitors at 160 Hz, pointer on both, Photoshop on the 4K smooth. The HDMI monitor
 		// alone is still excluded (not verified). NVRAM rdna4-hwcur2=1 = offer anyway (the old trial), rdna4-hwcur2=0 = never (0.0.51 behaviour).
 		const uint32_t hwcur2 = rdna4_nvram_present("rdna4-hwcur2") ? rdna4_nvram_decimal("rdna4-hwcur2") : 2u;
@@ -1938,7 +1938,7 @@ bool RDNA4FB::initHWCursor() {
 			FBLOG("cursor: one display by the old rule (hot-plug pins 0x%08x) but the hardware cursor IS offered to macOS (0.0.52)", hpdY);
 		if (!trialOffer && hpdY != 0xFFFFFFFF && (((hpdY >> 24) & 1u) == 0u || hdmiOnly)) {
 			hwCursorAutoPending = hwcur2 == 2u && !hdmiOnly && !kernelCm;   // 0.0.52b: asked again when macOS opens the display
-			// 0.0.19 (H2): still not offered to macOS, but the plane is armed all the same. The 160 Hz transition engine in the sibling
+			// (H2) still not offered to macOS, but the plane is armed all the same. The 160 Hz transition engine in the sibling
 			// driver takes this driver's cursor over for the transition (provider protocol: dpCursorCapable, the Begin check of the
 			// cursor registers); 0.0.18 left the plane unarmed here and the engine could never start with one display.
 			hwCursorOffered = false;
@@ -1993,7 +1993,7 @@ bool RDNA4FB::initHWCursor() {
 	cursorVram = reinterpret_cast<volatile uint32_t *>(cursorMap->getVirtualAddress());
 
 	cursorStage = static_cast<uint32_t *>(IOMalloc(kCursorBytes));
-	cursorScaled = static_cast<uint32_t *>(IOMalloc(kCursorBytes));   // 0.0.15
+	cursorScaled = static_cast<uint32_t *>(IOMalloc(kCursorBytes));
 	if (!cursorStage || !cursorScaled) {
 		if (cursorStage) { IOFree(cursorStage, kCursorBytes); cursorStage = nullptr; }
 		if (cursorScaled) { IOFree(cursorScaled, kCursorBytes); cursorScaled = nullptr; }
@@ -2050,8 +2050,8 @@ IOReturn RDNA4FB::setCursorImage(void *cursorImage) {
 }
 IOReturn RDNA4FB::setCursorImageBody(void *cursorImage) {
 	cursorAutoOffer();   // 0.0.52b
-	if (!hwCursorOffered) return kIOReturnUnsupported;   // 0.0.19: one display, macOS draws the pointer itself
-	if (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags) return kIOReturnUnsupported;   // 0.0.56: rotated: macOS draws the pointer
+	if (!hwCursorOffered) return kIOReturnUnsupported;   // One display, macOS draws the pointer itself
+	if (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags) return kIOReturnUnsupported;   // Rotated: macOS draws the pointer
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
 	n48fbw::Admission admission(dpWriters);
@@ -2079,10 +2079,10 @@ IOReturn RDNA4FB::setCursorImageBody(void *cursorImage) {
 	return loadCursorStage(w, h);
 }
 
-// 0.0.19: the image in cursorStage (w x h, tightly packed) into the store, the sprite slot and the cursor registers. The caller holds
+// The image in cursorStage (w x h, tightly packed) into the store, the sprite slot and the cursor registers. The caller holds
 // the provider lock and a writer admission (setCursorImage, seedHiddenCursor). The body is setCursorImage's, unchanged.
 IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
-	// 0.0.15 (roadmap-4k160 B2a): macOS draws larger than the panel -> the image arrives in drawing pixels; the cursor
+	// (roadmap-4k160 B2a) macOS draws larger than the panel -> the image arrives in drawing pixels; the cursor
 	// plane works in panel pixels. Scale it here, before it is stored or written (cursorscale.hpp). `pixels` is what the
 	// rest of this function uses.
 	const uint32_t *pixels = cursorStage;
@@ -2131,12 +2131,12 @@ IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
 		      opaqueVal == vramVal ? "(match)" : "(MISMATCH - aperture wrong)");
 	}
 
-	cursorCmFix();   // 0.0.52
+	cursorCmFix();
 	uint64_t spriteAddr = hwCursorTest ? scanoutMcAddr : cursorMcAddr;
 	regWriteDmu(2, kCurAddrHigh, static_cast<uint32_t>(spriteAddr >> 32) & 0xffff);
 	regWriteDmu(2, kCurAddr, static_cast<uint32_t>(spriteAddr));
 	regWriteDmu(2, kCurSize, h | (w << 16));
-	curLastW = w; curLastH = h;   // 0.0.44
+	curLastW = w; curLastH = h;
 	// setCursorState receives hotspot-adjusted top-left coords, so the
 	// hardware hotspot stays zero.
 	regWriteDmu(2, kCurHotSpot, 0);
@@ -2175,7 +2175,7 @@ IOReturn RDNA4FB::loadCursorStage(uint32_t w, uint32_t h) {
 	return kIOReturnSuccess;
 }
 
-// 0.0.19 (H2): one display. macOS is not offered the hardware cursor, so nobody ever loads an image; the transition engine's
+// (H2) one display. macOS is not offered the hardware cursor, so nobody ever loads an image; the transition engine's
 // admission needs a valid cursor store and matching registers all the same. One blank 64 x 64 image, hidden, at (0, 0).
 void RDNA4FB::seedHiddenCursor() {
 	if (!dpProtocolLock || !dpCursorStore || !hwCursorReady || !cursorStage) return;
@@ -2194,14 +2194,14 @@ void RDNA4FB::seedHiddenCursor() {
 
 IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	curStateAll++; curStateLastVis = visible ? 1u : 0u;
-	if (!hwCursorOffered) return kIOReturnUnsupported;   // 0.0.19: one display, macOS draws the pointer itself
+	if (!hwCursorOffered) return kIOReturnUnsupported;   // One display, macOS draws the pointer itself
 	if (!dpProtocolLock || !dpCursorStore) return kIOReturnNotReady;
 	DpProviderLock locked(dpProtocolLock);
 	n48fbw::Admission admission(dpWriters);
 	if ((!admission && !dpWriters.held()) || !dpCursorIngress()) { curBusy++; return kIOReturnBusy; }
 	if (!hwCursorReady) { curNotReady++;
 		return kIOReturnUnsupported; }
-	// 0.0.56: rotated: the hardware pointer goes off once (macOS draws its own pointer); the position is not used
+	// Rotated: the hardware pointer goes off once (macOS draws its own pointer); the position is not used
 	if (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags) {
 		(void)dpCursorStore->position(x, y, false);   // the 160 Hz engine (sibling) reads the store: hidden there too
 		if (!dpWriters.held() && (hwCursorVisible || (regReadDmu(2, kCmCur0Control) & 1u))) {
@@ -2212,7 +2212,7 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 		return kIOReturnUnsupported;
 	}
 
-	// 0.0.15: the position arrives in drawing pixels; everything below works in panel pixels (cursorscale.hpp)
+	// The position arrives in drawing pixels; everything below works in panel pixels (cursorscale.hpp)
 	{
 		const rdna4cursor::Ratio cursorRatio = cursorDrawRatio();
 		if (rdna4cursor::scaling(cursorRatio)) {
@@ -2222,18 +2222,18 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	}
 
 	if (!dpCursorStore->position(x, y, visible)) return kIOReturnError;
-	// 0.0.43: the visibility macOS asked for is remembered also while the sibling's 160 Hz engine holds the writers. Until 0.0.42 it was
+	// The visibility macOS asked for is remembered also while the sibling's 160 Hz engine holds the writers. Until 0.0.42 it was
 	// not, so after a handback or a system wake this driver believed an old value, never wrote the enable again (visibility "unchanged")
 	// and wrote a stale enable bit with each new cursor image: no pointer on the 4K after a wake (30 Nov 2026).
 	if (dpWriters.held()) { hwCursorVisible = visible; curHeldCalls++; return kIOReturnSuccess; } // immutable image copied by sibling
 
-	// 0.0.44: VERIFY AND REPAIR. After a system wake the kernel driver puts back only part of this plane (address, size, the two
+	// VERIFY AND REPAIR. After a system wake the kernel driver puts back only part of this plane (address, size, the two
 	// controls); twice the pointer was gone on the second wake of a boot although those read as written (30 Nov 2026). Whatever this
 	// driver programmed with the last image is compared with the hardware, at most twice a second, and written again when it differs.
 	{
 		uint64_t nowAbs = 0; clock_get_uptime(&nowAbs);
 		uint64_t nowNs = 0; absolutetime_to_nanoseconds(nowAbs, &nowNs);
-		if (nowNs - curCmAbs > 500000000ull) { curCmAbs = nowNs; cursorCmFix(); }   // 0.0.52
+		if (nowNs - curCmAbs > 500000000ull) { curCmAbs = nowNs; cursorCmFix(); }
 		if (cursorCtlBase && curLastW && curLastH && nowNs - curRepairAbs > 500000000ull) {
 			const uint64_t spriteAddr = hwCursorTest ? scanoutMcAddr : cursorMcAddr;
 			const uint32_t aLo = regReadDmu(2, kCurAddr), aHi = regReadDmu(2, kCurAddrHigh), sz = regReadDmu(2, kCurSize);
@@ -2287,7 +2287,7 @@ IOReturn RDNA4FB::setCursorState(SInt32 x, SInt32 y, bool visible) {
 	// Only touch the double-buffered control registers on visibility
 	// changes — rewriting them every move re-arms UPDATE_PENDING and hides
 	// whether latching ever completes.
-	// 0.0.43: also when the hardware disagrees with the request (a wake restores the registers of the working state before the sleep,
+	// Also when the hardware disagrees with the request (a wake restores the registers of the working state before the sleep,
 	// a 160 Hz handback leaves the old engine's state): one read of each enable bit per call.
 	const bool hwOn = ((regReadDmu(2, kCurControl) & 1u) != 0u) && ((regReadDmu(2, kCmCur0Control) & 1u) != 0u);
 	if (visible != hwCursorVisible || visible != hwOn) {
@@ -2335,13 +2335,13 @@ void RDNA4FB::initForPM() {
 	// system sleep would come back to a black screen. Veto system sleep from
 	// every state until native mode setting exists. Display sleep (doze) is
 	// unaffected.
-	// 0.0.37 (S3 step 0, platform check): the kernel driver 0.1.11 publishes "Navi48,S3Probe" on the PCI device in the ONE boot in
+	// (S3 step 0, platform check) the kernel driver 0.1.11 publishes "Navi48,S3Probe" on the PCI device in the ONE boot in
 	// which it does not attach (NVRAM navi48-s3probe=1, disarmed by that driver before it publishes). Only then: no system sleep
 	// veto, no idle sleep assertion, and the display power path does nothing (after S3 the card is not set up again by anybody, so
 	// nothing is written to it on the way back; a black screen after the wake is EXPECTED in that boot). NVRAM is deliberately not
 	// read here: without that property (every normal boot, any older kernel driver) this is exactly 0.0.36.
 	const bool s3probe = pciDevice && pciDevice->getProperty("Navi48,S3Probe") != nullptr;
-	// 0.0.38 (S3 resume, R2): "Navi48,S3Resume" = the kernel driver brings the card back after a system sleep itself in this boot
+	// (S3 resume, R2) "Navi48,S3Resume" = the kernel driver brings the card back after a system sleep itself in this boot
 	// (NVRAM navi48-s3=1, one boot). Then: no system sleep veto and no idle sleep assertion, the display power path stays as it is.
 	const bool s3resume = !s3probe && pciDevice && pciDevice->getProperty("Navi48,S3Resume") != nullptr;
 	if (!s3probe && !s3resume)
@@ -2365,13 +2365,13 @@ void RDNA4FB::initForPM() {
 		return;
 	}
 	if (s3resume) {
-		s3ResumeBoot = true;      // 0.0.39
+		s3ResumeBoot = true;
 		setProperty("RDNA4,S3Resume", "no system sleep veto, no idle sleep assertion: the kernel driver brings the card back after the wake (this boot only)");
 		FBLOG("power: S3 RESUME boot: registered power states WITHOUT the system sleep veto; no idle sleep assertion");
 		return;
 	}
 	FBLOG("power: registered power states (doze-only, system sleep vetoed)");
-	// 0.0.36: no IDLE sleep either. With only the veto above macOS still STARTS an idle sleep when the sleep timer fires (pmset sleep,
+	// No IDLE sleep either. With only the veto above macOS still STARTS an idle sleep when the sleep timer fires (pmset sleep,
 	// 10 min): the machine stays on, but in the reduced state without the graphics capability ("PMRD: sleep reason Idle Sleep ...
 	// ON_STATE->ON_STATE, f->9"), and the way back ("9->f") left the main display without a picture and the second one crawling -
 	// twice on the reference machine (24 Nov 07:57, 25 Nov 04:16), both ended in a reset. A display sleep alone comes back fine.
@@ -2461,7 +2461,7 @@ void RDNA4FB::probeMemSize() {
 // IOService
 // ---------------------------------------------------------------------------
 
-// 0.0.26: the boot-args of the RX 9070 XT's proven set that this driver reads are built in, like the kernel driver's (0.0.991):
+// The boot-args of the RX 9070 XT's proven set that this driver reads are built in, like the kernel driver's:
 // an absent rdna4-vbl / rdna4-hwcursor / rdna4-curmode takes the proven value when the card is a Navi 48 (1002:7550 / 7551) and
 // boot-arg navi48-nodefaults is not set. A boot-arg that is present always wins. (rdna4-off's proven value is 0 = absent.)
 static bool rdna4_navi48_defaults(IOService *provider) {
@@ -2472,7 +2472,7 @@ static bool rdna4_navi48_defaults(IOService *provider) {
 	const uint32_t id = pci->configRead32(kIOPCIConfigVendorID);
 	return (id & 0xFFFFu) == 0x1002u && ((id >> 16) == 0x7550u || (id >> 16) == 0x7551u);
 }
-// 0.0.33: a small decimal from NVRAM (absent / not a number = 0)
+// A small decimal from NVRAM (absent / not a number = 0)
 static uint32_t rdna4_nvram_decimal(const char *name) {
 	uint32_t v = 0; bool ok = false;
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
@@ -2489,7 +2489,7 @@ static uint32_t rdna4_nvram_decimal(const char *name) {
 	}
 	return ok ? v : 0u;
 }
-// 0.0.33: HiDPI (drawing sizes) is offered by default on every RDNA4 card this driver drives (0x7590 = RX 9060 XT too) and for any monitor;
+// HiDPI (drawing sizes) is offered by default on every RDNA4 card this driver drives (0x7590 = RX 9060 XT too) and for any monitor;
 // unlike the other defaults it changes nothing on the link or the timing. navi48-nodefaults=1 or rdna4-hidpi=0 still turn it off.
 static bool rdna4_hidpi_default(IOService *provider) {
 	uint32_t off = 0;
@@ -2499,7 +2499,7 @@ static bool rdna4_hidpi_default(IOService *provider) {
 	const uint32_t id = pci->configRead32(kIOPCIConfigVendorID);
 	return (id & 0xFFFFu) == 0x1002u && ((id >> 16) == 0x7550u || (id >> 16) == 0x7551u || (id >> 16) == 0x7590u);
 }
-// 0.0.60: HDR is keyed on the MONITOR, never on the card (hdrcaps.hpp): the built-in HDR default (everything but the 10-bit desktop, whose own
+// HDR is keyed on the MONITOR, never on the card (hdrcaps.hpp): the built-in HDR default (everything but the 10-bit desktop, whose own
 // gate stays with the Navi 48 defaults) also on the RX 9060 XT. A monitor without an HDR block gets exactly what it got before.
 static bool rdna4_hdr_default(IOService *provider) { return rdna4_navi48_defaults(provider) || rdna4_hidpi_default(provider); }
 static bool rdna4_arg(IOService *provider, const char *name, uint32_t *value, uint32_t proven) {
@@ -2578,10 +2578,10 @@ bool RDNA4FB::start(IOService *provider) {
 	}
 
 	uint32_t vbl = 0;
-	if (rdna4_arg(provider, "rdna4-vbl", &vbl, 1u) && vbl != 0)   // 0.0.26: built-in default
+	if (rdna4_arg(provider, "rdna4-vbl", &vbl, 1u) && vbl != 0)   // Built-in default
 		vblRequested = true;
 
-	// 0.0.5 (roadmap-4k160): the refresh label. macOS reads the mode information once, when WindowServer opens the
+	// (roadmap-4k160) the refresh label. macOS reads the mode information once, when WindowServer opens the
 	// framebuffer, and never again without a connection change; so after the later 60 -> 160 transition System
 	// Settings kept saying 60 Hz although the frame clock applications see is 160. With NVRAM rdna4-label-hz=160 the
 	// one mode is labelled 160 Hz from the start. Absent / any other value: exactly the 0.0.4 behaviour.
@@ -2609,7 +2609,7 @@ bool RDNA4FB::start(IOService *provider) {
 		if (dpLabelMilliHz)
 			FBLOG("start: refresh label fixed at 160 Hz (NVRAM rdna4-label-hz); timing unchanged");
 	}
-	// 0.0.7 (roadmap-4k160 B1): macOS gets the EDID's base block only, so the display is a monitor (physical size known, no
+	// (roadmap-4k160 B1) macOS gets the EDID's base block only, so the display is a monitor (physical size known, no
 	// "television" flag). NVRAM rdna4-edid-full=1 (or boot-arg rdna4-edid-full=1) keeps the raw EDID as in 0.0.6.
 	{
 		uint32_t full = 0;
@@ -2633,9 +2633,9 @@ bool RDNA4FB::start(IOService *provider) {
 		FBLOG("start: EDID for macOS: %s", edidFull ? "raw (rdna4-edid-full=1)" : "base block only, built when the display asks for it");
 	}
 
-	// 0.0.27 (HDR stage 1): NVRAM / boot-arg rdna4-hdr = a decimal bit mask (hdrcaps.hpp kSw*). 0: nothing of the HDR code runs (the
+	// (HDR stage 1) NVRAM / boot-arg rdna4-hdr = a decimal bit mask (hdrcaps.hpp kSw*). 0: nothing of the HDR code runs (the
 	// 0.0.26 behaviour). HDR is offered only for a monitor whose EDID has the ST 2084 HDR block.
-	// 0.0.31: absent everywhere = 127 (HDR offered, HDR + VSC packets sent; no 10-bit desktop), so HDR needs no boot-arg and no NVRAM
+	// Absent everywhere = 127 (HDR offered, HDR + VSC packets sent; no 10-bit desktop), so HDR needs no boot-arg and no NVRAM
 	// variable and survives a Reset NVRAM; an explicit rdna4-hdr=0 still turns it off, 255 adds the 10-bit desktop.
 	{
 		uint32_t hdr = 0; bool hdrSet = PE_parse_boot_argn("rdna4-hdr", &hdr, sizeof(hdr));
@@ -2655,9 +2655,9 @@ bool RDNA4FB::start(IOService *provider) {
 				options->release();
 			}
 		}
-		const bool hdrDefault = !hdrSet && rdna4_hdr_default(provider);   // 0.0.60: every RDNA4 card (before: only where the other defaults apply)
+		const bool hdrDefault = !hdrSet && rdna4_hdr_default(provider);   // Every RDNA4 card (before: only where the other defaults apply)
 		if (hdrDefault) hdr = rdna4hdr::kSwDefault;
-		// 0.0.55: the 10-bit desktop gate. NVRAM / boot-arg rdna4-10bit: absent = on where the Navi 48 defaults apply, 0 = off, else on.
+		// The 10-bit desktop gate. NVRAM / boot-arg rdna4-10bit: absent = on where the Navi 48 defaults apply, 0 = off, else on.
 		{
 			uint32_t b10 = 0; bool b10Set = PE_parse_boot_argn("rdna4-10bit", &b10, sizeof(b10));
 			if (!b10Set) {
@@ -2678,7 +2678,7 @@ bool RDNA4FB::start(IOService *provider) {
 			if (fb30Gate && hdrDefault) hdr |= rdna4hdr::kSw10Bit;
 			setProperty("RDNA4,10BitGate", fb30Gate ? (b10Set ? "on (rdna4-10bit)" : "on (built-in default)") : (b10Set ? "off (rdna4-10bit=0)" : "off (not a Navi 48 default card)"));
 		}
-		// 0.0.56: the rotation gate. NVRAM / boot-arg rdna4-rotate: absent = on where the Navi 48 defaults apply, 0 = off, else on.
+		// The rotation gate. NVRAM / boot-arg rdna4-rotate: absent = on where the Navi 48 defaults apply, 0 = off, else on.
 		{
 			uint32_t rv = 0; bool rSet = PE_parse_boot_argn("rdna4-rotate", &rv, sizeof(rv));
 			if (!rSet) {
@@ -2697,7 +2697,7 @@ bool RDNA4FB::start(IOService *provider) {
 			rotGate = rSet ? (rv != 0u ? 1u : 0u) : (rdna4_navi48_defaults(provider) ? 1u : 0u);
 			setProperty("RDNA4,RotateGate", rotGate ? (rSet ? "on (rdna4-rotate)" : "on (built-in default)") : (rSet ? "off (rdna4-rotate=0)" : "off (not a Navi 48 default card)"));
 			if (rotGate) rotPublishProbe();
-			// 0.0.58: Variable modes, same rule as the rotation gate (rdna4-vrr=0 turns them off)
+			// Variable modes, same rule as the rotation gate (rdna4-vrr=0 turns them off)
 			uint32_t vv = 0; bool vSet = PE_parse_boot_argn("rdna4-vrr", &vv, sizeof(vv));
 			if (!vSet) {
 				if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
@@ -2725,9 +2725,9 @@ bool RDNA4FB::start(IOService *provider) {
 		setProperty("RDNA4,HDRSwitch", text);
 	}
 
-	// 0.0.10 (roadmap-4k160 A1a): the two-mode list, opt-in (NVRAM or boot-arg rdna4-modes=1). Absent: one mode, as in 0.0.9.
+	// (roadmap-4k160 A1a) the two-mode list, opt-in (NVRAM or boot-arg rdna4-modes=1). Absent: one mode, as in 0.0.9.
 	{
-		// 0.0.25: absent everywhere = 3 (four modes), so a Reset NVRAM no longer takes the 120 / 144 / 160 Hz modes away; an explicit
+		// Absent everywhere = 3 (four modes), so a Reset NVRAM no longer takes the 120 / 144 / 160 Hz modes away; an explicit
 		// rdna4-modes=0 (NVRAM or boot-arg) still asks for the single mode.
 		uint32_t modes = 0; bool modesSet = PE_parse_boot_argn("rdna4-modes", &modes, sizeof(modes));
 		if (!modes) {
@@ -2746,17 +2746,17 @@ bool RDNA4FB::start(IOService *provider) {
 				options->release();
 			}
 		}
-		if (!modesSet && rdna4_navi48_defaults(provider)) modes = 3u;   // 0.0.26: the default only on the proven Navi 48
-		dpModesRequested = (modes >= 1 && modes <= 3) ? modes : 0;   // 0.0.12: 2 = with the 120 Hz mode; 0.0.13: 3 = with 120 and 144
+		if (!modesSet && rdna4_navi48_defaults(provider)) modes = 3u;   // The default only on the proven Navi 48
+		dpModesRequested = (modes >= 1 && modes <= 3) ? modes : 0;   // 2 = with the 120 Hz mode; 0.0.13: 3 = with 120 and 144
 		FBLOG("start: mode list: %s", dpModesRequested == 3 ? "four modes requested (rdna4-modes=3); decided when macOS first asks" :
 		      dpModesRequested == 2 ? "three modes requested (rdna4-modes=2); decided when macOS first asks" :
 		      dpModesRequested ? "two modes requested (rdna4-modes=1); decided when macOS first asks" : "one mode (as before)");
 	}
 
-	// 0.0.14 (roadmap-4k160 B2a-0): the extra drawing size, opt-in (NVRAM or boot-arg rdna4-hidpi=1). Its aperture memory is
+	// (roadmap-4k160 B2a-0) the extra drawing size, opt-in (NVRAM or boot-arg rdna4-hidpi=1). Its aperture memory is
 	// allocated here, once; without it the size is never published.
 	{
-		// 0.0.25: absent everywhere = 2 (all three drawing sizes = the scaled HiDPI list); an explicit rdna4-hidpi=0 still turns it off.
+		// Absent everywhere = 2 (all three drawing sizes = the scaled HiDPI list); an explicit rdna4-hidpi=0 still turns it off.
 		uint32_t hidpi = 0; bool hidpiSet = PE_parse_boot_argn("rdna4-hidpi", &hidpi, sizeof(hidpi));
 		if (!hidpi) {
 			if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
@@ -2774,19 +2774,19 @@ bool RDNA4FB::start(IOService *provider) {
 				options->release();
 			}
 		}
-		if (!hidpiSet && rdna4_navi48_defaults(provider)) hidpi = 2u;   // 0.0.26: the default only on the proven Navi 48
-		if (!hidpiSet && rdna4_hidpi_default(provider)) hidpi = 2u;     // 0.0.33: and on every other RDNA4 card we drive (RX 9060 XT), for any monitor
-		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 0.0.17: 1 = 5120 x 2880 only, 2 = all three sizes
+		if (!hidpiSet && rdna4_navi48_defaults(provider)) hidpi = 2u;   // The default only on the proven Navi 48
+		if (!hidpiSet && rdna4_hidpi_default(provider)) hidpi = 2u;     // And on every other RDNA4 card we drive (RX 9060 XT), for any monitor
+		dpHiDpiRequested = (hidpi == 1 || hidpi == 2) ? hidpi : 0u;   // 1 = 5120 x 2880 only, 2 = all three sizes
 		mainSwitch = rdna4_nvram_decimal("navi48-mainrates") == 1u ? 1u : 0u;
-		// 0.0.45: on by default on the RX 9060 XT (1002:7590), as the bring-up kext's half has been since kernel 0.1.93; the list appears
+		// On by default on the RX 9060 XT (1002:7590), as the bring-up kext's half has been since kernel 0.1.93; the list appears
 		// only when the kext hands over a table of >= 2 rates. NVRAM navi48-nomainrates=1 = off (the kext's own switch-off name).
-		// 0.0.46: ... and on every other RDNA4 card (kernel 0.1.108): an unqualified monitor on an RX 9070 XT listed ONE mode and no refresh rate
+		// ... and on every other RDNA4 card: an unqualified monitor on an RX 9070 XT listed ONE mode and no refresh rate
 		// menu (XFX RX 9070 XT + LG 2560 x 1440 144 Hz, 4 Dec 2026). The qualified monitor is not touched (OpTable is refused for it below).
-		if (!mainSwitch && rdna4_nvram_decimal("navi48-nomainrates") != 1u) mainSwitch = 1u;   // 0.0.33: the unqualified monitor's own rates (the bring-up kext's table)
+		if (!mainSwitch && rdna4_nvram_decimal("navi48-nomainrates") != 1u) mainSwitch = 1u;   // The unqualified monitor's own rates (the bring-up kext's table)
 	}
 
 	uint32_t hwcur = 0;
-	if (rdna4_arg(provider, "rdna4-hwcursor", &hwcur, 1u) && hwcur != 0) {   // 0.0.26: built-in default
+	if (rdna4_arg(provider, "rdna4-hwcursor", &hwcur, 1u) && hwcur != 0) {   // Built-in default
 		hwCursorRequested = true;
 		uint32_t cmode = 0;
 		if (rdna4_arg(provider, "rdna4-curmode", &cmode, 2u) &&
@@ -2800,10 +2800,10 @@ bool RDNA4FB::start(IOService *provider) {
 		return false;
 	}
 
-	// 0.0.34: the drawing sizes and their aperture need the PANEL size, known only from here on (0.0.33 sized them before
+	// The drawing sizes and their aperture need the PANEL size, known only from here on (0.0.33 sized them before
 	// captureConsoleInfo(): fbWidth was 0, so no aperture and no HiDPI sizes at all, also on the qualified 4K monitor).
 	{
-		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // 0.0.33: the steps of THIS panel (used when the monitor is not the qualified one); 0.0.47: below 3840 wide the plain smaller resolutions
+		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // The steps of THIS panel (used when the monitor is not the qualified one); 0.0.47: below 3840 wide the plain smaller resolutions
 		if (genSizes.count) {
 			char t[160]; size_t at = 0; t[0] = 0;
 			for (unsigned i = 0; i < genSizes.count && at < sizeof(t); ++i)
@@ -2811,10 +2811,10 @@ bool RDNA4FB::start(IOService *provider) {
 			FBLOG("start: drawing sizes of this %u x %u panel (any monitor): %s", (unsigned)fbWidth, (unsigned)fbHeight, t);
 		}
 		if (dpHiDpiRequested) {
-			rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // 0.0.17: one aperture, sized for the largest PUBLISHED drawing size
-			if (fbWidth != 3840u || fbHeight != 2160u) big = rdna4modes::Size{0u, 0u};   // 0.0.33: the fixed table is only ever published for a 3840 x 2160 panel
+			rdna4modes::Size big = rdna4modes::draw_size(rdna4modes::wanted_sizes(dpHiDpiRequested));   // One aperture, sized for the largest PUBLISHED drawing size
+			if (fbWidth != 3840u || fbHeight != 2160u) big = rdna4modes::Size{0u, 0u};   // The fixed table is only ever published for a 3840 x 2160 panel
 			const rdna4hidpi::Size gen = dpHiDpiRequested == 1u && genSizes.count ? genSizes.size[0] : rdna4hidpi::largest(genSizes);
-			if ((uint64_t)gen.width * gen.height > (uint64_t)big.width * big.height) big = rdna4modes::Size{gen.width, gen.height};   // 0.0.33
+			if ((uint64_t)gen.width * gen.height > (uint64_t)big.width * big.height) big = rdna4modes::Size{gen.width, gen.height};
 			const vm_size_t bytes = static_cast<vm_size_t>(big.width) * big.height * 4u;
 			if (bytes) drawAperture = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIOMemoryKernelUserShared | kIODirectionInOut, bytes, page_size);
 			if (drawAperture) bzero(drawAperture->getBytesNoCopy(), bytes);
@@ -2833,11 +2833,11 @@ bool RDNA4FB::start(IOService *provider) {
 	const bool proCard = (vd >> 16) == 0x7551, n44Card = (vd >> 16) == 0x7590;   // UNI: 0x7590 = Navi 44
 	const char *model = proCard ? kModelPro : n44Card ? kModel9060 : kModelXT;
 	const unsigned int modelLen = (unsigned int)(proCard ? sizeof kModelPro : n44Card ? sizeof kModel9060 : sizeof kModelXT);
-	// 0.0.20: "model" on the PCI device is DATA on a Mac (<"AMD Radeon ...">, NUL-terminated), not a string. Applications read it with
+	// "model" on the PCI device is DATA on a Mac (<"AMD Radeon ...">, NUL-terminated), not a string. Applications read it with
 	// CFData calls: Geekbench 7 threw "-[__NSCFString bytes]: unrecognized selector" in OSXSystem::gpu_models() before showing a window.
 	if (OSData *md = OSData::withBytes(model, modelLen)) { pciDevice->setProperty("model", md); md->release(); }
 	setProperty("GPU,Variant", model);
-	// 0.0.21: this node's own "model" came from the personality in Info.plist ("AMD Radeon RX 9070 Series", one string for both device
+	// This node's own "model" came from the personality in Info.plist ("AMD Radeon RX 9070 Series", one string for both device
 	// IDs). System Information builds its GPU entry's model from it and looks for the Metal device BY THAT NAME (SPDisplaysReporter
 	// compares -[MTLDevice name] with it before it asks supportsFamily:), so "Metal Support" never appeared: the Metal device is named
 	// after the precise card. Same call and same string as the line above: no new import.
@@ -2882,14 +2882,14 @@ bool RDNA4FB::start(IOService *provider) {
 	}
 
 	dpWriters.ready();
-	if (hwCursorReady && !hwCursorOffered) seedHiddenCursor();   // 0.0.19 (H2)
+	if (hwCursorReady && !hwCursorOffered) seedHiddenCursor();   // H2
 	FBLOG("started");
 	return true;
 }
 
 void RDNA4FB::stop(IOService *provider) {
 	FBLOG("stop");
-	if (idleSleepAssertion) {   // 0.0.36
+	if (idleSleepAssertion) {
 		if (IOPMrootDomain *root = getPMRootDomain()) (void)root->releasePMAssertion(idleSleepAssertion);
 		idleSleepAssertion = 0;
 	}
@@ -2910,7 +2910,7 @@ void RDNA4FB::stop(IOService *provider) {
 		vblTimer->release();
 		vblTimer = nullptr;
 	}
-	if (shmDbgTimer) {   // 0.0.51
+	if (shmDbgTimer) {
 		shmDbgTimer->cancelTimeout();
 		if (getWorkLoop())
 			getWorkLoop()->removeEventSource(shmDbgTimer);
@@ -2921,7 +2921,7 @@ void RDNA4FB::stop(IOService *provider) {
 	// can reference it. Forced stop closes all guards; resources stay pinned.
 	if (!drained) { super::stop(provider); return; }
 	hwCursorReady = false;
-	if (cursorScaled) {   // 0.0.15
+	if (cursorScaled) {
 		IOFree(cursorScaled, kCursorBytes);
 		cursorScaled = nullptr;
 	}
@@ -2946,7 +2946,7 @@ void RDNA4FB::stop(IOService *provider) {
 void RDNA4FB::free() {
 	// A held/closing transaction has an explicit self-retain in stop/Begin.
 	if (dpCursorStore) { delete dpCursorStore; dpCursorStore = nullptr; }
-	if (drawAperture) { drawAperture->release(); drawAperture = nullptr; }   // 0.0.14
+	if (drawAperture) { drawAperture->release(); drawAperture = nullptr; }
 	if (dpProtocolLock) { IOLockFree(dpProtocolLock); dpProtocolLock = nullptr; }
 	super::free();
 }
@@ -2984,9 +2984,9 @@ bool RDNA4FB::isConsoleDevice() {
 IODeviceMemory *RDNA4FB::getApertureRange(IOPixelAperture aperture) {
 	if (aperture != kIOFBSystemAperture)
 		return nullptr;
-	// 0.0.14 (roadmap-4k160 B2a-0): the extra drawing size is larger than the firmware framebuffer; its aperture is our own
+	// (roadmap-4k160 B2a-0) the extra drawing size is larger than the firmware framebuffer; its aperture is our own
 	// buffer (an IOMemoryDescriptor like IODeviceMemory, which adds no members; the caller only maps it).
-	if (drawAperture && modeSizes() && rdna4modes::size_index(__atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE)) >= 1u) {   // 0.0.16: any extra size
+	if (drawAperture && modeSizes() && rdna4modes::size_index(__atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE)) >= 1u) {   // Any extra size
 		drawAperture->retain();
 		return reinterpret_cast<IODeviceMemory *>(drawAperture);
 	}
@@ -3013,11 +3013,11 @@ const char *RDNA4FB::getPixelFormats() {
 	// NUL-separated, double-NUL terminated list. IO32BitDirectPixels is a
 	// string literal macro from IOGraphicsTypes.h.
 	static const char formats[] = IO32BitDirectPixels "\0";
-	static const char formats30[] = IO32BitDirectPixels "\0" kIO30BitDirectPixels "\0";   // 0.0.55: depth index 1 = ARGB2101010
+	static const char formats30[] = IO32BitDirectPixels "\0" kIO30BitDirectPixels "\0";   // Depth index 1 = ARGB2101010
 	return allow30() ? formats30 : formats;
 }
 
-// 0.0.10 (roadmap-4k160 A1a): decided once, at the first question about the mode list (the EDID has long been read by then;
+// (roadmap-4k160 A1a) decided once, at the first question about the mode list (the EDID has long been read by then;
 // start() cannot decide it, the cache is still empty there). Never changes afterwards.
 unsigned RDNA4FB::modeLevel() {
 	uint32_t state = __atomic_load_n(&dpModesState, __ATOMIC_ACQUIRE);
@@ -3036,7 +3036,7 @@ unsigned RDNA4FB::modeLevel() {
 	return state - 1u;
 }
 bool RDNA4FB::twoModes() { return modeLevel() != 0u; }
-// 0.0.15: panel / drawing ratio of the mode macOS selected (1/1 for the panel's own size and whenever sizes are not published)
+// Panel / drawing ratio of the mode macOS selected (1/1 for the panel's own size and whenever sizes are not published)
 rdna4cursor::Ratio RDNA4FB::cursorDrawRatio() {
 	if (!drawAperture || !modeSizes()) return rdna4cursor::Ratio{1, 1};
 	const uint32_t index = rdna4modes::size_index(__atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE));
@@ -3047,17 +3047,17 @@ rdna4cursor::Ratio RDNA4FB::cursorDrawRatio() {
 unsigned RDNA4FB::modeSizes() {
 	const unsigned level = modeLevel();
 	if (level) return rdna4modes::sizes(dpHiDpiRequested, level, drawAperture != nullptr);   // the qualified monitor: exactly 0.0.32
-	// 0.0.33: any other monitor: the steps of its panel (src/hidpigen.hpp), one with rdna4-hidpi=1, all with 2 (the default)
+	// Any other monitor: the steps of its panel (src/hidpigen.hpp), one with rdna4-hidpi=1, all with 2 (the default)
 	if (!drawAperture || !dpHiDpiRequested || !genSizes.count) return 0u;
 	return dpHiDpiRequested == 1u ? 1u : genSizes.count;
 }
-// 0.0.33: the drawing size of a size index for THIS monitor (index 0 = the panel)
+// The drawing size of a size index for THIS monitor (index 0 = the panel)
 rdna4modes::Size RDNA4FB::drawSizeOf(uint32_t index) {
 	if (modeLevel()) return rdna4modes::draw_size(index);   // the qualified 3840 x 2160 monitor: the fixed table, exactly 0.0.32
 	const rdna4hidpi::Size s = rdna4hidpi::at(genSizes, fbWidth, fbHeight, index);
 	return rdna4modes::Size{s.width, s.height};
 }
-// 0.0.33 (Navi48MainRates.h): the unqualified monitor's own rates. Never for the qualified monitor (its fixed list stays exactly 0.0.32's).
+// (Navi48MainRates.h) the unqualified monitor's own rates. Never for the qualified monitor (its fixed list stays exactly 0.0.32's).
 bool RDNA4FB::mainList() { return mainSwitch && __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE) >= 2u && modeLevel() == 0u; }
 const n48mainrates::Row *RDNA4FB::mainRow(uint32_t rateId) {
 	const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE);
@@ -3077,7 +3077,7 @@ bool RDNA4FB::mainKnown(uint32_t id) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.27 — HDR stage 1 (src/hdrcaps.hpp): capability only, nothing on the link changes
+// HDR stage 1 (src/hdrcaps.hpp): capability only, nothing on the link changes
 // ---------------------------------------------------------------------------
 
 // force = a mode-list path (decide now, whatever the cache holds); otherwise the decision waits for a COMPLETE EDID cache.
@@ -3096,7 +3096,7 @@ uint32_t RDNA4FB::hdrDecide(bool force) {
 			memcpy(hdrEdid, view, sizeof(hdrEdid));   // identical bytes from any racer; written before the state is published
 			decided = 3u;
 		}
-		// 0.0.28: the HDR static metadata packet, from this monitor's own EDID (chromaticity + the HDR block's luminance)
+		// The HDR static metadata packet, from this monitor's own EDID (chromaticity + the HDR block's luminance)
 		n48dphdr::Meta meta{};
 		if (n48dphdr::meta_from_edid(edidData, rdna4hdr::max_nits(sink.maxLum), rdna4hdr::max_nits(sink.maxAvg), sink.minLum, &meta)) {
 			n48dphdr::build(meta, hdrSdp);
@@ -3114,7 +3114,7 @@ uint32_t RDNA4FB::hdrDecide(bool force) {
 	         (unsigned)sink.colorimetry, (unsigned)sink.bt2020rgb, (unsigned)hdrSwitch);
 	FBLOG("hdr: %s", text);
 	setProperty("RDNA4,HDR", text);
-	if (hdrSdpOk) setProperty("RDNA4,HDRPacket", hdrSdp, static_cast<unsigned>(sizeof(hdrSdp)));   // 0.0.28
+	if (hdrSdpOk) setProperty("RDNA4,HDRPacket", hdrSdp, static_cast<unsigned>(sizeof(hdrSdp)));
 	if (edidLen >= 128 && edidLen <= 1024) setProperty("RDNA4,EDIDRaw", edidData, static_cast<unsigned>(edidLen));
 	if (decided >= 2u && (hdrSwitch & rdna4hdr::kSwRange)) hdrPublishRange();
 	return decided;
@@ -3122,7 +3122,7 @@ uint32_t RDNA4FB::hdrDecide(bool force) {
 
 bool RDNA4FB::hdrOffered() { return hdrSwitch && hdrDecide(true) >= 2u; }
 
-// 0.0.55: the 30-bit desktop (depth index 1, ARGB2101010) is offered when the gate is on, the HDR switch lists the kernel's ARGB2101010
+// The 30-bit desktop (depth index 1, ARGB2101010) is offered when the gate is on, the HDR switch lists the kernel's ARGB2101010
 // (bit 128, which the kernel gets only with HDR offered: dp_provider.inc Flag10Bit), the channel map is the standard one, and the monitor's
 // EDID (1.4, digital) says 10 or more bits per colour. Decided once, after the HDR decision (the mode list forces that one first), so the
 // depth list does not change under macOS afterwards.
@@ -3149,10 +3149,10 @@ bool RDNA4FB::allow30() {
 	return expected == 2u;
 }
 
-// 0.0.58: Variable modes. Decided once, with the mode list (the HDR decision is forced first there): the gate, the qualified monitor's
+// Variable modes. Decided once, with the mode list (the HDR decision is forced first there): the gate, the qualified monitor's
 // fixed list with its 160 Hz modes, the timing answers (HDR switch timing bit), and an EDID CoreDisplay counts Adaptive-Sync capable whose
 // range reaches 160 Hz.
-// 0.0.59: ANY DisplayPort monitor: a foreign monitor's own list (mainList) gets Variable copies of its rows at the top of its EDID range
+// ANY DisplayPort monitor: a foreign monitor's own list (mainList) gets Variable copies of its rows at the top of its EDID range
 // (each drawing size), with timing answers built from the row; the range is published for it too (SDR only when HDR is not offered).
 // Undecided (not latched) while a foreign monitor's rows have not arrived: the list is not served before they do or the switch is off.
 bool RDNA4FB::vrrMainRowOk(uint32_t rateId, const rdna4vrr::Range &r) {
@@ -3166,7 +3166,7 @@ bool RDNA4FB::vrrOffered() {
 	rdna4vrr::Range r{};
 	const bool edid = rdna4vrr::edid_range(edidData, edidLen, &r);
 	const bool mainL = mainList();
-	if (vrrGate && edid && !modeLevel() && !mainL && mainSwitch && !__atomic_load_n(&listServed, __ATOMIC_ACQUIRE)) return false;   // 0.0.59: rows still to come
+	if (vrrGate && edid && !modeLevel() && !mainL && mainSwitch && !__atomic_load_n(&listServed, __ATOMIC_ACQUIRE)) return false;   // Rows still to come
 	uint32_t rows = 0;
 	if (mainL && edid) { const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE); for (uint32_t i = 0; i < n && i < n48mainrates::kMaxRows; ++i) if (vrrMainRowOk(mainRows[i].id, r)) ++rows; }
 	const bool qual = modeLevel() >= 1u && !mainL && hdrOn(rdna4hdr::kSwTiming) && rdna4vrr::copy_rate(160u, r);
@@ -3181,12 +3181,12 @@ bool RDNA4FB::vrrOffered() {
 	         mainL ? 1u : 0u, (unsigned)rows, hdrOn(rdna4hdr::kSwTiming) ? 1u : 0u);
 	FBLOG("vrr: %s", text);
 	setProperty("RDNA4,Vrr", text);
-	if (ok) hdrPublishRange();   // 0.0.59: with the VRR flag (again, if the HDR decision published it first)
+	if (ok) hdrPublishRange();   // With the VRR flag (again, if the HDR decision published it first)
 	return ok;
 }
 uint32_t RDNA4FB::vrrCopyCount() {
 	if (!vrrOffered()) return 0u;
-	if (mainList()) {   // 0.0.59
+	if (mainList()) {
 		const uint32_t n = __atomic_load_n(&mainRowCount, __ATOMIC_ACQUIRE);
 		uint32_t k = 0;
 		for (uint32_t i = 0; i < n && i < n48mainrates::kMaxRows; ++i) if (vrrMainRowOk(mainRows[i].id, vrrRange)) ++k;
@@ -3219,7 +3219,7 @@ void RDNA4FB::vrrRecord(bool on, uint32_t id) {
 	setProperty("RDNA4,VrrWanted", v ? "on" : "off");
 }
 
-// 0.0.60: the HDR10 twins. The qualified monitor's fixed list: as before. A foreign monitor's own list (mainList): when its EDID came over
+// The HDR10 twins. The qualified monitor's fixed list: as before. A foreign monitor's own list (mainList): when its EDID came over
 // AUX (a DisplayPort monitor: the HDR packet is a DisplayPort SDP; an HDMI main monitor gets no twins, so no HDR switch without a signal).
 bool RDNA4FB::twinsOn() { return hdrOn(rdna4hdr::kSwTwins) && (!mainList() || sinkAuxValid); }
 bool RDNA4FB::hdrOn(uint32_t bit) {
@@ -3264,8 +3264,8 @@ void RDNA4FB::hdrPublishRange() {
 	r.version = kIOTimingRangeV2;
 	r.minPixelClock = 25000000ull;   r.maxPixelClock = 1600000000ull;   // the base block's range limit is 1600 MHz
 	const bool vrr = vrrOffered();
-	const bool hdr = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE) >= 2u && (hdrSwitch & rdna4hdr::kSwRange);   // 0.0.59: the range may be published for VRR alone
-	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs | (vrr ? rdna4vrr::kRangeSupportsVRR : 0u);   // 0.0.58
+	const bool hdr = __atomic_load_n(&hdrState, __ATOMIC_ACQUIRE) >= 2u && (hdrSwitch & rdna4hdr::kSwRange);   // The range may be published for VRR alone
+	r.supportedSyncFlags = kIORangeSupportsSeparateSyncs | (vrr ? rdna4vrr::kRangeSupportsVRR : 0u);
 	r.minFrameRate = 24;   r.maxFrameRate = (vrr && vrrRange.maxHz > 165u) ? vrrRange.maxHz + 1u : 165;
 	r.minLineRate = 15000; r.maxLineRate = 400000;
 	r.maxHorizontalTotal = 8192; r.maxVerticalTotal = 8192;
@@ -3294,16 +3294,16 @@ void RDNA4FB::hdrPublishRange() {
 }
 
 IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTimingInformation *info) {
-	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: a Variable copy = its fixed timing + the blanking extension
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // A Variable copy = its fixed timing + the blanking extension
 		if (!info || !vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
-		if (mainList()) return mainRowTiming(static_cast<uint32_t>(displayMode), true, info);   // 0.0.59
+		if (mainList()) return mainRowTiming(static_cast<uint32_t>(displayMode), true, info);
 		const IOReturn rc = getTimingInfoForDisplayMode(static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode))), info);
 		if (rc != kIOReturnSuccess || !(info->flags & kIODetailedTimingValid)) return rc == kIOReturnSuccess ? kIOReturnBadArgument : rc;
 		IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
 		d.verticalBlankingExtension = rdna4vrr::extension(d.pixelClock, d.horizontalActive + d.horizontalBlanking, d.verticalActive + d.verticalBlanking, vrrRange.minHz);
 		return d.verticalBlankingExtension ? kIOReturnSuccess : kIOReturnBadArgument;
 	}
-	if (rotGate && info) {   // 0.0.56: a rotated mode = its base mode's timing with CoreDisplay's rotation and desktop
+	if (rotGate && info) {   // A rotated mode = its base mode's timing with CoreDisplay's rotation and desktop
 		const int r = rotFind(static_cast<uint32_t>(displayMode));
 		if (r >= 0) {
 			const RotMode m = rotTab[r];
@@ -3315,13 +3315,13 @@ IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTim
 			return kIOReturnSuccess;
 		}
 	}
-	// 0.0.60: a foreign DisplayPort monitor with HDR: every mode of its own list answers with its row's timing, so CoreDisplay finds the HDR10
+	// A foreign DisplayPort monitor with HDR: every mode of its own list answers with its row's timing, so CoreDisplay finds the HDR10
 	// twin of the current mode (the equal timing with dynamicRange HDR10). Without the twins: as before (no fixed timing answers, 0.0.33).
 	if (info && mainList() && twinsOn()) {   // an id that is not of the list (CoreDisplay's own): the old answer below
 		const uint32_t mid = static_cast<uint32_t>(displayMode);
 		if (!(mid & 0x80000000u) && mainKnown(rdna4hdr::base_id(mid))) return mainRowTiming(mid, false, info);
 	}
-	if (!info || !hdrOn(rdna4hdr::kSwTiming) || mainList())   // 0.0.33: the monitor's own list has no fixed timing answers
+	if (!info || !hdrOn(rdna4hdr::kSwTiming) || mainList())   // The monitor's own list has no fixed timing answers
 		return super::getTimingInfoForDisplayMode(displayMode, info);
 	const uint32_t id = static_cast<uint32_t>(displayMode);
 	const bool twin = rdna4hdr::is_twin(id);
@@ -3350,9 +3350,9 @@ IOReturn RDNA4FB::getTimingInfoForDisplayMode(IODisplayModeID displayMode, IOTim
 	return kIOReturnSuccess;
 }
 
-// 0.0.59: a foreign monitor's Variable copy. The row carries the raster (pixel clock, totals, active size), not the sync placement:
+// A foreign monitor's Variable copy. The row carries the raster (pixel clock, totals, active size), not the sync placement:
 // a reduced-blanking placement inside the row's blanking (front porch, pulse), which nothing programs (the OTG keeps the row's timing).
-// 0.0.60: the same answer for every mode of a foreign monitor's list: variable = a Variable copy (with the blanking extension), and an
+// The same answer for every mode of a foreign monitor's list: variable = a Variable copy (with the blanking extension), and an
 // HDR10 twin (kHdrTwinBit) says 10 bpc / BT.2020 / HDR10 on the same raster.
 IOReturn RDNA4FB::mainRowTiming(uint32_t id, bool variable, IOTimingInformation *info) {
 	const bool twin = rdna4hdr::is_twin(rdna4vrr::strip(id));
@@ -3382,7 +3382,7 @@ IOReturn RDNA4FB::mainRowTiming(uint32_t id, bool variable, IOTimingInformation 
 	return d.verticalBlankingExtension ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
-// 0.0.56: rotation (see framebuffer.hpp).
+// Rotation (see framebuffer.hpp).
 void RDNA4FB::rotPublishProbe() {
 	setProperty(kIOFBProbeOptionsKey, static_cast<unsigned long long>(0x400u), 32);   // kIOFBSetTransform only (no user probe-all)
 	FBLOG("rotate: IOFBProbeOptions 0x400 published (kIOFBSetTransform): System Settings may offer the rotation");
@@ -3418,7 +3418,7 @@ bool RDNA4FB::rotMatch(const IODetailedTimingInformationV2 &d, uint32_t *baseOut
 	if (getDisplayModes(ids) == kIOReturnSuccess) {
 		for (IOItemCount i = 0; i < n && !found; ++i) {
 			if (static_cast<uint32_t>(ids[i]) & 0x80000000u) continue;   // only the driver's own modes
-			if (rdna4vrr::is_vrr(static_cast<uint32_t>(ids[i]))) continue;   // 0.0.58: fixed modes only
+			if (rdna4vrr::is_vrr(static_cast<uint32_t>(ids[i]))) continue;   // Fixed modes only
 			IOTimingInformation ti; bzero(&ti, sizeof(ti));
 			if (getTimingInfoForDisplayMode(ids[i], &ti) != kIOReturnSuccess || !(ti.flags & kIODetailedTimingValid)) continue;
 			const IODetailedTimingInformationV2 &o = ti.detailedInfo.v2;
@@ -3454,7 +3454,7 @@ bool RDNA4FB::setProperty(const OSSymbol *aKey, OSObject *anObject) {
 }
 
 IOReturn RDNA4FB::validateDetailedTiming(void *description, IOByteCount descripSize) {
-	if (rotGate && description) {   // 0.0.56: rotated descriptions of the driver's own modes
+	if (rotGate && description) {   // Rotated descriptions of the driver's own modes
 		IODetailedTimingInformationV2 *d = nullptr; IODisplayModeInformation *mi = nullptr;
 		if (descripSize == sizeof(IOFBDisplayModeDescription)) {
 			IOFBDisplayModeDescription *m = static_cast<IOFBDisplayModeDescription *>(description);
@@ -3481,7 +3481,7 @@ IOReturn RDNA4FB::validateDetailedTiming(void *description, IOByteCount descripS
 }
 
 IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
-	if (rotGate && array) {   // 0.0.56: keep CoreDisplay's rotated modes (mapped to the driver's own); the rest stays refused
+	if (rotGate && array) {   // Keep CoreDisplay's rotated modes (mapped to the driver's own); the rest stays refused
 		RotMode tmp[kRotMax]; uint32_t kept = 0, other = 0;
 		for (unsigned i = 0; i < array->getCount(); ++i) {
 			OSData *data = OSDynamicCast(OSData, array->getObject(i));
@@ -3508,93 +3508,93 @@ IOReturn RDNA4FB::setDetailedTimings(OSArray *array) {
 }
 
 IOItemCount RDNA4FB::getDisplayModeCount() {
-	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);   // 0.0.33: from now on the list never changes
-	const uint32_t extra = (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags)) ? rotCount : 0u;   // 0.0.56
-	if (mainList()) return (mainModeCount() + vrrCopyCount()) * (twinsOn() ? 2u : 1u) + extra;   // 0.0.59: + the Variable copies; 0.0.60: + an HDR10 twin of each
-	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count + vrrCopyCount();   // 0.0.58: + the Variable copies
-	return (twinsOn() ? count * 2u : count) + extra;   // 0.0.27: an HDR10 twin of every mode
+	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);   // From now on the list never changes
+	const uint32_t extra = (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags)) ? rotCount : 0u;
+	if (mainList()) return (mainModeCount() + vrrCopyCount()) * (twinsOn() ? 2u : 1u) + extra;   // + the Variable copies; 0.0.60: + an HDR10 twin of each
+	const uint32_t count = rdna4modes::list_x(modeLevel(), modeSizes()).count + vrrCopyCount();   // + the Variable copies
+	return (twinsOn() ? count * 2u : count) + extra;   // An HDR10 twin of every mode
 }
 
 IOReturn RDNA4FB::getDisplayModes(IODisplayModeID *allDisplayModes) {
 	if (!allDisplayModes)
 		return kIOReturnBadArgument;
 	__atomic_store_n(&listServed, 1u, __ATOMIC_RELEASE);
-	if (mainList()) {   // 0.0.33: the unqualified monitor's own rates x the drawing sizes (no HDR twins on this list)
+	if (mainList()) {   // The unqualified monitor's own rates x the drawing sizes (no HDR twins on this list)
 		const uint32_t n = mainModeCount();
 		for (uint32_t i = 0; i < n; ++i) allDisplayModes[i] = static_cast<IODisplayModeID>(mainIdAt(i));
 		uint32_t k = n;
-		if (vrrCopyCount()) for (uint32_t i = 0; i < n; ++i) {   // 0.0.59: then the Variable copies of the top-rate rows (each drawing size)
+		if (vrrCopyCount()) for (uint32_t i = 0; i < n; ++i) {   // Then the Variable copies of the top-rate rows (each drawing size)
 			const uint32_t id = mainIdAt(i);
 			if (id && vrrMainRowOk(rdna4modes::rate_id(id), vrrRange)) allDisplayModes[k++] = static_cast<IODisplayModeID>(id | rdna4vrr::kVrrBit);
 		}
-		if (twinsOn()) {   // 0.0.60: the HDR10 twins follow in the same order (count: getDisplayModeCount)
+		if (twinsOn()) {   // The HDR10 twins follow in the same order (count: getDisplayModeCount)
 			const uint32_t plain = k;
 			for (uint32_t i = 0; i < plain; ++i) allDisplayModes[k++] = static_cast<IODisplayModeID>(static_cast<uint32_t>(allDisplayModes[i]) | rdna4hdr::kHdrTwinBit);
 		}
-		if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56
+		if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))
 			for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[k + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
 		return kIOReturnSuccess;
 	}
 	const rdna4modes::ListX l = rdna4modes::list_x(modeLevel(), modeSizes());
-	const bool vrr = vrrCopyCount() != 0u;   // 0.0.58: the Variable copies first (CoreDisplay restores a saved mode by its look)
+	const bool vrr = vrrCopyCount() != 0u;   // The Variable copies first (CoreDisplay restores a saved mode by its look)
 	uint32_t k = 0;
 	if (vrr) for (uint32_t i = 0; i < l.count; ++i) if (rdna4modes::rate_id(l.ids[i]) == rdna4modes::kId160) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4vrr::kVrrBit);
 	for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i]);
-	if (twinsOn()) {   // 0.0.27: the twins follow, in the same order
+	if (twinsOn()) {   // The twins follow, in the same order
 		if (vrr) for (uint32_t i = 0; i < l.count; ++i) if (rdna4modes::rate_id(l.ids[i]) == rdna4modes::kId160)
 			allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4vrr::kVrrBit | rdna4hdr::kHdrTwinBit);
 		for (uint32_t i = 0; i < l.count; ++i) allDisplayModes[k++] = static_cast<IODisplayModeID>(l.ids[i] | rdna4hdr::kHdrTwinBit);
 	}
-	if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // 0.0.56: CoreDisplay's rotated modes
+	if (rotGate && (__atomic_load_n(&fbTransform, __ATOMIC_ACQUIRE) & kIOScaleRotateFlags))   // CoreDisplay's rotated modes
 		for (uint32_t i = 0; i < rotCount; ++i) allDisplayModes[k + i] = static_cast<IODisplayModeID>(rotTab[i].coreId);
 	return kIOReturnSuccess;
 }
 
 IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
                                                   IODisplayModeInformation *info) {
-	if (rotGate && info) {   // 0.0.56: the base mode's answer with the rotated desktop size
+	if (rotGate && info) {   // The base mode's answer with the rotated desktop size
 		const int r = rotFind(static_cast<uint32_t>(displayMode));
 		if (r >= 0) {
 			const RotMode m = rotTab[r];
 			const IOReturn rc = getInformationForDisplayMode(static_cast<IODisplayModeID>(m.baseId), info);
 			if (rc != kIOReturnSuccess) return rc;
 			info->nominalWidth = m.dw; info->nominalHeight = m.dh;
-			// 0.0.57: never Default (nor AcceleratorBacked) on a rotated id. CoreDisplay's commit hands the rotation to the hardware (it only
+			// Never Default (nor AcceleratorBacked) on a rotated id. CoreDisplay's commit hands the rotation to the hardware (it only
 			// centres the unturned portrait desktop) when any mode answers Default without AcceleratorBacked: 90 / 270 were black in 0.0.56.
 			info->flags &= ~static_cast<IOOptionBits>(kDisplayModeAcceleratorBackedFlag | kDisplayModeDefaultFlag);
 			return kIOReturnSuccess;
 		}
 	}
-	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: a Variable copy describes itself like its fixed mode (never the default)
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // A Variable copy describes itself like its fixed mode (never the default)
 		if (!info || !vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
 		const IOReturn rc = getInformationForDisplayMode(static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode))), info);
 		if (rc == kIOReturnSuccess) info->flags &= ~static_cast<IOOptionBits>(kDisplayModeDefaultFlag);
 		return rc;
 	}
-	// 0.0.27: an HDR10 twin describes itself exactly like its SDR mode (never the default)
+	// An HDR10 twin describes itself exactly like its SDR mode (never the default)
 	const bool twin = rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && twinsOn();
 	if (twin) displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
-	const unsigned two = modeLevel();   // 0.0.12: the level (0 one mode, 1, 2)
-	const bool mainL = mainList();     // 0.0.33
+	const unsigned two = modeLevel();   // The level (0 one mode, 1, 2)
+	const bool mainL = mainList();
 	if (!info || !(mainL ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(two, modeSizes(), static_cast<uint32_t>(displayMode))))
 		return kIOReturnBadArgument;
 
 	bzero(info, sizeof(*info));
-	// 0.0.14: the mode's drawing size (size index 0 = the panel, exactly fbWidth x fbHeight as before)
+	// The mode's drawing size (size index 0 = the panel, exactly fbWidth x fbHeight as before)
 	const uint32_t sizeIndex = rdna4modes::size_index(static_cast<uint32_t>(displayMode));
 	info->nominalWidth  = sizeIndex ? drawSizeOf(sizeIndex).width : fbWidth;
 	info->nominalHeight = sizeIndex ? drawSizeOf(sizeIndex).height : fbHeight;
-	// 0.0.5: the optional fixed label replaces only this reported number.
-	// 0.0.10: with two modes each mode reports its own fixed rate (src/modelist.hpp); one mode: the 0.0.9 rule.
+	// The optional fixed label replaces only this reported number.
+	// With two modes each mode reports its own fixed rate (src/modelist.hpp); one mode: the 0.0.9 rule.
 	uint32_t reportedMilliHz = rdna4modes::milli_hz(two, rdna4modes::rate_id(static_cast<uint32_t>(displayMode)), dpLabelMilliHz,
 	                                               __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE));
-	if (mainL) { const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(static_cast<uint32_t>(displayMode))); reportedMilliHz = row ? row->milliHz : 0u; }   // 0.0.33: the row's own rate
+	if (mainL) { const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(static_cast<uint32_t>(displayMode))); reportedMilliHz = row ? row->milliHz : 0u; }   // The row's own rate
 	info->refreshRate   = static_cast<IOFixed1616>((uint64_t(reportedMilliHz) << 16) / 1000u);
-	info->maxDepthIndex = allow30() ? 1 : 0;   // 0.0.55
+	info->maxDepthIndex = allow30() ? 1 : 0;
 	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag |
 	              (!twin && (mainL ? rdna4modes::rate_id(static_cast<uint32_t>(displayMode)) == 1u : rdna4modes::is_default(two, static_cast<uint32_t>(displayMode))) && !sizeIndex ?
-	               kDisplayModeDefaultFlag : 0u);   // 0.0.33: never a drawing size; on the monitor's own list: the boot mode
-	// 0.0.9 (roadmap-4k160 B1): the physical image size in millimetres, from the EDID as cached NOW (this call comes long after
+	               kDisplayModeDefaultFlag : 0u);   // Never a drawing size; on the monitor's own list: the boot mode
+	// (roadmap-4k160 B1) the physical image size in millimetres, from the EDID as cached NOW (this call comes long after
 	// the EDID read). Unknown -> zero, as before. Not reported with the raw-EDID switch (0.0.6 behaviour in full).
 	uint16_t mmW = 0, mmH = 0;
 	if (!edidFull && rdna4_edid_image_mm(edidData, edidLen, &mmW, &mmH)) {
@@ -3612,17 +3612,17 @@ UInt64 RDNA4FB::getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex) {
 IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth,
                                          IOPixelAperture aperture,
                                          IOPixelInformation *pixelInfo) {
-	if (rotGate) { const int r = rotFind(static_cast<uint32_t>(displayMode)); if (r >= 0) displayMode = static_cast<IODisplayModeID>(rotTab[r].baseId); }   // 0.0.56: raster-sized frames
-	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // 0.0.58: the same pixels as its fixed mode
+	if (rotGate) { const int r = rotFind(static_cast<uint32_t>(displayMode)); if (r >= 0) displayMode = static_cast<IODisplayModeID>(rotTab[r].baseId); }   // Raster-sized frames
+	if (rdna4vrr::is_vrr(static_cast<uint32_t>(displayMode))) {   // The same pixels as its fixed mode
 		if (!vrrKnown(static_cast<uint32_t>(displayMode))) return kIOReturnBadArgument;
 		displayMode = static_cast<IODisplayModeID>(rdna4vrr::strip(static_cast<uint32_t>(displayMode)));
 	}
-	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && twinsOn())   // 0.0.27: same pixels as its SDR mode
+	if (rdna4hdr::is_twin(static_cast<uint32_t>(displayMode)) && twinsOn())   // Same pixels as its SDR mode
 		displayMode = static_cast<IODisplayModeID>(rdna4hdr::base_id(static_cast<uint32_t>(displayMode)));
 	if (!(mainList() ? mainKnown(static_cast<uint32_t>(displayMode)) : rdna4modes::known_x(modeLevel(), modeSizes(), static_cast<uint32_t>(displayMode))) ||
 	    !(depth == 0 || (depth == 1 && allow30())) || aperture != kIOFBSystemAperture || !pixelInfo)
 		return kIOReturnBadArgument;
-	// 0.0.14: the extra drawing size has its own geometry (its aperture is drawAperture, full pitch)
+	// The extra drawing size has its own geometry (its aperture is drawAperture, full pitch)
 	const uint32_t pixSize = rdna4modes::size_index(static_cast<uint32_t>(displayMode));
 	const rdna4modes::Size drawSize = drawSizeOf(pixSize);
 
@@ -3665,7 +3665,7 @@ IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth
 
 	pixelInfo->activeWidth  = pixSize ? drawSize.width : fbWidth;
 	pixelInfo->activeHeight = pixSize ? drawSize.height : fbHeight;
-	if (depth == 1) {   // 0.0.55: ARGB2101010 (allow30() holds only with the standard channel map)
+	if (depth == 1) {   // ARGB2101010 (allow30() holds only with the standard channel map)
 		pixelInfo->bitsPerComponent = 10;
 		pixelInfo->componentMasks[0] = 0x3FF00000u; pixelInfo->componentMasks[1] = 0x000FFC00u; pixelInfo->componentMasks[2] = 0x000003FFu;
 		strlcpy(pixelInfo->pixelFormat, kIO30BitDirectPixels, sizeof(pixelInfo->pixelFormat));
@@ -3678,20 +3678,20 @@ IOReturn RDNA4FB::getPixelInformation(IODisplayModeID displayMode, IOIndex depth
 // ---------------------------------------------------------------------------
 
 IOReturn RDNA4FB::getCurrentDisplayMode(IODisplayModeID *displayMode, IOIndex *depth) {
-	// 0.0.10: the mode macOS selected last (always id 1 with one mode).
-	if (displayMode) *displayMode = static_cast<IODisplayModeID>(((twoModes() || modeSizes() || mainList()) ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |   // 0.0.33
-	                                                             (__atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) ? rdna4hdr::kHdrTwinBit : 0u));   // 0.0.27
-	if (depth)       *depth       = static_cast<IOIndex>(__atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE));   // 0.0.55
-	if (rotGate && rotCurrent && displayMode) {   // 0.0.56: the rotated mode while its base is the one running
+	// The mode macOS selected last (always id 1 with one mode).
+	if (displayMode) *displayMode = static_cast<IODisplayModeID>(((twoModes() || modeSizes() || mainList()) ? __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) : rdna4modes::kId60) |
+	                                                             (__atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) ? rdna4hdr::kHdrTwinBit : 0u));
+	if (depth)       *depth       = static_cast<IOIndex>(__atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE));
+	if (rotGate && rotCurrent && displayMode) {   // The rotated mode while its base is the one running
 		const int r = rotFind(rotCurrent);
 		if (r >= 0 && rotTab[r].baseId == static_cast<uint32_t>(*displayMode)) *displayMode = static_cast<IODisplayModeID>(rotCurrent);
 	}
-	if (displayMode && __atomic_load_n(&vrrWanted, __ATOMIC_ACQUIRE) && !(static_cast<uint32_t>(*displayMode) & 0x80000000u))   // 0.0.58
+	if (displayMode && __atomic_load_n(&vrrWanted, __ATOMIC_ACQUIRE) && !(static_cast<uint32_t>(*displayMode) & 0x80000000u))
 		*displayMode = static_cast<IODisplayModeID>(static_cast<uint32_t>(*displayMode) | rdna4vrr::kVrrBit);
 	return kIOReturnSuccess;
 }
 
-// 0.0.58: a Variable copy selects its fixed mode (every record the bring-up kext reads stays the fixed id) and records that macOS
+// A Variable copy selects its fixed mode (every record the bring-up kext reads stays the fixed id) and records that macOS
 // wants variable refresh (Navi48DpVrr.h); the kext turns the range on while the link is live at the mode's rate.
 IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
 	const uint32_t id = static_cast<uint32_t>(displayMode);
@@ -3702,10 +3702,10 @@ IOReturn RDNA4FB::setDisplayMode(IODisplayModeID displayMode, IOIndex depth) {
 	return rc;
 }
 
-// 0.0.27: an HDR10 twin selects its SDR mode (the record the bring-up kext reads stays an SDR id) and records that macOS wants
+// An HDR10 twin selects its SDR mode (the record the bring-up kext reads stays an SDR id) and records that macOS wants
 // HDR. Nothing on the link changes in stage 1.
 IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) {
-	if (rotGate) {   // 0.0.56: a rotated mode selects its base mode; the rotated id is what macOS reads back
+	if (rotGate) {   // A rotated mode selects its base mode; the rotated id is what macOS reads back
 		const int r = rotFind(static_cast<uint32_t>(displayMode));
 		if (r >= 0) {
 			const RotMode m = rotTab[r];
@@ -3722,12 +3722,12 @@ IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) 
 	const uint32_t id = static_cast<uint32_t>(displayMode);
 	const bool twin = rdna4hdr::is_twin(id);
 	if (twin && !twinsOn()) return kIOReturnUnsupported;
-	if (!(depth == 0 || (depth == 1 && allow30()))) return kIOReturnUnsupported;   // 0.0.55
-	// 0.0.55: a change of the depth alone (same mode, same HDR choice) touches nothing the bring-up kext reads: recorded here even while a rate
+	if (!(depth == 0 || (depth == 1 && allow30()))) return kIOReturnUnsupported;
+	// A change of the depth alone (same mode, same HDR choice) touches nothing the bring-up kext reads: recorded here even while a rate
 	// transition is in flight (the base would answer busy then)
 	const bool depthOnly = (twoModes() || modeSizes() || mainList()) && rdna4hdr::base_id(id) == __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE) &&
 	                       (twin ? 1u : 0u) == __atomic_load_n(&hdrWanted, __ATOMIC_ACQUIRE) && (depth == 1 ? 1u : 0u) != __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE);
-	const IOReturn result = depthOnly ? kIOReturnSuccess : setDisplayModeBase(static_cast<IODisplayModeID>(rdna4hdr::base_id(id)), 0);   // 0.0.55: the depth is recorded here
+	const IOReturn result = depthOnly ? kIOReturnSuccess : setDisplayModeBase(static_cast<IODisplayModeID>(rdna4hdr::base_id(id)), 0);   // The depth is recorded here
 	if (result == kIOReturnSuccess) {
 		const uint32_t d = depth == 1 ? 1u : 0u, dwas = __atomic_exchange_n(&fbDepthIndex, d, __ATOMIC_ACQ_REL);
 		if (dwas != d) {
@@ -3750,9 +3750,9 @@ IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) 
 }
 
 IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth) {
-	// 0.0.11 (roadmap-4k160 A1b): with two modes the selection is RECORDED; the link is not touched here. The bring-up kext
+	// (roadmap-4k160 A1b) with two modes the selection is RECORDED; the link is not touched here. The bring-up kext
 	// reads the record (N48_DP_WANT_FUNCTION, dp_provider.inc) and runs the return / round engine when the link differs.
-	if (twoModes() || modeSizes() || mainList()) {   // 0.0.33: a single rate with drawing sizes, or the monitor's own rates: recorded the same way
+	if (twoModes() || modeSizes() || mainList()) {   // A single rate with drawing sizes, or the monitor's own rates: recorded the same way
 		const uint32_t current = __atomic_load_n(&dpWantedMode, __ATOMIC_ACQUIRE);
 		const uint32_t verdict = mainList() ? ((depth != 0 || !mainKnown(static_cast<uint32_t>(displayMode))) ? 2u : static_cast<uint32_t>(displayMode) == current ? 0u : 1u)
 		                                    : rdna4modes::set_verdict_x(modeLevel(), modeSizes(), current, static_cast<uint32_t>(displayMode), depth);
@@ -3776,7 +3776,7 @@ IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth)
 			      (unsigned)displayMode, (unsigned)current, (unsigned)__atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE), (unsigned)sets, (unsigned)changes);
 			setProperty("RDNA4,WantedMode", static_cast<unsigned long long>(displayMode), 32);
 			{
-				// 0.0.14: which size macOS draws now (bookkeeping; nothing scales it yet)
+				// Which size macOS draws now (bookkeeping; nothing scales it yet)
 				const rdna4modes::Size ds = drawSizeOf(rdna4modes::size_index(static_cast<uint32_t>(displayMode)));
 				char text[24]; snprintf(text, sizeof(text), "%ux%u", (unsigned)ds.width, (unsigned)ds.height);
 				setProperty("RDNA4,DrawSize", text);
@@ -3807,23 +3807,23 @@ IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 			// Report the DCN cursor plane when armed; otherwise force the
 			// software cursor.
 			cursorAutoOffer();   // 0.0.52b
-			if (value) *value = (hwCursorReady && hwCursorOffered) ? 1 : 0;   // 0.0.19: armed but not offered with one display
+			if (value) *value = (hwCursorReady && hwCursorOffered) ? 1 : 0;   // Armed but not offered with one display
 			return kIOReturnSuccess;
 		default: {
 			const IOReturn r = super::getAttribute(attribute, value);
-			if (r != kIOReturnSuccess) hdrNote('g', attribute, 0);   // 0.0.27
+			if (r != kIOReturnSuccess) hdrNote('g', attribute, 0);
 			return r;
 		}
 	}
 }
 
 IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
-	// 0.0.39 (S3 resume): in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
+	// (S3 resume) in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
 	// no hardware here: the kernel driver saves the card before the sleep and re-creates the display after it (this path's AUX and stream
 	// writes would run on a card that is not set up yet, next to that driver's own link training). IOFramebuffer still gets its events:
 	// without kIOFBNotifyDidPowerOn its paging state stays false after a system sleep and every WindowServer call into this frame buffer
 	// waits forever (IOFramebuffer::_extEntry). No writer admission either: nothing is written. Display sleep (doze, 1 <-> 2) is unchanged.
-	// 0.0.40: IOFramebuffer sends the request as kIOPowerStateAttribute ('pwrs'; its own setAttribute turns that into kIOPowerAttribute and
+	// IOFramebuffer sends the request as kIOPowerStateAttribute ('pwrs'; its own setAttribute turns that into kIOPowerAttribute and
 	// calls back). 0.0.39 looked only at kIOPowerAttribute, AFTER the first call had already met the writer admission below - which is
 	// refused while the kernel driver owns the display (live 160 Hz pair): the request ended there as Busy, no event was reported, and
 	// WindowServer waited in IOFramebuffer::_extEntry again (28 Nov 03:54, watchdog after 120 s). Both forms are answered here now.
@@ -3858,7 +3858,7 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 			return kIOReturnSuccess;
 		default: {
 			const IOReturn r = super::setAttribute(attribute, value);
-			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('s', attribute, value);   // 0.0.27
+			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('s', attribute, value);
 			return r;
 		}
 	}
@@ -3884,7 +3884,7 @@ IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attri
 			// Success (no value) tells IODisplay it may call hasDDCConnect()
 			// and getDDCBlock() for the real EDID.
 			return edidLen ? kIOReturnSuccess : kIOReturnUnsupported;
-		// 0.0.27 (HDR stage 1, switch bit kSwConnect): the colour depths and modes of the connection. The framebuffer is still 8 bpc.
+		// (HDR stage 1, switch bit kSwConnect) the colour depths and modes of the connection. The framebuffer is still 8 bpc.
 		case kConnectionColorDepthsSupported:
 		case kConnectionControllerDepthsSupported:
 			if (!hdrOn(rdna4hdr::kSwConnect)) break;
@@ -3892,7 +3892,7 @@ IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attri
 			return kIOReturnSuccess;
 		case kConnectionControllerColorDepth:
 			if (!hdrOn(rdna4hdr::kSwConnect)) break;
-			if (value) *value = __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE) ? kIODisplayRGBColorComponentBits10 : kIODisplayRGBColorComponentBits8;   // 0.0.55
+			if (value) *value = __atomic_load_n(&fbDepthIndex, __ATOMIC_ACQUIRE) ? kIODisplayRGBColorComponentBits10 : kIODisplayRGBColorComponentBits8;
 			return kIOReturnSuccess;
 		case kConnectionColorModesSupported:
 		case kConnectionColorMode:
@@ -3904,7 +3904,7 @@ IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attri
 	}
 	{
 		const IOReturn r = super::getAttributeForConnection(connectIndex, attribute, value);
-		if (r != kIOReturnSuccess) hdrNote('c', attribute, 0);   // 0.0.27
+		if (r != kIOReturnSuccess) hdrNote('c', attribute, 0);
 		return r;
 	}
 }
@@ -3921,7 +3921,7 @@ IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attri
 			return kIOReturnSuccess;
 		default: {
 			const IOReturn r = super::setAttributeForConnection(connectIndex, attribute, value);
-			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('t', attribute, value);   // 0.0.27
+			if (r != kIOReturnSuccess || attribute == kIOFBHDRMetaDataAttribute) hdrNote('t', attribute, value);
 			return r;
 		}
 	}
@@ -3943,8 +3943,8 @@ IOReturn RDNA4FB::getDDCBlock(IOIndex connectIndex, UInt32 blockNumber,
 
 	// One-based block number: divide the validated cache before multiplying.
 	size_t offset=0, n=0;
-	// 0.0.7 / 0.0.8: macOS sees the base block alone (no extension blocks exist for it). Built here, from the cache as it is NOW.
-	// 0.0.27 (HDR stage 1, switch bit kSwEdid): a monitor with the ST 2084 HDR block gets base + one CTA block that holds only the
+	// macOS sees the base block alone (no extension blocks exist for it). Built here, from the cache as it is NOW.
+	// (HDR stage 1, switch bit kSwEdid) a monitor with the ST 2084 HDR block gets base + one CTA block that holds only the
 	// colorimetry and HDR static metadata blocks (hdrcaps.hpp edid_view). Not before the EDID cache is complete.
 	if (!edidFull && edidLen >= 128 && (hdrSwitch & rdna4hdr::kSwEdid) && hdrDecide(false) == 3u) {
 		static uint32_t logged = 0;

@@ -1,4 +1,4 @@
-// Metal 51: descriptor/compiler adapters use the existing library frontend and
+// Descriptor/compiler adapters use the existing library frontend and
 // pipeline factories. This queue serializes adapter calls, not shader translation.
 #include "n48_m4compiler.h"
 #include "n48_m4archive.inc"
@@ -26,7 +26,7 @@ API_AVAILABLE(macos(26.0))
 - (void)n48Finish { [_condition lock]; _finished=YES; [_condition broadcast]; [_condition unlock]; }
 @end
 
-// Metal 51: helper errors name the public descriptor field that cannot be honored.
+// Helper errors name the public descriptor field that cannot be honored.
 static NSString *n48_m4_compiler_task_error(MTL4CompilerTaskOptions *options) API_AVAILABLE(macos(26.0));
 static NSString *n48_m4_compiler_task_error(MTL4CompilerTaskOptions *options) {
     if (options && ![options isKindOfClass:[MTL4CompilerTaskOptions class]]) return @"compilerTaskOptions: invalid descriptor class";
@@ -121,7 +121,7 @@ API_AVAILABLE(macos(26.0))
     return result;
 }
 - (id<MTL4CompilerTask>)n48Complete:(id (^)(NSError **))operation handler:(void (^)(id, NSError *))handler selector:(SEL)selector {
-    // Metal 51: no callback runs while holding the compiler queue. Reentrant
+    // No callback runs while holding the compiler queue. Reentrant
     // compilation from a completion handler therefore cannot deadlock that queue.
     N48M4CompilerTask *task = [[N48M4CompilerTask alloc] initWithCompiler:self];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -146,13 +146,13 @@ API_AVAILABLE(macos(26.0))
         id<MTLLibrary> library = [self->_dev newLibraryWithSource:snapshot.source options:snapshot.options error:failure];
         if (!library && !*failure) *failure = n48_m4_error(selector, @"source: legacy library compilation failed without a diagnostic");
         if (library && library.device != self->_dev) { *failure = n48_m4_error(selector, @"source: legacy compiler returned a foreign-device library"); return nil; }
-        if (library) *failure = nil; // Metal 51: recovered success cannot retain a prior backend error.
+        if (library) *failure = nil; // Recovered success cannot retain a prior backend error.
         return library;
     } error:error];
 }
 - (id<MTLComputePipelineState>)n48Compute:(MTL4ComputePipelineDescriptor *)descriptor dynamic:(MTL4PipelineStageDynamicLinkingDescriptor *)dynamic options:(MTL4CompilerTaskOptions *)options selector:(SEL)selector error:(NSError **)error {
     if (![descriptor isKindOfClass:[MTL4ComputePipelineDescriptor class]]) { if (error) *error = n48_m4_error(selector, @"descriptor: expected MTL4ComputePipelineDescriptor"); N48_ONCE("Metal 51 compute descriptor class refused"); return nil; }
-    // Metal 51: validate object classes before sending NSCopying messages.
+    // Validate object classes before sending NSCopying messages.
     MTL4PipelineOptions *pipelineOptions = descriptor.options;
     NSString *invalid = options && ![options isKindOfClass:[MTL4CompilerTaskOptions class]] ? @"compilerTaskOptions: invalid descriptor class" :
         dynamic && ![dynamic isKindOfClass:[MTL4PipelineStageDynamicLinkingDescriptor class]] ? @"dynamicLinkingDescriptor: invalid descriptor class" :
@@ -192,7 +192,7 @@ API_AVAILABLE(macos(26.0))
         if (!function) { N48_ONCE("Metal 51 compute function descriptor refused"); return nil; }
         MTLComputePipelineDescriptor *legacy = [MTLComputePipelineDescriptor new];
         if (!legacy) { *failure = n48_m4_error(selector, @"descriptor: legacy descriptor allocation failed"); return nil; }
-        if (snapshot.label) legacy.label = snapshot.label; legacy.computeFunction = function;   // Metal 80 (reviewer): a nil label stops the process in Metal's own setter (first card run of the Metal 4 layer)
+        if (snapshot.label) legacy.label = snapshot.label; legacy.computeFunction = function;   // A nil label stops the process in Metal's own setter (first card run of the Metal 4 layer)
         legacy.supportIndirectCommandBuffers=snapshot.supportIndirectCommandBuffers==MTL4IndirectCommandBufferSupportStateEnabled;
         legacy.linkedFunctions=n48_m95_link(snapshot.staticLinkingDescriptor,self->_dev,failure);if(!legacy.linkedFunctions || !n48_m102_binary_link(legacy.linkedFunctions,linkSnapshot.binaryLinkedFunctions,self->_dev,failure))return nil;
         if(!n48_m95_lookup(self->_dev,legacy,taskSnapshot,self->_archiveOnly,failure))return nil;
@@ -224,7 +224,7 @@ API_AVAILABLE(macos(26.0))
         } error:error];
     }
     if (![descriptor isKindOfClass:[MTL4RenderPipelineDescriptor class]]) { if (error) *error = n48_m4_error(selector, @"descriptor: only MTL4RenderPipelineDescriptor is supported; tile and mesh pipelines are refused"); N48_ONCE("Metal 51 render descriptor class refused"); return nil; }
-    // Metal 51: snapshot only validated descriptors, and do not read originals on the queue.
+    // Snapshot only validated descriptors, and do not read originals on the queue.
     MTL4PipelineOptions *pipelineOptions = descriptor.options;
     NSString *invalid = options && ![options isKindOfClass:[MTL4CompilerTaskOptions class]] ? @"compilerTaskOptions: invalid descriptor class" :
         dynamic && ![dynamic isKindOfClass:[MTL4RenderPipelineDynamicLinkingDescriptor class]] ? @"dynamicLinkingDescriptor: invalid descriptor class" :
@@ -269,11 +269,11 @@ API_AVAILABLE(macos(26.0))
         if (!fragment) { N48_ONCE("Metal 51 fragment function descriptor refused"); return nil; }
         MTLRenderPipelineDescriptor *legacy = [MTLRenderPipelineDescriptor new];
         if (!legacy) { *failure = n48_m4_error(selector, @"descriptor: legacy descriptor allocation failed"); return nil; }
-        if (snapshot.label) legacy.label = snapshot.label; legacy.vertexFunction = vertex; legacy.fragmentFunction = fragment;   // Metal 80 (reviewer): as above
+        if (snapshot.label) legacy.label = snapshot.label; legacy.vertexFunction = vertex; legacy.fragmentFunction = fragment;   // As above
         legacy.supportIndirectCommandBuffers=snapshot.supportIndirectCommandBuffers==MTL4IndirectCommandBufferSupportStateEnabled;
         legacy.vertexDescriptor = snapshot.vertexDescriptor; legacy.rasterSampleCount = snapshot.rasterSampleCount;
         legacy.alphaToCoverageEnabled = snapshot.alphaToCoverageState == MTL4AlphaToCoverageStateEnabled;
-        // Metal 51: MTL4 has no depth/stencil format fields; this compiler produces
+        // MTL4 has no depth/stencil format fields; this compiler produces
         // color-only pipelines. The render adapter checks exact pass compatibility.
         for (NSUInteger i = 0; i < 8; i++) {
             MTL4RenderPipelineColorAttachmentDescriptor *source = snapshot.colorAttachments[i];
@@ -305,7 +305,7 @@ API_AVAILABLE(macos(26.0))
         return wrapped;
     } error:error];
 }
-// Metal 51: all twenty compiler operations use exact SDK selector signatures.
+// All twenty compiler operations use exact SDK selector signatures.
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor *)descriptor compilerTaskOptions:(MTL4CompilerTaskOptions *)compilerTaskOptions error:(NSError **)error {
     N48_M4_COMPILER_GUARD(error, nil);
     return [self n48Compute:descriptor dynamic:nil options:compilerTaskOptions selector:_cmd error:error];
@@ -343,7 +343,7 @@ API_AVAILABLE(macos(26.0))
     MTL4MachineLearningPipelineDescriptor *snapshot=[descriptor copy]; id<MTLDevice> device=_dev;   // Metal 265
     return [self n48Perform:^id(NSError **failure){return n48_ml265_pipeline_create(device,snapshot,failure);} error:error];
 }
-// Metal 51: async entry points may finish synchronously under GOREV2. The
+// Async entry points may finish synchronously under GOREV2. The
 // operation returns from the serial compile queue before invoking its handler.
 - (id<MTL4CompilerTask>)newLibraryWithDescriptor:(MTL4LibraryDescriptor *)descriptor completionHandler:(MTLNewLibraryCompletionHandler)completionHandler {
     N48_M4_COMPILER_ASYNC_GUARD(completionHandler);

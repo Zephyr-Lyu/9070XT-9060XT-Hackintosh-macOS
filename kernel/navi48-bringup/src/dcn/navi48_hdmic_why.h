@@ -1,4 +1,4 @@
-// 0.1.111: the HdmiC adoption's switch and answers (navi48_dp2_hdmic_pure.h), small enough for Navi48Bringup.cpp. Pure.
+// The HdmiC adoption's switch and answers (navi48_dp2_hdmic_pure.h), small enough for Navi48Bringup.cpp. Pure.
 #ifndef N48_HDMIC_WHY_H
 #define N48_HDMIC_WHY_H
 #include <stdint.h>
@@ -12,12 +12,12 @@ constexpr const char *why_name(uint32_t w) {
            w == kNoSink ? "no sink on the HDMI-C hot-plug line" : w == kEdid ? "no EDID over DDC2" : w == kMain ? "the main display's raster on OTG0 is not readable" :
            w == kClocks ? "the display clocks are not readable" : w == kTable ? "the monitor lists no other 1920x1080 rate the model plans, and the smaller sizes are off" : "no memory";
 }
-// 0.1.117 (tester report of 4 Dec 2026, rc6v: two HDMI monitors, the second one "1080p only"): the adoption needed two rates. A monitor
+// (tester report of , rc6v: two HDMI monitors, the second one "1080p only") the adoption needed two rates. A monitor
 // whose EDID has 1920x1080 at 60 Hz only (a 1440p / 4K monitor) was left on the fixed one-mode path, so it had no smaller sizes either.
 // One row is a table when the smaller drawing sizes are listed over it (n48dp2m::row_x, steps kDownFirst..): nothing is programmed for
 // them, the plane keeps its size and timing.
 constexpr bool table_ok(uint32_t rows, bool down) { return rows >= 2u || (rows == 1u && down); }
-// 0.1.118 (second report of 4 Dec 2026: the monitor on PHY C is a 3840x2400 panel; 1920x1080 and the 16:9 sizes under it are the wrong shape):
+// (second report of : the monitor on PHY C is a 3840x2400 panel; 1920x1080 and the 16:9 sizes under it are the wrong shape)
 // the monitor's OWN sizes. The plane's two buffers are allocated for the largest plane the layer builds (3840 x 2400) while the boot path's
 // raster, plane and registers stay the typed 1920x1080@60; the adoption's table then also lists the EDID's timings of other sizes that fit
 // those buffers, the model plans beside the main display and the link carries; a size change is the HDMI row's (0.1.105, run_hdmi_rate).

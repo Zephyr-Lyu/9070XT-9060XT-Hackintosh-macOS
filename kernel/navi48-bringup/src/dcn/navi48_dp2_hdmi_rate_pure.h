@@ -28,10 +28,10 @@ constexpr uint32_t sink_limit_khz(bool hasHf, uint32_t hfMaxTmdsKhz, bool scdc) 
 constexpr uint32_t link_khz_for(uint32_t pixKhz) { return (uint32_t)(((uint64_t)pixKhz * 24ull + 31ull) / 32ull); }
 
 // The plan of a change mode `from` -> `mode` of the table, on the HDMI row. Why::Ok or the reason nothing is planned.
-// 0.1.105: extra / nextra = the plane registers of a new size (n48dp2r::size_steps), placed by the builder under the OTG update lock as in the
+// Extra / nextra = the plane registers of a new size (n48dp2r::size_steps), placed by the builder under the OTG update lock as in the
 // DisplayPort plan (919); nullptr / 0 = a change of rate on the same plane, bit for bit the plan before.
 inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from, const n48dp2r::Image *boot60, bool scdc, uint32_t limitKhz, ModeSet::Plan &scratch, n48dp2r::Plan &out,
-                          const ModeSet::Step *extra = nullptr, size_t nextra = 0u, const n48dp2h::Route &route = n48dp2h::kRouteD) {      // 0.1.110: route = the back end (UNIPHY_D as before, or UNIPHY_C)
+                          const ModeSet::Step *extra = nullptr, size_t nextra = 0u, const n48dp2h::Route &route = n48dp2h::kRouteD) {      // Route = the back end (UNIPHY_D as before, or UNIPHY_C)
     using namespace n48dp2r;
     out = {};
     if (!find(tb, mode) || !find(tb, from)) return Why::Mode;
@@ -78,7 +78,7 @@ inline n48dp2r::Why build(const n48dp2r::Table &tb, uint32_t mode, uint32_t from
     out.mode = mode; out.from = from; out.pix_khz = t.to.pixelClockKHz; out.htotal = t.to.hTotal(); out.vtotal = t.to.vTotal();
     return Why::Ok;
 }
-// 0.1.105 / 0.1.118: the display clock a mode needs from the clock that RUNS (run_hdmi_rate reason 159; the HdmiC adoption's table). The display
+// The display clock a mode needs from the clock that RUNS (run_hdmi_rate reason 159; the HdmiC adoption's table). The display
 // model wants DISPCLK >= the pixel clock x 1.005 (down-spread) x 1.01 (ramping margin) = x 1.015, and then names the next step of the clock's divider
 // (VCO 4500 MHz in quarter steps). Measured with the model's own choice (tests/hp2/hdmic_sizes_test.cpp): 148.5 / 241.5 MHz -> 246575, 268.5 -> 272727,
 // 533.25 -> 545454, 592.5 and 594 -> 620689 - each the first step above x 1.015, the step below it under. 0.1.105 typed x 1.045 (= 620689 / 594000,

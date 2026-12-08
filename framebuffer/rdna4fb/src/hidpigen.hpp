@@ -1,4 +1,4 @@
-// RDNA4FB 0.0.33: HiDPI drawing sizes for ANY panel (any monitor, any RDNA4 card). Pure; host-tested (tests/hidpigen_test.cpp).
+// HiDPI drawing sizes for ANY panel (any monitor, any RDNA4 card). Pure; host-tested (tests/hidpigen_test.cpp).
 //
 // Until 0.0.32 the main display's drawing sizes were a fixed table for ONE panel (modelist.hpp draw_size: 5120x2880, 6016x3384,
 // 6720x3780 for the qualified 3840x2160 monitor), so every other monitor - and every RX 9060 XT - had no HiDPI ("scaled") choices.
@@ -21,7 +21,7 @@ namespace rdna4hidpi {
 constexpr unsigned kMaxSizes = 4u;                     // extra drawing sizes at most (ids: rate | index << 4, index 1..4)
 constexpr uint64_t kCapBytes = 128ull << 20;           // 128 MiB per drawing (aux kext / Metal bundle rule)
 constexpr uint32_t kMaxW = 7680u, kMaxH = 4320u;
-// 0.0.42: no steps below 3840 wide. On a 1920 x 1080 monitor macOS lists these drawings as plain resolutions LARGER than the panel
+// No steps below 3840 wide. On a 1920 x 1080 monitor macOS lists these drawings as plain resolutions LARGER than the panel
 // (3392 x 1908 ... 2560 x 1440 on a 1080p LG, tester screenshot 28 Nov); a real Mac offers scaled sizes only on 4K-class panels.
 // Owner: "the monitor's own list" - every narrower panel keeps exactly its EDID modes.
 constexpr uint32_t kMinPanelW = 3840u;
@@ -103,7 +103,7 @@ inline Sizes down_sizes_for(uint32_t w, uint32_t h) {
 }
 
 // The steps for a w x h panel, ascending, without duplicates: the HiDPI steps (larger) on a panel from 3840 wide, the plain smaller
-// resolutions (0.0.47) on every narrower one.
+// resolutions on every narrower one.
 inline Sizes sizes_for(uint32_t w, uint32_t h) {
 	Sizes s{0u, {}};
 	if (!h) return s;

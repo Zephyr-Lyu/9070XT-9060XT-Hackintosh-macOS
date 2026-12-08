@@ -1,5 +1,5 @@
 // gfx_commit.h — X1: THE COMMIT GATE. What must be true before a translated frame is allowed to reach the CP, expressed as data
-// (0.0.352). Pure C, host-tested by tests/gfx_commit_test.cpp; the kext compiles the SAME header.
+// . Pure C, host-tested by tests/gfx_commit_test.cpp; the kext compiles the SAME header.
 //
 // WHY THIS EXISTS AS A SEPARATE HEADER, AND WHY IT IS DATA RATHER THAN CODE.
 // `gfx_src_decide.h`'s n48_sd_action already says the rule in one line: at COMMIT, a frame translates only when the verdict is

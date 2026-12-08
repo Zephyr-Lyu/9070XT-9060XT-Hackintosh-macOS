@@ -1,6 +1,6 @@
 //
 //  navi48_scanout_pure.h - the PURE half of native-stack step S2a (kext 0.0.603): the decisions behind the native scanout selectors
-//  of the N48N client (an internal design note and its Review; the ABI addendum is the last section of NATIVE-S1C-ABI.md).
+//  of the N48N client.
 //  No kernel header is included, so tests/native_s2a_test.cpp compiles this on the host Mac and drives the exact functions the kext calls
 //  (dcn/navi48_dcn.cpp for the plane, amd/native_s1c.cpp for the BO side, Navi48Bringup.cpp for the exemption table).
 //
@@ -30,7 +30,7 @@ constexpr uint32_t kStormLimit    = 1000u;              // classified DCE IRQs p
 constexpr uint64_t kStormWindowNs = 1000000000ull;
 constexpr uint32_t kFcMask        = 0x00FFFFFFu;        // OTG_STATUS_FRAME_COUNT.OTG_FRAME_COUNT is 24 bits
 constexpr uint32_t kFmtArgb8888   = 8u;
-constexpr uint32_t kFmtArgb2101010 = 10u;              // 0.0.996 (HDR stage 3): HUBP SURFACE_PIXEL_FORMAT 10 = ARGB2101010 (same 32 bpp, same pitch)                 // HUBP SURFACE_PIXEL_FORMAT 8 = ARGB8888: dword 0xAARRGGBB, bytes B,G,R,A = B8G8R8A8_UNORM
+constexpr uint32_t kFmtArgb2101010 = 10u;              // (HDR stage 3) HUBP SURFACE_PIXEL_FORMAT 10 = ARGB2101010 (same 32 bpp, same pitch)                 // HUBP SURFACE_PIXEL_FORMAT 8 = ARGB8888: dword 0xAARRGGBB, bytes B,G,R,A = B8G8R8A8_UNORM
 constexpr uint32_t kMaxDim        = 8192u;
 constexpr uint32_t kMaxPitchPx    = 16384u;
 
@@ -54,7 +54,7 @@ enum GeomWhy : uint32_t { kGeomOk = 0, kGeomDims = 1, kGeomFormat = 2, kGeomTili
 constexpr uint32_t geom_check(uint32_t w, uint32_t h, uint32_t pitchPx, uint32_t fmt, uint32_t swMode, bool dccEn) {
     if (w == 0u || h == 0u || w > kMaxDim || h > kMaxDim) return kGeomDims;
     if (pitchPx < w || pitchPx > kMaxPitchPx) return kGeomPitch;
-    if (fmt != kFmtArgb8888 && fmt != kFmtArgb2101010) return kGeomFormat;   // 0.0.996: a 10-bit desktop plane is the same geometry
+    if (fmt != kFmtArgb8888 && fmt != kFmtArgb2101010) return kGeomFormat;   // A 10-bit desktop plane is the same geometry
     if (swMode != 0u) return kGeomTiling;
     if (dccEn) return kGeomDcc;
     return kGeomOk;

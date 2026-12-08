@@ -8,28 +8,28 @@
 //  write-back page (kCPWBOffsetNativeSeq, zeroed at open). It writes no other hardware register, and the TLB flushes are the existing
 //  gmc_flush_gpu_tlb. It never calls native_s1b_refuse.
 //
-//  0.0.612 (ABI 1.9): BoImportHost (n1c_bo_import_host) wires a page-aligned range of the CALLER's address space and maps its scattered physical pages into VMID 8 as SYSTEM|SNOOPED
+// (ABI 1.9) BoImportHost (n1c_bo_import_host) wires a page-aligned range of the CALLER's address space and maps its scattered physical pages into VMID 8 as SYSTEM|SNOOPED
 //  entries (the GTT leaf flags). The only new writes: the VMID-8 PTEs of such a BO (in the client's own tree) and, from the HUNG latch, the "Navi48,Ready" property on the Metal nub.
 //
-//  0.0.623 (GPU-apps G1, boot-arg navi48-g1=1, default OFF): the hang-recovery verbs (n1c_g1_verb, the block at the end of this file). With the boot-arg ON they ALSO write:
+// (GPU-apps G1, boot-arg navi48-g1=1, default OFF) the hang-recovery verbs (n1c_g1_verb, the block at the end of this file). With the boot-arg ON they ALSO write:
 //  kernel GFX ring dwords outside the live range (NOPs) and, after an ACKED MES unmap, the whole ring (NOPs), the CP write-back rptr / wptr words and the MQD memory
 //  (cp_gfx_mqd_init); they send MES RESET / REMOVE_QUEUE / ADD_QUEUE frames for GFX pipe 0 queue 0 (the doorbell writes are mes_submit_pkt's and ring_emit's own); and they clear the HUNG latch after a verified probe. REGISTER WRITES (0.0.626 correction of the 0.0.623 text "No MMIO register write", which was wrong): none of their own, but the paths they call write registers, all in the graphics block, the VM/TLB block or HDP: the doorbells (MES and ring), GRBM_GFX_CNTL twice (cp_map_gfx_kgq_mes -> cp_dump_gfx_hqd), the VMID-8 TLB-invalidate registers (setup_bo -> flush_vmid), the CONTEXT8 registers (program_root at open and close) and the HDP flush (amdgpu_hdp_flush). Nothing in DCN, PSP or SMU.
 //
-//  0.0.627 (GPU-apps G2, boot-arg navi48-multisession=1, default OFF): up to four sessions, slot i on VMID 8 + i, each with its own tree, BO / map tables, fence window, caps,
+// (GPU-apps G2, boot-arg navi48-multisession=1, default OFF) up to four sessions, slot i on VMID 8 + i, each with its own tree, BO / map tables, fence window, caps,
 //  lock and last seqno; one shared in-order ring. With the switch ON this file ALSO writes: the CONTEXT9..11 registers (CNTL once to the S1b geometry with cntl_native,
 //  then BASE / START / END at open and the park at close, exactly as CONTEXT8), those VMIDs' TLB invalidates, their slots' fence-window GART PTEs, and - on a stall whose
 //  oldest unretired submission belongs to a non-WindowServer session - the G1 recovery on its own initiative: ring dwords outside the live range (NOPs), one MES RESET
 //  (reset_legacy_gfx) frame and one kernel probe RELEASE_MEM on the ring. Nothing in DCN, PSP or SMU. With the switch OFF the behaviour is 0.0.626's (one session, VMID 8).
 //
 #include <string.h>
-#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+#include "card_profile.h"   // Amdgpu::tester_desktop()
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
-#include <IOKit/IOUserClient.h>   // 0.0.641: IOUserClient::removeMappingForDescriptor (n1c_unmap_for_close)
+#include <IOKit/IOUserClient.h>   // IOUserClient::removeMappingForDescriptor (n1c_unmap_for_close)
 #include <kern/clock.h>
-#include <kern/thread_call.h>   // 0.1.1: the surface cache timer (vcn_service_native.inc)
+#include <kern/thread_call.h>   // The surface cache timer (vcn_service_native.inc)
 #include <libkern/OSAtomic.h>
 
 // VCN48-BEGIN
@@ -45,24 +45,24 @@
 #include "Navi48DpSnapshotCopy.h"
 #include "native_dp_path_pure.h"   // review fix: 672's lock-free present / close unless the DP producer protocol is qualified
 #include "native_scan_retention.h"
-#include "native_hostimport_pure.h"   // 0.0.612 (ABI 1.9): BoImportHost
+#include "native_hostimport_pure.h"   // (ABI 1.9) BoImportHost
 #include "n48_quar_pure.h"            // roadmap-4k160 889: system memory an application session gives back is held before it is unwired
-#include "Navi48MetalNub.hpp"        // 0.0.612: hungLatched() writes Navi48,Ready = 0
+#include "Navi48MetalNub.hpp"        // hungLatched() writes Navi48,Ready = 0
 #include <IOKit/IOMemoryDescriptor.h>
-#include "dcn/navi48_dcn.hpp"     // build 0.0.603: n48dcn::scan* (the scanout path behind selectors 9..14)
+#include "dcn/navi48_dcn.hpp"     // N48dcn::scan* (the scanout path behind selectors 9..14)
 #include "dcn/navi48_dp_abort.h"
 #include "dcn/navi48_scanout_pure.h"
-#include "dcn/navi48_scanx_flow.h"   // 0.0.661 (M6 Stage 1b): teardown (the instances restored before any BO is touched); 0.0.662: teardown_all, three instances
-#include "native_disp.h"          // 0.0.661: n48m6_latched_on / n48m6flip_latched_on (the selectors 22..26 latch)
-#include "smu_dal.h"          // build 0.0.604: dal_run_step (selector 15, the DISPCLK/DPPCLK experiment)
+#include "dcn/navi48_scanx_flow.h"   // (M6 Stage 1b) teardown (the instances restored before any BO is touched); 0.0.662: teardown_all, three instances
+#include "native_disp.h"          // N48m6_latched_on / n48m6flip_latched_on (the selectors 22..26 latch)
+#include "smu_dal.h"          // dal_run_step (selector 15, the DISPCLK/DPPCLK experiment)
 #include "amdgpu_log.h"
 #include "amdgpu_field_defs.h"
 #include "amdgpu_gfx.h"
 #include "amdgpu_pm4.h"
 #include "cp_pm4_gfx12.h"
-#include "native_d2pin_pure.h" // 0.0.652 (M5): the monitor B pair's pin / free / alloc decisions (host-tested)
-#include "native_g1_pure.h"   // 0.0.623 (G1): hang recovery (boot-arg navi48-g1=1, default OFF)
-#include "native_g2_pure.h"   // 0.0.627 (G2): several sessions (boot-arg navi48-multisession=1, default OFF)
+#include "native_d2pin_pure.h" // The monitor B pair's pin / free / alloc decisions (host-tested)
+#include "native_g1_pure.h"   // (G1) hang recovery (boot-arg navi48-g1=1, default OFF)
+#include "native_g2_pure.h"   // (G2) several sessions (boot-arg navi48-multisession=1, default OFF)
 #include "dp_late_pure.h"     // roadmap-4k160 0.0.810 (C2b + C2c): late / stale DP frames are skipped; the recovery window
 #include "dp_retain_pure.h"   // roadmap-4k160 0.0.813 (M2): a stopped DP producer freezes only the DP hand-off buffers
 #include "native_reclaim_pure.h"   // roadmap-4k160 0.0.814 (C2d): a DEAD slot comes back once its GPU work is provably over
@@ -72,11 +72,11 @@
 #include "n48_userq_pure.h"         // roadmap-4k160 0.0.819 (C5 / K1): the MES user-queue proof experiment
 #include "n48_userq_sess_pure.h"    // roadmap-4k160 0.0.820 (C5 / K2): an application session on its own MES user queue
 #include "amdgpu_mes.h"
-#include "native_g5_pure.h"   // 0.0.650 (G5 Stage 1): the application credit (boot-arg navi48-g5=1, default OFF)
-#include "../dcn/navi48_dp160_rounds.h"   // 0.0.827 (D1b-2): the round re-arm rules (pure)
-#include "native_c4c_pure.h"  // 0.0.823 (C4c-1): a refused VRAM request of an application spills into system memory
-#include "native_g4_pure.h"   // 0.0.640 (G4): the APP role, the allow-list, the budget report, the close-path mapping rule (boot-arg navi48-apps=1, default OFF)
-#include <pexpert/pexpert.h>  // 0.0.623: PE_parse_boot_argn (navi48-g1)
+#include "native_g5_pure.h"   // (G5 Stage 1) the application credit (boot-arg navi48-g5=1, default OFF)
+#include "../dcn/navi48_dp160_rounds.h"   // (D1b-2) the round re-arm rules (pure)
+#include "native_c4c_pure.h"  // (C4c-1) a refused VRAM request of an application spills into system memory
+#include "native_g4_pure.h"   // (G4) the APP role, the allow-list, the budget report, the close-path mapping rule (boot-arg navi48-apps=1, default OFF)
+#include <pexpert/pexpert.h>  // PE_parse_boot_argn (navi48-g1)
 
 #define N1C_LOG(fmt, ...) AMDGPU_LOG("native-s1c", fmt, ##__VA_ARGS__)
 
@@ -117,20 +117,20 @@ struct Bo {
     uint64_t  size;        // 4 KiB rounded (what the caller asked for)
     uint64_t  mc;          // VRAM MC address (vis / hi)
     VRAMAllocation a;      // vis / hi
-    uint8_t   pinMask;     // 0.0.603: bit i = this BO hosts scanout slot i (ScanoutRegister). Set and cleared ONLY under gCliLock; a set bit whose pinGen is older than n48dcn::scanGeneration() is STALE (its acquisition ended)
+    uint8_t   pinMask;     // Bit i = this BO hosts scanout slot i (ScanoutRegister). Set and cleared ONLY under gCliLock; a set bit whose pinGen is older than n48dcn::scanGeneration() is STALE (its acquisition ended)
     uint32_t  pinGen;      // the scan generation the pins were recorded under
-    uint8_t   pinMask1;    // 0.0.662 (M6 Stage 2): bit k = this BO hosts INSTANCE 1's (the monitor A's) slot 0x10|k (SCANX_REGISTER); under gCliLock; stale when pinGen1 != n48dcn::scanXGeneration(1)
+    uint8_t   pinMask1;    // (M6 Stage 2) bit k = this BO hosts INSTANCE 1's (the monitor A's) slot 0x10|k (SCANX_REGISTER); under gCliLock; stale when pinGen1 != n48dcn::scanXGeneration(1)
     uint32_t  pinGen1;
-    uint8_t   pinMask2;    // 0.0.661 (M6 Stage 1b): bit k = this BO hosts INSTANCE 2's slot 0x20|k (SCANX_REGISTER); under gCliLock; stale when pinGen2 != n48dcn::scanXGeneration(2)
+    uint8_t   pinMask2;    // (M6 Stage 1b) bit k = this BO hosts INSTANCE 2's slot 0x20|k (SCANX_REGISTER); under gCliLock; stale when pinGen2 != n48dcn::scanXGeneration(2)
     uint32_t  pinGen2;
     uint8_t   hostRO;      // 840: a host import of READ-ONLY caller memory (wired for reading only): its GPU mappings never get the write permission
     uint8_t   pinLeak;     // the console restore did NOT verify while this BO was pinned: it may still be scanned, so it is LEAKED (like HUNG), never freed
-    uint8_t   budgeted;    // 0.0.627 (G2): this VRAM BO is counted in gVramOthers (a non-WindowServer session, switch ON); taken off when its memory is freed
-    uint8_t   sysCounted;  // 0.0.629 (R4): this GTT / host-import BO is counted in gSysHeld (switch ON, any session); taken off only when its memory is really freed
-    uint8_t   visCounted;  // 0.0.641 (G4 review): this VISIBLE-pool BO is counted in gVisOthers (a non-WindowServer session, apps ON); taken off when its memory is freed
+    uint8_t   budgeted;    // (G2) this VRAM BO is counted in gVramOthers (a non-WindowServer session, switch ON); taken off when its memory is freed
+    uint8_t   sysCounted;  // (R4) this GTT / host-import BO is counted in gSysHeld (switch ON, any session); taken off only when its memory is really freed
+    uint8_t   visCounted;  // (G4 review) this VISIBLE-pool BO is counted in gVisOthers (a non-WindowServer session, apps ON); taken off when its memory is freed
     SysMem    sm;          // gtt
-    IODeviceMemory *vmd;   // vis: the ONE CPU-map descriptor of this BO (0.0.602), created on first clientMemoryForType, released at BoFree / close, leaked with the BO when HUNG
-    IOMemoryDescriptor *hmd;   // host (0.0.612): the prepare()d descriptor of the caller's range; complete() + release() at BoFree / close, LEAKED when HUNG
+    IODeviceMemory *vmd;   // vis: the ONE CPU-map descriptor of this BO, created on first clientMemoryForType, released at BoFree / close, leaked with the BO when HUNG
+    IOMemoryDescriptor *hmd;   // host: the prepare()d descriptor of the caller's range; complete() + release() at BoFree / close, LEAKED when HUNG
     uint64_t *hpages;          // host: the physical page list (heap, hpageCount entries), freed with the descriptor
     uint32_t  hpageCount;
     uint32_t  shadowRid;   // roadmap-4k160 0.0.963: != 0 = this VRAM BO's memory is the SHARED shadow record `shadowRid` (gShadow; refcounted, freed by shadow_put, never by this record)
@@ -139,30 +139,30 @@ using n48native::g2::kMaxSessions;
 static_assert(n48vcn48::kNativeSlots == kMaxSessions, "0.0.944: the decoder service tracks a closed owner per native slot");
 constexpr uint32_t kArenaBlocks = (uint32_t)(kPtCap / 16384ull);   // 2048 blocks of 16 KiB (the pool's minimum allocation): one session's page-table cap
 constexpr uint32_t kArenaBlockBytes = 16384u;
-// 0.1.70: with 64 sessions every session's cap no longer fits the uint16_t lists: the reserve is capped at 0xFFFF blocks (~1 GiB of
+// With 64 sessions every session's cap no longer fits the uint16_t lists: the reserve is capped at 0xFFFF blocks (~1 GiB of
 // page tables for all sessions together; each session keeps its own 32 MiB cap). Blocks are allocated lazily as before.
-constexpr uint32_t kArenaReserve = (kArenaBlocks * kMaxSessions) < 0xFFFFu ? kArenaBlocks * kMaxSessions : 0xFFFFu;    // 0.0.627 (G2): the per-boot reserve can hold every session's cap (with the switch OFF only kArenaBlocks are ever used)
+constexpr uint32_t kArenaReserve = (kArenaBlocks * kMaxSessions) < 0xFFFFu ? kArenaBlocks * kMaxSessions : 0xFFFFu;    // (G2) the per-boot reserve can hold every session's cap (with the switch OFF only kArenaBlocks are ever used)
 static_assert(kArenaReserve <= 0xFFFFu, "page-table block indices fit the uint16_t lists");
 struct Session {
     bool dpClosing; // one-way for this session; excludes ATTACH before legacy close/disarm
     bool dpOwnerExported; // sticky before a coordinator receives this session's token; closes the owner-discovery/request race
     uint64_t dpDrainRequest, dpDrainSeq; // ACK-bound native-ring completion watermark
-    bool dpDrainProven;                  // 0.0.810 (C2c): the drain was seen retired OUTSIDE every recovery window (stays proven)
-    bool deadReclaim;                    // 0.0.814 (C2d): this DEAD slot may be reclaimed (decided at close; n48reclaim::reclaimable_at_close)
-    uint64_t deadEpoch;                  // 0.0.814: the seqno epoch (gSeqEpoch) at that close
-    uint64_t vmFaults;                   // 0.0.817 (C3d): GPU page faults of this session (IH UTCL2 / VMC entries of its VMID); zeroed at open
-    // 0.0.820 (C5 / K2): this session's own MES user queue (n48_userq_sess_pure.h; native_userq_sess.inc). All zero at open.
+    bool dpDrainProven;                  // (C2c) the drain was seen retired OUTSIDE every recovery window (stays proven)
+    bool deadReclaim;                    // (C2d) this DEAD slot may be reclaimed (decided at close; n48reclaim::reclaimable_at_close)
+    uint64_t deadEpoch;                  // The seqno epoch (gSeqEpoch) at that close
+    uint64_t vmFaults;                   // (C3d) GPU page faults of this session (IH UTCL2 / VMC entries of its VMID); zeroed at open
+    // (C5 / K2) this session's own MES user queue (n48_userq_sess_pure.h; native_userq_sess.inc). All zero at open.
     volatile uint32_t uqState;           // n48uqs::State (atomics)
     uint32_t uqDoorbell, uqPasid;        // written once at creation
-    bool     uqBudget;                   // 0.0.945: this session holds one place of the queue budget (gUqBudgetUsed); under gCliLock or the session lock
+    bool     uqBudget;                   // This session holds one place of the queue budget (gUqBudgetUsed); under gCliLock or the session lock
     uint64_t uqWc;                       // the queue's write counter in dwords, monotonic WITHIN one queue (under the session lock)
-    uint64_t uqBase;                     // 0.0.949: everything queued in this session's earlier queues (it grows when the queue is parked); atomics, written under the session lock
-    uint64_t uqLastSubmitNs;             // 0.0.949: when this session last queued a job (the parking order); atomics
+    uint64_t uqBase;                     // Everything queued in this session's earlier queues (it grows when the queue is parked); atomics, written under the session lock
+    uint64_t uqLastSubmitNs;             // When this session last queued a job (the parking order); atomics
     uint64_t uqEmitted;                  // the seqno of the last job = uqBase + uqWc after it (atomics)
     uint64_t uqLastRetired, uqProgressNs;   // the stall clock: the last fence value seen and when it changed or the queue became busy (atomics)
     volatile UInt32 uqStalling;          // CAS: one thread runs uq_stall
-    uint64_t uqCheckNs;                  // 0.0.821 (C5 / K3): when the pipe was last looked at on this queue's behalf (atomics); the stall check counts from max(progress, check)
-    uint64_t uqBusyStartNs;              // 0.0.988 (busy boost): when this queue last went from idle to busy; 0 once that period has been counted (atomics)
+    uint64_t uqCheckNs;                  // (C5 / K3) when the pipe was last looked at on this queue's behalf (atomics); the stall check counts from max(progress, check)
+    uint64_t uqBusyStartNs;              // (busy boost) when this queue last went from idle to busy; 0 once that period has been counted (atomics)
     n48dp_gate dpPause; // session lock -> gCliLock; no hardware traffic
     IOService *dpProvider; // retained on negotiated attach; never released while scan ownership is unresolved
     struct {uint32_t state,lease;uint64_t startUs,endUs;} dpAbort; // 0 fresh,1 cancelling,2 resumed; sticky
@@ -192,9 +192,9 @@ struct Session {
     bool      hello;
     uint8_t   boUsed[N48N_MAX_BOS];
     Bo        bo[N48N_MAX_BOS];
-    uint32_t  bosHi;           // 0.1.23: one past the highest handle in use; every boUsed[] at or above it is 0. The DP transport's guard scans the table three times on every display register access (measured 36 us of a 46 us guard with 16384 entries); those scans stop here
+    uint32_t  bosHi;           // One past the highest handle in use; every boUsed[] at or above it is 0. The DP transport's guard scans the table three times on every display register access (measured 36 us of a 46 us guard with 16384 entries); those scans stop here
     VaEnt     maps[kMaxMaps];
-    uint32_t  mapsHi;          // 0.1.16: one past the highest maps[] slot ever filled since the table was last empty at the top; every entry at or above it is free. Scans stop here (the table is 16384 entries now). Under the session lock, like maps[].
+    uint32_t  mapsHi;          // One past the highest maps[] slot ever filled since the table was last empty at the top; every entry at or above it is free. Scans stop here (the table is 16384 entries now). Under the session lock, like maps[].
     uint8_t   ctxUsed[N48N_MAX_CTX + 1];
     FenceSlot fslot[N48N_FENCE_SLOTS];
     uint16_t  blk[kArenaBlocks];   // indices into gPt (the per-boot page-table reserve)
@@ -204,22 +204,22 @@ struct Session {
     uint64_t  rootPa;
     uint64_t  gttUsed;
     uint64_t  vramBytes;       // vis + hi bytes held
-    uint64_t  importedBytes;   // 0.0.612: host-import bytes held (cap kImportCap, separate from the GTT cap)
+    uint64_t  importedBytes;   // Host-import bytes held (cap kImportCap, separate from the GTT cap)
     uint32_t  nBos;
     uint64_t  emitted;         // seqno of THIS session's last Submit (0.0.627: the global count is gEmitted). Written under gRingLock; atomics
-    // 0.0.627 (G2): identity. lock / slot / vmid never change once the slot exists; id / open / ws are written under gCliLock at open and close.
+    // (G2) identity. lock / slot / vmid never change once the slot exists; id / open / ws are written under gCliLock at open and close.
     IOLock   *lock;            // THIS session's lock: its tables and counters (the old client lock's job for one session). Allocated with the slot, never freed
     uint32_t  slot, vmid, id;  // id: unique per open (1, 2, 3 ...), the client's N1cRef carries it; 0 = never opened
     bool      open, ws;        // ws: admitted by the uid-88 (WindowServer) rule
-    bool      app;             // 0.0.640 (G4): admitted by the allow-list rule (an ordinary user application); set once by n1c_mark_app right after the open, never ReadRegs / scanout
-    uint64_t  appKey;          // 0.0.641: the executable-name key (Navi48AppKey.h) of an APP session, for the strike count; written once with `app`
+    bool      app;             // (G4) admitted by the allow-list rule (an ordinary user application); set once by n1c_mark_app right after the open, never ReadRegs / scanout
+    uint64_t  appKey;          // The executable-name key (Navi48AppKey.h) of an APP session, for the strike count; written once with `app`
     volatile UInt32 poisoned;  // 1 once an automatic recovery named this session guilty (switch ON): Submit refused, waits and GPU calls Aborted
-    uint64_t  faultAtOpen;     // 0.0.629 (R5): n48native::g2::fault_word read (never cleared) at this session's open, for sessstat
+    uint64_t  faultAtOpen;     // (R5) n48native::g2::fault_word read (never cleared) at this session's open, for sessstat
     n48native::startuptrace::State startupTrace; // CPU timestamps only; first four admitted WS sessions this boot
 };
 static Session gSess;          // slot 0 (VMID 8): STATIC and never freed: a selector racing a close can never touch freed memory
-// 0.0.627 (G2): the session slots. Slot 0 is gSess; slots 1..3 (switch ON only) are allocated on first use and NEVER freed, for the same reason.
-static Session *gSlot[kMaxSessions] = { &gSess };   // 0.0.809: the other slots start null (allocated at their first open)
+// (G2) the session slots. Slot 0 is gSess; slots 1..3 (switch ON only) are allocated on first use and NEVER freed, for the same reason.
+static Session *gSlot[kMaxSessions] = { &gSess };   // The other slots start null (allocated at their first open)
 static uint8_t gSlotState[kMaxSessions];   // n48native::g2::SlotState; written under gCliLock. A DEAD slot's VMID is never handed out again this boot
 // The per-boot page-table reserve: blocks taken from vram_alloc for page tables are NEVER returned to it (a user CPU mapping kept
 // after BoFree can therefore never alias a page table); a closing client returns its blocks to this list and the next client reuses them.
@@ -230,7 +230,7 @@ static uint32_t gPtN, gPtFreeN;
 // index and the space check; the FULL value goes to the wptr shadow and the doorbell (upstream gfx12 support_64bit_ptrs).
 static uint64_t gWc;
 static bool gWcInit;
-static uint64_t gEmitted;      // 0.0.627 (G2): the global seqno of the last submission on the ring (any session, or a kernel probe); written under gRingLock, atomics. Restarts at 0 with the first session
+static uint64_t gEmitted;      // (G2) the global seqno of the last submission on the ring (any session, or a kernel probe); written under gRingLock, atomics. Restarts at 0 with the first session
 static BringupContext *gCtx;
 // ---- roadmap-4k160 0.0.820 (C5 / K2): the per-slot queue memory and the accessors own_wait needs (the rest: native_userq_sess.inc) ----
 // One kernel block per slot (n48userq layout: MQD, context pages, fence page, pointer pages, ring, shadow, CSA), bound into GART once per
@@ -239,8 +239,8 @@ struct UqBlk { SysMem mem; uint64_t mc; bool stuck; };
 static UqBlk gUqBlk[kMaxSessions];
 static uint32_t gUqJob[kMaxSessions][n48uqs::kJobMaxDwords];   // a session's job builder buffer (under that session's lock)
 static uint64_t gUqCreated, gUqFallbacks, gUqStalls;
-static uint64_t gExtOpens;   // 0.0.944: sessions opened in an extended slot this boot
-// 0.0.945: the queue budget (n48_userq_sess_pure.h): places taken = queues in the MES + extended sessions that will make one.
+static uint64_t gExtOpens;   // Sessions opened in an extended slot this boot
+// The queue budget (n48_userq_sess_pure.h): places taken = queues in the MES + extended sessions that will make one.
 static volatile uint32_t gUqBudgetUsed;
 static uint64_t gUqBudgetRefused;
 static bool uq_budget_take() {
@@ -266,12 +266,12 @@ static inline uint64_t uq_fence(const Session *s) {
     sysmem_rmb();
     return *reinterpret_cast<const volatile uint64_t *>(static_cast<const uint8_t *>(cpu) + (size_t)n48userq::kPgFence * kPage);
 }
-// 0.0.949: seqnos run on across the queues of one session (n48uqs::seq_of): the fence page counts from 0 in every new queue.
+// Seqnos run on across the queues of one session (n48uqs::seq_of): the fence page counts from 0 in every new queue.
 static inline uint64_t uq_base(const Session *s) { return __atomic_load_n(&s->uqBase, __ATOMIC_ACQUIRE); }
 static inline uint64_t uq_retired(const Session *s) { return n48uqs::retired_seq(uq_base(s), uq_fence(s), uq_emitted(s)); }
 static inline bool uq_queue_space(const Session *s) { return n48uqs::queue_space(uq_state(s)); }
 static bool uq_own_wait(Session *s);
-// 0.0.821 / 0.0.822 (C5 / K3): who holds the pipe (n48_userq_sess_pure.h): the arbitration lock (one look at the pipe at a time) and the
+// (C5 / K3) who holds the pipe (n48_userq_sess_pure.h): the arbitration lock (one look at the pipe at a time) and the
 // time of the last user-queue reset. (0.0.821's MES query and its array are gone.)
 static uint64_t gUqLastResetNs, gUqPipeChecks;
 static IOLock *gUqArbLock;
@@ -292,14 +292,14 @@ static Hang gHang;             // boot-wide: hung survives the client
 // A GPU-dependent check that may RUN a recovery (gpu_gate, hang_poll, own_wait, stall_from_wait) is called with at most the caller's own session lock:
 // never with gCliLock or gRingLock held.
 static IOLock *gCliLock, *gRingLock, *gHangLock, *gTlbLock;
-// 0.0.815 (C3c-1): the nap lock of wait_relax. Nobody wakes its event yet (C3c-2: the end-of-pipe interrupt will); a nap ends at its deadline.
+// (C3c-1) the nap lock of wait_relax. Nobody wakes its event yet (C3c-2: the end-of-pipe interrupt will); a nap ends at its deadline.
 static IOLock *gNapLock;
 static uint32_t gNapEvent;
 // One step of a bounded wait that has been running for elapsedNs: spin briefly, then nap, then IOSleep(1) (n48_relax_pure.h). Every caller
 // may already block here (they all reached IOSleep(1) after 5 ms before 0.0.815), so a nap adds no new blocking context.
-// 0.0.816 (C3c-2): the kernel seqno's RELEASE_MEM asks for the end-of-pipe interrupt when interrupts are armed this boot (boot-arg
+// (C3c-2) the kernel seqno's RELEASE_MEM asks for the end-of-pipe interrupt when interrupts are armed this boot (boot-arg
 // navi48-interrupts=1 AND the MSI source armed: BringupContext::wantInterrupts, which also enabled the CP's EOP interrupt source).
-// Without them nothing changes: no interrupt is requested and every nap simply runs to its deadline (0.0.815).
+// Without them nothing changes: no interrupt is requested and every nap simply runs to its deadline.
 static inline bool fence_irq() { return gCtx != nullptr && gCtx->wantInterrupts; }
 static uint64_t gFenceWakes;   // EOP drains that woke the nappers (statistics only)
 static void wait_relax(uint64_t elapsedNs) {
@@ -319,35 +319,35 @@ static void wait_relax(uint64_t elapsedNs) {
     default: IOSleep(1); break;
     }
 }
-static uint32_t gSessSeqCounter = 0;   // 0.0.609: the session identity (1, 2, 3 ... per open); 0.0.627: carried per session (Session::id)
+static uint32_t gSessSeqCounter = 0;   // The session identity (1, 2, 3 ... per open); 0.0.627: carried per session (Session::id)
 static uint32_t gStartupTraceSessions; // gCliLock; never reset on close/reopen
-// 0.0.623 (G1): 1 while an open native session was admitted by the uid-88 (WindowServer) rule. 0.0.627: set by n1c_open (under gCliLock) for that
+// (G1) 1 while an open native session was admitted by the uid-88 (WindowServer) rule. 0.0.627: set by n1c_open (under gCliLock) for that
 // session and cleared by its close. Read by `hangtest`, which refuses on it by name.
 static volatile UInt32 gSessWs;
 static volatile UInt32 gSessWsEver;   // roadmap-4k160: sticky, a WindowServer session was EVER opened this boot
-// 0.0.612 (review item A): this GPU's PCI BARs (the FULL sizes), latched once at start by n1c_latch_pci_bars. gBarsState: 0 = not latched, 1 = latched. Read without a lock after the acquire load.
+// (review item A) this GPU's PCI BARs (the FULL sizes), latched once at start by n1c_latch_pci_bars. gBarsState: 0 = not latched, 1 = latched. Read without a lock after the acquire load.
 static PciBar gBars[kMaxPciBars];
 static uint32_t gNBars;
 static volatile UInt32 gBarsState;
-static volatile UInt32 gBar0Conflict;   // 0.0.663 (ReBAR item 5): 0 = not latched, 1 = agree, 2 = IOPCIFamily and config space DISAGREE on BAR0 (n1c_open refuses)
+static volatile UInt32 gBar0Conflict;   // (ReBAR item 5) 0 = not latched, 1 = agree, 2 = IOPCIFamily and config space DISAGREE on BAR0 (n1c_open refuses)
 static bool gLegacyLogged[8];
 static uint32_t gSubmitBuf[280];   // one Submit's dwords; 0.0.627: used only under gRingLock (ring_submit)
 
 struct FenceWindow { bool reserved; uint64_t gartOff; uint64_t mc; };
-static FenceWindow gWin[kMaxSessions];   // 0.0.627 (G2): one 16-page window per slot (slot 0's is the 0.0.626 window)
+static FenceWindow gWin[kMaxSessions];   // (G2) one 16-page window per slot (slot 0's is the 0.0.626 window)
 struct ParkRoot { bool have; VRAMAllocation a; uint64_t pa; };
 static ParkRoot gPark;
 // 0.0.627 (G2) state.
 static n48native::g2::OwnerLog gOwners;   // the owner of every seqno (written under gRingLock before the seqno is published)
-// 0.0.810 (C2c): was `gDpRecoverySeen`, a sticky flag that refused every DP pause / snapshot / frame / cursor check after the first
+// (C2c) was `gDpRecoverySeen`, a sticky flag that refused every DP pause / snapshot / frame / cursor check after the first
 // recovery (at live 160 the output died with it). Now the window of seqnos a recovery's probe may have retired WITHOUT their work
 // (dp_late_pure.h): lo = retired at the recovery's start + 1, hi = its probe; widened over the boot; hi == 0 = none. Written under
 // gRingLock before the RESET (seq_cst), read after the retired value.
 static uint64_t gDpAmbLo, gDpAmbHi;
-static uint64_t gDpFrameSkips, gDpFrameSkipLogs;   // 0.0.810 (C2b): DP frames skipped (late / stale), and the lines logged about it
+static uint64_t gDpFrameSkips, gDpFrameSkipLogs;   // (C2b) DP frames skipped (late / stale), and the lines logged about it
 static n48late::Window dp_amb_window() { return n48late::Window{ __atomic_load_n(&gDpAmbLo,__ATOMIC_SEQ_CST), __atomic_load_n(&gDpAmbHi,__ATOMIC_SEQ_CST) }; }
 static bool dp_recovery_seen() { return __atomic_load_n(&gDpAmbHi,__ATOMIC_SEQ_CST) != 0ull; }
-// 0.0.810 (C2c): the pause drain is proven (retired already read by the caller, BEFORE this reads the window). Sticky once true.
+// (C2c) the pause drain is proven (retired already read by the caller, BEFORE this reads the window). Sticky once true.
 struct Session;
 static bool dp_drain_ok(Session *s, uint64_t retired);
 static volatile UInt32 gRecovering;       // 1 while an automatic recovery runs (set and cleared under gHangLock)
@@ -358,21 +358,21 @@ uint32_t vcn55ScanOwner(){return __atomic_load_n(&gScanOwner,__ATOMIC_ACQUIRE);}
 // VCN55-END
 struct G2Stat { uint64_t recoveries, failed, lastGuiltySeq, collateralTotal; uint32_t lastGuiltySlot; };
 static G2Stat gG2;
-static uint64_t gSysHeld;                 // 0.0.629 (R4): GTT + host-import bytes held by ALL sessions (switch ON), under gCliLock; cap n48native::g2::kSysGlobalCap
-static uint64_t gFaultPrev;               // 0.0.629 (R5): the fault word at the previous `sessstat 4` (0 before the first); written only by n1c_g2_stat, under gCliLock
+static uint64_t gSysHeld;                 // (R4) GTT + host-import bytes held by ALL sessions (switch ON), under gCliLock; cap n48native::g2::kSysGlobalCap
+static uint64_t gFaultPrev;               // (R5) the fault word at the previous `sessstat 4` (0 before the first); written only by n1c_g2_stat, under gCliLock
 // 0.0.640 (G4) state.
 static uint64_t gAppAllow[n48native::g4::kMaxEntries];   // the APP allow-list (Navi48AppKey.h keys, 0 = empty slot); static = zero at every boot, never persisted; lock-free (CAS)
 static uint64_t gMappedLeakBytes;         // visible-VRAM bytes leaked at a session close because a CPU mapping outlived it (switch ON), under gCliLock; they stay counted in gVramOthers
 static uint32_t gMappedLeakBos;           // ... and how many BOs
-static uint64_t gVisOthers;               // 0.0.641 (G4 review): VISIBLE-pool bytes held by non-WindowServer sessions (apps ON), under gCliLock; leaked bytes stay counted. Cap: appvis_cap()
-static n48native::g4::StrikeTab gStrikes; // 0.0.641: automatic recoveries blamed on an APP session, per executable-name key (atomics; zero at every boot)
+static uint64_t gVisOthers;               // (G4 review) VISIBLE-pool bytes held by non-WindowServer sessions (apps ON), under gCliLock; leaked bytes stay counted. Cap: appvis_cap()
+static n48native::g4::StrikeTab gStrikes; // Automatic recoveries blamed on an APP session, per executable-name key (atomics; zero at every boot)
 // 0.0.650 (G5 Stage 1) state. All of it is written only with navi48-g5=1 (OFF: never touched).
 static volatile UInt32 gWsId;             // the WindowServer session id (0 = none); set in n1c_open / cleared in n1c_close beside gSessWs, under gCliLock; read with atomics
 static uint64_t gWsLastNs;                // the time of WindowServer's last submit (atomics; 0 = never)
 static uint64_t gG5Since[n48native::g2::kMaxSessions];   // per slot: when that slot's app Submit began waiting for its turn (0 = not waiting); guarded by gRingLock
 static n48native::g5::Stat gG5;           // the counters of sessstat page 5; guarded by gRingLock
 static n48native::g5::AdmitIn gG5In;     // ring_submit_app_g5's verdict inputs, rebuilt on every try; guarded by gRingLock (a file-scope static keeps the Submit path's stack frame small)
-static uint64_t gLogGate;                 // 0.0.641: the "open refused" log rate limiter (n48native::g4::log_gate_step); a log-only word
+static uint64_t gLogGate;                 // The "open refused" log rate limiter (n48native::g4::log_gate_step); a log-only word
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------------
 static IOLock *lazy_lock(IOLock **slot) {
@@ -400,16 +400,16 @@ static inline uint64_t retired_now(uint64_t emitted) {
     return retired_clamped(*seq_slot(), emitted);
 }
 static inline bool hung_now() { return __atomic_load_n(&gHang.hung, __ATOMIC_ACQUIRE); }
-// 0.1.132 (Photoshop lag): the kernel ring (WindowServer's queue) holds work that has not retired. Read by the idle poke (mes_v12_1.cpp):
+// (Photoshop lag) the kernel ring (WindowServer's queue) holds work that has not retired. Read by the idle poke (mes_v12_1.cpp):
 // while the busy boost holds it skips its poke, and a stuck core then left WindowServer's frames waiting 7..15 ms (230 of them a second).
 bool n1c_kq_pending() { if (gCtx == nullptr || gCtx->cp.wb_cpu == nullptr) return false; const uint64_t em = emitted_now(); return em != 0ull && retired_now(em) < em; }
 
 // ---- the sessions (0.0.627, G2) ------------------------------------------------------------------------------------------------------
 static bool multi_on();   // boot-arg navi48-multisession=1 (latched once; below)
-static bool g5_on();      // 0.0.650 (G5 Stage 1): navi48-g5=1 AND navi48-multisession=1 (latched once; below)
-static uint32_t g5_credit();   // 0.0.650: K, navi48-g5credit (1..4, default 1; latched once; below)
-static bool apps_on();    // 0.0.640 (G4): navi48-apps=1 AND navi48-multisession=1 (latched once; below)
-static uint64_t appvis_cap();   // 0.0.641: the non-WindowServer visible-pool cap in bytes (boot-arg navi48-appvis, latched once; below)
+static bool g5_on();      // (G5 Stage 1) navi48-g5=1 AND navi48-multisession=1 (latched once; below)
+static uint32_t g5_credit();   // K, navi48-g5credit (1..4, default 1; latched once; below)
+static bool apps_on();    // (G4) navi48-apps=1 AND navi48-multisession=1 (latched once; below)
+static uint64_t appvis_cap();   // The non-WindowServer visible-pool cap in bytes (boot-arg navi48-appvis, latched once; below)
 static bool g1_holds();   // a G1 test context holds the GPU (the G1 block)
 static inline Session *slot_ptr(uint32_t slot) { return slot < kMaxSessions ? __atomic_load_n(&gSlot[slot], __ATOMIC_ACQUIRE) : nullptr; }
 // The caller's session without a lock: open and still the SAME session (the id of its open). A Session is never freed, so a stale reference reads a
@@ -478,7 +478,7 @@ static Session *sess_lock(const N1cRef &r, bool needHello) {
 }
 static inline void sess_unlock(Session *s) { IOLockUnlock(s->lock); }
 static inline bool sess_poisoned(const Session *s) { return __atomic_load_n(&s->poisoned, __ATOMIC_SEQ_CST) != 0u; }
-// 0.0.640 (G4): defence in depth. The client class already keeps an APP session off ReadRegs, the scanout set and selectors 15..20 (native_open_policy_pure.h
+// (G4) defence in depth. The client class already keeps an APP session off ReadRegs, the scanout set and selectors 15..20 (native_open_policy_pure.h
 // selector_allowed_for_app); each engine function behind them asks again, so a future mistake in the dispatch cannot open them. True = refuse (NotPrivileged).
 static inline bool app_refused(const N1cRef &r, uint32_t call) {
     const Session *g = sess_peek(r);
@@ -507,15 +507,15 @@ static void hang_log(uint64_t emitted, uint64_t retired) {
             (unsigned long long)emitted, (unsigned long long)retired, cp.rptr_cpu ? *cp.rptr_cpu : 0u, cp.wptr,
             RREG32(*gCtx->dev, SOC15_REG_OFFSET_BIDX(*gCtx->dev, IPBlock::GC, 0, 0x0F40u)), hub_rd(0x15d0));   // CP_STAT, GC base idx 0
 }
-// 0.0.612 (W3): the ONE place a latch is announced. Every latch site calls it only after hang_detect / hang_latch_wait returned true (gHang.hung is set),
+// (W3) the ONE place a latch is announced. Every latch site calls it only after hang_detect / hang_latch_wait returned true (gHang.hung is set),
 // and it writes Navi48,Ready = 0 on the Metal nub (sticky: never back to 1 this boot). Called with no hang lock held.
 static void hang_announce(uint64_t emitted, uint64_t retired) {
     hang_log(emitted, retired);
     Navi48MetalNub::hungLatched();
 }
-static bool stall_handle(uint64_t em, uint64_t re);   // 0.0.627 (G2): below the ring
-static void dead_reclaim_locked();                    // 0.0.814 (C2d): below n1c_open, before n1c_close
-static uint64_t gSeqEpoch, gDeadReclaims;             // 0.0.814: seqno restarts this boot (under gCliLock), DEAD slots reclaimed
+static bool stall_handle(uint64_t em, uint64_t re);   // (G2) below the ring
+static void dead_reclaim_locked();                    // (C2d) below n1c_open, before n1c_close
+static uint64_t gSeqEpoch, gDeadReclaims;             // Seqno restarts this boot (under gCliLock), DEAD slots reclaimed
 // Rule 6.3(b), on any GPU-dependent call: true when THIS call latched the hang. 0.0.627 (G2): with the switch ON a detected stall goes to stall_handle
 // first (which may recover a non-WindowServer session instead of latching); with it OFF this is the 0.0.626 function.
 static bool hang_poll() {
@@ -545,7 +545,7 @@ static void hang_from_wait() {
     IOLockUnlock(gHangLock);
     if (det) hang_announce(em, re);
 }
-// 0.0.627 (G2): a wait for the RING (an own-seqno wait or the ring-space wait) reached its bound. Switch OFF: hang_from_wait, as 0.0.626 (returns kBoundStalled).
+// (G2) a wait for the RING (an own-seqno wait or the ring-space wait) reached its bound. Switch OFF: hang_from_wait, as 0.0.626 (returns kBoundStalled).
 // Switch ON (0.0.629, G2 review fix R2): the 2 s of THAT wait blame nobody by themselves. The hang clock is noted and the stall goes to stall_handle ONLY when
 // hang_expired (no change of the retired seqno for kHangNs, measured from the last observed change or idle kick, not from the start of the wait); otherwise
 // kBoundNoBlame: the caller returns Timeout and nobody is reset or poisoned. kBoundBusy: HUNG is latched or a recovery already runs (the caller re-checks).
@@ -572,13 +572,13 @@ static uint32_t gpu_gate(const Session *s) {
     if (rc == kOk && s != nullptr && sess_poisoned(s)) return n48native::g2::poison_rc(true);   // this very call's stall named the caller guilty
     return rc;
 }
-// 0.0.627 (G2): wait for retired >= THIS session's own last seqno (the ring runs in order, so that is sufficient), bounded at 2 s, plus up to one recovery's
+// (G2) wait for retired >= THIS session's own last seqno (the ring runs in order, so that is sufficient), bounded at 2 s, plus up to one recovery's
 // bound when the 2 s ran out (a stall that another session caused may be recovered meanwhile). Called with the session's own lock only. true = idle.
 // false = not idle (already hung, this wait latched the hang, or the work did not retire): the caller leaks. 0.0.629 (R2): *noBlame (optional) is set when the
 // 2 s ran out while the GPU was still making progress (switch ON only): nobody was blamed, the work is merely not retired yet (BoFree then keeps the BO).
 constexpr uint64_t kRecoverWaitNs = 6000000000ull;   // RESET 2 s + ring space 2 s + verify 1 s + slack
 static bool own_wait(Session *s, bool *noBlame = nullptr) {
-    if (n48uqs::had_queue(uq_state(s))) {   // 0.0.820 (C5 / K2): its own queue's fence, not the kernel ring's
+    if (n48uqs::had_queue(uq_state(s))) {   // (C5 / K2) its own queue's fence, not the kernel ring's
         const bool ok = uq_own_wait(s);
         // 889 (audit F8): the wait ran out while the queue is still Active and nothing is HUNG = work in progress, nobody to blame. BoFree
         // then KEEPS the BO (handle, mapping records, memory) instead of forgetting the records of mappings the GPU still uses.
@@ -599,7 +599,7 @@ static bool own_wait(Session *s, bool *noBlame = nullptr) {
             stalled = true; continue;
         }
         if (stalled && el >= kWaitCapNs + kRecoverWaitNs) return false;
-        wait_relax(el);   // 0.0.815 (C3c-1): was IODelay(1) for 5 ms, then IOSleep(1)
+        wait_relax(el);   // (C3c-1) was IODelay(1) for 5 ms, then IOSleep(1)
     }
 }
 
@@ -621,7 +621,7 @@ static uint32_t ring_put_locked(const uint32_t *dw, uint32_t n, uint64_t seq, ui
             N1C_LOG("ring space: need %u dwords (+%u slack), rptr %u wptr %u, no room in 2 s", n, kRingSlack, r, (uint32_t)(gWc & mask));
             return kTimeout;
         }
-        wait_relax(el);   // 0.0.815 (C3c-1): was IODelay(1) for 5 ms, then IOSleep(1)
+        wait_relax(el);   // (C3c-1) was IODelay(1) for 5 ms, then IOSleep(1)
     }
     // Existing WS submission holds Session::lock. Other ring writers either
     // pass nullptr (recovery) or a non-WS session (G1). No IOLog inside the ring
@@ -669,13 +669,13 @@ static uint32_t ring_submit(Session *s, const uint64_t *va, const uint32_t *by, 
     if (n == 0u) { IOLockUnlock(gRingLock); return (uint32_t)kIOReturnInternalError; }
     const uint32_t er = ring_put_locked(gSubmitBuf, n, seq, (uint8_t)s->slot, s->id, s);
     IOLockUnlock(gRingLock);
-    if (er == kTimeout) { (void)stall_from_wait(); return kTimeout; }   // 0.0.629 (R2): blames only when the hang clock expired; Timeout either way
+    if (er == kTimeout) { (void)stall_from_wait(); return kTimeout; }   // (R2) blames only when the hang clock expired; Timeout either way
     if (er != kOk) return er;
     *seqOut = seq;
     return kOk;
 }
 
-// 0.0.650: the verdict's inputs, read under ONE hold of gRingLock (the caller holds it): the ring space, the retired / emitted seqnos, WindowServer's id and last submit, the
+// The verdict's inputs, read under ONE hold of gRingLock (the caller holds it): the ring space, the retired / emitted seqnos, WindowServer's id and last submit, the
 // waiters' clocks. A separate function and a file-scope static keep ring_submit_app_g5's stack frame small.
 __attribute__((noinline)) static void g5_fill_in_locked(const Session *s, uint32_t K, uint32_t need) {
     const uint64_t now = now_ns();
@@ -686,7 +686,7 @@ __attribute__((noinline)) static void g5_fill_in_locked(const Session *s, uint32
     const uint32_t wsId = __atomic_load_n(&gWsId, __ATOMIC_SEQ_CST);
     gG5In = n48native::g5::AdmitIn{ true, false, wsId != 0u, __atomic_load_n(&gWsLastNs, __ATOMIC_ACQUIRE), now, K, re, em, wsId, ring_free64(rp, gWc, mask), need, gG5Since, s->slot };
 }
-// 0.0.650 (G5 Stage 1; navi48-g5=1 only): the Submit of a session that is NOT WindowServer. Called with ONLY the session's own lock held (the lock order of own_wait).
+// (G5 Stage 1; navi48-g5=1 only) the Submit of a session that is NOT WindowServer. Called with ONLY the session's own lock held (the lock order of own_wait).
 // The admission verdict (n48native::g5::admission: ring reserve, the credit while WindowServer is active, first come first served) and the seqno are taken in ONE hold of
 // gRingLock; the wait for a Wait verdict runs OUTSIDE it (no sleep under the lock), bounded by kG5WaitBoundNs. Every exit clears this slot's gG5Since entry.
 static uint32_t ring_submit_app_g5(Session *s, const uint64_t *va, const uint32_t *by, uint32_t nIbs, bool hasFence, uint64_t fenceAddr, uint64_t *seqOut) {
@@ -723,7 +723,7 @@ static uint32_t ring_submit_app_g5(Session *s, const uint64_t *va, const uint32_
         const uint32_t step = wait_step(el, stallDone);
         if (step == kGiveUp) { timedOut = true; rc = kTimeout; break; }   // the app gets DEVICE_LOST, but only after a stall that recovery did not clear
         if (step == kStallNow) { stallDone = true; (void)stall_from_wait(); continue; }   // kBoundNoBlame / Busy: keep waiting
-        wait_relax(el);   // 0.0.815 (C3c-1): was IODelay(1) for 5 ms, then IOSleep(1)
+        wait_relax(el);   // (C3c-1) was IODelay(1) for 5 ms, then IOSleep(1)
     }
     if (waiting) {   // the single exit of every path that left while still waiting
         IOLockLock(gRingLock);
@@ -759,7 +759,7 @@ static bool g2_recover(const n48native::g2::Guilty &g, Session *gs) {
     CPContext &cp = gCtx->cp;
     IOLockLock(gRingLock);
     const uint64_t emAt = emitted_now();
-    {   // 0.0.810 (C2c): (retired now, probe] may retire through the probe without their work. Published before the RESET.
+    {   // (C2c) (retired now, probe] may retire through the probe without their work. Published before the RESET.
         const n48late::Window w = n48late::widen(dp_amb_window(), retired_now(emAt), emAt + 1ull);
         __atomic_store_n(&gDpAmbLo, w.lo, __ATOMIC_SEQ_CST); __atomic_store_n(&gDpAmbHi, w.hi, __ATOMIC_SEQ_CST);
         N1C_LOG("g2 recovery: DP proof window now [%llu, %llu] (seqnos in it retire through the probe; their work is unproven)",
@@ -775,14 +775,14 @@ static bool g2_recover(const n48native::g2::Guilty &g, Session *gs) {
     if (r == kIOReturnSuccess) {
         uint32_t dw[8];
         probe = emAt + 1ull;
-        (void)emit_release_mem(dw, cp.wb_bus + kWbOffsetNativeSeq, probe, fence_irq());   // 0.0.816
+        (void)emit_release_mem(dw, cp.wb_bus + kWbOffsetNativeSeq, probe, fence_irq());
         put = ring_put_locked(dw, 8u, probe, kOwnerKernel, 0u, nullptr) == kOk;
         const uint64_t t1 = now_ns();
         while (put && !ret) {
             ret = retired_now(emitted_now()) >= probe;
             verifyNs = now_ns() - t1;
             if (!ret && verifyNs >= kVerifyNs) break;
-            if (!ret) wait_relax(verifyNs);   // 0.0.815 (C3c-1)
+            if (!ret) wait_relax(verifyNs);   // C3c-1
         }
     }
     IOLockUnlock(gRingLock);
@@ -800,7 +800,7 @@ static bool g2_recover(const n48native::g2::Guilty &g, Session *gs) {
 // Called with at most the caller's own session lock (never gCliLock / gRingLock).
 static bool stall_handle(uint64_t em, uint64_t re) {
     using namespace n48native::g2;
-    // 0.0.821 / 0.0.822 (C5 / K3): the pipe may be held by a hung job of a USER queue (one pipe runs one queue; K3, 19:06: that queue was reset and
+    // (C5 / K3) the pipe may be held by a hung job of a USER queue (one pipe runs one queue; K3, 19:06: that queue was reset and
     // the ring ran on, but this handler had already blamed WindowServer). Look at the user queues first: when one was reset just now or a
     // moment ago, nobody of the kernel ring is blamed and its clock starts again (uq_unblock restarted it).
     if (n48uqs::kernel_stands_down(uq_unblock("the kernel ring stalled", true))) {
@@ -812,12 +812,12 @@ static bool stall_handle(uint64_t em, uint64_t re) {
     const bool user = gs != nullptr && __atomic_load_n(&gs->open, __ATOMIC_ACQUIRE) && __atomic_load_n(&gs->id, __ATOMIC_ACQUIRE) == g.sessId &&
                       __atomic_load_n(&gs->hello, __ATOMIC_ACQUIRE);
     const bool ws = user && __atomic_load_n(&gs->ws, __ATOMIC_ACQUIRE);
-    const uint64_t tried = gG2.recoveries + gG2.failed;   // 0.0.629 (R3): attempts this boot (gRecovering, held by this call, serialises the counters)
+    const uint64_t tried = gG2.recoveries + gG2.failed;   // (R3) attempts this boot (gRecovering, held by this call, serialises the counters)
     const uint32_t act = stall_action_budgeted(multi_on(), g.known, g.slot, user, ws, mes_timeout_seen(), g1_holds(), tried);
     N1C_LOG("stall: seq emitted %llu retired %llu; the oldest unretired seq %llu belongs to %s (slot %u, session %u%s): %s", (unsigned long long)em, (unsigned long long)re,
             (unsigned long long)g.seq, !g.known ? "an unknown owner" : g.slot == kOwnerKernel ? "the kernel" : user ? "a user session" : "a non-user context", g.slot, g.sessId,
             ws ? ", WindowServer" : "", act == kStallRecover ? "recovering that session alone" : !recovery_budget_left(tried) ? "latching HUNG (the automatic-recovery budget of this boot is spent)" : "latching HUNG (today's behaviour)");
-    if (act == kStallRecover && __atomic_load_n(&gs->app, __ATOMIC_ACQUIRE)) {   // 0.0.641: one strike against the executable name of an APP session an automatic recovery is blamed on (gs->app is set only with apps ON)
+    if (act == kStallRecover && __atomic_load_n(&gs->app, __ATOMIC_ACQUIRE)) {   // One strike against the executable name of an APP session an automatic recovery is blamed on (gs->app is set only with apps ON)
         const uint32_t strikes = n48native::g4::strike_add(gStrikes, gs->appKey);
         N1C_LOG("stall: strike %u of %u for the application key %#llx (session %u)%s", strikes, n48native::g4::kStrikeLimit, (unsigned long long)gs->appKey, g.sessId,
                 n48native::g4::strike_refused(strikes) ? ": that name is now REFUSED at open for the rest of this boot" : "");
@@ -840,10 +840,10 @@ static bool stall_handle(uint64_t em, uint64_t re) {
 
 // ---- the page tables ------------------------------------------------------------------------------------------------------------
 struct PtMem {
-    Session *s;   // 0.0.627: the session whose tree (and page-table cap) this is
+    Session *s;   // The session whose tree (and page-table cap) this is
     uint64_t rd(uint64_t pa, uint32_t idx) { return RBAR0_64(*gCtx->dev, pa - gCtx->gmc.vram_base_offset + (uint64_t)idx * 8u); }
     void wr(uint64_t pa, uint32_t idx, uint64_t v) { WBAR0_64(*gCtx->dev, pa - gCtx->gmc.vram_base_offset + (uint64_t)idx * 8u, v); }
-    // 0.0.952 (native_s1c_pure.h pt_wr_leaf / pt_sync): a leaf store without its own fence, and the one fence for a run of them.
+    // (native_s1c_pure.h pt_wr_leaf / pt_sync) a leaf store without its own fence, and the one fence for a run of them.
     // Same bounds rule as WBAR0_64; the aperture is mapped write-combining (Navi48Bringup.cpp).
     void wr_nf(uint64_t pa, uint32_t idx, uint64_t v) {
         const DeviceContext &d = *gCtx->dev; const uint64_t off = pa - gCtx->gmc.vram_base_offset + (uint64_t)idx * 8u;
@@ -852,7 +852,7 @@ struct PtMem {
     }
     void sync() { storeFence(); }
     // A zeroed 4 KiB table page from the session's arena (16 KiB blocks of the visible pool: the pool's minimum allocation), or 0 at the cap.
-    // 0.0.627: the reserve and vram_alloc are shared: the caller holds gCliLock.
+    // The reserve and vram_alloc are shared: the caller holds gCliLock.
     uint64_t alloc_page() {
         if (s->pagesInBlk >= 4u) {
             if (s->nblk >= kArenaBlocks || would_exceed((uint64_t)s->nblk * kArenaBlockBytes, kArenaBlockBytes, kPtCap)) return 0ull;
@@ -917,7 +917,7 @@ static inline bool ctx_geometry_ok(uint32_t cntl) {
 // Point CONTEXT<vmid> at `rootPa` (VALID set, START 0, END max_pfn - 1) and flush that VMID's TLB. Caller holds gCliLock.
 static uint32_t program_root(uint32_t vmid, uint64_t rootPa) {
     DeviceContext &dev = *gCtx->dev;
-    if (!n48native::g2::vmid_programmable(vmid)) {   // 0.0.944: never the kernel's context 0, MES' 1..7 or an extended slot's "no VMID" (callers go through sess_park / the open's own check)
+    if (!n48native::g2::vmid_programmable(vmid)) {   // Never the kernel's context 0, MES' 1..7 or an extended slot's "no VMID" (callers go through sess_park / the open's own check)
         N1C_LOG("program_root REFUSED: VMID %u is not a session VMID (8..15)", vmid);
         return kBadArg;
     }
@@ -933,7 +933,7 @@ static uint32_t program_root(uint32_t vmid, uint64_t rootPa) {
 }
 
 // ---- open / close -------------------------------------------------------------------------------------------------------------------
-// 0.0.627 (G2): n1c_open's helpers, out of line so its frame stays within the stack rule (+0x40).
+// (G2) n1c_open's helpers, out of line so its frame stays within the stack rule (+0x40).
 // CONTEXT<vmid> must carry the S1b geometry (DEPTH 3 / BLOCK 0 / RETRY 0): a context that lost it must not be pointed at a tree.
 // VMIDs 9..11 (slots 1..3, switch ON only) still carry the boot geometry with RETRY 1 (hub_setup_vmid_config): their CNTL gets cntl_native exactly as
 // native_s1b.cpp set CONTEXT8, then is read back. CONTEXT8 itself is never written here (the S1b self-test owns it). Returns the CNTL read; *ok = usable.
@@ -951,19 +951,19 @@ static __attribute__((noinline)) uint32_t ctx_prepare(uint32_t slot, uint32_t vm
     if (!*ok) N1C_LOG("open refused (NotReady): CONTEXT%u CNTL %#010x is not the native geometry (DEPTH 3 / BLOCK 0 / RETRY 0)", vmid, cntl);
     return cntl;
 }
-// 0.0.944: an extended slot's open: CONTEXT8's control word, READ only.
+// An extended slot's open: CONTEXT8's control word, READ only.
 static __attribute__((noinline)) uint32_t ctx_peek_native(bool *ok) {
     const uint32_t cntl = RREG32(*gCtx->dev, ctx_regs(kNativeVmid).cntl);
     *ok = ctx_geometry_ok(cntl);
     if (!*ok) N1C_LOG("open refused (NotReady): CONTEXT%u CNTL %#010x is not the native geometry (an extended slot takes its queue's geometry from it)", kNativeVmid, cntl);
     return cntl;
 }
-// 0.0.944: point a closing session's context at the park page. An extended slot has no context register: its root was only ever known to the
+// Point a closing session's context at the park page. An extended slot has no context register: its root was only ever known to the
 // MES through its queue, which has left the MES (or the close leaks) before this is reached.
 static uint32_t sess_park(const Session *s) {
     return n48native::g2::slot_static(s->slot) ? program_root(s->vmid, gPark.pa) : kOk;
 }
-// 0.0.629 (G2 review fix R5): READ the GCVM L2 protection-fault registers of the GFXHUB - STATUS_LO32 0x15d0, STATUS_HI32 0x15d1, ADDR_LO32 0x15d2, ADDR_HI32
+// (G2 review fix R5) READ the GCVM L2 protection-fault registers of the GFXHUB - STATUS_LO32 0x15d0, STATUS_HI32 0x15d1, ADDR_LO32 0x15d2, ADDR_HI32
 // 0x15d3, the four native_s1b.cpp's fault leg reads - log them, and return n48native::g2::fault_word(STATUS_LO32, ADDR_LO32). NEVER written or cleared here (the
 // S1b self-test's VMID-8 fault stays latched: a new fault is told only by a CHANGE of this word). Register reads only.
 static __attribute__((noinline)) uint64_t fault_snap(const char *when, uint32_t slot) {
@@ -1021,13 +1021,13 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
         N1C_LOG("open refused (NotReady): the GPU was declared HUNG earlier this boot; reboot");
         return kIOReturnNotReady;
     }
-    // (4) exclusivity. Switch OFF: exactly one client, by this compare-and-swap (0.0.626). Switch ON (0.0.627, G2): open_pick under the client lock below.
+    // (4) exclusivity. Switch OFF: exactly one client, by this compare-and-swap. Switch ON (0.0.627, G2): open_pick under the client lock below.
     const bool multi = multi_on();
     if (!multi && !OSCompareAndSwap(0, 1, &gOpenFlag)) {
         N1C_LOG("open refused (ExclusiveAccess): a native client is already open");
         return kIOReturnExclusiveAccess;
     }
-    lazy_lock(&gCliLock); lazy_lock(&gRingLock); lazy_lock(&gHangLock); lazy_lock(&gTlbLock); lazy_lock(&gNapLock);   // 0.0.815: gNapLock (optional: without it a nap is the old spin)
+    lazy_lock(&gCliLock); lazy_lock(&gRingLock); lazy_lock(&gHangLock); lazy_lock(&gTlbLock); lazy_lock(&gNapLock);   // gNapLock (optional: without it a nap is the old spin)
     if (!gCliLock || !gRingLock || !gHangLock || !gTlbLock) { if (!multi) OSCompareAndSwap(1, 0, &gOpenFlag); return kIOReturnNoMemory; }
     gCtx = &ctx;
 
@@ -1040,11 +1040,11 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
     do {
         CPContext &cp = ctx.cp;
         const uint32_t openNow = multi ? __atomic_load_n(&gOpenFlag, __ATOMIC_SEQ_CST) : 0u;
-        const bool appsNow = apps_on(), wsOpen = __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u;   // 0.0.641: apps ON = a WindowServer slot is always available and the last free slot is its
-        if (multi) dead_reclaim_locked();   // 0.0.814 (C2d): a DEAD slot whose work has since retired is FREE again before the pick
-        // 0.0.944: an allow-listed application whose session will run on its own MES queue (navi48-userq=3) may get an EXTENDED slot when the static ones are taken.
+        const bool appsNow = apps_on(), wsOpen = __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u;   // Apps ON = a WindowServer slot is always available and the last free slot is its
+        if (multi) dead_reclaim_locked();   // (C2d) a DEAD slot whose work has since retired is FREE again before the pick
+        // An allow-listed application whose session will run on its own MES queue (navi48-userq=3) may get an EXTENDED slot when the static ones are taken.
         const bool queueApp = app && !ws && appsNow && mes_userq_mode() == (uint32_t)n48uqs::kModeAllApps;
-        // 0.0.949: such an application gets an extended slot. It takes its place in the MES when it makes its queue (its first
+        // Such an application gets an extended slot. It takes its place in the MES when it makes its queue (its first
         // Submit; another session's idle queue is parked for it when the budget is used up), so nothing is reserved here.
         const OpenPick pk = open_pick(multi, gSlotState, openNow, ws, g1_holds(), appsNow, wsOpen, queueApp);
         if (pk.rc != kOk) { open_refused_log(multi, ws, openNow, appsNow, wsOpen); rc = kIOReturnExclusiveAccess; break; }
@@ -1105,7 +1105,7 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
             __atomic_store_n(&gSlot[slot], ns, __ATOMIC_RELEASE);
         }
         s = gSlot[slot];
-        // 0.0.629 (G2 review fix R1): the record is wiped WITHOUT its lock field. A closing thread may still hold (and is about to release) that lock: it
+        // (G2 review fix R1) the record is wiped WITHOUT its lock field. A closing thread may still hold (and is about to release) that lock: it
         // was never NULL once created, and it is created exactly once per slot, here, before the slot's first open publishes the session.
         if (s->lock == nullptr) {
             IOLock *nl = IOLockAlloc();
@@ -1114,7 +1114,7 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
         }
         n48native::g2::sess_wipe_keep_lock(s);
         s->slot = slot; s->vmid = vmid; s->ws = ws;
-        s->uqBudget = false;   // 0.0.949: taken with the queue (uq_create), given back at a park or the close
+        s->uqBudget = false;   // Taken with the queue (uq_create), given back at a park or the close
         s->faultAtOpen = fault_snap("open", slot);   // R5: read only
         s->pagesInBlk = 4u;   // forces the first block
         PtMem mem{ s };
@@ -1127,20 +1127,20 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
             sysmem_wmb();
             __atomic_store_n(&gEmitted, 0ull, __ATOMIC_RELEASE);
             gHang.lastRetired = 0; gHang.tProgress = now_ns();
-            // 0.0.814: a new seqno epoch (the ring is idle: everything ever submitted has been consumed). A reclaimable DEAD slot of an
+            // A new seqno epoch (the ring is idle: everything ever submitted has been consumed). A reclaimable DEAD slot of an
             // earlier epoch is idle by that fact; and the DP proof window of 0.0.810 named seqnos of the OLD count: it must not mark the
             // same numbers of the new count as unproven (a pause drain falling into it could never be proven).
             gSeqEpoch++;
             __atomic_store_n(&gDpAmbLo, 0ull, __ATOMIC_SEQ_CST); __atomic_store_n(&gDpAmbHi, 0ull, __ATOMIC_SEQ_CST);
         }
-        if (!ext && program_root(vmid, s->rootPa) != kOk) { rc = kIOReturnNotReady; break; }   // 0.0.944: an extended slot's root goes to the MES with its queue (its first Submit, 0.0.945)
-        __atomic_store_n(&s->id, ++gSessSeqCounter, __ATOMIC_SEQ_CST);   // 0.0.609
+        if (!ext && program_root(vmid, s->rootPa) != kOk) { rc = kIOReturnNotReady; break; }   // An extended slot's root goes to the MES with its queue (its first Submit, 0.0.945)
+        __atomic_store_n(&s->id, ++gSessSeqCounter, __ATOMIC_SEQ_CST);
         n48native::startuptrace::admit(s->startupTrace, gStartupTraceSessions, ws);
         __atomic_store_n(&s->open, true, __ATOMIC_RELEASE);
         gSlotState[slot] = kSlotOpen;
         if (multi) __atomic_add_fetch(&gOpenFlag, 1u, __ATOMIC_SEQ_CST);
         if (ws) { __atomic_store_n(&gSessWsEver, 1u, __ATOMIC_SEQ_CST); __atomic_store_n(&gSessWs, 1u, __ATOMIC_SEQ_CST); }   // 0.0.623 (G1) note, 0.0.627: set with the open itself
-        if (ws) __atomic_store_n(&gWsId, s->id, __ATOMIC_SEQ_CST);   // 0.0.650 (G5): WindowServer is found by its session id, never by its slot
+        if (ws) __atomic_store_n(&gWsId, s->id, __ATOMIC_SEQ_CST);   // (G5) WindowServer is found by its session id, never by its slot
         if (out != nullptr) { out->slot = slot; out->id = s->id; }
         opened_log(s, cntl, win.mc);
         if (ext) {
@@ -1166,15 +1166,15 @@ enum RelMode : uint32_t { kRelNormal = 0, kRelLeak = 1, kRelClosing = 2 };
 static_assert(kRelNormal == kHostRelNormal && kRelLeak == kHostRelLeak && kRelClosing == kHostRelClosing, "the pure header's release modes are RelMode");
 static void bo_release(Session *s, uint32_t h, RelMode mode);
 
-// ---- the scanout pins (0.0.603) -------------------------------------------------------------------------------------------------
+// ---- the scanout pins -------------------------------------------------------------------------------------------------
 // A BO that hosts scanout slots (ScanoutRegister) carries pinMask / pinGen, written ONLY under gCliLock. The console plane goes back BEFORE
 // such a BO is freed or leaked, on every path: BoFree, the HUNG leak, and the close of the whole session (lock order gCliLock -> the DCN lock).
-// 0.0.661 (M6 Stage 1b): BOTH instances are restored (instance 0, then instance 2's A) before any BO is touched: n48scanx::teardown_both (host-tested with a call recorder) owns the order.
-// 0.0.662 (M6 Stage 2): ALL THREE (instance 0, the monitor A's A, the monitor B's A): n48scanx::teardown_all.
+// (M6 Stage 1b) BOTH instances are restored (instance 0, then instance 2's A) before any BO is touched: n48scanx::teardown_both (host-tested with a call recorder) owns the order.
+// (M6 Stage 2) ALL THREE (instance 0, the monitor A's A, the monitor B's A): n48scanx::teardown_all.
 struct TeardownEnv {
     Session *s;
     void restore0(const char *how, uint64_t r[2]) { (void)n48dcn::scanRelease(how, r); }
-    void restore1(const char *how, uint64_t r[2]) { (void)n48dcn::scanXRelease(1u, how, r); }   // 0.0.662: inert (no register, no lock) with navi48-m6flip1 (or a Stage-1b latch) OFF
+    void restore1(const char *how, uint64_t r[2]) { (void)n48dcn::scanXRelease(1u, how, r); }   // Inert (no register, no lock) with navi48-m6flip1 (or a Stage-1b latch) OFF
     void restore2(const char *how, uint64_t r[2]) { (void)n48dcn::scanXRelease(2u, how, r); }   // inert (no register, no lock) with a Stage-1b latch OFF
     uint32_t nbo() { return N48N_MAX_BOS; }
     bool used(uint32_t h) { return s->boUsed[h]; }
@@ -1195,7 +1195,7 @@ static bool dp_producer_enabled(){
   const bool legacy=PE_parse_boot_argn("navi48-dp120-linktest",&value,sizeof(value))&&value==1u;
   value=0;
   const bool trial160=PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1u;
-  const uint32_t chosen=legacy||trial160||amdgpu::tester_desktop()?2u:1u; // 0.0.994 (981): tester step 4 opts the DP producer in
+  const uint32_t chosen=legacy||trial160||amdgpu::tester_desktop()?2u:1u; // (981) tester step 4 opts the DP producer in
   uint32_t empty=0;
   __atomic_compare_exchange_n(&gDpProducerMode,&empty,chosen,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
   mode=__atomic_load_n(&gDpProducerMode,__ATOMIC_ACQUIRE);
@@ -1267,7 +1267,7 @@ static bool dp_pause_submit_refused(Session *s) {
     const uint32_t phase=s->dpPause.m.phase;
     const bool continuation=phase==N48DP_ACKED && !s->dpFrames.returnRequested && !s->dpPause.retained && !s->dpPause.m.fault &&
         dp_snapshot_active_locked(s);
-    // 0.0.813 (M2): a dead producer no longer refuses the session's submissions (dp_retain_pure.h).
+    // A dead producer no longer refuses the session's submissions (dp_retain_pure.h).
     const bool refused=n48retain::submit_refused(n48retain::producer_dead(s->dpPause.retained,s->dpPause.m.fault!=0u),
         phase!=N48DP_IDLE && phase!=N48DP_REQUESTED && phase!=N48DP_RESUMED, continuation);
     IOLockUnlock(gCliLock); return refused;
@@ -1291,7 +1291,7 @@ static IOService *dp_pause_detach_untouched_close(Session *s) {
         s->dpFrames.state || s->dpFrames.holdToken || s->dpFrames.busy || s->dpFrames.busyTicket ||
         s->dpSpare.count || s->dpSpare.rounds ||   // 827: a session that finished a round is never "untouched"
         gDpCursorStorage.held || gDpCursorStorage.faulted || gDpCursorStorage.uploading ||
-        hung_now() || sess_poisoned(s) || __atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE)) return nullptr;   // 0.0.810: nothing was drained (dpDrainSeq 0): no proof needed
+        hung_now() || sess_poisoned(s) || __atomic_load_n(&gRecovering,__ATOMIC_ACQUIRE)) return nullptr;   // Nothing was drained (dpDrainSeq 0): no proof needed
     for (unsigned i=0;i<3u;++i)
         if (s->dpFrames.allocation[i].size || s->dpFrames.lastTicket[i]) return nullptr;
     for (uint32_t h=1;h<s->bosHi;++h)
@@ -1347,7 +1347,7 @@ static bool scan_unpin(uint32_t h, Bo &b, RelMode mode) {
     b.pinMask = 0;
     return res == 2u;   // true = the plane may still scan this BO: leak it
 }
-// 0.0.661 / 0.0.662: the same for an HDMI instance's slots (pinMask1 / pinMask2): n48scanx::bo_gone, judged with THAT instance's EARLIEST and generation. true = A is not verified back: LEAK the BO.
+// The same for an HDMI instance's slots (pinMask1 / pinMask2): n48scanx::bo_gone, judged with THAT instance's EARLIEST and generation. true = A is not verified back: LEAK the BO.
 static bool scan_unpinx(uint32_t inst, uint32_t h, Bo &b, RelMode mode) {
     uint8_t &mask = inst == 1u ? b.pinMask1 : b.pinMask2;
     const uint32_t pgen = inst == 1u ? b.pinGen1 : b.pinGen2;
@@ -1366,7 +1366,7 @@ static bool scan_unpin2(uint32_t h, Bo &b, RelMode mode) { return scan_unpinx(2u
 // re-opened, its closing thread no longer touches it after its last gCliLock release).
 static void sess_free_parked(Session *s, DeviceContext &dev) {
     for (uint32_t h = 1; h < N48N_MAX_BOS; h++) if (s->boUsed[h]) bo_release(s, h, kRelClosing);
-    while (s->mapsHi > 0u && !va_ent_used(s->maps[s->mapsHi - 1u])) s->mapsHi--;   // 0.1.16: the next owner of this slot starts with a short scan again
+    while (s->mapsHi > 0u && !va_ent_used(s->maps[s->mapsHi - 1u])) s->mapsHi--;   // The next owner of this slot starts with a short scan again
     bool slots = false;
     const FenceWindow &win = gWin[s->slot];
     for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) {
@@ -1378,7 +1378,7 @@ static void sess_free_parked(Session *s, DeviceContext &dev) {
     if (slots) { amdgpu_hdp_flush(dev); (void)flush_vmid(0); }
     pt_release_blocks(s);   // into the reserve, not vram_alloc
 }
-// 0.0.814 (C2d): run the deferred close of every reclaimable DEAD slot whose work is over (native_reclaim_pure.h). Called from n1c_open
+// (C2d) run the deferred close of every reclaimable DEAD slot whose work is over (native_reclaim_pure.h). Called from n1c_open
 // under gCliLock, before the slot pick. No GPU wait: the only GPU-dependent step is the park's TLB flush, as in every close.
 static void dead_reclaim_locked() {
     if (gCtx == nullptr || gCtx->dev == nullptr || !gPark.have) return;
@@ -1411,33 +1411,33 @@ void n1c_close(const N1cRef &ref, const char *how) {
     if (s == nullptr) return;
 // VCN48-BEGIN
     n48vcn48::close((uint64_t(ref.slot)<<32)|ref.id);
-    n48vcn48::surfaceDrop((uint64_t(ref.slot)<<32)|ref.id,0);   // 0.1.1: its cached picture surfaces are unwired (this thread holds its session lock)
+    n48vcn48::surfaceDrop((uint64_t(ref.slot)<<32)|ref.id,0);   // Its cached picture surfaces are unwired (this thread holds its session lock)
 // VCN48-END
     // Read the session only while its lock is held, before close publishes the
     // slot as reusable. No delayed access after the final gCliLock release.
     if (n48native::startuptrace::claim(s->startupTrace, n48native::startuptrace::Close))
         N1C_LOG("ws-startup close ordinal=%u session=%u slot=%u begin_us=%llu",
             s->startupTrace.ordinal, s->id, s->slot, (unsigned long long)(now_ns() / 1000ull));
-    IOLock *const sl = s->lock;   // 0.0.629 (G2 review fix R1): the lock this thread holds, kept LOCAL: after the last gCliLock below the record may be re-opened
+    IOLock *const sl = s->lock;   // (G2 review fix R1) the lock this thread holds, kept LOCAL: after the last gCliLock below the record may be re-opened
     using namespace n48native::g2;
     const bool multi = multi_on();
     DeviceContext &dev = *gCtx->dev;
     IOLockLock(gCliLock);
     s->dpClosing=true;
     IOService *dpProviderToRelease=dp_pause_detach_untouched_close(s); // also covers direct close callers
-    // 0.0.603: the console plane FIRST - before the own wait, before the HUNG decision, before anything is freed or leaked. 0.0.627 (G2): with the switch ON only the
+    // The console plane FIRST - before the own wait, before the HUNG decision, before anything is freed or leaked. 0.0.627 (G2): with the switch ON only the
     // session that holds the plane restores it (another client's close never takes WindowServer's plane away).
     if (!multi || __atomic_load_n(&gScanOwner, __ATOMIC_ACQUIRE) == s->id) { uint64_t tr[2]; scan_teardown(s, how, tr); if (multi && !s->dpPause.attached) __atomic_store_n(&gScanOwner, 0u, __ATOMIC_RELEASE); }
-    if (!s->dpPause.attached) n48dcn::modeHoldSessionClosed(s->id);   // 0.0.609: a row-120 hold owned by this session ends (or, HANDOFF, passes on) - AFTER the plane is back; atomic words only
+    if (!s->dpPause.attached) n48dcn::modeHoldSessionClosed(s->id);   // A row-120 hold owned by this session ends (or, HANDOFF, passes on) - AFTER the plane is back; atomic words only
     IOLockUnlock(gCliLock);
     // pinLeak can survive RELEASE, or its BO record may already be gone after BoFree.
     for (uint32_t h = 1; h < N48N_MAX_BOS; ++h)
         if (s->boUsed[h] && s->bo[h].pinLeak) s->scanRetention.note_unverified();
     const bool scanLeak = s->scanRetention.retain_context(hung_now());
     bool leak = scanLeak;
-    bool ownUnproven = false;                          // 0.0.814 (C2d): the reason, for the reclaim decision below
+    bool ownUnproven = false;                          // (C2d) the reason, for the reclaim decision below
     if (!leak && !own_wait(s)) { leak = true; ownUnproven = true; }   // a timeout here latched the hang (switch ON: or left this slot's work unproven)
-    // 0.0.820 (C5 / K2): a session with its own queue: the queue leaves the MES before anything is freed; an unconfirmed removal leaks.
+    // (C5 / K2) a session with its own queue: the queue leaves the MES before anything is freed; an unconfirmed removal leaks.
     const bool uqHad = n48uqs::had_queue(uq_state(s));
     if (uqHad && !uq_close(s, !leak)) leak = true;
     const bool ownIdle = !leak;
@@ -1446,7 +1446,7 @@ void n1c_close(const N1cRef &ref, const char *how) {
         if (!s->boUsed[h]) continue;
         nBos++;
         if (s->bo[h].kind == kBoGtt) gttB += s->bo[h].size;
-        else if (s->bo[h].kind == kBoHost) { hostB += s->bo[h].size; nHost++; }   // 0.0.612
+        else if (s->bo[h].kind == kBoHost) { hostB += s->bo[h].size; nHost++; }
         else vramB += s->bo[h].size;
     }
     const uint64_t seqs = s->emitted;
@@ -1458,41 +1458,41 @@ void n1c_close(const N1cRef &ref, const char *how) {
         if (sess_park(s) != kOk) leak = true; else parked = true;
     }
     if (!leak) {
-        sess_free_parked(s, dev);   // 0.0.814: the same steps the reclaim of a DEAD slot runs later
+        sess_free_parked(s, dev);   // The same steps the reclaim of a DEAD slot runs later
         N1C_LOG("client closed (%s): slot %u VMID %u: %u BOs (%llu MiB VRAM, %llu MiB GTT), %u PT pages, %llu seqs, freed", how, s->slot, s->vmid, nBos,
                 (unsigned long long)(vramB >> 20), (unsigned long long)(gttB >> 20), ptPages, (unsigned long long)seqs);
-        if (nHost != 0u) N1C_LOG("client closed (%s): %u host imports (%llu KiB) unmapped, then completed and released", how, nHost, (unsigned long long)(hostB >> 10));   // 0.0.612
+        if (nHost != 0u) N1C_LOG("client closed (%s): %u host imports (%llu KiB) unmapped, then completed and released", how, nHost, (unsigned long long)(hostB >> 10));
     } else {
         // HUNG (or this slot's own work not proven retired): nothing the GPU might still read is freed; the context stays as it is, and the slot is DEAD.
         N1C_LOG("client closed (%s): slot %u VMID %u: %u BOs (%llu MiB VRAM, %llu MiB GTT), %u PT pages, %llu seqs, LEAKED (GPU work or scanout restore unverified)", how, s->slot, s->vmid, nBos,
                 (unsigned long long)(vramB >> 20), (unsigned long long)(gttB >> 20), ptPages, (unsigned long long)seqs);
-        if (nHost != 0u) N1C_LOG("client closed (%s): %u host imports (%llu KiB) LEAKED (HUNG): pages stay wired, never completed or released", how, nHost, (unsigned long long)(hostB >> 10));   // 0.0.612
-        // 0.0.814 (C2d): may this DEAD slot come back? Only when the one reason is its own work not yet retired (dead_reclaim_locked looks again at every open).
+        if (nHost != 0u) N1C_LOG("client closed (%s): %u host imports (%llu KiB) LEAKED (HUNG): pages stay wired, never completed or released", how, nHost, (unsigned long long)(hostB >> 10));
+        // (C2d) may this DEAD slot come back? Only when the one reason is its own work not yet retired (dead_reclaim_locked looks again at every open).
         bool anyPinned = false;
         for (uint32_t h = 1; h < N48N_MAX_BOS; h++) if (s->boUsed[h] && (s->bo[h].pinMask || s->bo[h].pinLeak)) anyPinned = true;
-        s->deadReclaim = multi && n48uqs::reclaim_allowed(uq_state(s)) &&   // 0.0.820: the reclaim watches the kernel ring; never a slot whose session had a queue
+        s->deadReclaim = multi && n48uqs::reclaim_allowed(uq_state(s)) &&   // The reclaim watches the kernel ring; never a slot whose session had a queue
                          n48reclaim::reclaimable_at_close(ownUnproven, scanLeak, hung_now(), s->ws, s->dpPause.attached != 0u, anyPinned);
         s->deadEpoch = gSeqEpoch;
         N1C_LOG("client closed (%s): slot %u is DEAD: %s", how, s->slot, s->deadReclaim ? "its own work had not retired yet; it is reclaimed once the ring has passed it" : "not reclaimable this boot");
     }
     __atomic_store_n(&s->hello, false, __ATOMIC_RELEASE);
     __atomic_store_n(&s->open, false, __ATOMIC_RELEASE);          // the Session itself is static (slot 0) or never freed (slots 1..3)
-    gSlotState[s->slot] = slot_after_close(parked, ownIdle);       // 0.0.627 (G2): a VMID that may still be in use is never handed out again
-    // 0.0.945: this session's place in the queue budget goes back, unless the MES may still hold its queue.
+    gSlotState[s->slot] = slot_after_close(parked, ownIdle);       // (G2) a VMID that may still be in use is never handed out again
+    // This session's place in the queue budget goes back, unless the MES may still hold its queue.
     if (s->uqBudget) {
         if (n48uqs::budget_returns(uq_state(s), gUqBlk[s->slot].stuck)) uq_budget_give();
         else N1C_LOG("queue budget: slot %u session %u: its place is NOT given back (the MES did not confirm that its queue is gone); %u of %u taken", s->slot, s->id,
                      __atomic_load_n(&gUqBudgetUsed, __ATOMIC_ACQUIRE), n48uqs::queue_budget(mes_userq_wide()));
         s->uqBudget = false;
     }
-    // 0.0.944: an extended slot whose queue memory is held by an unconfirmed MES request can never carry a session again this boot: DEAD, so
+    // An extended slot whose queue memory is held by an unconfirmed MES request can never carry a session again this boot: DEAD, so
     // that the pick moves on to the next extended slot instead of handing this one out for an open that must fail.
     if (!slot_static(s->slot) && gUqBlk[s->slot].stuck && gSlotState[s->slot] == kSlotFree) {
         gSlotState[s->slot] = kSlotDead;
         N1C_LOG("extended slot %u: its queue memory is held by an unconfirmed MES request: the slot is DEAD for this boot (its session's memory was freed)", s->slot);
     }
-    if (s->ws) __atomic_store_n(&gSessWs, 0u, __ATOMIC_SEQ_CST);   // 0.0.623 (G1): no WindowServer session any more
-    if (s->ws) __atomic_store_n(&gWsId, 0u, __ATOMIC_SEQ_CST);     // 0.0.650 (G5)
+    if (s->ws) __atomic_store_n(&gSessWs, 0u, __ATOMIC_SEQ_CST);   // (G1) no WindowServer session any more
+    if (s->ws) __atomic_store_n(&gWsId, 0u, __ATOMIC_SEQ_CST);     // G5
     if (!multi) OSCompareAndSwap(1, 0, &gOpenFlag);
     else __atomic_sub_fetch(&gOpenFlag, 1u, __ATOMIC_SEQ_CST);
     IOLockUnlock(gCliLock);
@@ -1504,7 +1504,7 @@ void n1c_close(const N1cRef &ref, const char *how) {
 }
 
 // ---- BOs ------------------------------------------------------------------------------------------------------------------------
-// 0.0.612: the memory of a host-import BO. Called ONLY where the PTEs are already gone and the TLB flushed (kRelNormal: after pt_unmap + flush_vmid; kRelClosing: after program_root(park)),
+// The memory of a host-import BO. Called ONLY where the PTEs are already gone and the TLB flushed (kRelNormal: after pt_unmap + flush_vmid; kRelClosing: after program_root(park)),
 // and NEVER in kRelLeak (bo_release's leak branch does not reach it: host_may_release). complete() before release(); the page list goes last.
 // roadmap-4k160 808: a GTT BO's memory goes back: its descriptor and, for a scattered one, its page list.
 static void gtt_release(Bo &b) {
@@ -1528,7 +1528,7 @@ struct QuarEnt {
 static QuarEnt gQuar[n48quar::kMaxEntWide];
 static uint32_t gQuarHead, gQuarN, gQuarLateLogs;
 static uint64_t gQuarBytes, gQuarTotal, gQuarTotalBytes, gQuarChecked, gQuarLate, gQuarEarly, gQuarLastLogNs;
-// 0.1.125: wide quarantine (n48_quar_pure.h). Set once from NVRAM navi48-quarnarrow before any session opens (n1c_set_quar_narrow).
+// Wide quarantine (n48_quar_pure.h). Set once from NVRAM navi48-quarnarrow before any session opens (n1c_set_quar_narrow).
 static volatile UInt32 gQuarNarrow = 0;
 void n1c_set_quar_narrow(bool narrow) { gQuarNarrow = narrow ? 1u : 0u; }
 static inline bool quar_wide() { return gQuarNarrow == 0u; }
@@ -1607,12 +1607,12 @@ static void sys_give_back(Session *s, Bo &b) {
     if (n48quar::wanted(apps_on(), s->ws, quar_wide())) quar_push(s, b);
     else { gQuarBypassN++; gQuarBypassBytes += b.size; if (b.kind == kBoGtt) gtt_release(b); else host_release(b); }
 }
-// The VRAM a BO held goes back to its pool: take it off the budget too (0.0.627). Caller holds gCliLock.
+// The VRAM a BO held goes back to its pool: take it off the budget too. Caller holds gCliLock.
 static inline void budget_release(Bo &b) {
     if (b.budgeted != 0u) { gVramOthers = gVramOthers >= b.size ? gVramOthers - b.size : 0ull; b.budgeted = 0u; }
-    if (b.visCounted != 0u) { gVisOthers = gVisOthers >= b.size ? gVisOthers - b.size : 0ull; b.visCounted = 0u; }   // 0.0.641
+    if (b.visCounted != 0u) { gVisOthers = gVisOthers >= b.size ? gVisOthers - b.size : 0ull; b.visCounted = 0u; }
 }
-// 0.0.629 (R4): the GTT pages / host import of a BO were really freed (released, never leaked): off the global total. Caller holds gCliLock.
+// (R4) the GTT pages / host import of a BO were really freed (released, never leaked): off the global total. Caller holds gCliLock.
 static inline void sys_release(Bo &b) { if (b.sysCounted != 0u) { gSysHeld = gSysHeld >= b.size ? gSysHeld - b.size : 0ull; b.sysCounted = 0u; } }
 // Drop every mapping, fence slot and the memory of handle h of session s. leak = HUNG: forget the handle and the software state, touch nothing else.
 // Caller holds the session's lock AND gCliLock (the pools, the budget and the fence window are shared).
@@ -1649,16 +1649,16 @@ static void shadow_put(uint32_t rid) {
 }
 static void bo_release(Session *s, uint32_t h, RelMode mode) {
     Bo &b = s->bo[h];
-    const bool dpRetain=n48retain::bo_frozen(s->dpPause.attached, b.pinMask!=0u, b.pinLeak!=0u);   // 0.0.813 (M2): was attached && (retained || pinMask)
+    const bool dpRetain=n48retain::bo_frozen(s->dpPause.attached, b.pinMask!=0u, b.pinLeak!=0u);   // Was attached && (retained || pinMask)
     if (dpRetain) {
         dp_pause_retain(s,N48DP_F_RELEASE);
         // Keep software mappings/handles too: dropping them could allow a later
         // allocation/import to overwrite still-live PTEs or reuse a fence slot.
         // The BO can be shared with HDMI: do not run any display's unpin.
         return;
-    } else if (b.pinMask != 0u && scan_unpin(h, b, mode)) b.pinLeak = 1u;   // 0.0.603: the console before the memory, in every mode
-    if (!dpRetain && b.pinMask1 != 0u && scan_unpin1(h, b, mode)) b.pinLeak = 1u; // 0.0.662: and the monitor A's (instance 1) A before ITS slots' memory
-    if (!dpRetain && b.pinMask2 != 0u && scan_unpin2(h, b, mode)) b.pinLeak = 1u; // 0.0.661: and instance 2's A before ITS slots' memory
+    } else if (b.pinMask != 0u && scan_unpin(h, b, mode)) b.pinLeak = 1u;   // The console before the memory, in every mode
+    if (!dpRetain && b.pinMask1 != 0u && scan_unpin1(h, b, mode)) b.pinLeak = 1u; // And the monitor A's (instance 1) A before ITS slots' memory
+    if (!dpRetain && b.pinMask2 != 0u && scan_unpin2(h, b, mode)) b.pinLeak = 1u; // And instance 2's A before ITS slots' memory
     if (b.pinLeak != 0u) { s->scanRetention.note_unverified(); mode = kRelLeak; }             // a restore that did not verify: keep the memory and the PTEs, like HUNG
     const FenceWindow &win = gWin[s->slot];
     if (mode == kRelClosing) {
@@ -1669,7 +1669,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
         // navi48-apps: as 0.0.632 (always freed). By now the client's close has already removed the mappings it could (n1c_unmap_for_close): what is still counted here is the fallback.
         const bool vramReturnOk = n48native::g4::close_vram_return_ok(apps_on(), b.kind == kBoVis, b.vmd != nullptr, b.vmd != nullptr ? (uint32_t)b.vmd->getRetainCount() : 0u);
         if (b.vmd != nullptr) { b.vmd->release(); b.vmd = nullptr; }   // the descriptor is released once, before the range it names is freed
-        if (b.shadowRid != 0u) shadow_put(b.shadowRid);   // 0.0.963: the shared shadow loses one holder (its memory goes with the last)
+        if (b.shadowRid != 0u) shadow_put(b.shadowRid);   // The shared shadow loses one holder (its memory goes with the last)
         else if (b.kind == kBoGtt) { sys_give_back(s, b); sys_release(b); }   // 889: through the quarantine for an application session
         else if (b.kind == kBoHi) { gCtx->gmc.vram_alloc_hi.free(b.a); budget_release(b); }
         else if (b.kind == kBoVis && !vramReturnOk) {
@@ -1679,7 +1679,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
                     (unsigned long long)(b.size >> 10), (unsigned long long)b.mc, gMappedLeakBos, (unsigned long long)(gMappedLeakBytes >> 10));
         }
         else if (b.kind == kBoVis) { gCtx->gmc.vram_alloc.free(b.a); budget_release(b); }
-        else if (b.kind == kBoHost && host_may_release(kHostRelClosing)) { sys_give_back(s, b); sys_release(b); }   // 0.0.612: the context is parked and the TLB flushed (the caller's program_root)
+        else if (b.kind == kBoHost && host_may_release(kHostRelClosing)) { sys_give_back(s, b); sys_release(b); }   // The context is parked and the TLB flushed (the caller's program_root)
     } else if (mode == kRelNormal) {
         bool touched = false;
         PtMem mem{ s };
@@ -1700,26 +1700,26 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
         }
         if (slotCleared) { amdgpu_hdp_flush(*gCtx->dev); memOk = memory_may_free_after_flush(flush_vmid(0)) && memOk; }
         if (b.vmd != nullptr) { b.vmd->release(); b.vmd = nullptr; }   // the descriptor is released once, before the range it names is freed
-        if (b.shadowRid != 0u) { if (memOk) shadow_put(b.shadowRid); }   // 0.0.963: a flush that did not acknowledge leaks the holder's reference (the shadow stays)
+        if (b.shadowRid != 0u) { if (memOk) shadow_put(b.shadowRid); }   // A flush that did not acknowledge leaks the holder's reference (the shadow stays)
         else if (b.kind == kBoGtt) { if (memOk) { sys_give_back(s, b); sys_release(b); } }   // review item D: a flush that did not acknowledge leaks the GTT pages (they stay counted, R4)
         else if (b.kind == kBoHi) { gCtx->gmc.vram_alloc_hi.free(b.a); budget_release(b); }
         else if (b.kind == kBoVis) { gCtx->gmc.vram_alloc.free(b.a); budget_release(b); }
-        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b); sys_release(b); }   // 0.0.612: AFTER pt_unmap and flush_vmid above (unmap before complete)
+        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b); sys_release(b); }   // AFTER pt_unmap and flush_vmid above (unmap before complete)
     } else {
         // Leak: the memory, the PTEs and any fence-slot PTE stay; only the software records go.
         for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) if (s->fslot[i].used && s->fslot[i].handle == h) s->fslot[i].used = 0;
     }
     va_remove_handle(s->maps, s->mapsHi, h);
     if (b.kind == kBoGtt) s->gttUsed -= b.size;
-    else if (b.kind == kBoHost) s->importedBytes = import_after_free(s->importedBytes, b.size);   // 0.0.612 (a leaked host BO: its pages stay wired, only the software record goes)
+    else if (b.kind == kBoHost) s->importedBytes = import_after_free(s->importedBytes, b.size);   // a leaked host BO: its pages stay wired, only the software record goes
     else s->vramBytes -= b.size;
     s->nBos--;
     s->boUsed[h] = 0;
-    while (s->bosHi > 0u && !s->boUsed[s->bosHi - 1u]) s->bosHi--;   // 0.1.23
+    while (s->bosHi > 0u && !s->boUsed[s->bosHi - 1u]) s->bosHi--;
     memset(&b, 0, sizeof(b));
 }
 
-// 0.0.610 (ABI 1.8): read-only views for the Metal nub gate (that source file is the only user). 0.0.627: Hello done on ANY open session (one with the switch OFF).
+// (ABI 1.8) read-only views for the Metal nub gate (that source file is the only user). 0.0.627: Hello done on ANY open session (one with the switch OFF).
 bool n1c_hello_done() {
     for (uint32_t i = 0; i < kMaxSessions; i++) { Session *g = slot_ptr(i); if (g != nullptr && __atomic_load_n(&g->open, __ATOMIC_ACQUIRE) && __atomic_load_n(&g->hello, __ATOMIC_ACQUIRE)) return true; }
     return false;
@@ -1736,13 +1736,13 @@ IOReturn n1c_hello(const N1cRef &ref, uint64_t clientAbi, uint64_t flags, uint64
         __atomic_store_n(&s->hello, true, __ATOMIC_RELEASE);
         // ABI 1.1: the minor is reported only when the client asks for it; without the flag out[0] is exactly the major, as in 1.0.
         out[0] = ((flags & N48N_HELLO_F_MINOR) != 0ull) ? (uint64_t)N48N_ABI_VERSION | ((uint64_t)N48N_ABI_MINOR << 16) : (uint64_t)N48N_ABI_VERSION;
-        out[1] = kN1cKextBuild; out[2] = N48N_MAX_IBS; out[3] = s->vmid;   // 0.0.627: the session's own VMID (8 with the switch OFF)
+        out[1] = kN1cKextBuild; out[2] = N48N_MAX_IBS; out[3] = s->vmid;   // The session's own VMID (8 with the switch OFF)
     }
     sess_unlock(s);
     return rc;
 }
 
-// 0.0.982: what ONE application may hold of the VRAM pools, in percent (n48native::g2::appvram_pct), latched from boot-arg navi48-appvram on
+// What ONE application may hold of the VRAM pools, in percent (n48native::g2::appvram_pct), latched from boot-arg navi48-appvram on
 // first use (same pattern as wsvram_cap). Default 100: no cap below the pools themselves, as on Linux.
 static volatile UInt32 gAppVramLatch; static uint32_t gAppVramPct = n48native::g2::kAppVramDefaultPct;
 static uint32_t appvram_pct() {
@@ -1778,9 +1778,9 @@ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
     o->gtt_cap = gtt_cap(s->ws); o->gtt_used = s->gttUsed; o->gtt_max_bo = kGttMaxBo;   // 818: the session's own GTT cap
     o->pt_cap = kPtCap; o->pt_used = (uint64_t)s->nblk * kArenaBlockBytes;
     o->reserved[0] = (uint32_t)(gWc & 0xFFFFFFFFu); o->reserved[1] = (uint32_t)(gWc >> 32);   // the native write counter (a diagnostic; the contract leaves reserved[] unused)
-    o->reserved[2] = N48N_ABI_MINOR;                                                          // ABI 1.1 (0.0.603): the minor
+    o->reserved[2] = N48N_ABI_MINOR;                                                          // ABI 1.1: the minor
     o->seq_emitted = em; o->seq_retired = retired_now(em);
-    if (uq_queue_space(s)) { o->seq_emitted = uq_emitted(s); o->seq_retired = uq_retired(s); }   // 0.0.820 (C5 / K2): a queue session's own seqnos (949: also while its queue is parked)
+    if (uq_queue_space(s)) { o->seq_emitted = uq_emitted(s); o->seq_retired = uq_retired(s); }   // (C5 / K2) a queue session's own seqnos (949: also while its queue is parked)
     {   // 0.0.640 (G4), ABI 1.10: the session's VRAM budget (reserved[3..7]); all zero for a WindowServer session and with the switch OFF. The two loads are a diagnostic, not under gCliLock.
         const uint64_t poolFree = o->vram_vis_free + o->vram_hi_free;
         n48native::g4::budget_pack(n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree, appvram_pct()), o->reserved);
@@ -1793,7 +1793,7 @@ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
 
 IOReturn n1c_read_regs(const N1cRef &ref, uint64_t off, uint64_t count, uint64_t instance, uint32_t *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallReadRegs)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): an APP session never reads registers
+    if (app_refused(ref, n48native::g4::kCallReadRegs)) return kIOReturnNotPrivileged;   // (G4) an APP session never reads registers
     if (count < 1 || count > 16 || instance != 0xFFFFFFFFull) return kIOReturnBadArgument;
     if (!regs_allowed(off, count) || (off + count) * 4ull > gCtx->dev->rmmioSize) return kIOReturnBadArgument;   // allowlist 0x263e..0x2641 only
     for (uint64_t i = 0; i < count; i++) out[i] = RREG32(*gCtx->dev, (uint32_t)(off + i));
@@ -1860,7 +1860,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                             (unsigned long long)(s->vramBytes >> 20), (unsigned long long)(wsvram_cap() >> 20), (unsigned long long)(p.size >> 10), (unsigned long long)gWsVramRefusals);
                 why = n48native::c4c::kWhyWsCeiling; break;
             }
-            // 0.0.627 (G2): non-WindowServer sessions together stay within the global VRAM budget (switch ON; always true with it OFF).
+            // (G2) non-WindowServer sessions together stay within the global VRAM budget (switch ON; always true with it OFF).
             if (!n48native::g2::vram_budget_ok(multi, s->ws, gVramOthers, p.size, vram_total(), appvram_pct())) {
                 if (!canSpill) N1C_LOG("BoCreate refused (NoMemory): slot %u is over the shared VRAM budget for non-WindowServer sessions (%llu MiB held of %llu MiB, %llu KiB asked)", s->slot,
                         (unsigned long long)(gVramOthers >> 20), (unsigned long long)(n48native::g2::others_vram_cap(vram_total(), appvram_pct()) >> 20), (unsigned long long)(p.size >> 10));
@@ -1877,7 +1877,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
             // session must fit under the shared cap (appvis_cap(), default 64 MiB) or the request fails like any other out-of-memory. Everything else is as 0.0.640.
             const bool appsNow = apps_on();
             bool got = false;
-            bool hiDone = n48native::g4::hi_first(appsNow, s->ws, p.hiOk, p.size) && gCtx->gmc.vram_alloc_hi.is_inited() && gCtx->gmc.vram_alloc_hi.alloc(p.size, p.align, &a);   // 0.0.976: + WindowServer's large device-only BOs
+            bool hiDone = n48native::g4::hi_first(appsNow, s->ws, p.hiOk, p.size) && gCtx->gmc.vram_alloc_hi.is_inited() && gCtx->gmc.vram_alloc_hi.alloc(p.size, p.align, &a);   // + WindowServer's large device-only BOs
             if (!hiDone) {
                 if (!n48native::g4::appvis_ok(appsNow, s->ws, gVisOthers, p.size, appsNow ? appvis_cap() : 0ull)) {
                     if (!canSpill) N1C_LOG("BoCreate refused (NoMemory): slot %u is over the visible-VRAM cap for non-WindowServer sessions (%llu KiB held of %llu MiB, %llu KiB asked)", s->slot,
@@ -1900,7 +1900,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                 b.kind = kBoHi; b.a = a; b.mc = a.gpu_va;
                 placed = N48N_GEM_DOMAIN_VRAM; bits = N48N_PLACED_HI_POOL;
             } else {
-                if (n48native::c4c::ws_spill_ok(multi, s->ws, n48native::c4c::kWhyPools, in->domain_flags)) {   // 0.1.75
+                if (n48native::c4c::ws_spill_ok(multi, s->ws, n48native::c4c::kWhyPools, in->domain_flags)) {
                     static uint64_t gWsSpills; const uint64_t n_ = __atomic_fetch_add(&gWsSpills, 1ull, __ATOMIC_RELAXED);
                     if (n48native::g4::wsvram_log(n_)) N1C_LOG("BoCreate: WindowServer's CPU-visible request of %llu KiB goes to system memory: the visible VRAM pool is full (%llu KiB held; spill %llu)",
                             (unsigned long long)(p.size >> 10), (unsigned long long)(s->vramBytes >> 10), (unsigned long long)(n_ + 1ull));
@@ -1912,7 +1912,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
         if (p.kind != kPlaceVis || why != n48native::c4c::kWhyNone) {   // a GTT request, or (823) a VRAM request that spills
             if (p.size > kGttMaxBo) { mem_refusal_log(kRefGttBo, s, s->gttUsed, kGttMaxBo, p.size); rc = kIOReturnNoMemory; break; }
             if (would_exceed(s->gttUsed, p.size, gtt_cap(s->ws))) { mem_refusal_log(kRefGttCap, s, s->gttUsed, gtt_cap(s->ws), p.size); rc = kIOReturnNoMemory; break; }
-            if (!n48native::g2::sys_budget_ok(multi, s->ws, gSysHeld, p.size)) {   // 0.0.629 (R4): GTT + imports of all sessions <= 6 GiB (WindowServer: per-session caps only)
+            if (!n48native::g2::sys_budget_ok(multi, s->ws, gSysHeld, p.size)) {   // (R4) GTT + imports of all sessions <= 6 GiB (WindowServer: per-session caps only)
                 if (n48native::g4::wsvram_log(gSysBudgetRefusals++))   // 823: bounded (a spilling application can ask many times)
                   N1C_LOG("BoCreate refused (NoMemory): slot %u: GTT + host imports of all sessions would pass the global %llu MiB (%llu MiB held, %llu KiB asked)", s->slot,
                         (unsigned long long)(n48native::g2::kSysGlobalCap >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(p.size >> 10));
@@ -2008,7 +2008,7 @@ void n1c_d2_free(uint32_t inst) {
     if ((inst != 1u && inst != 2u) || gCliLock == nullptr) return;
     const uint32_t sl = d2slot(inst);
     IOLockLock(gCliLock);
-    if (n48d2pin::free_action(gD2Held[sl] && gD2Ctx[sl] != nullptr, gD2Pinned[sl]) == n48d2pin::kFreePinned) {      // 0.0.652 (M5): the framebuffer scans buffer A and WindowServer maps it: a freed buffer that is still mapped would let its CPU writes corrupt whatever reuses that VRAM. A logged NO-OP while pinned.
+    if (n48d2pin::free_action(gD2Held[sl] && gD2Ctx[sl] != nullptr, gD2Pinned[sl]) == n48d2pin::kFreePinned) {      // The framebuffer scans buffer A and WindowServer maps it: a freed buffer that is still mapped would let its CPU writes corrupt whatever reuses that VRAM. A logged NO-OP while pinned.
         N1C_LOG("d2 free REFUSED: instance %u's pair is pinned (disp2 fbhold) for the rest of this boot; nothing was returned to the allocator", inst);
         IOLockUnlock(gCliLock);
         return;
@@ -2022,7 +2022,7 @@ void n1c_d2_free(uint32_t inst) {
     IOLockUnlock(gCliLock);
 }
 
-// 0.0.652 (M5): `disp2 fbhold 2` pins the pair (0.0.655: of the instance). Under gCliLock: the allocator must hold exactly the pair the plane reports (A = mc[0], B = mc[1]) and it must not be pinned already. false = nothing changed.
+// `disp2 fbhold 2` pins the pair (0.0.655: of the instance). Under gCliLock: the allocator must hold exactly the pair the plane reports (A = mc[0], B = mc[1]) and it must not be pinned already. false = nothing changed.
 bool n1c_d2_pin(uint32_t inst, const uint64_t mc[2]) {
     if ((inst != 1u && inst != 2u) || mc == nullptr || gCliLock == nullptr) return false;
     const uint32_t sl = d2slot(inst);
@@ -2047,7 +2047,7 @@ IOReturn n1c_bo_free(const N1cRef &ref, uint64_t handle) {
         bool noBlame = false;
         const Bo &b0 = s->bo[h];
         if (n48retain::bo_frozen(s->dpPause.attached, b0.pinMask!=0u, b0.pinLeak!=0u)) {
-            // 0.0.813 (M2): only the DP hand-off buffers (was: every BO once retained). An ordinary BO takes the normal path below (own_wait).
+            // Only the DP hand-off buffers (was: every BO once retained). An ordinary BO takes the normal path below (own_wait).
             IOLockLock(gCliLock); dp_pause_retain(s,N48DP_F_RELEASE); bo_release(s,h,kRelLeak); IOLockUnlock(gCliLock);
             sess_unlock(s); return kIOReturnSuccess; // do not run a GPU wait/recovery or any display unpin
         }
@@ -2060,7 +2060,7 @@ IOReturn n1c_bo_free(const N1cRef &ref, uint64_t handle) {
             rc = (IOReturn)mrc;
         } else {
             if (hung_now()) m = kRelLeak;                                    // HUNG: drop the handle, leak the memory and the PTEs, succeed
-            else if (!own_wait(s, &noBlame)) { m = kRelLeak; rc = kIOReturnTimeout; }  // 0.0.627: THIS session's work only. Not retired: the handle is dropped and leaked
+            else if (!own_wait(s, &noBlame)) { m = kRelLeak; rc = kIOReturnTimeout; }  // THIS session's work only. Not retired: the handle is dropped and leaked
             if (noBlame) {
                 // 0.0.629 (R2), switch ON: the 2 s ran out while the GPU was still making progress. Nobody was blamed; the BO is KEPT (handle valid, memory and PTEs
                 // as they were) and the caller gets Timeout. Its close frees it after its own work retired.
@@ -2076,7 +2076,7 @@ IOReturn n1c_bo_free(const N1cRef &ref, uint64_t handle) {
     return rc;
 }
 
-// 0.0.612 (review item A): the top of DRAM is NOT read from a kernel symbol: max_mem / mem_actual / sane_size exist in the kernel's own symbol table but are not in any KPI header or export list
+// (review item A) the top of DRAM is NOT read from a kernel symbol: max_mem / mem_actual / sane_size exist in the kernel's own symbol table but are not in any KPI header or export list
 // the SDK carries, so a reference could leave the kext unloadable. The kext's own derivation (the EFI memory map, gfx_ramtop.h) is used instead; 0 = it was not read cleanly = unknown.
 void n1c_latch_pci_bars(const uint64_t *base, const uint64_t *size, uint32_t n) {
     if (base == nullptr || size == nullptr || n > kMaxPciBars) return;
@@ -2112,7 +2112,7 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
     Session *s0 = sess_peek(ref);
     if (s0 == nullptr) return kIOReturnNotReady;
     const ImportChk pre = import_check(hostVa, size, flags, gpuVa, __atomic_load_n(&s0->importedBytes, __ATOMIC_RELAXED));
-    if (pre.rc == kNoMemory) N1C_LOG("import refused: per-client cap of %llu MiB reached (%llu MiB held, %llu KiB asked)", (unsigned long long)(kImportCap >> 20), (unsigned long long)(__atomic_load_n(&s0->importedBytes, __ATOMIC_RELAXED) >> 20), (unsigned long long)(size >> 10));   // 0.0.620
+    if (pre.rc == kNoMemory) N1C_LOG("import refused: per-client cap of %llu MiB reached (%llu MiB held, %llu KiB asked)", (unsigned long long)(kImportCap >> 20), (unsigned long long)(__atomic_load_n(&s0->importedBytes, __ATOMIC_RELAXED) >> 20), (unsigned long long)(size >> 10));
     if (pre.rc == kBadArg && size > kImportMaxBo && ((hostVa | size) & (kPage - 1ull)) == 0ull)
         mem_refusal_log(kRefImportBo, s0, __atomic_load_n(&s0->importedBytes, __ATOMIC_RELAXED), kImportMaxBo, size);
     if (pre.rc != kOk) return (IOReturn)pre.rc;
@@ -2157,16 +2157,16 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
     IOReturn rc = kIOReturnSuccess;
     bool taken = false;
     Session *s = sess_lock(ref, false);
-    const uint32_t gate = (s != nullptr && s->hello) ? gpu_gate(s) : kOk;   // 0.0.627: the HUNG / poison gate with only the session lock held (a stall poll may run a recovery: never under gCliLock)
+    const uint32_t gate = (s != nullptr && s->hello) ? gpu_gate(s) : kOk;   // The HUNG / poison gate with only the session lock held (a stall poll may run a recovery: never under gCliLock)
     if (s != nullptr) IOLockLock(gCliLock);   // the page-table reserve is shared
     do {
         if (s == nullptr || !s->hello) { rc = kIOReturnNotReady; break; }   // closed while we waited for the lock
         if (!session_unchanged(seq0, s->id)) { rc = kIOReturnNotReady; break; }   // review item C: a different (or no) session now: these pages are the old client's
         if (gate != kOk) { rc = (IOReturn)gate; break; }
         const ImportChk c = import_check(hostVa, size, flags, gpuVa, s->importedBytes);   // authoritative: the total as of now
-        if (c.rc == kNoMemory) N1C_LOG("import refused: per-client cap of %llu MiB reached under the lock (%llu MiB held, %llu KiB asked)", (unsigned long long)(kImportCap >> 20), (unsigned long long)(s->importedBytes >> 20), (unsigned long long)(size >> 10));   // 0.0.620
+        if (c.rc == kNoMemory) N1C_LOG("import refused: per-client cap of %llu MiB reached under the lock (%llu MiB held, %llu KiB asked)", (unsigned long long)(kImportCap >> 20), (unsigned long long)(s->importedBytes >> 20), (unsigned long long)(size >> 10));
         if (c.rc != kOk) { rc = (IOReturn)c.rc; break; }
-        if (!n48native::g2::sys_budget_ok(multi_on(), s->ws, gSysHeld, size)) {   // 0.0.629 (R4): under gCliLock, before anything is mapped
+        if (!n48native::g2::sys_budget_ok(multi_on(), s->ws, gSysHeld, size)) {   // (R4) under gCliLock, before anything is mapped
             N1C_LOG("import refused (NoMemory): slot %u: GTT + host imports of all sessions would pass the global %llu MiB (%llu MiB held, %llu KiB asked)", s->slot,
                     (unsigned long long)(n48native::g2::kSysGlobalCap >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(size >> 10));
             rc = kIOReturnNoMemory; break;
@@ -2176,7 +2176,7 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
         uint32_t slot = 0xFFFFFFFFu;
         bool mapped = false;
         if (c.gpuStripped != 0ull) {
-            if (n48uqs::map_refused(mes_userq_mode(), s->ws, c.gpuStripped, size)) { rc = kIOReturnBadArgument; break; }   // 0.0.820 (C5 / K2)
+            if (n48uqs::map_refused(mes_userq_mode(), s->ws, c.gpuStripped, size)) { rc = kIOReturnBadArgument; break; }   // C5 / K2
             if (va_overlap(s->maps, s->mapsHi, c.gpuStripped, size) >= 0) { rc = kIOReturnBadArgument; break; }
             for (uint32_t i = 0; i < kMaxMaps; i++) if (!va_ent_used(s->maps[i])) { slot = i; break; }
             if (slot == 0xFFFFFFFFu) { rc = kIOReturnNoResources; break; }
@@ -2324,7 +2324,7 @@ IOReturn n1c_shadow_seed(const N1cRef &ref, uint64_t op, uint64_t handle, uint64
     return rc;
 }
 
-// 0.1.126: PRT ranges, CLEAR and REPLACE (Vulkan sparse resources). OFF only with the boot-arg navi48-noprt=1 (the pre-0.1.126 rules).
+// PRT ranges, CLEAR and REPLACE (Vulkan sparse resources). OFF only with the boot-arg navi48-noprt=1 (the pre-0.1.126 rules).
 static bool prt_allowed() {
     static volatile int cached = -1;
     if (cached < 0) { uint32_t v = 0; cached = (PE_parse_boot_argn("navi48-noprt", &v, sizeof(v)) && v == 1u) ? 0 : 1; }
@@ -2340,11 +2340,11 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
     IOReturn rc = kIOReturnSuccess;
-    const bool noBo = in->operation == N48N_VA_OP_CLEAR || (in->flags & N48N_VM_PAGE_PRT) != 0u;   // 0.1.126 (gemva_check: only with prtOk)
+    const bool noBo = in->operation == N48N_VA_OP_CLEAR || (in->flags & N48N_VM_PAGE_PRT) != 0u;   // gemva_check: only with prtOk
     const bool repl = in->operation == N48N_VA_OP_REPLACE;
     do {
         if (!noBo && id_live(s->boUsed,N48N_MAX_BOS-1,in->handle) &&
-            n48retain::bo_frozen(s->dpPause.attached, s->bo[in->handle].pinMask!=0u, s->bo[in->handle].pinLeak!=0u)) {   // 0.0.813 (M2): was every handle once retained
+            n48retain::bo_frozen(s->dpPause.attached, s->bo[in->handle].pinMask!=0u, s->bo[in->handle].pinLeak!=0u)) {   // Was every handle once retained
             IOLockLock(gCliLock); dp_pause_retain(s,N48DP_F_RELEASE); IOLockUnlock(gCliLock);
             rc=kIOReturnBusy; break; // never change a retained DP BO's GPU mappings
         }
@@ -2358,7 +2358,7 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
         if (gate != kOk) { rc = (IOReturn)gate; break; }
         PtMem mem{ s };
         if (noBo || repl) {
-            // 0.1.126: CLEAR, REPLACE (BO or PRT) and a PRT MAP. A BO's REPLACE checks the BO like MAP does.
+            // CLEAR, REPLACE (BO or PRT) and a PRT MAP. A BO's REPLACE checks the BO like MAP does.
             Bo *bp = nullptr;
             if (!noBo) {
                 if (!id_live(s->boUsed, N48N_MAX_BOS - 1, in->handle)) { rc = kIOReturnNotFound; break; }
@@ -2412,9 +2412,9 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
         Bo &b = s->bo[in->handle];
         if (!range_in_bo(in->offset_in_bo, in->map_size, b.size)) { rc = kIOReturnBadArgument; break; }
         if (in->operation == N48N_VA_OP_MAP) {
-            if (n48uqs::map_refused(mes_userq_mode(), s->ws, q.stripped, in->map_size)) { rc = kIOReturnBadArgument; break; }   // 0.0.820 (C5 / K2): the queue's reserved megabyte (Mesa starts at 0x200000)
+            if (n48uqs::map_refused(mes_userq_mode(), s->ws, q.stripped, in->map_size)) { rc = kIOReturnBadArgument; break; }   // (C5 / K2) the queue's reserved megabyte (Mesa starts at 0x200000)
             if (va_overlap(s->maps, s->mapsHi, q.stripped, in->map_size) >= 0) { rc = kIOReturnBadArgument; break; }
-            const bool host = b.kind == kBoHost || (b.kind == kBoGtt && b.hpages != nullptr);   // 0.0.612: scattered pages (b.hpages); 808: a scattered GTT BO too
+            const bool host = b.kind == kBoHost || (b.kind == kBoGtt && b.hpages != nullptr);   // Scattered pages (b.hpages); 808: a scattered GTT BO too
             const bool sys = b.kind == kBoGtt || host;
             const uint64_t basePa = host ? 0ull : (sys ? b.sm.bus : pa_of_mc(b.mc)) + in->offset_in_bo;
             uint32_t slot = 0xFFFFFFFFu;
@@ -2422,7 +2422,7 @@ IOReturn n1c_gem_va(const N1cRef &ref, const n48n_gem_va *in) {
             if (slot == 0xFFFFFFFFu) { rc = kIOReturnNoResources; break; }
             const uint32_t mf = (b.kind == kBoHost) ? host_map_flags(in->flags, b.hostRO != 0u) : in->flags;   // 840: a read-only host BO is never mapped writable
             if (mf == 0u) { rc = kIOReturnBadArgument; break; }
-            IOLockLock(gCliLock);   // 0.0.627: the page-table reserve is shared
+            IOLockLock(gCliLock);   // The page-table reserve is shared
             const uint32_t r = host ? pt_map_pages(s->rootPa, q.stripped, in->map_size / kPage, b.hpages + in->offset_in_bo / kPage, leaf_flags(mf, b.uc, sys), mem)
                                     : pt_map(s->rootPa, q.stripped, in->map_size / kPage, basePa, leaf_flags(in->flags, b.uc, sys), mem);
             IOLockUnlock(gCliLock);
@@ -2471,7 +2471,7 @@ IOReturn n1c_ctx(const N1cRef &ref, const n48n_ctx *in, n48n_ctx *out) {
         break;
     case N48N_CTX_OP_QUERY_STATE2: {
         if (!id_live(s->ctxUsed, N48N_MAX_CTX, in->ctx_id)) { rc = kIOReturnNotFound; break; }
-        const uint64_t fl = n48native::g2::ctx_state2(hung_now(), sess_poisoned(s));   // 0.0.627: also RESET | GUILTY for a poisoned session
+        const uint64_t fl = n48native::g2::ctx_state2(hung_now(), sess_poisoned(s));   // Also RESET | GUILTY for a poisoned session
         out->op = (uint32_t)(fl & 0xFFFFFFFFu); out->flags = (uint32_t)(fl >> 32);   // qword0
         break;
     }
@@ -2487,7 +2487,7 @@ IOReturn n1c_ctx(const N1cRef &ref, const n48n_ctx *in, n48n_ctx *out) {
 static uint32_t resolve_fence(Session *s, uint32_t handle, uint32_t off, uint64_t *addr) {
     const Bo &b = s->bo[handle];
     const FenceWindow &win = gWin[s->slot];
-    if (b.kind == kBoHost) return kNotPermitted;   // 0.0.612: an imported range of the caller's memory is never a kernel-written fence target
+    if (b.kind == kBoHost) return kNotPermitted;   // An imported range of the caller's memory is never a kernel-written fence target
     if (b.kind != kBoGtt) { *addr = fence_addr_vram(b.mc, off); return kOk; }
     const uint32_t page = off / (uint32_t)kPage;
     bool isNew = false;
@@ -2528,7 +2528,7 @@ static Session *dp_submit_lock(const N1cRef &ref,IOReturn *rc) {
             IOLockUnlock(gCliLock); sess_unlock(s); *rc=kIOReturnBusy; return nullptr;
         }
         const bool ack=s->dpPause.attached && s->dpPause.m.phase==N48DP_ACKED;
-        // 0.0.813 (M2): a dead producer passes (was Busy below): nothing waits for its snapshot any more.
+        // A dead producer passes (was Busy below): nothing waits for its snapshot any more.
         if (n48retain::submit_lock_passes(ack, s->dpSnapshot.state==4u, n48retain::producer_dead(s->dpPause.retained,s->dpPause.m.fault!=0u))) { IOLockUnlock(gCliLock); return s; }
         if (!waiting) { expected=s->dpPause.m; waiting=true; }
         const bool expired=!expected.deadline_ns || now_ns()>=expected.deadline_ns;
@@ -2559,7 +2559,7 @@ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_
         if (dp_pause_submit_refused(s)) { rc=kIOReturnBusy; break; }
         if ((v.flags & N48N_CS_HAS_FENCE) && id_live(s->boUsed,N48N_MAX_BOS-1,v.fenceHandle) &&
             dp_snapshot_fence_refused(s,v.fenceHandle,v.fenceOffset)) { rc=kIOReturnNotPermitted; break; }
-        const uint32_t gate = gpu_gate(s);   // 0.0.627: also Aborted for a poisoned session
+        const uint32_t gate = gpu_gate(s);   // Also Aborted for a poisoned session
         if (gate != kOk) { rc = (IOReturn)gate; break; }
         if (!id_live(s->ctxUsed, N48N_MAX_CTX, v.ctx)) { rc = kIOReturnNotFound; break; }
         const bool hasFence = (v.flags & N48N_CS_HAS_FENCE) != 0u;
@@ -2577,8 +2577,8 @@ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_
         }
         if (bad) { rc = kIOReturnBadArgument; break; }
         uint64_t fenceAddr = 0;
-        const bool onQueue = uq_try(s);   // 0.0.820 (C5 / K2): this session's own MES queue (made at its first Submit); false = the kernel ring, as before
-        // 0.0.944: an extended slot has no VMID for the kernel ring. 0.0.949: nor does a session whose seqnos are its queue's ever go to the
+        const bool onQueue = uq_try(s);   // (C5 / K2) this session's own MES queue (made at its first Submit); false = the kernel ring, as before
+        // An extended slot has no VMID for the kernel ring. 0.0.949: nor does a session whose seqnos are its queue's ever go to the
         // kernel ring (a PARKED session that found no place this time: this Submit fails, its next one tries again).
         if (!onQueue && (!n48native::g2::slot_static(s->slot) || uq_queue_space(s))) { rc = kIOReturnAborted; break; }
         if (hasFence && !onQueue) {       // a queue session's user fence is not written (n48_userq_sess_pure.h): nothing to resolve
@@ -2590,8 +2590,8 @@ IOReturn n1c_submit(const N1cRef &ref, const uint8_t *in, uint32_t size, uint64_
         uint32_t er;
         if (onQueue) er = uq_submit(s, va, by, v.nIbs, seqOut);
         else if (!g5_on()) er = ring_submit(s, va, by, v.nIbs, hasFence, fenceAddr, seqOut);   // G5 OFF: exactly 0.0.642
-        else if (s->ws) { __atomic_store_n(&gWsLastNs, now_ns(), __ATOMIC_RELEASE); er = ring_submit(s, va, by, v.nIbs, hasFence, fenceAddr, seqOut); }   // 0.0.650 (G5): WindowServer is stamped, never gated
-        else er = ring_submit_app_g5(s, va, by, v.nIbs, hasFence, fenceAddr, seqOut);   // 0.0.650 (G5): every other session passes the admission
+        else if (s->ws) { __atomic_store_n(&gWsLastNs, now_ns(), __ATOMIC_RELEASE); er = ring_submit(s, va, by, v.nIbs, hasFence, fenceAddr, seqOut); }   // (G5) WindowServer is stamped, never gated
+        else er = ring_submit_app_g5(s, va, by, v.nIbs, hasFence, fenceAddr, seqOut);   // (G5) every other session passes the admission
         if (er != kOk) { rc = (IOReturn)er; break; }
     } while (false);
     // Session lock still pins the identity; ring lock is no longer held.
@@ -2614,11 +2614,11 @@ IOReturn n1c_wait(const N1cRef &ref, uint64_t target, uint64_t timeoutNs, uint64
     if (!sess_hello(ref)) return kIOReturnNotReady;
     Session *s = sess_peek(ref);
     if (s == nullptr) return kIOReturnNotReady;
-    if (sess_poisoned(s)) return kIOReturnAborted;   // 0.0.627 (G2): a poisoned session's fences are failed
-    if (uq_queue_space(s)) return uq_wait(s, target, timeoutNs, out);   // 0.0.820 (C5 / K2): its own queue's seqnos (949: also while its queue is parked)
+    if (sess_poisoned(s)) return kIOReturnAborted;   // (G2) a poisoned session's fences are failed
+    if (uq_queue_space(s)) return uq_wait(s, target, timeoutNs, out);   // (C5 / K2) its own queue's seqnos (949: also while its queue is parked)
     uint64_t res = 0;
     uint64_t em = emitted_now();
-    const uint32_t rrc = n48native::g2::own_wait_resolve(target, em, __atomic_load_n(&s->emitted, __ATOMIC_ACQUIRE), &res);   // 0.0.627: LAST = this session's own last seqno
+    const uint32_t rrc = n48native::g2::own_wait_resolve(target, em, __atomic_load_n(&s->emitted, __ATOMIC_ACQUIRE), &res);   // LAST = this session's own last seqno
     if (rrc != kOk) return (IOReturn)rrc;
     const uint64_t to = wait_timeout_ns(timeoutNs);
     const uint64_t start = now_ns();
@@ -2631,15 +2631,15 @@ IOReturn n1c_wait(const N1cRef &ref, uint64_t target, uint64_t timeoutNs, uint64
         if (hung_now()) return kIOReturnAborted;
         const uint64_t el = now_ns() - start;
         if (el >= to) break;
-        wait_relax(el);   // 0.0.815 (C3c-1): was IODelay(1) for 5 ms, then IOSleep(1)
+        wait_relax(el);   // (C3c-1) was IODelay(1) for 5 ms, then IOSleep(1)
     }
     if (hang_poll()) return kIOReturnTimeout;                // this call's wait detected the hang
-    if (sess_poisoned(s)) return kIOReturnAborted;           // 0.0.627: this call's stall named the caller guilty
+    if (sess_poisoned(s)) return kIOReturnAborted;           // This call's stall named the caller guilty
     out[0] = 1; out[1] = re; out[2] = em;
     return kIOReturnSuccess;
 }
 
-// ---- ABI 1.1: native scanout (0.0.603) --------------------------------------------------------------------------------------------
+// ---- ABI 1.1: native scanout --------------------------------------------------------------------------------------------
 // Lock order: the session lock, gCliLock, then the scanout lock inside n48dcn::scan*. Acquire / Register / Release take gCliLock (they touch the session's
 // pins, and a racing close must not leave the plane taken); Query / Present / Status take only the scanout lock (a Present in flight either
 // happened before the close's restore, which covers it, or is refused after it). 0.0.627 (G2), switch ON: one session holds the plane (gScanOwner);
@@ -2651,19 +2651,19 @@ static inline bool scan_foreign(const Session *s) {
 }
 IOReturn n1c_scan_query(const N1cRef &ref, n48n_scan_query *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     return (IOReturn)n48dcn::scanQuery(out);
 }
 IOReturn n1c_scan_acquire(const N1cRef &ref, uint64_t flags, uint64_t out[2]) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     if (flags != 0ull) return kIOReturnBadArgument;
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
     IOLockLock(gCliLock);
     IOReturn rc = kIOReturnExclusiveAccess;
     if (!scan_foreign(s) && !s->dpPause.attached) {
-        rc = (IOReturn)n48dcn::scanAcquire(out, s->id);   // 0.0.609: the session id lets a row-120 hold be Acquired
+        rc = (IOReturn)n48dcn::scanAcquire(out, s->id);   // The session id lets a row-120 hold be Acquired
         if (rc == kIOReturnSuccess && multi_on()) __atomic_store_n(&gScanOwner, s->id, __ATOMIC_RELEASE);
     }
     IOLockUnlock(gCliLock);
@@ -2672,7 +2672,7 @@ IOReturn n1c_scan_acquire(const N1cRef &ref, uint64_t flags, uint64_t out[2]) {
 }
 IOReturn n1c_scan_register(const N1cRef &ref, const n48n_scan_reg *in, uint64_t out[2]) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     if (in->reserved0 != 0u) return kIOReturnBadArgument;
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
@@ -2683,7 +2683,7 @@ IOReturn n1c_scan_register(const N1cRef &ref, const n48n_scan_reg *in, uint64_t 
         if (s->dpPause.attached) { rc=kIOReturnBusy; break; } // registration frozen for protocol lifetime
         if (!id_live(s->boUsed, N48N_MAX_BOS - 1, in->handle)) { rc = kIOReturnNotFound; break; }
         Bo &b = s->bo[in->handle];
-        if (b.kind == kBoHost) { rc = kIOReturnNotPermitted; break; }   // 0.0.612: system pages of the caller are never a scanout slot (HUBP flips VRAM only)
+        if (b.kind == kBoHost) { rc = kIOReturnNotPermitted; break; }   // System pages of the caller are never a scanout slot (HUBP flips VRAM only)
         const uint32_t gen = n48dcn::scanGeneration();
         if (b.pinMask != 0u && b.pinGen != gen) b.pinMask = 0u;                // a pin of an acquisition that has ended is stale
         uint64_t o2[2] = { 0, 0 };
@@ -2700,7 +2700,7 @@ IOReturn n1c_scan_register(const N1cRef &ref, const n48n_scan_reg *in, uint64_t 
 }
 IOReturn n1c_scan_present(const N1cRef &ref, uint64_t slot, uint64_t flags, uint64_t out[3]) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     Session *p = sess_peek(ref);
     if (p == nullptr) return kIOReturnNotReady;
     if (!n48native::dppath::present_needs_lock(dp_producer_enabled(), __atomic_load_n(&p->dpPause.attached, __ATOMIC_ACQUIRE))) {
@@ -2716,7 +2716,7 @@ IOReturn n1c_scan_present(const N1cRef &ref, uint64_t slot, uint64_t flags, uint
     const IOReturn rc=scan_foreign(s) ? kIOReturnNotPermitted : paused ? kIOReturnBusy : (IOReturn)n48dcn::scanPresent(slot, flags, out);
     IOLockUnlock(gCliLock); sess_unlock(s); return rc;
 }
-// 0.0.997: selector 24 with instance 0 = "the main DisplayPort monitor's slot `slot` holds ARGB2101010 / ARGB8888" (flags = 0x100 | 1 for
+// Selector 24 with instance 0 = "the main DisplayPort monitor's slot `slot` holds ARGB2101010 / ARGB8888" (flags = 0x100 | 1 for
 // 10 bpc). The Vulkan library's exported calls pass selectors 22..26 through unchanged but refuse a flag on selector 12 and on the DP frame
 // request, so the bundle notes the format here before the Present. Same admission as a Present; no register is touched.
 IOReturn n1c_scan_slot_format(const N1cRef &ref, uint64_t slot, uint64_t flags, uint64_t out[3]) {
@@ -2729,13 +2729,13 @@ IOReturn n1c_scan_slot_format(const N1cRef &ref, uint64_t slot, uint64_t flags, 
 }
 IOReturn n1c_scan_status(const N1cRef &ref, n48n_scan_status *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
-    n48disp_m6_flush();   // 0.0.661 (review M1): the DP's 1 s keep-alive also flushes a deferred table publish (instance 2 may never be acquired); inert unless both latches are ON
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
+    n48disp_m6_flush();   // The DP's 1 s keep-alive also flushes a deferred table publish (instance 2 may never be acquired); inert unless both latches are ON
     return (IOReturn)n48dcn::scanStatus(out);
 }
 IOReturn n1c_scan_release(const N1cRef &ref, uint64_t out[2]) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
     IOLockLock(gCliLock);
@@ -2773,7 +2773,7 @@ IOReturn n1c_dp_pause_control(const N1cRef &ref, uint64_t op, const n48dp_msg *i
             else if (op==N48DP_ACK && n48dp_gate_ack(&s->dpPause,in)) {
                 s->dpDrainRequest=s->dpPause.m.request;
                 s->dpDrainSeq=emitted_now(); // session lock excludes an unfinished Submit from this producer
-                s->dpDrainProven=false;      // 0.0.810 (C2c)
+                s->dpDrainProven=false;      // C2c
                 rc=kIOReturnSuccess;
             }
             else if ((op==N48DP_FAULT || op==N48DP_RELEASE) && n48dp_token(&s->dpPause.m,in)) {
@@ -2839,12 +2839,12 @@ bool n1c_dp_pause_drained(const N1cRef&ref,const n48dp_msg&owner) {
         n48dp_token(&s->dpPause.m,&owner)&&s->dpDrainRequest==owner.request&&
         owner.generation==n48dcn::scanGeneration()&&dp_pause_registration_known(s)&&
         !dp_pause_cpu_unknown(s)&&!hung_now()&&!sess_poisoned(s)&&gCtx&&gCtx->cp.wb_cpu;
-    // 0.0.812: NOT refused while an automatic recovery runs. The live DP cursor calls this on every step (dcn/navi48_dp_cursor_runtime.inc
+    // NOT refused while an automatic recovery runs. The live DP cursor calls this on every step (dcn/navi48_dp_cursor_runtime.inc
     // step()) and treats `false` as fatal: at 15:35 / 15:43 / 15:48 on 0.0.811 the ~18 ms of the MES RESET made the cursor fault the
     // display pair and send FAULT 3 (GPU_UNKNOWN) to the producer - the recovery itself had worked. The proof below needs no such
     // guard: `retired` is read before the window, a recovery publishes its window before the RESET, and a proven drain stays proven.
     if(ok){sysmem_rmb();const uint64_t retired=*seq_slot();
-        ok=retired!=UINT64_MAX&&retired>=s->dpDrainSeq&&dp_drain_ok(s,retired);}   // 0.0.810 (C2c): was the sticky flag
+        ok=retired!=UINT64_MAX&&retired>=s->dpDrainSeq&&dp_drain_ok(s,retired);}   // (C2c) was the sticky flag
     IOLockUnlock(gCliLock);sess_unlock(s);return ok;
 }
 bool n1c_dp_pause_diagnose(const N1cRef &ref,const n48dp_msg &owner,N1cDpPauseDiag *out) {
@@ -2970,7 +2970,7 @@ static bool dp_snapshot_exact(const N1cDpSnapshot &a,const N1cDpSnapshot &b) {
 // A valid sample may still precede dpDrainSeq: this permits only quiet pre-
 // activation STATUS, not allocation/copy/activation or a frame submission.
 // No Submit, GPU recovery or mapping is invoked here.
-// 0.0.810 (C2b/C2c): live = a call of the running 160 Hz output (frame owner, PRESENT / STATUS, cursor): it is admitted while an
+// (C2b/C2c) live = a call of the running 160 Hz output (frame owner, PRESENT / STATUS, cursor): it is admitted while an
 // automatic recovery runs (the ring wait and the proof window keep it safe); transition steps (snapshot, prepare, activate,
 // drain, abort, return) still refuse while one runs. The sticky flag is gone (dp_snapshot_owner_locked checks the drain proof).
 static bool dp_pause_acked_owner_locked(Session *s,const n48dp_msg &owner,uint64_t *retired,bool live=false) {
@@ -3094,7 +3094,7 @@ static void scanx_reserve_release_locked(uint32_t inst) {
 static void dp_reserve_fill_locked() {
     if (gDpReserve.tried || !gCtx || !gCtx->dev || !gCtx->gmc.vram_alloc.is_inited() || !dp_producer_enabled()) return;
     gDpReserve.tried = true;
-    // 0.1.76: a FOREIGN main display has no rate engines, so no 60 -> 160 transaction ever takes these three 4K-sized frames (95 MiB).
+    // A FOREIGN main display has no rate engines, so no 60 -> 160 transaction ever takes these three 4K-sized frames (95 MiB).
     // On a card whose visible pool is 224 MiB (BAR0 256 MiB: RX 9060 XT tester, 28 Nov 2026) they left 112 MiB, the second display's
     // slot reserve was "NOT taken", the bundle's acquire failed closed and WindowServer ran out: garbage on the HDMI monitor.
     if (n48dcn::dpMainForeign()) { dp_pool_stats_log("boot reserve skipped: foreign main display, no rate rounds"); return; }
@@ -3153,7 +3153,7 @@ static bool dp_snapshot_allocation_disjoint(const VRAMAllocation &a) {
         !dp_snapshot_overlap(mc,bytes,gCtx->cp.wb_bus,gCtx->cp.wb_sys.size);
 }
 #include "native_dp_cursor.inc"
-#include "native_d2_cursor.inc"   // 0.1.133: the second display's hardware cursor storage
+#include "native_d2_cursor.inc"   // The second display's hardware cursor storage
 
 IOReturn n1c_dp_snapshot_prepare(const N1cRef &ref,const n48dp_msg &owner,uint64_t sourceMC,
                                  uint32_t pitch,uint32_t width,uint32_t height,N1cDpSnapshot *out) {
@@ -3367,7 +3367,7 @@ static void dp_frame_reply(const Session *s,n48dpf_reply *out) {
 static uint32_t gDpFrameBusyLogs; static uint64_t gDpFrameSlotWaits;   // 793 diagnostics, under gCliLock
 IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request *in,n48dpf_reply *out) {
     if (!in || !out || in->version!=N48DPF_VERSION || in->size!=sizeof *in ||
-        (in->reserved0 & ~1u) || (in->reserved0 && op!=N48DPF_PRESENT) || in->reserved1 || op>N48DPF_PRESENT) return kIOReturnBadArgument;   // 0.0.996: PRESENT reserved0 bit 0 = ARGB2101010
+        (in->reserved0 & ~1u) || (in->reserved0 && op!=N48DPF_PRESENT) || in->reserved1 || op>N48DPF_PRESENT) return kIOReturnBadArgument;   // PRESENT reserved0 bit 0 = ARGB2101010
     bzero(out,sizeof *out); out->version=N48DPF_VERSION; out->size=sizeof *out;
     const uint64_t t0=now_ns(); uint32_t why=0; uint64_t detail=0;   // 804 (A1/K1)
     if (!sess_hello(ref)) { IOLockLock(gCliLock); dp_frame_notready_log(op,1u,in->slot,in->ticket,0,t0); IOLockUnlock(gCliLock); return kIOReturnNotReady; }
@@ -3464,10 +3464,10 @@ IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request
         if (!s) { IOLockLock(gCliLock); dp_frame_notready_log(op,12u,in->slot,in->ticket,0,t0); IOLockUnlock(gCliLock); return kIOReturnNotReady; }
         IOLockLock(gCliLock);
         // 804 (A1/K1): the first failed check is named in `detail` (bits 40..47) next to the retired / target sequences.
-        // 0.0.810 (C2b): the deadline is no longer part of `ok`; n48late::present_verdict decides wait / ready / skip / fatal.
+        // (C2b) the deadline is no longer part of `ok`; n48late::present_verdict decides wait / ready / skip / fatal.
         const uint64_t now=now_ns();
         const bool tok=dp_frame_token(s,*in), own=tok && s->dpFrames.busy && s->dpFrames.busyTicket==in->ticket && s->dpFrames.holdToken==lease;
-        // 0.0.811: `act` no longer depends on the deadline (see dp_late_pure.h); `early` only names the retain reason / step.
+        // `act` no longer depends on the deadline (see dp_late_pure.h); `early` only names the retain reason / step.
         const bool early=own && now<deadline, act=own && dp_frame_active_locked(s);
         bool ok=act;
         uint64_t retired=UINT64_MAX; n48n_scan_status current{}; uint32_t stc=0;
@@ -3493,7 +3493,7 @@ IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request
             return kIOReturnTimeout;
         }
         if (v==n48late::kFatal) {
-            const uint64_t step=!tok?1u:!own?2u:!act?4u:retired==UINT64_MAX?5u:stc!=kOk?6u:!current.acquired?7u:current.flags?8u:9u;   // 0.0.810: 9 = the flip did not free the slot in time; 0.0.811: 3 (past the deadline) is no longer a cause
+            const uint64_t step=!tok?1u:!own?2u:!act?4u:retired==UINT64_MAX?5u:stc!=kOk?6u:!current.acquired?7u:current.flags?8u:9u;   // 9 = the flip did not free the slot in time; 0.0.811: 3 (past the deadline) is no longer a cause
             const uint64_t tgtLo=target&0xffffu, retLo=retired&0xffffu;   // low 16 bits each: enough to see how far behind the fence was
             s->dpFrames.state=4u; dp_pause_retain(s,now>=deadline ? N48DP_F_TIMEOUT : N48DP_F_GPU_UNKNOWN);
             dp_frame_notready_log(op,13u,in->slot,in->ticket,(step<<40)|(retLo<<16)|tgtLo|(!act&&early?(((gDpFrameInactiveWhy>>32)&7u)<<56)|((gDpFrameInactiveWhy&0xffu)<<48):0),t0);
@@ -3505,12 +3505,12 @@ IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request
         IOSleep(1);
     }
     Navi48DpSnapshotCopyReport proof{};
-    const uint64_t copyDeadline=now_ns()+n48late::kCopyBudgetNs;   // 0.0.811: the copy's own deadline, from now
+    const uint64_t copyDeadline=now_ns()+n48late::kCopyBudgetNs;   // The copy's own deadline, from now
     const bool copied=navi48_dp_frame_copy(source,dest,15360ull*2160u,nonce,copyDeadline,&proof);
     s=sess_lock(ref,true);
     if (!s) { IOLockLock(gCliLock); dp_frame_notready_log(op,14u,in->slot,in->ticket,0,t0); IOLockUnlock(gCliLock); return kIOReturnNotReady; }
     IOLockLock(gCliLock);
-    // 0.0.811: `copied` proves the copy finished within ITS deadline; re-taking the session lock may be late (WindowServer's Submit), which is no fault.
+    // `copied` proves the copy finished within ITS deadline; re-taking the session lock may be late (WindowServer's Submit), which is no fault.
     const bool verified=copied && dp_frame_token(s,*in) &&
         s->dpFrames.busy && s->dpFrames.busyTicket==in->ticket && s->dpFrames.holdToken==lease &&
         dp_frame_active_locked(s) && proof.sourceMc==source && proof.destMc==dest &&
@@ -3632,35 +3632,35 @@ IOReturn n1c_scanx_release(const N1cRef &ref, uint64_t inst, uint64_t out[2]) {
     return rc;
 }
 
-// ---- ABI 1.2: the DAL experiment (0.0.604). One named step of an internal design note per call. The client lock is NOT held: a step
+// ---- ABI 1.2: the DAL experiment. One named step of an internal design note per call. The client lock is NOT held: a step
 // sleeps for up to ~65 s (E4's dwell) and a racing close must not wait for it; smu_dal.cpp's own busy flag refuses a second concurrent step, and
 // its latch, gate and allowlist do all the refusing. Nothing here touches a session field.
 IOReturn n1c_dal_step(const N1cRef &ref, uint64_t step, uint64_t flags, n48n_dal_result *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     if (flags != 0ull || step < N48N_DAL_STEP_E1B || step > N48N_DAL_STEP_E4 || out == nullptr) return kIOReturnBadArgument;
     return dal_run_step(*gCtx->dev, (uint32_t)step, out);
 }
 
-// ---- ABI 1.3: the timed mode trial (0.0.605). The client lock is NOT held (the trial sleeps for up to dwell + ~12 s and a racing close must not wait for it); dcn/navi48_dcn.cpp's
+// ---- ABI 1.3: the timed mode trial. The client lock is NOT held (the trial sleeps for up to dwell + ~12 s and a racing close must not wait for it); dcn/navi48_dcn.cpp's
 // busy flag, latch, gate and deny checks do all the refusing. Nothing here touches a session field.
 IOReturn n1c_mode_trial(const N1cRef &ref, uint64_t row, uint64_t dwellMs, uint64_t flags, n48n_mode_result *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
-    if ((flags & ~(uint64_t)N48N_MODE_TF_MASK) != 0ull || out == nullptr) return kIOReturnBadArgument;   // 0.0.606: the flags word carries N48N_MODE_TF_* (0.0.605 required 0)
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
+    if ((flags & ~(uint64_t)N48N_MODE_TF_MASK) != 0ull || out == nullptr) return kIOReturnBadArgument;   // The flags word carries N48N_MODE_TF_* (0.0.605 required 0)
     return (IOReturn)n48dcn::modeTrial(row, dwellMs, flags, out);
 }
 
-// ---- ABI 1.7: the HELD mode of row 120 (0.0.609). Like the trial: no client lock is held (the launch waits up to ~20 s, the release up to ~30 s); the session id names the owner.
+// ---- ABI 1.7: the HELD mode of row 120. Like the trial: no client lock is held (the launch waits up to ~20 s, the release up to ~30 s); the session id names the owner.
 IOReturn n1c_mode_hold(const N1cRef &ref, uint64_t maxMs, uint64_t flags, n48n_mode_result *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     if ((flags & ~(uint64_t)N48N_HOLD_F_MASK) != 0ull || out == nullptr) return kIOReturnBadArgument;
-    return (IOReturn)n48dcn::modeHold(ref.id, maxMs, flags, out);   // 0.0.627: the caller's own session id
+    return (IOReturn)n48dcn::modeHold(ref.id, maxMs, flags, out);   // The caller's own session id
 }
 IOReturn n1c_mode_release(const N1cRef &ref, uint64_t flags, n48n_mode_result *out) {
     if (!sess_hello(ref)) return kIOReturnNotReady;
-    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // 0.0.640 (G4): the display plane / mode / DAL belong to WindowServer and the administrator
+    if (app_refused(ref, n48native::g4::kCallScanout)) return kIOReturnNotPrivileged;   // (G4) the display plane / mode / DAL belong to WindowServer and the administrator
     if ((flags & ~(uint64_t)N48N_REL_F_MASK) != 0ull || out == nullptr) return kIOReturnBadArgument;
     return (IOReturn)n48dcn::modeRelease(flags, out);
 }
@@ -3679,12 +3679,12 @@ IOReturn n1c_memory_for_handle(const N1cRef &ref, uint32_t handle, IOOptionBits 
             IOLockLock(gCliLock); dp_pause_retain(s,N48DP_F_CPU_MAPPING); IOLockUnlock(gCliLock);
             sess_unlock(s); return kIOReturnNotPermitted;
         }
-        if (b.kind == kBoHi || b.kind == kBoHost || b.shadowRid != 0u) rc = kIOReturnNotPermitted;   // 0.0.963: a shared shadow is never CPU-mapped; 0.0.612: a host import is already in the caller's own address space
+        if (b.kind == kBoHi || b.kind == kBoHost || b.shadowRid != 0u) rc = kIOReturnNotPermitted;   // A shared shadow is never CPU-mapped; 0.0.612: a host import is already in the caller's own address space
         else if (b.kind == kBoGtt) {
             b.sm.md->retain();
             *memory = b.sm.md;
         } else {
-            // ONE descriptor per BO (0.0.602): IOConnectUnmapMemory64 finds the existing mapping by descriptor identity, so a fresh object per call
+            // ONE descriptor per BO: IOConnectUnmapMemory64 finds the existing mapping by descriptor identity, so a fresh object per call
             // could never be unmapped. Created on first use, kept in the BO record, retained for each caller, released once at BoFree / close.
             if (b.vmd == nullptr) {
                 const uint64_t phys = gCtx->dev->bar0Phys + (b.mc - gCtx->gmc.vram_start);
@@ -3707,7 +3707,7 @@ static bool multi_on() {
     if (l == n48native::g2::kLatchUnset) {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-multisession", &v, sizeof(v));
-        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // (981) tester step 4
         if (OSCompareAndSwap(n48native::g2::kLatchUnset, n48native::g2::latch_value(present, v), &gMultiLatch))
             N1C_LOG("boot-arg navi48-multisession %s: native sessions are %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent",
                     n48native::g2::latch_is_on(gMultiLatch) ? "MULTIPLE (up to 8: VMID 8 for the first, 9..15 for the others)" : "SINGLE (VMID 8, one open at a time)");
@@ -3725,7 +3725,7 @@ static bool apps_on() {
     if (l == n48native::g4::kLatchUnset) {
         uint32_t v = 0;
         bool present = PE_parse_boot_argn("navi48-apps", &v, sizeof(v));
-        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.0.994 (981): tester step 4
+        if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // (981) tester step 4
         if (OSCompareAndSwap(n48native::g4::kLatchUnset, n48native::g4::latch_value(present, v), &gAppsLatch))
             N1C_LOG("boot-arg navi48-apps %s: user applications are %s for this boot (they also need navi48-multisession=1, which is %s)", present ? (v == 1u ? "=1" : "present but not 1") : "absent",
                     n48native::g4::latch_is_on(gAppsLatch) ? "ADMITTED when allow-listed" : "NOT admitted", multi_on() ? "ON" : "OFF");
@@ -3788,7 +3788,7 @@ IOReturn n1c_g5_stat(uint64_t *o) {
 }
 bool n1c_ws_is_open() { return __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u; }
 bool n1c_ws_ever_opened() { return __atomic_load_n(&gSessWsEver, __ATOMIC_SEQ_CST) != 0u; }   // roadmap-4k160: sticky   // 0.0.641: a WindowServer session is open (the open policy's alreadyOpen input with apps ON)
-// 0.0.641: the non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..128; default 64), read once.
+// The non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..128; default 64), read once.
 static volatile UInt32 gAppVisLatch;   // 0 = unread, 1 = latched
 static uint64_t gAppVisCap;
 static uint64_t appvis_cap() {
@@ -3834,7 +3834,7 @@ IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key) {
     sess_unlock(s);
     return kIOReturnSuccess;
 }
-// 0.0.641 (G4 review HIGH 1b): called by the client class BEFORE n1c_close, with apps ON only. For each visible-VRAM BO of the session that still has CPU mappings (descriptor references beyond the
+// (G4 review HIGH 1b) called by the client class BEFORE n1c_close, with apps ON only. For each visible-VRAM BO of the session that still has CPU mappings (descriptor references beyond the
 // record's own) the mappings that IOUserClient keeps are removed (removeMappingForDescriptor returns each map retained; releasing it drops the map's reference on the descriptor and unmaps it from
 // the task if that is still alive), so that n1c_close sees the record's reference alone and frees the range. No lock is held across the removal. A mapping that cannot be removed (it was handed to
 // another task as a send right) keeps the count above 1 and n1c_close leaks the range, as before.
@@ -3858,7 +3858,7 @@ void n1c_unmap_for_close(const N1cRef &ref, IOUserClient *uc) {
     }
     if (removed != 0u) N1C_LOG("close: slot %u: %u CPU mapping(s) of visible-VRAM BOs removed before the session's BOs are released", ref.slot, removed);
 }
-// 0.0.641: the "open refused" log gate (n48native::g4::log_gate_step). true = log this line; *suppressed = lines dropped in the previous window (report them once). Log-only.
+// The "open refused" log gate (n48native::g4::log_gate_step). true = log this line; *suppressed = lines dropped in the previous window (report them once). Log-only.
 bool n1c_log_gate(uint32_t *suppressed) {
     bool admit = false;
     const uint64_t sec = now_ns() / 1000000000ull;
@@ -3904,12 +3904,12 @@ static uint32_t dp_test_fault() {
     }
     return 0u;
 }
-// 0.0.816 (C3c-2): called by the interrupt handler (its work loop, never primary interrupt context) after a drain that saw an
+// (C3c-2) called by the interrupt handler (its work loop, never primary interrupt context) after a drain that saw an
 // end-of-pipe entry: every wait napping in wait_relax wakes at once and re-reads the retired seqno. Harmless when nobody naps.
-// 0.0.817 (C3d): one UTCL2 / VMC fault entry of the interrupt ring (Navi48Bringup::handleInterrupt, its work loop). Lock-free on purpose
+// (C3d) one UTCL2 / VMC fault entry of the interrupt ring (Navi48Bringup::handleInterrupt, its work loop). Lock-free on purpose
 // (atomics only): the handler must never wait for gCliLock. Charges the fault to the session holding the VMID, counts the rest.
 static uint64_t gVmFaultsAll, gVmFaultsKernel, gVmFaultsNoSession;
-// 0.1.35 (S3 resume diagnosis): what CONTEXT<vmid> holds and what the session's tree says about one address. Registers and BAR0 reads
+// (S3 resume diagnosis) what CONTEXT<vmid> holds and what the session's tree says about one address. Registers and BAR0 reads
 // only, no lock (also called from the interrupt work loop for the first faults after a resume).
 static volatile uint32_t gS3Probes;
 static void s3_ctx_probe(const char *when, uint32_t vmid, uint64_t sessionRoot, uint64_t va, bool walk) {
@@ -3937,7 +3937,7 @@ static void s3_ctx_probe(const char *when, uint32_t vmid, uint64_t sessionRoot, 
             (unsigned long long)st, (unsigned long long)en, (unsigned long long)sessionRoot, (base & kAddr) == (sessionRoot & kAddr) ? "the same" : "DIFFERENT");
     if (walk) N1C_LOG("s3resume: probe [%s]: walk of %#llx (indices %u %u %u %u): %u level(s) read: %#llx %#llx %#llx %#llx -> %s", when, (unsigned long long)va,
                       idx[0], idx[1], idx[2], idx[3], levels, (unsigned long long)e[0], (unsigned long long)e[1], (unsigned long long)e[2], (unsigned long long)e[3], end);
-    if (walk && va != 0ull) {      // 0.1.38: the same address taken as 256-byte units (a surface base register): << 8, and << 8 from the reported page number
+    if (walk && va != 0ull) {      // The same address taken as 256-byte units (a surface base register): << 8, and << 8 from the reported page number
         const uint64_t alt[2] = { (va << 8) & 0x0000FFFFFFFFFFFFull, ((va >> 12) << 20) & 0x0000FFFFFFFFFFFFull };
         for (uint32_t k = 0; k < 2u; k++) {
             uint64_t f[4] = { 0, 0, 0, 0 }, q = base & kAddr; uint32_t lv = 0; const char *fin = "leaf valid";
@@ -3955,7 +3955,7 @@ static void s3_ctx_probe(const char *when, uint32_t vmid, uint64_t sessionRoot, 
         }
     }
 }
-// 0.1.36 / 0.1.37: what a session address maps to (a software walk through BAR0) and the first `ndw` dwords there, page by page: video memory
+// What a session address maps to (a software walk through BAR0) and the first `ndw` dwords there, page by page: video memory
 // through BAR0 or MM_INDEX, system memory through a physical-address descriptor (0.1.37: the command buffers are system pages).
 static void s3_va_dump(const char *what, uint64_t rootPa, uint64_t vaCanonical, uint32_t ndw) {
     DeviceContext &dev = *gCtx->dev;
@@ -4014,7 +4014,7 @@ void n1c_s3_probe_all(const char *when) {
 }
 void n1c_vm_fault(uint8_t client, uint8_t vmid, uint8_t vmidSrc, uint32_t d0, uint32_t d1) {
     const uint64_t nth = __atomic_add_fetch(&gVmFaultsAll, 1ull, __ATOMIC_RELAXED);
-    const int slot = n48vmf::slot_of_vmid(vmid, n48native::g2::kStaticSlots);   // 0.0.944: only the static slots own a VMID
+    const int slot = n48vmf::slot_of_vmid(vmid, n48native::g2::kStaticSlots);   // Only the static slots own a VMID
     Session *s = slot >= 0 ? slot_ptr((uint32_t)slot) : nullptr;
     const bool open = s != nullptr && __atomic_load_n(&s->open, __ATOMIC_ACQUIRE);
     uint32_t id = 0; bool ws = false, app = false; uint64_t n = 0;
@@ -4033,7 +4033,7 @@ void n1c_vm_fault(uint8_t client, uint8_t vmid, uint8_t vmidSrc, uint32_t d0, ui
             N1C_LOG("s3resume: probe [at the fault]: kernel ring rptr %u wptr %u: %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x", rp, gCtx->cp.wptr,
                     ring[rp & mask], ring[(rp + 1u) & mask], ring[(rp + 2u) & mask], ring[(rp + 3u) & mask], ring[(rp + 4u) & mask], ring[(rp + 5u) & mask], ring[(rp + 6u) & mask],
                     ring[(rp + 7u) & mask], ring[(rp + 8u) & mask], ring[(rp + 9u) & mask], ring[(rp + 10u) & mask], ring[(rp + 11u) & mask]);
-            // 0.1.36: the command buffers of that frame (what they map to, their first dwords) and the command processor's own buffer registers
+            // The command buffers of that frame (what they map to, their first dwords) and the command processor's own buffer registers
             if (ring[(rp + 3u) & mask] == 0xc0023f00u) s3_va_dump("buffer 1", s->rootPa, ((uint64_t)ring[(rp + 5u) & mask] << 32) | ring[(rp + 4u) & mask], 64u);
             if (ring[(rp + 7u) & mask] == 0xc0023f00u) s3_va_dump("buffer 2", s->rootPa, ((uint64_t)ring[(rp + 9u) & mask] << 32) | ring[(rp + 8u) & mask], 96u);
             DeviceContext &dv = *gCtx->dev;
@@ -4041,7 +4041,7 @@ void n1c_vm_fault(uint8_t client, uint8_t vmid, uint8_t vmidSrc, uint32_t d0, ui
             N1C_LOG("s3resume: probe: GC base-1 registers 0x2090..0x2095: %08x %08x %08x %08x %08x %08x; 0x20c0..0x20c3: %08x %08x %08x %08x; 0x20cc..0x20d3: %08x %08x %08x %08x %08x %08x %08x %08x",
                     gc1(0x2090u), gc1(0x2091u), gc1(0x2092u), gc1(0x2093u), gc1(0x2094u), gc1(0x2095u), gc1(0x20c0u), gc1(0x20c1u), gc1(0x20c2u), gc1(0x20c3u),
                     gc1(0x20ccu), gc1(0x20cdu), gc1(0x20ceu), gc1(0x20cfu), gc1(0x20d0u), gc1(0x20d1u), gc1(0x20d2u), gc1(0x20d3u));
-            // 0.1.37: the nested buffer the processor's registers name (base at 0x20cf / 0x20d0, size at 0x20c1), 0.1.36: 0x800100015000, 0x148 dwords
+            // The nested buffer the processor's registers name (base at 0x20cf / 0x20d0, size at 0x20c1), 0.1.36: 0x800100015000, 0x148 dwords
             {
                 const uint64_t ib2 = ((uint64_t)(gc1(0x20d0u) & 0xffffu) << 32) | gc1(0x20cfu);
                 if (ib2 != 0ull) s3_va_dump("nested buffer", s->rootPa, ib2 | ((ib2 & (1ull << 47)) ? 0xFFFF000000000000ull : 0ull), 96u);
@@ -4063,7 +4063,7 @@ void n1c_fence_wake() {
     IOLockUnlock(l);
     __atomic_fetch_add(&gFenceWakes, 1ull, __ATOMIC_RELAXED);
 }
-// 0.0.819 (C5 / K1): the pure header's MQD indices are the CP module's.
+// (C5 / K1) the pure header's MQD indices are the CP module's.
 static_assert(n48userq::mqd::cp_gfx_hqd_vmid == GfxMqd::cp_gfx_hqd_vmid && n48userq::mqd::cp_gfx_hqd_active == GfxMqd::cp_gfx_hqd_active &&
               n48userq::mqd::cp_gfx_hqd_rptr == GfxMqd::cp_gfx_hqd_rptr && n48userq::mqd::cp_gfx_hqd_wptr == GfxMqd::cp_gfx_hqd_wptr &&
               n48userq::mqd::fence_address_lo == GfxMqd::fence_address_lo && n48userq::mqd::shadow_base_lo == GfxMqd::shadow_base_lo &&
@@ -4077,9 +4077,9 @@ IOReturn n1c_g2_stat(uint64_t page, uint64_t *o) {
     using namespace n48native::g2;
     for (uint32_t i = 0; i < kOutN; i++) o[i] = 0;
     if (!multi_on()) { o[0] = kStatOff; return kIOReturnSuccess; }
-    if (page == n48retain::kStatDpFaultTest) { o[0] = kStatOk; o[1] = page; o[2] = dp_test_fault(); return kIOReturnSuccess; }   // 0.0.813 (M2): the test hook
-    if (page == n48userq::kStatProbe) { o[0] = kStatOk; o[1] = page; return n1c_userq_probe(o); }   // 0.0.819 (C5 / K1): the MES user-queue experiment (boot-arg navi48-userq=1)
-    if (page != (uint64_t)kStatGlobal && !stat_page_is_slot(page)) { o[0] = kStatBadArg; return kIOReturnBadArgument; }   // 0.0.809: slots 4..7 are pages 6..9
+    if (page == n48retain::kStatDpFaultTest) { o[0] = kStatOk; o[1] = page; o[2] = dp_test_fault(); return kIOReturnSuccess; }   // The test hook
+    if (page == n48userq::kStatProbe) { o[0] = kStatOk; o[1] = page; return n1c_userq_probe(o); }   // (C5 / K1) the MES user-queue experiment (boot-arg navi48-userq=1)
+    if (page != (uint64_t)kStatGlobal && !stat_page_is_slot(page)) { o[0] = kStatBadArg; return kIOReturnBadArgument; }   // Slots 4..7 are pages 6..9
     if (gCliLock == nullptr || gCtx == nullptr) { o[0] = kStatOk; o[1] = page; return kIOReturnSuccess; }   // nothing ever opened this boot
     if (page == (uint64_t)kStatGlobal) {
         GlobalView g {};
@@ -4087,10 +4087,10 @@ IOReturn n1c_g2_stat(uint64_t page, uint64_t *o) {
         g.open = __atomic_load_n(&gOpenFlag, __ATOMIC_SEQ_CST);
         for (uint32_t i = 0; i < kMaxSessions; i++) if (gSlotState[i] == kSlotDead) g.dead++;
         g.othersVram = gVramOthers; g.othersCap = others_vram_cap(vram_total(), appvram_pct());
-        if (apps_on()) { g.appVisBytes = gVisOthers; g.appVisCapMiB = (uint32_t)(appvis_cap() >> 20); }   // 0.0.641: the visible-pool use of non-WindowServer sessions and its cap
+        if (apps_on()) { g.appVisBytes = gVisOthers; g.appVisCapMiB = (uint32_t)(appvis_cap() >> 20); }   // The visible-pool use of non-WindowServer sessions and its cap
         IOLockUnlock(gCliLock);
         g.hung = hung_now(); g.emitted = emitted_now(); g.retired = retired_now(g.emitted);
-        g.mappedLeakBos = gMappedLeakBos;   // 0.0.640 (G4): BOs leaked at close because a CPU mapping outlived the session (read without gCliLock: a diagnostic)
+        g.mappedLeakBos = gMappedLeakBos;   // (G4) BOs leaked at close because a CPU mapping outlived the session (read without gCliLock: a diagnostic)
         g.recoveries = gG2.recoveries; g.lastGuiltySlot = gG2.lastGuiltySlot; g.lastGuiltySeq = gG2.lastGuiltySeq; g.collateralTotal = gG2.collateralTotal;
         g.faultNow = fault_snap("sessstat", kStatGlobal);   // R5: read only
         IOLockLock(gCliLock);
@@ -4108,12 +4108,12 @@ IOReturn n1c_g2_stat(uint64_t page, uint64_t *o) {
     v.state = gSlotState[slot];
     Session *s = slot_ptr(slot);
     if (s != nullptr && __atomic_load_n(&s->open, __ATOMIC_ACQUIRE)) {   // the counters are read under gCliLock (a racing selector may be mid-update: a diagnostic)
-        v.ws = s->ws; v.app = s->app; v.hello = s->hello; v.poisoned = sess_poisoned(s); v.id = s->id;   // 0.0.640 (G4): app
+        v.ws = s->ws; v.app = s->app; v.hello = s->hello; v.poisoned = sess_poisoned(s); v.id = s->id;   // (G4) app
         v.vram = s->vramBytes; v.gtt = s->gttUsed; v.imported = s->importedBytes; v.ptBytes = (uint64_t)s->nblk * kArenaBlockBytes;
         v.lastSeq = __atomic_load_n(&s->emitted, __ATOMIC_ACQUIRE); v.nBos = s->nBos;
-        v.uq = uq_state(s); if (n48uqs::had_queue(v.uq)) v.lastSeq = uq_emitted(s);   // 0.0.820 (C5 / K2)
-        v.faultAtOpen = s->faultAtOpen;   // 0.0.629 (R5)
-        v.vmFaults = __atomic_load_n(&s->vmFaults, __ATOMIC_RELAXED);   // 0.0.817 (C3d)
+        v.uq = uq_state(s); if (n48uqs::had_queue(v.uq)) v.lastSeq = uq_emitted(s);   // C5 / K2
+        v.faultAtOpen = s->faultAtOpen;   // R5
+        v.vmFaults = __atomic_load_n(&s->vmFaults, __ATOMIC_RELAXED);   // C3d
     }
     IOLockUnlock(gCliLock);
     sess_out(slot, v, o);
@@ -4155,13 +4155,13 @@ struct G1State {
     n48native::g1::Attempt att[n48native::g1::kMaxAttempts];
     uint32_t attRptr[n48native::g1::kMaxAttempts], attCpStat[n48native::g1::kMaxAttempts];
     uint32_t lastCode, lastMethod, tests, recovered, failedRuns;
-    N1cRef   ref;                  // 0.0.627: the test context's session (slot 0, VMID 8)
+    N1cRef   ref;                  // The test context's session (slot 0, VMID 8)
 };
 G1State gG1;
 IOLock *gG1Lock;
 }
 
-static bool g1_holds() { return gG1.holds; }   // 0.0.627 (G2): n1c_open refuses every open while a test context holds the GPU (switch ON)
+static bool g1_holds() { return gG1.holds; }   // (G2) n1c_open refuses every open while a test context holds the GPU (switch ON)
 static uint32_t g1_cp_stat() { return RREG32(*gCtx->dev, SOC15_REG_OFFSET_BIDX(*gCtx->dev, IPBlock::GC, 0, 0x0F40u)); }   // CP_STAT (read only), as hang_log
 static uint32_t g1_rptr() { sysmem_rmb(); return gCtx->cp.rptr_cpu ? *gCtx->cp.rptr_cpu : 0u; }
 
@@ -4185,7 +4185,7 @@ static void g1_scrub_ring() {
 struct G1Env {
     BringupContext *ctx;
     uint64_t now_ns() { return amdgpu::now_ns(); }
-    void relax(uint64_t el) { wait_relax(el); }   // 0.0.815 (C3c-1)
+    void relax(uint64_t el) { wait_relax(el); }   // C3c-1
     uint64_t retired() { return retired_now(emitted_now()); }
 
     // ---- hangtest ----
@@ -4238,7 +4238,7 @@ struct G1Env {
         const uint32_t by = ndw * 4u;
         uint64_t seq = 0;
         gG1.liveStart = gWc;
-        ps.rc = ring_submit(&gSess, &va, &by, 1u, false, 0ull, &seq);   // 0.0.627: the one submit path (seqno, packet and ring under gRingLock), VMID 8 (slot 0)
+        ps.rc = ring_submit(&gSess, &va, &by, 1u, false, 0ull, &seq);   // The one submit path (seqno, packet and ring under gRingLock), VMID 8 (slot 0)
         ps.seq = seq;
         gG1.hungSeq = seq;
         IOLockUnlock(gCliLock);
@@ -4277,7 +4277,7 @@ struct G1Env {
             g1_scrub_ring();
             IOLockUnlock(gCliLock);
             const kern_return_t r = mes_reset_legacy_gfx_queue(dev, mes, 0u, 0u, kNativeVmid, cp.mqd_bus, cp.doorbell_index, cp.wptr_gpu_addr);
-            gG1.resetAcked = (r == kIOReturnSuccess);   // 0.0.626 (F2): the MOST RECENT RESET's verdict (a later failed RESET clears it), never sticky-true
+            gG1.resetAcked = (r == kIOReturnSuccess);   // (F2) the MOST RECENT RESET's verdict (a later failed RESET clears it), never sticky-true
             N1C_LOG("g1 hangrecover mesreset: MES RESET(reset_legacy_gfx, pipe 0 queue 0 vmid %u) %s (%#x); rptr %u CP_STAT %#x", kNativeVmid,
                     r == kIOReturnSuccess ? "ACKED" : "NOT acked", r, g1_rptr(), g1_cp_stat());
             return (uint32_t)r;
@@ -4327,7 +4327,7 @@ struct G1Env {
         const uint64_t va = kTestVa + kProbeIbOff;
         const uint32_t by = (uint32_t)sizeof(ib);
         uint64_t seq = 0;
-        ps.rc = ring_submit(&gSess, &va, &by, 1u, false, 0ull, &seq);   // 0.0.627: the one submit path
+        ps.rc = ring_submit(&gSess, &va, &by, 1u, false, 0ull, &seq);   // The one submit path
         ps.seq = seq;
         IOLockUnlock(gCliLock);
         return ps;
@@ -4441,7 +4441,7 @@ IOReturn n1c_g1_verb(uint32_t action, uint64_t arg, BringupContext &ctx, uint64_
 //      and their root again (S1b leaves CONTEXT8 on its own test tree; the ladder puts 9..15 back to the boot geometry), and the native
 //      write counter restarts where the ladder left the kernel ring.
 // The callers are the sleep notice and the resume thread; the sessions are behind the door meanwhile, so no session lock is taken.
-// 0.1.38: hold 2 = only the sessions that were open at the sleep wait (ids up to gS3OldMax), until gS3OldUntilNs: a program started after
+// Hold 2 = only the sessions that were open at the sleep wait (ids up to gS3OldMax), until gS3OldUntilNs: a program started after
 // the resume gets a new session and runs alone meanwhile (the experiment "does a FRESH context draw after a resume?").
 static volatile uint32_t gS3Hold, gS3InCall, gS3OldMax;
 static volatile uint64_t gS3OldUntilNs;
@@ -4475,7 +4475,7 @@ uint32_t n1c_s3_hold(bool on, uint32_t waitMs) {
     N1C_LOG("s3resume: session door %s; %u call(s) still inside after %u ms", on ? "CLOSED" : "open again", inside, waited);
     return inside;
 }
-// 0.1.40: applications write into their BAR0-mapped video memory buffers (upload buffers, descriptor sets, uniforms) WITHOUT a driver call,
+// Applications write into their BAR0-mapped video memory buffers (upload buffers, descriptor sets, uniforms) WITHOUT a driver call,
 // so the session door does not stop them. Whatever they wrote after the save, or between the wake and the write-back, was replaced by the
 // saved copy: the first frame after a resume then ran on stale data (0.1.33..39: its shaders loaded pointers from descriptors that were not
 // the frame's -> reads at 0 and at descriptor words -> the processor stopped). IOKit's own tool for this (what IOGraphics does with a
@@ -4533,7 +4533,7 @@ void n1c_s3_pre_ladder() {
     N1C_LOG("s3resume: sessions before the ladder: retired = emitted = %llu on the kernel ring; %u session queue(s) marked parked (made again at their next Submit); hung %u",
             (unsigned long long)em, parked, gHang.hung ? 1u : 0u);
 }
-// 0.1.34: every piece of BAR0-visible video memory the sessions own: the page-table arena blocks (open and closed sessions) and the
+// Every piece of BAR0-visible video memory the sessions own: the page-table arena blocks (open and closed sessions) and the
 // visible-pool buffers. The resume writes them again from its saved copy AFTER the ladder (0.1.33: the write before the ladder did not
 // hold: WindowServer's first Submit after the wake faulted reading its own command buffer).
 void n1c_s3_owned_ranges(void (*fn)(void *, uint64_t mc, uint64_t bytes, uint32_t kind), void *ctx) {

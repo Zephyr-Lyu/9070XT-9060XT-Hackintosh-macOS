@@ -2,7 +2,7 @@
 //  n48_userq_sess_pure.h - roadmap-4k160 0.0.820 (C5 / K2): an application session on its OWN MES user queue. Pure (host-tested:
 //  c5_userq_sess_test.cpp). The kernel half is native_userq_sess.inc.
 //
-//  K1 (0.0.819) proved that this machine's MES accepts a user GFX queue and runs a job on it. K2 puts a real session there:
+//  K1 proved that this machine's MES accepts a user GFX queue and runs a job on it. K2 puts a real session there:
 //    - WHO: boot-arg navi48-userq. 1 = only the K1 probe; 2 = application sessions whose executable is named "mtl"; 3 = every
 //      application session. WindowServer and root tools always stay on the kernel ring. Absent / anything else = nothing changes.
 //    - WHEN: at the session's first Submit. If the queue cannot be made the session simply stays on the kernel ring.
@@ -43,11 +43,11 @@ enum State : uint32_t {
     kFallback = 2u,   // the queue could not be made: on the kernel ring for good
     kRemoved = 3u,    // the queue was reset and removed after a stall (acknowledged): its work no longer runs
     kStuck = 4u,      // the MES did not acknowledge the removal: the queue's memory is never reused, the slot is DEAD
-    kParked = 5u      // 0.0.949: the queue was taken out of the MES while it was IDLE, to give its place to another session; the
+    kParked = 5u      // The queue was taken out of the MES while it was IDLE, to give its place to another session; the
                       // session is healthy, its seqnos stay its own, and its next Submit makes the queue again
 };
 constexpr bool had_queue(uint32_t st) { return st == (uint32_t)kActive || st == (uint32_t)kRemoved || st == (uint32_t)kStuck || st == (uint32_t)kParked; }
-// 0.0.949: the session's seqnos are its queue's (WaitSeq, QueryInfo): while the queue is in the MES and while it is parked.
+// The session's seqnos are its queue's (WaitSeq, QueryInfo): while the queue is in the MES and while it is parked.
 constexpr bool queue_space(uint32_t st) { return st == (uint32_t)kActive || st == (uint32_t)kParked; }
 // Eligible at the first Submit: an allow-listed application (never WindowServer, never a root tool), nothing sent on the kernel ring yet.
 constexpr bool eligible(uint32_t mode, bool ws, bool app, bool nameIsMtl, bool usedKernelRing, bool poisoned) {
@@ -68,15 +68,15 @@ constexpr bool map_refused(uint32_t mode, bool ws, uint64_t va, uint64_t size) {
 // ---- identity ----
 // One 64-bit doorbell per slot in the GFX user-queue range (gfx_ring0 < index <= gfx_userqueue_end), as a DWORD index. Slot 0 is
 // WindowServer's (never a queue): its index (gfx_ring0 + 5) is the K1 probe's.
-// 0.0.944: slots 1..kLastQueueSlot (the extended slots 8.. included; native_g2_pure.h asserts kLastQueueSlot == kMaxSessions - 1).
-constexpr uint32_t kLastQueueSlot = 63u;   // 0.1.70 (was 23): gfx_ring0 0x8b + 5 + 63 = 0xcf, inside the user-queue range up to 0xff
+// Slots 1..kLastQueueSlot (the extended slots 8.. included; native_g2_pure.h asserts kLastQueueSlot == kMaxSessions - 1).
+constexpr uint32_t kLastQueueSlot = 63u;   // (was 23) gfx_ring0 0x8b + 5 + 63 = 0xcf, inside the user-queue range up to 0xff
 constexpr uint32_t doorbell_dw(uint32_t gfxRing0, uint32_t gfxUqEnd, uint32_t slot) {
     return slot >= 1u && slot <= kLastQueueSlot && gfxRing0 + 5u + slot <= gfxUqEnd ? (gfxRing0 + 5u + slot) << 1 : 0u;
 }
 static_assert(doorbell_dw(0x8b, 0xff, 1) == 0x122u && doorbell_dw(0x8b, 0xff, 7) == 0x12eu && doorbell_dw(0x8b, 0xff, 0) == 0u, "per-slot doorbells (as before 944 for slots 1..7)");
 static_assert(doorbell_dw(0x8b, 0xff, 8) == 0x130u && doorbell_dw(0x8b, 0xff, 23) == 0x14eu && doorbell_dw(0x8b, 0xff, 63) == 0x19eu && doorbell_dw(0x8b, 0xff, 64) == 0u && doorbell_dw(0x8b, 0x98, 14) == 0u, "extended slots' doorbells stay inside the user-queue range");
 // ---- 0.0.945: the queue budget, and the "wide" experiment ---------------------------------------------------------------------------
-// Card, 16 Nov 2026 (0.0.944): with more than 7 application queues in the MES (it owns 7 GFX hardware queues and VMIDs 1..7) GPU page
+// Card, 16 Nov 2026: with more than 7 application queues in the MES (it owns 7 GFX hardware queues and VMIDs 1..7) GPU page
 // faults "VMID 0, page 0, write" appeared, one queue's second job never ran and the MES did not answer the RESET for it. Up to 7
 // queues have run for days. So the number of queues in the MES is BUDGETED:
 //   - a static-slot session over the budget stays on the kernel ring (it has a VMID of its own);
@@ -87,7 +87,7 @@ static_assert(doorbell_dw(0x8b, 0xff, 8) == 0x130u && doorbell_dw(0x8b, 0xff, 23
 // doorbell page per user queue; CP_UNMAPPED_DOORBELL.PROC_LSB = 0xd groups doorbells by 8 KiB), instead of neighbours in the kernel's
 // doorbell page, and the budget is lifted to every slot: the test of whether the shared page is what breaks the 8th queue.
 constexpr uint32_t kQueueBudget = 7u;
-constexpr uint32_t kWideBudget = 23u;   // 0.1.70: the wide experiment keeps its tested budget (it was every slot = 23 before the slots went to 64)
+constexpr uint32_t kWideBudget = 23u;   // The wide experiment keeps its tested budget (it was every slot = 23 before the slots went to 64)
 constexpr uint32_t queue_budget(bool wide) { return wide ? kWideBudget : kQueueBudget; }
 // One compare-and-swap step of a reservation: the new count, or 0 when the budget is used up.
 constexpr uint32_t budget_take(uint32_t used, uint32_t budget) { return used < budget ? used + 1u : 0u; }
@@ -110,7 +110,7 @@ constexpr uint32_t kMaxIbs = 64u;                 // N48N_MAX_IBS
 constexpr uint32_t job_dwords(uint32_t nIbs) { return 4u * nIbs + 2u; }
 constexpr uint32_t kJobMaxDwords = 4u * kMaxIbs + 2u;
 // Returns the dword count, or 0 (nothing usable): n out of range, a too small buffer, an IB longer than the size field, an unaligned IB.
-constexpr uint32_t kIbPreEna = 1u << 21;         // 0.1.151: pre_ena (NVRAM navi48-wsprio bit 1)
+constexpr uint32_t kIbPreEna = 1u << 21;         // pre_ena (NVRAM navi48-wsprio bit 1)
 inline uint32_t job_build(uint32_t *o, uint32_t cap, const uint64_t *ibVa, const uint32_t *ibBytes, uint32_t n, bool preempt = false) {
     if (n < 1u || n > kMaxIbs || cap < job_dwords(n)) return 0u;
     uint32_t k = 0;

@@ -49,7 +49,7 @@ constexpr bool active(uint32_t p) { return valid_port(p) && p != kHome; }
 
 constexpr uint32_t instance_base(const Block &b, uint32_t i) { return b.base + b.stride * i; }
 
-// 0.1.90: boards whose AUX / DDC line is NOT the transmitter's number (XFX RX 9070 XT, VBIOS route table: connector on PHY C / hot-plug 3
+// Boards whose AUX / DDC line is NOT the transmitter's number (XFX RX 9070 XT, VBIOS route table: connector on PHY C / hot-plug 3
 // uses DDC line 0, the one on PHY A line 2; the reference board is regular). `x` = the REAL AUX line that serves the monitor: the
 // DP_AUXi block and the DDC pad block are exchanged 1 <-> x, every other per-port block 1 <-> p as before. x == p is the regular board:
 // exactly the exchange above. Found 1 Dec 2026: the monitor's EDID came over AUX0 while the engines addressed AUX2.

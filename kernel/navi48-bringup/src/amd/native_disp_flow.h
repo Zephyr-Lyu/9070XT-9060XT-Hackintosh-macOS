@@ -15,19 +15,19 @@
 //    adopt:    bool adopt_begin();  void adopt_end(uint32_t st);  bool find_accel();  bool accel_layout_ok();  PipeProbe probe_pipe();  bool request_probe();
 //              bool publish_caps();  void record_adopted(const PipeProbe &p);
 //    arm:      bool arm_write(uint8_t v);  void disarm();
-//    0.0.615:  CrashGuard &guard();  void note_autodisarm(uint32_t cause /* 0.0.617: AutoCause */);  void clear_autodisarm();
-//    0.0.617 (K6): bool scan_active() /* lock-free: a native client owns the scanout plane */;  void note_scan_owned_submit();  Ival &ivl();  void forget_pipes();  void note_withdraw(bool wasArmed);  void note_null_pipe();
-//    0.0.618:  bool vbl_on() /* the pipevbl switch */;  bool class_derives(uint64_t obj, const char *name) /* the class or a superclass is `name` */;  bool vbl_sample(VblSample *s) /* one OTG0 timing sample, read-only; false = none */;
+// CrashGuard &guard();  void note_autodisarm(uint32_t cause /* 0.0.617: AutoCause */);  void clear_autodisarm();
+// (K6) bool scan_active() /* lock-free: a native client owns the scanout plane */;  void note_scan_owned_submit();  Ival &ivl();  void forget_pipes();  void note_withdraw(bool wasArmed);  void note_null_pipe();
+// Bool vbl_on() /* the pipevbl switch */;  bool class_derives(uint64_t obj, const char *name) /* the class or a superclass is `name` */;  bool vbl_sample(VblSample *s) /* one OTG0 timing sample, read-only; false = none */;
 //              void note_vbl(uint32_t reason, const VblPlan &p, uint64_t periodNs, uint64_t delayNs);
-//    0.0.619:  ReloadWin &rw() /* the operator restart window state */;  void note_reload(uint32_t ev /* ReloadEv */);
+// ReloadWin &rw() /* the operator restart window state */;  void note_reload(uint32_t ev /* ReloadEv */);
 //    stamps:   uint64_t accel_addr();  bool class_is(uint64_t obj, const char *name);
 //    slot 62:  void note_res62(const Res62Plan &p, bool smKnown, bool surfKnown, bool flagsKnown, bool bit4);
-//    0.0.616:  MdCache &mdc();  bool md_prepare(uint64_t md) /* retain + prepare(kIODirectionOut); true = prepared and held */;  void md_unprepare(uint64_t md) /* complete + release */;
+// MdCache &mdc();  bool md_prepare(uint64_t md) /* retain + prepare(kIODirectionOut); true = prepared and held */;  void md_unprepare(uint64_t md) /* complete + release */;
 //              bool hung();  void note_md(uint32_t ev, uint64_t md, uint64_t detail);
-//    0.0.659 (M6 Stage 1a, behind the navi48-m6 latch):  bool m6_on() /* the latch, read ONCE */;  uint32_t pipe_inst(uint64_t pipe) /* pipe+0x98 -> instance (n48m6::kInst*), kInstNone when unknown */;
+// (M6 Stage 1a, behind the navi48-m6 latch) bool m6_on() /* the latch, read ONCE */;  uint32_t pipe_inst(uint64_t pipe) /* pipe+0x98 -> instance (n48m6::kInst*), kInstNone when unknown */;
 //              n48m6::Look m6_lookup(uint32_t id);  uint32_t m6_learn(uint32_t id, uint32_t inst) /* table + the published property */;  void m6_note_submit(uint32_t inst);  void m6_note_learn_skip(uint32_t why);
-//              0.0.661: bool m6flip_on() /* navi48-m6flip (latched) */;
-//              0.0.660: void m6_reset() /* empty + republish the table (restart window, every arm) */;  void m6_touch(uint32_t id) /* a routed present saw this ID */;
+// Bool m6flip_on() /* navi48-m6flip (latched) */;
+// Void m6_reset() /* empty + republish the table (restart window, every arm) */;  void m6_touch(uint32_t id) /* a routed present saw this ID */;
 //              void m6_note_route(uint32_t verdict, uint32_t pipeInst);  void m6_note_nocopy(uint32_t pipeInst);  void m6_note_stamp(uint32_t inst, uint32_t verdict, uint64_t periodNs);  bool vbl_sample_inst(uint32_t inst, VblSample *s) /* that instance's OWN OTG */;
 //
 #pragma once
@@ -38,7 +38,7 @@ namespace n48disp {
 struct ConsoleInfo { uint64_t width, height, stride, bytes; };
 // Mode changes by the same identified WindowServer do not count as new starts.
 // Unknown callers retain the conservative legacy counting rule; close/HUNG guards are unchanged.
-// 0.0.615 (G1): the crash-loop guard's state. Atomics only (the hooks take no lock). n = slot-267 calls since the arm; ts = the uptime stamps of the last three; performed = a slot-277 call was seen since the arm.
+// (G1) the crash-loop guard's state. Atomics only (the hooks take no lock). n = slot-267 calls since the arm; ts = the uptime stamps of the last three; performed = a slot-277 call was seen since the arm.
 struct CrashGuard { uint64_t ts[3]; uint32_t n; uint32_t performed; uint32_t lastWsPid; };
 inline void guard_reset(CrashGuard &g) {                                  // on every arm
     __atomic_store_n(&g.lastWsPid, 0u, __ATOMIC_RELEASE);
@@ -60,7 +60,7 @@ inline bool guard_on_init_fb(CrashGuard &g, uint64_t nowNs, uint32_t wsPid = 0) 
 // ---- 0.0.619 (R1): the operator restart window (the decisions are native_disp_pure.h reload_*) ---------------------------------------------------------------------------------
 // Atomics only (the close and slot-267 hooks take no lock). openNs = the uptime stamp of the verb; open = the window is open (cleared by the first of: the new client's first slot 267 with the pipe still
 // armed, expiry, a disarm of any kind); closeSeen = a uid-88 close was tolerated inside it (only then does a slot 267 count towards closing the window: the OLD WindowServer's own slot-267 calls do not).
-// 0.0.621: seen267 = the new client's slot 267 was seen after a tolerated close; lastTolNs = the stamp of the LAST tolerated close. The window closes (reload_settled) when closeSeen && seen267 and kReloadSettleNs
+// Seen267 = the new client's slot 267 was seen after a tolerated close; lastTolNs = the stamp of the LAST tolerated close. The window closes (reload_settled) when closeSeen && seen267 and kReloadSettleNs
 // have passed since lastTolNs, evaluated at the next event (a close, a slot 267, the verb's look) or at the 15 s expiry. lastTolNs is stored BEFORE closeSeen so no reader sees closeSeen with a stale stamp.
 struct ReloadWin { uint64_t openNs; uint32_t open; uint32_t closeSeen; uint32_t seen267; uint32_t pad; uint64_t lastTolNs; uint64_t opens, tolerated, closed267, expired; };
 inline void reload_shut(ReloadWin &w) {                                   // silent: the pipe was disarmed (any cause) or withdrawn, so a window has nothing left to tolerate
@@ -68,7 +68,7 @@ inline void reload_shut(ReloadWin &w) {                                   // sil
     __atomic_store_n(&w.closeSeen, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&w.seen267, 0u, __ATOMIC_RELEASE);
 }
-// 0.0.621: close the window because the new client was seen and the settle time has passed (once; logged as the 267 closure). Returns true when this call closed it.
+// Close the window because the new client was seen and the settle time has passed (once; logged as the 267 closure). Returns true when this call closed it.
 template <class E> bool reload_close_settled(E &e) {
     ReloadWin &w = e.rw();
     uint32_t exp = 1u;
@@ -96,14 +96,14 @@ template <class E> bool reload_honoured_now(E &e) {
         return false;
     }
     if (reload_settled(__atomic_load_n(&w.closeSeen, __ATOMIC_ACQUIRE) != 0u, __atomic_load_n(&w.seen267, __ATOMIC_ACQUIRE) != 0u, __atomic_load_n(&w.lastTolNs, __ATOMIC_ACQUIRE), now)) {
-        (void)reload_close_settled(e);                                       // 0.0.621: the new client was seen and the old one has been quiet for kReloadSettleNs: the window is over, this event is NOT protected
+        (void)reload_close_settled(e);                                       // The new client was seen and the old one has been quiet for kReloadSettleNs: the window is over, this event is NOT protected
         return false;
     }
     return reload_honoured(true, e.hung());
 }
 // The verb: open a fresh one-shot window (a second call restarts the 15 s).
 template <class E> void reload_open_flow(E &e) {
-    if (e.m6_on() && !e.m6flip_on()) e.m6_reset();                          // 0.0.660 (M6, S1): the table is emptied (and republished) when the window OPENS. 0.0.661 (R1) with navi48-m6flip: NOT here - the old WindowServer is still submitting and would refill it; the reset moves to the new start's first slot-267 (reload_on_init_fb). The latch OFF never reaches it
+    if (e.m6_on() && !e.m6flip_on()) e.m6_reset();                          // (M6, S1) the table is emptied (and republished) when the window OPENS. 0.0.661 (R1) with navi48-m6flip: NOT here - the old WindowServer is still submitting and would refill it; the reset moves to the new start's first slot-267 (reload_on_init_fb). The latch OFF never reaches it
     ReloadWin &w = e.rw();
     __atomic_store_n(&w.open, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&w.closeSeen, 0u, __ATOMIC_RELEASE);
@@ -131,7 +131,7 @@ template <class E> uint32_t reload_state_flow(E &e, uint64_t *remainingNs) {
 template <class E> bool reload_tolerate_close(E &e) {
     if (!reload_honoured_now(e)) return false;
     ReloadWin &w = e.rw();
-    __atomic_store_n(&w.lastTolNs, e.now_ns(), __ATOMIC_RELEASE);            // 0.0.621: EVERY close inside the window is tolerated and restarts the settle time (the stamp goes first)
+    __atomic_store_n(&w.lastTolNs, e.now_ns(), __ATOMIC_RELEASE);            // EVERY close inside the window is tolerated and restarts the settle time (the stamp goes first)
     __atomic_store_n(&w.closeSeen, 1u, __ATOMIC_RELEASE);
     __atomic_add_fetch(&w.tolerated, 1ull, __ATOMIC_RELAXED);
     e.note_reload(kRwTolerated);
@@ -143,7 +143,7 @@ template <class E> bool reload_on_init_fb(E &e) {
     if (!reload_honoured_now(e)) return false;
     ReloadWin &w = e.rw();
     if (__atomic_load_n(&w.closeSeen, __ATOMIC_ACQUIRE) != 0u) {
-        if (__atomic_load_n(&w.seen267, __ATOMIC_ACQUIRE) == 0u && e.m6_on() && e.m6flip_on()) e.m6_reset();   // 0.0.661 (R1): the FIRST slot-267 of the new WindowServer start (the old one closed): its surfaces are allocated afresh, and IOSurface IDs are reused lowest-free, so nothing the old start learned may survive into this one
+        if (__atomic_load_n(&w.seen267, __ATOMIC_ACQUIRE) == 0u && e.m6_on() && e.m6flip_on()) e.m6_reset();   // (R1) the FIRST slot-267 of the new WindowServer start (the old one closed): its surfaces are allocated afresh, and IOSurface IDs are reused lowest-free, so nothing the old start learned may survive into this one
         __atomic_store_n(&w.seen267, 1u, __ATOMIC_RELEASE);
         if (reload_settled(true, true, __atomic_load_n(&w.lastTolNs, __ATOMIC_ACQUIRE), e.now_ns())) (void)reload_close_settled(e);
     }
@@ -248,7 +248,7 @@ template <class E> void mdc_teardown(E &e) {
 // The submit hook's work: find the plane-0 descriptor the SAME way perform will, and make sure it is prepared. Only while armed (a disarmed pipe copies nothing: nothing to wire).
 template <class E> uint32_t submit_prepare(E &e, uint64_t txn) {
     if (!e.armed()) return kMdSkipDisarmed;
-    if (e.scan_active()) { e.note_scan_owned_submit(); return kMdSkipScanOwned; }   // 0.0.617 (K6): a native client owns the plane: nothing is looked up, retained or wired (the bundle presents; the v1 copy is off)
+    if (e.scan_active()) { e.note_scan_owned_submit(); return kMdSkipScanOwned; }   // (K6) a native client owns the plane: nothing is looked up, retained or wired (the bundle presents; the v1 copy is off)
     uint64_t surf = 0, res = 0, sm = 0, smLen = 0, md = 0;
     if (plane0_locate(e, txn, &surf, &res) != 0u || !e.rd64(res + kResSysMem, &sm) || !sysmem_md(e, sm, &smLen, &md)) return kMdNoSource;
     const uint32_t r = mdc_ensure(e, md);
@@ -256,16 +256,16 @@ template <class E> uint32_t submit_prepare(E &e, uint64_t txn) {
     return r;
 }
 
-// 0.0.615 (P1): what the ops table's pci_device answers. The kernel side returns the IOPCIDevice only when this is true.
+// (P1) what the ops table's pci_device answers. The kernel side returns the IOPCIDevice only when this is true.
 template <class E> bool pci_admit_flow(E &e) { return pci_admit(e.latch_on(), e.facts()); }
 
-// 0.0.615 (P2): withdraw. The gate byte goes back to 0 FIRST (disarm: mirror, then byte), and only then is anything forgotten: a nub that goes away with the type-4 gate open would let the next
+// (P2) withdraw. The gate byte goes back to 0 FIRST (disarm: mirror, then byte), and only then is anything forgotten: a nub that goes away with the type-4 gate open would let the next
 // WindowServer create a pipe that no hook table knows.
 template <class E> void withdraw_flow(E &e) {
     const bool was = e.armed();
     e.disarm();
-    mdc_teardown(e);                                                       // 0.0.616: every prepared descriptor completed and released (after the mirror is clear, before anything is forgotten)
-    reload_shut(e.rw());                                                   // 0.0.619 (R1)
+    mdc_teardown(e);                                                       // Every prepared descriptor completed and released (after the mirror is clear, before anything is forgotten)
+    reload_shut(e.rw());                                                   // R1
     e.forget_pipes();
     e.note_withdraw(was);
 }
@@ -285,7 +285,7 @@ template <class E> uint32_t m6_route_flow(E &e, uint64_t surf, uint32_t pipeInst
     const n48m6::Look l = haveId ? e.m6_lookup(id) : n48m6::Look { false, false, n48m6::kInstNone };
     const uint32_t v = n48m6::route_verdict(l, haveId, pipeInst);
     e.m6_note_route(v, pipeInst);
-    if (v == n48m6::kRouteOk) e.m6_touch(id);                                // 0.0.660 (S1): a routed present is a sighting: the entry's last-seen moves (LRU eviction and staleness read it)
+    if (v == n48m6::kRouteOk) e.m6_touch(id);                                // (S1) a routed present is a sighting: the entry's last-seen moves (LRU eviction and staleness read it)
     return v;
 }
 // The learn, run from the SUBMIT hook (thread context): the transaction's own pipe (txn+0x28) must be the hooked pipe, plane 0's IOSurface must pass its class check, and its ID is recorded against the
@@ -304,7 +304,7 @@ template <class E> uint32_t m6_learn_flow(E &e, uint64_t pipe, uint64_t txn, uin
 
 // ---- the v1 present: a CPU copy of plane 0 into the console buffer ---------------------------------------------------------------------------------------------
 // Returns the reason (kPfCopied = the whole frame went). Never throws the copy past any bound: every byte written was admitted by bounds_check before the first write.
-// 0.0.659 (M6): `pipe` is the hooked pipe. With the navi48-m6 latch ON a pipe on instance 1 / 2 (or on no known framebuffer) completes WITHOUT any copy, and the DP's pipe copies only a surface the table maps to instance 0.
+// `pipe` is the hooked pipe. With the navi48-m6 latch ON a pipe on instance 1 / 2 (or on no known framebuffer) completes WITHOUT any copy, and the DP's pipe copies only a surface the table maps to instance 0.
 template <class E> uint32_t perform_inner(E &e, uint64_t txn, uint64_t *bytesOut, uint64_t pipe = 0ull) {
     *bytesOut = 0ull;
     if (!e.armed()) return kPfDisarmed;                                      // disarmed: complete the transaction (the caller returns success), copy nothing
@@ -318,11 +318,11 @@ template <class E> uint32_t perform_inner(E &e, uint64_t txn, uint64_t *bytesOut
             return kPfOtherInst;
         }
     }
-    if (e.scan_active()) return kPfScanOwned;                                // 0.0.617 (K6): the scanout plane is a native client's: before any source read or descriptor use; the copy resumes by itself when the acquisition ends
+    if (e.scan_active()) return kPfScanOwned;                                // (K6) the scanout plane is a native client's: before any source read or descriptor use; the copy resumes by itself when the acquisition ends
     uint64_t surf = 0, res = 0;
-    const uint32_t lr = plane0_locate(e, txn, &surf, &res);                  // 0.0.616: the accessor submit shares
+    const uint32_t lr = plane0_locate(e, txn, &surf, &res);                  // The accessor submit shares
     if (lr != 0u) return lr;
-    if (m6 && m6_route_flow(e, surf, pinst) != n48m6::kRouteOk) return kPfRouteRefused;     // 0.0.659: the routing guard, before any source read
+    if (m6 && m6_route_flow(e, surf, pinst) != n48m6::kRouteOk) return kPfRouteRefused;     // The routing guard, before any source read
     SourceLog s {};
     uint8_t bpe8 = 0; uint16_t bpe16 = 0;
     if (!e.rd64(surf + kSurfW, &s.sw) || !e.rd64(surf + kSurfH, &s.sh) || !e.rd64(surf + kSurfBpr, &s.sbpr) || !e.rd16(surf + kSurfBpe, &bpe16) ||
@@ -340,7 +340,7 @@ template <class E> uint32_t perform_inner(E &e, uint64_t txn, uint64_t *bytesOut
     const BoundsIn b { s.sw, s.sh, s.sbpr, s.smLen, c.width, c.height, c.stride, c.bytes };
     const uint32_t bv = bounds_check(b);
     if (bv != kBOk) return perf_reason_from_bounds(bv);
-    // 0.0.616: the descriptor may be read ONLY if submit prepared it (a cache hit); a miss refuses the frame and never touches the descriptor. perform never wires.
+    // The descriptor may be read ONLY if submit prepared it (a cache hit); a miss refuses the frame and never touches the descriptor. perform never wires.
     const int ci = mdc_acquire(e.mdc(), md);
     if (ci < 0) { __atomic_add_fetch(&e.mdc().misses, 1ull, __ATOMIC_RELAXED); e.note_md(kMdNoteMiss, md, 0ull); return kPfNotPrepared; }
     uint8_t *buf = nullptr; uint32_t cap = 0;
@@ -372,7 +372,7 @@ template <class E> uint32_t vbl_stamp_flow(E &e, uint64_t txn, uint32_t performR
     if (!e.class_derives(txn, kTxnClass)) return kVblNotTxn;
     if (e.hung()) return kVblHung;                                           // the HUNG latch: no register is read
     VblSample s {};
-    uint32_t vi = n48m6::kInstDp;                                            // 0.0.659 (M6): a pipe's stamps come from THAT pipe's own OTG; with the latch OFF always the DP's, the 0.0.658 sample
+    uint32_t vi = n48m6::kInstDp;                                            // A pipe's stamps come from THAT pipe's own OTG; with the latch OFF always the DP's, the 0.0.658 sample
     if (e.m6_on()) vi = e.pipe_inst(pipe);
     if (vi == n48m6::kInstNone) return kVblNoTiming;
     if (!(vi == n48m6::kInstDp ? e.vbl_sample(&s) : e.vbl_sample_inst(vi, &s))) return kVblNoTiming;
@@ -380,17 +380,17 @@ template <class E> uint32_t vbl_stamp_flow(E &e, uint64_t txn, uint32_t performR
     if (!p.ok) return kVblBadMath;
     if (!e.wr64(txn + kTxnVblTime, p.t) || !e.wr64(txn + kTxnVblNext, p.next)) return kVblWriteFail;
     e.note_vbl(kVblWrote, p, s.periodNs, s.delayNs);
-    if (e.m6_on()) e.m6_note_stamp(vi, kVblWrote, s.periodNs);               // 0.0.659 (M6): the stamps are counted per OTG-owning instance
+    if (e.m6_on()) e.m6_note_stamp(vi, kVblWrote, s.periodNs);               // The stamps are counted per OTG-owning instance
     return kVblWrote;
 }
 template <class E> uint32_t perform_flow(E &e, uint64_t txn, uint64_t pipe = 0ull) {
     const uint64_t t0 = e.now_ns();
     uint64_t bytes = 0;
     const uint32_t r = perform_inner(e, txn, &bytes, pipe);
-    const uint32_t v = vbl_stamp_flow(e, txn, r, pipe);                            // 0.0.618 (V1): AFTER the copy and BEFORE the return, whatever perform_inner decided (scan-owned or copied): the family completes the transaction when we return
+    const uint32_t v = vbl_stamp_flow(e, txn, r, pipe);                            // (V1) AFTER the copy and BEFORE the return, whatever perform_inner decided (scan-owned or copied): the family completes the transaction when we return
     if (v != kVblWrote) {
         e.note_vbl(v, VblPlan{}, 0ull, 0ull);
-        if (e.m6_on()) e.m6_note_stamp(e.pipe_inst(pipe), v, 0ull);          // 0.0.659 (M6): a refused stamp is counted against that pipe's instance
+        if (e.m6_on()) e.m6_note_stamp(e.pipe_inst(pipe), v, 0ull);          // A refused stamp is counted against that pipe's instance
     }
     e.note_perform(r, bytes, e.now_ns() - t0);
     return r;
@@ -404,13 +404,13 @@ template <class E> bool auto_disarm_flow(E &e, uint32_t cause) {
     if (!e.armed()) return false;
     e.disarm();
     mdc_teardown(e);
-    reload_shut(e.rw());                                                     // 0.0.619 (R1): a disarmed pipe has no restart to tolerate
+    reload_shut(e.rw());                                                     // (R1) a disarmed pipe has no restart to tolerate
     e.note_autodisarm(cause);
     return true;
 }
 template <class E> bool ws_client_closed_flow(E &e, bool closingIsWsSession) {   // K1 (0.0.627: keyed on the closing session being WindowServer's)
     if (!ws_close_disarms(e.latch_on(), closingIsWsSession)) return false;
-    if (e.armed() && reload_tolerate_close(e)) return false;                 // 0.0.619 (R1): an announced operator restart (`pipereload`): the pipe stays armed; the window decides, K2 (HUNG) is never overridden
+    if (e.armed() && reload_tolerate_close(e)) return false;                 // (R1) an announced operator restart (`pipereload`): the pipe stays armed; the window decides, K2 (HUNG) is never overridden
     return auto_disarm_flow(e, kAdWsClose);
 }
 template <class E> bool hung_latched_flow(E &e) {                           // K2
@@ -427,10 +427,10 @@ template <class E> int init_fb_flow(E &e, uint64_t pipe, uint64_t res, uint64_t 
     if (!e.wr8(pipe + kPipeActive, 1u)) return 0;                            // ... and the pipe is marked active only after it (the family sets this only when prepare() is true, which it is not)
     e.note_init_fb(pipe, res);
     *ret = (uint64_t)(uintptr_t)obj;
-    // 0.0.659 (M6): the restart-loop guard counts WindowServer STARTS, which call slot 267 once per display pipe. With the latch ON only the DP's pipe is counted (a start with three pipes is still one start); OFF there is one pipe and this is 0.0.658's line.
+    // The restart-loop guard counts WindowServer STARTS, which call slot 267 once per display pipe. With the latch ON only the DP's pipe is counted (a start with three pipes is still one start); OFF there is one pipe and this is 0.0.658's line.
     const bool m6 = e.m6_on();
-    const bool counted = n48m6::restart_guard_counts(m6, m6 ? e.pipe_inst(pipe) : n48m6::kInstDp);     // 0.0.660 (S5): fail CLOSED - only a pipe KNOWN to be the monitor A's or the monitor B's is exempt; an unplaceable pipe is counted
-    if (counted && e.armed() && !reload_on_init_fb(e) && guard_on_init_fb(e.guard(), e.now_ns(), e.guard_ws_pid())) { e.disarm(); mdc_teardown(e); reload_shut(e.rw()); e.note_autodisarm(kAdGuard); }   // 0.0.619 (R1): inside an operator restart window the call is not counted   // 0.0.615 (G1), 0.0.617 (K3): three starts inside 120 s, presented or not
+    const bool counted = n48m6::restart_guard_counts(m6, m6 ? e.pipe_inst(pipe) : n48m6::kInstDp);     // (S5) fail CLOSED - only a pipe KNOWN to be the monitor A's or the monitor B's is exempt; an unplaceable pipe is counted
+    if (counted && e.armed() && !reload_on_init_fb(e) && guard_on_init_fb(e.guard(), e.now_ns(), e.guard_ws_pid())) { e.disarm(); mdc_teardown(e); reload_shut(e.rw()); e.note_autodisarm(kAdGuard); }   // (R1) inside an operator restart window the call is not counted   // 0.0.615 (G1), 0.0.617 (K3): three starts inside 120 s, presented or not
     return 1;
 }
 
@@ -445,7 +445,7 @@ template <class E> int hook_dispatch(E &e, uint32_t cls, uint32_t slot, uint64_t
         return init_fb_flow(e, self, args[1], ret);
     case 277u:                                                               // performTransaction
         if (nargs != 1u || !e.known_pipe(self)) return 0;
-        guard_on_perform(e.guard());                                         // 0.0.615 (G1): a perform has reached the pipe since the arm
+        guard_on_perform(e.guard());                                         // (G1) a perform has reached the pipe since the arm
         (void)perform_flow(e, args[0], self);
         *ret = 0ull;                                                         // always success: the ring slot retires whether or not a frame was copied
         return 1;
@@ -455,14 +455,14 @@ template <class E> int hook_dispatch(E &e, uint32_t cls, uint32_t slot, uint64_t
         return 1;
     case 279u: {                                                             // submitTransaction
         if (nargs != 1u || !e.known_pipe(self)) return 0;
-        ival_note(e.ivl(), e.now_ns());                                      // 0.0.617 (K6): the transaction interval (every submit, whatever happens to it)
+        ival_note(e.ivl(), e.now_ns());                                      // (K6) the transaction interval (every submit, whatever happens to it)
         uint32_t st = 0;
         const bool known = kptr_ok(args[0]) && e.rd32(args[0] + kTxnStatus, &st);
         *ret = submit_result(known, st);
         if (*ret == kWillPerform) {
             uint32_t inst = n48m6::kInstDp;
-            if (e.m6_on()) { inst = e.pipe_inst(self); (void)m6_learn_flow(e, self, args[0], inst); }     // 0.0.659 (M6): learn surface ID -> instance from the transaction (reads only)
-            if (inst == n48m6::kInstDp) (void)submit_prepare(e, args[0]);    // 0.0.616: wire the plane-0 descriptor HERE (thread context), never in perform. 0.0.659: only for the DP's pipe - a pipe on another instance never copies, so nothing is wired for it
+            if (e.m6_on()) { inst = e.pipe_inst(self); (void)m6_learn_flow(e, self, args[0], inst); }     // Learn surface ID -> instance from the transaction (reads only)
+            if (inst == n48m6::kInstDp) (void)submit_prepare(e, args[0]);    // Wire the plane-0 descriptor HERE (thread context), never in perform. 0.0.659: only for the DP's pipe - a pipe on another instance never copies, so nothing is wired for it
         }
         return 1;
     }
@@ -493,7 +493,7 @@ template <class E> uint32_t adopt_flow(E &e) {
     if (!e.latch_on()) return kOff;
     if (!e.adopt_begin()) return kBusy;
     const uint32_t st = adopt_inner(e);
-    if (st == kNullPipe) e.note_null_pipe();                                 // 0.0.615 (P3)
+    if (st == kNullPipe) e.note_null_pipe();                                 // P3
     e.adopt_end(st);
     return st;
 }
@@ -509,11 +509,11 @@ template <class E> uint32_t arm_flow(E &e, uint64_t arg) {
     const uint32_t d = arm_decide(arg, a);
     if (d != kOk) return d;
     if (arg == 0ull) { e.disarm(); mdc_teardown(e); reload_shut(e.rw()); return kOk; }                             // always allowed
-    guard_reset(e.guard());                                                  // 0.0.615 (G1): the counter starts from zero at every arm (before the byte opens)
-    ival_reset(e.ivl());                                                     // 0.0.617 (K6): the interval statistics start with the arm
-    if (e.m6_on()) e.m6_reset();                                             // 0.0.660 (M6, S1): every arm / re-arm starts from an empty surface table, BEFORE the byte opens the gate (a submit learned after it is kept)
+    guard_reset(e.guard());                                                  // (G1) the counter starts from zero at every arm (before the byte opens)
+    ival_reset(e.ivl());                                                     // (K6) the interval statistics start with the arm
+    if (e.m6_on()) e.m6_reset();                                             // (M6, S1) every arm / re-arm starts from an empty surface table, BEFORE the byte opens the gate (a submit learned after it is kept)
     const bool ok = e.arm_write(1u);
-    if (ok) e.clear_autodisarm();                                            // 0.0.617 (K4): an explicit arm 1 is the only thing that re-arms, and it clears the "auto-disarmed" mark
+    if (ok) e.clear_autodisarm();                                            // (K4) an explicit arm 1 is the only thing that re-arms, and it clears the "auto-disarmed" mark
     return ok ? (uint32_t)kOk : (uint32_t)kWriteFailed;
 }
 

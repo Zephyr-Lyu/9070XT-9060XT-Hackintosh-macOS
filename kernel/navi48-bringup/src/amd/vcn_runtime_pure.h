@@ -99,7 +99,7 @@ inline void pack(const Report&r,uint64_t *w) {
  w[7]=pair(r.after.mainMilliHz,r.after.activity); w[8]=pair(r.before.lit,r.after.lit);
  for(unsigned i=0;i<4;++i)w[9+i]=pair(r.before.delta[i],r.after.delta[i]);
 }
-// 0.0.975 (card, 18 Nov 2026): the VCN stays powered kIdleUs after its last use (was 10 s). A power-up takes 0.63 - 0.93 s (the frame-rate
+// (card) the VCN stays powered kIdleUs after its last use (was 10 s). A power-up takes 0.63 - 0.93 s (the frame-rate
 // check of the bracket is at least 250 ms, then the PSP firmware load and the start), and a browser ends its decoder when the video's tab is
 // hidden: coming back to the tab after more than 10 s showed the picture that much late (the user: "video sekmesine dönünce"); with the VCN
 // kept powered by a decode every 6 s the picture came at once. kIdleLateUs: how long after that an idle power-down may still be refused
@@ -110,7 +110,7 @@ inline bool idleDue(const State&s,uint64_t now) {
 }
 // The idle power-down was due and tried, and the VCN is still powered kIdleLateUs past the due time.
 inline bool idleOverdue(const State&s,uint64_t now) { return idleDue(s,now)&&now-s.lastUs>kIdleUs+kIdleLateUs; }
-// 0.1.9 (video on monitors other than the qualified one; first for the RX 9060 XT testers): activity bit 2 (value 4) = the main display
+// (video on monitors other than the qualified one; first for the RX 9060 XT testers) activity bit 2 (value 4) = the main display
 // is a FOREIGN one (the driver runs it in its firmware mode, no rate engine owns it) AND its pixel clock is at most kForeignMaxPixHz.
 // Then any steady refresh rate is admitted, not only 59..61 Hz. Why this is the same case as the proven 60 Hz one: the 60 Hz rule was
 // written for the qualified 3840 x 2160 monitor, whose 120 / 144 / 160 Hz modes need more DCFCLK than the idle divider gives (those

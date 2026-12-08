@@ -1,4 +1,4 @@
-// 0.1.3: write-combining that really combines (included by Navi48Bringup.cpp).
+// Write-combining that really combines (included by Navi48Bringup.cpp).
 //
 // Card, 25 Nov 2026: a store into VRAM through BAR0 took 0.13 - 0.4 us, i.e. every 8-byte page-table entry was its own bus write: mapping
 // a 63 MiB surface into a client's GPU address space (16 k entries) cost 4 - 6 ms, pointing the decoder's GART window 0.8 ms. The BAR0

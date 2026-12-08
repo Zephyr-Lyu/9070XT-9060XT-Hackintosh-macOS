@@ -70,7 +70,7 @@ bool smu_copy_boot_capture(n48capture::Report *);
 // Shared DAL/PPSMC provenance; increments immediately before first mailbox
 // write, including commands whose response later fails or times out.
 bool smu_dp_policy_owned(); // persistent DP policy reservation; PPSMC refuses traffic
-// 0.1.31 (S3 resume): non-zero while the resume runs the ladder again. The card lost every clock / memory floor in the sleep, so the
+// (S3 resume) non-zero while the resume runs the ladder again. The card lost every clock / memory floor in the sleep, so the
 // two reservations above (taken for the 160 Hz link of this boot) describe nothing in the hardware: both predicates answer "not owned"
 // for the ladder only, exactly as they did when the boot ladder ran. Set by smu_resume_rearm(), cleared by smu_resume_done().
 extern uint32_t gSmuResumeLadder;
@@ -158,7 +158,7 @@ kern_return_t smu_send_msg_with_param(const DeviceContext &dev,
 //
 kern_return_t smu_send_msg(const DeviceContext &dev, uint32_t msgId);
 
-// 0.0.604 (an internal design note C6): the ONE lock shared by every PPSMC message (smu_send_msg_with_param takes it itself), the
+// The ONE lock shared by every PPSMC message (smu_send_msg_with_param takes it itself), the
 // DAL sender (smu_dal.cpp) and any caller that needs several messages back to back. Recursive for the owning thread. smu_lock_enter()
 // returns false only when the lock could not be allocated (nothing is held then; smu_lock_exit must not be called).
 bool smu_lock_enter();
@@ -393,22 +393,22 @@ uint32_t smu_boot_gfx_min_response();
 uint32_t smu_boot_fclk_min_requested();
 uint32_t smu_boot_fclk_min_acked();
 uint32_t smu_boot_fclk_min_response();
-// 0.1.95: RX 9060 XT only, NVRAM navi48-n44mem (bit 0 UCLK, bit 1 FCLK): hard minimum at the table maximum, set once before the ladder
+// RX 9060 XT only, NVRAM navi48-n44mem (bit 0 UCLK, bit 1 FCLK): hard minimum at the table maximum, set once before the ladder
 void smu_boot_n44_mem_floor(uint32_t bits);
 uint32_t smu_boot_n44_mem_floor_requested();
 uint32_t smu_boot_n44_mem_floor_mhz(uint32_t i);        // i: 0 UCLK, 1 FCLK; acknowledged MHz (0 = not)
 uint32_t smu_boot_n44_mem_floor_max(uint32_t i);        // the table maximum the firmware reported
 uint32_t smu_boot_n44_mem_floor_response(uint32_t i);
-// 0.1.97: RX 9060 XT only, NVRAM navi48-n44disp (1 = display clock ranges asked, 2 = and a 600 MHz hard minimum of DISPCLK / DPPCLK)
+// RX 9060 XT only, NVRAM navi48-n44disp (1 = display clock ranges asked, 2 = and a 600 MHz hard minimum of DISPCLK / DPPCLK)
 void smu_boot_n44_disp_trial(uint32_t v);
 uint32_t smu_boot_n44_disp_trial_requested();
-void smu_boot_n44_disp_want(uint32_t mhz);             // 0.1.110: the DAL floor asked, 600 .. 750 MHz (default 600)
+void smu_boot_n44_disp_want(uint32_t mhz);             // The DAL floor asked, 600 .. 750 MHz (default 600)
 uint32_t smu_boot_n44_disp_want_mhz();
 uint32_t smu_boot_n44_disp_min(uint32_t i);             // i: 0 DISPCLK, 1 DPPCLK
 uint32_t smu_boot_n44_disp_max(uint32_t i);
 uint32_t smu_boot_n44_disp_held(uint32_t i);
 uint32_t smu_boot_n44_disp_response(uint32_t i);
-void smu_boot_n44_dal_report(char *out,size_t size);   // 0.1.99: the DAL mailbox half of the trial (kernel_smu_704_boot.inc)
+void smu_boot_n44_dal_report(char *out,size_t size);   // The DAL mailbox half of the trial (kernel_smu_704_boot.inc)
 bool smu_boot_idle_clamp_waived(const DeviceContext &dev);
 // 892: "this boot's GFX clock policy is the known one": the 200 MHz maximum was acknowledged, or it was waived on purpose. Every check that
 // used to require the acknowledgement asks this instead (891 changed only the sample's rule and the 160 Hz operation stopped at its

@@ -1,10 +1,10 @@
 //
-//  n48cap.h — the binary CAPTURE ring (0.0.282).
+//  n48cap.h — the binary CAPTURE ring.
 //
 //  The driver log carries lines of at most 512 characters and is shared with every instrument; a per-frame capture of a
 //  client's GPU work (a 3744-dword IB, its programs, its descriptor tables) would be ~40 KB of hex per frame there and
 //  would crowd out the lines the run is judged by. This is a second, binary, append-only buffer with the same streaming
-//  contract as the log (0.0.276): a reader copies, writes to disk, then consumes what it wrote, so a panic loses at most
+//  contract as the log: a reader copies, writes to disk, then consumes what it wrote, so a panic loses at most
 //  the last interval (rule 92).
 //
 //  Records are appended whole under one spin lock (a record either fits or is dropped and counted), so a reader that

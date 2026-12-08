@@ -6,9 +6,9 @@
 class Navi48Bringup;
 namespace amdgpu {struct VRAMAllocation;struct N1cRef;}
 namespace n48vcn48 {
-// 0.0.944: the native session slots a service owner can come from (owner = slot << 32 | session id). native_s1c.cpp asserts it is
+// The native session slots a service owner can come from (owner = slot << 32 | session id). native_s1c.cpp asserts it is
 // n48native::g2::kMaxSessions.
-constexpr unsigned kNativeSlots=64;   // 0.1.70: = n48native::g2::kMaxSessions
+constexpr unsigned kNativeSlots=64;   // = n48native::g2::kMaxSessions
 // Native adapter retains the session lock for these CPU transfers only. The
 // service never caches them and firmware cannot address either caller BO.
 // Aligned scalar aperture reads; no SIMD/FPU, no new mapping. Callers prove bounds.
@@ -18,7 +18,7 @@ inline void apertureRead(const volatile uint8_t*src,uint8_t*dst,uint32_t n){
   for(unsigned i=0;i<8;++i)dst[i]=uint8_t(v>>(8*i));src+=8;dst+=8;n-=8;}
  while(n--)*dst++=*src++;
 }
-// 0.0.999: the caller's surface for N48V_OUT_SURFACE, wired by native() on the caller's thread before the service call: its physical
+// The caller's surface for N48V_OUT_SURFACE, wired by native() on the caller's thread before the service call: its physical
 // pages (4 KiB each), the range length and the layout the pages were wired for (the backend uses it only when they match the request).
 struct SurfaceOut {const uint64_t*pages;uint32_t n,pitch,chroma;uint64_t bytes;uint64_t address=0; /* 0.1.0: the luma address the pages were wired for */
  uint64_t*mapMc=nullptr;uint32_t*mapFirst=nullptr,*mapGran=nullptr; /* 0.1.2: a cached surface's own GART range (0 = none yet); written in the service context only */
@@ -27,12 +27,12 @@ struct Transfer {void*ctx;uint64_t inputBytes,outputBytes;
  bool(*read)(void*,uint64_t,void*,uint32_t);bool(*write)(void*,uint64_t,const void*,uint32_t);
  uint64_t outputMc; /* REVIEW 927: VMID-0 address of the caller's output BO (native resolution), 0 = copy path */
  const SurfaceOut*surf=nullptr; /* 0.0.999 */};
-void surfaceRetire(amdgpu::BringupContext&,bool powered);   // 0.1.2: service context: unmap and release the cached surfaces waiting for it
-bool surfaceUnmap(amdgpu::BringupContext&,uint32_t first,uint32_t granules,bool powered);   // 0.1.2: service context (backend)
-void surfaceWake();   // 0.1.2: run the service timer soon (a surface waits to be unmapped)
+void surfaceRetire(amdgpu::BringupContext&,bool powered);   // Service context: unmap and release the cached surfaces waiting for it
+bool surfaceUnmap(amdgpu::BringupContext&,uint32_t first,uint32_t granules,bool powered);   // Service context (backend)
+void surfaceWake();   // Run the service timer soon (a surface waits to be unmapped)
 void surfaceStop();   // 0.1.1 review M1: the surface cache timer is cancelled (service teardown)
-void surfaceDrop(uint64_t owner,uint32_t handle);   // 0.1.1: the wired-surface cache entries of a client (handle 0) or one of its sessions; its native session lock is held
-bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height);   // 0.0.999: the live decoder session's picture height (0 = none)
+void surfaceDrop(uint64_t owner,uint32_t handle);   // The wired-surface cache entries of a client (handle 0) or one of its sessions; its native session lock is held
+bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height);   // The live decoder session's picture height (0 = none)
 uint32_t outputFlags(); /* REVIEW 927: 16 = the last decode wrote the caller BO directly */
 IOReturn native(Navi48Bringup&,const amdgpu::N1cRef&,uint32_t,const void*,uint64_t,n48v_reply*);
 IOReturn request(IOService&,amdgpu::BringupContext&,const uint8_t*,size_t,uint64_t,uint32_t,const void*,uint64_t,const Transfer&,n48v_reply&);

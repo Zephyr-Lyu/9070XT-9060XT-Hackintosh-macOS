@@ -61,7 +61,7 @@ static inline int n48dm_latch_is_on(uint32_t latch) { return latch == N48DM_LATC
 #define N48DM_POLL_STEP_US 10u
 #define N48DM_POLL_MAX 10000u
 #define N48DM_POLL_BOUND_US (N48DM_POLL_STEP_US * N48DM_POLL_MAX)
-// 0.0.630 (M4c): the mainline VBIOS sub-types (1 TRANSMITTER_CONTROL, 2 SET_PIXEL_CLOCK) may take the firmware much longer (a PHY / PLL sequence): 2 s, the same 10 us step. Still no retry.
+// (M4c) the mainline VBIOS sub-types (1 TRANSMITTER_CONTROL, 2 SET_PIXEL_CLOCK) may take the firmware much longer (a PHY / PLL sequence): 2 s, the same 10 us step. Still no retry.
 #define N48DM_POLL_MAX_VBIOS 200000u
 #define N48DM_POLL_BOUND_VBIOS_US (N48DM_POLL_STEP_US * N48DM_POLL_MAX_VBIOS)
 
@@ -147,7 +147,7 @@ static inline uint32_t n48dm_precheck(const struct n48dm_pre *p)
     return 0u;
 }
 
-// 0.0.626 (F6): dmubmode (every WRITE op) and dmubctx need an IDLE ring (live WPTR == RPTR): after a send that timed out the firmware may still be reading what they would write.
+// (F6) dmubmode (every WRITE op) and dmubctx need an IDLE ring (live WPTR == RPTR): after a send that timed out the firmware may still be reading what they would write.
 static inline uint32_t n48dm_idle_gate(const struct n48dm_pre *p) { return p->wptr == p->rptr ? 0u : (uint32_t)N48DR_RING_NOT_IDLE; }
 
 // ---- replay (0.0.626, F8) --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -174,7 +174,7 @@ static inline uint32_t n48dm_replay_unarg(uint64_t a, uint32_t *off)
 // field check; a userland caller names a template by ID and cannot pass a dword. Nothing else of sub-type 1 or 2 can reach the ring (n48dm_slot_check still refuses their headers).
 #define N48DM_HDR_PCLK  0x10000280u      /* type 0x80, sub 2, payload_bytes 16 */
 #define N48DM_HDR_XMIT  0x3C000180u      /* type 0x80, sub 1, payload_bytes 60 */
-// 0.0.632 (M4d follow-up): template 7, the mainline DIGX_ENCODER_CONTROL (sub 0) exactly as Linux sends it for a single-link DVI/TMDS stream on DIGC. command_table2.c encoder_control_dmcub: cmd = memset 0;
+// (M4d follow-up) template 7, the mainline DIGX_ENCODER_CONTROL (sub 0) exactly as Linux sends it for a single-link DVI/TMDS stream on DIGC. command_table2.c encoder_control_dmcub: cmd = memset 0;
 // header.type = DMUB_CMD__VBIOS (0x80); header.sub_type = DMUB_CMD__VBIOS_DIGX_ENCODER_CONTROL (0); header.payload_bytes = sizeof(cmd.digx_encoder_control) - sizeof(header). The command is the 4-byte header plus
 // union dig_encoder_control_parameters_v1_5 (atomfirmware.h), whose largest member dig_encoder_stream_setup_parameters_v1_5 is 12 bytes (digid, action, digmode, lanenum, pclk_10khz (u32), bitpercolor,
 // dplinkrate_270mhz, reserved[2]) -> sizeof(cmd) 16, payload_bytes 12 -> header 0x0C000080 (= 12 << 24 | 0x00 << 8 | 0x80). Field values (encoder_control_digx_v1_5 + enc401_stream_encoder_dvi_set_stream_attribute,
@@ -183,17 +183,17 @@ static inline uint32_t n48dm_replay_unarg(uint64_t a, uint32_t *off)
 // and never sets color_depth, so encoder_control_digx_v1_5's switch (COLOR_DEPTH_UNDEFINED) hits `default: break` and leaves the memset-0 value (NOT PANEL_8BIT_PER_COLOR = 2); dplinkrate_270mhz = 0 and reserved = 0 (never set).
 // Linux has NO encoder-control DISABLE on the dcn401 TMDS path (ENCODER_CONTROL_DISABLE appears only in dce_link_encoder.c's DAC path), so there is no second template.
 #define N48DM_HDR_DIGENC 0x0C000080u     /* type 0x80, sub 0, payload_bytes 12 */
-// 0.0.633 (multi-monitor, the monitor B SINK-C on UNIPHY_D / DIG3 / HDMI-A ddc3 hpd4): templates 8..12 are templates 3 / 4 / 5 / 6 / 7 with ONLY the instance fields changed, each derived field by field from the same Linux structs:
+// (multi-monitor, the monitor B SINK-C on UNIPHY_D / DIG3 / HDMI-A ddc3 hpd4) templates 8..12 are templates 3 / 4 / 5 / 6 / 7 with ONLY the instance fields changed, each derived field by field from the same Linux structs:
 //   8  pclk-otg2-on   / 9  pclk-otg2-off : set_pixel_clock_parameter_v1_7 as 3 / 4 but crtc_id = 2 (controller_id_to_atom(CONTROLLER_ID_D2) = ATOM_CRTC3 = 2, atomfirmware.h enum atom_crtc_def: CRTC1 0, CRTC2 1, CRTC3 2 - OTG2 is
 //      controller D2) and pll_id = 0x17 = ATOM_COMBOPHY_PLL3 (clock_source_id_to_atom(CLOCK_SOURCE_COMBO_PHY_PLL3)). WHY PLL3: the previous builder gave PLL2 (0x16) to OTG1 because UNIPHY_C is PHY 2 (the PLL number equals the PHY it
-//      feeds; SUSPECTED, an internal design note M4c: "Whether a PLL number is tied to a PHY is SUSPECTED"); the monitor B's PHY D is PHY 3, so the SAME rule gives PLL3, which is also simply the next free PLL after PLL2
+//      feeds; SUSPECTED); the monitor B's PHY D is PHY 3, so the SAME rule gives PLL3, which is also simply the next free PLL after PLL2
 //      (PLL0 is Linux's first-free choice but not the card's PHY-tied choice; the DP uses the DTO and no PHY PLL). PLL3 was also the pll of the harmless OTG3 probe (templates 1 / 2): never have pclk-otg3-on and pclk-otg2-on up together.
 //      d2 = pll_id 0x17 | encoderobjid 0x20 << 8 (ENCODER_OBJECT_ID_INTERNAL_UNIPHY1: display_objid 0x340c's encoder object 0x2220 is UNIPHY1 enum 2, id 0x20, as the monitor A's 0x2120 is UNIPHY1 enum 1) | encoder_mode 2 (DVI) << 16.
 //   10 phyd-enable-dvi / 11 phyd-disable : dmub_dig_transmitter_control_data_v1_7 as 5 / 6 but phyid = 3 (UNIPHYD, dmub_cmd.h "3=UNIPHYD"), hpdsel = 4 (ATOM_TRANSMITTER_V6_HPD4_SEL, 1-based: the monitor B's connector list entry is ddc3/hpd4),
 //      connobj_id = 0x0C: the connector object id Linux sends is connector_obj_id.id = CONNECTOR_ID_HDMI_TYPE_A = 12 (grph_object_id.h), and the monitor B's ROM path 3 display_objid is 0x340c - object id (low 8 bits) 0x0c = HDMI type A, exactly
 //      the monitor A's 0x330c low byte (DISPLAY-DESIGN.md section 3.5 path table). digfe_sel stays 0 (dig_encoder_sel_to_atom returns 0 for every engine, command_table_helper2_dce112.c), HPO_instance 0.
 //   12 digd-setup-dvi : dig_encoder_stream_setup_parameters_v1_5 as 7 but digid = ENGINE_ID_DIGD = 3 (enum engine_id: DIGA 0, DIGB 1, DIGC 2, DIGD 3; encoder_control_digx_v1_5 sets digid = (uint8_t)cntl->engine_id).
-// 0.0.634 (M4b, the monitor B at 2560x1440@60, 241.50 MHz): templates 13..15 are templates 8 / 10 / 12 with ONLY the clock field changed (the lane / link / mode / instance fields are the 1080p twins', decoded field by field in
+// (M4b, the monitor B at 2560x1440@60, 241.50 MHz) templates 13..15 are templates 8 / 10 / 12 with ONLY the clock field changed (the lane / link / mode / instance fields are the 1080p twins', decoded field by field in
 // notes: tests/native_dmubcmd_test.cpp "0.0.634"):
 //   13 pclk-otg2-1440-on     : set_pixel_clock_parameter_v1_7.pixclk_100hz = 241.5 MHz / 100 Hz = 2415000 = 0x0024D998 (the 1080p twin carries 148.5 MHz / 100 Hz = 1485000 = 0x0016A8C8); pll_id / encoderobjid / encoder_mode / crtc_id as 8.
 //   14 phyd-enable-dvi-1440  : dig_v1_7.symclk_units.symclk_10khz = 241.5 MHz / 10 kHz = 24150 = 0x00005E56 (the 1080p twin: 14850 = 0x3A02); phyid 3, action 1, digmode 2, lanenum 4, hpdsel 4, connobj 0x0C exactly as 10.
@@ -288,7 +288,7 @@ static inline uint32_t n48dm_tpl_unarg(uint64_t a, uint32_t *id)
 #define N48DM_MODE_RESTORE 2u
 #define N48DM_VBE_1080P 0x1a6u
 #define N48DM_VBE_DP 0x1d4u
-// The plan's 1080p block and the measured DP block (an internal design note M1.5 section 4, step 2, and Rollback step 1; the DP block is notes/logs/runs/m1-622/region4.txt +0x4c00..+0x4c1f).
+// The plan's 1080p block and the measured DP block.
 static const uint32_t n48dm_block_1a6[N48DM_MODE_DWORDS] = { 0x04380780u, 0x00020780u, 0x41a60001u, 0x08081008u, 0x00000008u, 0x3a02007fu, 0x00000000u, 0x00000000u };
 static const uint32_t n48dm_block_1d4[N48DM_MODE_DWORDS] = { 0x05a00a00u, 0x00020a00u, 0x41d40001u, 0x08081008u, 0x00000008u, 0x000000e2u, 0x00000000u, 0x00000000u };
 static inline int n48dm_mode_op_ok(uint64_t op) { return op == N48DM_MODE_SAVE || op == N48DM_MODE_RESTORE || op == N48DM_VBE_1080P || op == N48DM_VBE_DP; }

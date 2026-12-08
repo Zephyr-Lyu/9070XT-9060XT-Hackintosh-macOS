@@ -1,4 +1,4 @@
-// gfx_forgive.h — X9-F: THE ONE PRE-BASELINE DROPPED-WRITE FORGIVENESS X9 MAY GRANT (0.0.372).
+// gfx_forgive.h — X9-F: THE ONE PRE-BASELINE DROPPED-WRITE FORGIVENESS X9 MAY GRANT.
 // Design and the whole evaluation of the alternatives: notes/M4-PREARM-FORGIVENESS.md. Pure C, host-tested by
 // tests/gfx_forgive_test.cpp; the kext compiles the SAME header. DEFAULT OFF (`accel gfxneuter 15 | 1 << 8`).
 //
@@ -49,7 +49,7 @@
 // positively justified from ONE class; gfx_dep.h's fill refuses the subtraction outright unless the verdict is PASS and
 // the amount fits inside the class (N48_DEP_ID_FORGIVE).
 //
-// 0.0.381 — THIS FILE NOW HOLDS A SECOND, SEPARATELY-NAMED GRANT SOURCE: THE RUNNING BUDGET ("EXIT C"),
+// THIS FILE NOW HOLDS A SECOND, SEPARATELY-NAMED GRANT SOURCE: THE RUNNING BUDGET ("EXIT C"),
 // `accel gfxneuter 19 | N << 8`, N = 0 AT BOOT AND BY DEFAULT. It is at the END of this file, behind its own clause
 // enum (N48_RB_*), its own rule (n48_rb_eval) and a copy of clause 11's latch shared with X9-F. IT IS WEAKER THAN
 // EVERYTHING ABOVE AND IT SAYS SO IN ITS OWN HEADER BLOCK: it forgives POST-baseline drops, including the committing

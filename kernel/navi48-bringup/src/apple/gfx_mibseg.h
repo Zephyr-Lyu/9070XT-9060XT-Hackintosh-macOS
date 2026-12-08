@@ -27,7 +27,7 @@
 // with SEPARATE totals for IB 0 and IB >= 1, plus frames whose EVERY segment translated, and the most recent frame
 // with at least one refused segment as a compact per-segment string (at most 16 segments).
 //
-// build 0.0.447 (reviewer review of 0.0.446, item 6) — TWO LABEL FIXES: `lastOther`/`lastDescUnknownOp`
+// (reviewer review of 0.0.446, item 6) TWO LABEL FIXES: `lastOther`/`lastDescUnknownOp`
 // (0.0.446's `lastDescOtherOp`, renamed with the bucket it now tracks) are PER-IB (`[2]`, index 0 = IB 0, 1 = IB
 // >= 1) - 0.0.446 had ONE field for both IBs, so FMT_A's "last raw status" printed on the IB 0 report line could
 // in fact be IB >= 1's most recent OTHER segment, and FMT_B named the ONE shared `lastDescOtherOp` with no IB of
@@ -276,7 +276,7 @@ static inline uint32_t n48_mibseg_refused_list(const uint32_t *st, const uint32_
  * that every DESC code is named individually - measured at widest numerics by tests/gfx_mib_test.cpp, same as
  * every other line here. A0 is the frame-level summary; A1/A2 are IB 0's segment detail in two halves; B1/B2 are
  * IB >= 1's, in the SAME two halves, so a reader can align A1<->B1 and A2<->B2 field for field. */
-// build 0.0.482 (item 3): the SAME n48_mib_units_mark marker (0.0.481's,  merge note) on these FIVE
+// The SAME n48_mib_units_mark marker (0.0.481's,  merge note) on these FIVE
 // 0.0.446 aggregate lines, placed between "mibseg" and its own colon (never inside the numeric fields, which the
 // aggregate never splits by pass) - "" (byte-identical to 0.0.474/0.0.481 text) unless the kext's gUnitsFormedBoot
 // latched at least once this boot; the caller supplies the marker as the format's FIRST vararg, before *_ARGS_*.

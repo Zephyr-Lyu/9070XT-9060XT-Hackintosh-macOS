@@ -5,7 +5,7 @@ class Navi48Bringup;
 namespace amdgpu {
 struct DeviceContext;
 bool smu_704_boot_blocked(); // cached CPU status; never accesses hardware
-void smu_resume_rearm();     // 0.1.29 (S3 resume): the SMU start latches back to their boot values (smu_v14_0.cpp)
+void smu_resume_rearm();     // (S3 resume) the SMU start latches back to their boot values (smu_v14_0.cpp)
 class Smu704BootScope {
     friend class ::Navi48Bringup;
     bool active{};

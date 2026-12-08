@@ -77,7 +77,7 @@ struct BringupContext {
     // enough that a revert still leaves stages 16/17 running on the flat
     // table. Inert unless navi48-pdb0=1 put the PDB0 in place at stage 12.
     PDB0SelfTest   pdb0Test {};
-    // 0.0.185 — the SDMA0 QUEUE1 doorbell-routing self-test (navi48-sdma-q1-test=1).
+    // The SDMA0 QUEUE1 doorbell-routing self-test (navi48-sdma-q1-test=1).
     // Runs at the END of SDMAInit for the same reason the PDB0 one does: QUEUE0
     // has just resumed (its MCU unhalt and instance-wide registers are what
     // QUEUE1 borrows), and nothing downstream depends on QUEUE1. Settles open
@@ -86,12 +86,12 @@ struct BringupContext {
     // ever points the engine at Apple's. Inert unless the boot-arg is set.
     bool             sdmaQ1TestWant { false };
     SDMAQ1TestResult sdmaQ1Test {};
-    // 0.0.196 (navi48-sdma-qn-test=1): the SAME self-test run once per entry of
+    // (navi48-sdma-qn-test=1) the SAME self-test run once per entry of
     // kSDMAExtSlots, so every (instance, queue, doorbell) triple `sdmamap` may
     // hand Apple has been proven on this boot before Apple's ring touches it.
     bool             sdmaQnTestWant { false };
     SDMAQ1TestResult sdmaQnTest[kSDMAExtSlotCount] {};
-    // 0.0.191 — the SRBM_WRITE self-test (navi48-srbm-test=1). Runs LAST in
+    // The SRBM_WRITE self-test (navi48-srbm-test=1). Runs LAST in
     // SDMAInit, after the copy test and the two tests above, for the same
     // reason: QUEUE0 has just been proven this boot, and no later stage reads
     // SCRATCH_REG7 or GCVM_CONTEXT2's page-table base. Answers's open
@@ -100,7 +100,7 @@ struct BringupContext {
     // unless the boot-arg is set.
     bool               srbmTestWant { false };
     SDMASRBMTestResult srbmTest {};
-    // 0.0.193 — the Apple-shaped-page-table self-test (navi48-vmfrag-test=1).
+    // The Apple-shaped-page-table self-test (navi48-vmfrag-test=1).
     // Runs after the SRBM one, i.e. last of all, so a leg that faults cannot
     // cost an earlier test its queue. Builds a DEPTH 1 / BLOCK 7 tree of our own
     // on GFXHUB CONTEXT1 (VMID 1) and restores CONTEXT1 afterwards; Apple's

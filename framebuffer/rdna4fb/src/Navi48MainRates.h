@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-// 0.1.5 / RDNA4FB 0.0.33 (global monitor modes, step 2b): the refresh rates of the MAIN display when its monitor is NOT the qualified one
+// (global monitor modes, step 2b) the refresh rates of the MAIN display when its monitor is NOT the qualified one
 // (any monitor, any RDNA4 card). Off unless NVRAM navi48-mainrates=1.
 //
 // The bring-up kext owns the link and the pipe; RDNA4FB owns the list macOS sees. The kext builds the monitor's mode table from ITS OWN EDID

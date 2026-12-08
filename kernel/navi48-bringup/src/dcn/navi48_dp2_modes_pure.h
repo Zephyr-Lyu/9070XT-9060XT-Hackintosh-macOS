@@ -24,7 +24,7 @@ namespace n48dp2m {
 constexpr uint64_t frame_bytes(uint32_t w, uint32_t h) { return (uint64_t)((w + 63u) & ~63u) * 4ull * h; }
 constexpr uint32_t pitch_bytes(uint32_t w) { return ((w + 63u) & ~63u) * 4u; }
 // 919: a size the plane layer can build (n48d1_geom_make: 640..4096 x 480..2400 since 0.1.118, width a multiple of 8) whose frame fits the buffers of the held plane
-constexpr uint32_t kMaxPlaneH = 2400u;      // 0.1.118 (N48D1_MAX_H): 3840 x 2400; the Metal bundle takes such a plane from 248 on (n48x_geom_plausible)
+constexpr uint32_t kMaxPlaneH = 2400u;      // (N48D1_MAX_H) 3840 x 2400; the Metal bundle takes such a plane from 248 on (n48x_geom_plausible)
 constexpr bool size_ok(uint32_t w, uint32_t h, uint64_t capBytes) { return w >= 640u && w <= 4096u && h >= 480u && h <= kMaxPlaneH && (w & 7u) == 0u && frame_bytes(w, h) <= capBytes; }
 template <class PlanFn>
 inline void build_modes_core(const uint8_t *edid, uint32_t len, const Edid::DetailedTiming &boot, uint32_t w, uint32_t h, uint32_t linkKhz, PlanFn plan, n48dp2r::Table &tb, uint64_t capBytes = 0u, bool wide = false) {
@@ -62,9 +62,9 @@ inline void build_modes_core(const uint8_t *edid, uint32_t len, const Edid::Deta
             for (size_t i = 0; i < cta.dtdCount && i < Edid::MaxCtaDtds; ++i) consider(cta.dtds[i], n48dp2r::kSrcDetailed, 0u);
             for (size_t i = 0; i < cta.vicCount && i < 32u; ++i) { Edid::DetailedTiming t{}; if (Edid::vicTiming(cta.vics[i], t)) consider(t, n48dp2r::kSrcVideoCode, cta.vics[i]); }
         }
-        // 0.1.110 (wide = the main display's rate list only): DisplayID timings and the CTA blocks after the first (navi48_edid_wide_pure.h)
+        // (wide = the main display's rate list only) DisplayID timings and the CTA blocks after the first (navi48_edid_wide_pure.h)
         if (wide) n48edidw::for_each_more(edid, len, [&](const Edid::DetailedTiming &t, uint32_t from, uint32_t vic) { consider(t, from == n48edidw::kFromCtaVic ? n48dp2r::kSrcVideoCode : n48dp2r::kSrcDetailed, vic); });
-        // 0.1.112: a table of other sizes also takes the base block's established / standard timings (VESA DMT, one per size, nearest 60 Hz; navi48_edid_dmt_pure.h)
+        // A table of other sizes also takes the base block's established / standard timings (VESA DMT, one per size, nearest 60 Hz; navi48_edid_dmt_pure.h)
         if (capBytes) n48edidd::for_each_dmt(base, [&](const Edid::DetailedTiming &t) { consider(t, n48dp2r::kSrcStandard, 0u); });
     }
 }
@@ -72,7 +72,7 @@ template <class PlanFn>
 inline void build_modes(const uint8_t *edid, uint32_t len, uint32_t w, uint32_t h, uint32_t linkKhz, PlanFn plan, n48dp2r::Table &tb) { build_modes_core(edid, len, n48dp2r::kBootTiming, w, h, linkKhz, plan, tb); }
 template <class PlanFn>
 inline void build_modes_base(const uint8_t *edid, uint32_t len, const Edid::DetailedTiming &base, uint32_t linkKhz, PlanFn plan, n48dp2r::Table &tb, uint64_t capBytes = 0u, bool wide = false) { build_modes_core(edid, len, base, base.hActive, base.vActive, linkKhz, plan, tb, capBytes, wide); }
-// 0.1.108 (the main display's own rates on any card, default on): the timing a pipe REALLY scans, when that is not the EDID's preferred one.
+// (the main display's own rates on any card, default on) the timing a pipe REALLY scans, when that is not the EDID's preferred one.
 // 4 Dec 2026, an XFX RX 9070 XT with an LG 2560 x 1440 144 Hz monitor: the firmware lit 120 Hz (vblank period 8.3335 ms), macOS listed one mode.
 // The candidates are the EDID's own timings (base block, CTA detailed timings, CTA video codes) of the scanned active size and totals whose pixel
 // clock gives a standard DisplayPort symbol clock with the stream's M / N (pixel clock x N / M within 1 % of RBR 162, HBR 270, HBR2 540 or HBR3
@@ -86,7 +86,7 @@ inline bool scans(const Edid::DetailedTiming &t, uint32_t aw, uint32_t ah, uint3
     return !t.interlaced && t.pixelClockKHz != 0u && m != 0u && n != 0u && t.hActive == aw && t.vActive == ah && t.hTotal() == ht && t.vTotal() == vt && std_link_khz((uint64_t)t.pixelClockKHz * n / m) != 0u;
 }
 // *src: 1 = the preferred timing, 2 = another detailed timing of the base block, 3 = a CTA detailed timing, 4 = a CTA video code;
-// wide (0.1.110): also 5 = a detailed timing / 6 = a video code of a later CTA block, 7 = a DisplayID timing (n48edidw)
+// wide: also 5 = a detailed timing / 6 = a video code of a later CTA block, 7 = a DisplayID timing (n48edidw)
 inline bool scanned_base(const uint8_t *edid, uint32_t len, uint32_t aw, uint32_t ah, uint32_t ht, uint32_t vt, uint32_t m, uint32_t n, uint32_t measuredMilliHz, Edid::DetailedTiming &out, uint32_t *src, bool wide = false) {
     if (src) *src = 0u;
     Edid::BaseInfo base{};
@@ -108,7 +108,7 @@ inline bool scanned_base(const uint8_t *edid, uint32_t len, uint32_t aw, uint32_
     if (wide) n48edidw::for_each_more(edid, len, [&](const Edid::DetailedTiming &t, uint32_t from, uint32_t) { take(t, from); });
     return have;
 }
-// 0.1.110: one pipe processes at most DPPCLK pixels a second: a scanned timing above that is spread over two pipes by the firmware
+// One pipe processes at most DPPCLK pixels a second: a scanned timing above that is spread over two pipes by the firmware
 constexpr bool one_pipe_base(uint32_t pixKhz, uint32_t dppKhz) { return pixKhz != 0u && dppKhz != 0u && pixKhz <= dppKhz; }
 static_assert(one_pipe_base(604250u, 620689u) && !one_pipe_base(995520u, 750000u) && one_pipe_base(241500u, 272727u) && !one_pipe_base(1u, 0u), "one pipe");
 // 873 .. 875 (S3c steps 3 / 4): the CANDIDATE base timing of a display. forcedVic = the switch: a CTA video code (taken when the display's EDID lists it), or kBaseTyped = the
@@ -176,7 +176,7 @@ inline uint32_t fake_sink(const uint8_t *in, uint32_t len, uint8_t out[256]) {
 // Row `ordinal` of the list the aux framebuffer asks for (Navi48DisplayOps.h N48DispOps4::mode_at): the table's modes in table order. Row 0 is id 1
 // and carries the snapshot's own numbers.
 // 919: a row of the plane's own size, or (resolution change) of another size whose frame fits the buffers the snapshot describes
-// 0.1.105: bufBytes = the plane's buffers when they are larger than the snapshot's frame (the HDMI row's 4K buffers behind a 1080p plane); 0 = the aperture
+// bufBytes = the plane's buffers when they are larger than the snapshot's frame (the HDMI row's 4K buffers behind a 1080p plane); 0 = the aperture
 inline bool row_fits(const n48dp2r::Mode &m, const N48DispSnap &s, uint64_t bufBytes = 0u) {
     if (m.t.hActive == s.w && m.t.vActive == s.h) return true;
     return m.id != N48_DISP_MODE_LIVE && frame_bytes(m.t.hActive, m.t.vActive) <= (bufBytes > s.aperLen ? bufBytes : s.aperLen);
@@ -287,7 +287,7 @@ inline bool row_x(const n48dp2r::Table &tb, const N48DispSnap &s, bool sizes, ui
     if ((!sizes && !down) || tb.n == 0u || !out) return false;
     uint32_t o = ordinal - tb.n, nb = 0u, bi[n48dp2r::kMaxModes];      // 919: the drawing sizes repeat the rows of the plane's OWN size only (bi = their ordinals)
     for (uint32_t i = 0; i < tb.n && i < n48dp2r::kMaxModes; ++i) if (same_size(tb.m[i], s)) bi[nb++] = i;
-    for (uint32_t k = 1u; k < kStepEnd; ++k) {      // 0.1.112: then the smaller sizes
+    for (uint32_t k = 1u; k < kStepEnd; ++k) {      // Then the smaller sizes
         const DrawSize d = step_size(tb, s.w, s.h, k, sizes, down);
         if (d.w == 0u) continue;
         if (o < nb) {

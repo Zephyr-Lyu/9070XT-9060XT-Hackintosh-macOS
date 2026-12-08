@@ -5,9 +5,9 @@ class Navi48Bringup;
 namespace n48captureboot {
 struct Board {
     uint32_t vendor{},device{},revision{},subvendor{},subdevice{};
-    // 0.1.6: as 0.0.981 (rc4k, read from its binary): the reference RX 9070 XT board, OR any Navi 44 (0x7590: the tester step's own SMU identity,
+    // As 0.0.981 (rc4k, read from its binary): the reference RX 9070 XT board, OR any Navi 44 (0x7590: the tester step's own SMU identity,
     // kernel_smu_704_boot.inc). 0.1.4 / 0.1.5 had only the first half: every RX 9060 XT stopped at SMUInit ("refused before the mailbox").
-    // 0.1.89: every Navi 48 board (1002:7550 / 1002:7551), whatever its maker, revision or subsystem. Until 0.1.88 only the reference board
+    // Every Navi 48 board (1002:7550 / 1002:7551), whatever its maker, revision or subsystem. Until 0.1.88 only the reference board
     // (PowerColor 148c:2435, revision c0) passed: every other RX 9070 / 9070 XT stopped at SMUInit (0xe00002d8) without a word in the log,
     // found on an XFX card (1eae:8811) whose firmware is the same PMFW 0x685000 / driver interface 0x33. What the private SMU start may do
     // is decided by the firmware identity in smu_704_setup (PMFW, driver interface, GC revision, SCPM value), not by the board maker.
@@ -41,7 +41,7 @@ public:
             !__atomic_load_n(&cancelled,__ATOMIC_ACQUIRE);
     }
     void cancel() { __atomic_store_n(&cancelled,1u,__ATOMIC_RELEASE); }
-    // 0.1.29 (S3 resume, NVRAM navi48-s3=1 boots only): after a system sleep the card is as at a cold power-on and the driver runs
+    // (S3 resume, NVRAM navi48-s3=1 boots only) after a system sleep the card is as at a cold power-on and the driver runs
     // its start again on one thread; the gate goes back to Starting for that thread (the same device). Refused once closing or unsafe.
     bool rearmForResume(uintptr_t thread) {
         if (!thread || __atomic_load_n(&closing,__ATOMIC_ACQUIRE) || __atomic_load_n(&unsafe,__ATOMIC_ACQUIRE)) return false;

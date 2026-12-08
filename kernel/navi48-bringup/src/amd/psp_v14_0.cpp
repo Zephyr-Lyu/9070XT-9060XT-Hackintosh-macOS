@@ -27,7 +27,7 @@
 //      IOBufferMemoryDescriptor/
 //        IODMACommand               → dropped; every buffer is VRAM and is
 //                                     reached with bar0_* / RBAR2_32
-//      hardcoded VRAM offset k…      → dev.vramBase + k…  (PORTING.md)
+//      hardcoded VRAM offset k…      → dev.vramBase + k…
 //      gmc.vram_start                → dev.vramMcBase
 //      mdelay(20) / IOSleep(20)      → IOSleep(20)   (unchanged)
 //      poll_reg / poll_psp_response  → unchanged (amdgpu_regs.h)

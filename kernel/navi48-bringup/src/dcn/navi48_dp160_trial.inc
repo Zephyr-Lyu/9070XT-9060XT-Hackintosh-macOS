@@ -252,7 +252,7 @@ static void dp160_fill_from(Navi48Dp160TrialReport&r,const n48dp160::Report&s,co
  r.thermalLastUs=t.thermal.lastUs;r.thermalUntilUs=t.thermal.validUntil;r.policySerial=t.policy.acknowledgedSerial;
 }
 static void dp160_fill(Navi48Dp160TrialReport&r){dp160_fill_from(r,gDp160Coordinator.status(),gDp160Trial);}
-// 0.1.52 (S3 resume): what the 160 Hz round needs that the cold light does not put back (0.1.51: 30 refusals in a row, "not ready,
+// (S3 resume) what the 160 Hz round needs that the cold light does not put back (0.1.51: 30 refusals in a row, "not ready,
 // nothing changed": boot-proof rule seg2+0x16d8 0x103d1010 (was 0x103d1110), frontend row DOMAIN16_PG_STATUS gated (DSC0 power
 // domain off), 45 of the round's 401 saved 60 Hz words different). s3RoundCapture() reads the power-domain configs and the boot-proof
 // registers in the WORKING returned-60 state before the sleep; s3RoundPrep() after the resume writes those back (domains first, each
@@ -262,16 +262,16 @@ const uint16_t kS3Pg[10]={0x80u,0x82u,0x84u,0x86u,0x89u,0x8bu,0x8du,0x8fu,0x92u,
 const uint16_t kS3Proof[8]={0x16ceu,0x16d7u,0x16d8u,0x16d9u,0x21b7u,0x21e0u,0x28d4u,0x291du};  // n48dpboot::stable without the hot-plug sense words
 uint32_t gS3PgCfg[10],gS3PgSt[10],gS3Proof[8];bool gS3RoundHave=false;
 }
-// 0.1.55: the boot round's policy sequence again on the new SMU epoch (navi48_dp160_prehold.inc does the same before the desktop):
+// The boot round's policy sequence again on the new SMU epoch (navi48_dp160_prehold.inc does the same before the desktop):
 // qualify the memory hold, acquire it, two thermal samples MinSeparationUs apart, pin the DCF policy. The lease of round 1 stays the
 // owner token. Every step goes through the existing owned senders; a refusal leaves the round refused as before (60 Hz).
-static uint32_t gS3DmFlagWas;   // 0.1.57: the flag the return transport kept before the sleep (given back at the end of the resume)
+static uint32_t gS3DmFlagWas;   // The flag the return transport kept before the sleep (given back at the end of the resume)
 uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  if(note&&cap)note[0]=0;
  auto&t=gDp160Trial;const uint32_t token=t.lease;
  if(!token||!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;}
  amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
- // 0.1.64: the rest floors of DISPCLK / DPPCLK to the new PMFW start (no DP owner exists here), then the shared clock controller is
+ // The rest floors of DISPCLK / DPPCLK to the new PMFW start (no DP owner exists here), then the shared clock controller is
  // rebased on what PMFW gave for them (600000 or 620689) and the DENTIST fields agree again.
  {char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
   N48LOG("s3resume: round policy: rest floors: %s",fn);
@@ -282,9 +282,9 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  const bool q=amdgpu::dal_dp_memory_qualify(*gDcn.dev,token,&mem,end)&&amdgpu::dal_dp_memory_ready(token);
  const bool a=q&&amdgpu::dal_dp_memory_acquire(*gDcn.dev,token,&mem,end)&&amdgpu::dal_dp_memory_held_ready(token);
  bool t1=false,t2=false;unsigned tries=0;
- // 0.1.56: log WHY a sample was refused (reason + the values it judged), and try again for up to ~8 s: right after the wake the
+ // Log WHY a sample was refused (reason + the values it judged), and try again for up to ~8 s: right after the wake the
  // clocks / fan / metrics table may still be settling. Every try starts a fresh baseline (two samples MinSeparationUs apart).
- // 0.1.79: up to 18 tries (still bounded by the 20 s deadline): after a SECOND sleep in one boot the card stayed at 127-133 W for 8 s
+ // Up to 18 tries (still bounded by the 20 s deadline): after a SECOND sleep in one boot the card stayed at 127-133 W for 8 s
  // (first sleep: 114 W at try 5), the policy was not held and every 160 Hz round after it was refused (desktop stuck, 30 Nov 10:47).
  for(;a&&!t2&&tries<18u&&::now_ns()/1000ull<end;++tries){
   if(tries){amdgpu::smu_s3_dp_thermal_reset();th={};IOSleep(1000);}
@@ -302,14 +302,14 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  }
  const bool p=t2&&amdgpu::dal_dp_fixed_policy_acquire(*gDcn.dev,token,&pol,end)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,token);
  if(!p)amdgpu::dal_dp_fixed_policy_explain(*gDcn.dev,token);
- // 0.1.67: the DCF policy just pinned DCFCLK (750 MHz): the controller's VCN57 DCF record must follow it. The rebase before the policy
+ // The DCF policy just pinned DCFCLK (750 MHz): the controller's VCN57 DCF record must follow it. The rebase before the policy
  // recorded the DCF of that moment (720 MHz) when a video had run before the sleep (VCN57 record set), and every round was refused by the
  // pre-check ("verdict 1 DCF record 720000", manual sleep run 28 Nov 10:24). Same rebase again, read only + the record.
  if(p){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn));
   N48LOG("s3resume: round policy: shared clock %s after the DCF policy: %s",rb?"rebased":"NOT rebased",cn);}
- // 0.1.58: the round's adopt step starts its own thermal permit with a NEW baseline (sample 1 = Baseline, then sample 2). Our two
+ // The round's adopt step starts its own thermal permit with a NEW baseline (sample 1 = Baseline, then sample 2). Our two
  // samples are less than MaxSeparationUs old when the round comes right after the resume, so its first sample became the third one
- // (qualified, not Baseline) and the round stopped before the mark (0.1.57). Forget our samples; the DCF policy and the memory hold stay.
+ // (qualified, not Baseline) and the round stopped before the mark. Forget our samples; the DCF policy and the memory hold stay.
  amdgpu::smu_s3_dp_thermal_reset();
  if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u); %llu ms",
   p?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
@@ -363,7 +363,7 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
  {char cn[200];(void)s3DcnRestoreCursor0(cn,sizeof(cn));}
  {char cn[400];const bool rb=gDp160Trial.lease&&amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,gDp160Trial.lease,cn,sizeof(cn));
   N48LOG("s3resume: round: shared clock %s: %s",rb?"rebased":"NOT rebased",cn);}   // 0.1.60   // 0.1.59: RDNA4FB's round Begin checks the legacy cursor registers
- // 0.1.57: before the sleep the completed return transport kept the firmware-command flag (its "completed return idle" state, which the
+ // Before the sleep the completed return transport kept the firmware-command flag (its "completed return idle" state, which the
  // next round's re-arm needs and then releases). The resume took the flag over for its own firmware load; give it back now, when the
  // resume's own DMUB work (cold light, second display) is over. Only if it is free and the transport still holds its lock record.
  uint32_t flagBack=0;
@@ -442,7 +442,7 @@ uint32_t dp160TransportReadiness(Navi48DpReadinessReport*out){
   unsigned(sizeof(n48dpboot::stable)/sizeof(n48dpboot::stable[0])),out->inboxWptr,out->inboxSize);
  return 0;
 }
-// roadmap-4k160 D4 (0.0.780): see navi48_dcn.hpp / navi48_dmub_mode.h.
+// roadmap-4k160 D4: see navi48_dcn.hpp / navi48_dmub_mode.h.
 static uint32_t gDmubMode=0;static uint64_t gDmubDalMc=0;static uint32_t gDmubDalSize=0;
 uint32_t dmubMode(){return __atomic_load_n(&gDmubMode,__ATOMIC_ACQUIRE);}
 void dmubDalRing(uint64_t*mc,uint32_t*size){
@@ -459,7 +459,7 @@ bool dmubExclusiveBegin(){
  return true;
 }
 void dmubExclusiveEnd(){__atomic_store_n(&gDmBusy,0u,__ATOMIC_RELEASE);}
-// 0.1.32 (S3 resume): while the 4K is live at a high rate its idle transport keeps the firmware-command flag for the whole boot, so the
+// (S3 resume) while the 4K is live at a high rate its idle transport keeps the firmware-command flag for the whole boot, so the
 // DAL firmware load after the sleep was refused (0.1.31: rc 6 at stage 1). The firmware the flag guarded is gone with the sleep: the resume
 // takes the flag over and the firmware mode goes back to "none". The engines' own records of that link are a later step.
 uint32_t dmubS3Takeover(){
@@ -628,7 +628,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
 // DP51-END
  *out={};out->version=1;out->size=sizeof(*out);out->op=op;
- // 0.0.994: HDR packet off first (0.0.996: the format hold comes after the quick refusals below).
+ // HDR packet off first (0.0.996: the format hold comes after the quick refusals below).
  if((op>=1u&&op<=7u)||op==9u){char why[40];snprintf(why,sizeof(why),"DP160 operation %u",op);dpHdrSuspend(why);}
  // 879: the display on pipe 0 is not the qualified one: nothing of these engines applies to it (status only).
 // VCN43-BEGIN
@@ -650,12 +650,12 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // 861: an enabled DPP pipe the clock plan does not own would make the clock stage refuse AFTER the pause: refuse here, before anything is touched.
  if(op>=1u&&op<=6u){uint32_t en=0;if(!dpClockOwnersOk(&en)){out->rc=2;
    N48LOG("DP160 operation %u refused before anything is paused: DPP pipes enabled 0x%x, the clock plan owns 0x%x",op,en,dpClockPlanOwners());return 0;}}
- // 0.0.996 (HDR stage 3): past the quick refusals: the DP plane(s) at format 8 for the engine's pre-checks and profiles until this returns
+ // (HDR stage 3) past the quick refusals: the DP plane(s) at format 8 for the engine's pre-checks and profiles until this returns
  // (Presents stay accepted, scanned as 8); then the last Present's format again.
  struct FmtHold{bool on=false;~FmtHold(){if(on)scanFmtHoldEnd("rate operation ended");}}fmtHold;
- if((op>=1u&&op<=7u)||op==9u)scanFmtPreHold("rate operation");   // 0.1.138: an 8-bit frame under the hold when one comes
+ if((op>=1u&&op<=7u)||op==9u)scanFmtPreHold("rate operation");   // An 8-bit frame under the hold when one comes
  if((op>=1u&&op<=7u)||op==9u){fmtHold.on=true;scanFmtHoldBegin("rate operation");}
- // 0.1.137: the GOP CM_BYPASS on the 4K pipes for the whole operation (cursorCmRoundBegin, navi48_dp2_cursor.inc)
+ // The GOP CM_BYPASS on the 4K pipes for the whole operation (cursorCmRoundBegin, navi48_dp2_cursor.inc)
  struct CmHold{bool on=false;~CmHold(){if(on)cursorCmRoundEnd();}}cmHold;
  if((op>=1u&&op<=7u)||op==9u){cmHold.on=true;cursorCmRoundBegin();}
  if(op==0){
@@ -799,7 +799,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   const uint32_t dry=dp160RoundDrySteps(facts,out,&failing,&foreign);
   const bool provider=dpAbortProviderCapable();
   const uint32_t layers=dp160RoundResetCheck();
-  // 0.1.61: the clock raise's first-snapshot rules BEFORE the mark (a refusal after the mark freezes the desktop until a restart).
+  // The clock raise's first-snapshot rules BEFORE the mark (a refusal after the mark freezes the desktop until a restart).
   char clockNote[600];clockNote[0]=0;
   const uint32_t clockPre=(dry==n48rounds::kDryHdmiGate&&provider&&!layers&&gDcn.dev)?
    amdgpu::dal_dp_shared_clock_round_precheck(*gDcn.dev,t.lease,clockNote,sizeof(clockNote)):0u;

@@ -1,7 +1,7 @@
 //
 //  Navi48DisplayNub.cpp - see the header. Pure logic: amd/native_fb_pure.h (tests/native_disp_test.cpp), the shared interface: Navi48DisplayOps.h.
 //
-//  0.0.658 (ABI 2): ONE nub PER DISPLAY INDEX. `fbpublish 2` publishes index 1 (the monitor B: instance 2, OTG2, DDC line 3, 2560x1440), `fbpublish 1` index 2 (the monitor A: instance 1, OTG1, DDC line 2, 1920x1080); the verb's
+// (ABI 2) ONE nub PER DISPLAY INDEX. `fbpublish 2` publishes index 1 (the monitor B: instance 2, OTG2, DDC line 3, 2560x1440), `fbpublish 1` index 2 (the monitor A: instance 1, OTG1, DDC line 2, 1920x1080); the verb's
 //  argument is the disp2 INSTANCE and ONE table (Navi48DisplayOps.h n48disp_geom_for_index) maps it. Publishing one index reads and writes only that instance's state: the other nub, snapshot and flags are untouched.
 //
 //  What this file WRITES: nothing on the hardware. `fbpublish <inst>` reads the live plane gates (n48dcn::fbLive: reads only) and the display's EDID blocks 0 and 1 over its DDC line (n48dcn::fbEdid: the same
@@ -14,18 +14,18 @@
 #include "Navi48DisplayOps.h"
 #include "amd/native_fb_pure.h"
 #include "amd/native_disp.h"          // n48disp_pipe_adopted
-#include "amd/card_profile.h"         // 0.1.73: amdgpu::tester_desktop()
+#include "amd/card_profile.h"         // Amdgpu::tester_desktop()
 #include "amd/native_s1c.h"           // n1c_ws_is_open
 #include "amd/amdgpu_log.h"
 #include "dcn/navi48_dcn.hpp"         // fbView / fbLive / fbEdid
 #include "dcn/navi48_disp2.h"         // N48D2_GATES, N48D2_GT_*
 #include "amd/native_fb_geom.h"       // 871 (S3c step 1): instance 1's row from the geometry its pipe was brought up with
-#include "dcn/navi48_hdmic_why.h"     // 0.1.118: n48hdmic::aper_len (the aperture length when rows of other sizes are listed)
+#include "dcn/navi48_hdmic_why.h"     // N48hdmic::aper_len (the aperture length when rows of other sizes are listed)
 #include "dcn/navi48_dispread.h"      // N48DR_ statuses
 #include "dcn/navi48_dp2_modes_pure.h" // 865 (C3 S2c): the mode list / answer codes of the second DisplayPort display
-#include "Navi48VrrEdid.h"            // 0.1.149: the second display's Variable rows
-#include "Navi48HdrEdid.h"            // 0.1.154: the second display's HDR10 rows
-#include "Navi48DpHdr.h"             // 0.1.154: its HDR static metadata packet
+#include "Navi48VrrEdid.h"            // The second display's Variable rows
+#include "Navi48HdrEdid.h"            // The second display's HDR10 rows
+#include "Navi48DpHdr.h"             // Its HDR static metadata packet
 #include "dcn/navi48_dp2_idle_pure.h"  // hp1 (live hot-plug, stage P1): the stand-in EDID of the slot that came up without a display
 // HDMI47-BEGIN
 #include "dcn/navi48_hdmiretime.h"     // the same-clock HDMI rate engine (navi48-hdmirate=1)
@@ -47,7 +47,7 @@ OSDefineMetaClassAndStructors(Navi48DisplayNub, IOService)
 
 // ---- state (one nub per boot; never withdrawn) ------------------------------------------------------------------------------------------------------------------------------------------
 namespace {
-constexpr unsigned   kNubs = 2;        // 0.0.658: slot 0 = display index 1 (the monitor B), slot 1 = display index 2 (the monitor A): slot = index - 1
+constexpr unsigned   kNubs = 2;        // Slot 0 = display index 1 (the monitor B), slot 1 = display index 2 (the monitor A): slot = index - 1
 bool gTrialLifetimeHeld=false; // explicit trial boot: retain owner/provider until reboot
 IOLock              *gLock;            // created on first use; held across a whole fbpublish (serialises two callers, of either instance)
 Navi48DisplayNub    *gNub[kNubs];      // our reference while the nub lives
@@ -81,7 +81,7 @@ bool fb2_latched_on() {
 	if (l == 0u) {
 		uint32_t v = 0;
 		bool present = PE_parse_boot_argn("navi48-fb2", &v, sizeof(v));
-		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step publishes its second display
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // The RX 9060 XT desktop step publishes its second display
 		OSCompareAndSwap(0u, n48fb::fb2_on(present, v) ? 2u : 1u, &gFb2Latch);
 		l = gFb2Latch;
 		FBLOG("boot-arg navi48-fb2 %s: fbpublish is %s for this boot", present ? (v == 1u ? "=1" : "present but not 1") : "absent", l == 2u ? "ENABLED" : "OFF");
@@ -107,7 +107,7 @@ int op_power(void *nub, uint32_t state) {
 	FBLOG("framebuffer power state %u recorded (M5: no hardware action; the monitor B keeps its last image)", state);
 	return 0;
 }
-volatile uint32_t gAuxHdr = 0;   // 0.1.154: the aux kext answers HDR10 twin rows (aux 0.0.24 says N48_DTR_AUX_HDR before it asks the list)
+volatile uint32_t gAuxHdr = 0;   // The aux kext answers HDR10 twin rows (aux 0.0.24 says N48_DTR_AUX_HDR before it asks the list)
 void op_trace(uint32_t ev, uint64_t a, uint64_t b) {
 	if (ev == N48_DTR_AUX_HDR) __atomic_store_n(&gAuxHdr, a == 1u ? 1u : 0u, __ATOMIC_RELEASE);
 	FBLOG("framebuffer trace: event %u a %#llx b %#llx", ev, (unsigned long long)a, (unsigned long long)b);
@@ -152,7 +152,7 @@ const N48DispOps gRatesOps={
 
 // ---- 865 (C3 S2c): the ABI-4 table of the SECOND DisplayPort display (index 2 while the second link is up). An aux kext >= 0.0.10 asks "n48.disp.ops4" first;
 // an older aux never asks and keeps getting gDispOps through the old symbol (mode 1 only), exactly as before.
-bool dp2_nub(void *nub) { return nub != nullptr && nub == (void *)gNub[1] && __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) != 0u && n48dcn::dp2SlotNub(); }      // 0.1.111: or the adopted HdmiC display
+bool dp2_nub(void *nub) { return nub != nullptr && nub == (void *)gNub[1] && __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) != 0u && n48dcn::dp2SlotNub(); }      // Or the adopted HdmiC display
 static int op4_mode_at_fixed(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	if (!dp2_nub(nub) || !out) return -1;
 	const uint32_t seq = n48dcn::dp2LiveSeq();                       // 917: never a row of a table that is being replaced
@@ -261,7 +261,7 @@ static int op4_set_mode_base(void *nub, uint32_t mode, uint32_t *now) {
 }
 static int op4_mode_state_base(void *nub, uint32_t *now, uint32_t *flags) {
 	const int rc = op4_mode_state_fixed(nub, now, flags);
-	if (rc == 0 && now && *now && n48dcn::dp2VrrWanted() && dp2_vrr_has(nub, *now, nullptr)) *now |= n48vrredid::kRowBit;   // 0.1.149: what macOS selected
+	if (rc == 0 && now && *now && n48dcn::dp2VrrWanted() && dp2_vrr_has(nub, *now, nullptr)) *now |= n48vrredid::kRowBit;   // What macOS selected
 	return rc;
 }
 // ---- 0.1.154: HDR10 twin rows of the second DisplayPort display ------------------------------------------------------------------------------------------------------------------------------
@@ -337,7 +337,7 @@ int op5_watch(void *nub, N48DispWatchFn fn, void *ctx) {
 	FBLOG("second DisplayPort display: the aux framebuffer %s its connect-change watcher (ABI 5)", fn ? "registered" : "withdrew");
 	return 0;
 }
-// 0.1.133: the hardware cursor of the second DisplayPort display (dcn/navi48_dp2_cursor.inc); only this nub's, only this table's
+// The hardware cursor of the second DisplayPort display (dcn/navi48_dp2_cursor.inc); only this nub's, only this table's
 int op6_cursor(void *nub, const N48DispCursor *c) {
 	if (!dp2_nub(nub) || !c) return -1;
 	return n48dcn::dp2Cursor(c);
@@ -347,7 +347,7 @@ const N48DispOps4 gDp2Ops4 = {
 	op_snapshot, op_power, op_trace, op4_mode_at, op4_set_mode, op4_mode_state, op4_edid_block, op5_conn_state, op5_watch, op6_cursor
 };
 
-#include "dcn/navi48_hdmic_hidpi.inc"   // 0.1.105: HDMI second monitors (RX 9060 XT PHY C, RX 9070 XT monitor B): drawing sizes (HiDPI)
+#include "dcn/navi48_hdmic_hidpi.inc"   // HDMI second monitors (RX 9060 XT PHY C, RX 9070 XT monitor B): drawing sizes (HiDPI)
 // HDMI40-BEGIN
 #include "dcn/navi48_hdmiedid_nub.inc"
 
@@ -385,10 +385,10 @@ void n48fb_dp2_snap_update(const uint8_t edid[256], uint32_t edidLen, uint32_t r
 	if (!edid || (edidLen != 128u && edidLen != 256u) || __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) == 0u) return;
 	memcpy(gSnap[1].edid, edid, 256u);
 	gSnap[1].edidLen = edidLen; gSnap[1].refresh1616 = refresh1616; gSnap[1].pixHz = pixHz;
-	n48dcn::dp2HdrWant(false, nullptr);   // 0.1.154: another display starts in SDR (macOS selects its HDR10 row again if it wants)
+	n48dcn::dp2HdrWant(false, nullptr);   // Another display starts in SDR (macOS selects its HDR10 row again if it wants)
 	FBLOG("second DisplayPort display: the snapshot now carries another display (EDID %u bytes, mode 1 refresh %#x, %llu Hz pixel clock); the plane is unchanged", edidLen, refresh1616, (unsigned long long)pixHz);
 }
-bool n48fb_nub_exists_idx(uint32_t index) { return index >= 1u && index <= kNubs && __atomic_load_n(&gExists[index - 1u], __ATOMIC_ACQUIRE) != 0u; }      // 0.0.658: the nub of ONE display index
+bool n48fb_nub_exists_idx(uint32_t index) { return index >= 1u && index <= kNubs && __atomic_load_n(&gExists[index - 1u], __ATOMIC_ACQUIRE) != 0u; }      // The nub of ONE display index
 bool n48fb_nub_exists(void) { return n48fb_nub_exists_idx(N48_DISP_INDEX) || n48fb_nub_exists_idx(N48_DISPA_INDEX); }                                         // ANY display nub (the interlocks: pipeadopt, pipearm 1, the Metal publish)
 
 // ---- the verb ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -401,7 +401,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 	IOLockLock(gLock);
 	uint32_t st;
 	Navi48DisplayNub *nub = nullptr;
-	// 0.0.658: the argument is the disp2 INSTANCE; ONE table (n48disp_geom_for_index) gives its display index, OTG, DDC line and mode. A bad argument leaves index 0 / no geometry and is refused by pre_verdict before anything is used.
+	// The argument is the disp2 INSTANCE; ONE table (n48disp_geom_for_index) gives its display index, OTG, DDC line and mode. A bad argument leaves index 0 / no geometry and is refused by pre_verdict before anything is used.
 	const uint32_t inst = n48fb::inst_of_arg(arg), index = n48fb::index_of_arg(arg);
 	N48DispGeom geom;
 	bzero(&geom, sizeof geom);
@@ -421,8 +421,8 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		pre.held = v.held; pre.pinned = v.pinned; pre.devOk = v.devOk;
 		pre.pipeAdopted = n48disp_pipe_adopted();
 		pre.wsOpen = amdgpu::n1c_ws_is_open();
-		pre.metalNub = n48metal_nub_published();                         // 0.0.653: the Metal nub (and the accelerator behind it) was published earlier this boot
-		pre.m6 = n48m6_latched_on();                                     // 0.0.659 (M6 Stage 1a, R2): under navi48-m6 the three interlocks above are lifted (the routing guard replaces them)
+		pre.metalNub = n48metal_nub_published();                         // The Metal nub (and the accelerator behind it) was published earlier this boot
+		pre.m6 = n48m6_latched_on();                                     // (M6 Stage 1a, R2) under navi48-m6 the three interlocks above are lifted (the routing guard replaces them)
 		st = n48fb::pre_verdict(pre);
 		FBLOG("fbpublish %llu (instance %u -> display index %u, OTG%u, DDC line %u): arg %d latched %d nub %d held %d pinned %d dev %d pipe-adopted %d ws-open %d metal-nub %d -> %u (%s)", (unsigned long long)arg, inst, index, geom.otg, geom.ddcLine,
 		      (int)pre.argOk, (int)pre.latched, (int)pre.nubExists, (int)pre.held, (int)pre.pinned, (int)pre.devOk, (int)pre.pipeAdopted, (int)pre.wsOpen, (int)pre.metalNub, st, n48fb::status_name(st));
@@ -444,7 +444,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		uint8_t edid[256];
 		uint8_t *const prop = gPropScratch;
 		bzero(prop, 128u);
-		// 0.0.858 (C3 M-B2): instance 1 over the second DisplayPort link has no DDC (I2C) line. Block 0 is the framebuffer driver's own AUX read
+		// (C3 M-B2) instance 1 over the second DisplayPort link has no DDC (I2C) line. Block 0 is the framebuffer driver's own AUX read
 		// (EDID,AUX2); the extension block is NOT read (this kext's AUX engine is native-only): it is published as a ONE-block EDID (extension
 		// count 0, checksum adjusted, block 1 zero). The comparison with the property covers the 126 bytes before those two.
 		const bool dpSrc = index == N48_DISPA_INDEX && n48dcn::dp2LinkUp();
@@ -482,7 +482,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		if (index == N48_DISP_INDEX && n48dcn::hdmiEdidOn())
 			d.block0EqProp = d.propPresent && n48dcn::hdmiEdidMatchesBase(prop);
 // HDMI40-END
-		// 0.1.118: the HDMI row lists rows of other sizes on instance 1 (the RX 9060 XT's monitor on PHY C; the RX 9070 XT's HDMI row since 0.1.105): the aux
+		// The HDMI row lists rows of other sizes on instance 1 (the RX 9060 XT's monitor on PHY C; the RX 9070 XT's HDMI row since 0.1.105): the aux
 		// framebuffer takes such a row as an ordinary one only when its frame fits the aperture it was told (n48disp_mode4_ok), and it was told one frame of the
 		// plane's size, so every larger row was dropped (4 Dec 2026, 0.1.107: 7 of 9). The aperture is the plane's buffer A: its real length is told when it lies in BAR0.
 		if (haveGeom && inst == N48D2_INST_MONA) {
@@ -592,7 +592,7 @@ IOService *Navi48DisplayNub::framebufferOf(uint32_t index) {
 	return found;
 }
 
-IOService *Navi48DisplayNub::published() { return gNub[0] ? gNub[0] : gNub[1]; }      // 0.0.658: the first published nub (the monitor B's, else the monitor A's); NOT retained
+IOService *Navi48DisplayNub::published() { return gNub[0] ? gNub[0] : gNub[1]; }      // The first published nub (the monitor B's, else the monitor A's); NOT retained
 
 void Navi48DisplayNub::shutdown() {
 	if (!gLock) return;

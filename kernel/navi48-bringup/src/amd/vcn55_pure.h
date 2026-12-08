@@ -3,7 +3,7 @@
 #include <stdint.h>
 namespace n48vcn55 {
 enum Layout : uint32_t { Unknown, Hdmi165, Pipe1Dp165, OneDisplay, Hdmi60 };
-// 0.0.998: the second DisplayPort display (pipe 1) qualifies at ANY mode of the dp2 engine's table, not only 1920x1080 @ 165 Hz
+// The second DisplayPort display (pipe 1) qualifies at ANY mode of the dp2 engine's table, not only 1920x1080 @ 165 Hz
 // (raster 2080 x 1136): `pix1` = the pixel clock in Hz of the mode the engine says is scanning this raster (0 = it knows none).
 // The bound is the proven mode's clock: a slower pipe 1 asks less of DCFCLK during the VCN window than the 165 Hz one the bracket
 // was proven with; a faster one stays refused. The plane stays 1920 x 1080 (the bracket's plane checks are unchanged).

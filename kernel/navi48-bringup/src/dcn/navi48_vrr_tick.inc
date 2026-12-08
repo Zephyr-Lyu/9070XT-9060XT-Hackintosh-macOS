@@ -1,4 +1,4 @@
-// 0.1.149: the VRR decision for every DisplayPort monitor, on its own 500 ms tick (the DP-want tick runs only for the qualified monitor's
+// The VRR decision for every DisplayPort monitor, on its own 500 ms tick (the DP-want tick runs only for the qualified monitor's
 // rate rounds and may end for a boot). Included inside n48dcn after the second display's and the foreign monitor's engines, whose state it
 // reads; the hardware steps are navi48_vrr.inc's.
 //   OTG0, the main display, whichever monitor it is: macOS's answer comes from RDNA4FB (Navi48DpVrr.h). The qualified monitor's link must be
@@ -62,13 +62,13 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	if (gDcn.dev && gDcn.armed && amdgpu::native_s1b_state().gate == n48native::kGateOn) {
 		__atomic_store_n(&gVrrProg, 1u, __ATOMIC_SEQ_CST);
-		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); }   // 0.1.154: hdr2Look = the second display's HDR packet
+		if (vrrQuiet()) { ++gVrrLooks; vrrLookMain(); vrrLookDp2(); hdr2Look(); }   // Hdr2Look = the second display's HDR packet
 		else { ++gVrrBusyLooks;    // an operation holds the display: it turns the ranges off itself; next look
-			if (hdr2InsideVideoHold()) hdr2Look(); }   // 0.1.154: the holder is the video engine: the second display's HDR packet still follows macOS
+			if (hdr2InsideVideoHold()) hdr2Look(); }   // The holder is the video engine: the second display's HDR packet still follows macOS
 		__atomic_store_n(&gVrrProg, 0u, __ATOMIC_SEQ_CST);
-		// 0.1.154: HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the
+		// HDR on a foreign main monitor. The DP-want tick (the qualified monitor's) may end for a boot; this one never does. Outside the
 		// VRR bracket: the HDR look takes the display operation lock itself and decides "stable" from the foreign rate engine's state.
-		// 0.1.158: also when the DP-want tick was never armed for this boot (three displays: no rate round; the rates switched off): without it nobody
+		// Also when the DP-want tick was never armed for this boot (three displays: no rate round; the rates switched off): without it nobody
 		// looked at the main display's HDR wish at all (no packet on, none off). The link is the boot link there, which the look counts as stable.
 		if ((dpMainForeign() || !__atomic_load_n(&gDpWantArmed, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
 	}

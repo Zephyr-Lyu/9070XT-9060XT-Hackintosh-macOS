@@ -18,7 +18,7 @@
 // ===========================================================================
 //  1. DriverKit members removed. `IOBufferMemoryDescriptor *x_buf` +
 //     `IODMACommand *x_dma` pairs become one `amdgpu::SysMem x_sys` each
-//     (PORTING.md rule 2). No <DriverKit/…> includes anywhere.
+// . No <DriverKit/…> includes anywhere.
 //
 //  2. `*_bus` now means "GART MC address", not "DART iova". The reference
 //     ran on Apple Silicon where IODMACommand::PrepareForDMA handed back a
@@ -673,7 +673,7 @@ kern_return_t cp_hqd_program(const DeviceContext &dev, CPContext &cp);
 // Read, log and (where needed) program the RS64 instruction- and
 // data-cache base registers for PFP, ME and MEC.
 //
-// Hardware finding (build 0.0.14): with PRGRM_CNTR_START programmed, the
+// Hardware finding: with PRGRM_CNTR_START programmed, the
 // PFP/ME start and immediately fault — GCVM fault status 0x0d33, client 6
 // (CPG), walker+mapping error on a read, four IH fault IVs all at VA page
 // 0, and the CP re-halts itself (CP_ME_CNTL 0x0100a000 -> 0x1500a000,

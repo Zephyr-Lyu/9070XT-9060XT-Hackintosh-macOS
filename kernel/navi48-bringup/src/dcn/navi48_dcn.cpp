@@ -27,13 +27,13 @@
 //
 // VCN43-BEGIN
 #include "../amd/vcn_runtime.h"
-#include "../amd/card_profile.h"   // 0.1.73: amdgpu::tester_desktop()
+#include "../amd/card_profile.h"   // Amdgpu::tester_desktop()
 // VCN43-END
 // HDMI47-BEGIN
 #include "navi48_hdmiretime.h"
 // HDMI47-END
 #include "navi48_dcn.hpp"
-#include "../Navi48MainRates.h"   // 0.1.5
+#include "../Navi48MainRates.h"
 // HDMI40-BEGIN
 #include "navi48_hdmiedid.hpp"
 #include "navi48_hdmiedid_flow.h"
@@ -54,41 +54,41 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/graphics/IOFramebuffer.h> // read-only same-PCI boot cursor prerequisite
 #include <kern/clock.h>
-#include <kern/thread.h>            // build 0.0.603: kernel_thread_start, the scanout watchdog (the kext's established out-of-lock deferral)
+#include <kern/thread.h>            // kernel_thread_start, the scanout watchdog (the kext's established out-of-lock deferral)
 #include <libkern/OSAtomic.h>
-#include <pexpert/pexpert.h>         // build 0.0.607: PE_parse_boot_argn (navi48-row120)
+#include <pexpert/pexpert.h>         // PE_parse_boot_argn (navi48-row120)
 #include "amd/navi48_dp_shared_clock_binding.h"
 #include "amd/navi48_dp_dto_io.hpp"
 #include "navi48_dp_abort.h"
 #include "amd/smu_dp_thermal_api.h"
 #include "navi48_dp160_coordinator.h"
-#include "amd/smu_dal.h"            // build 0.0.605: amdgpu::dal_busy() - the mode trial and the DAL step refuse each other
-#include "amd/native_s1b.h"         // build 0.0.603: native_s1b_state() - the scanout path exists on native boots only
-#include "amd/native_s1c.h"         // build 0.0.635 (M4c): amdgpu::n1c_d2_alloc / n1c_d2_free - the two monitor B scanout buffers, allocated and freed under the native client lock
-#include "Navi48NativeABI.h"        // build 0.0.603: n48n_scan_query / n48n_scan_status (filled here)
+#include "amd/smu_dal.h"            // Amdgpu::dal_busy() - the mode trial and the DAL step refuse each other
+#include "amd/native_s1b.h"         // native_s1b_state() - the scanout path exists on native boots only
+#include "amd/native_s1c.h"         // (M4c) amdgpu::n1c_d2_alloc / n1c_d2_free - the two monitor B scanout buffers, allocated and freed under the native client lock
+#include "Navi48NativeABI.h"        // N48n_scan_query / n48n_scan_status (filled here)
 #include "navi48_dp_scan_hold.h"
-#include "navi48_dp160_rounds.h"   // 0.0.827 (D1b-2): the round re-arm rules (pure)
+#include "navi48_dp160_rounds.h"   // (D1b-2) the round re-arm rules (pure)
 #include "navi48_dp_pair_runtime.h"
 #include "navi48_dp_scan_return.h"
 #include "../Navi48FbWriters.h"
 #include "../Navi48DpCursor.h"
 #include "../Navi48DpMode.h"
 #include "../Navi48DpMode2.h"
-#include "../Navi48DpWant.h"         // 0.0.834 (A1b): the mode macOS selected -> return / round
+#include "../Navi48DpWant.h"         // (A1b) the mode macOS selected -> return / round
 #include <kern/thread_call.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSSymbol.h>
 extern bool navi48_legacy_scanout_mapping_issued();
 #include "navi48_hdmi_vbl_clock.h"       // roadmap-4k160 794
 #include "../Navi48DpTimingKeys.h"         // roadmap-4k160 795
-#include "navi48_dp_linktest_pure.h"     // 0.0.673: the DP 4K120 link test (navi48_dp_linktest.inc)
+#include "navi48_dp_linktest_pure.h"     // The DP 4K120 link test (navi48_dp_linktest.inc)
 #include "navi48_dp120_coordinator.h"
 #include "navi48_dp_clock_probe.h" // 699: isolated pre-pause clock-only diagnostic
 #include "navi48_dp_dsc_preflight.h"
 #include "dcn41_dp_profile60.h"
-#include "dcn41_dp_hdr.h"          // 0.0.994: HDR static metadata SDP
-#include "Navi48DpHdr.h"           // 0.0.994: RDNA4FB's HDR answer
-#include "Navi48DpVrr.h"           // 0.1.148: RDNA4FB's Variable-mode answer
+#include "dcn41_dp_hdr.h"          // HDR static metadata SDP
+#include "Navi48DpHdr.h"           // RDNA4FB's HDR answer
+#include "Navi48DpVrr.h"           // RDNA4FB's Variable-mode answer
 #include "../Navi48UserClientABI.h"
 #include "../Navi48DmubPsp.h"    // 851 (N3): the boot transition calls D2 / D3 itself
 #include "../Navi48DmubBoot.h"
@@ -96,28 +96,28 @@ extern "C" {
 #include "dcn41_dp_secondary.h"   // 852 (H2): the mode-switch profiles' second-display rows
 }
 // 869: the headers below are C++ (namespaces, templates); 853 .. 868 had them inside the block above by accident (harmless then: inline functions only)
-#include "navi48_dp2_pure.h"   // 0.0.853 (C3, M-A): the pure half of the second DisplayPort link (+ ../Navi48Dp2ABI.h)
-#include "navi48_dp2_rate_pure.h"   // 0.0.864 (C3 S2b): the step list of a refresh-rate change of the second DisplayPort display
-#include "navi48_main_depth_pure.h"   // 0.1.116: what the main display's link carries at the stream's real depth
-#include "navi48_dp2_hotplug_pure.h"   // 0.0.866: the hot-plug watcher's decisions
-#include "navi48_dp2_modes_pure.h"   // 0.0.869 (S3b): the second display's mode table from its EDID
-#include "navi48_mainmove_pure.h"   // 0.0.877 (H-B)
-#include "navi48_dp2_live_pure.h"   // 0.0.917 (live swap, stage L2)
+#include "navi48_dp2_pure.h"   // (C3, M-A) the pure half of the second DisplayPort link (+ ../Navi48Dp2ABI.h)
+#include "navi48_dp2_rate_pure.h"   // (C3 S2b) the step list of a refresh-rate change of the second DisplayPort display
+#include "navi48_main_depth_pure.h"   // What the main display's link carries at the stream's real depth
+#include "navi48_dp2_hotplug_pure.h"   // The hot-plug watcher's decisions
+#include "navi48_dp2_modes_pure.h"   // (S3b) the second display's mode table from its EDID
+#include "navi48_mainmove_pure.h"   // H-B
+#include "navi48_dp2_live_pure.h"   // live swap, stage L2
 #include "navi48_dp2_idle_pure.h"      // hp1: the second display's slot without a display at boot
 #include "navi48_dp2_hdmi_pure.h"     // hp2: the slot's HDMI row
 #include "navi48_dp2_hdmi_rate_pure.h" // hp3: its rate change
-#include "navi48_dp2_hdmic_pure.h"     // 0.1.111: the HdmiC adoption
+#include "navi48_dp2_hdmic_pure.h"     // The HdmiC adoption
 #include "navi48_hpd_observe_pure.h"   // hp1: the hot-plug lines of all four connectors, observed (ring log + Navi48,HotplugSeen)
-#include "n48dml.h"   // 0.0.868 (S3a): the display model (../dml), plain C behind extern "C"
+#include "n48dml.h"   // (S3a) the display model (../dml), plain C behind extern "C"
 #include "../Navi48AuxOwner.h"
-#include "edidaux.hpp"          // 0.0.863 (C3 S2): RDNA4FB's E-DDC session over DP AUX (pure), used for the second link's EDID
-#include "navi48_coldplan_table.h"   // 0.1.24: the recorded cold plan (navi48_coldlight.inc)
-#include "navi48_bootcap.h"          // 0.1.24: the boot capture the cold light reads
-#include "navi48_scanout_pure.h"    // build 0.0.603: the decisions (host-tested)
-#include "amd/native_disp_pure.h"     // 0.0.618 (V1): vbl_period_ns / vbl_delay_ns (the vblank timing sample)
-#include "amd/native_disp.h"          // 0.0.659 (M6): n48m6_latched_on (the scan_query flag)
-#include "navi48_modetrial_pure.h"   // build 0.0.605 (native S2d): the timed mode trial - decisions AND sequences, host-tested through a Hw interface
-#include "Navi48DisplayOps.h"          // build 0.0.652 (M5): the monitor B's mode constants (fbEdid reads blocks 0 and 1 over DDC line 3)
+#include "edidaux.hpp"          // (C3 S2) RDNA4FB's E-DDC session over DP AUX (pure), used for the second link's EDID
+#include "navi48_coldplan_table.h"   // The recorded cold plan (navi48_coldlight.inc)
+#include "navi48_bootcap.h"          // The boot capture the cold light reads
+#include "navi48_scanout_pure.h"    // The decisions (host-tested)
+#include "amd/native_disp_pure.h"     // (V1) vbl_period_ns / vbl_delay_ns (the vblank timing sample)
+#include "amd/native_disp.h"          // N48m6_latched_on (the scan_query flag)
+#include "navi48_modetrial_pure.h"   // (native S2d) the timed mode trial - decisions AND sequences, host-tested through a Hw interface
+#include "Navi48DisplayOps.h"          // The monitor B's mode constants (fbEdid reads blocks 0 and 1 over DDC line 3)
 
 extern "C" {
 #include "dcn41.h"
@@ -125,10 +125,10 @@ extern "C" {
 #include "dcn41_otg_timing.h"
 #include "dcn41_modes.h"      // build 0.0.514 B2: the sink's EDID timings (pixel clock, porches) for liveRaster
 }
-#include "navi48_liveraster.h"   // build 0.0.515: the read-only raster device (no bind dependency)
-#include "navi48_dispread_flow.h"   // build 0.0.622 (M1): the sequences of ddcread / dmubring / dispcensus (host-tested over fake engines)
-#include "navi48_dmubcmd_flow.h"     // build 0.0.625 (M2/M3): the sequences of dmubsend / dmubmode / dmubctx (host-tested over a fake DMUB)
-#include "navi48_scanx_flow.h"       // build 0.0.661 (M6 Stage 1b): the sequences of instance 2's scanout (host-tested over a fake HUBP2)
+#include "navi48_liveraster.h"   // The read-only raster device (no bind dependency)
+#include "navi48_dispread_flow.h"   // The sequences of ddcread / dmubring / dispcensus (host-tested over fake engines)
+#include "navi48_dmubcmd_flow.h"     // (M2/M3) the sequences of dmubsend / dmubmode / dmubctx (host-tested over a fake DMUB)
+#include "navi48_scanx_flow.h"       // (M6 Stage 1b) the sequences of instance 2's scanout (host-tested over a fake HUBP2)
 #include "navi48_hdmi_lease.h"
 #include "navi48_hdmi_dmub.h"
 #include "navi48_hdmi_measure.h"
@@ -144,13 +144,13 @@ extern "C" {
 #include "../Navi48ThermalABI.h"   // roadmap-4k160 885: the temperature / fan reading (selector 35)
 #include "navi48_pstate_watch.h"        // roadmap-4k160 E5: read-only p-state/DMUB/mailbox watch
 #include "navi48_dp_dto_io.hpp"         // roadmap-4k160: n48shared::Registers readback
-#include "navi48_ufclear_pure.h"      // 0.0.665: verb 109 `ufclear` (the OPTC underflow clear strobe, ODM0 / ODM2 only)
-#include "navi48_disp2_flow.h"       // build 0.0.631 (M4d): the sequence of `disp2 timing|connect|off|status` (host-tested over a register-file model with the real allowlist)
+#include "navi48_ufclear_pure.h"      // Verb 109 `ufclear` (the OPTC underflow clear strobe, ODM0 / ODM2 only)
+#include "navi48_disp2_flow.h"       // (M4d) the sequence of `disp2 timing|connect|off|status` (host-tested over a register-file model with the real allowlist)
 extern "C" {
-#include "dcn41_dmub.h"             // build 0.0.622: dcn41_dmub_probe (reads only)
+#include "dcn41_dmub.h"             // Dcn41_dmub_probe (reads only)
 }
 
-IOService *navi48_bringup_service(void);   // 0.1.137: Navi48Bringup.cpp (cursorCmRoundBegin publishes Navi48,CursorCmHold)
+IOService *navi48_bringup_service(void);   // Navi48Bringup.cpp (cursorCmRoundBegin publishes Navi48,CursorCmHold)
 namespace {
 // Admission only: no engine lock is held by this barrier. Never exposed to user selectors.
 n48hdmilease::Gate gHdmiLease;
@@ -277,17 +277,17 @@ ScanState gScan;
 // its own quick refusals) or gScanFmtBootHold (the boot's first transition may start) every Present is ACCEPTED but scanned as format 8; a
 // 10-bit frame then shows wrong colours for that time, nothing is refused (a refusal after the copy fails the producer closed). When the
 // holds end, the plane(s) take the format of the last Present again (gScanFmtLast), so a static desktop is right again without a new frame.
-uint32_t gScanFmtHold = 0, gScanFmtBootHold = 1, gScanFmtLast = 8;   // 0.1.138: the boot hold starts ON (see scanFmtBootHold)
-// 0.1.138 (10-bit desktop in SDR): gScanFmtPreHold = a rate operation is about to take the format hold while a 10-bit frame is on the screen; the
-// bundle (Metal 277) asks before every 10-bit DP copy (scanSlotFormat word 0x200) and copies ARGB8888 while any hold or the pre-hold is up, so
+uint32_t gScanFmtHold = 0, gScanFmtBootHold = 1, gScanFmtLast = 8;   // The boot hold starts ON (see scanFmtBootHold)
+// (10-bit desktop in SDR) gScanFmtPreHold = a rate operation is about to take the format hold while a 10-bit frame is on the screen; the
+// bundle asks before every 10-bit DP copy (scanSlotFormat word 0x200) and copies ARGB8888 while any hold or the pre-hold is up, so
 // the plane goes to 8 under an 8-bit frame (no wrong colours). gScanFmtBootQueryNs = the first such question of the boot (the boot hold's limit).
 uint32_t gScanFmtPreHold = 0;
-// 0.1.139: HDR vividness level (percent, 100 = identity) the bundle sent with selector 24 word 0x10000 | level; 0 = none (built-in default)
+// HDR vividness level (percent, 100 = identity) the bundle sent with selector 24 word 0x10000 | level; 0 = none (built-in default)
 uint32_t gHdrVividWant = 0;
-// 0.1.140: HDR brightness gain (percent of the PQ code value, 100 = none) from selector 24 word 0x20000 | gain; 0 = none (100)
+// HDR brightness gain (percent of the PQ code value, 100 = none) from selector 24 word 0x20000 | gain; 0 = none (100)
 uint32_t gHdrVividGain = 0;
 uint64_t gScanFmtBootQueryNs = 0;
-// 0.0.997: the format the bundle NOTED for each DP slot (scanSlotFormat: the Vulkan library's present calls cannot carry a flag, so the
+// The format the bundle NOTED for each DP slot (scanSlotFormat: the Vulkan library's present calls cannot carry a flag, so the
 // bundle says it in a call of its own before the Present; scan lock). gScanFmtDead: a plane did not take ARGB2101010 - 8 for the boot.
 uint8_t gScanSlotFmt[3] = { 8, 8, 8 };
 uint32_t gScanFmtDead = 0, gScanFmtMiss = 0, gScanFmtEver10 = 0;   // Ever10: a 10-bit Present was asked for in this boot (before it, 0.0.996's compare-only writes)
@@ -301,17 +301,17 @@ uint64_t gScanFmtSwitches = 0;
 // longest hold is one resync with its retry (~1 s). Everything that can contend for it (the watchdog, `dcnmode 0`, request_abort, the kext stop) only ever blocks briefly on it, in a context that may sleep.
 // The scanout lock is taken WITHOUT it (mt_plane_acquired);
 // scanAcquire reads gMt.busy with a plain atomic load under the scanout lock, so it never waits on gMtLock. The interrupt handler never touches either.
-// 0.0.609 (HELD mode, row 120): LOCK ORDER, all four of them (pinned by tests/native_s2d_test.cpp): the native client lock -> scan lock -> [nothing]; gMtLock is a LEAF and is never held together with the scan lock
+// (HELD mode, row 120) LOCK ORDER, all four of them (pinned by tests/native_s2d_test.cpp): the native client lock -> scan lock -> [nothing]; gMtLock is a LEAF and is never held together with the scan lock
 // (in either order) nor with the client lock; SmuSeq (the PMFW mailbox, taken by the clock hold's raise / release inside the amd layer) is never held with any of them, and the hold's raise / release run with NO lock held.
 // The hold runs on ONE kernel thread that is the trial thread (mt_hold_runner); its end goes through THE restore (restore_run), whose FIRST step (hold_begin_end -> mt_scan_release -> scan_restore) takes the scan
 // lock with no other lock held; only THEN does it take gMtLock for the timing restore. scanAcquire (scan lock held) reads the hold's atomic words only. The client's close takes the client lock -> scan lock (its own
 // plane restore), drops the scan lock, and then only stores atomic words (modeHoldSessionClosed): no DAL call, no sleep and no gMtLock anywhere under the client lock. No DAL / PMFW call is made under any of the locks.
 n48mt::State gMt;
 IOLock *gMtLock = nullptr;
-volatile uint32_t gMtHoldAlive = 0;   // 0.0.609: hold runner threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
+volatile uint32_t gMtHoldAlive = 0;   // Hold runner threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 volatile uint32_t gMtWdAlive = 0;   // watchdog threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 
-// build 0.0.515: the read-only raster device (navi48_liveraster.h), built by attach() at start().
+// The read-only raster device (navi48_liveraster.h), built by attach() at start().
 n48lr_ro gLr {};
 // Its read callback: a plain BAR5 read through the device context, no allowlist bookkeeping (it is not the armed layer).
 uint32_t lr_rreg(void *cookie, uint32_t abs_dword) {
@@ -325,14 +325,14 @@ uint64_t now_ns() {
 	return ns;
 }
 
-// build 0.0.625: boot-arg navi48-dmubcmd=1 (default OFF) latches the three DMUB command verbs (95 / 96 / 97). Read and latched ONCE (attach() at start() reads it; the first verb call reads it if attach did not); first writer wins.
+// Boot-arg navi48-dmubcmd=1 (default OFF) latches the three DMUB command verbs (95 / 96 / 97). Read and latched ONCE (attach() at start() reads it; the first verb call reads it if attach did not); first writer wins.
 volatile uint32_t gDmLatch = N48DM_LATCH_UNSET;
 bool dm_latched_on() {
 	uint32_t l = __atomic_load_n(&gDmLatch, __ATOMIC_ACQUIRE);
 	if (l == N48DM_LATCH_UNSET) {
 		uint32_t v = 0;
 		bool present = PE_parse_boot_argn("navi48-dmubcmd", &v, sizeof(v));
-		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step (its HDMI second display needs the firmware commands)
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // The RX 9060 XT desktop step (its HDMI second display needs the firmware commands)
 		uint32_t unset = N48DM_LATCH_UNSET;
 		__atomic_compare_exchange_n(&gDmLatch, &unset, n48dm_latch_value(present ? 1 : 0, v), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 		l = __atomic_load_n(&gDmLatch, __ATOMIC_ACQUIRE);
@@ -341,14 +341,14 @@ bool dm_latched_on() {
 	return n48dm_latch_is_on(l);
 }
 
-// build 0.0.631: boot-arg navi48-disp2=1 (default OFF) latches verb 98 `disp2` (the second-display test pattern, stage M4d). Same shape as the dmubcmd latch: read once, first writer wins.
+// Boot-arg navi48-disp2=1 (default OFF) latches verb 98 `disp2` (the second-display test pattern, stage M4d). Same shape as the dmubcmd latch: read once, first writer wins.
 volatile uint32_t gD2Latch = N48D2_LATCH_UNSET;
 bool d2_latched_on() {
 	uint32_t l = __atomic_load_n(&gD2Latch, __ATOMIC_ACQUIRE);
 	if (l == N48D2_LATCH_UNSET) {
 		uint32_t v = 0;
 		bool present = PE_parse_boot_argn("navi48-disp2", &v, sizeof(v));
-		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // 0.1.73: the RX 9060 XT desktop step (verb 98 brings its HDMI second display up)
+		if (amdgpu::tester_desktop()) { present = true; v = 1u; }   // The RX 9060 XT desktop step (verb 98 brings its HDMI second display up)
 		uint32_t unset = N48D2_LATCH_UNSET;
 		__atomic_compare_exchange_n(&gD2Latch, &unset, n48d2_latch_value(present ? 1 : 0, v), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 		l = __atomic_load_n(&gD2Latch, __ATOMIC_ACQUIRE);
@@ -362,7 +362,7 @@ bool d2_latched_on() {
 
 uint32_t dcn_rreg(void *cookie, uint32_t abs_dword) {
 	auto *s = static_cast<DcnState *>(cookie);
-	if (!s || !s->dev || !s->dev->rmmio) return 0xFFFFFFFFu;   // 0.1.94: the display layer is not bound (bind() never ran): no register, never a fault
+	if (!s || !s->dev || !s->dev->rmmio) return 0xFFFFFFFFu;   // The display layer is not bound (bind() never ran): no register, never a fault
 	dcn41_allow_note_read(&s->allow);
 	return amdgpu::RREG32(*s->dev, abs_dword);
 }
@@ -403,7 +403,7 @@ void pstateWatch(const char *tag, uint64_t arg) {
 
 void dcn_wreg(void *cookie, uint32_t abs_dword, uint32_t value) {
 	auto *s = static_cast<DcnState *>(cookie);
-	if (!s || !s->dev || !s->dev->rmmio) return;   // 0.1.94: not bound: nothing is written
+	if (!s || !s->dev || !s->dev->rmmio) return;   // Not bound: nothing is written
 	if (!dcn41_allow_write(&s->allow, abs_dword, value, s->tag)) {
 		const char *why = nullptr;
 		const int reason = dcn41_allow_classify(abs_dword, s->allow.mmio_dwords, nullptr, &why);
@@ -436,10 +436,10 @@ int lit_otg() {
 }  // namespace
 
 namespace n48dcn {
-#include "navi48_vrr.inc"   // 0.1.145: selector 37, variable refresh experiment on OTG0
+#include "navi48_vrr.inc"   // Selector 37, variable refresh experiment on OTG0
 #include "navi48_first_fault.inc"
 
-// build 0.0.515: NO bind dependency. 0.0.514 went through lit_otg(), which answers -1 unless
+// NO bind dependency. 0.0.514 went through lit_otg(), which answers -1 unless
 // gDcn.armed (set only by bind, i.e. only after a DCN verb 74-77 ran), so a native-1440p boot's first LINKCFG reply used the CEA
 // fallback. The raster now comes from the READ-ONLY device attach() built at start() (navi48_liveraster.h: its write callback
 // writes nothing; the two readers read OTG_CONTROL, OTG_H/V_BLANK_START_END and OTG_H/V_TOTAL only). Same reads, same answers.
@@ -448,14 +448,14 @@ uint32_t liveRaster(uint32_t *hAct, uint32_t *vAct, uint32_t *hTot, uint32_t *vT
 	return n48lr_live(&gLr, hAct, vAct, hTot, vTot, hFront, hSync, vFront, vSync, pixelClockHz);
 }
 
-// build 0.0.542: `accel scanout full`'s display read - the read-only device only (never gDcn, never a write).
+// `accel scanout full`'s display read - the read-only device only (never gDcn, never a write).
 uint32_t roScanSurface(n48_sf_dcn *s) { return n48lr_scan_surface(&gLr, s); }
 
-// build 0.0.515: the read-only raster device, built ONCE at start() - no register I/O (dcn41_dev_init only checks its
+// The read-only raster device, built ONCE at start() - no register I/O (dcn41_dev_init only checks its
 // arguments) - from the same device context and IP-discovery DMU bases bind() uses. Nothing here arms the display layer.
 void attach(Navi48Bringup *owner) {
-	(void)dm_latched_on();                                   // 0.0.625: latch navi48-dmubcmd at start (no register, no memory touched)
-	(void)d2_latched_on();                                   // 0.0.631: latch navi48-disp2 at start (no register, no memory touched)
+	(void)dm_latched_on();                                   // Latch navi48-dmubcmd at start (no register, no memory touched)
+	(void)d2_latched_on();                                   // Latch navi48-disp2 at start (no register, no memory touched)
 	if (!owner || gLr.state != N48LR_NONE) return;
 	amdgpu::DeviceContext *dev = owner->deviceContext();
 	if (!dev || !dev->rmmio || dev->rmmioSize == 0) {
@@ -476,9 +476,9 @@ void attach(Navi48Bringup *owner) {
 }
 
 static uint32_t bind_locked(Navi48Bringup *owner);
-static void mt_golden_at_bind();                       // build 0.0.605: defined with the mode-trial glue at the end of this file
+static void mt_golden_at_bind();                       // Defined with the mode-trial glue at the end of this file
 static bool mt_emergency_restore(const char *why);     // ditto: `dcnmode 0` on a native boot restores the FULL golden set
-// build 0.0.603: bind() is serialised - the N48N selectors and the legacy accel verbs can both reach it concurrently on a native boot.
+// bind() is serialised - the N48N selectors and the legacy accel verbs can both reach it concurrently on a native boot.
 uint32_t bind(Navi48Bringup *owner) {
 	if (__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return 0;
 	static IOLock *bindLock = nullptr;
@@ -555,7 +555,7 @@ static uint32_t bind_locked(Navi48Bringup *owner) {
 	       "allowlist %u ranges / %u writable dwords (deny by default)",
 	       gDcn.seg[0], gDcn.seg[1], gDcn.seg[2], gDcn.seg[3], gDcn.seg[4], mmioDwords,
 	       dcn41_allow_range_count(), dcn41_allow_total_dwords());
-	// build 0.0.603 (S2a review MUST-FIX): on a NATIVE boot the golden timing copy is taken HERE, at bind - before any native
+	// (S2a review MUST-FIX) on a NATIVE boot the golden timing copy is taken HERE, at bind - before any native
 	// call can write a display register - so `dcnmode 0` (exempt from the native refusal) always restores the boot capture, not whatever
 	// the first dcnmode call happened to find. Reads only; a non-native boot takes it lazily in mode(), exactly as before.
 	if (!gDcn.goldenValid && amdgpu::native_s1b_state().gate == n48native::kGateOn) {
@@ -565,7 +565,7 @@ static uint32_t bind_locked(Navi48Bringup *owner) {
 			N48LOG("dcn: GOLDEN timing capture taken at bind on a native boot (OTG %d)", gOtg);
 		}
 	}
-	// build 0.0.605 (S2d review MUST-FIX): the FULL golden copy - every register a mode trial can write - is taken here on a native boot, read-only, before any native
+	// (S2d review MUST-FIX) the FULL golden copy - every register a mode trial can write - is taken here on a native boot, read-only, before any native
 	// call can write a display register. `dcnmode 0` and the trial's restore both put THIS copy back.
 	mt_golden_at_bind();
 	return 0;
@@ -791,7 +791,7 @@ uint32_t flip_prepare() {
 
 // ---- the IH path ----------------------------------------------------------------------
 
-// build 0.0.603: defined with the rest of the scanout code at the end of this file. Called with scan.active set; takes the scanout
+// Defined with the rest of the scanout code at the end of this file. Called with scan.active set; takes the scanout
 // lock, acknowledges the interrupt inside it, does the latch / storm bookkeeping. Returns true when it acknowledged (*ar = the status).
 static bool scanIrq(const struct dcn41_irq &irq, uint64_t nowNs, int *ar);
 void scanEscape(const char *why);     // the public functions below are declared in navi48_dcn.hpp; repeated here because ihEntry precedes them
@@ -846,7 +846,7 @@ bool ihEntry(uint32_t clientId, uint32_t srcId, uint32_t srcData0) {
 	// Acknowledge BEFORE anything else, as amdgpu_dm_irq_handler does (it calls
 	// dc_interrupt_ack first for every DCN source). The ack is a register write and goes
 	// through the allowlist like every other.
-	// build 0.0.603: while a native client holds the plane, the ack AND the scanout bookkeeping run under the scanout lock (the
+	// While a native client holds the plane, the ack AND the scanout bookkeeping run under the scanout lock (the
 	// ack is a read-modify-write of OTG_GLOBAL_SYNC_STATUS, which Acquire / restore also modify); otherwise exactly the old two lines.
 	int ar = 0;
 	if (__atomic_load_n(&gScan.active, __ATOMIC_ACQUIRE) == 0u || !scanIrq(irq, t, &ar)) {
@@ -863,7 +863,7 @@ bool ihEntry(uint32_t clientId, uint32_t srcId, uint32_t srcData0) {
 	}
 
 	// Storm guard: disable what we enabled rather than let it spin the work loop.
-	// build 0.0.603: not while a native client holds the plane - that path has the RATE guard (scanIrq), because the cumulative
+	// Not while a native client holds the plane - that path has the RATE guard (scanIrq), because the cumulative
 	// cap trips after ~28 minutes at 120 Hz.
 	if (gDcn.srcEnabled && !gDcn.stormTripped && __atomic_load_n(&gScan.active, __ATOMIC_ACQUIRE) == 0u &&
 	    gDcn.dceEntries - gDcn.entriesAtEnable > kDceStormCap) {
@@ -952,7 +952,7 @@ uint32_t state(uint64_t arg, uint64_t *out, unsigned outCount) {
 	       gDcn.srcEnabled ? "ENABLED" : "off", gDcn.srcKind, gDcn.srcInst,
 	       gDcn.stormTripped ? "TRIPPED" : "clear");
 
-	scanLogState();   // build 0.0.603: one line, and only when a native client has ever taken the plane
+	scanLogState();   // One line, and only when a native client has ever taken the plane
 
 	if (arg == 1) {
 		// The allowlist, exercised against this card's own addresses, in the kernel.
@@ -1137,7 +1137,7 @@ uint32_t flip(uint64_t arg, uint64_t *out, unsigned outCount) {
 		// Restore only. If we never prepared, there is nothing of ours on screen; still read the
 		// plane back so the caller can verify it.
 		if (gDcn.flipPrepared) flip_restore("explicit dcnflip 0");
-		// build 0.0.603: on a native boot the plane may belong to the N48N scanout path (which never sets flipPrepared): the same
+		// On a native boot the plane may belong to the N48N scanout path (which never sets flipPrepared): the same
 		// shared restore the client's Release / close / death and the watchdog run. A no-op unless a native client took the plane.
 		scanEscape("explicit dcnflip 0");
 		(void)dcn41_hubp_read_primary_addr(&gDcn.d, gDcn.flipHubp, &addrBack);
@@ -1359,7 +1359,7 @@ uint32_t mode(uint64_t arg, uint64_t *out, unsigned outCount) {
 		       gDcn.seg[2] + dcn41_timing_r_offset(i) + 0x80u * (uint32_t)otg, before.r[i]);
 
 	if (arg == 0u) {
-		// build 0.0.605: on a native boot the FULL golden set (every register a mode trial writes, taken at bind) is restored first - it also ends a running trial, which
+		// On a native boot the FULL golden set (every register a mode trial writes, taken at bind) is restored first - it also ends a running trial, which
 		// restores and answers ABORT. Then the timing capture is re-read, so the drift check below judges the machine as it is now. A non-native boot skips all of this.
 		if (mt_emergency_restore("dcnmode 0")) {
 			(void)dcn41_otg_read_timing(&gDcn.d, (uint32_t)otg, &before);
@@ -1599,7 +1599,7 @@ uint64_t fmAllowCounts(uint64_t *refused) {
 	return gDcn.allow.allowed;
 }
 
-// build 0.0.519: the A/B test's CRC witness. OTG0 only (fmFlip and fmFrameCount are HUBP0/OTG0), the
+// The A/B test's CRC witness. OTG0 only (fmFlip and fmFrameCount are HUBP0/OTG0), the
 // same crc_enable/crc_read/crc_disable dcnflip uses (: the CRC is taken at the timing generator over the active raster).
 int fmCrcBegin(const FmAdmission &admission) {
 	if (!admission) return DCN41_E_UNINIT;
@@ -1645,11 +1645,11 @@ static IOLock *scan_lock() {
 	return gScan.lock;
 }
 
-// 0.0.996 (HDR stage 3): the scanned format of the DP desktop plane(s). HUBPn DCSURF_SURFACE_CONFIG.SURFACE_PIXEL_FORMAT and the
+// (HDR stage 3) the scanned format of the DP desktop plane(s). HUBPn DCSURF_SURFACE_CONFIG.SURFACE_PIXEL_FORMAT and the
 // DPPn CNVC_SURFACE_PIXEL_FORMAT (Linux hubp2_program_pixel_format / dpp3_cnv_setup: ARGB8888 = 8, ARGB2101010 = 10; FORMAT_CONTROL is the
 // same for both). `pair`: pipes 0 and 3 (the 120/144/160 Hz ODM pair), else pipe 0 only (pipe 3's clock is off at 4K60). Caller holds the
 // scan lock. Returns true when every pipe reads back `want`.
-// 0.0.997: `force` writes even when the registers already read `want` (they may show the value in use while another one is pending).
+// `force` writes even when the registers already read `want` (they may show the value in use while another one is pending).
 static bool scan_fmt_sync_locked(uint32_t want, bool pair, const char *why, bool force = false) {
 	if ((want != 8u && want != 10u) || !gDcn.armed) return false;
 	const uint32_t pipes[2] = { 0u, 3u };
@@ -1677,19 +1677,19 @@ static bool scan_fmt_sync_locked(uint32_t want, bool pair, const char *why, bool
 	}
 	return ok;
 }
-// 0.0.996: the format a Present of `want` scans now (scan lock held): 8 while a hold is up. The caller records `want` in gScanFmtLast
+// The format a Present of `want` scans now (scan lock held): 8 while a hold is up. The caller records `want` in gScanFmtLast
 // only after its flip / submit succeeded (the resume must describe the buffer really on screen).
 static uint32_t scan_fmt_effective_locked(uint32_t want) {
-	if (__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE)) return 8u;   // 0.0.997
+	if (__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE)) return 8u;
 	return (__atomic_load_n(&gScanFmtHold, __ATOMIC_ACQUIRE) || __atomic_load_n(&gScanFmtBootHold, __ATOMIC_ACQUIRE)) ? 8u : want;
 }
-// 0.0.997: what a Present of `slot` asks for: 10 when the call itself says so (flags bit 0 / reserved0 bit 0, root tools) or the bundle
+// What a Present of `slot` asks for: 10 when the call itself says so (flags bit 0 / reserved0 bit 0, root tools) or the bundle
 // noted the slot as ARGB2101010; 8 otherwise and after the 10-bit path latched off.
 static uint32_t scan_slot_fmt_locked(uint32_t slot, bool flag10) {
 	if (__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE)) return 8u;
 	return (flag10 || (slot < 3u && gScanSlotFmt[slot] == 10u)) ? 10u : 8u;
 }
-// 0.0.997: a Present is NEVER refused for the format (a refused Present makes the bundle fail closed and the desktop is gone). A plane
+// A Present is NEVER refused for the format (a refused Present makes the bundle fail closed and the desktop is gone). A plane
 // that does not take ARGB2101010 latches the 10-bit path off for the boot and goes back to 8: wrong colours at worst, never no picture.
 // The verdict is taken over kFmtMissMax Presents in a row, not one read-back: should these double-buffered registers show the value in
 // use until the next VUPDATE, the first read-back after a write differs and the next Present finds 10.
@@ -1836,7 +1836,7 @@ static bool scanIrq(const struct dcn41_irq &irq, uint64_t nowNs, int *ar) {
 	}
 	if (irq.kind == DCN41_IRQ_VUPDATE_NO_LOCK && irq.inst == 0u) {
 		gScan.vupdates++;
-		vrr_vupdate_locked();   // 0.1.145
+		vrr_vupdate_locked();
 		if (!gScan.restoring && !scan_poll_locked(true)) n48scan::note_vupdate_no_latch(gScan.tbl);
 	}
 	IOLockUnlock(l);
@@ -1885,9 +1885,9 @@ static uint32_t scan_restore(const char *why, bool force, uint32_t expectGen, ui
 		return 0;
 	}
 	gScan.restoring = true;
-	(void)scan_fmt_sync_locked(8u, gScan.dpPair.live, "console restore", true);   // 0.0.996: the console buffer is ARGB8888
+	(void)scan_fmt_sync_locked(8u, gScan.dpPair.live, "console restore", true);   // The console buffer is ARGB8888
 	gScanFmtLast = 8u;
-	gScanSlotFmt[0] = gScanSlotFmt[1] = gScanSlotFmt[2] = 8u;   // 0.0.997: the bundle notes a 10-bit slot again before each of its Presents
+	gScanSlotFmt[0] = gScanSlotFmt[1] = gScanSlotFmt[2] = 8u;   // The bundle notes a 10-bit slot again before each of its Presents
 	const uint64_t consoleMc = gScan.consoleMc;
 	const uint64_t t0 = now_ns();
 	uint64_t pres = gScan.tbl.presents, lat = gScan.tbl.latched, rep = gScan.tbl.replaced, rpt = gScan.tbl.repeats;
@@ -1945,7 +1945,7 @@ static uint32_t scan_restore(const char *why, bool force, uint32_t expectGen, ui
 // Status counters honest when no interrupt arrives), restores after 5 s without a scanout call, and performs the restores the IRQ handler
 // requests. It ends when its acquisition ends. (The pattern is the kext's other pollers: kernel_thread_start, IOSleep, fall off the end.)
 static bool dpCursorPoll(uint32_t generation); // paired cursor consumer; runs without gScan.lock
-// 0.1.41 (S3 resume): the scan watchdogs stand still from the sleep notice to the end of the resume. Their polls read registers that are
+// (S3 resume) the scan watchdogs stand still from the sleep notice to the end of the resume. Their polls read registers that are
 // fenced or reset meanwhile (a live pair would be declared faulted: sticky), and their 5 s idle rule would hand the display back to the
 // console while the sessions wait at the door. scanS3Hold(false) stamps every activity clock before the polls run again.
 static volatile uint32_t gScanS3Hold;
@@ -2227,7 +2227,7 @@ uint32_t scanDpPrivateHealthMask(uint32_t generation,uint32_t lease){
 uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,uint64_t out[3],uint32_t fmt){
  if(!out||slot>=3||(fmt!=0u&&fmt!=8u&&fmt!=10u))return n48scan::kBadArg;
  IOLock*l=gScan.lock;if(!l)return n48scan::kNotReady;IOLockLock(l);
- const uint32_t reqFmt=scan_slot_fmt_locked(slot,fmt==10u);fmt=scan_fmt_effective_locked(reqFmt);   // 0.0.997: the slot's noted format   // 0.0.996: 8 while a rate-engine hold is up (accepted, never refused)
+ const uint32_t reqFmt=scan_slot_fmt_locked(slot,fmt==10u);fmt=scan_fmt_effective_locked(reqFmt);   // The slot's noted format   // 0.0.996: 8 while a rate-engine hold is up (accepted, never refused)
  uint32_t rc=n48scan::kNotReady;
  if(gDcn.armed&&gScan.acquired&&gScan.dpPrivateTable&&!gScan.dpOriginal.returning&&generation==gScan.gen&&generation==gScan.dpHold.generation&&
     lease==gScan.dpLeaseToken&&gScan.dpPair.live&&gScan.dpHold.held&&gScan.dpHold.touched&&!gScan.dpHold.faulted&&
@@ -2235,17 +2235,17 @@ uint32_t scanDpPrivatePresent(uint32_t generation,uint32_t lease,uint32_t slot,u
     gHdmiLease.presentation_owner(lease)&&amdgpu::dal_hdmi_owned(lease)){
   (void)scan_pair_poll_locked(false);
   if(!gScan.dpHold.faulted&&gScan.presentSeq!=UINT64_MAX){
-   scan_fmt_apply_locked(fmt,true,"DP frame");   // 0.0.996: both pipes take the slot's format first; 0.0.997: never a refusal
+   scan_fmt_apply_locked(fmt,true,"DP frame");   // Both pipes take the slot's format first; 0.0.997: never a refusal
    uint64_t target=0;const uint64_t id=gScan.presentSeq+1;
    rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,slot,gScan.pitchPx,id,now_ns(),target);
    if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
    if(rc==n48scan::kOk){vrr_frame_locked();gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
-   else if(fmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"DP frame not submitted",true);   // 0.0.997: the buffer on screen keeps its format
+   else if(fmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"DP frame not submitted",true);   // The buffer on screen keeps its format
   }
  }
  IOLockUnlock(l);return rc;
 }
-// 0.0.951: the ownership half of scanDpPrivateHealthy WITHOUT its register poll (same conditions, same lock, no IO).
+// The ownership half of scanDpPrivateHealthy WITHOUT its register poll (same conditions, same lock, no IO).
 static bool scan_dp_private_owner(uint32_t generation,uint32_t lease){
  IOLock*l=gScan.lock;if(!l)return false;IOLockLock(l);
  const bool ok=gDcn.armed&&gScan.acquired&&gScan.dpPrivateTable&&gScan.dpPair.live&&
@@ -2308,7 +2308,7 @@ bool scanDpPrivateReturnOwned(uint32_t generation,uint32_t lease){
 bool scanDpPrivateResumeSingle(uint32_t generation,uint32_t lease,uint64_t mc,uint32_t pitchBytes){
  IOLock*l=gScan.lock;if(!l)return false;IOLockLock(l);
  bool ok=pitchBytes==15360u&&scan_dp_return_owner_locked(generation,lease)&&gScan.dpPrivateTable;
- if(ok)(void)scan_fmt_sync_locked(8u,false,"return to 60 Hz",true);   // 0.0.996: the restored single pipe scans the 8-bit plane the engine expects
+ if(ok)(void)scan_fmt_sync_locked(8u,false,"return to 60 Hz",true);   // The restored single pipe scans the 8-bit plane the engine expects
  if(ok){
   ScanGeom geom{};ScanExact exact{};scan_read_geom(&geom);scan_read_exact(&exact);
   ok=geom.w==3840u&&geom.h==2160u&&geom.pitchPx==3840u&&geom.fmt==8u&&geom.sw==0u&&!geom.dcc&&
@@ -2454,7 +2454,7 @@ bool scanDpHoldBlocksStop() {
     const bool held=n48dpscan::blocks_stop(gScan.dpHold);
     IOLockUnlock(l);return held;
 }
-// 0.1.129: the DP160 hold after a COMPLETED return to the saved 60 Hz mode and nothing else: the table and pins are kept for a later
+// The DP160 hold after a COMPLETED return to the saved 60 Hz mode and nothing else: the table and pins are kept for a later
 // forward round (rehold_returned), no hold, reservation, fault or cancellation, no restore wanted or running, no termination.
 bool scanDpHoldReturnedOnly() {
     IOLock *l=gScan.lock;if(!l)return false;IOLockLock(l);
@@ -2465,7 +2465,7 @@ bool scanDpHoldReturnedOnly() {
 }
 
 
-// 0.0.618 (V1): the vblank timing sample (see navi48_dcn.hpp). Reads only: OTG_CONTROL / H,V_TOTAL / OTG_STATUS_POSITION / OTG_V_BLANK_START_END / DP_DTO0, through gLr (its write callback writes nothing).
+// (V1) the vblank timing sample (see navi48_dcn.hpp). Reads only: OTG_CONTROL / H,V_TOTAL / OTG_STATUS_POSITION / OTG_V_BLANK_START_END / DP_DTO0, through gLr (its write callback writes nothing).
 // The raster constants are cached for 250 ms (a mode change shows within that, and an incoherent position - outside the cached raster - refuses the sample on its own). The cache words are
 // plain 32/64-bit stores: perform runs on one thread at a time and a torn cache can only fail the coherence checks.
 namespace {
@@ -2612,7 +2612,7 @@ uint32_t dpTimingKeys(uint32_t op, uint64_t magic, Navi48DpTimingKeysReport *out
 bool vblSample(uint64_t *periodNs, uint64_t *delayNs, uint64_t *nowAbs) {
 	if (!periodNs || !delayNs || !nowAbs || gLr.state != N48LR_READY) return false;
 	if (modeTrialBusy()) return false;                                  // the raster is being reprogrammed: nothing coherent to read
-	if (mainRateBusy()) return false;                                    // 0.1.5: the foreign main display's rate is being changed (navi48_main_rate.inc)
+	if (mainRateBusy()) return false;                                    // The foreign main display's rate is being changed (navi48_main_rate.inc)
 	const uint64_t nowNs = now_ns();
 	// During a DP hold do not reuse the pre-transition60Hz cache, or serve a
 	// timing sample until the paired scanout is actually active.
@@ -2624,9 +2624,9 @@ bool vblSample(uint64_t *periodNs, uint64_t *delayNs, uint64_t *nowAbs) {
 	if (!n48disp::vbl_delay_ns(v, h, vbs, gVbl.hTot, gVbl.vTot, gVbl.periodNs, &delay)) { gVbl.valid = 0u; return false; }   // incoherent (a mode change?): re-read the raster next time
 	*periodNs = gVbl.periodNs; *delayNs = delay; *nowAbs = abs0;
 	return true;
-}   // 0.0.617 (K6): lock-free
+}   // (K6) lock-free
 
-// 0.0.659 (M6 Stage 1a): the vblank sample of ONE non-DP display, from THAT display's own OTG (inst 1 = the monitor A = OTG1, inst 2 = the monitor B = OTG2; n48m6::otg_of_inst), with its own cache (gVbl per instance).
+// (M6 Stage 1a) the vblank sample of ONE non-DP display, from THAT display's own OTG (inst 1 = the monitor A = OTG1, inst 2 = the monitor B = OTG2; n48m6::otg_of_inst), with its own cache (gVbl per instance).
 // The raster must be lit with exactly the display's active size (the geometry table's w x h); the period comes from the OTG's totals and the table's pixel clock. Reads only (the same registers as vblSample).
 // The DP's sample stays vblSample above, byte for byte.
 namespace {
@@ -2636,7 +2636,7 @@ uint64_t dp2PixHzForRaster(uint32_t hTot, uint32_t vTot);   // navi48_dp2_rate.i
 namespace {
 volatile uint32_t gDp2Resizing = 0;   // 919: instance 1's plane changes size (navi48_dp2_rate.inc): its Acquire answers busy
 volatile uint32_t gDp2RateBusy = 0;   // 864: the second DisplayPort display's raster is being reprogrammed (navi48_dp2_rate.inc): no vblank sample of instance 1
-// 0.0.660 (T1): the acceptance rule (lit, and EXACTLY the display's active size) is n48m6::raster_flow, host-tested over a fake of these two accessors.
+// (T1) the acceptance rule (lit, and EXACTLY the display's active size) is n48m6::raster_flow, host-tested over a fake of these two accessors.
 struct InstRasterEnv {
 	bool active_size(uint32_t otg, bool *en, uint32_t *aw, uint32_t *ah) { return dcn41_otg_get_active_size(&gLr.d, otg, en, aw, ah) == DCN41_OK; }
 	bool totals(uint32_t otg, uint32_t *ht1, uint32_t *vt1) { return dcn41_otg_get_totals(&gLr.d, otg, ht1, vt1) == DCN41_OK; }
@@ -2723,9 +2723,9 @@ uint32_t scanQuery(struct n48n_scan_query *o) {
 		uint32_t ha, va, ht, vt, hf, hs, vf, vs; uint64_t pc = 0;
 		if (otg >= 0 && liveRaster(&ha, &va, &ht, &vt, &hf, &hs, &vf, &vs, &pc) != 0u) pixHz = pc;
 	}
-	if (n48m6_latched_on()) flags |= N48N_SCANQ_M6;       // 0.0.659 (M6): the bundle's second channel for the latch (the nub property is the first)
-	if (n48m6_latched_on() && n48m6flip_latched_on() && n48m6flip1_latched_on()) flags |= N48N_SCANQ_M6FLIP1;   // 0.0.662 (Stage 2): navi48-m6flip1=1 as well: ABI 1.12's instance 1 (the monitor A) is live
-	if (n48m6_latched_on() && n48m6flip_latched_on()) flags |= N48N_SCANQ_M6FLIP;   // 0.0.661 (M6 Stage 1b): navi48-m6flip=1 (with navi48-m6=1) is latched ON: ABI 1.11's selectors 22..26 (instance 2) are live
+	if (n48m6_latched_on()) flags |= N48N_SCANQ_M6;       // The bundle's second channel for the latch (the nub property is the first)
+	if (n48m6_latched_on() && n48m6flip_latched_on() && n48m6flip1_latched_on()) flags |= N48N_SCANQ_M6FLIP1;   // (Stage 2) navi48-m6flip1=1 as well: ABI 1.12's instance 1 (the monitor A) is live
+	if (n48m6_latched_on() && n48m6flip_latched_on()) flags |= N48N_SCANQ_M6FLIP;   // (M6 Stage 1b) navi48-m6flip=1 (with navi48-m6=1) is latched ON: ABI 1.11's selectors 22..26 (instance 2) are live
 	o->pix_clk_khz = (uint32_t)(pixHz / 1000ull);
 	o->refresh_mhz = (uint32_t)refresh_mhz(pixHz, td.h_total, td.v_total);
 	o->pitch_px = g.pitchPx; o->hubp_format = g.fmt; o->sw_mode = g.sw; o->otg = otg >= 0 ? (uint32_t)otg : 0xFFFFFFFFu;
@@ -2821,8 +2821,8 @@ uint32_t scanAcquire(uint64_t out[2], uint32_t sess) {
 		gScan.fc = FcExt{ 0, false, 0 };
 		gScan.storm = Storm{ 0, 0, false };
 		gScan.presentSeq = 0; gScan.vupdates = 0; gScan.latchIrq = 0; gScan.latchPoll = 0; gScan.refused = 0; gScan.geomRefused = 0;
-		gScanSlotFmt[0] = gScanSlotFmt[1] = gScanSlotFmt[2] = 8u; gScanFmtLast = 8u; gScanFmtMiss = 0u;   // 0.0.997: a new acquisition starts at ARGB8888
-		if (!gScanFmtBootQueryNs) gScanFmtBootQueryNs = now_ns();   // 0.1.138: the boot hold's 90 s limit counts from the first acquisition
+		gScanSlotFmt[0] = gScanSlotFmt[1] = gScanSlotFmt[2] = 8u; gScanFmtLast = 8u; gScanFmtMiss = 0u;   // A new acquisition starts at ARGB8888
+		if (!gScanFmtBootQueryNs) gScanFmtBootQueryNs = now_ns();   // The boot hold's 90 s limit counts from the first acquisition
 		gScan.wdRestores = 0; gScan.stormTrips = 0;
 		gScan.firstLatchNs = 0; gScan.lastLatchNs = 0; gScan.geomWarned = false;
 		gScan.wantRestore = false; gScan.wantWhy = nullptr;
@@ -2848,7 +2848,7 @@ uint32_t scanAcquire(uint64_t out[2], uint32_t sess) {
         gScan.observationScope={reinterpret_cast<uintptr_t>(gDcn.dev),__atomic_load_n(&gDcn.dev->smuMetrics.generation,__ATOMIC_ACQUIRE)};
         n48dm::observe_prepare(gScan.observationScope,0,gScan.gen,1u);
 		irqOn = false;   // owned by the acquisition now
-		n48mt::hold_take_owner(gMt, sess);   // 0.0.609: a HANDOFF hold with no owner passes to this session (atomic words only); a no-op when no hold is up
+		n48mt::hold_take_owner(gMt, sess);   // A HANDOFF hold with no owner passes to this session (atomic words only); a no-op when no hold is up
 		out[0] = cur; out[1] = gScan.fc.v;
 		N48LOG("n48scan: ACQUIRED gen %u: plane %ux%u pitch %u px ARGB8888 linear, console %#llx (%llu bytes), window [%#llx, %#llx), VUPDATE_NO_LOCK enabled on OTG0, frame %llu",
 		       gScan.gen, g.w, g.h, g.pitchPx, (unsigned long long)cur, (unsigned long long)gScan.consoleBytes,
@@ -2885,7 +2885,7 @@ uint32_t scanRegister(bool boVis, uint64_t boMc, uint64_t boSize, uint64_t offse
 		uint64_t mc = 0, bytes = 0;
 		rc = reg_bounds(BoRef{ boVis, boMc, boSize }, offset, pitchBytes, height, g.pitchPx * 4u, g.h, fb, &mc, &bytes);
 		if (rc != kOk) break;
-		if (n48m6_latched_on() && n48m6flip_latched_on() && scanXClash(mc, bytes)) { N48LOG("n48scan: REGISTER refused: MC %#llx overlaps an HDMI display's buffers or slots (0.0.661 the monitor B's; 0.0.662 also the monitor A's with navi48-m6flip1)", (unsigned long long)mc); rc = kBadArg; break; }   // 0.0.661: an instance-0 slot never aliases the monitor B's memory (with the latches OFF this line is not reached: 0.0.660's path)
+		if (n48m6_latched_on() && n48m6flip_latched_on() && scanXClash(mc, bytes)) { N48LOG("n48scan: REGISTER refused: MC %#llx overlaps an HDMI display's buffers or slots (0.0.661 the monitor B's; 0.0.662 also the monitor A's with navi48-m6flip1)", (unsigned long long)mc); rc = kBadArg; break; }   // An instance-0 slot never aliases the monitor B's memory (with the latches OFF this line is not reached: 0.0.660's path)
 		uint32_t slot = kNoSlot;
 		rc = slot_register(gScan.tbl, mc, bytes, &slot);
 		if (rc != kOk) break;
@@ -2896,7 +2896,7 @@ uint32_t scanRegister(bool boVis, uint64_t boMc, uint64_t boSize, uint64_t offse
 	return rc;
 }
 
-// 0.1.87: the refusals of scanPresent that count nowhere (30 Nov: after a wake WindowServer keeps calling, presents stand still, "refused 0").
+// The refusals of scanPresent that count nowhere (30 Nov: after a wake WindowServer keeps calling, presents stand still, "refused 0").
 // why: 1 topology busy, 2 private table, 3 pair not ready, 4 hold blocks, 5 not acquired, 6 restoring, 7 geometry, 8 slot unused, 9 flip target, 10 flip layer
 static uint64_t gScanWhy[11]; static uint64_t gScanWhyLogNs;
 static uint64_t gScanPresentCalls;   // every scanPresent entry
@@ -2918,14 +2918,14 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 
  firstFaultSample(n48firstfault::BeforePresent,0,slotIn,0,0);
 	using namespace n48scan;
-	// 0.0.996 (HDR stage 3): flags bit 0 = the slot holds ARGB2101010 (the bundle's 10-bit display surface); the plane(s) are switched
+	// (HDR stage 3) flags bit 0 = the slot holds ARGB2101010 (the bundle's 10-bit display surface); the plane(s) are switched
 	// to the slot's format right before its flip (format 8 while a rate-engine hold is up: never refused for it).
 	if ((flags & ~1ull) != 0ull || slotIn >= kMaxSlots) return kBadArg;
 	IOLock *l = gScan.lock;
 	if (l == nullptr) return kNotReady;
 	IOLockLock(l);
 	uint32_t rc = kOk;
-	const uint32_t reqFmt = scan_slot_fmt_locked((uint32_t)slotIn, (flags & 1ull) != 0ull);   // 0.0.997: the slot's noted format
+	const uint32_t reqFmt = scan_slot_fmt_locked((uint32_t)slotIn, (flags & 1ull) != 0ull);   // The slot's noted format
 	const uint32_t wantFmt = scan_fmt_effective_locked(reqFmt);
 	do {
         if(gScan.dpPrivateTable){rc=kNotReady;scanPresentWhy(2u,rc);break;} // typed final-copy is the only private Present authority
@@ -2940,7 +2940,7 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
             rc=n48dppair::submit(gScan.dpPair,gDcn.d,gScan.fc,gScan.tbl,(uint32_t)slotIn,gScan.pitchPx,id,now_ns(),target);
             if(n48dppair::failed(gScan.dpPair))scan_pair_fault_locked(gScan.dpPair.first);
             if(rc==kOk){vrr_frame(0u);gScan.presentSeq=id;gScan.lastActivityNs=now_ns();out[0]=id;out[1]=target;out[2]=gScan.vupdates;gScanFmtLast=reqFmt;}
-            else{++gScan.refused;if(wantFmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"pair present not submitted",true);}   // 0.0.997
+            else{++gScan.refused;if(wantFmt!=scan_fmt_effective_locked(gScanFmtLast))(void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast),true,"pair present not submitted",true);}
             break;
         }
 		if (n48dpscan::blocks(gScan.dpHold) || !gScan.acquired) { rc = kNotReady; scanPresentWhy(n48dpscan::blocks(gScan.dpHold) ? 4u : 5u, rc); break; }
@@ -2966,11 +2966,11 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 		gDcn.tag = "scanflip";
 		const int fr = dcn41_hubp_program_flip(&gDcn.d, 0u, mc, 0u, false, false);
 		if (fr != DCN41_OK) { gScan.tbl = saved; gScan.refused++; N48LOG("n48scan: Present of slot %llu refused by the flip layer (%d)", (unsigned long long)slotIn, fr);
-			if (wantFmt != scan_fmt_effective_locked(gScanFmtLast)) (void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast), false, "present not flipped", true);   // 0.0.997: the buffer on screen keeps its format
+			if (wantFmt != scan_fmt_effective_locked(gScanFmtLast)) (void)scan_fmt_sync_locked(scan_fmt_effective_locked(gScanFmtLast), false, "present not flipped", true);   // The buffer on screen keeps its format
 			rc = kNotReady; break; }
-		vrr_frame(0u);   // 0.1.149: a variable range ends its stretched blank here too (a foreign main monitor's frames)
+		vrr_frame(0u);   // A variable range ends its stretched blank here too (a foreign main monitor's frames)
 		gScan.presentSeq = id;
-		gScanFmtLast = reqFmt;   // 0.0.996: what is on screen from now
+		gScanFmtLast = reqFmt;   // What is on screen from now
 		out[0] = id; out[1] = target; out[2] = gScan.vupdates;
 	} while (false);
 	IOLockUnlock(l);
@@ -2978,12 +2978,12 @@ uint32_t scanPresent(uint64_t slotIn, uint64_t flags, uint64_t out[3]) {
 	return rc;
 }
 
-// 0.0.997: the bundle's note "DP slot `slot` holds ARGB2101010 / ARGB8888" (word = 0x100 | 1 for 10 bpc). Changes nothing on the
+// The bundle's note "DP slot `slot` holds ARGB2101010 / ARGB8888" (word = 0x100 | 1 for 10 bpc). Changes nothing on the
 // hardware: the next Present of that slot programs the plane(s). Reset to 8 by the console restore. out: [0] the format a Present of the
 // slot scans from now (8 after the latch-off) [1] notes that changed an entry [2] 1 = 10-bit latched off for this boot.
 uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 	using namespace n48scan;
-	// 0.1.138: word 0x200 = a QUESTION only (nothing is noted): may a 10-bit frame go to the DP plane now? out[0] 10 = yes, 8 = copy ARGB8888;
+	// Word 0x200 = a QUESTION only (nothing is noted): may a 10-bit frame go to the DP plane now? out[0] 10 = yes, 8 = copy ARGB8888;
 	// out[2] bits: 1 latched off, 2 a format hold (rate operation / boot), 4 the pre-hold of a rate operation. A note keeps its 0.0.997 answer.
 	const bool query = word == 0x200ull;
 	if (out && ((word >> 16) == 1ull || (word >> 16) == 2ull)) {   // 0.1.139 saturation / 0.1.140 brightness gain (navi48_dp_hdr.inc); applied by the DP-want tick
@@ -3079,7 +3079,7 @@ uint32_t scanStatus(struct n48n_scan_status *o) {
 }
 
 uint32_t scanRelease(const char *why, uint64_t out[2]) { return scan_restore(why, false, 0u, out); }
-// 0.0.996 (HDR stage 3): the rate-engine format hold. Begin: counted, then the DP plane(s) to ARGB8888 under the scan lock (a Present that
+// (HDR stage 3) the rate-engine format hold. Begin: counted, then the DP plane(s) to ARGB8888 under the scan lock (a Present that
 // took the lock first is overwritten here; every later one sees the hold). End: when the last hold is gone, the plane(s) take the format of
 // the last Present again.
 static void scan_fmt_resume(const char *why) {
@@ -3095,11 +3095,11 @@ static void scan_fmt_to8(const char *why) {
 	IOLock *l = gScan.lock;
 	if (l == nullptr || !gDcn.armed) return;
 	IOLockLock(l);
-	if (gScan.acquired && !gScan.restoring) (void)scan_fmt_sync_locked(8u, gScan.dpPair.live, why, true);   // 0.0.997: written, not compared (a 10 may be pending)
+	if (gScan.acquired && !gScan.restoring) (void)scan_fmt_sync_locked(8u, gScan.dpPair.live, why, true);   // Written, not compared (a 10 may be pending)
 	IOLockUnlock(l);
 }
 void scanFmtHoldBegin(const char *why) { __atomic_add_fetch(&gScanFmtHold, 1u, __ATOMIC_ACQ_REL); __atomic_store_n(&gScanFmtPreHold, 0u, __ATOMIC_RELEASE); scan_fmt_to8(why); }
-// 0.1.138: before a rate operation takes the hold: when the frame on the screen is 10-bit, ask the bundle for ARGB8888 frames (scanSlotFormat
+// Before a rate operation takes the hold: when the frame on the screen is 10-bit, ask the bundle for ARGB8888 frames (scanSlotFormat
 // answers 8 with bit 4) and wait up to 300 ms for one to be presented, so the plane goes to 8 under an 8-bit frame. No new frame in that time
 // (a still screen): the operation goes on as before (wrong colours until the next frame or the end of the operation). Called without locks.
 void scanFmtPreHold(const char *why) {
@@ -3123,7 +3123,7 @@ void scanFmtHoldEnd(const char *why) {
 	if (v == 1u) scan_fmt_resume(why);
 }
 void scanFmtBootHold(bool on, const char *why) {
-	// 0.1.138: the boot hold starts ON (gScanFmtBootHold = 1) and, once ended, never comes back in this boot: "on" changes nothing (no race
+	// The boot hold starts ON (gScanFmtBootHold = 1) and, once ended, never comes back in this boot: "on" changes nothing (no race
 	// between the tick and the 90 s limit), "off" ends it exactly once.
 	if (on) return;
 	const uint32_t was = __atomic_exchange_n(&gScanFmtBootHold, 0u, __ATOMIC_ACQ_REL);
@@ -3160,7 +3160,7 @@ uint32_t scanBoGone(uint32_t pinMask, uint32_t pinGen, bool alwaysFull, uint64_t
 			for (uint32_t i = 0; i < kMaxSlots; i++) {
 				if (((plan.dropMask >> i) & 1u) == 0u) continue;
 				(void)slot_unregister(gScan.tbl, i, early, ok);
-				if (i < 3u) gScanSlotFmt[i] = 8u;   // 0.0.997
+				if (i < 3u) gScanSlotFmt[i] = 8u;
 				N48LOG("n48scan: slot %u unregistered (its BO was freed while neither shown nor pending)", i);
 			}
 		}
@@ -3206,7 +3206,7 @@ static bool mt_wr(void *, uint32_t abs, uint32_t v) {
 	return true;
 }
 static void mt_sleep(void *, uint32_t ms) { /*nolock*/ IOSleep(ms); }   // never called with the scanout lock held; 0.0.606: the resync's msleep(60) runs under gMtLock (see the lock rank above)
-static void mt_delay_us(void *, uint32_t us) { IODelay(us); }         // 0.0.606: the polls of the sequences (a few us to 200 us each)
+static void mt_delay_us(void *, uint32_t us) { IODelay(us); }         // The polls of the sequences (a few us to 200 us each)
 static uint64_t mt_now_us(void *) { return now_ns() / 1000ull; }
 static bool mt_frame(void *, uint32_t *fc) { return gDcn.armed && dcn41_otg_get_frame_count(&gDcn.d, 0u, fc) == DCN41_OK; }
 static bool mt_gate_ok(void *) {
@@ -3222,7 +3222,7 @@ static bool mt_plane_acquired(void *) {
 	IOLockUnlock(l);
 	return a;
 }
-static bool mt_in_use(void *) { return gDcn.flipHeld || gDcn.srcEnabled || amdgpu::dal_busy(); }   // 0.0.605: a running DAL step counts as "in use"
+static bool mt_in_use(void *) { return gDcn.flipHeld || gDcn.srcEnabled || amdgpu::dal_busy(); }   // A running DAL step counts as "in use"
 // OTG0 is the ONLY lit OTG, and HUBP0 scans the 2560x1440 linear ARGB8888 plane the DML goldens were computed for.
 static bool mt_otg_ok(void *) {
 	if (!gDcn.armed) return false;
@@ -3256,7 +3256,7 @@ static uint32_t mt_hold_release(void *, bool restoreBad, n48dal::HoldRep *rep) {
 	return amdgpu::dal_hold_release(*gDcn.dev, restoreBad, rep);
 }
 static uint32_t mt_hold_state(void *) { return amdgpu::dal_hold_state(); }
-// 0.0.609: the scanout plane back to the console before a hold's timing is restored. scan_restore takes the scan lock itself and sleeps with it dropped; called with NO lock held (the pure engine guarantees it).
+// The scanout plane back to the console before a hold's timing is restored. scan_restore takes the scan lock itself and sleeps with it dropped; called with NO lock held (the pure engine guarantees it).
 // 0 = nothing was acquired and the console is on the plane, 1 = acquired and the console is back and VERIFIED, 2 = the console is NOT verified back (this put-back, or an earlier one that failed).
 static uint32_t mt_scan_release(void *) {
 	const bool acq = mt_plane_acquired(nullptr);
@@ -3266,7 +3266,7 @@ static uint32_t mt_scan_release(void *) {
 }
 static const n48mt::Hw kMtHw = { nullptr, mt_rd, mt_wr, mt_sleep, mt_now_us, mt_frame, mt_lock, mt_unlock, mt_gate_ok, mt_armed, mt_plane_acquired, mt_in_use, mt_otg_ok, mt_clocks,
                                  mt_start_watchdog, mt_log, mt_delay_us, mt_hold_pre, mt_hold_raise, mt_hold_release, mt_hold_state, mt_scan_release };
-// 0.0.607: the timing table. Row 120 stays DENIED (kProd.row120 = false) unless the boot-arg navi48-row120=1 is present.
+// The timing table. Row 120 stays DENIED (kProd.row120 = false) unless the boot-arg navi48-row120=1 is present.
 static n48mt::Timing mt_timing() {
 	n48mt::Timing t = n48mt::kProd;
 	uint32_t v = 0;
@@ -3297,7 +3297,7 @@ static void mt_log(void *, uint32_t code, uint64_t a, uint64_t b, uint64_t c, ui
 	case kLogDeny:     N48LOG("mode-trial: DENIED row %llu, reason %llu (nothing written)", (unsigned long long)b, (unsigned long long)a); break;
 	case kLogWatchdog: N48LOG("mode-trial: *** WATCHDOG restored %llu registers (mismatch %llu, %llu pass(es)) ***", (unsigned long long)a, (unsigned long long)b, (unsigned long long)c); break;
 	case kLogVerdict:  N48LOG("mode-trial: verdict %llu flags %#llx mismatch %llu trial rate %llu mHz", (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, (unsigned long long)d); break;
-	case kLogSeq:      N48LOG("mode-trial: SEQ     %#010x %#010x -> %#010x %s", (uint32_t)a, (uint32_t)b, (uint32_t)c, d ? "ok" : "*** REFUSED ***"); break;   // 0.0.606
+	case kLogSeq:      N48LOG("mode-trial: SEQ     %#010x %#010x -> %#010x %s", (uint32_t)a, (uint32_t)b, (uint32_t)c, d ? "ok" : "*** REFUSED ***"); break;
 	case kLogSeqEnd: {  // which: 1 blank 2 unblank 3 lock 4 unlock 5 pending 6 latch 7 drr 8 uf-clear 9 stuck-lock 10 resync
 		static const char *const kSeqName[] = { "?", "blank", "unblank", "lock", "unlock", "pending", "latch", "drr", "uf-clear", "stuck-lock", "resync" };
 		N48LOG("mode-trial: %s: rc %llu in %llu us (%llu)", a < 11ull ? kSeqName[a] : "?", (unsigned long long)b, (unsigned long long)c, (unsigned long long)d);
@@ -3314,7 +3314,7 @@ static void mt_golden_at_bind() {
 	else N48LOG("dcn: the mode-trial golden copy was NOT taken at bind (a register read as all-ones, or a write already happened); the first trial retries it read-only");
 	pstateWatch("bind", 0);   // roadmap-4k160 E5: reference snapshot (TABLE5 still works at this time)
 }
-// 0.1.24 (S3 cold light level 6): bind ran on a dark display core (late start after S3), so its golden copies hold the dark
+// (S3 cold light level 6) bind ran on a dark display core (late start after S3), so its golden copies hold the dark
 // registers; after our cold light re-created pipe 0 they are taken again, read-only, from the lit state (only when no mode trial
 // ever wrote: golden_take refuses then). Without this a later `dcnmode 0` or a trial's restore would put the dark words back.
 uint32_t coldLightGoldenRetake() {
@@ -3331,13 +3331,13 @@ uint32_t coldLightGoldenRetake() {
 	N48LOG("dcn: cold light: golden copies taken again from the re-created pipe: timing %s (OTG %d), mode-trial copy %s", (r & 1u) ? "yes" : "NO", otg, (r & 2u) ? "yes" : "NO");
 	return r;
 }
-// 0.1.31 (S3 resume): after the cold light pipe 0 scans the console surface with a restarted timing generator. The scan owner's frame
+// (S3 resume) after the cold light pipe 0 scans the console surface with a restarted timing generator. The scan owner's frame
 // counter extension is re-anchored (as after every OTG restart, roadmap-4k160 788) and its request record is seeded from the programmed
 // address (as Acquire does), so the next present is an ordinary flip. Reports what pipe 0 shows next to what the owner believed.
-// 0.1.45: every display register of segments 2 and 3, once in the WORKING returned-60 state right before the sleep and once after the
+// Every display register of segments 2 and 3, once in the WORKING returned-60 state right before the sleep and once after the
 // resume while WindowServer presents again; the difference is the list of what the cold light + replay did not put back (0.1.44: frames
 // are presented and latch after the resume, the monitor shows one flat blue).
-// 0.1.46: NOT every address of the two segments (0.1.45 did that: the read of the stretches between the display blocks stalled the
+// NOT every address of the two segments (0.1.45 did that: the read of the stretches between the display blocks stalled the
 // machine during the save, IPI timeout panic 28 Nov 04:58). Only the display blocks of pipe 0's picture path, by their absolute BAR5
 // dword ranges from the write allowlist table (dcn41_allow_ranges.h), and the snapshot gives up at the first slow read.
 static const struct { uint32_t lo, hi; const char *name; } kS3DcnRanges[] = {
@@ -3381,7 +3381,7 @@ void s3DcnDiff() {
 	}
 	if (onLine) N48LOG("s3resume: dcndiff:%s", line);
 }
-// 0.1.47: pipe 0's DPP (format converter, scaler, colour management) and its FMT output format back to the values of the working
+// Pipe 0's DPP (format converter, scaler, colour management) and its FMT output format back to the values of the working
 // 60 Hz desktop before the sleep. 0.1.46 measured the difference: the cold plan leaves DSCL0_SCL_HORZ/VERT_FILTER_SCALE_RATIO = 0
 // (was 0x01000000 = 1.0) and INIT = 1.0, so the scaler stretches ONE source pixel over the whole screen: the user's flat light blue
 // is exactly the top-left pixel of WindowServer's surface (ff6e96b2), the earlier black the top-left of the console. Also
@@ -3411,7 +3411,7 @@ uint32_t s3DcnRestorePipe0() {
 	return written;
 }
 
-// 0.1.59: the main display's hardware cursor (HUBP0 CURSOR0 seg2 0x679..0x682, DPP0 CNVC cursor seg2 0xcf0..0xcff) back from the working
+// The main display's hardware cursor (HUBP0 CURSOR0 seg2 0x679..0x682, DPP0 CNVC cursor seg2 0xcf0..0xcff) back from the working
 // state before the sleep. 0.1.58: at +5 s after the resume these read 0 (address high, size, enable), and RDNA4FB refuses a round's
 // Begin unless the legacy cursor is programmed as before (address = its cursor buffer, size = its frame, CNVC mode 0x20). The cursor
 // buffer itself is in VRAM (restored) at the same MC address. Controls (0x679, 0xcf1) are written after the address / size words.
@@ -3431,7 +3431,7 @@ uint32_t s3DcnRestoreCursor0(char *note, size_t cap) {
 				if (!want) continue;
 				const bool isCtl = a == ctl[0] || a == ctl[1];
 				if ((pass == 0u) == isCtl) continue;   // pass 0: data words, pass 1: the two controls
-				// 0.1.86: the two controls come back ENABLED (bit 0: CURSOR0_CONTROL.CURSOR_ENABLE, CNVC_CUR0_CONTROL.CUR0_ENABLE). The working
+				// The two controls come back ENABLED (bit 0: CURSOR0_CONTROL.CURSOR_ENABLE, CNVC_CUR0_CONTROL.CUR0_ENABLE). The working
 				// state before the sleep is taken right after the return to 60 Hz, with the cursor off (03010204 / a4), but RDNA4FB's cached
 				// visibility (hwCursorVisible) is not updated while the 160 Hz engine holds its writers, so after the wake it still believes
 				// the cursor is shown and never writes the enable again: no pointer on the 4K until macOS hides and shows it (30 Nov 15:10,
@@ -3453,7 +3453,7 @@ uint32_t s3DcnRestoreCursor0(char *note, size_t cap) {
 	return written;
 }
 
-// 0.1.44: what the scan owner counts, for the minute after a resume (does WindowServer present, do the frames latch, do interrupts come?)
+// What the scan owner counts, for the minute after a resume (does WindowServer present, do the frames latch, do interrupts come?)
 void s3ScanTrace(const char *when) {
 	IOLock *l = scan_lock(); if (!l) return;
 	IOLockLock(l);
@@ -3481,15 +3481,15 @@ void s3ScanTrace(const char *when) {
 	IOLockUnlock(l);
 }
 uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
-	(void)s3DcnRestorePipe0();      // 0.1.47
+	(void)s3DcnRestorePipe0();
 	IOLock *l = scan_lock();
 	if (!l) { if (note) snprintf(note, cap, "no scan lock"); return 1u; }
-	// 0.1.42 (test of this stage): is there LIGHT on the monitor after the cold light at all? Eight colour bars, 400 rows high, written by
+	// (test of this stage) is there LIGHT on the monitor after the cold light at all? Eight colour bars, 400 rows high, written by
 	// the CPU into the middle of the surface pipe 0 shows now (the firmware's console, all black so far) and left there for 4 s before the
 	// flip below. Bars seen = link, stream and plane work and only the content was missing; no bars = the output itself is dark.
 	if (gDcn.dev) {
 		uint64_t c = 0;
-		if (!dpMainForeign() &&      // 0.1.152: the bars assume the reference monitor's 3840-pixel rows
+		if (!dpMainForeign() &&      // The bars assume the reference monitor's 3840-pixel rows
 		    dcn41_hubp_read_primary_addr(&gDcn.d, 0u, &c) == DCN41_OK && c >= gDcn.dev->vramMcBase &&
 		    (c - gDcn.dev->vramMcBase) + 3840ull * 2160ull * 4ull <= gDcn.dev->bar0Size) {
 			static const uint32_t kBars[8] = { 0xffffffffu, 0xffffff00u, 0xff00ffffu, 0xff00ff00u, 0xffff00ffu, 0xffff0000u, 0xff0000ffu, 0xff404040u };
@@ -3511,7 +3511,7 @@ uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
 	if (fc) (void)n48scan::fc_rebase(gScan.fc, raw);
 	const uint64_t believed = gDcn.d.hubp_request_addr[0]; const bool valid = gDcn.d.hubp_request_valid[0];
 	if (rd && cur) { gDcn.d.hubp_request_addr[0] = cur; gDcn.d.hubp_request_valid[0] = 1; }
-	// 0.1.44: the scan owner's interrupt source again. Acquire enabled VUPDATE_NO_LOCK on OTG0 (the latch witness and the frame clock
+	// The scan owner's interrupt source again. Acquire enabled VUPDATE_NO_LOCK on OTG0 (the latch witness and the frame clock
 	// WindowServer's presents are paced by); that enable is a display register, gone with the sleep, and the cold light replays the
 	// firmware's plan, which has no interrupt in it (0.1.43: the picture of the last frame stood, no new frame ever followed it).
 	if (gScan.acquired && gDcn.srcEnabled) {
@@ -3522,7 +3522,7 @@ uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
 		N48LOG("s3resume: scan: interrupt source kind %u on OTG%u enabled again: rc %d (interrupt entries so far %llu, vupdates %llu)",
 		       (unsigned)on.kind, (unsigned)on.inst, irqRc, (unsigned long long)gDcn.dceEntries, (unsigned long long)gScan.vupdates);
 	} else N48LOG("s3resume: scan: no interrupt source to enable again (acquired %u, source enabled %u)", gScan.acquired ? 1u : 0u, gDcn.srcEnabled ? 1u : 0u);
-	// 0.1.34: the picture of the last present before the sleep instead of the (empty) console: the surface the owner had asked for is in
+	// The picture of the last present before the sleep instead of the (empty) console: the surface the owner had asked for is in
 	// the restored video memory, has the cold light's geometry (3840 x 2160, pitch 3840) and lies in the flip window. One ordinary flip.
 	int flipRc = -1;
 	if (flipLast && rd && valid && believed != 0ull && believed != cur && believed >= gDcn.d.scanout_lo && believed < gDcn.d.scanout_hi &&
@@ -3534,7 +3534,7 @@ uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
 	}
 	const bool acquired = gScan.acquired, pair = gScan.dpPair.live;
 	IOLockUnlock(l);
-	if (flipRc == 0) {      // 0.1.35: did the flip land, and is there a picture in that surface? (three pixels each of the console and the surface)
+	if (flipRc == 0) {      // Did the flip land, and is there a picture in that surface? (three pixels each of the console and the surface)
 		IOSleep(50);
 		uint64_t now = 0, early = 0; bool pend = true;
 		(void)dcn41_hubp_read_primary_addr(&gDcn.d, 0u, &now);
@@ -3561,10 +3561,10 @@ uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast) {
 static bool mt_emergency_restore(const char *why) {
 	if (amdgpu::native_s1b_state().gate != n48native::kGateOn || !mt_ensure_lock() || !gDcn.armed) return false;
 	n48mt::request_abort(kMtHw, gMt);
-	n48mt::hold_abort_scan(kMtHw, gMt);    // 0.0.609: a running hold's scanout plane goes back FIRST (no lock held here)
+	n48mt::hold_abort_scan(kMtHw, gMt);    // A running hold's scanout plane goes back FIRST (no lock held here)
 	const bool idle = n48mt::wait_idle(kMtHw, gMt, 20000u, 50u);
 	if (!gMt.everWrote) {                  // 0.0.605 review: no trial ever wrote anything this boot, so there is nothing of ours to put back (as mt_shutdown)
-		// 0.0.607: but a hold raised by a trial that died before its first write is still HELD: nothing was written, the display is at 60 Hz, so it comes off after 3 s of the 60 Hz rate reads back.
+		// But a hold raised by a trial that died before its first write is still HELD: nothing was written, the display is at 60 Hz, so it comes off after 3 s of the 60 Hz rate reads back.
 		uint32_t prc0 = 0u;
 		const bool healthy0 = n48mt::health_now(kMtHw, &prc0);
 		const uint32_t rel0 = n48mt::emergency_release(kMtHw, gMt, mt_timing(), idle, 0u, healthy0, 3000u);
@@ -3572,9 +3572,9 @@ static bool mt_emergency_restore(const char *why) {
 		return false;
 	}
 	n48mt::Recover rc {};
-	n48mt::emergency_recover(kMtHw, gMt, &rc);   // 0.0.606: the golden restore, then the DP1 resync when the display back end is unhealthy
+	n48mt::emergency_recover(kMtHw, gMt, &rc);   // The golden restore, then the DP1 resync when the display back end is unhealthy
 	N48LOG("mode-trial: %s: full golden restore - %s, %u register(s) written, %u still differ, trial %s", why, rc.have ? "copy present" : "NO COPY (nothing touched)", rc.restored, rc.bad, idle ? "idle" : "STILL RUNNING");
-	// 0.0.607 (P4 caller `dcnmode 0`): a clock hold a dead trial left HELD is released after the golden restore + resync VERIFIED, including 3 s of the 60 Hz rate. A restore that did not verify never releases.
+	// (P4 caller `dcnmode 0`) a clock hold a dead trial left HELD is released after the golden restore + resync VERIFIED, including 3 s of the 60 Hz rate. A restore that did not verify never releases.
 	if (rc.have) {
 		const uint32_t rel = n48mt::emergency_release(kMtHw, gMt, mt_timing(), idle, rc.bad, rc.healthyAfter, 3000u);
 		if (rel != n48dal::kRlNotHeld) N48LOG("mode-trial: %s: clock hold release -> %u (%s); hold state %s", why, rel, rel == n48dal::kRlOk ? "released" : rel == n48dal::kRlBadRestore ? "NOT released: the restore did not verify" : "FAILED", n48dal::hold_state_name(amdgpu::dal_hold_state()));
@@ -3693,12 +3693,12 @@ bool modeHoldActive() { return n48mt::ld(gMt.launching) != 0u || n48mt::ld(gMt.h
 static void mt_shutdown() {
 	if (gMtLock == nullptr) return;
 	n48mt::request_abort(kMtHw, gMt);
-	n48mt::hold_abort_scan(kMtHw, gMt);    // 0.0.609: as in mt_emergency_restore
+	n48mt::hold_abort_scan(kMtHw, gMt);    // As in mt_emergency_restore
 	const bool idle = n48mt::wait_idle(kMtHw, gMt, 20000u, 50u);
 	if (gMt.everWrote) {
 		uint32_t restored = 0; bool have = false;
 		const uint32_t bad = n48mt::restore_from_golden(kMtHw, gMt, &restored, &have);
-		// 0.0.607 (P4 caller: the kext stop): after a VERIFIED golden restore (registers equal and the back end healthy) a clock hold still HELD is released; otherwise it stays (STUCK).
+		// (P4 caller: the kext stop) after a VERIFIED golden restore (registers equal and the back end healthy) a clock hold still HELD is released; otherwise it stays (STUCK).
 		uint32_t prc = 0u;
 		const bool healthy = n48mt::health_now(kMtHw, &prc);
 		if (have) (void)n48mt::emergency_release(kMtHw, gMt, mt_timing(), idle, bad, healthy, 0u);
@@ -3718,8 +3718,8 @@ void scanShutdown() {
 		if (dpHeld) { n48dpscan::fault(gScan.dpHold, n48dpscan::Shutdown); gScan.restoreFailed = true; }
 		IOLockUnlock(gScan.lock);
 	}
-	if (!dpHeld) mt_shutdown();                           // build 0.0.605: the mode trial ends and the golden set is put back first (before the scan-lock early return: a trial needs no scan lock)
-	scanXShutdown();                        // 0.0.661 (M6 Stage 1b): instance 2's A is restored (and its watchdog waited for) before the registers go away; inert when the latches are OFF
+	if (!dpHeld) mt_shutdown();                           // The mode trial ends and the golden set is put back first (before the scan-lock early return: a trial needs no scan lock)
+	scanXShutdown();                        // (M6 Stage 1b) instance 2's A is restored (and its watchdog waited for) before the registers go away; inert when the latches are OFF
 	if (gScan.lock == nullptr) return;
 	uint64_t r[2] = { 1, 0 };
 	(void)scan_restore("kext stop", true, 0u, r);
@@ -3730,7 +3730,7 @@ void scanShutdown() {
 }  // namespace n48dcn
 
 // =====================================================================================================================================================================================================
-// build 0.0.622 (multi-monitor track, stage M1; an internal design note): THE THREE READ-ONLY INSTRUMENTS. Decisions: navi48_dispread.h; sequences: navi48_dispread_flow.h; host test:
+// (multi-monitor track, stage M1) THE THREE READ-ONLY INSTRUMENTS. Decisions: navi48_dispread.h; sequences: navi48_dispread_flow.h; host test:
 // tests/native_dispread_test.cpp (with planted breaks in tests/native_dispread_plant.sh).
 //   ddcread   <line> <block>  the ONLY one of the three that writes registers: the DC_I2C engine's own (BASE_IDX 2, absolute 0x5358..0x539e, allowlist range "DC..DIG6" 0x5358..0x53d3), each write through
 //             dcn41_allow_write, and only after the arbitration read says the engine is free. Needs bind() (the allowlist), like the DCN verbs 74-77.
@@ -3753,7 +3753,7 @@ uint32_t gDdcSeq = 0;
 struct DdcKextEnv {
 	bool refusedFlag { false };
 	uint32_t rd(uint32_t baseIdx, uint32_t off) {
-		const uint32_t a = dcn41_abs_rd(&gDcn.d, off, baseIdx);   // 0.0.628: the READ-ONLY twin (BASE_IDX 1 = the prescale register); wr2 below keeps dcn41_abs
+		const uint32_t a = dcn41_abs_rd(&gDcn.d, off, baseIdx);   // The READ-ONLY twin (BASE_IDX 1 = the prescale register); wr2 below keeps dcn41_abs
 		return a == DCN41_BAD_OFFSET ? 0xFFFFFFFFu : dcn_rreg(&gDcn, a);
 	}
 	void wr2(uint32_t off, uint32_t v) {
@@ -3771,7 +3771,7 @@ struct DdcKextEnv {
 // Reads only, through the read-only device (no bind needed).
 struct RoKextEnv {
 	uint32_t rd(uint32_t baseIdx, uint32_t off) {
-		const uint32_t a = dcn41_abs_rd(&gLr.d, off, baseIdx);   // 0.0.628 (M4a): BASE_IDX 1 / 3 resolve for READS; this environment has no write member
+		const uint32_t a = dcn41_abs_rd(&gLr.d, off, baseIdx);   // (M4a) BASE_IDX 1 / 3 resolve for READS; this environment has no write member
 		return a == DCN41_BAD_OFFSET ? 0xFFFFFFFFu : gLr.d.rreg(gLr.d.cookie, a);
 	}
 };
@@ -3782,7 +3782,7 @@ struct Bar0Mem {
 };
 }  // namespace
 
-// build 0.0.624 (stage M1.5): the kext's existing serialised MM_INDEX READER (Navi48Bringup.cpp; gVramMmLock and the MM-priority scope inside it). Declared here, defined there; region4read's ONLY VRAM access.
+// (stage M1.5) the kext's existing serialised MM_INDEX READER (Navi48Bringup.cpp; gVramMmLock and the MM-priority scope inside it). Declared here, defined there; region4read's ONLY VRAM access.
 bool navi48_vram_read_mm(uint64_t vramOffset, uint32_t *dst, uint32_t dwords);
 
 namespace {
@@ -3849,7 +3849,7 @@ uint32_t ddcRead(uint64_t arg, uint64_t *out, unsigned outCount) {
 	return status;
 }
 
-// build 0.0.633: verb 99 `scdcread <line> <off> [len]` - a READ-ONLY SCDC read from the HDMI sink (slave 0x54) over the SAME DC_I2C engine sequence as ddcread (n48dr::i2c_xfer: arbitration verdict first,
+// Verb 99 `scdcread <line> <off> [len]` - a READ-ONLY SCDC read from the HDMI sink (slave 0x54) over the SAME DC_I2C engine sequence as ddcread (n48dr::i2c_xfer: arbitration verdict first,
 // bounded poll, always released) and the same busy flag (one engine, one transaction at a time). The only bus write is the 1-byte register offset (n48dr_plan_scdc). Needs bind() like ddcread (the engine's registers are
 // written through the DCN allowlist). The three-line answer is also in the driver log so an unattended run is readable without the CLI.
 uint32_t scdcRead(uint64_t arg, uint64_t *out, unsigned outCount) {
@@ -3935,7 +3935,7 @@ uint32_t dmubRing(uint64_t arg, uint64_t *out, unsigned outCount) {
 	return N48DR_OK;
 }
 
-// build 0.0.624 (stage M1.5): verb 94 `region4read <offset> [dwords]`. READ-ONLY. Page 0 probes the DMCUB registers (dcn41_dmub_probe: register READS), computes the REGION4 window base live
+// (stage M1.5) verb 94 `region4read <offset> [dwords]`. READ-ONLY. Page 0 probes the DMCUB registers (dcn41_dmub_probe: register READS), computes the REGION4 window base live
 // (n48dr_region4_base) and reads the dwords with navi48_vram_read_mm; pages 1 and 2 return the stored rest with no hardware access at all. No register is written, no MM_INDEX path is written here.
 uint32_t region4Read(uint64_t arg, uint64_t *out, unsigned outCount) {
 	if (!out || outCount < 13u) return N48DR_BAD_ARG;
@@ -3998,7 +3998,7 @@ uint32_t dispCensus(uint64_t arg, uint64_t *out, unsigned outCount) {
 		for (uint32_t i = 0; i < n; i++) {
 			const uint64_t w = out[1u + i / 2u];
 			const struct n48dr_reg *r = n48dr_census_reg((uint32_t)arg, i);
-			N48LOG("dispcensus: %-38s abs %#07x = %#010x", r->name, dcn41_abs_rd(&gLr.d, r->off, r->base_idx), (uint32_t)((i & 1u) ? (w >> 32) : (w & 0xFFFFFFFFull)));   // 0.0.628: the absolute BAR5 dword too (0xffffffff = unresolved)
+			N48LOG("dispcensus: %-38s abs %#07x = %#010x", r->name, dcn41_abs_rd(&gLr.d, r->off, r->base_idx), (uint32_t)((i & 1u) ? (w >> 32) : (w & 0xFFFFFFFFull)));   // The absolute BAR5 dword too (0xffffffff = unresolved)
 		}
 	}
 	return st;
@@ -4007,7 +4007,7 @@ uint32_t dispCensus(uint64_t arg, uint64_t *out, unsigned outCount) {
 }  // namespace n48dcn
 
 // =====================================================================================================================================================================================================
-// build 0.0.625 (stages M2 / M3; an internal design note "M1.5 result" section 4): verbs 95 `dmubsend`, 96 `dmubmode`, 97 `dmubctx` - the FIRST code that sends to the display firmware. All behind boot-arg
+// (stages M2 / M3; .5 result" section 4) verbs 95 `dmubsend`, 96 `dmubmode`, 97 `dmubctx` - the FIRST code that sends to the display firmware. All behind boot-arg
 // navi48-dmubcmd=1 (OFF: N48DR_CMD_OFF, nothing touched, not even a register read). Decisions: dcn/navi48_dmubcmd.h; sequences: dcn/navi48_dmubcmd_flow.h (host test tests/native_dmubcmd_test.cpp + native_dmubcmd_plant.sh).
 // The writes: VRAM only through navi48_vram_write_mm (the existing locked MM_INDEX writer); ONE register, DMCUB_INBOX1_WPTR, through dcn41_allow_write (needs bind(), like ddcread). One verb at a time (gDmBusy).
 // =====================================================================================================================================================================================================
@@ -4099,7 +4099,7 @@ uint32_t dm_enter(uint64_t *out, unsigned outCount, bool needBound) {
 	if (gLr.state != N48LR_READY || (needBound && (!__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) || !gDcn.dev))) { out[0] = N48DR_NO_DEVICE; return N48DR_NO_DEVICE; }
 	if (__atomic_exchange_n(&gDmBusy, 1u, __ATOMIC_ACQ_REL) != 0u) { out[0] = N48DR_BUSY; return N48DR_BUSY; }
 	if (gHdmiDmState.poisoned) { __atomic_store_n(&gDmBusy,0u,__ATOMIC_RELEASE); out[0]=N48DR_DMUB_NOT_READY; return N48DR_DMUB_NOT_READY; }
-	// roadmap-4k160 D4 (0.0.780): these verbs speak the pre-OS ring protocol only.
+	// roadmap-4k160 D4: these verbs speak the pre-OS ring protocol only.
 	if (n48dcn::dmubMode() != 0u) { __atomic_store_n(&gDmBusy,0u,__ATOMIC_RELEASE); out[0]=N48DR_DMUB_NOT_READY; return N48DR_DMUB_NOT_READY; }
 	return 0u;
 }
@@ -4308,7 +4308,7 @@ uint32_t hdmiMeasure(uint32_t token,uint32_t clock,uint32_t ht,uint32_t vt,
 }
 
 #include "navi48_hdmi_trial144.inc"
-#include "navi48_dp_pair_rate.inc"   // 0.0.835 (A3)
+#include "navi48_dp_pair_rate.inc"   // A3
 #include "navi48_dp_transport.inc"
 #include "navi48_dp_fb_owner.inc"
 #include "navi48_dp_cursor_runtime.inc"
@@ -4316,14 +4316,14 @@ uint32_t hdmiMeasure(uint32_t token,uint32_t clock,uint32_t ht,uint32_t vt,
 #include "navi48_dp_clock_connection.inc"
 #include "navi48_dp_return_hardware.inc"
 #include "navi48_dp_linktest.inc"
-#include "navi48_dp_hdr.inc"   // 0.0.994 (HDR stage 2)
+#include "navi48_dp_hdr.inc"   // HDR stage 2
 #include "navi48_dp160_trial.inc"
-#include "navi48_dp_want_runtime.inc"   // 0.0.834 (A1b)
-// 0.0.996 (HDR stage 3): RDNA4FB's switch for the 10-bit desktop (Navi48DpHdr.h Flag10Bit). Asked when IOPresentment gathers the DP's
+#include "navi48_dp_want_runtime.inc"   // A1b
+// (HDR stage 3) RDNA4FB's switch for the 10-bit desktop (Navi48DpHdr.h Flag10Bit). Asked when IOPresentment gathers the DP's
 // pipeline capabilities (DisplayPipeGuard 0x711): with it ARGB2101010 is listed next to ARGB8888 and CoreDisplay may pick 'l10r'.
-bool hdrDeepAdvertise() { n48dphdr::State s{}; return !__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) && dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }   // 0.0.997: not after the latch-off
+bool hdrDeepAdvertise() { n48dphdr::State s{}; return !__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) && dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }   // Not after the latch-off
 
-// 0.0.626 (F4): the dispatcher asks this BEFORE bind(): with navi48-dmubcmd absent (the default) verb 95 must not even bind the display layer (bind() allocates a lock, reads registers and arms gDcn).
+// (F4) the dispatcher asks this BEFORE bind(): with navi48-dmubcmd absent (the default) verb 95 must not even bind the display layer (bind() allocates a lock, reads registers and arms gDcn).
 bool dmubCmdLatchedOn() { return dm_latched_on(); }
 
 uint32_t dmubSend(uint64_t arg, uint64_t *out, unsigned outCount) {
@@ -4337,33 +4337,33 @@ uint32_t dmubSend(uint64_t arg, uint64_t *out, unsigned outCount) {
 	n48dm_send_out o;
 	DmKextEnv env;
 	pstateWatch("dmub-pre", arg);        // roadmap-4k160 E5 (read-only)
-	if (n48dm_is_replay_arg(arg)) {       // 0.0.626 (F8): `dmubsend replay <slot_off>`
-		if (disp2Held() || disp2HeldInst(N48D2_INST_MONA)) {                // 0.0.652 (M5): a HELD monitor B plane (0.0.655: or a HELD monitor A plane): a replay could resend a teardown slot sent earlier in the boot
+	if (n48dm_is_replay_arg(arg)) {       // (F8) `dmubsend replay <slot_off>`
+		if (disp2Held() || disp2HeldInst(N48D2_INST_MONA)) {                // A HELD monitor B plane (0.0.655: or a HELD monitor A plane): a replay could resend a teardown slot sent earlier in the boot
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
 		} else if (n48dm_replay_unarg(arg, &replaySrc) != 0u) {
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_REPLAY_REFUSED; o.base = ~0ull;
 		} else o = n48dm::send(env, 0u, 0u, 0u, replaySrc);
-	} else if (n48dm_is_tpl_arg(arg)) {   // 0.0.630 (M4c): `dmubsend pclk|phyc ...` - a mainline VBIOS template NAMED BY ID (never raw dwords from userland)
+	} else if (n48dm_is_tpl_arg(arg)) {   // (M4c) `dmubsend pclk|phyc ...` - a mainline VBIOS template NAMED BY ID (never raw dwords from userland)
 		uint32_t tplId = N48DM_TPL_NONE;
 		if (n48dm_tpl_unarg(arg, &tplId) != 0u) {
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_PAYLOAD_REFUSED; o.base = ~0ull;
-		} else if (n48dm_tpl_held_refuses(tplId) && disp2Held()) {      // 0.0.652 (M5): 0.0.653: EVERY monitor B template (ids 8..15) is REFUSED while the plane is HELD
+		} else if (n48dm_tpl_held_refuses(tplId) && disp2Held()) {      // EVERY monitor B template (ids 8..15) is REFUSED while the plane is HELD
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
-		} else if (n48dm_tpl_mona_held_refuses(tplId) && disp2HeldInst(N48D2_INST_MONA)) {      // 0.0.655: EVERY monitor A template (ids 3..7: otg1 / phyc / digc - the teardowns pclk-otg1-off and phyc-disable above all) is REFUSED while the MONA's plane is HELD
+		} else if (n48dm_tpl_mona_held_refuses(tplId) && disp2HeldInst(N48D2_INST_MONA)) {      // EVERY monitor A template (ids 3..7: otg1 / phyc / digc - the teardowns pclk-otg1-off and phyc-disable above all) is REFUSED while the MONA's plane is HELD
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
 		} else o = n48dm::send(env, 0u, 0u, 0u, N48DM_NO_REPLAY, tplId);
 		if (n48dm_tpl_get(tplId)) N48LOG("dmubsend template %s: slot %08x %08x %08x %08x %08x (11 zero dwords)", n48dm_tpl_get(tplId)->name, n48dm_tpl_get(tplId)->dw[0], n48dm_tpl_get(tplId)->dw[1], n48dm_tpl_get(tplId)->dw[2], n48dm_tpl_get(tplId)->dw[3], n48dm_tpl_get(tplId)->dw[4]);
 	} else {
 		n48dm_send_unarg(arg, &h, &d1, &d2);
-		if (n48dm_slot_held_refuses(h, d1, d2) && disp2Held()) {        // 0.0.653: a raw slot aimed at the monitor B's context 0x7800 (detect / setmode / enable / disable): REFUSED while the plane is HELD
+		if (n48dm_slot_held_refuses(h, d1, d2) && disp2Held()) {        // A raw slot aimed at the monitor B's context 0x7800 (detect / setmode / enable / disable): REFUSED while the plane is HELD
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
-		} else if (n48dm_slot_mona_held_refuses(h, d1, d2) && disp2HeldInst(N48D2_INST_MONA)) {        // 0.0.655: ... and one aimed at the monitor A's context 0x7000 (DFP3, HDMI SINK-B) while the MONA's plane is HELD
+		} else if (n48dm_slot_mona_held_refuses(h, d1, d2) && disp2HeldInst(N48D2_INST_MONA)) {        // ... and one aimed at the monitor A's context 0x7000 (DFP3, HDMI SINK-B) while the MONA's plane is HELD
 			for (unsigned i = 0; i < sizeof(o); i++) ((uint8_t *)&o)[i] = 0;
 			o.status = N48DR_HELD_REFUSED; o.base = ~0ull;
 		} else o = n48dm::send(env, h, d1, d2);
@@ -4416,14 +4416,14 @@ uint32_t dmubCtx(uint64_t arg, uint64_t *out, unsigned outCount) {
 }  // namespace n48dcn
 
 // =====================================================================================================================================================================================================
-// build 0.0.631 (multi-monitor stage M4d; an internal design note "M4 design" / "M4b analysis"): verb 98 `disp2 timing|connect|off|status` - OTG1 -> ODM1 -> OPP1 (DPG1 pattern) -> DIG2 -> the
+// (multi-monitor stage M4d) verb 98 `disp2 timing|connect|off|status` - OTG1 -> ODM1 -> OPP1 (DPG1 pattern) -> DIG2 -> the
 // DMUB-enabled PHY C. Behind boot-arg navi48-disp2=1 (OFF: N48D2_OFF, nothing touched, not even a register read). Decisions, step lists and the instance guard: dcn/navi48_disp2.h; the sequence: dcn/navi48_disp2_flow.h
 // (host test tests/native_disp2_test.cpp + native_disp2_plant.sh). Every write: the instance guard (n48d2_guard_write, address AND value) and then the DCN write allowlist, then ONE WREG32. One call at a time (gD2Busy).
 // =====================================================================================================================================================================================================
 namespace {
 volatile uint32_t gD2Busy = 0;
-uint32_t gD2Dpx[2][N48D2_DPX_BUF];          // 0.0.634: the DP-plane reads before / after the op (single flight under gD2Busy); 0.0.635: 16 dwords (15 watch rows + the HUBP0 primary HIGH)
-n48d2_plane gD2Pl[2];                       // 0.0.635 (M4c): the plane's state across ops (single flight under gD2Busy, except the glue's stage resets after it released gD2Busy); 0.0.655: PER INSTANCE - [0] the monitor A's (instance 1), [1] the monitor B's (instance 2): d2i()
+uint32_t gD2Dpx[2][N48D2_DPX_BUF];          // The DP-plane reads before / after the op (single flight under gD2Busy); 0.0.635: 16 dwords (15 watch rows + the HUBP0 primary HIGH)
+n48d2_plane gD2Pl[2];                       // (M4c) the plane's state across ops (single flight under gD2Busy, except the glue's stage resets after it released gD2Busy); 0.0.655: PER INSTANCE - [0] the monitor A's (instance 1), [1] the monitor B's (instance 2): d2i()
 // roadmap-4k160 871 (S3c step 1): THE geometry of instance 1 (pipe 1: the second DisplayPort display, or the monitor A over HDMI) and the run-time copy of its scanout descriptor.
 // Both are constant-initialised to the 1920x1080@60 values the tables carried; d1GeomSet is the ONE writer. Every list, guard verdict, buffer size and scanout check of instance 1 reads these.
 n48d1_geom gD1Geom = N48D1_GEOM_1080P60_INIT;
@@ -4431,16 +4431,16 @@ n48scanx::XDesc gSXDescA = n48scanx::kDescMonA;
 static inline const n48scanx::XDesc *sx_desc(uint32_t inst) { return inst == 1u ? &gSXDescA : n48scanx::desc_of(inst); }
 n48scanx::ScanX gSX[3];                   // 0.0.661 (M6 Stage 1b) + 0.0.662 (Stage 2): the HDMI displays' scanout state, INDEXED BY INSTANCE NUMBER ([1] the monitor A's HUBP1 / OTG1, [2] the monitor B's HUBP2 / OTG2, [0] never used: the DP is instance-0 code); everything in it is inert unless the latches are ON and a native N48N client Acquires; the lock of [i] is gSXLock[i] (dcn/navi48_scanx_flow.h). Never hold two of them.
 IOLock *volatile gSXLock[3] = { nullptr, nullptr, nullptr };
-uint32_t gD2Gate[N48D2_GATES];              // 0.0.635: the op's final gate reads
-uint32_t gD2Rec[2][N48D2_REC_N];            // 0.0.638: the record page (op 8's recorded reads, the timed-out WAITs' register + last value); single flight under gD2Busy; 0.0.655: one per instance
-uint32_t gD2W2[2][N48D2_W2_BUF];            // 0.0.655: the monitor B watch of an MONA op (before / after); single flight under gD2Busy
-uint64_t gD2Off[2][2];                      // 0.0.635: the VRAM (BAR0) byte offsets of A and B; 0.0.655: per instance
-static inline uint32_t d2i(uint32_t inst) { return inst == N48D2_INST_MONA ? 0u : 1u; }      // 0.0.655: the index of an instance's plane state / record page / offsets
+uint32_t gD2Gate[N48D2_GATES];              // The op's final gate reads
+uint32_t gD2Rec[2][N48D2_REC_N];            // The record page (op 8's recorded reads, the timed-out WAITs' register + last value); single flight under gD2Busy; 0.0.655: one per instance
+uint32_t gD2W2[2][N48D2_W2_BUF];            // The monitor B watch of an MONA op (before / after); single flight under gD2Busy
+uint64_t gD2Off[2][2];                      // The VRAM (BAR0) byte offsets of A and B; 0.0.655: per instance
+static inline uint32_t d2i(uint32_t inst) { return inst == N48D2_INST_MONA ? 0u : 1u; }      // The index of an instance's plane state / record page / offsets
 n48d2_step gD2Steps[2][N48D2_MAX_STEPS];    // the op's list and the rollback's: file-scope, single flight under gD2Busy (never on the kernel stack)
 const char *d2_note_name(uint32_t w) { return w == n48d2::N48D2_N_WRITE ? "wrote" : w == n48d2::N48D2_N_REFUSED ? "REFUSED" : w == n48d2::N48D2_N_WAIT_OK ? "wait ok" : w == n48d2::N48D2_N_WAIT_TIMEOUT ? "WAIT TIMED OUT" : w == n48d2::N48D2_N_REC ? "recorded (no gate)" : "delay (no symclk)"; }
 struct D2KextEnv {
-	uint32_t inst { N48D2_INST_MONA };       // 0.0.633: which instance this call is for (its OWN guard judges every write)
-	bool dpLink { false };                   // 0.0.856: the second DisplayPort link's ops: the 4K's own primary-address flips are not judged (the overlap rule stays)
+	uint32_t inst { N48D2_INST_MONA };       // Which instance this call is for (its OWN guard judges every write)
+	bool dpLink { false };                   // The second DisplayPort link's ops: the 4K's own primary-address flips are not judged (the overlap rule stays)
 	const n48d1_geom *geom1() { return &gD1Geom; }      // 871: instance 1's geometry, for the flow's lists and guards (n48d2::geom_of)
 	uint32_t rd(uint32_t abs) { return (abs >= gDcn.d.mmio_dwords) ? 0xFFFFFFFFu : gDcn.d.rreg(gDcn.d.cookie, abs); }
 	bool wr(uint32_t abs, uint32_t v) {      // THE register write of this verb: the instance guard again, then the DCN write allowlist
@@ -4468,12 +4468,12 @@ struct D2KextEnv {
 	n48d2_step *buf(unsigned k) { return gD2Steps[k & 1u]; }
 	uint32_t *dpx_buf(unsigned k) { return gD2Dpx[k & 1u]; }
 	// ---- 0.0.635 (M4c / M4d): the plane ops
-	n48d2_plane *pl_of(uint32_t i) { return &gD2Pl[d2i(i)]; }      // 0.0.655: the plane state of an INSTANCE
-	uint32_t *w2_buf(unsigned k) { return gD2W2[k & 1u]; }      // 0.0.655: the monitor B watch's two buffers
-	bool pin() { return amdgpu::n1c_d2_pin(inst, gD2Pl[d2i(inst)].mc); }      // 0.0.652 (M5, op 14): the allocator pins exactly the pair the plane reports (the helper takes the native client lock itself; no display lock is held here: gD2Busy is an atomic flag); 0.0.655: of THIS instance
+	n48d2_plane *pl_of(uint32_t i) { return &gD2Pl[d2i(i)]; }      // The plane state of an INSTANCE
+	uint32_t *w2_buf(unsigned k) { return gD2W2[k & 1u]; }      // The monitor B watch's two buffers
+	bool pin() { return amdgpu::n1c_d2_pin(inst, gD2Pl[d2i(inst)].mc); }      // (M5, op 14) the allocator pins exactly the pair the plane reports (the helper takes the native client lock itself; no display lock is held here: gD2Busy is an atomic flag); 0.0.655: of THIS instance
 	uint32_t *gate_buf() { return gD2Gate; }
 	uint32_t *rec_buf() { return gD2Rec[d2i(inst)]; }
-	// 0.0.857: both as before 856 (856 answered `no window` for the second DisplayPort link and so refused its own buffers in plane_admit);
+	// Both as before 856 (856 answered `no window` for the second DisplayPort link and so refused its own buffers in plane_admit);
 	// the link's exemption from the 4K's primary-address rule is n48d2::dp_link() in dpx_diff.
 	bool window(uint64_t *lo, uint64_t *hi) { *lo = gDcn.d.scanout_lo; *hi = gDcn.d.scanout_hi; return gDcn.d.scanout_hi != 0u; }
 	bool desktop_acquired() { return __atomic_load_n(&gScan.active, __ATOMIC_ACQUIRE) != 0u; }
@@ -4504,22 +4504,22 @@ void scanS3Hold(bool on) {
 }
 
 // =====================================================================================================================================================================================================
-// build 0.0.652 (multi-monitor stage M5; an internal design note "M5 build spec: Navi48Framebuffer for the monitor B"): what `fbpublish 2` (Navi48DisplayNub.cpp) needs from the display layer.
+// (multi-monitor stage M5; : Navi48Framebuffer for the monitor B") what `fbpublish 2` (Navi48DisplayNub.cpp) needs from the display layer.
 // disp2Held: the HELD plane (stage HELD, or the pair pinned): ONE atomic load of each word; no lock, no register. fbView: the software facts (no register read). fbLive: the plane's live gates (READS ONLY), re-judged by
 // n48d2_hold_verdict. fbEdid: the monitor B's EDID blocks 0 and 1 over DDC line 3 through the SAME engine sequence as `accel ddcread` (n48dr::ddc_read: arbitration verdict first, bounded poll, always released; its only register
 // writes are the DC_I2C engine's, through the DCN allowlist, exactly as ddcread). None of them writes a plane or pipe register.
 // =====================================================================================================================================================================================================
-// 0.1.49 (S3 resume): while the second display is lit again after a system sleep, the HELD monitor-A plane lets the boot's own ops
+// (S3 resume) while the second display is lit again after a system sleep, the HELD monitor-A plane lets the boot's own ops
 // through (timing, the link's firmware templates, plane on its SAME pinned pair, show); s3SecondRelight sets it around them only.
 volatile uint32_t gD2S3Relight = 0;
-bool disp2HeldInst(uint32_t inst) {      // 0.0.655: HELD is per instance
+bool disp2HeldInst(uint32_t inst) {      // HELD is per instance
 	if (inst == N48D2_INST_MONA && __atomic_load_n(&gD2S3Relight, __ATOMIC_ACQUIRE)) return false;
 	return __atomic_load_n(&gD2Pl[d2i(inst)].stage, __ATOMIC_ACQUIRE) == N48D2_PL_HELD || amdgpu::n1c_d2_pinned(inst);
 }
 bool disp2Held() {      // the MONB's (the M5 framebuffer and the monitor B's DMUB templates): unchanged
 	return disp2HeldInst(N48D2_INST_MONB);
 }
-void fbView(n48dcn::FbView *v, uint32_t inst) {      // 0.0.658: of an INSTANCE (2 = the monitor B: exactly the 0.0.657 values; 1 = the monitor A)
+void fbView(n48dcn::FbView *v, uint32_t inst) {      // Of an INSTANCE (2 = the monitor B: exactly the 0.0.657 values; 1 = the monitor A)
 	const uint32_t pi = d2i(inst);
 	v->held = __atomic_load_n(&gD2Pl[pi].stage, __ATOMIC_ACQUIRE) == N48D2_PL_HELD;
 	v->pinned = amdgpu::n1c_d2_pinned(inst);
@@ -4537,7 +4537,7 @@ uint32_t fbLive(uint32_t inst, uint32_t *holdBad, uint32_t *gates) {
 	if (!hdmiAdmission) return N48D2_BUSY;
 
 	*holdBad = 0xFFFFFFFFu;
-	if (inst != N48D2_INST_MONB && inst != N48D2_INST_MONA) return N48D2_BAD_ARG;      // 0.0.658: the two instances only (the caller maps the verb's argument through n48fb::inst_of_arg)
+	if (inst != N48D2_INST_MONB && inst != N48D2_INST_MONA) return N48D2_BAD_ARG;      // The two instances only (the caller maps the verb's argument through n48fb::inst_of_arg)
 	if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return N48D2_NO_DEVICE;
 	if (__atomic_exchange_n(&gD2Busy, 1u, __ATOMIC_ACQ_REL) != 0u) return N48D2_BUSY;
 	D2KextEnv env;
@@ -4547,7 +4547,7 @@ uint32_t fbLive(uint32_t inst, uint32_t *holdBad, uint32_t *gates) {
 	uint32_t *const g = gD2Gate;
 	n48d2_plane *const pl = &gD2Pl[d2i(inst)];
 	n48d2::plane_gates(env, inst, pl, g, o);                   // READS ONLY
-	*holdBad = n48scanx::hold_verdict_gpu(n48d2_hold_verdict(g, pl->cur, pl->mc[0]), scanXGpuHeld(inst));      // 0.0.661 (M6 Stage 1b): while instance 2 is acquired the plane is GPU-held: EARLIEST != A is not a latch failure; 0.0.662: the same for instance 1 (scanXGpuHeld answers 0 for any other instance and for a latch OFF)
+	*holdBad = n48scanx::hold_verdict_gpu(n48d2_hold_verdict(g, pl->cur, pl->mc[0]), scanXGpuHeld(inst));      // (M6 Stage 1b) while instance 2 is acquired the plane is GPU-held: EARLIEST != A is not a latch failure; 0.0.662: the same for instance 1 (scanXGpuHeld answers 0 for any other instance and for a latch OFF)
 	for (uint32_t i = 0; i < N48D2_GATES; i++) gates[i] = g[i];
 	__atomic_store_n(&gD2Busy, 0u, __ATOMIC_RELEASE);
 	return N48D2_OK;
@@ -4560,7 +4560,7 @@ uint32_t fbEdid(uint32_t ddcLine, uint8_t out[256]) {
 	if (!hdmiAdmission) { for(unsigned i=0;i<256u;++i) out[i]=0; return N48DR_BUSY; }
 
 	for (unsigned i = 0; i < 256u; i++) out[i] = 0u;
-	if (ddcLine != N48_DISP_DDC_LINE && ddcLine != N48_DISPA_DDC_LINE) return N48DR_NO_DEVICE;      // 0.0.658: the monitor B's line 3 or the monitor A's line 2 (the table, Navi48DisplayOps.h)
+	if (ddcLine != N48_DISP_DDC_LINE && ddcLine != N48_DISPA_DDC_LINE) return N48DR_NO_DEVICE;      // The monitor B's line 3 or the monitor A's line 2 (the table, Navi48DisplayOps.h)
 	if (!__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) || !gDcn.dev) return N48DR_NO_DEVICE;
 	if (__atomic_exchange_n(&gDdcBusy, 1u, __ATOMIC_ACQ_REL) != 0u) return N48DR_BUSY;
 	uint32_t status = N48DR_OK;
@@ -4586,7 +4586,7 @@ uint32_t disp2(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu::BringupCo
 	if (!hdmiAdmission) { for(unsigned i=0;i<13u;++i) out[i]=0; out[0]=N48D2_BUSY; return N48D2_BUSY; }
 	return disp2Body(arg, out, outCount, ctx, false);
 }
-// 0.0.856: verb 98's body. dpLink = called for the second DisplayPort link (navi48_dp2.inc) WITHOUT the HDMI lease admission (after the first high-rate
+// Verb 98's body. dpLink = called for the second DisplayPort link (navi48_dp2.inc) WITHOUT the HDMI lease admission (after the first high-rate
 // transition the DisplayPort owner keeps that lease for the whole boot); that caller holds the transitions' single-flight flag instead.
 static uint32_t disp2Body(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu::BringupContext *ctx, bool dpLink) {
 
@@ -4595,22 +4595,22 @@ static uint32_t disp2Body(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu
 	if (!d2_latched_on()) { out[0] = N48D2_OFF; return N48D2_OFF; }                                 // OFF: nothing touched, not even a read
 	if (!n48d2_arg_ok(arg)) { out[0] = N48D2_BAD_ARG; return N48D2_BAD_ARG; }
 	if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) { out[0] = N48D2_NO_DEVICE; return N48D2_NO_DEVICE; }
-	if (gDcn.seg[1] != N48D2_SEG1 || gDcn.seg[2] != N48D2_SEG2 || gDcn.seg[3] != N48D2_SEG3) { out[0] = N48D2_BASES; return N48D2_BASES; }   // 0.0.634: BASE_IDX 3 too (the DP-plane reads MPC_OUT0 / MPCC0 are absolute 0x9000 + offset)
+	if (gDcn.seg[1] != N48D2_SEG1 || gDcn.seg[2] != N48D2_SEG2 || gDcn.seg[3] != N48D2_SEG3) { out[0] = N48D2_BASES; return N48D2_BASES; }   // BASE_IDX 3 too (the DP-plane reads MPC_OUT0 / MPCC0 are absolute 0x9000 + offset)
 	pstateWatch("disp2-pre", arg);                                       // roadmap-4k160 E5 (read-only)
 	struct PswPost { uint64_t a; ~PswPost() { pstateWatch("disp2-post", a); } } pswPost{arg};
-	const uint32_t op = n48d2_arg_op(arg), inst = n48d2_arg_inst(arg);   // 0.0.633: bits 8..15 name the instance (0 / 1 = the monitor A as before, 2 = the monitor B); n48d2_arg_ok already refused anything else (0.0.655: ops 8..13 for either instance, op 14 for the monitor B alone)
-	const uint32_t pi = d2i(inst);       // 0.0.655: the instance's plane state / record page / buffer offsets
-	// 0.0.635 (M4c): the plane's two buffers are ALLOCATED BEFORE gD2Busy (lock order: the native client lock, which the helper takes, then the display lock) and FREED only after gD2Busy is released again. Nothing is written yet.
-	// 0.0.652 (M5): a HELD plane (disp2 fbhold 2 ran: stage HELD, the pair pinned) refuses every op that could move, free or re-time it (n48d2_held_refuses; the monitor A's ops, the read-only status pages, crc and planerec are not affected) - BEFORE
+	const uint32_t op = n48d2_arg_op(arg), inst = n48d2_arg_inst(arg);   // Bits 8..15 name the instance (0 / 1 = the monitor A as before, 2 = the monitor B); n48d2_arg_ok already refused anything else (0.0.655: ops 8..13 for either instance, op 14 for the monitor B alone)
+	const uint32_t pi = d2i(inst);       // The instance's plane state / record page / buffer offsets
+	// (M4c) the plane's two buffers are ALLOCATED BEFORE gD2Busy (lock order: the native client lock, which the helper takes, then the display lock) and FREED only after gD2Busy is released again. Nothing is written yet.
+	// A HELD plane (disp2 fbhold 2 ran: stage HELD, the pair pinned) refuses every op that could move, free or re-time it (n48d2_held_refuses; the monitor A's ops, the read-only status pages, crc and planerec are not affected) - BEFORE
 	// anything is allocated, read or written: op 8 must not even reach the allocator.
-	if (n48d2_held_refuses(op, inst) && disp2HeldInst(inst)) {      // 0.0.655: per instance - the monitor B's HELD plane never refuses the monitor A's ops and the reverse
+	if (n48d2_held_refuses(op, inst) && disp2HeldInst(inst)) {      // Per instance - the monitor B's HELD plane never refuses the monitor A's ops and the reverse
 		out[0] = N48D2_HELD;
 		N48LOG("disp2 %s (instance %u): REFUSED, the plane is HELD for this boot (disp2 fbhold): %s", n48d2_op_name(op), inst, n48d2_status_name(N48D2_HELD));
 		return N48D2_HELD;
 	}
 	uint64_t pmc[2] = { 0u, 0u }, poff[2] = { 0u, 0u };
 	bool allocated = false, freeNow = false;
-	// 0.1.49: after a system sleep the monitor-A plane goes onto the pair it already holds (pinned for the boot): no allocation
+	// After a system sleep the monitor-A plane goes onto the pair it already holds (pinned for the boot): no allocation
 	const uint32_t s3Stage = __atomic_load_n(&gD2Pl[pi].stage, __ATOMIC_ACQUIRE);
 	const bool s3Reuse = op == N48D2_OP_PLANE && inst == N48D2_INST_MONA && __atomic_load_n(&gD2S3Relight, __ATOMIC_ACQUIRE) &&
 	                     (s3Stage == N48D2_PL_HELD || s3Stage == N48D2_PL_NONE) && gD2Pl[pi].mc[0] != 0u && gD2Pl[pi].mc[1] != 0u;
@@ -4629,24 +4629,24 @@ static uint32_t disp2Body(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu
 	env.inst = inst;
 	env.dpLink = dpLink;
 	uint32_t st;
-	if (op == N48D2_OP_STATUS3) {         // 0.0.633: the third status page (reads only): the DIG's TMDS / FIFO / CRC registers, DIG1's two, SYMCLKB and the instance's SYMCLK
+	if (op == N48D2_OP_STATUS3) {         // The third status page (reads only): the DIG's TMDS / FIFO / CRC registers, DIG1's two, SYMCLKB and the instance's SYMCLK
 		st = n48d2::status3(env, out, inst);
 		N48LOG("disp2 status3 (instance %u): CLOCK_PATTERN %#010x TEST_PATTERN %#010x FIFO_CTRL1 %#010x HDMI_STATUS %#010x TMDS_CNTL %#010x TMDS_CONTROL_CHAR %#010x TMDS_CTL_BITS %#010x DCBALANCER %#010x",
 		       inst, (uint32_t)out[1], (uint32_t)(out[1] >> 32), (uint32_t)out[2], (uint32_t)(out[2] >> 32), (uint32_t)out[3], (uint32_t)(out[3] >> 32), (uint32_t)out[4], (uint32_t)(out[4] >> 32));
 		N48LOG("disp2 status3 (instance %u): OUTPUT_CRC_CNTL %#010x OUTPUT_CRC_RESULT %#010x ; DIG1 FIFO_CTRL0 %#010x TMDS_CTL_BITS %#010x ; SYMCLKB %#010x SYMCLK<inst> %#010x",
 		       inst, (uint32_t)out[5], (uint32_t)(out[5] >> 32), (uint32_t)out[6], (uint32_t)(out[6] >> 32), (uint32_t)out[7], (uint32_t)(out[7] >> 32));
-	} else if (op == N48D2_OP_STATUS2) {         // 0.0.632: the second status page (reads only)
+	} else if (op == N48D2_OP_STATUS2) {         // The second status page (reads only)
 		st = n48d2::status2(env, out, inst);
 		N48LOG("disp2 status2 (instance %u): SYMCLK<inst>_CLOCK_ENABLE %#010x ; OTG<inst>_PIXEL_RATE_CNTL %#010x ; OTG<inst>_V_TOTAL_CONTROL %#010x ; FMT CONTROL %#010x BIT_DEPTH %#010x DYN_EXP %#010x CLAMP_CNTL %#010x CLAMP R/G/B %#010x %#010x %#010x ; HUBP DCHUBP_CNTL %#010x HUBP_CLK_CNTL %#010x",
 		       inst, (uint32_t)out[1], (uint32_t)(out[1] >> 32), (uint32_t)out[2], (uint32_t)(out[2] >> 32), (uint32_t)out[3], (uint32_t)(out[3] >> 32), (uint32_t)out[4], (uint32_t)(out[4] >> 32),
 		       (uint32_t)out[5], (uint32_t)(out[5] >> 32), (uint32_t)out[6], (uint32_t)(out[6] >> 32));
 	} else if (op == N48D2_OP_STATUS) {
 		st = n48d2::status(env, out, inst);
-		if (st == N48D2_OK && (gD2Pl[pi].stage == N48D2_PL_HELD || amdgpu::n1c_d2_pinned(inst))) out[0] |= 1ull << N48D2_STAT_HELD_BIT;      // 0.0.652 (M5): `disp2 status 2` reports the HELD plane (bit 52 of out[0]); 0.0.655: of either instance
+		if (st == N48D2_OK && (gD2Pl[pi].stage == N48D2_PL_HELD || amdgpu::n1c_d2_pinned(inst))) out[0] |= 1ull << N48D2_STAT_HELD_BIT;      // `disp2 status 2` reports the HELD plane (bit 52 of out[0]); 0.0.655: of either instance
 		N48LOG("disp2 status (instance %u): OTG<inst>_CONTROL %#010x frames %u -> %u ; DPG_CONTROL %#010x ; DIG FE_CNTL %#010x FE_CLK %#010x FE_EN %#x FIFO %#010x ; BE_CNTL %#010x BE_CLK %#010x BE_EN %#x ; mapper %#x ; PHYPLL<inst> %#x ; OTG0 frames %u -> %u",
 		       inst, (uint32_t)out[1], (uint32_t)out[2], (uint32_t)(out[2] >> 32), (uint32_t)(out[5] >> 32), (uint32_t)(out[6] >> 32), (uint32_t)out[7], (uint32_t)(out[7] >> 32), (uint32_t)out[8], (uint32_t)(out[8] >> 32),
 		       (uint32_t)out[9], (uint32_t)(out[9] >> 32), (uint32_t)out[10], (uint32_t)out[11], (uint32_t)(out[11] >> 32), (uint32_t)out[12]);
-	} else if (op == N48D2_OP_PLANEREC) {         // 0.0.638: the record page of the last plane op (reads NO register); 0.0.655: of the instance
+	} else if (op == N48D2_OP_PLANEREC) {         // The record page of the last plane op (reads NO register); 0.0.655: of the instance
 		st = n48d2::planerec(env, out);
 		N48LOG("disp2 planerec (instance %u): valid %#x ; sample A (~1 ms after the HUBP clock enable) HUBP<inst>_HUBP_CLK_CNTL %#010x DCCG_GATE_DISABLE_CNTL6 %#010x DCCG_GATE_DISABLE_CNTL %#010x DOMAIN<inst>_PG_STATUS %#010x ; sample B (after the 2-frame wait) %#010x %#010x %#010x %#010x",
 		       inst, gD2Rec[pi][N48D2_RC_VALID], gD2Rec[pi][0], gD2Rec[pi][1], gD2Rec[pi][2], gD2Rec[pi][3], gD2Rec[pi][4], gD2Rec[pi][5], gD2Rec[pi][6], gD2Rec[pi][7]);
@@ -4696,9 +4696,9 @@ static uint32_t disp2Body(uint64_t arg, uint64_t *out, unsigned outCount, amdgpu
 		if (gh != 0u) N48LOG("disp2 %s (instance %u): GPU-HELD (this instance's scanout is acquired): %s - EARLIEST_INUSE differing from A is NOT a latch failure", n48d2_op_name(op), inst, gh <= 3u ? "the hardware fetches a client slot" : "EARLIEST_INUSE is not a registered slot (A, B or unknown)");
 	}
 	__atomic_store_n(&gD2Busy, 0u, __ATOMIC_RELEASE);
-	if (freeNow && amdgpu::n1c_d2_pinned(inst)) {      // 0.0.652 (M5): defensive - a pinned pair is never freed and its stage never reset (no op that frees can run on a HELD plane: the refusal above)
+	if (freeNow && amdgpu::n1c_d2_pinned(inst)) {      // Defensive - a pinned pair is never freed and its stage never reset (no op that frees can run on a HELD plane: the refusal above)
 		N48LOG("disp2: free requested while instance %u's pair is pinned: IGNORED (stage %u kept)", inst, gD2Pl[pi].stage);
-	} else if (freeNow) {      // 0.0.635: AFTER gD2Busy is released: the stage first (so no plane op can start on buffers about to be freed), then the allocator, under the native client lock
+	} else if (freeNow) {      // AFTER gD2Busy is released: the stage first (so no plane op can start on buffers about to be freed), then the allocator, under the native client lock
 		gD2Pl[pi].stage = N48D2_PL_NONE; gD2Pl[pi].mc[0] = 0u; gD2Pl[pi].mc[1] = 0u; gD2Off[pi][0] = 0u; gD2Off[pi][1] = 0u;
 		amdgpu::n1c_d2_free(inst);
 	}
@@ -4791,7 +4791,7 @@ static uint32_t disp2Dp(uint32_t op, uint64_t *out, unsigned outCount) {
 	return o.status;
 }
 
-// 0.0.856 (M-B1): the plane ops of instance 1 for the second DisplayPort link (plane 8, show 9, planeoff 12): verb 98's own flow, lease-free.
+// (M-B1) the plane ops of instance 1 for the second DisplayPort link (plane 8, show 9, planeoff 12): verb 98's own flow, lease-free.
 static uint32_t disp2DpPlane(uint32_t op, uint64_t *out, amdgpu::BringupContext *ctx) {
 	if (op != N48D2_OP_PLANE && op != N48D2_OP_SHOW && op != N48D2_OP_PLANEOFF) return N48D2_BAD_ARG;
 	return disp2Body(n48d2_arg_i(op, N48D2_INST_MONA), out, 13u, ctx, true);
@@ -4799,31 +4799,30 @@ static uint32_t disp2DpPlane(uint32_t op, uint64_t *out, amdgpu::BringupContext 
 bool dp2PlaneActive() { const uint32_t s = gD2Pl[d2i(N48D2_INST_MONA)].stage; return s != N48D2_PL_NONE && s != N48D2_PL_FREE; }
 bool vcnHoldsDisplay(); void vcnDisplayYield(bool on);   // hp5: the VCN side (vcnyield: vcn50_dcn.inc / vcn_runtime.cpp)
 bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yield.inc (the watcher's record)
-#include "navi48_dp2.inc"   // 0.0.853 (C3, M-A)
-#include "navi48_dp2_rate.inc"   // 0.0.864 (C3 S2b)
+#include "navi48_dp2.inc"   // C3, M-A
+#include "navi48_dp2_rate.inc"   // C3 S2b
 #include "navi48_dp2_hdmi.inc"   // hp2: the slot's HDMI row (hp3: after the rate engine, whose RateRun / rate_capture60 it uses)
-#include "navi48_dp2_live.inc"   // 0.0.917 (live swap, stage L2)
+#include "navi48_dp2_live.inc"   // live swap, stage L2
 #include "navi48_dp2_hotplug.inc"
-bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes);   // 0.1.152: navi48_main_rate.inc (the cold light of a foreign main display)
-#include "navi48_coldlight.inc"   // 0.1.24 (S3 step 2): pipe 0 + the main link lit from nothing, late start with the cold light only
-   // 0.0.866
-#include "navi48_mainmove.inc"   // 0.0.877 (H-B): the main display's move to another connector
+bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes);   // Navi48_main_rate.inc (the cold light of a foreign main display)
+#include "navi48_coldlight.inc"   // (S3 step 2) pipe 0 + the main link lit from nothing, late start with the cold light only
+#include "navi48_mainmove.inc"   // (H-B) the main display's move to another connector
 #include "navi48_aux_owner.inc"
-#include "navi48_dp2_model.inc"   // 0.0.868 (S3a)
-#include "navi48_main_rate.inc"   // 0.1.5: the main display's rates beside a foreign monitor (behind navi48-mainrates=1)
-#include "navi48_dp2_hdmic.inc"   // 0.1.111: the HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
-#include "navi48_dp2_cursor.inc"   // 0.1.133: the second display's hardware cursor (the nub's cursor hook)
-#include "navi48_dp2_hdr.inc"   // 0.1.154: HDR on the second DisplayPort display (looked at by the VRR tick)
-#include "navi48_vrr_tick.inc"   // 0.1.149: the VRR decision for every DisplayPort monitor (own tick)
+#include "navi48_dp2_model.inc"   // S3a
+#include "navi48_main_rate.inc"   // The main display's rates beside a foreign monitor (behind navi48-mainrates=1)
+#include "navi48_dp2_hdmic.inc"   // The HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
+#include "navi48_dp2_cursor.inc"   // The second display's hardware cursor (the nub's cursor hook)
+#include "navi48_dp2_hdr.inc"   // HDR on the second DisplayPort display (looked at by the VRR tick)
+#include "navi48_vrr_tick.inc"   // The VRR decision for every DisplayPort monitor (own tick)
 
-// 0.1.48 (S3 resume): the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
+// (S3 resume) the second DisplayPort display lit again after the wake, by the boot's own steps: `up` (pipe 1's timing, the link
 // on its connector, training, stream) and then the plane on buffer A (`plane`, `show`). The plane record stays HELD for the boot and
 // its two buffers stay pinned (n1c_d2_pin); the held state refuses exactly these ops, so it is lifted to ALLOC for them and set back to
 // HELD afterwards whatever they answered (the scan owner of instance 1 then flips WindowServer's slots on HUBP1 again).
 // Runs inside the resume, while the scan watchdogs are held and before the session door opens.
-void s3RoundCapture() { s3RoundCaptureImpl(); }      // 0.1.52: public names of the trial file's (anonymous namespace) helpers
+void s3RoundCapture() { s3RoundCaptureImpl(); }      // Public names of the trial file's (anonymous namespace) helpers
 uint32_t s3RoundPrep(char *note, size_t cap) { return s3RoundPrepImpl(note, cap); }
-uint32_t s3PolicyReacquire(char *note, size_t cap) { return s3PolicyReacquireImpl(note, cap); }   // 0.1.55
+uint32_t s3PolicyReacquire(char *note, size_t cap) { return s3PolicyReacquireImpl(note, cap); }
 uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap) {
 	using namespace dp2e;
 	if (note && cap) note[0] = 0;
@@ -4838,7 +4837,7 @@ uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap) {
 	if (!r) { if (note) snprintf(note, cap, "no memory"); return 4u; }
 	const uint64_t t0 = ::now_ns();
 	__atomic_store_n(&gD2S3Relight, 1u, __ATOMIC_RELEASE);
-	// 0.1.50: the disp2 flow itself refuses timing on a HELD record (0.1.49: status 21 again): the record goes to the boot's state
+	// The disp2 flow itself refuses timing on a HELD record (0.1.49: status 21 again): the record goes to the boot's state
 	// (stage NONE, the pinned pair kept in mc[]) for `up`; the plane op then takes that same pair again (s3Reuse).
 	__atomic_store_n(&pl.stage, (uint32_t)N48D2_PL_NONE, __ATOMIC_RELEASE);
 	uint32_t upBad = 0, upRc = 99, upStage = 0, upReason = 0, plSt = 99, shSt = 99, rateRc = 99;
@@ -4874,7 +4873,7 @@ uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap) {
 }  // namespace n48dcn
 
 // =====================================================================================================================================================================================================
-// build 0.0.661 (M6 Stage 1b, ABI 1.11; an internal design note "Q2: Stage 1b build contract") + 0.0.662 (M6 Stage 2, ABI 1.12; "Stage 2 build contract (monitor A, instance 1)"): the HDMI displays' scanout - INSTANCE 2 = the
+// build 0.0.661 (M6 Stage 1b, ABI 1.11) + 0.0.662 (M6 Stage 2, ABI 1.12; "Stage 2 build contract (monitor A, instance 1)"): the HDMI displays' scanout - INSTANCE 2 = the
 // monitor B (HUBP2 / OTG2) and INSTANCE 1 = the monitor A (HUBP1 / OTG1), poll-only. THE SEQUENCES ARE dcn/navi48_scanx_flow.h (one XDesc per instance); this block is the environment (register read / write, clock, lock, thread) and the entry points.
 // Each instance writes exactly two registers, ITS OWN HUBPREQn_DCSURF_PRIMARY_SURFACE_ADDRESS_HIGH then ..._ADDRESS (instance 2: 0x3c83 / 0x3c82; instance 1: 0x3ba7 / 0x3ba6), and only through n48scanx::write_addr (which judges the whole
 // 64-bit address); the DCN write allowlist is asked again here. Behind navi48-m6=1 AND navi48-m6flip=1 (instance 2) and additionally navi48-m6flip1=1 (instance 1), all read ONCE: with a latch OFF nothing here touches a register,
@@ -4893,7 +4892,7 @@ IOLock *sx_lock(uint32_t inst) {
 	}
 	return gSXLock[inst];
 }
-// the latches of an instance: 2 needs navi48-m6 + navi48-m6flip (0.0.661), 1 additionally navi48-m6flip1 (0.0.662); any other number has none
+// the latches of an instance: 2 needs navi48-m6 + navi48-m6flip, 1 additionally navi48-m6flip1; any other number has none
 static inline bool sx_latched() { return n48m6_latched_on() && n48m6flip_latched_on(); }
 static inline bool sx_latched_inst(uint32_t inst) { return inst == 2u ? sx_latched() : inst == 1u ? (sx_latched() && n48m6flip1_latched_on()) : false; }
 void sx_watchdog(void *arg, wait_result_t);
@@ -4971,7 +4970,7 @@ void sx_watchdog(void *arg, wait_result_t) {
 	// for the lifetime of the watchdog. Closing admission drains in-flight restores.
 	for (;;) {
 		env.sleep_ms(n48scanx::kWatchMs);
-		if (__atomic_load_n(&gScanS3Hold, __ATOMIC_ACQUIRE)) continue;   // 0.1.41
+		if (__atomic_load_n(&gScanS3Hold, __ATOMIC_ACQUIRE)) continue;
 		n48topology::Admission topologyAdmission(gDisplayTopology);
 		if(!topologyAdmission)continue;
 		if(inst==2){ firstFaultSample(n48firstfault::Watch,2,0,0,0); firstFaultDump(); }
@@ -5037,7 +5036,7 @@ void sx_excl_snapshot(uint32_t inst, n48scanx::Excl *ex) {
 	const uint32_t other = inst == 2u ? 1u : 2u;                     // the other HDMI display (instance 1's other is the monitor B, instance 2's is the monitor A)
 	const n48scanx::XDesc *od = sx_desc(other);
 	if (od != nullptr && __atomic_load_n(&gD2Pl[od->d2idx].stage, __ATOMIC_ACQUIRE) != N48D2_PL_NONE) { add(gD2Pl[od->d2idx].mc[0], sx_pair_bytes(other)); add(gD2Pl[od->d2idx].mc[1], sx_pair_bytes(other)); }
-	IOLock *ol = gSXLock[other];                                     // 0.0.662: and the other display's registered scanout slots (nothing when it never acquired: no lock yet)
+	IOLock *ol = gSXLock[other];                                     // And the other display's registered scanout slots (nothing when it never acquired: no lock yet)
 	if (ol != nullptr) {
 		IOLockLock(ol);
 		for (uint32_t i = 0; i < n48scan::kMaxSlots; i++) if (gSX[other].tbl.s[i].used) add(gSX[other].tbl.s[i].mc, gSX[other].tbl.s[i].bytes);
@@ -5265,7 +5264,7 @@ uint32_t scanXAcquire(uint32_t inst, uint64_t out[5]) {
 	uint64_t o[2] = { 0, 0 };
 	uint32_t rc = n48scanx::acquire(env, *d, gSX[inst], o);
 	if (rc == n48scan::kOk && inst == 1u && __atomic_load_n(&gDp2Resizing, __ATOMIC_ACQUIRE) && !__atomic_load_n(&gScanXRevokeLate, __ATOMIC_ACQUIRE)) {
-		// 0.1.124: this Acquire passed the busy check above just before a size change began and took the plane inside it. It is given back at once (A again,
+		// This Acquire passed the busy check above just before a size change began and took the plane inside it. It is given back at once (A again,
 		// marked as taken back) and answered busy: the bundle asks again after the change, against the new geometry, instead of registering slots on a plane
 		// that is being reprogrammed (the Register would fail and the bundle would switch the display OFF for good).
 		uint64_t r[2] = { 0, 0 };
@@ -5309,7 +5308,7 @@ uint32_t scanXPresent(uint32_t inst, uint64_t slotId, uint64_t flags, uint64_t o
 	SXEnv env(*d);
 	firstFaultSample(n48firstfault::BeforePresent,inst,slotId,0,0);
 	const uint32_t rc=n48scanx::present(env, *d, gSX[inst], slotId, flags, out);
-	if (rc == 0u && d->otgInst == 1u) vrr_frame(1u);   // 0.1.149: the second DisplayPort display's variable range
+	if (rc == 0u && d->otgInst == 1u) vrr_frame(1u);   // The second DisplayPort display's variable range
 	firstFaultSample(n48firstfault::AfterPresent,inst,slotId,rc==0?out[0]:0,rc);
 	return rc;
 }
@@ -5324,7 +5323,7 @@ uint32_t scanXStatus(uint32_t inst, struct n48n_scan_status *o, uint64_t out[4])
 	if (!hdmiAdmission) return n48scan::kBusy;
 	SXEnv env(*d);
 	n48scanx::StatusOut st;
-	if (n48m6_latched_on() && n48m6flip_latched_on()) n48disp_m6_flush();   // 0.0.661 (R5): the keep-alive flushes a deferred table publish
+	if (n48m6_latched_on() && n48m6flip_latched_on()) n48disp_m6_flush();   // (R5) the keep-alive flushes a deferred table publish
 	const uint32_t rc = n48scanx::status(env, *d, gSX[inst], &st);
 	if (rc != n48scan::kOk) return rc;
 	bzero(o, sizeof(*o));
@@ -5358,14 +5357,14 @@ uint32_t scanXRelease(uint32_t inst, const char *why, uint64_t out[2]) {
 }
 // 919 (resolution change): take instance `inst` back from the bundle before its plane changes size: the restore of A, then every later Present answers
 // kRevoked until the bundle acquires again. Returns 1 when the plane is on A (or nothing was acquired), 0 when the restore did not verify.
-volatile uint32_t gScanXRevokeLate = 0;   // 0.1.124: NVRAM navi48-norevokemark=1 = the order before 0.1.124 (the mark after the restore, no give-back in Acquire)
+volatile uint32_t gScanXRevokeLate = 0;   // NVRAM navi48-norevokemark=1 = the order before 0.1.124 (the mark after the restore, no give-back in Acquire)
 void scanXSetRevokeLate(bool late) { __atomic_store_n(&gScanXRevokeLate, late ? 1u : 0u, __ATOMIC_RELEASE); }
 uint32_t scanXRevoke(uint32_t inst) {
 // VCN55-BEGIN
  if(inst==1u&&vcn55Pipe1Retained()){n48vcn50::requestFault(uint32_t(n48vcnrt::Code::Owner));return 0;}
 // VCN55-END
 	uint64_t o[2] = { 0, 0 };
-	// 0.1.124: the mark is set BEFORE the restore begins (under the instance's lock), so no Status or Present of the bundle can see the restore, or the moment after it,
+	// The mark is set BEFORE the restore begins (under the instance's lock), so no Status or Present of the bundle can see the restore, or the moment after it,
 	// without the mark (navi48_scanx_flow.h: status / present). An Acquire that was already past its busy check and took the plane meanwhile is marked after the release.
 	bool was = false; uint64_t acq0 = 0;
 	const bool have = inst <= 2u && gSXLock[inst] != nullptr;
@@ -5479,7 +5478,7 @@ uint32_t scanXReport(uint64_t arg, uint64_t *v, unsigned n) {
 	return n48scan::kOk;
 }
 
-// 0.0.665: verb 109 `ufclear <0|2|both> [dry]` (dcn/navi48_ufclear_pure.h, host test tests/native_ufclear_test.cpp). Clears the sticky OPTC underflow flag of ODM0 / ODM2
+// Verb 109 `ufclear <0|2|both> [dry]` (dcn/navi48_ufclear_pure.h, host test tests/native_ufclear_test.cpp). Clears the sticky OPTC underflow flag of ODM0 / ODM2
 // ONCE so a read-only watch can time the next underflow. Single flight under gD2Busy (it excludes disp2, which clears ODM2 itself); refused while a mode trial is
 // busy (gMt.busy: the trial owns ODM0's detector). Each write: n48uf::write_allowed (two addresses, bit 12 only) inside run(), then dcn_wreg (the DCN allowlist).
 namespace {
@@ -5488,7 +5487,7 @@ struct UfKextEnv {
 	bool d2_try_busy() { return __atomic_exchange_n(&gD2Busy, 1u, __ATOMIC_ACQ_REL) == 0u; }
 	void d2_release() { __atomic_store_n(&gD2Busy, 0u, __ATOMIC_RELEASE); }
 	bool trial_busy() { return __atomic_load_n(&gMt.busy, __ATOMIC_ACQUIRE) != 0u; }
-	bool dp_busy() { return scanDpHoldBlocksStop() || __atomic_load_n(&gDpLtBusy, __ATOMIC_ACQUIRE) != 0u || gDpTransport.touched; }   // 0.0.675
+	bool dp_busy() { return scanDpHoldBlocksStop() || __atomic_load_n(&gDpLtBusy, __ATOMIC_ACQUIRE) != 0u || gDpTransport.touched; }
 	uint32_t rd(uint32_t abs) { return dcn_rreg(&gDcn, abs); }
 	void wr(uint32_t abs, uint32_t v) { dcn_wreg(&gDcn, abs, v); }
 };

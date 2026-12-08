@@ -1,4 +1,4 @@
-// 0.0.950: the turn queue of the kernel decoder service (pure rules; host test tests/fairq_test.cpp).
+// The turn queue of the kernel decoder service (pure rules; host test tests/fairq_test.cpp).
 //
 // Until 0.0.949 the service took one call at a time and answered every other caller Busy at once; the bridge then
 // polled (200 us / 1 ms retries). Two players decoding side by side therefore raced for the service after every

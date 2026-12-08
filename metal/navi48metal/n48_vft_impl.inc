@@ -13,7 +13,7 @@ static BOOL n48v_hidden(Class cls,SEL sel);
 static BOOL n48v_has(id p);
 #else
 static char n48v_pipeline_key,n48v_encoder_key;
-// Reviewer (Metal 73): nonzero once ANY pipeline with a table stage or any table binding exists in this process. Until then the per-draw / per-setBuffer
+// Reviewer: nonzero once ANY pipeline with a table stage or any table binding exists in this process. Until then the per-draw / per-setBuffer
 // hooks return at once: they would otherwise cost every draw of every Metal 3 application three associated-object lookups and 31 boxed dictionary probes.
 static _Atomic unsigned n48v_any;
 static __thread void *n48v_link;
@@ -80,13 +80,13 @@ static BOOL n48v_available(void) {
 #include "n48_rt76_dynamic.inc"
 static id n48v_function(id p,id dev,id fn,id linked,id preload,unsigned stage,NSError **error) {
 #define N48V_REFUSE(s) do{if(error)*error=n48_err(N48V_ERROR,(s));return nil;}while(0)
-    if([preload count] || n48v_dynamic_wanted(fn)){ // Metal 255: an entry that imports dynamic libraries links them too
+    if([preload count] || n48v_dynamic_wanted(fn)){ // An entry that imports dynamic libraries links them too
         if([n48x_prop(linked,"functions") count] || [n48x_prop(linked,"privateFunctions") count] || [n48x_prop(linked,"binaryFunctions") count] || [n48x_prop(linked,"groups") count])N48V_REFUSE(@"Metal 76: mixed dynamic preloads and linked-function sets are unsupported");
         return n48v_dynamic_resolve(p,dev,fn,preload,stage,error);
     }
     if(!fn || [fn isKindOfClass:[N48MeshFunction class]])return fn;
     SEL bcsel=sel_registerName("bitcodeData");if(![fn respondsToSelector:bcsel])return fn;
-    // Reviewer (Metal 73): a call through a table needs linked candidates, so a pipeline without any never pays for printing its AIR here (every
+    // Reviewer: a call through a table needs linked candidates, so a pipeline without any never pays for printing its AIR here (every
     // pipeline of a Metal 3 application comes through this function), and AIR this step cannot print is left to the path that worked until Metal 72.
     if(![n48x_prop(linked,"groups") count] && ![n48x_prop(linked,"functions") count] && ![n48x_prop(linked,"privateFunctions") count] && ![n48x_prop(linked,"binaryFunctions") count])return fn;
     NSError *airError=nil;NSString *ll=n48_mesh_air(fn,&airError);if(!ll)return fn;
@@ -142,7 +142,7 @@ static id n48v_table(id p,id desc,unsigned stage,id dev) {
 }
 #define N48V_LEGACY(C,T,...) do {if(n48_m3_status()!=N48M3_ENABLED){struct objc_super sup={self,class_getSuperclass([C class])};return ((T)objc_msgSendSuper)(&sup,_cmd,__VA_ARGS__);}}while(0)
 @implementation N48ComputePipelineState (Metal71Visible)
-- (id)functionHandleWithFunction:(id)f { N48V_LEGACY(N48ComputePipelineState,id(*)(struct objc_super *,SEL,id),f); id h=n48v_handle(self,f,2,_dev); return h?h:n48_rt_handle(self,_dev,2,f); }   // reviewer: one entry point for visible (Metal 71) and intersection (Metal 72) handles
+- (id)functionHandleWithFunction:(id)f { N48V_LEGACY(N48ComputePipelineState,id(*)(struct objc_super *,SEL,id),f); id h=n48v_handle(self,f,2,_dev); return h?h:n48_rt_handle(self,_dev,2,f); }   // reviewer: one entry point for visible and intersection handles
 - (id)newVisibleFunctionTableWithDescriptor:(id)d { N48V_LEGACY(N48ComputePipelineState,id NS_RETURNS_RETAINED(*)(struct objc_super *,SEL,id),d); return n48v_table(self,d,2,_dev); }
 @end
 @implementation N48RenderPipelineState (Metal71Visible)

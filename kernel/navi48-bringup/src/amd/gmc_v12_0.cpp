@@ -21,7 +21,7 @@
 //     → amdgpu::SysMem / sysmem_alloc / sysmem_free. No IOMMU here, so
 //     SysMem.bus is the host physical address the GPU sees directly.
 //  3. VRAM offsets: every fixed VRAM offset the reference hardcodes is
-//     relative to dev.vramBase (PORTING.md). The UEFI/GOP console owns
+//     relative to dev.vramBase. The UEFI/GOP console owns
 //     VRAM [0, 0x7e9000) and the kernel keeps drawing into it — we never
 //     write below dev.vramBase. GART page table: dev.vramBase + 0x700000
 //     (512 KiB). VRAM allocator: [dev.vramBase + 0x1800000, dev.vramLimit).
@@ -108,10 +108,10 @@
 #include <IOKit/IOLib.h>
 
 #include "amdgpu_gmc.h"
-#include "rebar_pure.h"   // 0.0.663: visible_size / pool_sizes (pure, host-tested)
+#include "rebar_pure.h"   // visible_size / pool_sizes (pure, host-tested)
 #include "amdgpu_log.h"
 #include "amdgpu_field_defs.h"
-#include "amdgpu_sdma.h"   // 0.0.193: sdma_ib_copy_linear_test for the vmfrag self-test
+#include "amdgpu_sdma.h"   // sdma_ib_copy_linear_test for the vmfrag self-test
 
 // amdgpu_regs.h's REG_SET_FIELD complements `reg##__##field##_MASK`, and
 // amdgpu_field_defs.h spells those masks as plain (signed) `int` literals
@@ -137,7 +137,7 @@ namespace amdgpu {
 // window from dev.bar2VisibleVRAMSize. We read both from DeviceContext
 // (see Deviation 4); these are only the fallbacks.
 constexpr uint64_t kFallbackVisibleVRAM  = 256ULL * 1024 * 1024;  // BAR0 default
-// 0.1.2: 512 MiB, upstream amdgpu's default GART size (was 256 MiB: the video decoder's per-surface ranges need the room).
+// 512 MiB, upstream amdgpu's default GART size (was 256 MiB: the video decoder's per-surface ranges need the room).
 constexpr uint64_t kGARTInitialSize      = 512ULL * 1024 * 1024;  // 512 MB
 //: window reserved at the TOP of the aperture for this driver's own buffers,
 // clear of Apple's bottom-up allocations (~2218 pages, 8.7 MiB). Our measured
@@ -152,7 +152,7 @@ constexpr uint64_t kGARTAlignment        = 0x0000000100000000ULL;
 // reliably reach host memory for the PT fetch, so PT-must-be-in-VRAM is
 // a hard requirement.
 //
-// Offsets below are relative to dev.vramBase (PORTING.md VRAM layout);
+// Offsets below are relative to dev.vramBase;
 // dev.vramBase sits above the live UEFI console framebuffer:
 //   +0x00000000  fw_pri            1 MiB   PSP staging
 //   +0x00100000  PSP ring/cmd/fence       48 KiB
@@ -162,7 +162,7 @@ constexpr uint64_t kGARTAlignment        = 0x0000000100000000ULL;
 //   +0x01000000  fw_buf            8 MiB
 //   +0x01800000  VRAM allocator …  up to dev.vramLimit
 constexpr uint64_t kGMCGartPTVRAMOffset = 0x00700000;
-constexpr uint32_t kGMCGartPTBytes      = 1024 * 1024;   // 0.1.2: was 512 KiB
+constexpr uint32_t kGMCGartPTBytes      = 1024 * 1024;   // Was 512 KiB
 // Replaces the reference's kPspReservedTopBytes heuristic with the fixed
 // layout above (Deviation 3).
 constexpr uint64_t kGMCVRAMAllocOffset  = 0x01800000;
@@ -219,7 +219,7 @@ gmc_mc_init(DeviceContext &dev, GMCContext &gmc)
     // (RCC_CONFIG_MEMSIZE, already shifted) — see Deviation 4.
     gmc.real_vram_size = dev.vramSizeBytes;
 
-    // 0.0.663 (ReBAR item 3): the CPU-visible size is vramLimit (the planned, clamped window), never the 256 MiB fallback merely because the BAR exceeds VRAM.
+    // (ReBAR item 3) the CPU-visible size is vramLimit (the planned, clamped window), never the 256 MiB fallback merely because the BAR exceeds VRAM.
     gmc.visible_vram_size = n48rebar::visible_size(dev.vramLimit, dev.bar0Size, gmc.real_vram_size, kFallbackVisibleVRAM);
 
     // Read the VBIOS/SOS-programmed FB_LOCATION_BASE + FB_OFFSET from
@@ -364,7 +364,7 @@ gmc_vram_alloc_init(DeviceContext &dev, GMCContext &gmc)
         return kIOReturnNoMemory;
     }
     const n48rebar::Pools pools = n48rebar::pool_sizes(dev.vramBase, kGMCVRAMAllocOffset, dev.vramLimit, dev.vramSizeBytes, kVramHiTotalReserve);
-    const uint64_t alloc_size = pools.visSize;                      // 0.0.663: the pure rule (rebar_pure.h), the same arithmetic as before: vramLimit - (vramBase + 24 MiB)
+    const uint64_t alloc_size = pools.visSize;                      // The pure rule (rebar_pure.h), the same arithmetic as before: vramLimit - (vramBase + 24 MiB)
     const uint64_t alloc_base_mc = gmc.vram_start + alloc_vram_off;
 
     gmc.vram_alloc.init(alloc_base_mc, alloc_size, nullptr);
@@ -1483,7 +1483,7 @@ gmc_gfxhub_gart_enable(DeviceContext &dev, GMCContext &gmc)
                              /*blockSize*/ usePDB0 ? gmc.pdb0_block_size : 0u,
                              /*writeBlockSize*/ usePDB0);
     hub_disable_identity_aperture(dev, gmc.gfxhub);
-    // 0.0.193: GFXHUB VMIDs 1-15 get APPLE's context geometry (DEPTH 1 /
+    // GFXHUB VMIDs 1-15 get APPLE's context geometry (DEPTH 1 /
     // BLOCK_SIZE 7). MMHUB's call site above is unchanged.
     hub_setup_vmid_config(dev, gmc, gmc.gfxhub, /*appleCtxGeometry*/ true);
     hub_program_invalidation(dev, gmc.gfxhub);
@@ -1658,7 +1658,7 @@ gmc_hdp_flush(DeviceContext &dev)
 // avoid contention with on-the-fly per-submit flushes; we match that.
 // ============================================================
 // ============================================================
-// build 0.0.528 (; apple/gfx_tlb83.h) — SWITCH 83: THE TLB-ONLY SPIN POLL, ITS LEAF LOCK AND ITS COUNTERS.
+// (apple/gfx_tlb83.h) SWITCH 83: THE TLB-ONLY SPIN POLL, ITS LEAF LOCK AND ITS COUNTERS.
 // gmc_flush_gpu_tlb is the ONLY user of tlb83_request_and_wait; poll_reg (amdgpu_regs.h) is unchanged, so the PSP/SMU waits keep
 // sleeping. The poll itself is n48_tlb83_poll (pure; the host suite drives the same function).
 //
@@ -1670,7 +1670,7 @@ gmc_hdp_flush(DeviceContext &dev)
 // so it closes no cycle whatever the caller holds (gWsLock, gXdLock, gDrainLock or none): every edge into it ends there. Blocking
 // is already allowed at every caller (poll_reg sleeps). OFF takes no lock (0.0.527's behaviour).
 // ============================================================
-// 0.1.54: ON at boot. OFF waited for every TLB invalidation's ack with IOSleep(1) after the first read (poll_reg), i.e. >= 1 ms per
+// ON at boot. OFF waited for every TLB invalidation's ack with IOSleep(1) after the first read (poll_reg), i.e. >= 1 ms per
 // flush, and an application session's map / unmap flushes eight VMIDs: >= 8 ms per GEM_VA under the shared TLB lock. A window resize
 // creates new surfaces every frame (the app's textures, WindowServer's imports of them): the user saw windows grow "pixel by pixel"
 // (28 Nov 06:5x, spindump: WindowServer's texture-from-IOSurface blocked in GEM_VA behind Claude Helper's). ON spins up to 2 ms
@@ -1759,7 +1759,7 @@ gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
     uint32_t expected = (1u << vmid);
     uint32_t value = 0;
     bool acked;
-    // build 0.0.528 (; apple/gfx_tlb83.h) — SWITCH 83, read ONCE per call. ON: the request write and the ack wait
+    // (apple/gfx_tlb83.h) SWITCH 83, read ONCE per call. ON: the request write and the ack wait
     // (spin, then this same sleep loop for the rest of the same 100 ms) under the leaf lock, in tlb83_request_and_wait. OFF (the
     // default): the request write and poll_reg exactly as 0.0.527; only the wait's clock reads (item 2) are added around it.
     if (__atomic_load_n(&gTlb83On, __ATOMIC_ACQUIRE) == N48_TLB83_ON) {
@@ -1863,7 +1863,7 @@ gmc_bind_existing(DeviceContext &dev, GMCContext &gmc, uint64_t busAddr,
 // and made a real "MMIO writes are not being blocked" bug look like a logging
 // gap. Errors below still log every time; only the success line is throttled.
 static uint32_t gBindAtCalls = 0;
-// 0.0.368: RULE E1's clause 2 half two. Every time gmc_bind_at REFUSES an Apple bind that overlaps the region
+// RULE E1's clause 2 half two. Every time gmc_bind_at REFUSES an Apple bind that overlaps the region
 // this driver has handed out, something of Apple's tried to map over pages we own — among them the clear-state NOP page E1
 // certifies. One refusal is enough to retire "only this kext writes that page" as an observation, so E1 requires ZERO.
 // hp1 and hp2 both logged 0 refusals against 12 `bind_at #` lines. Latched per boot; never cleared.
@@ -1905,7 +1905,7 @@ gmc_bind_at(DeviceContext &dev, GMCContext &gmc, uint64_t gartOffset,
                 (unsigned long long)(gartOffset + rounded),
                 (unsigned long long)gmc.gart_bump_start,
                 (unsigned long long)gmc.gart_bump_offset);
-        gBindAtOverlapRefusals++;   // 0.0.368: RULE E1 requires this to be 0 at arm time
+        gBindAtOverlapRefusals++;   // RULE E1 requires this to be 0 at arm time
         return kIOReturnBusy;
     }
 

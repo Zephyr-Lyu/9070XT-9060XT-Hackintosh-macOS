@@ -1,4 +1,4 @@
-// n48_xlate.h - bundle 14: in-process shader translation for sandboxed applications (an internal design note, sections 1.1-1.7).
+// n48_xlate.h - bundle 14: in-process shader translation for sandboxed applications.
 // Pure C: no Metal, no Foundation, no IOKit. Host test test-xlate.c compiles this very header and drives the very functions Navi48Device.m calls; test-xlate-corpus.sh drives the real
 // reader and translator through the real engine over the shader corpus.
 //
@@ -34,7 +34,7 @@
 #include <mach-o/dyld.h>
 #include <CommonCrypto/CommonDigest.h>
 #include "n48_gate.h"
-#include "n48_xmem.h"   // Metal 119: the memory-only store for a process that may write no file
+#include "n48_xmem.h"   // The memory-only store for a process that may write no file
 
 // ---- constants ----
 #define N48X_KEY_TAG       "n48x-1"
@@ -45,7 +45,7 @@
 #define N48X_MAX_LL        (64u * 1024u * 1024u)       // LLVM text
 #define N48X_MAX_SPV       (16u * 1024u * 1024u)       // SPIR-V
 #define N48X_MAX_META      (8u * 1024u * 1024u)        // trimmed meta JSON
-// Metal 168 (21 Nov 2026): 256 MiB was too small for one game. Rise of the Tomb Raider's translated shaders need more than that, so every
+// 256 MiB was too small for one game. Rise of the Tomb Raider's translated shaders need more than that, so every
 // run trimmed away about a thousand shaders the next run needed again: 300 - 700 translations of 0.3 - 1.5 s each at every start (the game
 // stood still for minutes) and no end to it. 4 GiB per application.
 #define N48X_CACHE_CAP     (4096ull * 1024ull * 1024ull)   // per application; trimmed to 80% when exceeded
@@ -209,8 +209,8 @@ static inline size_t n48x_dir_path(char *out, size_t n, const char *userCacheDir
 #define N48X_EXT_FAIL     ".fail"
 #define N48X_EXT_INFLIGHT ".inflight"
 #define N48X_EXT_CRASH    ".crash"
-#define N48X_EXT_RETRY    ".retry"   // Metal 165: one leftover .inflight marker (the process was quit, killed, or crashed); one more attempt is allowed
-#define N48X_EXT_VARY     ".vary"   // Metal 149: the stage's varyings (location + name), under the PLAIN sha of its bitcode
+#define N48X_EXT_RETRY    ".retry"   // One leftover .inflight marker (the process was quit, killed, or crashed); one more attempt is allowed
+#define N48X_EXT_VARY     ".vary"   // The stage's varyings (location + name), under the PLAIN sha of its bitcode
 static inline size_t n48x_file_path(char *out, size_t n, const char *dir, const char *sha, const char *ext) {
     if (!out || n == 0) return 0;
     out[0] = 0;
@@ -269,7 +269,7 @@ static inline int n48x_dir_writable(const char *dir) {
     char probe[N48X_PATH_MAX];
     const int w = snprintf(probe, sizeof probe, "%s/.n48w.%d", dir ? dir : "", (int)getpid());
     if (!dir || !dir[0] || w <= 0 || (size_t)w >= sizeof probe) return 0;
-    // Metal 34 (B1): the probe performs the SAME sequence as n48x_write_atomic (create 0644, write, close, rename over a name, unlink),
+    // (B1) the probe performs the SAME sequence as n48x_write_atomic (create 0644, write, close, rename over a name, unlink),
     // so a sandbox that allows creating but denies the rename is caught here and the fallback directory is used instead.
     char moved[N48X_PATH_MAX + 4];
     const int w2 = snprintf(moved, sizeof moved, "%s.r", probe);
@@ -339,7 +339,7 @@ static inline int n48x_probe(const char *dir, const char *sha) {
     const int alive = hasInfl ? n48x_pid_alive(n48x_marker_pid(infl)) : 0;
     const int plan = n48x_plan(n48x_exists(crash), n48x_exists(fail), hasInfl, alive);
     if (plan == N48X_PL_PROMOTE_THEN_SKIP) {
-        // Metal 165 (21 Nov 2026): the FIRST leftover marker of a sha is not proof of a crash: a game that is quit or killed while it translates
+        // The FIRST leftover marker of a sha is not proof of a crash: a game that is quit or killed while it translates
         // leaves one too (found in Rise of the Tomb Raider: two shaders stayed on the magenta fallback for good after the game had been killed
         // during loading: coloured rectangles in the picture). It becomes <sha>.retry and the sha is translated once more; a second leftover
         // marker of the same sha becomes <sha>.crash as before.
@@ -409,7 +409,7 @@ static inline size_t n48x_trim_select(const n48x_ent *e, size_t n, uint64_t capB
 }
 // Executes the trim on one cache directory. Plain files only (lstat); .crash / .inflight markers are never counted and never removed. Returns the number of shas removed.
 static inline int n48x_ent_cmp(const void *a, const void *b) { return memcmp(((const n48x_ent *)a)->sha, ((const n48x_ent *)b)->sha, 64); }
-// Metal 176: one pass over a cache directory: the bytes of its .meta.json / .spv / .fail files (the quantity the cap is about). No grouping.
+// One pass over a cache directory: the bytes of its .meta.json / .spv / .fail files (the quantity the cap is about). No grouping.
 static inline uint64_t n48x_dir_bytes(const char *dir) {
     DIR *d = opendir(dir); if (!d) return 0;
     uint64_t total = 0; struct dirent *de;
@@ -431,7 +431,7 @@ static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
     size_t cap = 256, n = 0; n48x_ent *e = (n48x_ent *)malloc(cap * sizeof *e);
     if (!e) { closedir(d); return 0; }
     struct dirent *de;
-    while ((de = readdir(d)) != NULL) {   // Metal 176: one entry per FILE first (was a linear search per file: 14000 shaders = 10^8 string compares, a second of CPU per trim)
+    while ((de = readdir(d)) != NULL) {   // One entry per FILE first (was a linear search per file: 14000 shaders = 10^8 string compares, a second of CPU per trim)
         const char *nm = de->d_name; const size_t l = strlen(nm);
         if (l < 65 || nm[64] != '.') continue;
         const char *ext = nm + 64;
@@ -465,7 +465,7 @@ static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
     free(del); free(e);
     return removed;
 }
-// Metal 176: the trim after a translation, without scanning the directory every time. The directory's size is measured once per process
+// The trim after a translation, without scanning the directory every time. The directory's size is measured once per process
 // (and again after a trim), then kept up to date with the bytes each translation adds; the full trim runs only when that total is above
 // the cap. Before, every translated shader was followed by a scan of the whole directory (42000 files in Rise of the Tomb Raider's cache,
 // about a second on the single translation thread), so in a new scene the shaders waited behind the scans.
@@ -563,17 +563,17 @@ typedef struct {
     void (*release)(void *ctx, uint8_t *p, size_t n);
     // build 18 (P3): LLVM text + the authored dependencies' text -> SPIR-V + meta (the library's n48x_translate_linked). Same codes as translate. NULL = linked translation unavailable.
     int (*translate_linked)(void *ctx, const char *ll, size_t llLen, const uint32_t *local, const n48x_ldep_ll *deps, size_t nd, uint8_t **spv, size_t *spvLen, uint8_t **meta, size_t *metaLen, char *err, size_t errn);
-    // Metal 40: the raster sample count for the next translation on the calling (worker) thread, 0 = none. NULL = the library has no such entry.
+    // The raster sample count for the next translation on the calling (worker) thread, 0 = none. NULL = the library has no such entry.
     void (*set_rsc)(void *ctx, uint32_t rsc);
-    // Metal 144: bitcode -> LLVM text of the module AFTER LLVM's loop-simplify pass (see n48x_spv_flattened). NULL = the reader cannot run passes.
+    // Bitcode -> LLVM text of the module AFTER LLVM's loop-simplify pass (see n48x_spv_flattened). NULL = the reader cannot run passes.
     int (*air_to_text_simplified)(void *ctx, const uint8_t *air, size_t n, char **text, size_t *len, char *err, size_t errn);
-    // Metal 146: the same with a pass LEVEL (1 = loop-simplify, 2 = LLVM's CFG structurizer, see N48X_PASSES_2). NULL = level 1 only, through the entry above.
+    // The same with a pass LEVEL (1 = loop-simplify, 2 = LLVM's CFG structurizer, see N48X_PASSES_2). NULL = level 1 only, through the entry above.
     int (*air_to_text_level)(void *ctx, const uint8_t *air, size_t n, int level, char **text, size_t *len, char *err, size_t errn);
-    // Metal 149: LLVM text -> the library's COMPLETE reflection JSON (n48x_translate_reflected_v1; the SPIR-V it also makes is dropped). NULL = the library has no such entry.
+    // LLVM text -> the library's COMPLETE reflection JSON (n48x_translate_reflected_v1; the SPIR-V it also makes is dropped). NULL = the library has no such entry.
     int (*reflect)(void *ctx, const char *ll, size_t llLen, uint8_t **meta, size_t *metaLen, char *err, size_t errn);
 } n48x_deps;
 
-// Metal 149 (20 Nov 2026): Metal links a vertex output to a fragment input by its NAME ("user(TEXCOORD1)"), the translator numbers each stage's
+// Metal links a vertex output to a fragment input by its NAME ("user(TEXCOORD1)"), the translator numbers each stage's
 // varyings on its own, in declaration order (Location 0, 1, ...). A fragment function that reads only SOME of the outputs (every pixel shader
 // of an engine that converts HLSL) then reads the wrong ones: Rise of the Tomb Raider's final copy sampled with the first output instead of the
 // texture coordinate and the whole picture was the texel at one corner: black. The trimmed .meta.json has no varyings, the complete reflection
@@ -623,7 +623,7 @@ static inline int n48x_vary_job(const n48x_deps *dp, const uint8_t *air, size_t 
     return N48X_OK;
 }
 
-// Metal 177: the module as LLVM text (for the binding reflection of a stripped library, n48_airrefl.h). *out is malloc'ed.
+// The module as LLVM text (for the binding reflection of a stripped library, n48_airrefl.h). *out is malloc'ed.
 static inline int n48x_airtext_job(const n48x_deps *dp, const uint8_t *air, size_t airLen, char **out, size_t *outLen, char *err, size_t errn) {
     *out = NULL; if (outLen) *outLen = 0;
     if (!dp || !dp->air_to_text || !dp->free_text) { if (err && errn) snprintf(err, errn, "the translator library has no reader"); return N48X_E_UNAVAILABLE; }
@@ -637,7 +637,7 @@ static inline int n48x_airtext_job(const n48x_deps *dp, const uint8_t *air, size
     return N48X_OK;
 }
 
-// Metal 144 (20 Nov 2026): is this module the translator's FLATTENED control flow? When its structured tier refuses a function (one refused
+// Is this module the translator's FLATTENED control flow? When its structured tier refuses a function (one refused
 // shape is enough: a loop left by a break from nested ifs, "selection:nested-exit-bypass"), the translator emits one dispatcher loop with a
 // switch over the basic blocks. Every value then lives across that loop; measured on the card with the tiled light-culling kernel of Rise of
 // the Tomb Raider: 181 ms for 200x113 threadgroups with NO lights (0.1 ms once structured), which runs into the kernel driver's job
@@ -671,7 +671,7 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
     if (!dp || !dp->air_to_text || !dp->translate || !dp->free_text || !dp->release) return N48X_E_UNAVAILABLE;
     if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
     if (!n48x_sha_ok(sha) || !dir || !dir[0]) { n48x_set_err(err, errn, "bad sha or directory%s", ""); return N48X_E_IO; }
-    // Metal 119: dir "mem:<key>" = the memory-only store (n48_xmem.h). Same order and the same refusals; no crash markers (a crash
+    // Dir "mem:<key>" = the memory-only store (n48_xmem.h). Same order and the same refusals; no crash markers (a crash
     // takes the store with it), no trim (a put over the store's cap fails like a write that fails).
     const int mem = n48xm_is(dir);
     char mname[N48XM_NAME_MAX];
@@ -721,7 +721,7 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
         int tr2 = tr;
         // Metal 144 / 146: a refused shader, or one that came out as the flattened dispatcher loop (correct, but far too slow on the GPU: Rise of
         // the Tomb Raider's kernels took 0.7 - 0.9 s per command buffer), is translated again from the module after LLVM passes, level by level:
-        //   1  loop-simplify                                     enough for the light-culling kernels (Metal 144)
+        //   1  loop-simplify                                     enough for the light-culling kernels
         //   2  lowerswitch, fix-irreducible, unify-loop-exits, structurizecfg   LLVM's own CFG structurizer (Metal 146: the two kernels level 1 leaves flattened)
         // A level's result is used only when it is a structured module; otherwise the first result stays, so a shader that translated well
         // before is translated exactly as before. Linked translations take part since Metal 146: the passes run on the entry module, the
@@ -753,7 +753,7 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
         if (tr2 != 0) { rc = N48X_E_REFUSED; goto refused; }
     }
     if (!n48x_spv_size_ok(sl) || !n48x_meta_size_ok(ml)) { snprintf(why, sizeof why, "SPIR-V %zu bytes / meta %zu bytes outside the caps", sl, ml); rc = N48X_E_CAP; goto refused; }
-    {   // Metal 35 (B2): a module that would not pass the reader's check is never installed (a .fail records why instead)
+    {   // (B2) a module that would not pass the reader's check is never installed (a .fail records why instead)
         char bad[200];
         if (!n48_spv_valid(spv, sl, bad, sizeof bad)) { snprintf(why, sizeof why, "the translator produced an invalid module: %s", bad); rc = N48X_E_REFUSED; goto refused; }
     }
@@ -885,7 +885,7 @@ static inline int n48x_reader_print_x(const n48x_reader *r, const uint8_t *air, 
     int passFailed = 0;
     if (buf && r->ParseBitcodeInContext2(ctx, buf, &mod) == 0 && mod && simplify) {   // Metal 144
         void *opts = r->CreatePassBuilderOptions();
-        const char *passes = simplify >= 2 ? N48X_PASSES_2 : N48X_SIMPLIFY_PASSES;   // Metal 146: `simplify` is the pass level
+        const char *passes = simplify >= 2 ? N48X_PASSES_2 : N48X_SIMPLIFY_PASSES;   // `simplify` is the pass level
         void *e = opts ? r->RunPasses(mod, passes, NULL, opts) : (void *)1;
         if (e) { passFailed = 1; if (opts && r->ConsumeError) r->ConsumeError(e); n48x_set_err(err, errn, "LLVM refused the passes %s", passes); }
         if (opts) r->DisposePassBuilderOptions(opts);
@@ -916,8 +916,8 @@ typedef struct {
     int (*translate)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);
     void (*freep)(uint8_t *, size_t);
     int (*translate_linked)(const uint8_t *, size_t, const uint32_t *, const void *, size_t, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // build 18 (P3), ABI 2
-    void (*set_rsc)(uint32_t);   // Metal 40: optional (n48x_set_raster_sample_count)
-    int (*translate_reflected)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // Metal 149: optional (n48x_translate_reflected_v1)
+    void (*set_rsc)(uint32_t);   // Optional (n48x_set_raster_sample_count)
+    int (*translate_reflected)(const uint8_t *, size_t, const uint32_t *, uint8_t **, size_t *, uint8_t **, size_t *, char *, size_t);   // Optional (n48x_translate_reflected_v1)
 } n48x_xlib;
 static inline int n48x_xlib_load(n48x_xlib *x, const char *path, char *err, size_t errn) {
     memset(x, 0, sizeof *x);
@@ -927,8 +927,8 @@ static inline int n48x_xlib_load(n48x_xlib *x, const char *path, char *err, size
     *(void **)&x->translate = dlsym(h, "n48x_translate");
     *(void **)&x->freep = dlsym(h, "n48x_free");
     *(void **)&x->translate_linked = dlsym(h, "n48x_translate_linked");
-    *(void **)&x->set_rsc = dlsym(h, "n48x_set_raster_sample_count");   // Metal 40: optional
-    *(void **)&x->translate_reflected = dlsym(h, "n48x_translate_reflected_v1");   // Metal 149: optional
+    *(void **)&x->set_rsc = dlsym(h, "n48x_set_raster_sample_count");   // Optional
+    *(void **)&x->translate_reflected = dlsym(h, "n48x_translate_reflected_v1");   // Optional
     if (!x->abi_version || !x->translate || !x->freep || !x->translate_linked) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library lacks the n48x_* entry points: %s", path); return -1; }
     if (x->abi_version() != N48X_ABI_VERSION) { dlclose(h); memset(x, 0, sizeof *x); n48x_set_err(err, errn, "the translator library has an unknown ABI version: %s", path); return -1; }
     x->h = h;
@@ -982,9 +982,9 @@ typedef struct n48x_job {
     char dir[N48X_PATH_MAX], sha[65], name[128];
     uint8_t *air; size_t airLen;
     n48x_ldep *deps; size_t nd;   // build 18 (P3): owned copies (name + bitcode) of the linked dependencies
-    uint32_t rsc;                 // Metal 40: raster sample count for this translation (0 = none); part of the caller's key, so jobs never mix
+    uint32_t rsc;                 // Raster sample count for this translation (0 = none); part of the caller's key, so jobs never mix
     int refs, done, rc; char err[256];
-    int mode; char *out; size_t outLen;   // Metal 149: mode 1 = a varyings job (n48x_vary_job): nothing is written, the array text comes back in out
+    int mode; char *out; size_t outLen;   // Mode 1 = a varyings job (n48x_vary_job): nothing is written, the array text comes back in out
 } n48x_job;
 typedef struct n48x_engine {
     pthread_mutex_t mu; pthread_cond_t cvWork, cvDone;
@@ -1040,7 +1040,7 @@ static inline void *n48x_worker_main(void *arg) {
             if (strcmp(e->sweptDir, j->dir) != 0) { (void)n48x_sweep(j->dir); snprintf(e->sweptDir, sizeof e->sweptDir, "%s", j->dir); }   // the first miss in a directory: dead markers become .crash
             if (j->rsc && !e->deps.set_rsc) { rc = N48X_E_UNAVAILABLE; snprintf(j->err, sizeof j->err, "the translator library cannot take a raster sample count"); }
             else {
-                if (e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);   // Metal 40: on this (worker) thread, for this job only
+                if (e->deps.set_rsc) e->deps.set_rsc(e->deps.ctx, j->rsc);   // On this (worker) thread, for this job only
                 rc = n48x_translate_job_x(&e->deps, j->dir, j->sha, j->name, j->air, j->airLen, j->deps, j->nd, j->err, sizeof j->err);
                 if (e->deps.set_rsc && j->rsc) e->deps.set_rsc(e->deps.ctx, 0);
             }
@@ -1063,7 +1063,7 @@ static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, co
 static inline int n48x_engine_run_linked(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int waitMs, char *err, size_t errn) {
     return n48x_engine_run_linked_rsc(e, dir, sha, fname, air, airLen, ld, nld, 0, waitMs, err, errn);
 }
-// Metal 40: the same with a raster sample count (rsc 0 = none). The caller's sha must already include rsc (Navi48Device.m n48_rsc_key).
+// The same with a raster sample count (rsc 0 = none). The caller's sha must already include rsc (Navi48Device.m n48_rsc_key).
 static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, uint32_t rsc, int waitMs, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (nld > N48X_MAX_DEPS || (nld && !ld)) { n48x_set_err(err, errn, "too many linked dependencies%s", ""); return N48X_E_CAP; }
@@ -1111,7 +1111,7 @@ static inline int n48x_engine_run_linked_rsc(n48x_engine *e, const char *dir, co
     pthread_mutex_unlock(&e->mu);
     return rc;
 }
-// Metal 149: one function's varyings (see n48x_vary_extract). sha: the plain sha-256 of the bitcode. Waits up to waitMs; *out is a malloc'ed copy of the array text.
+// One function's varyings (see n48x_vary_extract). sha: the plain sha-256 of the bitcode. Waits up to waitMs; *out is a malloc'ed copy of the array text.
 #define N48X_VARY_DIR "vary:"   // the job's "directory": only a name that keeps these jobs apart from translations of the same sha
 static inline int n48x_engine_run_mode(n48x_engine *e, int mode, const char *jobdir, const char *sha, const uint8_t *air, size_t airLen, uint32_t rsc, int waitMs, char **out, size_t *outLen, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
@@ -1126,7 +1126,7 @@ static inline int n48x_engine_run_mode(n48x_engine *e, int mode, const char *job
         uint8_t *copy = (uint8_t *)malloc(airLen);
         if (!j || !copy) { free(j); free(copy); pthread_mutex_unlock(&e->mu); return N48X_E_IO; }
         memcpy(copy, air, airLen);
-        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = mode; j->rsc = rsc;   // Metal 233: the caller's sha already names rsc
+        j->air = copy; j->airLen = airLen; j->refs = 2; j->mode = mode; j->rsc = rsc;   // The caller's sha already names rsc
         snprintf(j->dir, sizeof j->dir, "%s", jobdir); memcpy(j->sha, sha, 65);
         if (!e->started) {
             pthread_t t;

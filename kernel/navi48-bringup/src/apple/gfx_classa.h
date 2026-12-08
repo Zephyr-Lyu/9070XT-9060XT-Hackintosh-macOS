@@ -187,7 +187,7 @@ static inline const struct n48_ca_reg *n48_ca_reg_table(uint32_t *n) {
         { "SH_MEM_CONFIG",           1, 0x09e4 },
         { "SQ_SHADER_TBA_LO",        1, 0x09e6 },
         { "SQ_SHADER_TBA_HI",        1, 0x09e7 },
-        // 0.0.387 — THE 23rd DWORD.'s H1 is that GRBM_GFX_INDEX was not broadcasting when
+        // THE 23rd DWORD.'s H1 is that GRBM_GFX_INDEX was not broadcasting when
         // our SET_UCONFIG_REG ring writes landed, so they reached one shader engine and the others kept power-on
         // values. The dump is the one place that reads the machine at the instant class A latches, so the index
         // belongs in it: H1's falsifier is literally "the index reads 0xE0000000 in the dump". It is appended, never
@@ -196,7 +196,7 @@ static inline const struct n48_ca_reg *n48_ca_reg_table(uint32_t *n) {
         // and it is in no pair. regGRBM_GFX_INDEX 0x2200 / BASE_IDX 1, asserted against the vendor header like the
         // rest of this table.
         { "GRBM_GFX_INDEX",          1, 0x2200 },
-        // 0.0.389 (notes 880 H6 -> 881, arm16) — THE SC-SIDE ROWS.'s H6 is that class A's reader is the SC
+        // (notes 880 H6 -> 881, arm16) THE SC-SIDE ROWS.'s H6 is that class A's reader is the SC
         // walking a gfx12-ONLY HiZ / HiS / VRS surface whose base and enable live in CONTEXT registers nobody on the
         // armed path has ever written. Every one of the 33 rows below is a register of that hypothesis or of the
         // state that sizes it, and all are APPENDED so every earlier row keeps its index and the six original
@@ -258,7 +258,7 @@ static inline const struct n48_ca_pair *n48_ca_pair_table(uint32_t *n) {
         { "HS",  0, 0x1aa5, 0x1aa4 },
         { "LS",  0, 0x1aa6, 0x1aa9 },
         { "TBA", 1, 0x09e7, 0x09e6 },
-        // 0.0.389 (notes 880 H6 (b), 881) — THE EIGHT SC/RING BASE PAIRS. gfx12 stores each of these as a 48-bit
+        // THE EIGHT SC/RING BASE PAIRS. gfx12 stores each of these as a 48-bit
         // two-field value: <NAME>_BASE.BASE_256B holds VA bits 39:8 and <NAME>_BASE_EXT.BASE_256B[7:0] holds bits
         // 47:40. That composition IS rule (b) - n48_ca_addr40(hi, lo) = ((hi & 0xff) << 40) | (lo << 8) - and the
         // host test proves the two expressions equal rather than asserting it here. This is the shape

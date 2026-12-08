@@ -5,7 +5,7 @@
 #include <stdarg.h>
 #include <kern/clock.h>
 
-// build 0.0.540 (; apple/gfx_perf540.h) — SWITCH 96, perf540. Defined in Navi48Bringup.cpp (declared for the kext
+// (apple/gfx_perf540.h) SWITCH 96, perf540. Defined in Navi48Bringup.cpp (declared for the kext
 // in apple/Navi48Ttl.hpp): the switch, and the note of this function's three phases by thread class. OFF: one load, no clock.
 extern volatile uint32_t gN48Pf540On;
 void navi48_pf540_log_note(uint64_t t0, uint64_t t1, uint64_t t2, uint64_t t3);
@@ -23,8 +23,8 @@ static_assert(kHeadBytes + n48logring::kMarkW + kTrimChunk + 512u < kN48LogBytes
 char      g_buf[kN48LogBytes];
 n48logring::State g_ring;
 bool      g_overflow  = false;   // a line was refused (cannot happen with the ring; kept for the ABI's flag)
-uint64_t  g_consumed  = 0;   // 0.0.276: bytes a streaming reader has taken out
-uint64_t  g_dropped   = 0;   // 0.0.276: bytes refused while full
+uint64_t  g_consumed  = 0;   // Bytes a streaming reader has taken out
+uint64_t  g_dropped   = 0;   // Bytes refused while full
 IOSimpleLock *g_lock  = nullptr;
 
 IOSimpleLock *lock() {
@@ -36,7 +36,7 @@ IOSimpleLock *lock() {
 void n48_logf(const char *fmt, ...)
 {
     char line[512];
-    // build 0.0.540 (switch 96, T9): read ONCE; OFF no clock is read and nothing below changes.
+    // (switch 96, T9) read ONCE; OFF no clock is read and nothing below changes.
     const uint32_t pf = __atomic_load_n(&gN48Pf540On, __ATOMIC_RELAXED);
     uint64_t pt0 = 0ull, pt1 = 0ull, pt2 = 0ull, pt3 = 0ull;
     if (pf) clock_get_uptime(&pt0);

@@ -5,14 +5,14 @@
 //  device_open hook), one nub object and its property dictionary. It registers the nub in the IORegistry under Navi48Bringup.
 //
 #include "Navi48MetalNub.hpp"
-#include "card_profile.h"   // 0.0.994: amdgpu::tester_desktop()
+#include "card_profile.h"   // Amdgpu::tester_desktop()
 #include "Navi48Bringup.hpp"
 #include "Navi48MetalOps.h"
-#include "Navi48NativeClient.hpp"   // 0.0.656 (G6): op_native_open creates the client on the accelerator route
+#include "Navi48NativeClient.hpp"   // (G6) op_native_open creates the client on the accelerator route
 #include "amd/native_metal_pure.h"
 #include "amd/native_s1b.h"
 #include "amd/native_s1c.h"
-#include "amd/native_disp.h"         // 0.0.613: the display pipe glue (behind boot-arg navi48-metal-disp=1)
+#include "amd/native_disp.h"         // The display pipe glue (behind boot-arg navi48-metal-disp=1)
 #include "amd/native_disp_pure.h"
 #include "amd/amdgpu_log.h"
 
@@ -33,7 +33,7 @@ static_assert(N48_METAL_UC_N48N == N48N_UC_TYPE, "the aux kext's copy of the 'N4
 
 OSDefineMetaClassAndStructors(Navi48MetalNub, IOService)
 
-// 0.0.613: the mask the aux kext's factories see (op_factory_mask below, and the display glue's fact check): the boot-arg navi48-metal-fact mask, read on every call as before, plus the
+// The mask the aux kext's factories see (op_factory_mask below, and the display glue's fact check): the boot-arg navi48-metal-fact mask, read on every call as before, plus the
 // fact bits `pipe adopt` turned on at run time. With boot-arg navi48-metal-disp absent the OR is a no-op (n48disp::fact_mask returns the base mask): the 0.0.612 value, bit for bit.
 uint32_t n48metal_factory_mask_now(void) {
 	uint32_t v = 0;
@@ -46,13 +46,13 @@ namespace {
 IOLock                *gLock;         // created on first publish
 Navi48MetalNub        *gNub;          // our reference while Published
 volatile uint32_t      gState = 0;    // n48metal::State
-volatile uint32_t      gEverPublished = 0;   // 0.0.653: sticky, 1 once a nub was published this boot (fbpublish refuses after that)
-volatile uint32_t      gReadyNo = 0;  // 0.0.612: sticky, 1 once the HUNG latch tripped this boot (Navi48,Ready is 0 from then on, never 1 again)
+volatile uint32_t      gEverPublished = 0;   // Sticky, 1 once a nub was published this boot (fbpublish refuses after that)
+volatile uint32_t      gReadyNo = 0;  // Sticky, 1 once the HUNG latch tripped this boot (Navi48,Ready is 0 from then on, never 1 again)
 struct Dev {                          // the per-device state the aux kext's device_open hook gets
 	uint32_t                    magic;
 	IOBufferMemoryDescriptor   *md;
 	volatile uint32_t          *va;
-	void                       *accel;   // 0.0.656 (G6): the accelerator device_open was called for (identity only, NOT retained): the accelerator route's one valid provider
+	void                       *accel;   // (G6) the accelerator device_open was called for (identity only, NOT retained): the accelerator route's one valid provider
 };
 constexpr uint32_t kDevMagic = 0x4D44564Eu;   // 'NVDM'
 Dev *gDev;                            // one accelerator per boot
@@ -135,10 +135,10 @@ int op_mm_hook(void *ctx, uint32_t op, void *obj) {
 }
 void op_trace(uint32_t event, uint64_t a, uint64_t b) {
 	MNLOG("aux trace: event %u a %#llx b %#llx", event, (unsigned long long)a, (unsigned long long)b);
-	n48disp_on_trace(event, a, b);                                                 // 0.0.613: the display pipe's trace events (a no-op unless boot-arg navi48-metal-disp=1)
+	n48disp_on_trace(event, a, b);                                                 // The display pipe's trace events (a no-op unless boot-arg navi48-metal-disp=1)
 }
 
-// The generic virtual hook (0.0.611): the optional VidMemory / Resource output-parameter slots are handled only when their factory bit is on (default mask 0 = nothing
+// The generic virtual hook: the optional VidMemory / Resource output-parameter slots are handled only when their factory bit is on (default mask 0 = nothing
 // is handled, every aux trampoline takes its default); the rest is the trace. Logging is rate limited per (cls, slot) (pure code: n48metal::vhook_count / _log_kind).
 static n48metal::VhookCounts gVhCounts;
 int op_vhook(void *ctx, uint32_t cls, uint32_t slot, void *self, const uint64_t *args, uint32_t nargs, uint64_t *ret) {
@@ -147,7 +147,7 @@ int op_vhook(void *ctx, uint32_t cls, uint32_t slot, void *self, const uint64_t 
 	uint32_t mask = 0;
 	if (cls == N48_VC_VIDMEMORY || cls == N48_VC_RESOURCE) mask = op_factory_mask(nullptr);
 	int h = 0;
-	if (cls == N48_VC_RESOURCE && slot == 62u) h = n48disp_res62(self, args, nargs, ret);   // 0.0.613: type 0xC0 surfaces (11h.1 F3); 0 at once unless boot-arg navi48-metal-disp=1
+	if (cls == N48_VC_RESOURCE && slot == 62u) h = n48disp_res62(self, args, nargs, ret);   // Type 0xC0 surfaces (11h.1 F3); 0 at once unless boot-arg navi48-metal-disp=1
 	if (!h) h = n48metal::vhook_handle(mask, cls, slot, args, nargs, ret, n48metal::kKernelMin);
 	const uint32_t k = n48metal::vhook_log_kind(n);
 	if (k == n48metal::kVhLogFull) MNLOG("vhook: cls %u slot %u nargs %u call %u: %s", cls, slot, nargs, n, h ? "handled" : "not handled (default)");
@@ -155,7 +155,7 @@ int op_vhook(void *ctx, uint32_t cls, uint32_t slot, void *self, const uint64_t 
 	return h;
 }
 
-// 0.0.656 (G6, ops ABI 3): the accelerator's newUserClient hands an 'N48N' open here. The client it returns is the SAME IOAccelNavi48NativeClient WindowServer gets, attached to the accelerator (route kRouteAccelerator),
+// (G6, ops ABI 3) the accelerator's newUserClient hands an 'N48N' open here. The client it returns is the SAME IOAccelNavi48NativeClient WindowServer gets, attached to the accelerator (route kRouteAccelerator),
 // with Navi48Bringup as its owner (all engine state). Admission is the client's own initWithTask (allow-list / root / WindowServer identity, kauth on this thread); nothing is decided here beyond identity.
 // Lock order: gLock is NOT held across create (create takes the client lock, and hungLatched takes gLock under it): the nub is retained under the lock and the lock is dropped first.
 int32_t op_native_open(void *ctx, void *accel, void *task, void *securityID, uint32_t type, void **handler) {
@@ -178,7 +178,7 @@ int32_t op_native_open(void *ctx, void *accel, void *task, void *securityID, uin
 	return (int32_t)rc;
 }
 
-// 0.0.613 (ABI 2): the display-pipe hook and the PCI getter (an internal design note section 3.4). The aux kext calls them only from a table of abi >= 2 that carries N48_DISP_F_ON.
+// (ABI 2) the display-pipe hook and the PCI getter. The aux kext calls them only from a table of abi >= 2 that carries N48_DISP_F_ON.
 int op_disp_hook(void *ctx, uint32_t cls, uint32_t slot, void *self, const uint64_t *args, uint32_t nargs, uint64_t *ret) { return n48disp_hook(ctx, cls, slot, self, args, nargs, ret); }
 void *op_pci_device(void *ctx) { return n48disp_pci_device(ctx); }
 
@@ -192,7 +192,7 @@ const N48MetalOps gOps = {
 	N48_DISP_F_ON, 0u, op_disp_hook, op_pci_device,
 	op_native_open,
 };
-// 0.0.656: the OFF table is ABI 3 too (native_open must exist with the display OFF, the normal case): the display members are zero (flags 0, no hook, no PCI getter), which is "display off" to every aux kext.
+// The OFF table is ABI 3 too (native_open must exist with the display OFF, the normal case): the display members are zero (flags 0, no hook, no PCI getter), which is "display off" to every aux kext.
 const N48MetalOps gOpsOff = {
 	N48_METAL_OPS_MAGIC, N48_METAL_ABI, (uint32_t)sizeof(N48MetalOps), 664u, n48metal::kOpsFlags, 0u,
 	op_device_open, op_device_close, op_populate_config, op_stamp_memory, op_stamp_va, op_task_window,
@@ -216,10 +216,10 @@ n48metal::GateIn gate_now(uint64_t flags, bool wantBootArg) {
 	g.s1bGateOn = (s.gate == n48native::kGateOn);
 	g.s1bRan = s.ran; g.s1bPositive = s.positivePass; g.s1bStopped = s.stopped;
 	g.hung = amdgpu::n1c_hung();
-	g.m6 = n48m6_latched_on();                                                       // 0.0.659 (M6 Stage 1a, R3): boot-arg navi48-m6 == 1 (latched): the display-nub interlock below is lifted
-	g.dispNub = n48fb_nub_exists();                                                 // 0.0.652 (M5): a Navi48DisplayNub is published: the Metal nub (and the display machine behind it) is REFUSED (n48metal::publish_verdict)
+	g.m6 = n48m6_latched_on();                                                       // (M6 Stage 1a, R3) boot-arg navi48-m6 == 1 (latched): the display-nub interlock below is lifted
+	g.dispNub = n48fb_nub_exists();                                                 // A Navi48DisplayNub is published: the Metal nub (and the display machine behind it) is REFUSED (n48metal::publish_verdict)
 	uint32_t v = 0;
-	g.bootarg = wantBootArg && ((PE_parse_boot_argn("navi48-metal", &v, sizeof(v)) && v == 1u) || amdgpu::tester_desktop());   // 0.0.994 (981): tester step 4
+	g.bootarg = wantBootArg && ((PE_parse_boot_argn("navi48-metal", &v, sizeof(v)) && v == 1u) || amdgpu::tester_desktop());   // (981) tester step 4
 	return g;
 }
 } // namespace
@@ -245,12 +245,12 @@ IOReturn Navi48MetalNub::selectorPublish(Navi48Bringup *owner, uint64_t flags, u
 	IOReturn rc = kIOReturnNoMemory;
 	if (nub && props && nub->init(props)) {
 		OSString *model = OSString::withCString(amdgpu::card().kind == amdgpu::CardKind::Navi44 ? "AMD Radeon RX 9060 XT" : "AMD Radeon RX 9070 XT");   // 981: the card's own name on a Navi 44
-		const n48disp::OpsShape shape = n48disp::ops_shape(n48disp_latched_on());   // 0.0.613: OFF reports what 0.0.612 did (ABI 1, 120 bytes)
+		const n48disp::OpsShape shape = n48disp::ops_shape(n48disp_latched_on());   // OFF reports what 0.0.612 did (ABI 1, 120 bytes)
 		OSNumber *abi = OSNumber::withNumber((uint64_t)shape.abi, 32);
 		OSNumber *va = OSNumber::withNumber((uint64_t)n48metal::kTaskVaSize, 64);
 		amdgpu::BringupContext *ctx = owner->bringupContext();
 		OSNumber *vram = OSNumber::withNumber(ctx ? ctx->gmc.real_vram_size : 0ull, 64);
-		OSNumber *ready = OSNumber::withNumber((uint64_t)n48metal::ready_at_publish(__atomic_load_n(&gReadyNo, __ATOMIC_ACQUIRE) != 0u, g.hung), 32);   // 0.0.612: 1 while usable
+		OSNumber *ready = OSNumber::withNumber((uint64_t)n48metal::ready_at_publish(__atomic_load_n(&gReadyNo, __ATOMIC_ACQUIRE) != 0u, g.hung), 32);   // 1 while usable
 		if (model && abi && va && vram && ready) {
 			nub->setProperty("model", model);
 			nub->setProperty("Navi48,MetalABI", abi);
@@ -300,16 +300,16 @@ IOReturn Navi48MetalNub::selectorWithdraw(uint64_t flags, uint64_t out[1]) {
 	gState = n48metal::sm_after_withdraw((n48metal::State)gState);
 	IOLockUnlock(gLock);
 	if (nub) { nub->terminate(); nub->release(); }
-	n48disp_on_withdraw();                                                        // 0.0.613: forget the pipes AFTER the accelerator was told to stop (a no-op unless boot-arg navi48-metal-disp=1)
+	n48disp_on_withdraw();                                                        // Forget the pipes AFTER the accelerator was told to stop (a no-op unless boot-arg navi48-metal-disp=1)
 	MNLOG("nub withdrawn");
 	return kIOReturnSuccess;
 }
 
-// 0.0.612 (W3): called by native_s1c.cpp's hang_announce right after the HUNG latch is set. The sticky word is stored FIRST (a publish that races us reads it under gLock or is
+// (W3) called by native_s1c.cpp's hang_announce right after the HUNG latch is set. The sticky word is stored FIRST (a publish that races us reads it under gLock or is
 // ordered before our write of the property, which waits for gLock), then the published nub's property goes to 0. No nub yet: gLock may not even exist; the sticky word covers it.
 void Navi48MetalNub::hungLatched() {
 	__atomic_store_n(&gReadyNo, n48metal::ready_sticky_after(__atomic_load_n(&gReadyNo, __ATOMIC_ACQUIRE) != 0u, true) ? 1u : 0u, __ATOMIC_RELEASE);
-	n48disp_on_hung();                                                            // 0.0.617 (K2): a declined device with an ARMED display pipe is fatal to WindowServer (m11h5-3): disarm first (no lock taken; a no-op unless boot-arg navi48-metal-disp=1 and armed)
+	n48disp_on_hung();                                                            // (K2) a declined device with an ARMED display pipe is fatal to WindowServer (m11h5-3): disarm first (no lock taken; a no-op unless boot-arg navi48-metal-disp=1 and armed)
 	if (!gLock) { MNLOG("HUNG latched: Navi48,Ready = 0 (no nub is published)"); return; }
 	IOLockLock(gLock);
 	Navi48MetalNub *nub = gNub;
@@ -318,9 +318,9 @@ void Navi48MetalNub::hungLatched() {
 	MNLOG("HUNG latched: Navi48,Ready = 0 (%s)", nub ? "written on the published nub" : "no nub is published");
 }
 
-IOService *Navi48MetalNub::published() { return gNub; }   // 0.0.613: identity only (NOT retained)
+IOService *Navi48MetalNub::published() { return gNub; }   // Identity only (NOT retained)
 
-// 0.0.659 (M6): properties of the published nub that the bundle (in WindowServer) reads: the latch word and the surface table (native_m6_pure.h). false = no nub is published / no memory. Takes this file's lock only (the caller holds none of ours).
+// Properties of the published nub that the bundle (in WindowServer) reads: the latch word and the surface table (native_m6_pure.h). false = no nub is published / no memory. Takes this file's lock only (the caller holds none of ours).
 bool Navi48MetalNub::setPublishedData(const char *key, const void *bytes, uint32_t len) {
 	if (!key || !bytes || !len || !gLock) return false;
 	OSData *d = OSData::withBytes(bytes, len);
@@ -341,7 +341,7 @@ bool Navi48MetalNub::setPublishedNumber(const char *key, uint64_t v) {
 	return ok;
 }
 
-IOService *Navi48MetalNub::registeredAccelerator() {      // 0.0.656 (G6): identity only (NOT retained)
+IOService *Navi48MetalNub::registeredAccelerator() {      // (G6) identity only (NOT retained)
 	Dev *d = __atomic_load_n(&gDev, __ATOMIC_ACQUIRE);
 	return (d && d->magic == kDevMagic) ? static_cast<IOService *>(d->accel) : nullptr;
 }

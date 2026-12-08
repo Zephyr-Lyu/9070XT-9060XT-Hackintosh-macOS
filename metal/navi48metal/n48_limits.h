@@ -22,7 +22,7 @@
 #define N48L_INFO_GTT_MAX_BO_OFF 80u                    /* n48n_info.gtt_max_bo (uint64) */
 #define N48L_MAX_BUFFER_CEIL    (3584ull << 20)         /* Metal 264: 3.5 GiB, what AMD Macs report; a Vulkan buffer range stays below 4 GiB */
 
-// Metal 264 (5 Dec 2026): -maxBufferLength follows the kernel's largest GTT BO (a CPU-shared buffer is one GTT BO), between the old 1 GiB
+// -maxBufferLength follows the kernel's largest GTT BO (a CPU-shared buffer is one GTT BO), between the old 1 GiB
 // and 3.5 GiB: kernel 0.1.127 reports 3.5 GiB, older kernels 1 GiB (= the Metal 43..263 answer). 0 = not known: 1 GiB.
 static inline uint64_t n48l_max_buffer(uint64_t gttMaxBo) {
     if (gttMaxBo <= N48L_MAX_BUFFER_LENGTH) return N48L_MAX_BUFFER_LENGTH;
@@ -37,7 +37,7 @@ static inline uint64_t n48l_budget_cap(uint32_t budgetFlags, uint32_t capLo, uin
 }
 // What -recommendedMaxWorkingSetSize returns.
 static inline uint64_t n48l_working_set(uint64_t budgetCap) { return budgetCap ? budgetCap : N48L_WS_WORKING_SET; }
-// Metal 139 (20 Nov 2026): what an APPLICATION is told. With kext 0.0.982 an application's budget is the whole of the VRAM pools (15480 MiB
+// What an APPLICATION is told. With kext 0.0.982 an application's budget is the whole of the VRAM pools (15480 MiB
 // on a 16304 MiB card); the rest is not a limit set for applications but the card's own reserve (PSP trust memory, the IP discovery table,
 // page tables). Linux and System Information show the CARD's size there, and an application that shows "GPU memory" (DaVinci Resolve) shows
 // this number. So: when the budget is at least 9/10 of the card, the card's size is reported; a smaller budget (navi48-appvram below 100,

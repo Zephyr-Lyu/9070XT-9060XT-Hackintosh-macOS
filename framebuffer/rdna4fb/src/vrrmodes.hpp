@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-// RDNA4FB 0.0.58: Variable modes (DisplayPort Adaptive-Sync). Pure; host-tested (tests/vrrmodes_test.cpp).
+// Variable modes (DisplayPort Adaptive-Sync). Pure; host-tested (tests/vrrmodes_test.cpp).
 //
 // CoreDisplay (Tahoe) counts a display Adaptive-Sync capable when the EDID's base block says digital DisplayPort (byte 20 & 0x8f ==
 // 0x85) with continuous frequency (byte 24 bit 0) and the framebuffer's IOFBTimingRange has kIORangeSupportsVRR (0x10 in

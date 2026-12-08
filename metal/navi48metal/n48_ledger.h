@@ -1,4 +1,4 @@
-// n48_ledger.h: bundle build 16, app-fix round 1 (an internal design note section P5): pure C, no Foundation, no Vulkan, no IOSurface (host test: test-ledger.c).
+// n48_ledger.h: bundle build 16, app-fix round 1: pure C, no Foundation, no Vulkan, no IOSurface (host test: test-ledger.c).
 //  (A) THE LIVE-IMPORT LEDGER (Step 0, logging only). One entry per live IOSurface-backed texture: its surface id, the import bytes it stands for, pixel format, plane count, birth time and the
 //      number of command buffers that have touched it and not finished yet. A snapshot gives: live textures, distinct live surface ids, bytes (per texture and per distinct surface), textures
 //      with NO command buffer in flight (a WindowServer that keeps textures nothing draws with is the "held for no reason" signature), and the top 5 groups by (size, pixel format, planes) with the

@@ -18,7 +18,7 @@ void hp_observe(n48hpo::State &os) {
     bool sense[n48hpo::kLines];
     for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) sense[i] = hp_sense(i);
     const uint32_t y = rd(abs2(n48port::kHpdY));
-    sense[n48hpo::kHdmi] = n48dp2h::hpd_high(y, hr());      // 0.1.110: the HDMI route's byte (3 on UNIPHY_D: (y >> 24) & 1 as before)
+    sense[n48hpo::kHdmi] = n48dp2h::hpd_high(y, hr());      // The HDMI route's byte (3 on UNIPHY_D: (y >> 24) & 1 as before)
     const bool first = os.init == 0u;
     const uint32_t mask = n48hpo::tick(os, sense);
     if (!mask && !first) return;
@@ -122,7 +122,7 @@ void hp_thread(void *, wait_result_t) {
         // "offline" by the ordinary 3 s rule above. While HDMI drives the slot, DisplayPort sinks are not considered.
         if (gHdmiAllowed && gUp) {
             n48dp2h::Act ha = n48dp2h::tick(gHdmiHp, true, !gLinkLive, gHdmiLive != 0u, hdmi_sense());
-            // 0.1.114: a slot that never had a display is lit only when macOS can be given it (an aux framebuffer watches); asked again at every tick
+            // A slot that never had a display is lit only when macOS can be given it (an aux framebuffer watches); asked again at every tick
             if (ha == n48dp2h::Act::Up && !n48dp2i::first_light_ok(slot_known(), live_swap_on())) {
                 if (!gHdmiWaitWatcher) { gHdmiWaitWatcher = 1u; N48LOG("DP2 hot-plug: the HDMI connector has a sink and the idle slot is free: waiting for the aux framebuffer to watch before it is lit"); }
                 ha = n48dp2h::Act::None;

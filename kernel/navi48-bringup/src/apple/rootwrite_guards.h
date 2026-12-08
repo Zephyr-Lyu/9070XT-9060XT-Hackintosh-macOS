@@ -37,11 +37,11 @@ enum RootWriteGuard {
     kRootWriteG2 = 2,   // the root address is inside Apple's arena and 4 KiB aligned
     kRootWriteG3 = 3,   // root[0] is a live root PDE pointing INTO the arena
     kRootWriteG4 = 4,   // root[511] reads EXACTLY zero, both dwords
-    kRootWriteG5 = 5,   // no pending Apple PTEPDE targets this root page, and (0.0.356) the
+    kRootWriteG5 = 5,   // no pending Apple PTEPDE targets this root page, and the
                         // root's own block-clear is WITNESSED as already executed and no
                         // decoded WRITE/COPY/PTEPDE in the scanned content covers slot 511
     kRootWriteG6 = 6,   // our own L1 block is built and verified THIS BOOT
-    // 0.0.356: 8, NOT 7. "G7" is already the name of the withdrawal's own check
+    // 8, NOT 7. "G7" is already the name of the withdrawal's own check
     // (rootwrite_withdraw_check below, review.4), and one number meaning two guards
     // is exactly the kind of string that lies to the next reader.
     kRootWriteG8 = 8,   // the caller MEASURED the gfx power state at write time and it read OFF
@@ -85,7 +85,7 @@ struct RootWriteInputs {
     uint64_t l1Off;               // our L1 block's 0-based VRAM offset
 
     // ======================================================================
-    // 0.0.356 — the rootwrite review's four REQUIRED changes, as
+    // The rootwrite review's four REQUIRED changes, as
     // predicate inputs. Every new clause below can only ADD a refusal; the
     // property test in tests/rootwrite_guards_test.cpp proves that nothing the
     // pre-0.0.356 predicate refused is now permitted.
@@ -162,7 +162,7 @@ static inline uint32_t rootwrite_guard_check(const struct RootWriteInputs *in)
     if (in->ctxState != 1)      return kRootWriteG1;   // not live (free or released)
     if (!in->ctxIdentityOk)     return kRootWriteG1;   // recycled underneath us
     if (in->alreadyWrote)       return kRootWriteG1;   // idempotent per context
-    // 0.0.356: selected by owner -> the owner evidence must hold NOW; bound to
+    // Selected by owner -> the owner evidence must hold NOW; bound to
     // VMID 2's invalidate -> CONTEXT2 must name this root NOW. Both only veto.
     if (in->ownerRequired && !in->ownerOk)   return kRootWriteG1;
     if (in->ctx2Required && !in->ctx2Agrees) return kRootWriteG1;
@@ -198,7 +198,7 @@ static inline uint32_t rootwrite_guard_check(const struct RootWriteInputs *in)
 
     // --- G5. Apple must not have a queued PTEPDE aimed at this page.
     if (in->pendingPtepdeHits != 0)                    return kRootWriteG5;
-    // 0.0.356: ...nor any decoded write whose range covers our slot...
+    // ...nor any decoded write whose range covers our slot...
     if (in->slotWriteHits != 0)                        return kRootWriteG5;
     // ...and the page's own deferred block-clear must be WITNESSED as executed. This is
     // the clause that makes an arm at the mapVA transition itself impossible: there,
@@ -225,7 +225,7 @@ static inline uint32_t rootwrite_guard_check(const struct RootWriteInputs *in)
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.253 — G7 (WITHDRAW) and the RE-ARM predicate, as pure functions.
+// G7 (WITHDRAW) and the RE-ARM predicate, as pure functions.
 //
 // These live here, beside G1-G6, for exactly the reason the header exists at all.
 // Review.4 puts G7 in the SILENT, OFF-TARGET class: if it is wrong we zero eight
@@ -317,7 +317,7 @@ static inline uint32_t rootwrite_rearm_check(const struct RootRearmInputs *in)
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.257 — the ARM TRIGGER, as a pure predicate.
+// The ARM TRIGGER, as a pure predicate.
 //
 // r91 measured why the arm cannot be placed from a step list: the root page
 // does not exist until Apple's lazy allocation runs, and the register that names it
@@ -336,7 +336,7 @@ static inline uint32_t rootwrite_rearm_check(const struct RootRearmInputs *in)
 // register. At mapVA time CONTEXT2 is frequently still zero (r91 read 0 through step
 // 20), so requiring agreement here would refuse exactly when we need to arm. The
 // agreement is not abandoned - it is re-established later by observation, in the
-// render path's liveness guard (0.0.256), which reads CONTEXT2 and requires
+// render path's liveness guard, which reads CONTEXT2 and requires
 // root[511] to hold our PDE before the rings are driven from our mapping.
 
 enum RootArmTrigger {
@@ -369,7 +369,7 @@ static inline uint32_t rootwrite_arm_trigger(const struct RootArmTriggerInputs *
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.259 — RE-ADOPTION of a stale entry, by REGION and never by VALUE.
+// RE-ADOPTION of a stale entry, by REGION and never by VALUE.
 //
 // r93 refused to arm because root[511] already held exactly the PDE it was about to
 // write: our own entry from r92, which no teardown ever withdrew and which survived

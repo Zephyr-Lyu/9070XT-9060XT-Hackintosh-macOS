@@ -63,7 +63,7 @@
 //   two words equal is therefore the one value that both satisfies the wait and
 //   stops Apple's own code from undoing it.
 //
-// 0.0.176 — WHAT THE 13 SEP 22:44 RUN PROVED, AND THE TWO CORRECTIONS IT FORCED
+// WHAT THE 13 SEP 22:44 RUN PROVED, AND THE TWO CORRECTIONS IT FORCED
 //
 //   (A) THE STALE COUNT. The FIRST pm4powerup, run before kiqenable, already left
 //       submitted = 1 / completed = 0: submitKIQFrame's `incl [rbx+0x80]`
@@ -160,7 +160,7 @@ static constexpr uint32_t kKiqPollBudgetMs   = 60000;     // hard lifetime bound
 static constexpr uint32_t kKiqPropWaitMs     = 300;
 // After the last settle, this much silence ends the run early. Anything shorter
 // would cut off a second MAP_QUEUES; anything longer just burns the 20 s budget.
-static constexpr uint32_t kKiqQuietMs        = 20000;    // 0.0.180: 2 s left the UNMAP frames unstamped - outlive the powerUp call
+static constexpr uint32_t kKiqQuietMs        = 20000;    // 2 s left the UNMAP frames unstamped - outlive the powerUp call
 
 enum : uint32_t {
     kKiqPollIdle     = 0,
@@ -406,7 +406,7 @@ static void *kiq_locate_channel(KiqStampInfo *out, const char *tag,
                   "identity rests on chan+0x0c == %u alone", tag, kKiqChannelId);
         }
 
-        // 0.0.176 — the write-back dword and the PATH A/B discriminator. Both are
+        // The write-back dword and the PATH A/B discriminator. Both are
         // plain reads, both are the evidence the 22:44 run was missing, and both
         // ride out on scalars so a log flood cannot erase them (rule 14).
         void *wbp = *reinterpret_cast<void **>(kc + kChannelWritebackOff);
@@ -671,7 +671,7 @@ uint32_t hw_hook_kiq_chan_state(KiqStampInfo *out) {
 }
 
 // ===========================================================================
-// 0.0.178 — `gfxmap` (36) and `gfxstate` (37): give the GPU Apple's GFX ring.
+// `gfxmap` (36) and `gfxstate` (37): give the GPU Apple's GFX ring.
 // ===========================================================================
 //
 // WHAT 0.0.177 LEFT. doStart submits five KIQ frames, stores engine+0x340, then
@@ -743,7 +743,7 @@ static constexpr uint32_t kPm4OpMapQueues     = 0xA2;
 static constexpr uint32_t kPm4OpUnmapQueues   = 0xA3;
 static constexpr uint32_t kPm4OpWriteData     = 0x37;
 static constexpr uint32_t kEngineSelGfx       = 4;
-// 0.0.367: upstream's MAP_QUEUES engine_sel encoding, ref/linux-amdgpu/gfx_v12_0.c:314-326 - COMPUTE 0, GFX 4,
+// Upstream's MAP_QUEUES engine_sel encoding, ref/linux-amdgpu/gfx_v12_0.c:314-326 - COMPUTE 0, GFX 4,
 // MES 5. Apple's own dw1 formula (@0xbe4a2c2, decoded above) yields 4 for ringType 0, 1 for ringType 5 and 0 otherwise.
 static constexpr uint32_t kEngineSelCompute   = 0;
 static constexpr uint32_t kEngineSelHiq       = 1;
@@ -783,7 +783,7 @@ static volatile uint64_t gGfxMqdGpu     { 0 };
 static volatile uint32_t gGfxDoorbell   { 0xFFFFFFFFu };
 static volatile uint32_t gGfxTakeoverMs { 0 };
 static volatile uint32_t gGfxLastPacket { 0 };   // op<<8 | engine_sel
-// 0.0.367 — X9's C13, the KIQ half. Upstream gfx_v12_0_kiq_map_queues encodes AMDGPU_RING_TYPE_COMPUTE as
+// X9's C13, the KIQ half. Upstream gfx_v12_0_kiq_map_queues encodes AMDGPU_RING_TYPE_COMPUTE as
 // engine_sel 0 and AMDGPU_RING_TYPE_GFX as 4 (ref/linux-amdgpu/gfx_v12_0.c:314-326, CONFIRMED). We map 4 and only 4, so a
 // queue mapped at engine_sel 0 is a COMPUTE queue Apple believes is live that no engine fetches - its submissions are
 // dropped writes. engine_sel 1 (Apple's ringType 5, the HIQ map) is neither GFX nor compute: it is counted apart, as an
@@ -791,7 +791,7 @@ static volatile uint32_t gGfxLastPacket { 0 };   // op<<8 | engine_sel
 static volatile uint64_t gGfxComputeMaps { 0 };  // MAP_QUEUES/UNMAP_QUEUES at engine_sel 0 - REFUSES
 static volatile uint64_t gGfxHiqMaps     { 0 };  // ... at engine_sel 1 - counted only, never a refusal
 static volatile uint64_t gGfxKiqUnknown  { 0 };  // KIQ frames the emulator could not decode - REFUSES
-// 0.0.368 — RULE E1's ring-generation clause, the queue half. Counted at the PACKET, not at the takeover, so a
+// RULE E1's ring-generation clause, the queue half. Counted at the PACKET, not at the takeover, so a
 // MAP_QUEUES(GFX) whose takeover refused still counts as a generation of Apple's ring. E1 requires EXACTLY ONE map and ZERO
 // unmaps before arming: a second map, or an unmap, means the ring the arm-time walk read is not the ring that was mapped,
 // and the history the walk certified belongs to a different generation of it.
@@ -937,7 +937,7 @@ static uint32_t gfxmap_decode_frame(const volatile uint32_t *ring, uint32_t ring
     if ((h >> 30) != 3) {
         HWLOG("gfxmap: frame at dword %u does not start with a TYPE3 header "
               "(%08x) - NOT emulating it", base, h);
-        gGfxKiqUnknown = gGfxKiqUnknown + 1;   // 0.0.367: C13 - a KIQ frame we could not decode at all
+        gGfxKiqUnknown = gGfxKiqUnknown + 1;   // C13 - a KIQ frame we could not decode at all
         return 0;
     }
     const uint32_t op  = (h >> 8) & 0xFFu;
@@ -963,10 +963,10 @@ static uint32_t gfxmap_decode_frame(const volatile uint32_t *ring, uint32_t ring
               "num_queues=%u, doorbell dword index %u (dw2 %08x), MQD %#llx, "
               "wptr write-back %#llx", base, h, dw1, engSel, nQueue, db, at(2),
               (unsigned long long)mqd, (unsigned long long)wwb);
-        if (engSel == kEngineSelCompute) gGfxComputeMaps = gGfxComputeMaps + 1;   // 0.0.367: C13
+        if (engSel == kEngineSelCompute) gGfxComputeMaps = gGfxComputeMaps + 1;   // C13
         else if (engSel == kEngineSelHiq) gGfxHiqMaps = gGfxHiqMaps + 1;
         if (engSel == kEngineSelGfx) {
-            gGfxQueueMaps = gGfxQueueMaps + 1;   // 0.0.368: RULE E1's ring generation
+            gGfxQueueMaps = gGfxQueueMaps + 1;   // RULE E1's ring generation
             gfxmap_take_over(db, mqd, wwb);
         } else {
             HWLOG("gfxmap: engine_sel %u is NOT GFX (4) — this is the HIQ map. "
@@ -983,10 +983,10 @@ static uint32_t gfxmap_decode_frame(const volatile uint32_t *ring, uint32_t ring
         gGfxLastPacket = (op << 8) | engSel;
         HWLOG("gfxmap: frame %u UNMAP_QUEUES (hdr %08x) dw1=%08x -> engine_sel=%u, "
               "dw2=%08x", base, h, dw1, engSel, at(2));
-        if (engSel == kEngineSelCompute) gGfxComputeMaps = gGfxComputeMaps + 1;   // 0.0.367: C13
+        if (engSel == kEngineSelCompute) gGfxComputeMaps = gGfxComputeMaps + 1;   // C13
         else if (engSel == kEngineSelHiq) gGfxHiqMaps = gGfxHiqMaps + 1;
         if (engSel == kEngineSelGfx) {
-            gGfxQueueUnmaps = gGfxQueueUnmaps + 1;   // 0.0.368: RULE E1's ring generation
+            gGfxQueueUnmaps = gGfxQueueUnmaps + 1;   // RULE E1's ring generation
             gGfxMapProceed = 0;
             __asm__ __volatile__("mfence" ::: "memory");
             if (gGfxMapResult == 1) {
@@ -1012,7 +1012,7 @@ static uint32_t gfxmap_decode_frame(const volatile uint32_t *ring, uint32_t ring
               "its own 5 s bound, which is the safe outcome.",
               base, op, kiq_pm4_opname(op), cnt, h);
         gGfxLastPacket = (op << 8) | 0xFFu;
-        gGfxKiqUnknown = gGfxKiqUnknown + 1;   // 0.0.367: C13 - a queue operation we did not understand
+        gGfxKiqUnknown = gGfxKiqUnknown + 1;   // C13 - a queue operation we did not understand
         return 0;
     }
     if (!stampable) return 0;
@@ -1330,7 +1330,7 @@ uint32_t hw_hook_gfx_state(GfxMapInfo *out) {
           *reinterpret_cast<volatile uint8_t *>(r + kRingEnabledOff));
 
     if (cpu && reinterpret_cast<uintptr_t>(cpu) >= kKernelHalfBase && wptr) {
-        const uint32_t n = wptr > 384 ? 384u : wptr;   // 0.0.189: frames 1-3 (the blit lands as frame 2 at dword 0x80)
+        const uint32_t n = wptr > 384 ? 384u : wptr;   // Frames 1-3 (the blit lands as frame 2 at dword 0x80)
         const volatile uint32_t *d = reinterpret_cast<const volatile uint32_t *>(cpu);
         HWLOG("gfxstate: Apple's GFX ring dwords [0, %u) of wptr %u follow — this is "
               "performClearState's frame if the takeover worked", n, wptr);
@@ -1383,7 +1383,7 @@ uint32_t hw_hook_gfx_state(GfxMapInfo *out) {
 }
 
 // ===========================================================================
-// 0.0.185 — `sdmamap` (38) / `sdmastate` (39): Apple's SDMA ring on SDMA0 QUEUE1
+// `sdmamap` (38) / `sdmastate` (39): Apple's SDMA ring on SDMA0 QUEUE1
 //
 // Design: notes/re/sdma-takeover-design.md, recorded as. This is the SDMA
 // counterpart of `gfxmap`, and it is the simpler one: an SDMA v7 queue is pure
@@ -1457,7 +1457,7 @@ static volatile uint32_t gSdmaMapStep   { 0 };
 static volatile uint32_t gSdmaMapDb     { 0xFFFFFFFFu };
 
 // ---------------------------------------------------------------------------
-// 0.0.196 — slot 36's record, for EVERY SDMA-type queue Apple starts.
+// Slot 36's record, for EVERY SDMA-type queue Apple starts.
 //
 //'s fire-time trace: Apple starts eight of them at `fire` — queue type 10
 // inst 0-3 (rings 0x8400160000 / 0x8400220000 / 0x84002e0000 / 0x84003a0000)
@@ -1578,7 +1578,7 @@ static bool sdma_ring_identity_ok(uint32_t chanId, void *ring) {
     const uintptr_t gt = reinterpret_cast<uintptr_t>(rvt[kRingGateSlot]);
     uintptr_t wt = reinterpret_cast<uintptr_t>(rvt[kRingWriteTailSlot]);
     uintptr_t sb = reinterpret_cast<uintptr_t>(rvt[kRingSubmitSlot]);
-    // 0.0.186: r12 refused here because the ring-hook instrument (installed at
+    // R12 refused here because the ring-hook instrument (installed at
     // `fire`,) has already replaced slots 43/47 with OUR functions, so the
     // page test saw our kext's pages (0x5f8) instead of Apple's (0xb5c). When
     // the hook is live, judge identity by the ORIGINALS it saved, which are
@@ -1754,7 +1754,7 @@ static bool sdma_pte_check(uint64_t addr, uint64_t len, const char *what) {
     return true;
 }
 
-// 0.0.196 — map ONE Apple SDMA ring onto ONE hardware queue slot.
+// Map ONE Apple SDMA ring onto ONE hardware queue slot.
 //
 // Byte for byte the 0.0.185-0.0.188 sequence that put chan 14 on SDMA0 QUEUE1
 //, with the queue and the doorbell now coming from kSDMAExtSlots instead
@@ -1796,7 +1796,7 @@ static uint32_t sdma_map_one_ring(const AppleSdmaChan &ch, uint32_t slot,
         HWLOG("sdmamap: chan %u ring size %u dwords is 0 or not a power of two "
               "(RB_SIZE is log2) - REFUSING", ch.chanId, v.dwords); return 0;
     }
-    if (v.wptr > v.dwords) {   // 0.0.198: wptr 0 is a legitimate idle ring - map it, do not refuse
+    if (v.wptr > v.dwords) {   // Wptr 0 is a legitimate idle ring - map it, do not refuse
         HWLOG("sdmamap: chan %u ring wptr %#llx is 0 or past the ring (%u dwords) "
               "- REFUSING", ch.chanId, (unsigned long long)v.wptr, v.dwords);
         return 0;
@@ -1917,7 +1917,7 @@ static uint32_t sdma_map_one_ring(const AppleSdmaChan &ch, uint32_t slot,
         const uint64_t ringBytes = (uint64_t)v.dwords * 4u;
         const uint64_t kickBytes = ringWptr * 4u;
         if (gSdmaMapNoRering) {
-            // 0.0.269: the drain's arm kicks this ring itself, with the wptr it has TRANSLATED;
+            // The drain's arm kicks this ring itself, with the wptr it has TRANSLATED;
             // re-ringing Apple's ring+0x58 here could publish a frame the drain has not reached yet.
             HWLOG("sdmamap: chan %u — no re-ring here (drain mode: ring+0x58 wptr %llu dwords; the drain kicks "
                   "with its translated wptr)", ch.chanId, (unsigned long long)ringWptr);
@@ -1965,7 +1965,7 @@ static uint32_t sdma_map_one_ring(const AppleSdmaChan &ch, uint32_t slot,
 }
 
 // ===========================================================================
-// 0.0.196 — `ringib <chan>` (action 43). READ-ONLY.
+// `ringib <chan>` (action 43). READ-ONLY.
 //
 // left one question open that no amount of register reading answers: what
 // is IN chan 13's three frames? `sdmastate` decodes chan 14's ring and `dumpib`
@@ -2000,7 +2000,7 @@ static void ringib_decode(const uint32_t *d, uint32_t n, const char *what,
             HWLOG("ringib: %s [%04x] INDIRECT_BUFFER ib=%#llx size=%#x dwords "
                   "(csa %#x:%#x)", what, i, (unsigned long long)a, d[i + 3],
                   d[i + 5], d[i + 4]);
-            if (ibsOut) {                          // 0.0.212: every INDIRECT counted, none dropped silently
+            if (ibsOut) {                          // Every INDIRECT counted, none dropped silently
                 gRingibIndirects++;
                 if (!a || !d[i + 3])                      gRingibNull++;
                 else if (d[i + 3] > kSdmaIbMaxDwords)     gRingibOverCap++;
@@ -2166,7 +2166,7 @@ uint32_t hw_hook_ring_ib_dump(uint64_t chanArg) {
     return done + 1u;
 }
 
-// 0.0.261 — INSTRUMENTS A and B: what root[511] reads either side of the whole
+// INSTRUMENTS A and B: what root[511] reads either side of the whole
 // sdmamap pass.
 //
 // HONEST BRACKETING, deliberately coarser than the brief asked for. The brief said to read
@@ -2181,7 +2181,7 @@ uint32_t hw_hook_ring_ib_dump(uint64_t chanArg) {
 // point in the file. Only the declaration does.
 static void sdmamap_root_slot_probe(const char *when);
 
-// 0.0.263 — THE DECIDER for's two candidates. READ-ONLY: it writes nothing,
+// THE DECIDER for's two candidates. READ-ONLY: it writes nothing,
 // anywhere, and changes no behaviour.
 //
 // r97's re-arm at B refused with reason 3 because GCVM_CONTEXT2 (GC base + 0x1693/0x1694)
@@ -2262,7 +2262,7 @@ uint32_t hw_hook_sdma_map(SdmaMapInfo *out) {
         for (uint32_t j = 0; j < nOrder; j++) if (order[j] == k) return;
         order[nOrder++] = k;
     };
-    // 0.0.197 (r25): map EVERY Apple SDMA ring, empty or not. chan 13 had wptr 0 at arm
+    // (r25) map EVERY Apple SDMA ring, empty or not. chan 13 had wptr 0 at arm
     // time and got its frames only after chan 14 retired; an unmapped ring is never
     // fetched. An idle hardware queue costs nothing; the re-ring below only fires
     // for rings that already hold work.
@@ -2274,7 +2274,7 @@ uint32_t hw_hook_sdma_map(SdmaMapInfo *out) {
     uint32_t lastStep = kSdmaMapStepNone;
     for (uint32_t k = 0; k < n; k++)
         if (!list[k].wptr) {
-            skippedEmpty++;   // counted, but MAPPED anyway (0.0.197)
+            skippedEmpty++;   // counted, but MAPPED anyway
             HWLOG("sdmamap: chan %u (queue type %u, inst %u) has wptr 0 — nothing "
                   "submitted, SKIPPED (map it lazily by re-running the verb)",
                   list[k].chanId, list[k].queue, list[k].inst);
@@ -2332,7 +2332,7 @@ uint32_t hw_hook_sdma_map(SdmaMapInfo *out) {
     sdmamap_root_slot_probe("B (AFTER the whole mapping pass)");
     gcvm_context_probe("B (AFTER the whole mapping pass, at the re-arm point)");
 
-    // 0.0.262 — THE ORDERING FIX, and it is ONLY an ordering fix: this changes WHEN
+    // THE ORDERING FIX, and it is ONLY an ordering fix: this changes WHEN
     // the existing re-arm runs, never what it does. Same function, same six guards, same
     // single rootwrite_arm_context write path, same hook-path identity.
     //
@@ -2417,7 +2417,7 @@ uint32_t hw_hook_sdma_state(SdmaMapInfo *out) {
     // successful register read is itself a result, so this verb reports success
     // on it even when chan 14 has gone: `sdmastate` is read-only and never
     // "refuses" in the sense the other verbs do.
-    // 0.0.196: EVERY mapped queue, plus every slot the takeover could still
+    // EVERY mapped queue, plus every slot the takeover could still
     // spend. The register block is readable whether or not Apple's channel
     // exists, and it is the thing a refusal most often needs explained. A
     // successful register read is itself a result, so this verb reports success
@@ -2555,7 +2555,7 @@ uint32_t hw_hook_sdma_state(SdmaMapInfo *out) {
               "ring dump", v.cpu);
         return 1;
     }
-    const uint32_t n = (v.wptr > 640) ? 640u : (uint32_t)v.wptr;   // 0.0.190: all five blit frames (frame 5 carries the VMID-2 context writes)
+    const uint32_t n = (v.wptr > 640) ? 640u : (uint32_t)v.wptr;   // All five blit frames (frame 5 carries the VMID-2 context writes)
     if (n == 0) {
         HWLOG("sdmastate: ring wptr is 0 — Apple has committed nothing");
         return 1;
@@ -3078,7 +3078,7 @@ uint32_t hw_hook_run_checktimestamps() {
     return 0;
 }
 
-// 0.0.277: 0.0.276's owner scan dereferenced every kernel-half qword in chan+0..0x2f8 to test its vtable and
+// 0.0.276's owner scan dereferenced every kernel-half qword in chan+0..0x2f8 to test its vtable and
 // PAGE-FAULTED on one that was not a mapped object (wscap1: hw_hook_stamp_gap+0x2ff, CR2 0xffffffd234064000 = RDI). Nothing
 // here dereferences a value read from the channel any more: the channel's first 0x100 bytes are printed raw, and the 2D-context
 // hook (Navi48AccelPeer.cpp) searches a LIVE 2D context's own memory for these channel pointers instead.
@@ -3759,7 +3759,7 @@ uint32_t hw_hook_install_ring_hooks() {
         void *sub = rvt[kRingSubmitSlot], *gh = rvt[kRingGetHeadSlot],
              *wt  = rvt[kRingWriteTailSlot];
         if ((reinterpret_cast<uintptr_t>(sub) & 0xFFF) == kRingSubmitPageOff) {
-            gAppleSdmaRingVt   = rvt;    // 0.0.269: Apple's own table, before patch_one swaps it (drain identity)
+            gAppleSdmaRingVt   = rvt;    // Apple's own table, before patch_one swaps it (drain identity)
             gOrigRingSubmit    = sub;
             gOrigRingGetHead   = gh;
             gOrigRingWriteTail = wt;
@@ -3826,15 +3826,15 @@ static bool rings_ready_for_start() {
     return seen > 0;
 }
 
-static uint32_t gSubmitAttributed = 0;   // 0.0.268: lines logged by the attribution below
-// build 0.0.540: the enabled-ring count the last "enabled %u ring(s)" line printed. enable_all_rings counts
+static uint32_t gSubmitAttributed = 0;   // Lines logged by the attribution below
+// The enabled-ring count the last "enabled %u ring(s)" line printed. enable_all_rings counts
 // every ring that IS enabled (enable_one_ring answers true for an already-enabled ring: `if (wasOn & 1) return true;`), so its
 // answer is not "newly enabled"; the line is printed for the first 4 calls and then only when that count CHANGES. Logging only.
 static uint32_t gSubmitRingsLogged = 0xFFFFFFFFu;
 
 static uint64_t hook_submitCommandBuffer(void *self, void *info) {
     gSubmitCalls++;
-    n48_wc_bump(&gN48WcGen, N48_WC_B_SDMA_SUBMIT);   // build 0.0.541 (switch 98): Apple's SDMA work (its PTEPDE packets) is submitted
+    n48_wc_bump(&gN48WcGen, N48_WC_B_SDMA_SUBMIT);   // (switch 98) Apple's SDMA work (its PTEPDE packets) is submitted
     // THE LATCH'S FALSIFIER, counted at the source (M4-CONTEXT-LATCH.md): a user submission while the latch is not OPEN.
     // It must stay 0 on every enforced boot. READ-ONLY: nothing is refused here.
     if (gLatch.enforced && gLatch.state != N48_LATCH_OPEN && proc_selfpid() != 0) {
@@ -3910,7 +3910,7 @@ static uint64_t hook_submitCommandBuffer(void *self, void *info) {
         }
 
         gInSubmit = false;
-        if (gSubmitCalls <= 4 || newly != gSubmitRingsLogged) {   // build 0.0.540: a real change only (was: every submit)
+        if (gSubmitCalls <= 4 || newly != gSubmitRingsLogged) {   // A real change only (was: every submit)
             gSubmitRingsLogged = newly;
             HWLOG("submitCommandBuffer HOOK #%u: enabled %u ring(s), now delegating to Apple",
                   gSubmitCalls, newly);
@@ -3972,7 +3972,7 @@ static uint64_t hook_registerChannel(void *self, void *channel) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.193 — `faultclear` (40) and `vmstate` (41).
+// `faultclear` (40) and `vmstate` (41).
 //
 // GCVM_L2_PROTECTION_FAULT_STATUS is FIRST-FAULT LATCHED: with
 // GCVM_L2_PROTECTION_FAULT_CNTL.ALLOW_SUBSEQUENT_UPDATES (bit 1) clear — which
@@ -4097,7 +4097,7 @@ uint32_t hw_hook_vm_arena_state() {
 
 
 // ---------------------------------------------------------------------------
-// 0.0.194 — `vmib` (42). READ-ONLY, and it writes nothing anywhere.
+// `vmib` (42). READ-ONLY, and it writes nothing anywhere.
 //
 //: Apple's blit command buffer is an INDIRECT_BUFFER in frame 2 of Apple's
 // GFX ring — ring dwords 0xad..0xb0 read c0023f00 000a0000 00000004 02000080,
@@ -4254,7 +4254,7 @@ static void vmib_dump_and_decode(const uint32_t *src, uint32_t n) {
     }
 }
 
-// 0.0.206 — `vmpage` (47) shares this walk. `scan` null: vmib's 0x80-dword dump from
+// `vmpage` (47) shares this walk. `scan` null: vmib's 0x80-dword dump from
 // the VA's page offset plus the PM4 decode, exactly as before. `scan` non-null: the
 // WHOLE 4 KiB page from offset 0, handed to vm_page_scan_decode instead.
 struct VmPageScan { uint64_t v[13]; };
@@ -4321,7 +4321,7 @@ static uint32_t vm_ib_dump_impl(uint64_t vaIn, uint64_t *outPhys, uint32_t *outF
               gc1 + 0x208d, pfpCtl);
     }
 
-    // 0.0.362: the walk below is through CONTEXT2 - whoever holds VMID 2 (hp3: the draw client,). The same VA
+    // The walk below is through CONTEXT2 - whoever holds VMID 2 (hp3: the draw client,). The same VA
     // is first resolved through WINDOWSERVER'S OWN root, selected by owner, and printed as its own line. Read-only.
     ws_vmib_line(va);
 
@@ -4489,7 +4489,7 @@ uint32_t hw_hook_vm_ib_dump(uint64_t vaIn, uint64_t *outPhys, uint32_t *outFirst
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.242 - `vmroots` (52). READ-ONLY; it writes nothing, in Apple's page tables
+// `vmroots` (52). READ-ONLY; it writes nothing, in Apple's page tables
 // or anywhere else.
 //
 // THE QUESTION (notes 388 sub-questions 1-3, and notes/M3-APPLE-MAPPED-MEMORY.md
@@ -4627,7 +4627,7 @@ static uint32_t vmroot_dump_one(uint64_t rootAddr, uint64_t startVa, uint32_t nE
     return valid + 1u;
 }
 
-// 0.0.255 — THE ring region size, defined once and used by everything.
+// THE ring region size, defined once and used by everything.
 //
 // It is hoisted here, above the reservation map, because that map proposes the carve
 // and `ringmap` takes it, and until now each computed the size itself as "rings + one
@@ -4683,7 +4683,7 @@ static void vmroot_reservation_map(uint64_t vramSize, uint64_t *outFreeLo,
           (unsigned long long)kAppleArenaSize,
           (unsigned long long)amdgpu::kVramHiTailReserve, (unsigned long long)sum,
           (unsigned long long)vramSize, (sum == vramSize) ? "ADDS UP" : "DOES NOT ADD UP");
-    // 0.0.255: the SAME constant ringmap reserves - see the definition above. This
+    // The SAME constant ringmap reserves - see the definition above. This
     // line used to recompute it as rings + 0x1000, which matched until the descriptor page
     // had to become mapped; after that the two disagreed by 60 KiB and this verb proposed a
     // carve smaller than the one actually taken.
@@ -4924,7 +4924,7 @@ uint32_t hw_hook_vm_root_dump(uint64_t arg, uint64_t *out, unsigned outCount) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.244 — `ringmap` (53). MILESTONE 3 step 4, increments (i) and (ii) of notes
+// `ringmap` (53). MILESTONE 3 step 4, increments (i) and (ii) of notes
 //: reserve the VRAM tail region r80 measured free, build the kext-owned
 // page-directory block and its 64 KiB leaf entries over that region, and verify
 // the result with OUR OWN walker — all while NOTHING IS LIVE.
@@ -4956,14 +4956,14 @@ uint32_t hw_hook_vm_root_dump(uint64_t arg, uint64_t *out, unsigned outCount) {
 static constexpr uint64_t kRingL1Bytes     = 0x8000ull;   // 4096 entries x 8 B = 256 MiB of VA
 static constexpr uint32_t kRingL1Entries   = 4096u;
 static constexpr uint64_t kRingLeafBytes   = 0x10000ull;  // one 64 KiB leaf
-// 0.0.255: the leaf count now covers the WHOLE region (rings + the descriptor page's
+// The leaf count now covers the WHOLE region (rings + the descriptor page's
 // leaf), not just the rings - 169 where it was 168.
 static constexpr uint32_t kRingLeafCount   = (uint32_t)(kRingRegionBytes / 0x10000ull); // 169
 // kRingRootSlot (511) is hoisted to the AMDHWVMContext constants block near the top
 // of this file: the pageOffPD withdrawal needs it and is defined long before here.
 static constexpr uint64_t kRingFrag64K     = (4ull << 7); // PTE FRAG 4 = 64 KiB (gmc_v12_0.cpp kVMFragFrag64K)
 static constexpr uint32_t kRingProbeDwords = 64u;         // dwords sampled per content observation (rule 81)
-// 0.0.245: the carve must clear Apple's DOWNWARD arena carve by this much as well
+// The carve must clear Apple's DOWNWARD arena carve by this much as well
 // as not overlapping it. Apple's whole observed arena is 68 MiB (isInVMReservedPool tests
 // base + 0x4400000), so 64 MiB of clearance means even a doubled carve would not reach us.
 static constexpr uint64_t kRingArenaMargin = 64ull << 20;
@@ -4992,7 +4992,7 @@ struct RingMapState {
     bool     reserved, built;
     uint64_t base, bytes, l1Off, vaBase;
     uint32_t leaves, entries, mismatched, probes, probeBad;
-    // 0.0.255: the ring-offsets descriptor the kext now writes into its OWN page.
+    // The ring-offsets descriptor the kext now writes into its OWN page.
     // descOk is what the render path checks INSTEAD of hunting for the table among the
     // pages Apple happens to have pending - because with the rings in our mapping, Apple
     // has no such page and the old check could only ever refuse.
@@ -5000,7 +5000,7 @@ struct RingMapState {
 };
 static RingMapState gRingMap {};
 
-// 0.0.413 (an internal design note,) — THE FENCE828 OWNED-SLOT EPOCH. Stamp it once per boot when the ring
+// THE FENCE828 OWNED-SLOT EPOCH. Stamp it once per boot when the ring
 // map is built, so every fence this boot writes carries the SAME nonzero high 16 bits and a value left in the fence page
 // by a PREVIOUS boot (VRAM survives a warm reboot,) can never match. The fence page itself is zeroed on the same
 // build path, so this is belt-and-suspenders; `n48_f828_owned_gate` refuses (EPOCH) when it is zero.

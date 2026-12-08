@@ -9,12 +9,12 @@
 //
 // What: in everything that feeds the value stored to the Position built-in of a vertex module
 //   * every chain of OpFAdd is rebuilt as ONE left-to-right sum whose terms are ordered by a structural hash, and
-//   * every OpDot and (Metal 175) every fused multiply-add becomes explicit products that are terms of the same kind of sum.
+//   * every OpDot and every fused multiply-add becomes explicit products that are terms of the same kind of sum.
 // The hash is computed per vector COMPONENT and is independent of result ids, of the order of additions, of the operand order of commutative
 // operations, and of how a vector was put together (shuffles, inserts, extracts, constructs, merges of equal values are looked through);
 // loads are identified by their variable's decorations (binding, location, built-in) and their access-chain indices. Two functions whose
 // position is the same expression up to those freedoms therefore end up executing the same operations in the same order; together with the
-// Invariant decoration (Metal 172), which makes the backend evaluate them exactly as written, the positions are bit-identical.
+// Invariant decoration, which makes the backend evaluate them exactly as written, the positions are bit-identical.
 // A module the pass does not fully understand is returned unchanged (NULL): nothing is ever rewritten on a guess.
 #ifndef N48_SPVCANON_H
 #define N48_SPVCANON_H
@@ -30,7 +30,7 @@ typedef struct {
     uint64_t *hs; uint8_t *hsst;   // [bound]: structural hash (types, pointers, whole values)
     uint32_t depth; int fail;
     uint32_t glsl, f32;            // the GLSL.std.450 import and the 32-bit float type (0 = none)
-    // Metal 175: two hashes. The pre-pass and the colour pass may take the SAME vertex data through different attribute locations (their
+    // Two hashes. The pre-pass and the colour pass may take the SAME vertex data through different attribute locations (their
     // pipelines have different vertex descriptors), so the order of a sum is decided first by a hash that ignores the location of a vertex
     // input (noloc = 1) and only between equal ones by the hash that includes it (noloc = 0). Each has its own memo tables (n48cn_mode).
     uint64_t *dhn; int noloc;
@@ -57,7 +57,7 @@ static inline uint32_t n48cn_tw(const n48cn_t *c, uint32_t id) {   // components
     const uint32_t n = n48cn_width_of_type(c, n48cn_arg(c, id, 1)); return n >= 1u && n <= 4u ? n : 1u;
 }
 static uint64_t n48cn_hc(n48cn_t *c, uint32_t id, uint32_t k);
-// Metal 175: a sum is an OpFAdd, a fused multiply-add (GLSL.std.450 Fma: a * b + c) or a float dot product. One of two vertex functions of
+// A sum is an OpFAdd, a fused multiply-add (GLSL.std.450 Fma: a * b + c) or a float dot product. One of two vertex functions of
 // the same mesh may be written with fma and the other with separate products and sums (far terrain of Rise of the Tomb Raider: the pre-pass
 // M3 + fma(z, M2, fma(x, M0, y * M1)), the colour pass ((M1 * y + M0 * x) + M2 * z) + M3); a fused product is not rounded, so the two differ
 // in the last bits. Both are therefore brought to the same form: products on their own, then one ordered sum.

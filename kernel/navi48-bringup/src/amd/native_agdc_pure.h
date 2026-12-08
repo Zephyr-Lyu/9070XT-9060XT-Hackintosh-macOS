@@ -51,7 +51,7 @@ struct SlideOut { uint32_t status; uint64_t slide; };
 // Both metaclass pointers must be kernel pointers, the two slides must be equal, and the slide must be page aligned. Anything else is kSlide (a zero metaclass is the caller's kNoAgdc /
 // kNoFamily, decided before this). A kernel pointer is always ABOVE both statics (the static_assert below), so the subtractions cannot wrap once kptr_ok holds for both.
 static_assert(kKernelHalf > kAgdcMeta && kKernelHalf > kPipeMeta, "a kernel pointer is above both static addresses: the slide subtractions cannot wrap");
-// 0.1.120: the two statics are the running macOS's (n48_kc_profile_pure.h, picked by the caller); kAgdcMeta / kPipeMeta stay the macOS 26 defaults.
+// The two statics are the running macOS's (n48_kc_profile_pure.h, picked by the caller); kAgdcMeta / kPipeMeta stay the macOS 26 defaults.
 constexpr SlideOut slide_decide(uint64_t agdcMeta, uint64_t pipeMeta, uint64_t agdcStatic = kAgdcMeta, uint64_t pipeStatic = kPipeMeta) {
     return (!kptr_ok(agdcMeta) || !kptr_ok(pipeMeta)) ? SlideOut{ kSlide, 0ull } :
            ((agdcMeta - agdcStatic) != (pipeMeta - pipeStatic) || ((agdcMeta - agdcStatic) & 0xfffull) != 0ull) ? SlideOut{ kSlide, 0ull } :

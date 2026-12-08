@@ -66,7 +66,7 @@ struct Dp160ReturnHardware {
  static bool stop(void*p,uint64_t deadline){auto&r=self(p);return now(p)<deadline&&r.ensure()&&dcn41_dp_stop_run(&r.transport.stop);}
  static bool source(void*p,const dcn41_dp_profile60&profile,uint64_t deadline){
   auto&r=self(p);
-  r.transport.stopDiagnosing=true;r.transport.stopAdapterReason=0;   // 0.1.42: the first refusal of the guard / MMIO adapter from here on is kept for the report
+  r.transport.stopDiagnosing=true;r.transport.stopAdapterReason=0;   // The first refusal of the guard / MMIO adapter from here on is kept for the report
   return now(p)<deadline&&streamGuard(p)&&
    n48dpclockcontract::same_profile(profile,r.saved.stream)&&dcn41_dp_source_prepare60(&r.transport.source,&profile);
  }
@@ -171,7 +171,7 @@ static __attribute__((used)) void dp160ReturnLog(const n48return60::Report&x){
   (unsigned)t.source.started,(unsigned)t.source.ready,t.source.stage,t.source.first_error,t.source.diag.reason,t.source.diag.reg,t.source.diag.value,
   (unsigned)t.phy.poisoned,t.phy.first_error,t.phy.symbol_khz,
   (unsigned)gDp160ClockConnection.report.first,(unsigned)gDp160ClockConnection.report.state);
- // 0.1.42: WHY the adapter refused (StopAdapterReason in navi48_dp_transport.inc: 1 state, 2 fault, 3 deadline, 5 latched, 10 lease, 11 buffers,
+ // WHY the adapter refused (StopAdapterReason in navi48_dp_transport.inc: 1 state, 2 fault, 3 deadline, 5 latched, 10 lease, 11 buffers,
  // 12 scan hold, 15 provider, 17 stable register rule: address = segment-2 offset, expected / observed = its value, 20.. MMIO read / write).
  N48LOG("DP return adapter: first refusal reason %u address %#llx expected %#llx observed %#llx (diagnosing %u)",
   t.stopAdapterReason,(unsigned long long)t.stopDiagAddress,(unsigned long long)t.stopDiagExpected,(unsigned long long)t.stopDiagObserved,(unsigned)t.stopDiagnosing);

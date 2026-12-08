@@ -96,7 +96,7 @@ public:
     // 838: read-only statistics of the free list (diagnostics only; O(n) over at most kMaxNodes ranges).
     uint32_t free_ranges() const { uint32_t n = 0; for (uint16_t c = m_head; c != kInvalid && n < kMaxNodes; c = m_pool[c].next) n++; return n; }
     uint64_t largest_free() const { uint64_t best = 0; uint32_t n = 0; for (uint16_t c = m_head; c != kInvalid && n < kMaxNodes; c = m_pool[c].next, n++) if (m_pool[c].length > best) best = m_pool[c].length; return best; }
-    // 0.1.29 (S3 resume): every free range in offset order (the list is sorted); the used ranges are the gaps between them.
+    // (S3 resume) every free range in offset order (the list is sorted); the used ranges are the gaps between them.
     template <class F> void for_each_free(F f) const { uint32_t n = 0; for (uint16_t c = m_head; c != kInvalid && n < kMaxNodes; c = m_pool[c].next, n++) f(m_pool[c].offset, m_pool[c].length); }
     uint32_t nodes_in_use() const { uint32_t n = 0; for (uint16_t i = 0; i < kMaxNodes; i++) if (m_pool[i].in_use) n++; return n; }
     static constexpr uint32_t node_capacity() { return kMaxNodes; }

@@ -70,24 +70,24 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  const bool cursor=fn&&fn->isEqualTo(N48_DP_CURSOR_FUNCTION);
  const bool mode2=fn&&fn->isEqualTo(N48_DP_MODE2_FUNCTION);
  const bool mode1=fn&&fn->isEqualTo(N48_DP_MODE_FUNCTION);
- const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // 0.0.11 (A1b)
- const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // 0.0.28 (HDR stage 2)
- const bool mainRates=fn&&fn->isEqualTo(N48_MAIN_RATES_FUNCTION);   // 0.0.33 (Navi48MainRates.h)
- const bool vrr=fn&&fn->isEqualTo(N48_DP_VRR_FUNCTION);   // 0.0.58 (Navi48DpVrr.h)
+ const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // A1b
+ const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // HDR stage 2
+ const bool mainRates=fn&&fn->isEqualTo(N48_MAIN_RATES_FUNCTION);   // Navi48MainRates.h
+ const bool vrr=fn&&fn->isEqualTo(N48_DP_VRR_FUNCTION);   // Navi48DpVrr.h
  if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr&&!mainRates&&!vrr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(!dpProtocolLock||wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
  if(!caller||!caller->metaCast("Navi48Bringup")||caller->getProvider()!=pciDevice||caller->isInactive())return kIOReturnNotPermitted;
  DpProviderLock locked(dpProtocolLock);
  if(dpWriters.closing())return kIOReturnOffline;
- if(mainRates)return mainRatesCall(p2,p3);   // 0.0.33
+ if(mainRates)return mainRatesCall(p2,p3);
  if(want){
-  // 0.0.11 (roadmap-4k160 A1b): READ ONLY. Which mode macOS selected last (setDisplayMode records it under this lock). No
+  // (roadmap-4k160 A1b) READ ONLY. Which mode macOS selected last (setDisplayMode records it under this lock). No
   // sibling is needed and nothing changes here; the bring-up kext decides what to do with the answer (Navi48DpWant.h).
   const auto&q=*static_cast<const n48dpwant::Want*>(p2);auto&o=*static_cast<n48dpwant::Want*>(p3);
   if(q.version!=1||q.size!=sizeof(q)||q.active||q.milliHz||q.changes||q.reserved||q.changedAtNs)return kIOReturnBadArgument;
   o={};
-  if(__atomic_load_n(&dpModesState,__ATOMIC_ACQUIRE)>=2u){   // 0.0.12: two or three modes
+  if(__atomic_load_n(&dpModesState,__ATOMIC_ACQUIRE)>=2u){   // Two or three modes
    o.active=1;o.milliHz=rdna4modes::mode_milli_hz(rdna4modes::rate_id(__atomic_load_n(&dpWantedMode,__ATOMIC_ACQUIRE)));
    if(!o.milliHz)o.milliHz=60000u;
    o.changes=__atomic_load_n(&dpModeChanges,__ATOMIC_ACQUIRE);o.changedAtNs=dpWantedAtNs;
@@ -95,9 +95,9 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
   return kIOReturnSuccess;
  }
  if(vrr){
-  // 0.0.58: READ ONLY. Whether macOS selected a Variable copy, and its range (the EDID's bottom, the 160 Hz mode's top).
-  // 0.0.59 (version 2): any main monitor: the exact rate of the selected row and its id in the foreign-monitor list (Navi48DpVrr.h).
-  // A version-1 caller (kernel 0.1.148) gets the 32 bytes it knows, and only the qualified monitor's answer.
+  // READ ONLY. Whether macOS selected a Variable copy, and its range (the EDID's bottom, the 160 Hz mode's top).
+  // (version 2) any main monitor: the exact rate of the selected row and its id in the foreign-monitor list (Navi48DpVrr.h).
+  // A version-1 caller gets the 32 bytes it knows, and only the qualified monitor's answer.
   const auto&q=*static_cast<const n48dpvrr::State*>(p2);
   const bool v1=q.version==1&&q.size==n48dpvrr::kV1Size,v2=q.version==2&&q.size==sizeof(n48dpvrr::State);
   if((!v1&&!v2)||q.wanted||q.minHz||q.modeHz||q.changes||q.changedAtNs||(v2&&(q.modeMilliHz||q.rateId)))return kIOReturnBadArgument;
@@ -113,7 +113,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
   return kIOReturnSuccess;
  }
  if(hdr){
-  // 0.0.28 (HDR stage 2): READ ONLY. Whether macOS selected an HDR10 twin mode, and the packet for it (built from this monitor's
+  // (HDR stage 2) READ ONLY. Whether macOS selected an HDR10 twin mode, and the packet for it (built from this monitor's
   // EDID when HDR was decided). The bring-up kext sends it only while the link is stable (Navi48DpHdr.h).
   const auto&q=*static_cast<const n48dphdr::State*>(p2);auto&o=*static_cast<n48dphdr::State*>(p3);
   if(q.version!=1||q.size!=sizeof(q)||q.wanted||q.changes||q.flags||q.changedAtNs)return kIOReturnBadArgument;
@@ -122,9 +122,9 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
   if(decided&&hdrSdpOk&&(hdrSwitch&rdna4hdr::kSwSignal)&&(hdrSwitch&rdna4hdr::kSwTwins)&&(hdrSwitch&rdna4hdr::kSwTiming)&&
      __atomic_load_n(&hdrWanted,__ATOMIC_ACQUIRE)){
    o.wanted=1;memcpy(o.sdp,hdrSdp,sizeof(o.sdp));
-   if(hdrVscSink&&(hdrSwitch&rdna4hdr::kSwVsc))o.flags|=n48dphdr::FlagVsc;   // 0.0.29: BT.2020 colorimetry in a VSC SDP
+   if(hdrVscSink&&(hdrSwitch&rdna4hdr::kSwVsc))o.flags|=n48dphdr::FlagVsc;   // BT.2020 colorimetry in a VSC SDP
   }
-  // 0.0.30: the 10-bit desktop is offered with HDR (the same monitor rule) and its own switch bit; asked when IOPresentment gathers.
+  // The 10-bit desktop is offered with HDR (the same monitor rule) and its own switch bit; asked when IOPresentment gathers.
   if(decided&&(hdrSwitch&rdna4hdr::kSw10Bit))o.flags|=n48dphdr::Flag10Bit;
   o.changes=__atomic_load_n(&hdrChanges,__ATOMIC_ACQUIRE);o.changedAtNs=hdrChangedAtNs;
   return kIOReturnSuccess;
@@ -132,7 +132,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  if(abortProbe){
   const auto&q=*static_cast<const n48dpmode2::AbortProbe*>(p2);auto&o=*static_cast<n48dpmode2::AbortProbe*>(p3);
   if(q.version!=1||q.size!=sizeof(q)||q.supported||q.reserved)return kIOReturnBadArgument;
-  // 0.0.6: also before ANOTHER round of the same sibling (Released60, writers given back).
+  // Also before ANOTHER round of the same sibling (Released60, writers given back).
   o={};o.supported=dpWriters.isReady()&&!dpWriters.held()&&dpCursorCapable()&&
    (dpMode.phase()==n48dpmode2::Initial60||(dpSibling==caller&&dpMode.phase()==n48dpmode2::Released60));
   return kIOReturnSuccess;
@@ -162,7 +162,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
    dpOldWidth=dpCursorStore->frame.width;dpOldHeight=dpCursorStore->frame.height;dpOldColor=cm&0xfeu;
    if(!dpMode.bind(q)){dpMode.fault();return kIOReturnError;}
   }
-  // RDNA4FB 0.0.6 (roadmap-4k160 827, D1b-2): the SAME sibling begins ANOTHER round after it released the writers at the end of
+  // (roadmap-4k160 827, D1b-2) the SAME sibling begins ANOTHER round after it released the writers at the end of
   // the previous one (Released60). Exactly the first Begin's physical checks (the legacy hardware cursor is back and matches the
   // CPU frame), then the writer gate is taken again, the new owner message (same lease and generation) replaces the old one and
   // the mode control goes back to Initial60. Nothing is retained or released here; the retained objects of the first Begin stay.
@@ -245,14 +245,14 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  dpModeProtocol=2;o={n48dpmode2::Version,sizeof(o),dpMode.milliHz(),dpMode.phase()};
  if(q.op==n48dpmode2::Publish160||q.op==n48dpmode2::Publish60){
   __atomic_store_n(&dpPublishedMilliHz,o.milliHz,__ATOMIC_RELEASE);
-  __atomic_store_n(&vblPeriodUS,o.milliHz==160000?6250u:o.milliHz==120000?8333u:o.milliHz==144000?6952u:16667u,__ATOMIC_RELEASE);   // 0.0.12: the 120 Hz pair; 0.0.13: 144 (143.85 Hz)
+  __atomic_store_n(&vblPeriodUS,o.milliHz==160000?6250u:o.milliHz==120000?8333u:o.milliHz==144000?6952u:16667u,__ATOMIC_RELEASE);   // The 120 Hz pair; 0.0.13: 144 (143.85 Hz)
  }
  // Keep retained old/private allocations and sibling pinned through reboot.
  // ReleaseWriters opens admission only; it does not free a GPU allocation.
  return kIOReturnSuccess;
 }
 
-// 0.0.33 (Navi48MainRates.h): the unqualified main monitor's own rates. Called by the bring-up kext only (checked above), under the
+// (Navi48MainRates.h) the unqualified main monitor's own rates. Called by the bring-up kext only (checked above), under the
 // provider lock. OpTable: taken once, only with the switch, only for an unqualified monitor and only before macOS has asked for the mode
 // list (the list never changes under WindowServer). OpWant: READ ONLY, the rate id macOS selected last. OpNow: what the pipe scans now.
 IOReturn RDNA4FB::mainRatesCall(const void*p2,void*p3){

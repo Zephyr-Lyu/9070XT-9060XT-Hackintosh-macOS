@@ -1,4 +1,4 @@
-// gfx_copyguard.h — 0.0.435 (an internal design note Part 2). THE COPY-OVERLAP REFUSAL, PURE HALF.
+// gfx_copyguard.h — 0.0.435. THE COPY-OVERLAP REFUSAL, PURE HALF.
 //
 // VERIFIED the hazard live: inside one decide37 2-IB pass the copier rewrote VA 0x4000b0000 (VRAM
 // [0x10010000,0x10018000)) TWICE while the policy pass could be reading the same range, `residency_copy_to_vram`
@@ -45,12 +45,12 @@
 
 // ---- capacities -----------------------------------------------------------------------------------------------
 #define N48_CG_SLOTS     16u   // concurrent open residency-copy scopes this boot can track
-// 0.0.437 — raised from 64: ONE GUARD WINDOW PER FRAME means the ring window a segment's check
+// Raised from 64: ONE GUARD WINDOW PER FRAME means the ring window a segment's check
 // scans now spans every event since the PASS began (navi48_cg_seg_begin is called once, before the segment loop),
 // not just since that one segment's own translate - so a multi-segment pass needs more headroom before WRAP.
 #define N48_CG_RING      256u  // the design's original figure (64) x4 for the whole-pass window, /item 4
 #define N48_CG_POISON    16u   // distinct poisoned rows tracked before they must be merged (never silently dropped)
-// 0.0.437 — raised from 32 for the same reason: the recorder now accumulates every page read
+// Raised from 32 for the same reason: the recorder now accumulates every page read
 // since the PASS began, across every segment, not just the one segment being checked.
 #define N48_CG_REC_PAGES 128u  // distinct 4 KiB VRAM pages the pass's descriptor+identity reads can name before
                                 // the recorder overflows and the segment is refused rather than trusted incomplete
@@ -82,7 +82,7 @@ static_assert(N48_SEG_COPY_OVERLAP != XLAT12_IB_ERR_VERIFY,        "N48_SEG_COPY
 static_assert(N48_SEG_COPY_OVERLAP != XLAT12_IB_ERR_RING,          "N48_SEG_COPY_OVERLAP collides with an XLAT12_IB status");
 static_assert(N48_SEG_COPY_OVERLAP != XLAT12_IB_ERR_PAIR,          "N48_SEG_COPY_OVERLAP collides with an XLAT12_IB status");
 static_assert(N48_SEG_COPY_OVERLAP != XLAT12_IB_ERR_INTERP,        "N48_SEG_COPY_OVERLAP collides with an XLAT12_IB status");
-static_assert(N48_SEG_COPY_OVERLAP != XLAT12_ERR_SCISSOR,          "N48_SEG_COPY_OVERLAP collides with an XLAT12 status");   // 0.0.499
+static_assert(N48_SEG_COPY_OVERLAP != XLAT12_ERR_SCISSOR,          "N48_SEG_COPY_OVERLAP collides with an XLAT12 status");
 static_assert(N48_SEG_COPY_OVERLAP != XLAT12_IB_ERR_DESC,          "N48_SEG_COPY_OVERLAP collides with an XLAT12_IB status");
 #endif
 
@@ -96,12 +96,12 @@ static inline int n48_cg_overlap(uint64_t lo1, uint64_t hi1, uint64_t lo2, uint6
 // PUBLISHED state — odd means open with lo/hi valid and stable, even means closed. Because `claimed` is set before
 // lo/hi are written and `seq` goes odd only AFTER lo/hi are written, any reader that observes `seq` odd is
 // guaranteed (every field here is SEQ_CST) to see the matching lo/hi, not a stale pair from a previous occupant.
-// 0.0.438: `owner` names the thread whose OPEN published this slot - current_thread() in the kext
+// `owner` names the thread whose OPEN published this slot - current_thread() in the kext
 // (navi48_cg_open, Navi48Bringup.cpp), an injectable scalar here so a host test can model two threads without any
 // real concurrency. It is written before `seq` goes odd, under the same `claimed` CAS as lo/hi, so the seqlock
 // bracket that already guards lo/hi against a torn read covers it too - a reader that sees `seq` stable sees the
 // matching owner, never a stale one from a previous occupant.
-// build 0.0.529 (an internal design note item 8): `dlo`/`dhi`, the would-be DELTA of a residency copy (switch 84 SHADOW), or the
+// `dlo`/`dhi`, the would-be DELTA of a residency copy (switch 84 SHADOW), or the
 // delta itself (ON: then equal to lo/hi). INSTRUMENT ONLY: written with lo/hi, before `seq` goes odd; read only by the switch-84
 // SHADOW instrument check (n48_cg_check_fx with `used` 1). 0/0 = none (every writer but a switch-84 residency copy).
 typedef struct {
@@ -121,7 +121,7 @@ static inline void n48_cg_slot_init(n48_cg_slot *slots, uint32_t n) {
 
 // Claim a free slot and publish it OPEN over [lo, hi), owned by `owner`. Returns the slot index, or -1 if every
 // slot is busy (UNTRACKED — the caller still performs the copy; see the header comment).
-// build 0.0.529: the open with the switch-84 instrument range (dlo/dhi, written before `seq` goes odd, like lo/hi).
+// The open with the switch-84 instrument range (dlo/dhi, written before `seq` goes odd, like lo/hi).
 static inline int32_t n48_cg_slot_open_d(n48_cg_slot *slots, uint32_t n, uint64_t lo, uint64_t hi, uintptr_t owner,
                                          uint64_t dlo, uint64_t dhi) {
     for (uint32_t i = 0; i < n; i++) {
@@ -174,7 +174,7 @@ static inline int n48_cg_slot_scan(const n48_cg_slot *slots, uint32_t n, uint64_
     return N48_CG_SLOT_NONE;
 }
 
-// 0.0.437 — CONTAINMENT, THE PURE PRIMITIVE navi48_vram_write_mm'S SELF-SCOPING DECISION NEEDS.
+// CONTAINMENT, THE PURE PRIMITIVE navi48_vram_write_mm'S SELF-SCOPING DECISION NEEDS.
 // NOT overlap: a write only half inside an open slot must not be treated as covered by it, or the sliver outside
 // the slot would land with no BEGIN/END trail at all (the exact hole found: "an untracked/unscoped write
 // leaves no scope"). Is [lo2, hi2) FULLY inside [lo1, hi1)?
@@ -185,7 +185,7 @@ static inline int n48_cg_contains(uint64_t lo1, uint64_t hi1, uint64_t lo2, uint
 // n48_cg_slot_scan_one, so a slot opening or closing mid-read can never be mistaken for containment; a torn read
 // answers NOT CONTAINED — the caller then self-scopes, which only costs extra bookkeeping, never a missed guard
 // (fail-safe, not fail-open).
-// 0.0.438: a write is only "already scoped" when the OPEN slot covering it belongs to the
+// A write is only "already scoped" when the OPEN slot covering it belongs to the
 // SAME thread that is about to do the write - a slot opened by another thread's residency copy (or, on hardware,
 // the switch-39 phantom scope) can close and release at any point this caller does not control, and a write whose
 // self-scoping depended on someone else's still-open slot could then land with no scope of its own at all the
@@ -228,11 +228,11 @@ typedef struct {
     uint64_t lo, hi;
     uint32_t kind;
     uint32_t slot;    // which slot this BEGIN/END names; ~0u for an unscoped WRITE event
-    // build 0.0.523 (RING-NEUTER-FORGIVE.md item 8): the pushing thread (current_thread() in the kext; 0 through the
+    // (RING-NEUTER-FORGIVE.md item 8) the pushing thread (current_thread() in the kext; 0 through the
     // plain n48_cg_ring_push). Written BEFORE the stamp, like every other field, so a reader that sees the stamp sees it.
     // An INSTRUMENT: only the per-refusal line reads it; no check decides on it.
     uintptr_t owner;
-    // build 0.0.529 (CG84.md item 8): the switch-84 instrument range (see n48_cg_slot), written BEFORE the stamp.
+    // (CG84.md item 8) the switch-84 instrument range (see n48_cg_slot), written BEFORE the stamp.
     uint64_t dlo, dhi;
 } n48_cg_ev;
 typedef struct {
@@ -248,9 +248,9 @@ static inline void n48_cg_ring_init(n48_cg_ring *g) {
     }
 }
 
-// build 0.0.523: the push with the pushing thread's identity (navi48_cg_open/close pass current_thread()). `owner` is
+// The push with the pushing thread's identity (navi48_cg_open/close pass current_thread()). `owner` is
 // written with the other fields, BEFORE the stamp is published; n48_cg_ring_push is this with owner 0.
-// build 0.0.529: + the switch-84 instrument range, written with the other fields BEFORE the stamp.
+// + the switch-84 instrument range, written with the other fields BEFORE the stamp.
 static inline uint64_t n48_cg_ring_push_od(n48_cg_ring *g, uint32_t kind, uint32_t slot, uint64_t lo, uint64_t hi,
                                            uintptr_t owner, uint64_t dlo, uint64_t dhi) {
     const uint64_t n = __atomic_fetch_add(&g->next, 1ull, __ATOMIC_SEQ_CST);
@@ -412,7 +412,7 @@ static inline void n48_cg_poison_mark_sticky(n48_cg_poison *p, uint64_t lo, uint
 }
 // A later CLEAN copy that fully covers [lo, hi) clears every poisoned row [lo, hi) fully covers. A copy that only
 // partly covers a poisoned row must never clear it — the uncovered remainder is still exactly as suspect as before.
-// 0.0.509: a sticky row is never cleared. 0.0.510 A2: only a row claimed from VALID (CAS 1 -> CLAIMING) is ever cleared.
+// A sticky row is never cleared. 0.0.510 A2: only a row claimed from VALID (CAS 1 -> CLAIMING) is ever cleared.
 static inline void n48_cg_poison_clear_covered(n48_cg_poison *p, uint64_t lo, uint64_t hi) {
     n48_cg_pm m; n48_cg_pm_init(&m, N48_CG_PM_CLEAR, 0u, lo, hi, N48_CG_POISON); n48_cg_pm_run(&m, p);
 }
@@ -447,11 +447,11 @@ static inline void n48_cg_close_poison(n48_cg_poison *p, uint64_t lo, uint64_t h
 // program-identity callbacks only. A future per-pass memo (design Part 1's M, not built this brief) that answers a
 // program-identity ask WITHOUT re-reading must call n48_cg_pagerec_note itself with the pages its cached answer
 // depends on, or those pages are invisible to this check — see tests/gfx_copyguard_test.cpp's memo-hit test.
-// build 0.0.523 (RING-NEUTER-FORGIVE.md rev 2 item 9, switch 78): APPENDED - `since[i]`, the ring mark in force when
+// (RING-NEUTER-FORGIVE.md rev 2 item 9, switch 78) APPENDED - `since[i]`, the ring mark in force when
 // page i was FIRST recorded (`cur_since` at that moment); `per_page`, set ONLY by the switch-78 redo (n48_cg_redo_rebase),
 // makes n48_cg_check_ex scan page i over [since[i], now) instead of [pass since, now). A deduplicated page keeps its OLDER
 // since. per_page 0 (every reset, and every pass while 78 is OFF) is the unchanged whole-pass window, check for check.
-// build 0.0.529 (an internal design note items 2-3, switch 84) - APPENDED: a 16-byte GRANULE mask per recorded page
+// (switch 84) APPENDED: a 16-byte GRANULE mask per recorded page
 // (`gm[i]`, 256 bits = 4 KiB / 16), `fine` (latched by navi48_cg_seg_begin as "switch 84 is ON"), the latched switch-84 mode
 // `m84` (instrument only), a count of whole-page notes (`nfull`, instrument only) and the CENSUS list (`xpg`, contract item 5 /
 // X2): whole pages noted by a reader that does not go through gfxc_read_rs. RULES:
@@ -468,40 +468,40 @@ typedef struct {
     uint64_t page[N48_CG_REC_PAGES];   // page-aligned VRAM byte offsets, each covering [page, page + 4096)
     uint32_t n;
     uint32_t overflow;                 // 1 = more distinct pages were touched than this recorder can hold
-    uint64_t since[N48_CG_REC_PAGES];  // 0.0.523: the ring mark before page i was first read (valid with per_page)
-    uint64_t cur_since;                // 0.0.523: what a NEW page's since is set to (the pass mark, then a redo's mark)
-    uint32_t per_page;                 // 0.0.523: 1 only after a switch-78 redo re-based this pass (n48_cg_redo_rebase)
+    uint64_t since[N48_CG_REC_PAGES];  // The ring mark before page i was first read (valid with per_page)
+    uint64_t cur_since;                // What a NEW page's since is set to (the pass mark, then a redo's mark)
+    uint32_t per_page;                 // 1 only after a switch-78 redo re-based this pass (n48_cg_redo_rebase)
     uint32_t pad0;
-    uint64_t gm[N48_CG_REC_PAGES][4];  // 0.0.529: one bit per 16-byte granule of page i (bit g of word g >> 6)
-    uint32_t fine;                     // 0.0.529: 1 = the check tests granules (switch 84 ON, latched per pass)
-    uint32_t m84;                      // 0.0.529: switch 84's mode latched per pass (1 SHADOW, 2 OFF, 3 ON; 0 = never latched)
-    uint32_t nfull;                    // 0.0.529: whole-page notes this pass (instrument)
-    uint32_t xn;                       // 0.0.529: census pages held
-    uint32_t xover;                    // 0.0.529: a census page could not be held (a fine check refuses OVERFLOW)
+    uint64_t gm[N48_CG_REC_PAGES][4];  // One bit per 16-byte granule of page i (bit g of word g >> 6)
+    uint32_t fine;                     // 1 = the check tests granules (switch 84 ON, latched per pass)
+    uint32_t m84;                      // Switch 84's mode latched per pass (1 SHADOW, 2 OFF, 3 ON; 0 = never latched)
+    uint32_t nfull;                    // Whole-page notes this pass (instrument)
+    uint32_t xn;                       // Census pages held
+    uint32_t xover;                    // A census page could not be held (a fine check refuses OVERFLOW)
     uint32_t pad1;
-    uint64_t xpg[N48_CG_XPAGES];       // 0.0.529: census pages (whole pages; read only by a fine check)
+    uint64_t xpg[N48_CG_XPAGES];       // Census pages (whole pages; read only by a fine check)
 } n48_cg_pagerec;
 
 static inline void n48_cg_pagerec_reset(n48_cg_pagerec *r) {
     r->n = 0u; r->overflow = 0u; r->per_page = 0u; r->cur_since = 0ull;
-    r->nfull = 0u; r->xn = 0u; r->xover = 0u;   // 0.0.529 (`fine` and `m84` are the latch's, set by the pass top)
+    r->nfull = 0u; r->xn = 0u; r->xover = 0u;   // `fine` and `m84` are the latch's, set by the pass top
 }
-// build 0.0.523: the pass top's reset, with the pass mark as every first page's since.
+// The pass top's reset, with the pass mark as every first page's since.
 static inline void n48_cg_pagerec_reset_at(n48_cg_pagerec *r, uint64_t since) { n48_cg_pagerec_reset(r); r->cur_since = since; }
 
-// 0.0.529: the page's index, taking a NEW index (its mask zeroed first) when the page is not held yet. -1: the recorder is full
+// The page's index, taking a NEW index (its mask zeroed first) when the page is not held yet. -1: the recorder is full
 // (overflow set). A deduplicated page keeps its index, its older since and its bits.
 static inline int32_t n48_cg_pagerec_take(n48_cg_pagerec *r, uint64_t pageOff) {
     for (uint32_t i = 0; i < r->n; i++) if (r->page[i] == pageOff) return (int32_t)i;   // dedupe: a segment re-reads pages often
     if (r->n >= N48_CG_REC_PAGES) { r->overflow = 1u; return -1; }
     const uint32_t i = r->n;
-    r->gm[i][0] = r->gm[i][1] = r->gm[i][2] = r->gm[i][3] = 0ull;              // 0.0.529: a new index starts with no granule
-    r->since[i] = r->cur_since;                                                 // 0.0.523: a NEW page's window start
+    r->gm[i][0] = r->gm[i][1] = r->gm[i][2] = r->gm[i][3] = 0ull;              // A new index starts with no granule
+    r->since[i] = r->cur_since;                                                 // A NEW page's window start
     r->page[i] = pageOff;
     r->n = i + 1u;
     return (int32_t)i;
 }
-// 0.0.529: set granules [g0, g1) of page i (0 <= g0 < g1 <= 256): OR, never overwrite.
+// Set granules [g0, g1) of page i (0 <= g0 < g1 <= 256): OR, never overwrite.
 static inline void n48_cg_gm_set(n48_cg_pagerec *r, uint32_t i, uint32_t g0, uint32_t g1) {
     for (uint32_t g = g0; g < g1; g++) r->gm[i][g >> 6] |= 1ull << (g & 63u);
 }
@@ -529,7 +529,7 @@ static inline void n48_cg_pagerec_note(n48_cg_pagerec *r, uint64_t off, uint32_t
         if (g0 == 0u && g1 == 256u) r->nfull++;
     }
 }
-// 0.0.529 (CG84.md item 5, X2): a CENSUS note - a whole page read by a reader that does not go through gfxc_read_rs. Held in the
+// (CG84.md item 5, X2) a CENSUS note - a whole page read by a reader that does not go through gfxc_read_rs. Held in the
 // census list, which only a fine check reads; a page 0.0.528 would record is untouched by this, so OFF (and SHADOW's counted
 // page check) is unchanged by construction.
 static inline void n48_cg_pagerec_note_census(n48_cg_pagerec *r, uint64_t off) {
@@ -546,7 +546,7 @@ static inline uint32_t n48_cg_rec_count(const n48_cg_pagerec *r, uint32_t fine) 
 static inline uint64_t n48_cg_rec_page(const n48_cg_pagerec *r, uint32_t i) {
     return i < r->n ? r->page[i] : r->xpg[(i - r->n) % N48_CG_XPAGES];
 }
-// 0.0.529 (CG84.md item 3) - THE HIT TEST. `fine` 0: today's page test (page i's 4 KiB overlaps [lo, hi)). `fine` 1: clip [lo, hi)
+// (CG84.md item 3) THE HIT TEST. `fine` 0: today's page test (page i's 4 KiB overlaps [lo, hi)). `fine` 1: clip [lo, hi)
 // to the page, g0 = (clo - p) >> 4, g1 = (chi - p + 15) >> 4, and answer whether any granule bit in [g0, g1) is set. A census page
 // (i >= n) is a whole page: every granule set.
 static inline int n48_cg_rec_hit_f(const n48_cg_pagerec *r, uint32_t i, uint64_t lo, uint64_t hi, uint32_t fine) {
@@ -630,7 +630,7 @@ static inline void n48_cg_stats_init(n48_cg_stats *s) {
 //     reader can observe "closed", END already exists), so the ring scan's window includes it.
 // The same reasoning is why CLOSE must push END before publishing "seq even": doing it the other way (a planted
 // break) reopens exactly this gap from the writer's side.
-// build 0.0.523 (RING-NEUTER-FORGIVE.md item 8 / rev 2 item 9): WHAT A REFUSAL NAMED - filled by n48_cg_check_ex for the
+// (RING-NEUTER-FORGIVE.md item 8 / rev 2 item 9) WHAT A REFUSAL NAMED - filled by n48_cg_check_ex for the
 // per-refusal line and the switch-78 redo's plan. `has` 0: the reason names no page (OK, OVERFLOW, UNTRACKED, WRAP).
 typedef struct {
     uint32_t reason, has;
@@ -641,11 +641,11 @@ typedef struct {
     uint64_t lo, hi;             // the event's / the open slot's range
     uintptr_t owner;             // the event's / the open slot's owner
     uint64_t since, now;         // the window start this page was scanned from, and the ring position loaded
-    uint32_t fine;               // 0.0.529: the check that filled this was a granule (fine) check
-    uint32_t gran;               // 0.0.529: the first granule of the page the refusing range hit (256: page-level / none)
+    uint32_t fine;               // The check that filled this was a granule (fine) check
+    uint32_t gran;               // The first granule of the page the refusing range hit (256: page-level / none)
 } n48_cg_why;
 
-// build 0.0.523: the first slot overlapping [lo, hi) that is open (or torn), with its range and owner. -1: none.
+// The first slot overlapping [lo, hi) that is open (or torn), with its range and owner. -1: none.
 static inline int32_t n48_cg_slot_first_overlap(const n48_cg_slot *slots, uint32_t n, uint64_t lo, uint64_t hi,
                                                 uint64_t *slo, uint64_t *shi, uintptr_t *owner) {
     for (uint32_t i = 0; i < n; i++) {
@@ -697,11 +697,11 @@ static inline int n48_cg_ring_scan_range_ex(const n48_cg_ring *g, uint64_t since
 //     reader can observe "closed", END already exists), so the ring scan's window includes it.
 // The same reasoning is why CLOSE must push END before publishing "seq even": doing it the other way (a planted
 // break) reopens exactly this gap from the writer's side.
-// build 0.0.523 (switch 78): n48_cg_check_ex is the SAME check in the SAME order, plus two things. (1) `why` (may be
+// (switch 78) n48_cg_check_ex is the SAME check in the SAME order, plus two things. (1) `why` (may be
 // NULL) names what refused. (2) With rec->per_page set (only a switch-78 redo sets it), page i's ring window starts at its OWN
 // since[i] - the ring mark loaded before that page was first read - instead of the pass mark; the WRAP test uses the
 // MINIMUM since over the recorded pages. per_page 0 is the unchanged code path: `since` for every page and for WRAP.
-// build 0.0.529 (CG84.md item 3): THE SLOT AND RING SCANS AGAINST ONE RECORDED PAGE, through n48_cg_rec_hit_f. `fine` 0 is the
+// (CG84.md item 3) THE SLOT AND RING SCANS AGAINST ONE RECORDED PAGE, through n48_cg_rec_hit_f. `fine` 0 is the
 // page test, so these answer exactly n48_cg_slot_scan / n48_cg_ring_scan_range_ex over [page, page + 4096) (TORN on any torn slot
 // or event, as before). `used` 1 (the switch-84 SHADOW instrument ONLY) tests a slot's / event's dlo/dhi when it carries one
 // (dhi != 0), else its lo/hi; every counted check passes `used` 0 - the range the writer announced for the bytes it writes.
@@ -750,12 +750,12 @@ static inline int n48_cg_ring_scan_rec(const n48_cg_ring *g, uint64_t since, uin
     return N48_CG_RING_NONE;
 }
 
-// build 0.0.529: a TEST-ONLY step point between the check's steps (tests/gfx_cg84_test.cpp defines it to run a writer there, so
+// A TEST-ONLY step point between the check's steps (tests/gfx_cg84_test.cpp defines it to run a writer there, so
 // the binding order is proved on THIS function, not on a copy). The kext never defines it: it compiles to nothing.
 #ifndef N48_CG_CHECK_STEP
 #define N48_CG_CHECK_STEP(at) ((void)0)
 #endif
-// build 0.0.529 (CG84.md items 3-4): THE CHECK WITH AN EXPLICIT `fine` AND `used`. Same order as ever (fence; OVERFLOW;
+// (CG84.md items 3-4) THE CHECK WITH AN EXPLICIT `fine` AND `used`. Same order as ever (fence; OVERFLOW;
 // UNTRACKED; poison; slot scan; THEN the ring position; WRAP; ring), same TORN, poison (page-level), OVERFLOW, UNTRACKED and WRAP
 // rules. What `fine` changes: the IN_FLIGHT slot test and the ring EVENT test go through n48_cg_rec_hit_f (granules), the census
 // pages are walked too (as whole pages), and a census overflow refuses OVERFLOW. `fine` 0 (with `used` 0) is 0.0.528's
@@ -805,7 +805,7 @@ static inline uint32_t n48_cg_check_fx(const n48_cg_pagerec *rec, uint32_t fine,
     if (rec->per_page && rec->n) {
         wsince = rec->since[0];
         for (uint32_t i = 1; i < rec->n; i++) if (rec->since[i] < wsince) wsince = rec->since[i];
-        if (cnt > rec->n && since < wsince) wsince = since;           // 0.0.529: census pages scan from the pass mark
+        if (cnt > rec->n && since < wsince) wsince = since;           // Census pages scan from the pass mark
     }
     if (why) why->now = now;
     if (n48_cg_ring_wrapped(wsince, now)) { if (why) { why->reason = N48_CG_WRAP; why->since = wsince; } return N48_CG_WRAP; }
@@ -835,8 +835,8 @@ static inline uint32_t n48_cg_check(const n48_cg_pagerec *rec, const n48_cg_pois
 }
 
 // =====================================================================================================================
-// build 0.0.523 (an internal design note rev 2 items 9-11) — SWITCH 78, THE COPY-GUARD REDO, PURE HALF.
-// One guard window per PASS (0.0.437): a refused segment cannot simply be re-checked from a fresh pass-wide mark (that drops
+// SWITCH 78, THE COPY-GUARD REDO, PURE HALF.
+// One guard window per PASS: a refused segment cannot simply be re-checked from a fresh pass-wide mark (that drops
 // every earlier segment's window: fail-open), and keeping the old mark refuses again. So the redo is per PAGE:
 //   (1) PLAN (n48_cg_redo_plan): only an EVENT or IN_FLIGHT refusal, in pass 0, of a single or a unit (never a switch-56
 //       retried single), not redone before, fewer than N48_CG_REDO_FRAME_MAX redos this frame. IN_FLIGHT waits only with

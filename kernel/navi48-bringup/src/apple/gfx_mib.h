@@ -1,4 +1,4 @@
-// gfx_mib.h — 0.0.421 (an internal design note binding B10). THE MIB-0 READ-ONLY CENSUS.
+// gfx_mib.h — 0.0.421. THE MIB-0 READ-ONLY CENSUS.
 //
 // Pure C++ (static inline), so the kext and its host suite (tests/gfx_mib_test.cpp) compile the SAME classifier and
 // the SAME report format. NOTHING here changes a byte, gates a decision, takes a lock or writes a register: every
@@ -362,7 +362,7 @@ static inline uint32_t n48_mib_segment(const uint32_t *ib, uint32_t nib,
         if (n_k && ns < maxSegs) {
             asked = 1u;
             s_k = xlat12_ib_segments(&ib[off_k], n_k, &segs[ns], maxSegs - ns, &t_k);
-            // 0.0.432: THE ONE NOP-SKIP ATTEMPT — k >= 1, the plain call found nothing, and there is
+            // THE ONE NOP-SKIP ATTEMPT — k >= 1, the plain call found nothing, and there is
             // still room to write the disguised segment. build 0.0.505: k = 0 as well under switch 69 bit 0.
             if ((k > 0u || (xib & N48_MIB_XIB_DISG0)) && s_k == 0u && t_k == 0u && ns < maxSegs &&
                 n48_mib_seg_disguised_head_x(ib, off_k, n_k, xib ? 1u : 0u)) {
@@ -400,7 +400,7 @@ static inline uint32_t n48_mib_segment(const uint32_t *ib, uint32_t nib,
                     if (disguiseOk) { s_k = s2; t_k = t2; }
                 }
             }
-            // build 0.0.505 (CROSS-IB C1): THE LEAD — k >= 1 only (a lead on IB 0 would inherit the previous
+            // (CROSS-IB C1) THE LEAD — k >= 1 only (a lead on IB 0 would inherit the previous
             // submission's state), switch 69 bit 1, and only when the plain call and the disguise both found nothing.
             if (k > 0u && (xib & N48_MIB_XIB_LEAD) && s_k == 0u && t_k == 0u && ns < maxSegs) {
                 uint32_t lt = 0u;
@@ -408,7 +408,7 @@ static inline uint32_t n48_mib_segment(const uint32_t *ib, uint32_t nib,
                 if (ls && ls == lt) { s_k = ls; t_k = lt; lm |= 1u << k; }
             }
         }
-        // 0.0.430: THE CENSUS REASONS, one decision each. An IB the table had no room for is an
+        // THE CENSUS REASONS, one decision each. An IB the table had no room for is an
         // OVERFLOW, never a zero-segment class - the recogniser was never asked, so no start class can be blamed. An IB
         // the recogniser DID ask and which named no segment is counted by its own start class (the head/nop-head/mid
         // split asked for). A return below the recognisers' own total is the truncation a full table caused; both

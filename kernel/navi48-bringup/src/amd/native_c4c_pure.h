@@ -42,7 +42,7 @@ constexpr uint64_t kNoSpillFlags = (uint64_t)N48N_GEM_VRAM_CONTIGUOUS | (uint64_
 // a refusal or the spill line is written instead.)
 constexpr bool can_spill(bool multi, bool isWs, uint64_t gemFlags) { return multi && !isWs && (gemFlags & kNoSpillFlags) == 0ull; }
 // The decision after the VRAM placement failed with `why`.
-// 0.1.75: WindowServer spills too, but ONLY when the pools themselves are full (kWhyPools), never at its own ceiling. A card whose
+// WindowServer spills too, but ONLY when the pools themselves are full (kWhyPools), never at its own ceiling. A card whose
 // BAR0 is 256 MiB (RX 9060 XT tester, 28 Nov 2026: no Resizable BAR) has a 224 MiB CPU-visible pool; WindowServer filled it with two
 // monitors ("both VRAM pools are full ... 241 MiB held, 80 KiB asked") and every further CPU-visible buffer was refused: garbage on
 // the second monitor. Linux does the same (allowed_domains |= GTT). On a 1 GiB BAR the visible pool (968 MiB) was never full.

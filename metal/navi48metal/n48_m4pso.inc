@@ -1,4 +1,4 @@
-// Metal 51: public pipeline facades expose only inspected protocol selectors.
+// Public pipeline facades expose only inspected protocol selectors.
 // They retain one validated real legacy PSO and never duplicate native GPU state.
 #include "n48_m4pso.h"
 API_AVAILABLE(macos(26.0))
@@ -26,7 +26,7 @@ API_AVAILABLE(macos(26.0))
 - (N48ComputePipelineState *)n48M4LegacyComputePipeline { N48_M4_GUARD(nil); return _legacy; }
 - (NSString *)label { N48_M4_GUARD(nil); return _descriptor.label; }
 - (id<MTLDevice>)device { N48_M4_GUARD(nil); return [(id<MTLComputePipelineState>)_legacy device]; }
-- (MTLComputePipelineReflection *)reflection { N48_M4_GUARD(nil); return nil; } // Metal 51: requested reflection is refused by the compiler.
+- (MTLComputePipelineReflection *)reflection { N48_M4_GUARD(nil); return nil; } // Requested reflection is refused by the compiler.
 - (NSUInteger)maxTotalThreadsPerThreadgroup {
     N48_M4_GUARD(0); NSUInteger limit=n48m4pso_max_threads([(id<MTLComputePipelineState>)_legacy maxTotalThreadsPerThreadgroup],N48R.lim.maxComputeWorkGroupInvocations);
     NSArray *config=objc_getAssociatedObject(_legacy,&n48_m101_limits_key);NSUInteger declared=config?[config[3] unsignedIntegerValue]:0;return declared?MIN(limit,declared):limit;
@@ -99,7 +99,7 @@ API_AVAILABLE(macos(26.0))
 - (NSUInteger)allocatedSize {
     N48_M4_GUARD(0); N48_ONCE("Metal 51: pipeline allocation size unavailable; reporting estimate 0, not zero GPU cost"); return 0;
 }
-// Metal 51: these pipelines have only vertex/fragment stages, with no tile,
+// These pipelines have only vertex/fragment stages, with no tile,
 // object or mesh stage allocations or dispatch requirements.
 - (NSUInteger)maxTotalThreadsPerThreadgroup { N48_M4_GUARD(0); return 0; }
 - (BOOL)threadgroupSizeMatchesTileSize { N48_M4_GUARD(NO); return NO; }
@@ -157,7 +157,7 @@ API_AVAILABLE(macos(26.0))
 }
 @end
 
-// Metal 51: residency retains the facade while deduplicating its real PSO identity.
+// Residency retains the facade while deduplicating its real PSO identity.
 static id n48_m4_pipeline_allocation(id allocation) {
     if(n48_m4_status()!=N48M4_ENABLED) return nil;
     if(@available(macOS 26.0,*)) {

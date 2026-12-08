@@ -95,7 +95,7 @@
 #include "smu_live_telemetry_api.h"
 #include "smu_dp_thermal_api.h"
 
-#include <kern/thread.h>          // current_thread(): the owner of the shared mailbox lock (0.0.604)
+#include <kern/thread.h>          // current_thread(): the owner of the shared mailbox lock
 #include <kern/clock.h>
 #include <libkern/OSAtomic.h>
 #include <pexpert/pexpert.h>
@@ -110,7 +110,7 @@ bool navi48_bar0_write_combined(void);
 namespace amdgpu {
 
 // ---------------------------------------------------------------------------------------------------------------------
-//  0.0.604 (an internal design note C6): ONE lock for the PPSMC mailbox and the DAL mailbox (smu_dal.cpp), so a
+// ONE lock for the PPSMC mailbox and the DAL mailbox (smu_dal.cpp), so a
 //  metrics read, a power-state change, the boot-time init and a DAL experiment step can never interleave. It is RECURSIVE
 //  for its owning thread, so a caller that needs several messages back to back (the user client's doMetrics / doPowerState)
 //  holds it across the whole sequence while each message still takes it itself. If IOLockAlloc fails smu_lock_enter()
@@ -1187,7 +1187,7 @@ kern_return_t smu_read_clock_diag(const DeviceContext &dev, Navi48ClockDiag *out
     }
     return kIOReturnSuccess;
 }
-// 0.1.29 (S3 resume, NVRAM navi48-s3=1 boots only): after a system sleep the SMU is as at a cold power-on; the driver runs its start
+// (S3 resume, NVRAM navi48-s3=1 boots only) after a system sleep the SMU is as at a cold power-on; the driver runs its start
 // again, and every "attempted once this boot" latch of the SMU start goes back to its boot value (zero: these are file-scope statics
 // that start at zero in every boot). The quarantine of a mailbox in doubt (g704Blocked) is cleared too: the firmware it was about
 // was lost with the power. Called only from the resume path, before the ladder runs again.
@@ -1199,11 +1199,11 @@ void smu_resume_rearm()
     g704FixedMemoryAttempted = false;
     gEarlyUclkAttempted = 0; gEarlyDalAttempted = 0; gEarlyDalBlocked = 0; s3_pristine(gEarlyDalState);
     gClockCaptureAttempted = 0; gClockCaptureBlocked = 0; gBootDpmPowerChanged = 0;
-    gDisplayClockRefreshAttempted = 0;      // 0.1.31: the display clock refresh of the start is one attempt per start
-    // 0.1.32: the reports of the start's table steps are "one per start" too (their functions refuse when the report is not Absent, which
+    gDisplayClockRefreshAttempted = 0;      // The display clock refresh of the start is one attempt per start
+    // The reports of the start's table steps are "one per start" too (their functions refuse when the report is not Absent, which
     // stopped the 0.1.31 resume right after EnableAllSmuFeatures): fan / Zero RPM tables (so the user's fan curve is sent again), the
     // board probe, the fixed-memory record, the UCLK floor receipt and the clock capture.
-    // 0.1.33: from static pristine copies, NOT from temporaries: the reports hold raw table bytes, and 0.1.32's "g = T{}" put 37 KiB of them
+    // From static pristine copies, NOT from temporaries: the reports hold raw table bytes, and 0.1.32's "g = T{}" put 37 KiB of them
     // on the 16 KiB kernel stack (panic in this function's stack probe, one second after the wake).
     s3_pristine(gZeroRpmProbe); gZeroRpmProbePublished = 0; gZeroRpmKept = 0;
     s3_pristine(gZeroRpmOverride); gZeroRpmOverridePublished = 0;

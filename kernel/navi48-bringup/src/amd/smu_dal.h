@@ -64,7 +64,7 @@ bool dal_hdmi_release(uint32_t token);
 // the fresh same-token/serial/deadline-bound qualification. Boot capabilities
 // alone never earn that receipt. No historical files or queries after stopping
 // presentation; no automatic restoration.
-void smu_s3_dp_policy_reset();      // 0.1.55 (S3 resume): memory hold / owner / fixed policy back to a fresh boot
+void smu_s3_dp_policy_reset();      // (S3 resume) memory hold / owner / fixed policy back to a fresh boot
 void smu_s3_dp_thermal_reset();     // 0.1.55
 bool dal_dp_memory_qualify(DeviceContext &,uint32_t token,n48dpmem::State *report,uint64_t deadlineUs);
 bool dal_dp_memory_ready(uint32_t token); // CPU-owned receipt only, no firmware IO
@@ -76,7 +76,7 @@ uint32_t dal_dp_clock_manual_release(DeviceContext &,uint32_t token,bool verifie
 uint32_t dal_dp_clock_manual_release_until(DeviceContext &,uint32_t token,bool verified60,n48dpclock::Report *,uint64_t deadlineUs);
 bool dal_dp_clock_held(uint32_t token);
 
-// 0.0.607, P4: the clock hold of the mode trial's row 120 (an internal design note P4; pure logic in smu_dal_pure.h, hold_raise / hold_release). All three sleep and wait on the PMFW: trial thread,
+// 0.0.607, P4: the clock hold of the mode trial's row 120. All three sleep and wait on the PMFW: trial thread,
 // `dcnmode 0` and the kext stop only - never the watchdog, never under a display lock.
 uint32_t dal_hold_pre();                       // n48dal::HoldPre: 0 = a hold may start now (native + S1b, navi48-dalsmc=4, E1b done this boot, latch clear, state IDLE / RELEASED, owner idle)
 uint32_t dal_hold_state();                     // n48dal::HoldSt

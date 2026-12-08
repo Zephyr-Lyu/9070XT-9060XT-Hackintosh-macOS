@@ -47,7 +47,7 @@
 - (BOOL)elementIsArgumentBuffer { return NO; }
 - (MTLStructType *)elementStructType { return _est; }
 - (MTLArrayType *)elementArrayType { return nil; }
-- (BOOL)isConstantBuffer { return _const; }   // Metal 219: Apple's OpenCL tells __constant from __global pointers by this
+- (BOOL)isConstantBuffer { return _const; }   // Apple's OpenCL tells __constant from __global pointers by this
 @end
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wobjc-property-implementation"
@@ -60,8 +60,8 @@
 @end
 @implementation N48ARBinding
 - (NSString *)name { return _n; }
-- (MTLBindingType)type { return _byval ? (MTLBindingType)22 : (MTLBindingType)_type; }   // Metal 219: 22 = OpenCL by-value argument (GLD's classification)
-- (id)dataTypeDescription { return _ptr; }   // Metal 219: GLD asks it for isConstantBuffer
+- (MTLBindingType)type { return _byval ? (MTLBindingType)22 : (MTLBindingType)_type; }   // 22 = OpenCL by-value argument (GLD's classification)
+- (id)dataTypeDescription { return _ptr; }   // GLD asks it for isConstantBuffer
 - (MTLBindingAccess)access { return (MTLBindingAccess)_acc; }
 - (NSUInteger)index { return _idx; }
 - (BOOL)isActive { return YES; }

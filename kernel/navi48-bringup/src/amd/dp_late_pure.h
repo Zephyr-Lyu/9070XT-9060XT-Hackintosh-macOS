@@ -24,7 +24,7 @@ namespace n48late {
 constexpr uint64_t kFrameDeadlineNs = 500000000ull;   // the whole PRESENT (ring wait, copy, flip): unchanged
 constexpr uint64_t kFenceBudgetNs   = 400000000ull;   // of which the ring wait may take this much; the rest is the copy's
 static_assert(kFenceBudgetNs < kFrameDeadlineNs, "the copy keeps a share of the frame deadline");
-// 0.0.811: the copy gets its OWN deadline, taken when it starts. 0.0.810 passed the PRESENT's 500 ms deadline: the wait loop can
+// The copy gets its OWN deadline, taken when it starts. 0.0.810 passed the PRESENT's 500 ms deadline: the wait loop can
 // get the session lock only after WindowServer's own Submit (which holds that lock while it waits for ring space behind a long
 // application job) returns, so the deadline was often already gone - and a copy that misses its deadline poisons the copy path.
 constexpr uint64_t kCopyBudgetNs = 100000000ull;

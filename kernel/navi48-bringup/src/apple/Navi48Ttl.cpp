@@ -301,7 +301,7 @@ uint32_t Navi48Ttl::queryHwBlockRegisterBase(hwblock_type block, unsigned char i
 uint32_t Navi48Ttl::queryCSBInfo(unsigned long long *addr, unsigned int *size) {
     NOTE(13, "queryCSBInfo");
     uint64_t mc = 0; uint32_t bytes = 0;
-    const bool ok = navi48_csb_publish(&mc, &bytes);   // 0.0.181: a real CP-executable IB
+    const bool ok = navi48_csb_publish(&mc, &bytes);   // A real CP-executable IB
     if (addr) *addr = ok ? mc : 0;
     if (size) *size = ok ? bytes : 0;
     TTLLOG("[13] queryCSBInfo -> %#llx / %u bytes (%s); Apple stores these at hw+0x2c4/0x2c0 "
@@ -831,7 +831,7 @@ bool Navi48Ttl::doorbellSlot(uint32_t q, uint32_t i, uint32_t &offOut) {
 // address in them verified to lie inside the GART.
 //: the queue type startKIQ passes (mov esi, 8 at 0xbe4a55b). SDMA uses 7/10.
 static constexpr uint32_t kSwipQueueKIQ = 8;
-// 0.0.178: the queue type initGraphicsMQD passes for APPLE'S GFX RING —
+// The queue type initGraphicsMQD passes for APPLE'S GFX RING —
 // `movl $0x9,%esi ; xorl %edx,%edx ; callq *0x120(%rax)` @0xbe25528. Its OUT
 // layout is a THIRD one, distinct from both the SDMA and the KIQ layouts:
 //
@@ -846,7 +846,7 @@ static constexpr uint32_t kSwipQueueKIQ = 8;
 // offset and not a pointer — 0.0.177 left it zero, which is why every MAP_QUEUES
 // frame in the r1 dump carries dw2 = 0.
 static constexpr uint32_t kSwipQueueAppleGfx = 9;
-// 0.0.185: the SDMA queue types., reproduced address-for-address in r9 on a
+// The SDMA queue types., reproduced address-for-address in r9 on a
 // different boot: queue type 7 is the engine instance's QUEUE0 and type 10 its
 // QUEUE1, each ring 0x40000 BYTES = 65536 dwords. Apple's chan id 14 is (10, 1),
 // ring 0x8400220000, write-back 0x8400000190 — the one `sdmamap` takes over.
@@ -857,7 +857,7 @@ uint32_t Navi48Ttl::startEngineQueue(AmdSwipQueueType q, unsigned int i,
                                      SwipQueueInParams *in, SwipQueueOutParams *out) {
     NOTE(36, "startEngineQueue");
 
-    // 0.0.367 — X9's C13 census, taken BEFORE anything can refuse or return early, so that a queue start we
+    // X9's C13 census, taken BEFORE anything can refuse or return early, so that a queue start we
     // then turn away is still counted as having been asked for. The four covered types are the only ones ever seen: a
     // census of every logged boot in notes/ gives 1971 x 7, 1057 x 8, 537 x 9, 1996 x 10 and nothing else (CONFIRMED).
     {
@@ -875,7 +875,7 @@ uint32_t Navi48Ttl::startEngineQueue(AmdSwipQueueType q, unsigned int i,
         memcpy(&reqSize, ib + 0x00, sizeof(reqSize));
         memcpy(&inRingA, ib + 0x08, sizeof(inRingA));
         memcpy(&inRingB, ib + 0x18, sizeof(inRingB));
-        // 0.0.178: initGraphicsMQD also passes the MQD it built — @0xbe2551d
+        // initGraphicsMQD also passes the MQD it built — @0xbe2551d
         // `movq %r12,0x20(%rcx)` (the GPU address, engine+0x250) and @0xbe25521
         // `movq %r13,0x28(%rcx)` (the CPU pointer). The gfxmap emulator needs
         // both: the CPU pointer is the only way to read back the rptr-report
@@ -1015,7 +1015,7 @@ uint32_t Navi48Ttl::startEngineQueue(AmdSwipQueueType q, unsigned int i,
         // only matters if the engine is ever restarted; the running queue gets
         // its doorbell from hw_hook_sdma_map rewriting ring->0xc0, which is safe
         // because writeTail re-reads that pointer on every call (0xbe1bbc1).
-        // 0.0.196: this is the SDMA layout for EVERY SDMA-type queue, not just
+        // This is the SDMA layout for EVERY SDMA-type queue, not just
         // (10,1). Apple starts eight of them at `fire` — queue type 7 inst 0-3
         // (its QUEUE0s) and queue type 10 inst 0-3 (its QUEUE1s), — and
         // until now seven had no record at all, so nothing downstream could say

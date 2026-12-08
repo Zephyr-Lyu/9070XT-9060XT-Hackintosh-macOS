@@ -42,7 +42,7 @@ template <class E>
 inline n48dm_send_out send(E &e, uint32_t hdr, uint32_t d1, uint32_t d2, uint32_t replaySrc = N48DM_NO_REPLAY, uint32_t tplId = N48DM_TPL_NONE)
 {
     const bool replay = replaySrc != N48DM_NO_REPLAY;
-    const bool tpl = tplId != N48DM_TPL_NONE;      // 0.0.630 (M4c): a mainline VBIOS template (sub 1 / sub 2), named by ID; hdr / d1 / d2 are ignored and set from the template
+    const bool tpl = tplId != N48DM_TPL_NONE;      // (M4c) a mainline VBIOS template (sub 1 / sub 2), named by ID; hdr / d1 / d2 are ignored and set from the template
     const struct n48dm_tpl *tp = n48dm_tpl_get(tplId);
     n48dm_send_out o;
     unsigned i;
@@ -110,7 +110,7 @@ inline n48dm_send_out send(E &e, uint32_t hdr, uint32_t d1, uint32_t d2, uint32_
     // ---- 9. the bounded poll: n48dm_poll_max_for(header) reads (0.0.630: 100 ms, 2 s for sub 1 / sub 2), N48DM_POLL_STEP_US apart; never retried
     bool done = false;
     uint32_t r = rptr0;
-    const uint32_t pollMax = n48dm_poll_max_for(slot[0]);       // 0.0.630: 2 s for the two mainline VBIOS sub-types, 100 ms for everything else
+    const uint32_t pollMax = n48dm_poll_max_for(slot[0]);       // 2 s for the two mainline VBIOS sub-types, 100 ms for everything else
     for (uint32_t n = 0; n < pollMax; n++) {
         o.polls++;
         r = e.rptr();
@@ -156,7 +156,7 @@ inline ModeResult mode(E &e, uint64_t op, n48dm_mode_state &s)
     r.base = base;
     if (st != N48DR_OK) { r.status = st; return r; }
     if (!p.pre.enabled || p.pre.soft_reset) { r.status = N48DR_DMUB_NOT_READY; return r; }
-    if (op != N48DM_MODE_SAVE) { st = n48dm_idle_gate(&p.pre); if (st != 0u) { r.status = st; return r; } }     // 0.0.626 (F6): every WRITE op needs an idle ring (save only reads)
+    if (op != N48DM_MODE_SAVE) { st = n48dm_idle_gate(&p.pre); if (st != 0u) { r.status = st; return r; } }     // (F6) every WRITE op needs an idle ring (save only reads)
     if (!e.rd(base + N48DM_MODE_BLOCK, r.before, N48DM_MODE_DWORDS)) { r.status = N48DR_VRAM_READ_FAILED; return r; }
     if (op == N48DM_MODE_SAVE) {
         for (unsigned i = 0; i < N48DM_MODE_DWORDS; i++) { s.buf[i] = r.before[i]; r.block[i] = r.before[i]; }
@@ -196,7 +196,7 @@ inline CtxResult ctx(E &e, uint64_t arg)
     r.base = base;
     if (st != N48DR_OK) { r.status = st; return r; }
     if (!p.pre.enabled || p.pre.soft_reset) { r.status = N48DR_DMUB_NOT_READY; return r; }
-    st = n48dm_idle_gate(&p.pre);       // 0.0.626 (F6): the marker write needs an idle ring
+    st = n48dm_idle_gate(&p.pre);       // (F6) the marker write needs an idle ring
     if (st != 0u) { r.status = st; return r; }
     const uint64_t at = base + r.ctx + N48DM_CTX_STATUS;
     if (!e.rd(at, &r.before, 1u)) { r.status = N48DR_VRAM_READ_FAILED; return r; }

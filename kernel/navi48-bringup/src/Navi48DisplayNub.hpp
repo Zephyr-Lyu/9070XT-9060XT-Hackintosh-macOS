@@ -1,6 +1,6 @@
 //
 //  Navi48DisplayNub.hpp - the software nub the Aux-KC framebuffer (Navi48Framebuffer in com.navi48.accelprobe 0.0.4; 0.0.6 adds the monitor A's personality) matches, kext 0.0.652, milestone M5
-//  (an internal design note "M5 build spec: Navi48Framebuffer for the monitor B"; 0.0.658: one nub PER DISPLAY INDEX, "monitor A (instance 1) plane + framebuffer spec at 1080p60" section 4).
+// .
 //
 //  Navi48DisplayNub : IOService, attached to the GPU's IOPCIDevice (NOT to Navi48Bringup: IOAccelDisplayMachine::start finds a framebuffer only two levels below its provider, so
 //  PCI -> nub -> framebuffer is found and PCI -> Navi48Bringup -> nub -> framebuffer is not; M6 needs that), with Navi48DisplayIndex = 1 (the monitor B) or 2 (the monitor A, 0.0.658). It is published ON DEMAND by the accel verb
@@ -29,7 +29,7 @@ public:
 	static void shutdown();
 	// The published nub (NOT retained: an identity), or NULL. 0.0.658: the first one (the monitor B's, else the monitor A's).
 	static IOService *published();
-	// 0.0.659 (M6 Stage 1a): the Navi48Framebuffer that started on the nub of display index `index` (1 = the monitor B, 2 = the monitor A), RETAINED (the caller releases), or NULL when the nub or its framebuffer does not exist.
+	// (M6 Stage 1a) the Navi48Framebuffer that started on the nub of display index `index` (1 = the monitor B, 2 = the monitor A), RETAINED (the caller releases), or NULL when the nub or its framebuffer does not exist.
 	static IOService *framebufferOf(uint32_t index);
 
 	IOReturn callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2, void *param3, void *param4) override;

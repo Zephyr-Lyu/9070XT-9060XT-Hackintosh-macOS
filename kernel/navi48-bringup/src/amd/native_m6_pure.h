@@ -1,5 +1,5 @@
 //
-//  native_m6_pure.h - the pure half of M6 Stage 1a (kext 0.0.659, an internal design note "M6 study: all three displays GPU-composited in one boot", sections 1, 3 and 4 "Stage 1a"):
+//  native_m6_pure.h - the pure half of M6 Stage 1a (kext 0.0.659):
 //  every DECISION that lets the display pipe serve MORE THAN ONE framebuffer, judged from arguments alone. No kernel header: tests/native_disp_test.cpp (section N) compiles this very file through
 //  amd/native_disp_flow.h and drives it, with planted breaks (tests/native_m6_plant.sh).
 //
@@ -15,7 +15,7 @@
 //  (txn+0x28 the pipe, pipe+0x98 its framebuffer -> the instance, plane 0's IOSurface, IOSurface+0x10 its ID), and REFUSES any present whose surface is not mapped to the instance of the pipe being
 //  presented. An ID seen on two pipes is AMBIGUOUS and refused everywhere.
 //
-//  0.0.660 (queue 290 review fixes, still behind the latch): E1 the AGDC endpoint dword is the INDEX into the 0x980 list (measured); S1 the surface table heals itself (stale owners, LRU eviction, reset at the
+// (queue 290 review fixes, still behind the latch) E1 the AGDC endpoint dword is the INDEX into the 0x980 list (measured); S1 the surface table heals itself (stale owners, LRU eviction, reset at the
 //  restart window and at every arm); S2 the table property has ONE publisher at a time (publish_serialised); S5 the restart-loop guard counts an unplaceable pipe; N2 m6stat packing saturates;
 //  N4 the downward instance loops are guarded by a static_assert; T1 the pipeagdc collect, the 0x980 list order and the OTG raster acceptance are pure functions the host tests drive; K1 txn_age_ms.
 //
@@ -102,7 +102,7 @@ constexpr uint32_t ents_verdict(const EntsIn &x) {
 // ---- the surface table: IOSurface ID -> instance, learned in the submit hook ---------------------------------------------------------------------------------------------------------------
 // 3 surfaces per display are expected (CoreDisplay's triple buffer): 16 entries cover three displays with margin. One writer at a time (the CAS on `busy`); readers take the id word last-published.
 //
-// 0.0.660 (queue 290 S1): THE TABLE HEALS ITSELF. IOSurface IDs are reused lowest-free (re-s3: alloc_surfaceid's hint, free_surface_handle lowers it), so a surface WindowServer frees on one display and reallocates on
+// (queue 290 S1) THE TABLE HEALS ITSELF. IOSurface IDs are reused lowest-free (re-s3: alloc_surfaceid's hint, free_surface_handle lowers it), so a surface WindowServer frees on one display and reallocates on
 // another comes back under the SAME ID. 0.0.659 turned that into AMBIGUOUS forever (and a full table refused every new ID forever). Now:
 //   (a) every entry remembers when it was last seen, per instance: the instance's own submit count (tx[]), the table's event count (sq[]), and `seen` (the latest of them, the LRU key);
 //   (b) an ID re-learned on ANOTHER instance replaces the entry when its old owner has gone STALE (below); a genuinely simultaneous two-pipe ID (the old owner is still being seen) stays AMBIGUOUS;
@@ -166,7 +166,7 @@ inline uint32_t lru_slot(const SurfTable &t) {                         // the en
     for (uint32_t i = 1; i < kMaxSurf; ++i) { const uint64_t s = __atomic_load_n(&t.e[i].seen, __ATOMIC_RELAXED); if (s < bs) { bs = s; best = i; } }
     return best;
 }
-// 0.0.661 (R3): the eviction victim of a full table. `seen` only moves on learns (in GPU mode the perform-side touch is dormant), so keying on it evicts a static display's LIVE IDs first once dead IDs pile up.
+// (R3) the eviction victim of a full table. `seen` only moves on learns (in GPU mode the perform-side touch is dormant), so keying on it evicts a static display's LIVE IDs first once dead IDs pile up.
 // The victim is the entry whose OWNER has gone longest without a learned submit: the owner's own distance txn[o] - tx[o] (wrapping), largest first; ties: the lowest `seen`, then the lowest index. An unreadable owner counts as infinitely far.
 inline uint32_t victim_slot(const SurfTable &t) {
     uint32_t best = 0u, bd = 0u; uint64_t bs = 0ull; bool have = false;
@@ -180,7 +180,7 @@ inline uint32_t victim_slot(const SurfTable &t) {
     return best;
 }
 inline bool acquire_busy(SurfTable &t) { uint32_t exp = 0u; return __atomic_compare_exchange_n(&t.busy, &exp, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); }
-inline uint32_t learn_surface(SurfTable &t, uint32_t id, uint32_t inst, bool m6flip = false) {   // m6flip (0.0.661): the eviction victim is victim_slot (R3); false = 0.0.660's lru_slot
+inline uint32_t learn_surface(SurfTable &t, uint32_t id, uint32_t inst, bool m6flip = false) {   // m6flip: the eviction victim is victim_slot (R3); false = 0.0.660's lru_slot
     if (id == 0u) { __atomic_add_fetch(&t.learn[kLBadId], 1ull, __ATOMIC_RELAXED); return kLBadId; }
     if (!inst_valid(inst)) { __atomic_add_fetch(&t.learn[kLBadInst], 1ull, __ATOMIC_RELAXED); return kLBadInst; }
     if (!acquire_busy(t)) { __atomic_add_fetch(&t.learn[kLBusy], 1ull, __ATOMIC_RELAXED); return kLBusy; }
@@ -252,7 +252,7 @@ template <class Mid> inline Look lookup_surface_mid(const SurfTable &t, uint32_t
     const uint32_t n = __atomic_load_n(&t.n, __ATOMIC_ACQUIRE);
     for (uint32_t i = 0; i < n && i < kMaxSurf; ++i) {
         if (__atomic_load_n(&t.e[i].id, __ATOMIC_ACQUIRE) != id) continue;
-        // 0.0.661 (R4): the entry is read as inst / flags and the id is then READ AGAIN: a writer rewrites an entry through id 0 (ent_fill), so an id that changed (or went 0) means the fields were torn: retry, a few times,
+        // (R4) the entry is read as inst / flags and the id is then READ AGAIN: a writer rewrites an entry through id 0 (ent_fill), so an id that changed (or went 0) means the fields were torn: retry, a few times,
         // then answer "not found" (UNKNOWN is the fail-safe verdict: the bundle refreshes and retries, never presents on a torn read).
         for (uint32_t tries = 0; tries < 4u; ++tries) {
             const uint32_t in = __atomic_load_n(&t.e[i].inst, __ATOMIC_RELAXED), fl = __atomic_load_n(&t.e[i].flags, __ATOMIC_ACQUIRE);
@@ -314,11 +314,11 @@ inline uint32_t blob_build(const SurfTable &t, uint8_t *out, uint32_t cap) {
     return kBlobHdr + n * kBlobEnt;
 }
 
-// 0.0.661 (R2 / R4, with the navi48-m6flip latch): blob version 2 = u32 version (2), u32 n, u32 GENERATION, then n x { id, inst, flags }. The generation is the PubGate request count the build covers, written INSIDE the build under the
+// (R2 / R4, with the navi48-m6flip latch) blob version 2 = u32 version (2), u32 n, u32 GENERATION, then n x { id, inst, flags }. The generation is the PubGate request count the build covers, written INSIDE the build under the
 // publisher's gate, so a blob and the generation Status2 reports (the last PUBLISHED one) can never disagree: the bundle keeps a read only when its blob generation >= the cached one. The build takes the table's busy flag (a bounded
 // spin) so the entries it copies are not torn by a learn / reset in flight; false = the table stayed busy (the caller republishes on the next request).
 constexpr uint32_t kBlobVersion2 = 2u, kBlobHdr2 = 12u, kBlobMax2 = kBlobHdr2 + kMaxSurf * kBlobEnt;
-// 0.0.662 (HW1): the kernel's publish buffer holds the LARGEST blob any version builds (0.0.661 sized it kBlobMax = the v1 blob, so blob_build_v2 refused with cap < kBlobMax2 and the property was never written).
+// (HW1) the kernel's publish buffer holds the LARGEST blob any version builds (0.0.661 sized it kBlobMax = the v1 blob, so blob_build_v2 refused with cap < kBlobMax2 and the property was never written).
 constexpr uint32_t kBlobBufBytes = kBlobMax2 > kBlobMax ? kBlobMax2 : kBlobMax;
 inline uint32_t blob_build_v2(SurfTable &t, uint32_t gen, uint8_t *out, uint32_t cap) {
     if (!out || cap < kBlobMax2) return 0u;
@@ -331,7 +331,7 @@ inline uint32_t blob_build_v2(SurfTable &t, uint32_t gen, uint8_t *out, uint32_t
     __atomic_store_n(&t.busy, 0u, __ATOMIC_RELEASE);
     return kBlobHdr2 + n * kBlobEnt;
 }
-// 0.0.661 (R5): at most kPubPerSec table publishes per second while the table thrashes (an eviction storm); a change inside the gap is DEFERRED (dirty) and flushed by the next change or by Status2's keep-alive, so the LAST state is always published.
+// (R5) at most kPubPerSec table publishes per second while the table thrashes (an eviction storm); a change inside the gap is DEFERRED (dirty) and flushed by the next change or by Status2's keep-alive, so the LAST state is always published.
 constexpr uint32_t kPubPerSec = 20u;
 constexpr uint64_t kPubGapNs = 1000000000ull / kPubPerSec;
 // ATOMIC (review M1): two pipes' submit hooks, the DP's status call and Status2 all touch it; a lost `dirty` would leave the last change of a burst unpublished.
@@ -411,9 +411,9 @@ struct AgdcList {
     uint64_t fb[kInstCount];
     uint32_t lastEp, lastNfb;      // statistics (m6stat page 1): the last endpoint dword seen and the nfb of the last 0x980 reply
     uint64_t n921, n711;           // replies for a NON-DP endpoint
-    uint64_t nOor, lastOor;        // 0.0.660: 0x921 / 0x711 calls whose endpoint dword is outside the list (answered as the DP), and the last such dword
-    uint64_t n921i[kInstCount], n711i[kInstCount];   // 0.0.662 (Stage 2, item 10): the 0x921 / 0x711 replies PER INSTANCE (index 0 = the DP's, which agdc_answer leaves to 0.0.658's code but counts here); m6stat page 4
-    uint32_t epSeen;               // 0.0.662: bit e = an endpoint dword e (< 31) arrived with a 0x921 / 0x711; bit 31 = any larger one. K7 wants exactly {0, 1, 2} on a three-entry list
+    uint64_t nOor, lastOor;        // 0x921 / 0x711 calls whose endpoint dword is outside the list (answered as the DP), and the last such dword
+    uint64_t n921i[kInstCount], n711i[kInstCount];   // (Stage 2, item 10) the 0x921 / 0x711 replies PER INSTANCE (index 0 = the DP's, which agdc_answer leaves to 0.0.658's code but counts here); m6stat page 4
+    uint32_t epSeen;               // Bit e = an endpoint dword e (< 31) arrived with a 0x921 / 0x711; bit 31 = any larger one. K7 wants exactly {0, 1, 2} on a three-entry list
     // roadmap-4k160 873 (S3c step 3): the monitor A's raster when its pipe was NOT brought up at the table's 1920x1080@60 (aHave; the caller fills it from the display layer before every answer).
     uint32_t aHave;
     n48_agdc_timing aT;
@@ -432,9 +432,9 @@ inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uin
     if (len < 4u) return false;
     const uint32_t ep = n48_agdc_rd32(out, 0u);
     g.lastEp = ep;
-    if (!agdc_ep_in_range(ep, g.nfb)) { g.nOor++; g.lastOor = ep; }       // 0.0.660: an endpoint the 0x980 list does not have: the DP answers it (position 0), and it is counted
+    if (!agdc_ep_in_range(ep, g.nfb)) { g.nOor++; g.lastOor = ep; }       // An endpoint the 0x980 list does not have: the DP answers it (position 0), and it is counted
     const uint32_t inst = agdc_instance(g.inst, g.nfb, ep);
-    g.epSeen |= agdc_ep_bit(ep);                                         // 0.0.662 (item 10): counters only - no reply byte depends on them
+    g.epSeen |= agdc_ep_bit(ep);                                         // Counters only - no reply byte depends on them
     if (inst < kInstCount) { if (cmd == N48_AGDC_CMD_LINK_CONFIG) g.n921i[inst]++; else g.n711i[inst]++; }
     if (inst == kInstDp) return false;                                  // the DP: 0.0.658's live-raster answers, untouched
     if (cmd == N48_AGDC_CMD_LINK_CONFIG) {
@@ -458,7 +458,7 @@ inline bool agdc_answer(AgdcList &g, uint32_t cmd, uint8_t *out, size_t len, uin
 // property written. publish_serialised: every caller first bumps `gen`; only the caller that wins `busy` publishes, and it builds the blob (from the table AS IT IS THEN) again whenever `gen` moved since that build began
 // (checked AFTER releasing `busy`; a caller that lost the CAS has already bumped `gen` before it tried, so the owner cannot miss it). A caller that loses returns at once (its change is carried by the owner's
 // next build): the hook never blocks. Returns how many publishes THIS caller made (0 = coalesced into the owner's).
-struct PubGate { volatile uint32_t gen, busy; uint64_t published, coalesced; volatile uint32_t curGen, pubGen; };   // 0.0.661 (R2): curGen = the request count the build in flight covers (set under the gate); pubGen = the last PUBLISHED generation (what Status2 reports)
+struct PubGate { volatile uint32_t gen, busy; uint64_t published, coalesced; volatile uint32_t curGen, pubGen; };   // (R2) curGen = the request count the build in flight covers (set under the gate); pubGen = the last PUBLISHED generation (what Status2 reports)
 // `Seam` runs once per round, after the owner's publish and BEFORE it lets go of the gate: the host test uses it to play "another pipe's hook bumped the generation and lost the CAS" at the one instant the
 // owner's post-release check exists for. The kernel passes an empty one.
 template <class Build, class Publish, class Seam> inline uint32_t publish_serialised_seam(PubGate &g, Build build, Publish publish, Seam seam) {
@@ -468,7 +468,7 @@ template <class Build, class Publish, class Seam> inline uint32_t publish_serial
         uint32_t exp = 0u;
         if (!__atomic_compare_exchange_n(&g.busy, &exp, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) { __atomic_add_fetch(&g.coalesced, 1ull, __ATOMIC_RELAXED); return done; }
         const uint32_t seen = __atomic_load_n(&g.gen, __ATOMIC_SEQ_CST);        // every request counted so far is covered by the build below
-        __atomic_store_n(&g.curGen, seen, __ATOMIC_SEQ_CST);                    // 0.0.661 (R2): the build reads it (blob version 2 carries it)
+        __atomic_store_n(&g.curGen, seen, __ATOMIC_SEQ_CST);                    // (R2) the build reads it (blob version 2 carries it)
         const uint32_t n = build();
         if (n != 0u && publish(n)) { g.published++; done++; __atomic_store_n(&g.pubGen, seen, __ATOMIC_SEQ_CST); }
         seam();
@@ -485,7 +485,7 @@ inline uint64_t pack_sat(const uint64_t *v, const uint8_t *bits, uint32_t n) {  
     for (uint32_t i = 0; i < n && sh < 64u; ++i) { out |= sat_bits(v[i], bits[i]) << sh; sh += bits[i]; }
     return out;
 }
-constexpr uint32_t kStatPages = 5u;                                    // m6stat pages: 0 pipes, 1 stamps / guard reasons / AGDC, 2 the IDs, 3 (0.0.660) the pipes' clocks and the self-healing counters, 4 (0.0.662) the AGDC replies per instance and the endpoint values seen
+constexpr uint32_t kStatPages = 5u;                                    // m6stat pages: 0 pipes, 1 stamps / guard reasons / AGDC, 2 the IDs, 3 the pipes' clocks and the self-healing counters, 4 the AGDC replies per instance and the endpoint values seen
 constexpr uint8_t kPackRoute[4]     = { 16, 16, 16, 16 };               // page 1 out[11]: unknown | ambiguous << 16 | wrong-instance << 32 | no-id << 48
 constexpr uint8_t kPackLearnSkip[8] = { 8, 8, 8, 8, 8, 8, 8, 8 };       // page 2 out[12]: txn | pipe mismatch | plane | class | id read | evicted | bad instance | busy (8 bits each)
 constexpr uint8_t kPackResetTouch[2] = { 16, 48 };              // page 3 out[10]: table resets | routed-present sightings << 16
@@ -498,7 +498,7 @@ constexpr uint64_t txn_age_ms(uint64_t nowNs, uint64_t lastNs) { return lastNs =
 
 // ---- 0.0.660 (queue 290 S5): the restart-loop guard counts WindowServer STARTS (slot 267, once per display pipe) -------------------------------------------------------------------------------------------
 // FAIL CLOSED: with the latch ON only the pipes KNOWN to be the monitor A's or the monitor B's are exempt; the DP's AND a pipe on no known framebuffer (kInstNone: a start the map cannot place) are counted, so a
-// WindowServer crash loop can never hide behind an unplaceable pipe. With the latch OFF every pipe is counted (0.0.658).
+// WindowServer crash loop can never hide behind an unplaceable pipe. With the latch OFF every pipe is counted.
 constexpr bool restart_guard_counts(bool m6, uint32_t pipeInst) { return !m6 || (pipeInst != kInstMonA && pipeInst != kInstMonB); }
 
 // ---- 0.0.660 (queue 290 T1): the glue decisions that the 0.0.659 tests could not reach, as pure functions -----------------------------------------------------------------------------------------------------

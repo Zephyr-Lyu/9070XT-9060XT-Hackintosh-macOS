@@ -4,7 +4,7 @@
 // this module while holding gScan.lock. No automatic disable/restore on faults.
 #include "dcn41_dp_cursor.h"
 namespace {
-// 0.1.142 (Photoshop froze the 4K, 6 Dec 20:08): a WindowServer call held the display path 263 ms, the cursor's next look came after
+// (Photoshop froze the 4K, 6 Dec 20:08) a WindowServer call held the display path 263 ms, the cursor's next look came after
 // its 250 ms latch deadline and dcn41_dp_cursor_poll called that a hardware fault (error 9) -> DP producer paused -> frozen 4K picture.
 // The deadline measures the hardware, not our scheduling: when the look itself is late (>100 ms since the previous one) the window
 // restarts and the registers decide. Boot-arg navi48-curgrace=0 = the 0.1.141 behaviour.
@@ -25,11 +25,11 @@ struct DpCursorRuntime {
  uint32_t generation=0,lease=0,source=n48cursor::SourceNone;
  uint64_t loadedImageSequence=0;n48cursor::Clip loadedClip[2]{};
  bool prepared=false,active=false,failed=false;
- // 0.1.134: test square (selector 36). While testUntilNs is ahead the pulled frame is replaced by a 64x64 square across the x1920 seam;
+ // Test square (selector 36). While testUntilNs is ahead the pulled frame is replaced by a 64x64 square across the x1920 seam;
  // afterwards the real frames get seqBias added so the hardware sequence keeps rising (dcn41_dp_cursor_submit/move need seq > last).
  uint64_t testUntilNs=0,testSeq=0,seqBias=0;uint32_t testRuns=0;
  uint64_t cmCheckNs=0;   // 0.1.135
- // 0.1.82 (second sleep of a boot): what the engine did, for the log only
+ // (second sleep of a boot) what the engine did, for the log only
  uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
   auto&s=*static_cast<DpCursorRuntime*>(v);
@@ -161,10 +161,10 @@ struct DpCursorRuntime {
  }
  bool step(){ // caller holds cursor lock, no native/scan lock
   ++steps;
-  {const uint64_t n=::now_ns();if(n-cmCheckNs>500000000ull){cmCheckNs=n;cursorCmFixMain();}}   // 0.1.135: twice a second, the 4K's CM_BYPASS
+  {const uint64_t n=::now_ns();if(n-cmCheckNs>500000000ull){cmCheckNs=n;cursorCmFixMain();}}   // Twice a second, the 4K's CM_BYPASS
   if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault(1);
   IOLockLock(gScan.lock);
-  {const uint64_t us=::now_ns()/1000u;   // 0.1.142: see cursorLateGrace
+  {const uint64_t us=::now_ns()/1000u;   // See cursorLateGrace
    if((hw.state==2u||hw.state==4u||hw.state==6u)&&us>=hw.deadline_us&&hw.last_us&&us>hw.last_us&&us-hw.last_us>100000u&&cursorLateGraceOn()){
     const uint64_t gap=us-hw.last_us;hw.deadline_us=us+250000u;
     if(++gCursorLateGrace<=16u)N48LOG("DP cursor: late look (%llu ms since the last one, state %u): the 250 ms latch window restarts instead of a fault (%u this boot)",
@@ -203,7 +203,7 @@ struct DpCursorRuntime {
    dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,::now_ns()/1000u):
    dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,::now_ns()/1000u));
   if(ok&&!moveOnly){loadedImageSequence=snapshot.frame.imageSequence;loadedClip[0]=clip[0];loadedClip[1]=clip[1];}
-  if(ok)vrr_frame_locked();   // 0.1.148: a cursor change on a still desktop ends the stretched blank too
+  if(ok)vrr_frame_locked();   // A cursor change on a still desktop ends the stretched blank too
   IOLockUnlock(gScan.lock);return ok?true:fault(6);
  }
  bool activate(){
@@ -226,7 +226,7 @@ struct DpCursorRuntime {
   if(ok&&active)ok=gen==generation?step():fault(7);
   IOLockUnlock(lock);return ok;
  }
- // 0.1.82: log only. The registers read are the cursor engine's own (HUBP0 / HUBP3 CURSOR0 0x679.. / 0x90d.., CM0 / CM3 cursor, OTG0 lock and
+ // Log only. The registers read are the cursor engine's own (HUBP0 / HUBP3 CURSOR0 0x679.. / 0x90d.., CM0 / CM3 cursor, OTG0 lock and
  // frame count), single reads inside the display ranges the S3 snapshot already reads; no write, no state change.
  void trace(const char*when){
   if(!lock){N48LOG("DP cursor trace [%s]: no engine yet (no round prepared a cursor in this boot)",when);return;}

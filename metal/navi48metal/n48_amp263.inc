@@ -1,4 +1,4 @@
-// Metal 263: vertex amplification for the classic render encoder (see -[N48RenderEncoder n48Amp263Replay:]). One pipeline per
+// Vertex amplification for the classic render encoder (see -[N48RenderEncoder n48Amp263Replay:]). One pipeline per
 // (count, view, layer offset), made from the base pipeline's descriptor with both shaders specialised by the translator entry
 // n48x_render_amp263_v1 (n48xlate/src/amp263.rs), cached on the base pipeline. Kill /private/tmp/n48m-noamp263, N48X_NOAMP263=1.
 static const char n48amp263_cache_key;

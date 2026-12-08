@@ -61,7 +61,7 @@
 //   N48_F828_NOT_DEAD   the destination is not inside the measured dead page, or is not 4-byte aligned
 //   N48_F828_NOT_MATCHED  between the decision and the write, a dword we matched changed. Nothing is written.
 //
-// 0.0.413 (an internal design note,) ADDS THE OWNED-SLOT REFUSALS, each its own named, counted reason:
+// 0.0.413 ADDS THE OWNED-SLOT REFUSALS, each its own named, counted reason:
 //   N48_F828_NO_RING        the ring map is not built, or its VA base is 0 — there is no arena to point the packet at
 //   N48_F828_NO_ROOT        root[511] is not armed for the committing context at the instant of the decision (B4)
 //   N48_F828_SLOT_VA        the computed slot VA is not inside our own fence page (the last 4 KiB of the arena)
@@ -79,7 +79,7 @@
 //                           later segments ran (Q1, the step-10 flag). The fence site CAN know (the translator's own
 //                           segment count is in scope), so it refuses instead of guessing.
 //
-// 0.0.418 (an internal design note, E2/E3):
+// (E2/E3)
 //   E2  `n48_f828_eop_seen` — the committed record carries the `flight` it was promoted on, and `ks_eop_seen()` answers
 //       end-of-pipe only when that flight is the CURRENT one. A later flight whose own fence was refused keeps the old
 //       latch (0.0.415 Q4) but can no longer be read as its own end-of-pipe.

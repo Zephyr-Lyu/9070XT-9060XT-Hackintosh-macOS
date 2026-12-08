@@ -15,7 +15,7 @@ typedef struct { uint32_t n; int over; uint64_t w[N48DC_MAXW]; } n48dc_sig;
 static inline void n48dc_sig_begin(n48dc_sig *s, uint64_t layout, uint64_t dsl) { s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
 static inline void n48dc_sig_push(n48dc_sig *s, uint64_t v) { if (s->n >= N48DC_MAXW) { s->over = 1; return; } s->w[s->n++] = v; }
 
-// Metal 187: two signature buffers per stage; the next signature is built in the spare one and becomes the current one by an index flip
+// Two signature buffers per stage; the next signature is built in the spare one and becomes the current one by an index flip
 // (n48dc_stage_store copied up to 2 KiB per new set: Euro Truck Simulator 2's fragment sets carry many texture slots, ~5 % of its render thread).
 typedef struct { int valid; uint32_t n; uint64_t wb[2][N48DC_MAXW]; int cur; uint64_t set; } n48dc_stage;
 static inline void n48dc_stage_reset(n48dc_stage *t) { t->valid = 0; t->n = 0; t->set = 0; }
@@ -47,7 +47,7 @@ typedef struct {
     uint64_t lastPipe;               // last VkPipeline bound in the current render pass (0 = none)
     int pcValid; uint32_t pcTopo, pcCull, pcFront; const void *pcPso; uint64_t pcPipe;   // last pipelineForTopology answer
     uint64_t draws, setsReused, setsAllocated, pipesSkipped, pipesBound, pcHits;
-    // Metal 186: last dynamic state / vertex and index buffers set in the current render pass (forgotten with the bound pipeline, see reset_bound)
+    // Last dynamic state / vertex and index buffers set in the current render pass (forgotten with the bound pipeline, see reset_bound)
     int dynValid; float vp[6]; int32_t sc[4]; float blend[4];
     int dsValid; uint32_t ds[6];              // stencil compare / write masks and references (front, back); forgotten when another pipeline is bound
     int biasValid; float bias[3];
@@ -62,8 +62,8 @@ static inline void n48dc_enc_reset_bound(n48dc_enc *e) { e->lastPipe = 0; e->lay
 // A draw binds a pipeline with this layout: a different layout forgets the cached sets.
 static inline void n48dc_enc_layout(n48dc_enc *e, uint64_t layout) { if (e->layout != layout) { e->layout = layout; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]); } }
 // YES when vkCmdBindPipeline may be skipped (same pipeline as the last one bound in this pass).
-static inline int n48dc_enc_pipe_same(n48dc_enc *e, uint64_t pipe) { if (e->lastPipe == pipe && pipe) { e->pipesSkipped++; return 1; } e->lastPipe = pipe; e->pipesBound++; e->dsValid = 0; e->biasValid = 0; return 0; }   // Metal 186: a pipeline without depth/stencil leaves those dynamic values undefined
-// Metal 186: YES = the values differ from the cached ones (and are now cached); the caller sets them in the command buffer.
+static inline int n48dc_enc_pipe_same(n48dc_enc *e, uint64_t pipe) { if (e->lastPipe == pipe && pipe) { e->pipesSkipped++; return 1; } e->lastPipe = pipe; e->pipesBound++; e->dsValid = 0; e->biasValid = 0; return 0; }   // A pipeline without depth/stencil leaves those dynamic values undefined
+// YES = the values differ from the cached ones (and are now cached); the caller sets them in the command buffer.
 static inline int n48dc_dyn_changed(n48dc_enc *e, const float vp[6], const int32_t sc[4], const float blend[4]) {
     if (e->dynValid && !memcmp(e->vp, vp, sizeof e->vp) && !memcmp(e->sc, sc, sizeof e->sc) && !memcmp(e->blend, blend, sizeof e->blend)) { e->dynSkipped++; return 0; }
     memcpy(e->vp, vp, sizeof e->vp); memcpy(e->sc, sc, sizeof e->sc); memcpy(e->blend, blend, sizeof e->blend); e->dynValid = 1; return 1;

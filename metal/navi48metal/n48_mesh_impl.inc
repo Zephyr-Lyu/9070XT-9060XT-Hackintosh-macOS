@@ -95,7 +95,7 @@ static NSUInteger n48_mesh_legacy_limit(id obj,SEL selector) {
 }
 @implementation Navi48Device (Metal60Mesh)
 - (id)newRenderPipelineStateWithMeshDescriptor:(MTLMeshRenderPipelineDescriptor *)d options:(MTLPipelineOption)options reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error API_AVAILABLE(macos(13.0)) {
-    if (error) *error = nil;   // Metal 194: cleared on success, as Metal does
+    if (error) *error = nil;   // Cleared on success, as Metal does
 
     if(n48_m3_status()!=N48M3_ENABLED) {
         struct objc_super sup={self,class_getSuperclass([Navi48Device class])};

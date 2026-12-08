@@ -18,7 +18,7 @@ static id n48_m99_index_pipeline(id device,NSError **error) {
 @end
 @implementation N48RenderEncoder (M99Indices)
 - (void)n48M99Indexed:(MTLPrimitiveType)t type:(MTLIndexType)it buffer:(N48Buffer *)ib offset:(NSUInteger)off length:(NSUInteger)length arguments:(N48Buffer *)args offset:(NSUInteger)argOffset {
-    _dc.ibValid=0;   // Metal 186: this path binds its own index buffer
+    _dc.ibValid=0;   // This path binds its own index buffer
     if(_ended || [_cb n48Error])return;
     PFN_vkCmdBindIndexBuffer2KHR bind=(PFN_vkCmdBindIndexBuffer2KHR)vkGetDeviceProcAddr(N48R.dev,"vkCmdBindIndexBuffer2KHR");
     if(!n48_m99_robust_indices || !bind || !n48_indirect_buffer(_cb,args,argOffset,1) || ![_pso n48IndirectReady] || !n48_DrawIndexedIndirect || !N48R.indirectFirstInstance){[_cb n48Fail:@"M99 bounded indexed indirect prerequisites unavailable"];return;}

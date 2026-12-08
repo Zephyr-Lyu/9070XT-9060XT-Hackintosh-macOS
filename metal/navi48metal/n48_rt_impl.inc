@@ -101,7 +101,7 @@ static BOOL n48_rt_hidden_selector(Class cls,SEL sel) {
 @interface N48RTStorage : N48Buffer {
 @public VkAccelerationStructureKHR bottom,top; uint64_t bottomSize,topOffset,topSize,scratch;
     BOOL primitive,canRefit,referencedAsChild; uint32_t tableSpan,geometries; N48Buffer *users; NSArray *children; NSData *shape;
-    N48Buffer *motionRecord,*motionDir;   // Metal 262: a motion BLAS's keyframe record; the directory bound at buffer index 30
+    N48Buffer *motionRecord,*motionDir;   // A motion BLAS's keyframe record; the directory bound at buffer index 30
 }
 @end
 @implementation N48RTStorage
@@ -252,7 +252,7 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
             if(a.intersectionFunctionTableOffset!=i)RT_BAD(@"Metal 72: geometry table offsets must equal geometry indices");
             g[i]=(VkAccelerationStructureGeometryKHR){.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,.flags=(a.opaque?VK_GEOMETRY_OPAQUE_BIT_KHR:0)|(!a.allowDuplicateIntersectionFunctionInvocation?VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR:0)};
             NSUInteger primitives=0;
-            if(K && [a isKindOfClass:[MTLAccelerationStructureMotionTriangleGeometryDescriptor class]]) {   // Metal 262: boxes + keyframe record
+            if(K && [a isKindOfClass:[MTLAccelerationStructureMotionTriangleGeometryDescriptor class]]) {   // Boxes + keyframe record
                 MTLAccelerationStructureMotionTriangleGeometryDescriptor *t=(id)a;primitives=t.triangleCount;const NSUInteger stride=t.vertexStride?:12;
                 if(primitives>N48RT_MAX_PRIMITIVES || t.vertexFormat!=MTLAttributeFormatFloat3 || stride%4 || t.vertexBuffers.count!=K)RT_BAD(@"Metal 262: motion triangles require float3, aligned stride, bounded count and one vertex buffer per keyframe");
                 g[i].geometryType=VK_GEOMETRY_TYPE_AABBS_KHR;g[i].geometry.aabbs=(VkAccelerationStructureGeometryAabbsDataKHR){.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR,.stride=24};
@@ -289,7 +289,7 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
             totalPrimitives+=primitives;if(totalPrimitives>N48RT_MAX_PRIMITIVES || totalPrimitives>n48rt_limits.maxPrimitiveCount)RT_BAD(@"Metal 72: primitive count outside limits");
             counts[i]=(uint32_t)primitives;ranges[i].primitiveCount=counts[i];
         }
-        if(mrec) {   // Metal 262: the record becomes a GPU buffer the directory points at
+        if(mrec) {   // The record becomes a GPU buffer the directory points at
             ((uint32_t *)mrec.mutableBytes)[0]=(uint32_t)n;
             p->motionRecord=[[N48Buffer alloc]initWithDevice:dev length:mrec.length options:0 error:NULL];
             if(!p->motionRecord || ![p->motionRecord contents] || ![p->motionRecord n48M3Address])RT_BAD(@"Metal 262: motion record allocation failed");
@@ -318,7 +318,7 @@ static N48RTPlan *n48_rt_plan(id dev,MTLAccelerationStructureDescriptor *descrip
                 if(end>N48RT_MAX_TABLE || !n48rt_pack((n48rt_instance *)[p->instances contents]+i,src,(unsigned)d.instanceTransformationMatrixLayout,fields[0],fields[1],fields[2],uid,n48_rt_address(v,YES)))RT_BAD(@"Metal 72: invalid instance transform/flags/mask/table offset");
                 ((uint32_t *)[p->users contents])[i]=uid;p->tableSpan=MAX(p->tableSpan,(uint32_t)end);[p->refs addObject:v];
             }
-            // Metal 262: instances of motion structures -> the directory of their records (p->refs[i] is instance i's child)
+            // Instances of motion structures -> the directory of their records (p->refs[i] is instance i's child)
             BOOL anyMotion=NO;for(N48RTStorage *v in p->refs)anyMotion|=v->motionRecord!=nil;
             if(anyMotion) {
                 NSArray *kids=[p->refs copy];
@@ -393,7 +393,7 @@ static N48RTStorage *n48_rt_storage(id dev,NSUInteger capacity,N48RTPlan *p) {
         n48_rt_barrier(_cb);n48rt_vkCmdBuildAccelerationStructuresKHR([_cb vk],1,&b,&ranges);
     }
     n48_rt_barrier(_cb);v->users=p->users;v->children=[p->refs copy];
-    if(p->primitive && p->motionRecord) {   // Metal 262: a directly bound motion structure is instance 0 of its identity TLAS
+    if(p->primitive && p->motionRecord) {   // A directly bound motion structure is instance 0 of its identity TLAS
         N48Buffer *rec=p->motionRecord;v->motionRecord=rec;v->motionDir=n48mb_dir([_cb device],1,^uint64_t(NSUInteger i){(void)i;return [rec n48M3Address];});
         if(!v->motionDir){[_cb n48Fail:@"Metal 262: motion directory allocation failed"];return;}
     } else if(!p->primitive)v->motionDir=p->motionDir;
@@ -635,7 +635,7 @@ static BOOL n48_rt_special(const void *binding,const void *state) {
     if(!n48rt_live)return NO;const N48PB *p=binding;const N48StageState *s=state;
     if(p->type==VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)return YES;
     if(p->binding==31){for(unsigned i=0;i<31;i++)if([s->buf[i].b isKindOfClass:[N48RTStorage class]])return YES;return NO;}
-    if(p->binding==30 && !s->buf[30].b && p->type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){for(unsigned i=0;i<30;i++)if([s->buf[i].b isKindOfClass:[N48RTStorage class]])return YES;return NO;}   // Metal 262: the motion directory
+    if(p->binding==30 && !s->buf[30].b && p->type==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER){for(unsigned i=0;i<30;i++)if([s->buf[i].b isKindOfClass:[N48RTStorage class]])return YES;return NO;}   // The motion directory
     return p->binding<31 && [s->buf[p->binding].b isKindOfClass:[N48RTTableBuffer class]];
 }
 static BOOL n48_rt_fill(id cb,VkDescriptorSet set,const void *bindings,uint32_t n,const void *state) {
@@ -654,7 +654,7 @@ static BOOL n48_rt_fill(id cb,VkDescriptorSet set,const void *bindings,uint32_t 
         if(pb[i].type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER || pb[i].count!=1){[cb n48Fail:@"Metal 72: invalid user/table descriptor"];return NO;}
         N48Buffer *b=nil;NSUInteger off=0,length=0;
         if(pb[i].binding==31){if(!as || !as->users){[cb n48Fail:@"Metal 72: missing user-ID table"];return NO;}b=as->users;length=[b length];}
-        else if(pb[i].binding==30 && !st->buf[30].b) {   // Metal 262: the bound structure's motion directory, or an empty one (count 0)
+        else if(pb[i].binding==30 && !st->buf[30].b) {   // The bound structure's motion directory, or an empty one (count 0)
             b=as?as->motionDir:nil;
             if(!b){static N48Buffer *empty;static dispatch_once_t once;id dev=[cb device];dispatch_once(&once,^{empty=[[N48Buffer alloc]initWithDevice:dev length:16 options:0 error:NULL];if([empty contents])memset([empty contents],0,16);});b=empty;}
             if(!b){[cb n48Fail:@"Metal 262: missing motion directory"];return NO;}length=[b length];
@@ -683,7 +683,7 @@ static BOOL n48_rt_bridge_ready(void) {
 static void *n48_rt_worker(void *opaque) {N48MeshJob *j=opaque;j->rc=n48rt_translate(j->request,j->length,&j->blob,&j->blobLen,&j->meta,&j->metaLen,j->why,sizeof j->why);return NULL;}
 static NSData *n48_rt_spv(id fn,const char *role,NSError **error,NSString **name,NSDictionary **meta,BOOL *handled) {
     *handled=NO;if(n48_m3_status()!=N48M3_ENABLED || !n48x_active() || !fn)return nil;
-    // Reviewer (Metal 75): this runs for EVERY shader lookup of a Metal 3 application, and printing the AIR costs far more than a cache hit.
+    // Reviewer: this runs for EVERY shader lookup of a Metal 3 application, and printing the AIR costs far more than a cache hit.
     // AIR bitcode keeps symbol names as plain bytes (checked on the run-time compiler's output and on MPS's shipped kernels): when the
     // function's own name is found that way and neither intersection intrinsic name is, the function is not a ray function. Bitcode whose
     // names are not plain bytes (the entry name is not found) still takes the exact, slow test below.

@@ -32,7 +32,7 @@ template <class E> uint32_t native_flow(E &e, uint64_t arg) {
     if (am == 0ull) return kNoAgdc;
     const uint64_t pm = e.pipe_meta();
     if (pm == 0ull) return kNoFamily;
-    const SlideOut s = slide_decide(am, pm, e.agdc_static(), e.pipe_static());   // 0.1.120: the running macOS's statics
+    const SlideOut s = slide_decide(am, pm, e.agdc_static(), e.pipe_static());   // The running macOS's statics
     if (s.status != kPublished) return s.status;
     const uint32_t cc = e.class_checks(am, s.slide);
     if (cc != kPublished) return cc;

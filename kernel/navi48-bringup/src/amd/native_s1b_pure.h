@@ -15,7 +15,7 @@
 //      assignment lives in amdgpu_vm.c, which the reference tree does not carry; our L2_CNTL3 programming assumes the same).
 //    * amdgpu_vm.h   AMDGPU_PTE_* / AMDGPU_PDE_PTE_GFX12 (bit 63) / MTYPE_GFX12 at 54.
 //    * The LEAF word: upstream's GC 12.0.1 4 KiB leaves carry NO IS_PTE (P) bit (the review's reading; get_vm_pte sets it only for
-//      PRT). We set P on the leaf anyway because that is the word gmc_vmfrag_selftest (0.0.193) proved on hardware for the
+//      PRT). We set P on the leaf anyway because that is the word gmc_vmfrag_selftest proved on hardware for the
 //      Apple-shaped tree: pa | IS_PTE | MTYPE_UC | EXEC | READ | WRITE | VALID; a directory pointer has P = 0. Whether a depth-3
 //      tree also accepts P = 1 leaves is SUSPECTED and is what the first leg tests. There is no inverse-polarity fallback: with
 //      upstream leaves carrying no P bit, a P=1-pointer / P=0-leaf tree can only fault.

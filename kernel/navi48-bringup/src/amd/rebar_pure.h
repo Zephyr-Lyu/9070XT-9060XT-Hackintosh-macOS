@@ -17,7 +17,7 @@ namespace n48rebar {
 
 constexpr uint64_t kMiB = 1ull << 20;
 constexpr uint64_t kGiB = 1ull << 30;
-constexpr uint64_t kMaxBar0Map  = kGiB;            // 0.0.663 (item 1): the most BAR0 the kext ever maps. Tahoe's IOPCIFamily cannot size a BAR above 1 GiB (REBAR.md F1), so a full BAR is mapped and anything larger is capped.
+constexpr uint64_t kMaxBar0Map  = kGiB;            // The most BAR0 the kext ever maps. Tahoe's IOPCIFamily cannot size a BAR above 1 GiB (REBAR.md F1), so a full BAR is mapped and anything larger is capped.
 constexpr uint64_t kLimitAlign  = 64ull << 10;     // vramLimit is rounded DOWN to this
 constexpr uint64_t kLimitSlack  = 64ull << 20;     // vramLimit <= VRAM size - hi reserve - this
 constexpr uint64_t kLegacyBar   = 256ull << 20;    // today's BAR0; above it a ReBAR capability read is REQUIRED (no capability read = no cross-check = refuse)
@@ -38,8 +38,8 @@ enum Reason : uint32_t {
     kConsoleBeyond = 10,     // the located console lies (partly) above vramLimit
     kMapCapZero = 11,
     kRebarSizeBad = 12,      // the capability's size code is not a power of two we can hold (code >= 40)
-    kConsoleOverlap = 13,    // 0.0.664 (F5): vramBase, a check point or the visible pool overlaps the console or its 64 KiB cursor
-    kLenTooBig = 14          // 0.0.664 (F3): the length exceeds the map cap (1 GiB): IOPCIFamily mis-sized the BAR
+    kConsoleOverlap = 13,    // (F5) vramBase, a check point or the visible pool overlaps the console or its 64 KiB cursor
+    kLenTooBig = 14          // (F3) the length exceeds the map cap (1 GiB): IOPCIFamily mis-sized the BAR
 };
 
 inline const char *reason_name(uint32_t r) {
@@ -82,7 +82,7 @@ constexpr PlanOut plan_bar0(const PlanIn &in) {
     if (in.mapCap == 0ull) { r.reason = kMapCapZero; return r; }
     if (in.ioLen == 0ull) { r.reason = kLenZero; return r; }
     if (!is_pow2(in.ioLen)) { r.reason = kLenNotPow2; return r; }
-    if (in.ioLen > in.mapCap) { r.reason = kLenTooBig; return r; }          // 0.0.664 (F3): above the cap (1 GiB) IOPCIFamily's figure cannot be right (IOPCIConfigurator MAX_BAR_SIZE)
+    if (in.ioLen > in.mapCap) { r.reason = kLenTooBig; return r; }          // (F3) above the cap (1 GiB) IOPCIFamily's figure cannot be right (IOPCIConfigurator MAX_BAR_SIZE)
     if (in.ioAddr == 0ull) { r.reason = kAddrZero; return r; }
     if ((in.ioAddr & (in.ioLen - 1ull)) != 0ull) { r.reason = kAddrMisaligned; return r; }
     if (in.ioAddr + in.ioLen < in.ioAddr) { r.reason = kAddrWrap; return r; }
@@ -139,7 +139,7 @@ template <class Rd>
 inline Census census_read(Rd rd) {
     Census c {};
     const uint32_t x100 = rd(kExtCapStart);
-    c.extReadable = x100 != 0xFFFFFFFFu && x100 != rd(0u);          // 0.0.664 (F7): extended space that merely aliases the first 256 bytes (0x100 reads back dword 0) is not readable
+    c.extReadable = x100 != 0xFFFFFFFFu && x100 != rd(0u);          // (F7) extended space that merely aliases the first 256 bytes (0x100 reads back dword 0) is not readable
     if (!c.extReadable) return c;
     if (!find_ext_cap(rd, kExtCapRebar, c.capOff)) return c;
     c.found = true;
@@ -165,7 +165,7 @@ constexpr uint64_t entry_min_bytes(uint32_t supportedMask) {          // the sma
     for (uint32_t k = 0; k < 32u; k++) if ((supportedMask >> k) & 1u) return 1ull << (20u + k);
     return 0ull;
 }
-// 0.0.664 (F2): a BAR's IOPCIFamily address and its config-space address must be the same (BAR0 had this since 0.0.663; BAR2, the doorbells, now too).
+// (F2) a BAR's IOPCIFamily address and its config-space address must be the same (BAR0 had this since 0.0.663; BAR2, the doorbells, now too).
 constexpr bool bar_addr_agree(uint64_t ioAddr, uint64_t cfgAddr) { return ioAddr != 0ull && ioAddr == cfgAddr; }
 
 // ---- the console layout (0.0.664, F5) -------------------------------------------------------------------------------------------------------

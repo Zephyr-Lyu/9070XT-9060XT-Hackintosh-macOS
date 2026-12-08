@@ -62,7 +62,7 @@ static inline int n48td_map(unsigned long tt, unsigned long w, unsigned long h, 
         if (sampleCount != 1) { o->why = "multisampled cube textures are not supported"; return 0; }
         if (arrayLength != 1) { o->why = "a cube texture has arrayLength 1 (arrays of cubes are CubeArray, not supported)"; return 0; }
         if (depth != 1) { o->why = "a cube texture has depth 1"; return 0; }
-        // Metal 87: as for multisample (Metal 39), ShaderWrite is ACCEPTED but gives no storage usage: the OpenGL renderer creates its
+        // As for multisample, ShaderWrite is ACCEPTED but gives no storage usage: the OpenGL renderer creates its
         // 1x1 "zero" cube / array textures with ShaderRead|ShaderWrite|RenderTarget and dereferences the nil a refusal returns (card crash).
         if (usage & N48TD_USE_SHADERWRITE) o->noStorage = 1;
         o->kind = N48TD_K_CUBE; o->imageType = N48TD_VK_IMAGE_2D; o->viewType = N48TD_VK_VIEW_CUBE; o->layers = N48TD_CUBE_FACES; o->flags = N48TD_VK_CREATE_CUBE_COMPATIBLE; o->layersIvar = N48TD_CUBE_FACES;
@@ -72,9 +72,9 @@ static inline int n48td_map(unsigned long tt, unsigned long w, unsigned long h, 
         if (sampleCount != 1) { o->why = "multisampled 2D-array textures are not supported"; return 0; }
         if (arrayLength < 1) { o->why = "a 2D-array texture needs arrayLength >= 1"; return 0; }
         if (depth != 1) { o->why = "a 2D-array texture has depth 1"; return 0; }
-        if (usage & N48TD_USE_SHADERWRITE) o->noStorage = 1;   // Metal 87: see the cube case
+        if (usage & N48TD_USE_SHADERWRITE) o->noStorage = 1;   // See the cube case
         o->kind = N48TD_K_2DARRAY; o->imageType = N48TD_VK_IMAGE_2D; o->viewType = N48TD_VK_VIEW_2D_ARRAY; o->layers = (unsigned)arrayLength; o->flags = 0; o->layersIvar = (unsigned)arrayLength;
-        // Metal 180: a square array of a multiple of six slices may be viewed as a cube (MoltenVK makes every VkImage with CUBE_COMPATIBLE a 2D-array
+        // A square array of a multiple of six slices may be viewed as a cube (MoltenVK makes every VkImage with CUBE_COMPATIBLE a 2D-array
         // texture and its cube VkImageView a Metal cube view of it; Euro Truck Simulator 2's Vulkan renderer). Vulkan wants that decided at image creation.
         if (w == h && arrayLength >= 6 && arrayLength % 6 == 0) o->flags = N48TD_VK_CREATE_CUBE_COMPATIBLE;
         o->ok = 1; return 1;

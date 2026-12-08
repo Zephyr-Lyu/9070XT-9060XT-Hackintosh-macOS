@@ -1,6 +1,6 @@
 // roadmap-4k160 0.0.948: the cached boot-argument reader (see n48_bootarg_cache_pure.h). The one place of the driver that calls the
 // kernel's PE_parse_boot_argn itself.
-// 0.0.991: an absent argument takes the built-in Navi 48 default (n48_bootarg_defaults.h) when a Navi 48 card is in the machine.
+// An absent argument takes the built-in Navi 48 default (n48_bootarg_defaults.h) when a Navi 48 card is in the machine.
 #include <pexpert/pexpert.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
@@ -11,7 +11,7 @@
 static n48bootarg::Entry gBootArgCache[n48bootarg::kSlots];   // zero = every slot empty (constant-initialised)
 static volatile int32_t gDefaults = -1;                       // -1 undecided, 0 off, 1 on
 
-// 0.0.992: the service plane is walked (IORegistryIterator), NOT getMatchingServices: that returns only services in the matched state, and
+// The service plane is walked (IORegistryIterator), NOT getMatchingServices: that returns only services in the matched state, and
 // the card's own IOPCIDevice is still being matched (to this driver) when the first switch is read, so 0.0.991 never found it.
 static bool navi48_in_machine() {
 	bool found = false;

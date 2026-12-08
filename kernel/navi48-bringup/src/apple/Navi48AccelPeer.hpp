@@ -54,7 +54,7 @@ public:
     // See the note on Navi48AccelPeer_TryPatchAcceleratorStop().
     bool tryPatchAcceleratorStop();
 
-    // MILESTONE 3 (0.0.241): stamp our display's framebuffer with the three
+    // MILESTONE 3: stamp our display's framebuffer with the three
     // properties IOKit's IOAccelFindAccelerator actually reads, so the
     // framebuffer-to-accelerator lookup resolves instead of returning
     // 0xe00002bc (run r40). Called ONLY from kReqAccelStarted, which cannot
@@ -66,7 +66,7 @@ public:
     // (pairing_policy.h). Takes the pairing lock.
     bool publishDisplayPairingKeys();
 
-    // 0.0.267: under the pairing lock, for navi48_pairing_control only.
+    // Under the pairing lock, for navi48_pairing_control only.
     bool     pairingStamped() const { return mPairingPublished && mPairedFb; }
     uint32_t withdrawDisplayPairingKeysLocked();
 
@@ -98,7 +98,7 @@ private:
     char            mPairedPath[512] { 0 };     // the IOAccelTypes value we wrote
 };
 
-// 0.0.368: RULE E1's ring-generation clause. AccelChannel::resetHardwareAndReplay brackets a GPU reset with
+// RULE E1's ring-generation clause. AccelChannel::resetHardwareAndReplay brackets a GPU reset with
 // SpecialAMDKey type 0x17, so every bracket we answer is Apple telling us it has decided to reset the hardware
 // and replay. On hp2 - the run whose ring E1 as first designed would have wrongly certified - FOUR of these arrived before
 // the render drain armed; on hp1, hp3, hp4, hp5, hp7 and hp8, ZERO. Latched per boot, never cleared; read-only for E1.

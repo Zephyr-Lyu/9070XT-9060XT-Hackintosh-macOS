@@ -1,4 +1,4 @@
-// RDNA4FB 0.0.7 (roadmap-4k160 B1): the EDID that macOS sees for the DP main display.
+// (roadmap-4k160 B1) the EDID that macOS sees for the DP main display.
 // IOGraphics flags EVERY mode of a display as "television" when its EDID carries a CEA-861 extension block with short video
 // descriptors (IODisplayLib.c InstallCEA861EXT: addTVFlag). A television gets no physical size (72 dpi is assumed) and the plain
 // resolution list instead of the scaled picker. The monitor here (EDID 1.4, DisplayPort) is not a television; its CEA block only
@@ -27,7 +27,7 @@ static inline bool rdna4_edid_base_only(const uint8_t *in, size_t length, uint8_
 	return true;
 }
 
-// RDNA4FB 0.0.9 (roadmap-4k160 B1): the physical size of the active image in millimetres, for IODisplayModeInformation
+// (roadmap-4k160 B1) the physical size of the active image in millimetres, for IODisplayModeInformation
 // (imageWidth / imageHeight: "physical width of active image if known, in millimeters, otherwise zero"). 0.0.8 left them zero,
 // so CoreGraphics assumed 72 dpi (CGDisplayScreenSize 1355 x 762 mm for this 27 inch monitor). Source: the preferred detailed
 // timing's image size when it agrees with the base block's size in centimetres (within one centimetre), otherwise the base

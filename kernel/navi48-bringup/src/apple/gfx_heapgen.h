@@ -82,7 +82,7 @@ static inline const char *n48_hg_reason_name(uint32_t r)
     return r < N48_HG_REASONS ? n[r] : "?";
 }
 
-// ---- build 0.0.533 (; an internal design note): SWITCH 88's TYPES (the judge is further down) ------------
+// ---- build 0.0.533 (): SWITCH 88's TYPES (the judge is further down) ------------
 // The copier's side keeps a RECORD of every copy that bumped the generation: the generation it began at and the one it ended at
 // (0 = still writing), its VRAM range, its GPU VA range, the pid it was made for and whether it rewrote the SAME resource's SAME
 // VRAM range as that resource's previous copy (`in_place`). The frame's side maps every 4 KiB page of each program's window to
@@ -119,7 +119,7 @@ typedef struct {
     uint64_t copies_bumped, copies_patched, programs_patched, bytes_patched;
     uint64_t copies_poisoned, programs_poisoned, poison_cleared, copies_clean;
     uint64_t judged, refused[N48_HG_REASONS], ex_refused;
-    // build 0.0.533 (switch 88): THE COPY RECORDS, under gHgLock, kept for every bumping copy whatever 88 says (a record is
+    // (switch 88) THE COPY RECORDS, under gHgLock, kept for every bumping copy whatever 88 says (a record is
     // arithmetic; 88 OFF never reads one). Appended: nothing above moves.
     uint64_t c88_tok;                              // tokens issued
     n48_hg88_rec c88[N48_HG88_RING];
@@ -139,7 +139,7 @@ typedef struct {
     uint64_t snap_gen;
     uint32_t npva, pva_over;
     uint64_t pva[N48_HG_PVA_MAX];
-    // build 0.0.533 (switch 88): appended. `r88`: 88 ON in the start-up window, latched at the top of the pass (0: the judge is
+    // (switch 88) appended. `r88`: 88 ON in the start-up window, latched at the top of the pass (0: the judge is
     // 0.0.532's); the pid the programs were identified for; every program page's VRAM offset (the struct copy into the committed
     // record carries them to the walk). `unresolved`: a page that is host memory, unmappable, or the list FULL.
     uint32_t r88, pid_set, pid_mixed;
@@ -232,7 +232,7 @@ static inline void n48_hg_poison_add_sticky(n48_hg_state *s, const n48_hg_poison
 }
 
 // A clean completed copy clears every poisoned range it wholly covers: by VA when both carry one, else by VRAM.
-// 0.0.509: never a sticky entry.
+// Never a sticky entry.
 static inline void n48_hg_poison_clear(n48_hg_state *s, uint32_t va_ok, uint64_t va_lo, uint64_t va_hi, uint64_t vram_lo,
                                        uint64_t vram_hi)
 {
@@ -285,7 +285,7 @@ static inline void n48_hg_frame_begin(n48_hg_frame *f, uint32_t on, uint64_t jud
     f->snap_gen = on ? s->gen : 0ull;
     f->snap_active = on ? s->active : 0u;
     f->npva = 0u; f->pva_over = 0u;
-    f->r88 = 0u; f->pid_set = 0u; f->pid_mixed = 0u; f->pid = 0; f->npg = 0u; f->unresolved = 0u;   // 0.0.533: n48_hg88_latch sets r88
+    f->r88 = 0u; f->pid_set = 0u; f->pid_mixed = 0u; f->pid = 0; f->npg = 0u; f->unresolved = 0u;   // N48_hg88_latch sets r88
 }
 
 // One program VA the frame names (gfxsrc_identify). A full list sets pva_over, which refuses while any poison stands.
@@ -313,7 +313,7 @@ static inline int n48_hg_frame_poisoned(const n48_hg_state *s, const n48_hg_fram
     return 0;
 }
 
-// ---- build 0.0.533 (; an internal design note): SWITCH 88, THE RANGE-PRECISE HEAP-GENERATION JUDGE ----------
+// ---- build 0.0.533 (): SWITCH 88, THE RANGE-PRECISE HEAP-GENERATION JUDGE ----------
 // RUN AE (run11q) and RUN AB2 (run11m) lost their start-up fill to `copy-in-progress` for a copy that could not touch the fill's
 // programs: AE's was SecurityAgent's heap (another VM, VRAM [0x12300000,0x12309000)), AB2's a WindowServer heap at VA 0x4011f0000
 // with neither program in it. The generation counter is GLOBAL, so today's judge refuses on ANY overlapping copy. Under 88
@@ -468,7 +468,7 @@ static inline uint32_t n48_hg88_rescued(const n48_hg_state *s, const n48_hg_fram
 // The one answer both the commit and the ring exemption use. `judged_now` is the ordinal the caller believes it is judging
 // (the commit: gXdC.judged + 1; the exemption: the recorded frame's own, so STALE cannot fire there). N48_HG_OK only when the
 // frame was judged with no overlapping copy in progress, none started or completed since, and none of its programs poisoned.
-// build 0.0.533: under switch 88 (`r88`, latched) a move is forgiven only when n48_hg88_eval spares it; poison and STALE as before.
+// Under switch 88 (`r88`, latched) a move is forgiven only when n48_hg88_eval spares it; poison and STALE as before.
 static inline uint32_t n48_hg_judge(const n48_hg_state *s, const n48_hg_frame *f, uint64_t judged_now)
 {
     if (!f->on) return N48_HG_OK;                  // switch 62 OFF (latched): the pre-0.0.495 answer, always
@@ -527,8 +527,8 @@ typedef struct {
     uint64_t set_us;           // when it was set
     uint64_t sets, clr[N48_HG_PCLR_REASONS];
     uint64_t waits, wait_us_total, wait_us_max, timeouts, self_skips, not_bumping;
-    uint64_t unpatched;        // build 0.0.511: copies that found a flag but were not fully patched: bumped at once, no wait
-    // build 0.0.532 (; an internal design note): SWITCH 72 M3 (840). Appended; M1/M2 never read or write them
+    uint64_t unpatched;        // Copies that found a flag but were not fully patched: bumped at once, no wait
+    // SWITCH 72 M3 (840). Appended; M1/M2 never read or write them
     // except the two tests below (`m3` 0: one load each). PRE = the fields above; LIVE = the fields from `live` on.
     uint32_t m3;               // M3 in force (the verb, under gHgLock when it exists)
     uint32_t startup;          // latched at the judge: the pre-plane window (continuous arm, CONTINUOUS START not yet reached)
@@ -574,7 +574,7 @@ static inline int n48_hg72_set(uint32_t m, uint32_t *flag)
     return 1;
 }
 
-// build 0.0.511 (MEDIUM-1 of the 0.0.510 review): MAY THIS COPY WAIT AT ALL? A waiting copy lands just AFTER the
+// (MEDIUM-1 of the 0.0.510 review) MAY THIS COPY WAIT AT ALL? A waiting copy lands just AFTER the
 // walk, i.e. while the spared frame is on the GPU. Only a copy that writes OUR bytes over every substituted program it overlaps
 // may do that: it carries patches (np), none of its programs is unpatchable (npoison 0), the overlay is possible (!no_overlay:
 // not a re-tiled copy) and its pre-scan finished with a plan (!scan_failed, !no_plan). Any other copy bumps at once, exactly as
@@ -588,7 +588,7 @@ static inline uint32_t n48_hg_copy_may_wait(uint32_t np, uint32_t npoison, uint3
 // The judge answered OK for a frame headed for COMMIT, 72 latched ON: under gHgLock, in the judge's own section.
 static inline void n48_hg_pend_set(n48_hg_pend *pd, uintptr_t thread, uint64_t now_us)
 {
-    // build 0.0.532 (M3): only in the start-up window (`startup`, latched by the judge just before this call); after
+    // Only in the start-up window (`startup`, latched by the judge just before this call); after
     // CONTINUOUS START M3 sets nothing, which is 72 OFF's behaviour. M1/M2 (`m3` 0): one load, unchanged below.
     if (pd->m3) {
         if (!pd->startup) { pd->scope_skips++; return; }
@@ -611,7 +611,7 @@ static inline void n48_hg_pend_record(n48_hg_pend *pd, uint32_t gate_seq, uintpt
 static inline uint32_t n48_hg_pend_clear(n48_hg_pend *pd, uint32_t why, uint32_t seq, uintptr_t thread)
 {
     if (!pd->pending) return 0u;
-    // build 0.0.532 (M3): the walk never ends PRE - it holds to the hook's EXIT 3, which promotes a SPARED fill to LIVE
+    // The walk never ends PRE - it holds to the hook's EXIT 3, which promotes a SPARED fill to LIVE
     // (n48_hg_pend_exit3). This covers n48_hg_walk_answer and the walk's record-mismatch refusal alike.
     if (pd->m3 && why == N48_HG_PCLR_WALK) return 0u;
     const uint32_t mine = thread == 0u || pd->thread == thread || (seq != 0u && pd->seq == seq);
@@ -658,7 +658,7 @@ typedef struct {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
     void (*delay)(void *ctx, uint32_t us);
-    // build 0.0.532 (M3): read one dword of VRAM (the LIVE flight's owned fence slot). Called by n48_hg_copy_wait3 ONLY with the
+    // Read one dword of VRAM (the LIVE flight's owned fence slot). Called by n48_hg_copy_wait3 ONLY with the
     // lock RELEASED (the kext: navi48_vram_read_mm - gVramMmLock only, never gXdLock). Returns 1 when read. n48_hg_copy_wait never
     // calls it (0.0.511's wait, M1/M2, may leave it null).
     uint32_t (*read_fence)(void *ctx, uint64_t vram_off, uint32_t *val);
@@ -685,7 +685,7 @@ static inline uint32_t n48_hg_copy_wait(const n48_hg_wait_ops *o, void *ctx, con
         pd->waits++; pd->wait_us_total += w;
         if (w > pd->wait_us_max) pd->wait_us_max = w;
     }
-    // build 0.0.511 (LOW-2 of the 0.0.510 review): a TIMEOUT also clears the flag (any thread's, in this same gHgLock section):
+    // (LOW-2 of the 0.0.510 review) a TIMEOUT also clears the flag (any thread's, in this same gHgLock section):
     // the copy bumps now and the walk will refuse anyway, so every later copy need not wait out the bound again.
     if (d == N48_HG_PW_TIMEOUT) { pd->timeouts++; (void)n48_hg_pend_clear(pd, N48_HG_PCLR_TIMEOUT, 0u, 0u); }
     else if (d == N48_HG_PW_SELF) pd->self_skips++;

@@ -65,7 +65,7 @@ bool run_hdmi_up(Ctx &c) {
     if ((otg & 0x10001u) != 0x10001u) return stop(c, N48DP2_STATE, 133, abs2(kOtgControl), otg, 0x10001);
     if (!hdmi_sense()) return stop(c, N48DP2_NO_SINK, 134, abs2(n48port::kHpdY), rd(abs2(n48port::kHpdY)));
     const uint32_t beEn = rd(hr().beEnCntl), feEn = rd(hr().feEnCntl);
-    // 0.1.114: in a boot that gave the HDMI display to the slot (no boot HDMI stage on pipe 2), an encoder that is still on is what the firmware
+    // In a boot that gave the HDMI display to the slot (no boot HDMI stage on pipe 2), an encoder that is still on is what the firmware
     // left behind: it is taken down below, after every other refusal, right before the first command.
     const bool leftover = !n48dp2h::hdmi_free(beEn, feEn);
     if (leftover && !gHdmiBootRelease) return stop(c, N48DP2_NOT_IDLE, 135, hr().beEnCntl, beEn, feEn);
@@ -80,8 +80,8 @@ bool run_hdmi_up(Ctx &c) {
         gHdmiLimitKhz = n48dp2hr::sink_limit_khz(hc.scdc || hc.maxTmdsKHz != 0u, hc.maxTmdsKHz, hc.scdc);
         N48LOG("DP2 HDMI: the monitor's HDMI 2.0 block: SCDC %u, max TMDS %u kHz -> table limit %u kHz", gHdmiScdc, hc.maxTmdsKHz, gHdmiLimitKhz);
     }
-    if (!ring_reserve(c, 8u, 267)) return false;      // 0.1.122: the bring-up's firmware commands and its take-down, reserved before the first write
-    // 0.1.113: the DisplayPort display left while the slot scanned another mode (165 Hz): back to the base raster first. Only here, after the sink
+    if (!ring_reserve(c, 8u, 267)) return false;      // The bring-up's firmware commands and its take-down, reserved before the first write
+    // The DisplayPort display left while the slot scanned another mode (165 Hz): back to the base raster first. Only here, after the sink
     // answered on its DDC line, so that nothing moves for a connector that cannot be lit after all.
     if (gRateMode >= 2u) {
         if (!run_idle_base(c)) return false;
@@ -204,10 +204,10 @@ bool hdmi_measure(Ctx &c, const n48dp2r::Plan &p, uint32_t reason) {
 bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     c.r->stage = 150; c.r->rate_want = mode; c.r->rate_from = gRateMode; c.r->rate_now = gRateMode;
     if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 150);
-    if (!slot_up() || !gHdmiLive || !dp2PlaneActive() || !gRateMode) return stop(c, N48DP2_STATE, 151, 0, gHdmiLive, gRateMode);      // 0.1.111: or the adopted HdmiC display
+    if (!slot_up() || !gHdmiLive || !dp2PlaneActive() || !gRateMode) return stop(c, N48DP2_STATE, 151, 0, gHdmiLive, gRateMode);      // Or the adopted HdmiC display
     if (!n48dp2r::find(gModes, mode)) return stop(c, N48DP2_BAD_ARG, 152, 0, mode);
     if (mode == gRateMode) return true;
-    const bool resize = n48dp2r::size_differs(gModes, mode, gRateMode);      // 0.1.105: a change of size (4K60) only with gHdmiSizes (RX 9070 / 9070 XT)
+    const bool resize = n48dp2r::size_differs(gModes, mode, gRateMode);      // A change of size (4K60) only with gHdmiSizes (RX 9070 / 9070 XT)
     if (resize && !gHdmiSizes) return stop(c, N48DP2_RATE, 153, 0, mode);
     if (gRateMode == 1u && !gBoot60.valid) {      // the image of mode 1 (the way back) is read from the registers once, as the DP engine does
         RateRun x{ c.r, us_now() + 1000000ull, false, false, 0u };
@@ -219,10 +219,10 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     struct Free { Work *w; ~Free() { IOFree(w, sizeof(Work)); } } freeWork{ w };
     const uint32_t from = gRateMode;
     const n48dp2r::Image *b60 = gBoot60.valid ? &gBoot60 : nullptr;
-    {   // 0.1.105: the display clock. The model wants DISPCLK >= ~1.045 x the pixel clock for one pipe (4K60 594 MHz: 620.7 MHz). The firmware runs 600 MHz
+    {   // The display clock. The model wants DISPCLK >= ~1.045 x the pixel clock for one pipe (4K60 594 MHz: 620.7 MHz). The firmware runs 600 MHz
         // beside the main display at 60 Hz and 750 MHz beside it at 160 Hz: a mode above 600 MHz of DISPCLK is taken only while the clock that runs carries it.
         Edid::DetailedTiming tt{};
-        // 0.1.118: the need is the model's x 1.015 (n48dp2hr::disp_need_khz; x 1.045 before, the divider's step), and it is asked of EVERY mode whose clock is
+        // The need is the model's x 1.015 (n48dp2hr::disp_need_khz; x 1.045 before, the divider's step), and it is asked of EVERY mode whose clock is
         // readable: the RX 9060 XT's display clock is 272 MHz when its floor request was not taken, and nothing above ~268 MHz may then be programmed.
         const uint32_t need = n48dp2r::timing(gModes, mode, tt) ? n48dp2hr::disp_need_khz(tt.pixelClockKHz) : 0u;
         if (need != 0u) {
@@ -257,7 +257,7 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
             if (dcn41_allow_classify(n48dp2r::address(s), gDcn.allow.mmio_dwords, nullptr, &whyNot) != DCN41_ALLOW_OK) return stop(c, N48DP2_ALLOW, 170, n48dp2r::address(s), i, (uint32_t)k);
         }
     }
-    {   // 0.1.122: the firmware commands of the change AND of its way back are reserved in the ring before the first write (reason 266)
+    {   // The firmware commands of the change AND of its way back are reserved in the ring before the first write (reason 266)
         uint32_t cmds = 0u;
         for (int k = 0; k < 2; ++k) { const n48dp2r::Plan &p = k ? w->back : w->plan; for (unsigned i = 0; i < p.count; ++i) if (p.steps[i].op.op == ModeSet::Op::Dmub) ++cmds; }
         if (!ring_reserve(c, cmds, 266)) {
@@ -270,7 +270,7 @@ bool run_hdmi_rate(Ctx &c, uint32_t mode) {
     if (resize) {      // 919: the bundle's scan-out of this display is taken back first (the plane goes to A); it acquires again on the new geometry
         if (!gD1BaseValid) { gD1Base = gD1Geom; gD1BaseValid = 1u; }
         __atomic_store_n(&gDp2Resizing, 1u, __ATOMIC_RELEASE);
-        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // 0.1.123: black, not the stale picture read with another pitch
+        (void)d1ClearConsole(w->og.frame_bytes > w->ng.frame_bytes ? w->og.frame_bytes : w->ng.frame_bytes);      // Black, not the stale picture read with another pitch
         (void)scanXRevoke(1u);
         N48LOG("DP2 HDMI rate: mode %u -> %u changes the SIZE %ux%u -> %ux%u (pitch %u -> %u bytes; the buffers stay, %u bytes)", from, mode, w->og.surf.w, w->og.surf.h, w->ng.surf.w, w->ng.surf.h,
                w->og.surf.pitch_bytes, w->ng.surf.pitch_bytes, gD1Geom.surf.buf_bytes);

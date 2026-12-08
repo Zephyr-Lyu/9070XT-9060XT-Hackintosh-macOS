@@ -37,10 +37,10 @@
 static volatile uint32_t gRenderWriteMode   { 0 };
 static uint64_t          gRenderWrittenPage { 0 };
 static xlat12_ctx        gRenderXlatCtx     { };
-static xlat12_draw_extra gRenderExtra       { };   // 0.0.217: the ring/CU block render_draw_write emits (set per call)
+static xlat12_draw_extra gRenderExtra       { };   // The ring/CU block render_draw_write emits (set per call)
 
 // Positive control (rule 25): xlat12_ib_selftest(), host-tested in tests/test_xlat12_ib.c (it must return
-// XLAT12_IB_SELFTEST_ALL there), so the control itself is right. r40 (0.0.209) lost its census to a
+// XLAT12_IB_SELFTEST_ALL there), so the control itself is right. r40 lost its census to a
 // malformed control written only here: its SET_CONTEXT_REG header had count 0.
 static bool renderxlat_selftest() {
     const uint32_t bits = xlat12_ib_selftest();
@@ -64,7 +64,7 @@ static bool render_collect_pending(uint32_t &nPte, uint64_t &rootTable, uint64_t
     AppleSdmaChan rings[8] {};
     const uint32_t nRings = sdma_enumerate_apple_rings(rings, 8, "renderib");
     if (nRings == 0) { HWLOG("renderib: no Apple SDMA ring - REFUSING"); return false; }
-    uint32_t ringsShort = 0;   // 0.0.217: rings whose scan stopped before wptr (rule 72)
+    uint32_t ringsShort = 0;   // Rings whose scan stopped before wptr (rule 72)
     uint32_t ibsRead = 0, regHits = 0, unconverted = 0, ibsSeen = 0, ibsOverCap = 0, ibsUnreadable = 0;
     bool hBaseLo = false, hBaseHi = false, hStLo = false, hStHi = false;
     uint32_t baseLo = 0, baseHi = 0, stLo = 0, stHi = 0;
@@ -76,7 +76,7 @@ static bool render_collect_pending(uint32_t &nPte, uint64_t &rootTable, uint64_t
         if (!wptr || !scpu || reinterpret_cast<uintptr_t>(scpu) < kKernelHalfBase) continue;
         const volatile uint32_t *d = reinterpret_cast<const volatile uint32_t *>(scpu);
         bool ringShort = false;
-        const uint32_t nd = apple_ring_scan_len(r, wptr, "renderib", rings[ri].chanId, ringShort);   // 0.0.217
+        const uint32_t nd = apple_ring_scan_len(r, wptr, "renderib", rings[ri].chanId, ringShort);
         if (ringShort) ringsShort++;
         for (uint32_t i = 0; i + 3 < nd; i++) {
             if ((d[i] & 0xFF) != 4) continue;
@@ -173,9 +173,9 @@ static bool render_page_io(uint64_t page, uint32_t *copy, uint32_t off, const ui
 
 //: every page the pending leaves map, host or VRAM, 4 KiB or inside a 64 KiB L1 leaf, with its VA.
 struct RenderPage { uint64_t va; uint64_t phys; uint8_t sys; };
-static constexpr uint32_t kRenderMaxPages = 8192;   // 0.0.217: was 1024; the GE ring alone is 2688 pages
+static constexpr uint32_t kRenderMaxPages = 8192;   // Was 1024; the GE ring alone is 2688 pages
 static RenderPage gRenderPages[kRenderMaxPages];
-static uint32_t   gRenderPagesDropped;   // 0.0.212: pages a pending leaf maps beyond kRenderMaxPages (logged, rule 25)
+static uint32_t   gRenderPagesDropped;   // Pages a pending leaf maps beyond kRenderMaxPages (logged, rule 25)
 
 static uint32_t render_collect_pages(uint32_t nPte, uint64_t rootTable, uint64_t startVa,
                                      uint32_t &l1Leaves, uint32_t &subLeaves, uint32_t &unresolved) {
@@ -241,7 +241,7 @@ static bool render_plausible_header(uint32_t h) {
 
 struct RenderCand { uint64_t va; uint64_t page; uint32_t run, off, walk; uint8_t sys; xlat12_ib_census c; };
 
-// 0.0.213: read `n` dwords at a VMID-2 VA through the pending pages renderib collected (host pages via an
+// Read `n` dwords at a VMID-2 VA through the pending pages renderib collected (host pages via an
 // IOMemoryDescriptor, VRAM pages through the MM window). false = the page is not pending or could not be read.
 static bool render_read_va(uint32_t nPages, uint64_t va, uint64_t fbStart, uint64_t vramSize, uint32_t *dst, uint32_t n,
                            uint8_t &sysOut) {
@@ -249,7 +249,7 @@ static bool render_read_va(uint32_t nPages, uint64_t va, uint64_t fbStart, uint6
     const uint64_t pva = va & ~0xFFFull;
     const uint32_t off = (uint32_t)((va & 0xFFFull) >> 2);
     if (n > 1024u) return false;
-    // 0.0.231: a program may start near the end of its page - SimpleVertex at VA 0x400028f00 is 81 dwords from page
+    // A program may start near the end of its page - SimpleVertex at VA 0x400028f00 is 81 dwords from page
     // offset 960, and r67 refused the whole draw because this read stopped at the page end. Read the tail from the next pending
     // page (they are consecutive VAs) and zero dst first, so a refused read can never leave a previous program's bytes to be
     // logged as if they were this one's (r67's line printed m2_tri_vs's head for a read that returned false).
@@ -275,7 +275,7 @@ static bool render_read_va(uint32_t nPages, uint64_t va, uint64_t fbStart, uint6
         }
         bool inRange = false;
         const uint64_t voff = vmib_to_vram_off(pg.phys, fbStart, vramSize, inRange);
-        // 0.0.225: navi48_vram_read_mm refuses more than 64 dwords per call (Navi48Bringup.cpp); r61 asked for 81 at
+        // Navi48_vram_read_mm refuses more than 64 dwords per call (Navi48Bringup.cpp); r61 asked for 81 at
         // once and read nothing, so the MM window is read in chunks of at most 64.
         bool ok = inRange;
         for (uint32_t k = 0; ok && k < n; k += 64u)
@@ -285,7 +285,7 @@ static bool render_read_va(uint32_t nPages, uint64_t va, uint64_t fbStart, uint6
     return false;
 }
 
-// 0.0.213: renderxlat mode 4 (DRAW translate in place) / mode 5 (the same, read-only). The milestone-2
+// Renderxlat mode 4 (DRAW translate in place) / mode 5 (the same, read-only). The milestone-2
 // draw policy of xlat12_ib (host-tested on r44's stream, which r45's renderib read byte-identical in the kernel):
 // Apple's legacy-VS pipeline re-homed onto gfx12's NGG slot, our packed records' resource words, radeonsi's gfx12 NGG
 // state synthesized, the shader prefetches and the overridden CONTEXT_CONTROL NOPed, zero writes to unnamed addresses
@@ -332,7 +332,7 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
     xlat12_draw_stats ds;
     const xlat12_draw_profile *pf = xlat12_ib_m2tri_profile();
     uint32_t olen = 0;
-    // 0.0.217 (review report 9): the gfx12 NGG rings + RSRC3_GS CU mask, when renderxlat's scalar carried them
+    // (review report 9) the gfx12 NGG rings + RSRC3_GS CU mask, when renderxlat's scalar carried them
     const xlat12_draw_extra *ex = (gRenderExtra.ring_va || gRenderExtra.rsrc3_gs || gRenderExtra.flags) ? &gRenderExtra : nullptr;
     const uint32_t st = xlat12_ib_translate_draw_ex(pf, ex, &cur[2], 1022u, out, &olen, &ds);
     if (ex)
@@ -346,7 +346,7 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
               "GE_SE/IA/WD_ENHANCE 0, BINNER_CNTL_2 0x00800000, GE_GS_THROTTLE 0x7F9A80E1, GE_USER_VGPR_EN 0, LAUNCH_GUARANTEE "
               "0x8A4D/0x00401123)",
               (ex->flags & XLAT12_EXTRA_PREAMBLE) ? "WRITTEN" : "not requested", ds.preamble_dwords);
-    if (ex)   // 0.0.219 (review report 10, )
+    if (ex)   // review report 10
         HWLOG("render-draw: merged GS stage (0.0.219): SPI_SHADER_PGM_LO/HI_GS 0xb210/0xb214 = 0 (s0:s1) %s, %u dw; VS USER_SGPR "
               "Apple's %u kept (USER_DATA_GS_0-7 -> s8-s15); VS ISA guard %08x %08x %08x %08x",
               ds.gs_sgpr0_dwords ? "WRITTEN" : "not written (no ring base)", ds.gs_sgpr0_dwords, ds.vs_user_sgpr,
@@ -358,7 +358,7 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
               "translate with ONE spare pad dword, so the extra block cannot grow.",
               ds.ring_ptr_stages, (ds.ring_ptr_stages & 4u) ? "WRITTEN" : "not written",
               (ds.ring_ptr_stages & 2u) ? "WRITTEN" : "NOT WRITTEN (the stream never wrote that pair)");
-    if (ex && (ex->flags & XLAT12_EXTRA_RASTER))   // 0.0.220
+    if (ex && (ex->flags & XLAT12_EXTRA_RASTER))
         HWLOG("render-draw: raster/CB delta (0.0.220): %u dw in the extra block + %u follow-on write(s): CB_COLOR0_VIEW2 = Apple's VIEW "
               "MIP_LEVEL, CB_COLOR0_FDCC_CONTROL 0x10000004, PA_SC_VRS_OVERRIDE_CNTL 0, PA_SC_VRS_INFO 0, PA_SC_HISZ_RENDER_OVERRIDE 0, "
               "CB_MEM0_INFO 0x24 (translate status %s)", ds.raster_dwords, ds.raster_follow, xlat12_ib_status_name(st));
@@ -379,8 +379,8 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
     const bool psRead = render_read_va(nPages, psVa, fbStart, vramSize, psHead, 8u, psSys);
     const bool vsMain = vsRead && vsHead[0] == pf->vs_isa_head[0] && vsHead[1] == pf->vs_isa_head[1] &&
                         vsHead[2] == pf->vs_isa_head[2] && vsHead[3] == pf->vs_isa_head[3];
-    // 0.0.221: the recording variant of m2_tri_vs has LLVM's own head; a second exact identity, logged as such.
-    // 0.0.223: both heads open with the EXEC = ~0 prologue (s_mov_b32 exec_lo, -1), xlat12_ib.c m2tri profile.
+    // The recording variant of m2_tri_vs has LLVM's own head; a second exact identity, logged as such.
+    // Both heads open with the EXEC = ~0 prologue (s_mov_b32 exec_lo, -1), xlat12_ib.c m2tri profile.
     const bool vsRec = vsRead && vsHead[0] == pf->vs_isa_head_rec[0] && vsHead[1] == pf->vs_isa_head_rec[1] &&
                        vsHead[2] == pf->vs_isa_head_rec[2] && vsHead[3] == pf->vs_isa_head_rec[3];
     const bool vsOk = vsMain || vsRec;
@@ -393,7 +393,7 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
           (unsigned long long)psVa, psSys ? "HOST" : "VRAM", psRead, psHead[0], psHead[1], psHead[2], psHead[3], psHead[4],
           psHead[5], psHead[6], psHead[7], psOk ? "IS" : "is NOT");
     v[12] = ds.err_reg | ((uint64_t)((vsOk ? 1u : 0u) | (psOk ? 2u : 0u)) << 32) | ((uint64_t)(ds.pad_dwords & 0xFFFFu) << 40) |
-            ((uint64_t)(ds.ring_dwords & 0xFFu) << 56);   // 0.0.217
+            ((uint64_t)(ds.ring_dwords & 0xFFu) << 56);
     {
         xlat12_ib_census oc; xlat12_ib_census_run(out, 1022u, &oc);
         HWLOG("render-draw: translated stream census: walk %u packets %u; SET ctx %u sh %u ucfg %u index %u; regs %u; "
@@ -431,7 +431,7 @@ static uint32_t render_draw_write(uint32_t mode, uint64_t va, uint64_t page, uin
 }
 static constexpr uint32_t kRenderMaxCands = 8;
 
-// 0.0.224: renderxlat mode 6 (write) / 7 (read-only), the pass count in bits 4-7 of the mode byte: several draws in ONE
+// Renderxlat mode 6 (write) / 7 (read-only), the pass count in bits 4-7 of the mode byte: several draws in ONE
 // command buffer (`tri suite`). census1 measured Apple's layout: one segment per render encoder, end to end in the command buffer's
 // host pages and not page-aligned, each re-emitting its own pipeline state and holding exactly one draw (xlat12_ib_segments).
 // Guards, each a named REFUSAL with nothing written: the draw self-test (0x7FF, incl. the segment and ablation controls); every PM4
@@ -446,19 +446,19 @@ static constexpr uint32_t kRenderMaxCands = 8;
 static constexpr uint32_t kSuiteMaxPages = 16, kSuiteMaxSeg = 8;
 static uint64_t gRenderSuitePageVa[kSuiteMaxPages];
 static uint32_t gRenderSuitePagesWritten;
-// 0.0.232: every image/sampler record already rewritten in gfx12 form this boot. A descriptor translated twice
+// Every image/sampler record already rewritten in gfx12 form this boot. A descriptor translated twice
 // would be translated from its own output, so a record is written at most once per boot.
 static uint64_t gRenderDescVa[2u * kSuiteMaxSeg];
 static uint32_t gRenderDescCount;
-// 0.0.270: set only around the render drain's own call, so the verb keeps its client cross-check.
+// Set only around the render drain's own call, so the verb keeps its client cross-check.
 static bool gSuiteCountAuto { false };
 template <typename Fin>
 static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCand *cands, uint32_t nC, uint32_t nPages,
                                    uint64_t fbStart, uint64_t vramSize, uint64_t *v, Fin finish) {
     const bool wr = (mlo == 6u || mlo == 8u);
-    const bool dsc = (mlo >= 8u);   // 0.0.232: also translate the sampling descriptors of every segment that samples
+    const bool dsc = (mlo >= 8u);   // Also translate the sampling descriptors of every segment that samples
     v[11] = 0xFFull << 32;
-    v[12] = 0;   // 0.0.225: the scan left its census in out[12]; a refusal must not report it as suite fields
+    v[12] = 0;   // The scan left its census in out[12]; a refusal must not report it as suite fields
     const uint32_t dst = xlat12_ib_draw_selftest();
     HWLOG("render-suite: draw-policy self-test bits %#x of %#x (r44 translate, tail, verify, re-homed values, prefetch/ctxctl, refusal "
           "controls, rings, preamble, raster, segments, ablation) -> %s", dst, XLAT12_IB_DRAW_SELFTEST_ALL,
@@ -476,7 +476,7 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
         HWLOG("render-suite: %u PM4 stream(s) found (1..%u handled) - REFUSING (nothing written)", nC, kRenderMaxCands);
         return finish(0);
     }
-    // 0.0.233: r69 proved Apple keeps these records in VRAM, not in a host page, so a HOST-only write path
+    // R69 proved Apple keeps these records in VRAM, not in a host page, so a HOST-only write path
     // could never rewrite one. vram/voff carry the MM-window offset for the VRAM case (kernsub's pattern, Navi48AccelPeer.cpp).
     struct DescPlan { uint64_t va, phys, voff; uint32_t off, n, vram, val[8]; };
     struct SuitePage { uint64_t va, phys; };
@@ -549,7 +549,7 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
     }
     v[11] = (0xFFull << 32) | ((uint64_t)(total & 0xFFu) << 16);
     if (gSuiteCountAuto && total == nseg && nseg >= 1u && nseg <= kSuiteMaxSeg) {
-        // 0.0.270: the render drain has no client stdout to read a pass count from. It takes the count
+        // The render drain has no client stdout to read a pass count from. It takes the count
         // from the stream (every segment kept, each already checked above to hold exactly one draw) and SAYS so, because
         // this drops the cross-check against what the client declared.
         HWLOG("render-suite: AUTO (0.0.270 render drain): %u segment(s) found and all kept - no client-declared pass count "
@@ -560,12 +560,12 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
         return finish(0);
     }
     for (uint32_t q = 0; q < npg * 1024u; q++) neu[q] = orig[q];
-    // 0.0.307: the identity read is capped by OUR BUFFER, per program, and what the cap cannot reach is
+    // The identity read is capped by OUR BUFFER, per program, and what the cap cannot reach is
     // NAMED. Before this the code took the table's GLOBAL maximum and wrote `idN <= 256u &&` in front of both reads, so a
     // table containing ONE program longer than 256 dwords stopped matching EVERY program - silently, with no error, and
     // the suite would have reported all of them "NOT ours". Our SecurityAgent vertex programs are up to 448 dwords, so
     // adding them would have done exactly that to the programs that already work.
-    // 0.0.307: 512, raised from 256 in the SAME change that added SecurityAgent's 31 identities, whose
+    // 512, raised from 256 in the SAME change that added SecurityAgent's 31 identities, whose
     // longest program is 403 dwords. Shipping identities the reader cannot reach would be worse than not shipping them -
     // loudly unreachable is still unreachable - so the two go together. 512 dwords is 2 KiB; from a 256-byte-aligned
     // program address it spans at most one 4 KiB page boundary, which render_read_va handles (one recursion).
@@ -659,7 +659,7 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
             HWLOG("render-suite: seg%u xlat pg[%03x] %08x %08x %08x %08x %08x %08x %08x %08x", j, q, d8[0], d8[1], d8[2], d8[3], d8[4],
                   d8[5], d8[6], d8[7]);
         }
-        // 0.0.232: Apple builds image and sampler records in the GFX10 SQ_IMG_RSRC / SQ_IMG_SAMP layouts, which gfx12
+        // Apple builds image and sampler records in the GFX10 SQ_IMG_RSRC / SQ_IMG_SAMP layouts, which gfx12
         // renumbers and re-packs (r68). Read this segment's sampling records through the pending pages and rewrite them in gfx12
         // form. Read-only in modes 7/9; nothing here writes until every segment has translated. 0.0.233: the records live in
         // VRAM (r69), so the write goes through the MM window; a HOST record still goes through its pending page.
@@ -707,10 +707,10 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
                   "written)", j, (unsigned long long)imgVa, (unsigned long long)sampVa);
             return finish(0);
         }
-        // 0.0.233: r69 refused here because Apple's real record has RESOURCE_LEVEL = 1 (gfx10 word 2 bit 31).
+        // R69 refused here because Apple's real record has RESOURCE_LEVEL = 1 (gfx10 word 2 bit 31).
         // Mesa annotates that field "must be 1" and gfx12 removed it, so it is a constant carrying no information and is now
         // dropped instead of refusing. Every other dropped field still refuses when set.
-        // 0.0.234: SW_MODE is no longer passed through. gfx10's AddrSwizzleMode and gfx12's Addr3SwizzleMode are
+        // SW_MODE is no longer passed through. gfx10's AddrSwizzleMode and gfx12's Addr3SwizzleMode are
         // different enums in the same descriptor field, so the generated header now maps it BY NAME from addrlib's own flag
         // tables (same block size, same dimensionality) and refuses a mode with no gfx12 counterpart. r70 faulted 12 KiB below
         // the surface reading Apple's 22 (ADDR_SW_4KB_D_X) as a gfx12 mode, which it is not.
@@ -743,7 +743,7 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
                     if (gRenderPages[i2].va == pva) { found = true; host = gRenderPages[i2].sys != 0; phys = gRenderPages[i2].phys; }
                 for (uint32_t q2 = 0; q2 < gRenderDescCount; q2++) if (gRenderDescVa[q2] == rva[r]) twice = true;
                 for (uint32_t q2 = 0; q2 < ndp; q2++) if (dplan[q2].va == rva[r]) twice = true;
-                // 0.0.233: a VRAM record is written through the MM window at its aperture offset; a HOST record through its
+                // A VRAM record is written through the MM window at its aperture offset; a HOST record through its
                 // pending page. Either way the record must sit whole in one page and may be translated only once per boot.
                 bool inRange = false;
                 uint64_t voff = 0;
@@ -786,12 +786,12 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
               dsc ? ", descriptors read and translated in memory" : "");
         return finish(5);
     }
-    // 0.0.232: the descriptors first. If one fails, Apple's own untranslated draw is still what the IB holds.
+    // The descriptors first. If one fails, Apple's own untranslated draw is still what the IB holds.
     uint32_t dwr = 0, dmis = 0;
     for (uint32_t q = 0; q < ndp; q++) {
         uint32_t bad = 0;
         bool ok;
-        if (dplan[q].vram) {   // 0.0.233: VRAM through the MM window, then read back (kernsub's discipline)
+        if (dplan[q].vram) {   // VRAM through the MM window, then read back (kernsub's discipline)
             uint32_t back[XLAT12_IMG_DESC_DWORDS] = { 0 };
             ok = navi48_vram_write_mm(dplan[q].voff, dplan[q].val, dplan[q].n) &&
                  navi48_vram_read_mm(dplan[q].voff, back, dplan[q].n);
@@ -860,9 +860,9 @@ static uint32_t render_suite_write(uint32_t mlo, uint32_t count, const RenderCan
 uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     uint64_t v[13] = { 0 };
     const uint32_t mode = (uint32_t)(arg & 0xFFu);
-    // 0.0.224: modes 6/7 carry the pass count in bits 4-7 of the mode byte (render_suite_write)
+    // Modes 6/7 carry the pass count in bits 4-7 of the mode byte (render_suite_write)
     const uint32_t mlo = mode & 0xFu, suiteCount = mode >> 4;
-    // 0.0.232: 8/9 are 6/7 plus the gfx10 -> gfx12 image and sampler descriptor translation (8 writes, 9 reads)
+    // 8/9 are 6/7 plus the gfx10 -> gfx12 image and sampler descriptor translation (8 writes, 9 reads)
     const bool suite = (mlo >= 6u && mlo <= 9u) && suiteCount >= 1u && suiteCount <= kSuiteMaxSeg;
     const bool seedNgg = (arg & 0x100u) != 0;
     auto finish = [&](uint32_t st) -> uint32_t {
@@ -876,10 +876,10 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
               "after the CP fetched the frame (rule 65) and VMID 0 is the wrong context for Apple's VMID-2 IB", mode);
         return finish(0);
     }
-    // 0.0.217: bits 16-63 of the scalar = the GE ring base (64 KiB aligned by construction), bit 9 = write
+    // Bits 16-63 of the scalar = the GE ring base (64 KiB aligned by construction), bit 9 = write
     // SPI_SHADER_PGM_RSRC3_GS 0xfffffdfd. Only the draw modes carry them.
     //
-    // 0.0.255: bit 8 (0x100) = USE OUR OWN MAPPING. The rings then come from the kext-owned region `ringmap`
+    // Bit 8 (0x100) = USE OUR OWN MAPPING. The rings then come from the kext-owned region `ringmap`
     // built and increment (iii) pointed Apple's root at, at VA gRingMap.vaBase - not from a buffer a client allocated
     // and printed. This is what lets the render path stop needing a cooperating client. The base bits must be ZERO
     // with it: two sources for one address is exactly the ambiguity to refuse rather than resolve.
@@ -887,26 +887,26 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     const uint64_t argRingVa = arg & ~0xFFFFull;
     const uint64_t ringVa = useOwn ? gRingMap.vaBase : argRingVa;
     const bool wantCu = (arg & 0x200u) != 0;
-    // 0.0.226: bit 15 (0x8000) = the ring-offsets table tri wrote one page past the rings (XLAT12_GE_RING_DESC_OFF) goes
+    // Bit 15 (0x8000) = the ring-offsets table tri wrote one page past the rings (XLAT12_GE_RING_DESC_OFF) goes
     // into SPI_SHADER_PGM_LO/HI_GS; only with a ring base, only in the suite modes, and only after its descriptor record reads back
     const bool wantDesc = (arg & 0x8000u) != 0;
-    // 0.0.218: bit 10 = the gfx12 preamble delta (review report 9 experiment B); bit 11 retired in 0.0.219 (below)
-    // 0.0.220: bit 12 (0x1000) = the gfx12 raster/CB delta (CB_COLOR0_VIEW2, FDCC_CONTROL, VRS, HISZ, CB_MEM0_INFO)
-    // 0.0.224: bit 13 (0x2000) = Apple's own SPI_SHADER_IDX_FORMAT, bit 14 (0x4000) = Apple's own VGT_GS_OUT_PRIM_TYPE (ablation)
+    // Bit 10 = the gfx12 preamble delta (review report 9 experiment B); bit 11 retired in 0.0.219 (below)
+    // Bit 12 (0x1000) = the gfx12 raster/CB delta (CB_COLOR0_VIEW2, FDCC_CONTROL, VRS, HISZ, CB_MEM0_INFO)
+    // Bit 13 (0x2000) = Apple's own SPI_SHADER_IDX_FORMAT, bit 14 (0x4000) = Apple's own VGT_GS_OUT_PRIM_TYPE (ablation)
     const uint32_t xflags = ((arg & 0x400u) ? XLAT12_EXTRA_PREAMBLE : 0u) | ((arg & 0x1000u) ? XLAT12_EXTRA_RASTER : 0u) |
                             ((arg & 0x2000u) ? XLAT12_EXTRA_APPLE_IDXFMT : 0u) | ((arg & 0x4000u) ? XLAT12_EXTRA_APPLE_OUTPRIM : 0u);
     gRenderExtra.ring_va = 0; gRenderExtra.rsrc3_gs = 0; gRenderExtra.flags = xflags; gRenderExtra.gs_sgpr0_va = 0;
     v[1] |= ((uint64_t)(wantCu ? 1u : 0u) << 41) | ((uint64_t)((ringVa || wantCu) ? 1u : 0u) << 42) |
             ((uint64_t)((xflags & XLAT12_EXTRA_PREAMBLE) ? 1u : 0u) << 43) | ((uint64_t)((arg & 0x800u) ? 1u : 0u) << 44) |
             ((uint64_t)((xflags & XLAT12_EXTRA_RASTER) ? 1u : 0u) << 45);
-    // 0.0.219 (review report 10): bit 11 (0.0.218's RSRC2_GS USER_SGPR 6 from the VS record) is RETIRED - the merged
+    // (review report 10) bit 11 (0.0.218's RSRC2_GS USER_SGPR 6 from the VS record) is RETIRED - the merged
     // GS stage has eight system SGPRs in front of its user data, so Apple's USER_SGPR 8 is right; out bit 44 = it was given
     if (arg & 0x800u) {
         HWLOG("render-xlat: scalar bit 0x800 (0.0.218 VS USER_SGPR 6) is RETIRED (0.0.219, ): the merged GS stage keeps "
               "Apple's USER_SGPR 8 - REFUSING");
         return finish(0);
     }
-    // 0.0.255: the own-mapping bit's own refusals, before anything is read or written.
+    // The own-mapping bit's own refusals, before anything is read or written.
     if (useOwn && argRingVa) {
         HWLOG("render-xlat: bit 0x100 (use our own mapping) was given WITH a ring base %#llx - two sources for one "
               "address - REFUSING", (unsigned long long)argRingVa);
@@ -921,7 +921,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
               "REFUSING. Run `accel ringmap 1` first.");
         return finish(0);
     }
-    // 0.0.256 — OUR ENTRY MUST ACTUALLY BE LIVE IN APPLE'S TABLE.
+    // OUR ENTRY MUST ACTUALLY BE LIVE IN APPLE'S TABLE.
     //
     // r91 translated happily with bit 0x100 while increment (iii) had never armed, because this
     // path only checked that OUR block was built - not that anything pointed at it. The rings were
@@ -931,7 +931,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     // This is deliberately an OBSERVATION, not a bookkeeping flag: read the root Apple's CONTEXT2
     // register names right now, and require root[511] to hold exactly the PDE we would write. That
     // is the same table the hardware walks, so it cannot be out of date the way a stored bool can.
-    // 0.0.258 — the evidence this guard asks for is the ARMED CONTEXT'S OWN ROOT,
+    // The evidence this guard asks for is the ARMED CONTEXT'S OWN ROOT,
     // not the CONTEXT2 register.
     //
     // 0.0.256 asked for agreement with CONTEXT2, and r92 proved that unsatisfiable by
@@ -1025,10 +1025,10 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     HWLOG("renderib: page table cap (0.0.212): %u page(s) kept, %u dropped beyond the %u-page table", nPages,
           gRenderPagesDropped, kRenderMaxPages);
 
-    // 0.0.217: identity of the object the geometry engine will write. Every page of [base, base + 0xA80000)
+    // Identity of the object the geometry engine will write. Every page of [base, base + 0xA80000)
     // must be mapped by the pending leaves (host or VRAM) inside Apple's VA window, or nothing is written.
     //
-    // 0.0.255: the walk below is a proof that APPLE has the ring memory mapped, and it can only ever pass while a
+    // The walk below is a proof that APPLE has the ring memory mapped, and it can only ever pass while a
     // cooperating client owns the rings. With bit 0x100 the rings are at OUR VA, backed by OUR leaves in VRAM, which
     // Apple has never mapped and never will - so this walk would refuse by construction. The check is NOT dropped: it is
     // replaced by the equivalent proof about the new owner - our block built and read back clean this boot, our own
@@ -1076,7 +1076,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
             gRenderExtra.gs_sgpr0_va = tva;
         }
     } else if (ringVa) {
-        const uint32_t want = (uint32_t)((ringEnd - ringVa) >> 12);   // 0.0.226: + the descriptor table page with bit 0x8000
+        const uint32_t want = (uint32_t)((ringEnd - ringVa) >> 12);   // + the descriptor table page with bit 0x8000
         uint32_t host = 0, vram = 0, dup = 0, missing = 0;
         uint64_t expect = ringVa;
         for (uint32_t i = 0; i < nPages; i++) {                           // gRenderPages is sorted by VA
@@ -1099,7 +1099,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
             return finish(0);
         }
         gRenderExtra.ring_va = ringVa;
-        if (wantDesc) {   // 0.0.226: identity of the table before its VA goes into a register
+        if (wantDesc) {   // Identity of the table before its VA goes into a register
             const uint64_t tva = ringVa + XLAT12_GE_RING_DESC_OFF;
             uint64_t tphys = 0;
             bool thost = false, tfound = false;
@@ -1134,7 +1134,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     uint32_t nC = 0, runs = 0, readFail = 0, pagesRead = 0, pagesUnread = 0, ringSkipped = 0;
     auto inRing = [&](uint64_t va) { return ringVa && va >= ringVa && va < ringEnd; };
     for (uint32_t i = 0; i < nPages; ) {
-        if (inRing(gRenderPages[i].va)) { ringSkipped++; i++; continue; }   // 0.0.217: zero-filled client ring, not scanned
+        if (inRing(gRenderPages[i].va)) { ringSkipped++; i++; continue; }   // Zero-filled client ring, not scanned
         uint32_t j = i + 1;
         while (j < nPages && j - i < 64u && gRenderPages[j].va == gRenderPages[j - 1].va + 0x1000ull &&
                gRenderPages[j].sys == gRenderPages[i].sys && !inRing(gRenderPages[j].va)) j++;
@@ -1246,7 +1246,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
     if (mode == 0u) return finish(5);
     if (mode == 4u || mode == 5u) return render_draw_write(mode, pc.va, pc.page, pc.off, pc.walk, pc.sys, cc, nC, nPages,
                                                            fbStart, vramSize, v, finish);
-    if (suite) return render_suite_write(mlo, suiteCount, cands, nC, nPages, fbStart, vramSize, v, finish);   // 0.0.224
+    if (suite) return render_suite_write(mlo, suiteCount, cands, nC, nPages, fbStart, vramSize, v, finish);
 
     // --- write modes: one stream, CONTEXT_CONTROL first, one padded Apple IB, inside ONE host page ---------
     if (nC != 1u) {
@@ -1308,7 +1308,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
 }
 
 // ---------------------------------------------------------------------------
-// MILESTONE 3 step 1 (0.0.235) — the IH -> Apple completion bridge.
+// MILESTONE 3 step 1 — the IH -> Apple completion bridge.
 // Design: notes/MILESTONE3-DESIGN.md Q2. Evidence: addendum 2,.
 // ---------------------------------------------------------------------------
 //
@@ -1366,7 +1366,7 @@ uint32_t hw_hook_render_xlat(uint64_t arg, uint64_t *out, uint32_t nOut) {
 // our work loop, so this cannot invert a lock order against Apple's own threads.
 static bool     gEopBridgeArmed { false };
 static bool     gEopBridgeBusy  { false };
-// 0.0.270: which IH source fired the bridge this time (181 CP EOP, 49 the SDMA trap), for the log
+// Which IH source fired the bridge this time (181 CP EOP, 49 the SDMA trap), for the log
 // line, and the trap's own counters (out-scalars 11/12 of `eopbridge`).
 static uint32_t gEopBridgeSrc   { 181 };
 static uint64_t gTrapEntries { 0 }, gTrapCalls { 0 };
@@ -1381,10 +1381,10 @@ static struct {
     uint64_t lastSubmitted, lastCompleted, lastAfter;
     uint64_t lastClient;   // IH client id of the entry that fired us
 } gEop {};
-// 0.0.270: 4096 -> 262144. live1 measured one SDMA trap per drained frame, so bridging the trap makes the call
+// 4096 -> 262144. live1 measured one SDMA trap per drained frame, so bridging the trap makes the call
 // count proportional to page-table work; a busy desktop would spend 4096 in minutes and silently fall back to Apple's
 // 6-second progress check. The cap still bounds a storm (it is logged and counted when reached).
-// 0.0.278: 262144 -> 2^26. With the GFX neuter a compositor's every frame retires through this bridge (a GFX EOP
+// 262144 -> 2^26. With the GFX neuter a compositor's every frame retires through this bridge (a GFX EOP
 // plus its SDMA traps), and the machine may be LEFT ARMED at the login window for hours; at ~20 calls a second the old cap is
 // spent in under four hours, after which WindowServer's syncs would fall back to Apple's multi-second timeouts. 2^26 is days.
 static constexpr uint64_t kEopBridgeMaxCalls = 1ull << 26;
@@ -1512,7 +1512,7 @@ static uint32_t eop_bridge_call_once() {
 // Called from Navi48Bringup::handleInterrupt after the IH drain, once per drain
 // that saw an end-of-pipe entry. Returns 0 refused/disarmed, 1 retired something,
 // 2 nothing outstanding, 3 called and nothing moved.
-// 0.0.270: the SDMA TRAP half of the bridge. live1 measured ten IH entries `client=0x0a src=0x31
+// The SDMA TRAP half of the bridge. live1 measured ten IH entries `client=0x0a src=0x31
 // ring=1` for ten drained frames, each after its own submission, on the slot chan 14 is mapped to; Apple learned of
 // those completions only when its 6-second progress check fired ("event timeout ... not hung, keep running"). This
 // makes the same guarded checkTimestamps call for them. Same arming, same cap, same busy latch as the EOP half.
@@ -1572,7 +1572,7 @@ uint32_t hw_hook_eop_bridge_control(uint32_t mode, uint64_t *out, unsigned count
 }
 
 // ---------------------------------------------------------------------------
-// MILESTONE 3 step 3 (0.0.237) — THE BOOT CHAIN.
+// MILESTONE 3 step 3 — THE BOOT CHAIN.
 // Design: notes/MILESTONE3-DESIGN.md Q1. Ordering: the project notes and rules 15-17.
 // ---------------------------------------------------------------------------
 //
@@ -1617,9 +1617,9 @@ uint32_t hw_hook_eop_bridge_control(uint32_t mode, uint64_t *out, unsigned count
 enum : uint32_t {
     kBootChainPhaseA = 1u << 0,   // the accelerator-start chain
     kBootChainPhaseB = 1u << 1,   // the submission-time takeover (BUILT, NOT RUN; superseded by bit 2)
-    kBootChainDrain  = 1u << 2,   // 0.0.269: THE DRAIN - every SDMA submission translated before its doorbell
-    kBootChainRingmap = 1u << 3,  // 0.0.269: `ringmap 1` at arming, so the keystone arm has its target
-    kBootChainRender = 1u << 4,   // 0.0.270: THE RENDER DRAIN - keystone + suite translation at the GFX writeTail
+    kBootChainDrain  = 1u << 2,   // THE DRAIN - every SDMA submission translated before its doorbell
+    kBootChainRingmap = 1u << 3,  // `ringmap 1` at arming, so the keystone arm has its target
+    kBootChainRender = 1u << 4,   // THE RENDER DRAIN - keystone + suite translation at the GFX writeTail
     kBootChainLatch  = 1u << 5,   // THE CONTEXT LATCH (notes/M4-CONTEXT-LATCH.md): no client context before all protections
 };
 // The chain bits the latch needs to be able to open at all; a latch bit without them fails at configure.
@@ -1771,7 +1771,7 @@ static void boot_chain_thread(void *, wait_result_t) {
           : (gBootChainMode & kBootChainPhaseB) ? "ARMED and waits for the first submission"
                                                 : "NOT armed (bit 1 clear)");
 
-    // 0.0.269 — the two steps a client still needed a verb for. ringmap first: it only builds OUR
+    // The two steps a client still needed a verb for. ringmap first: it only builds OUR
     // L1 block and leaves in the reserved tail (no Apple object, no register), and the keystone arm at the first
     // client's mapVA needs it. Then the drain, which ends with sdmamap.
     if (gBootChainMode & kBootChainRingmap) {
@@ -1843,7 +1843,7 @@ static void boot_chain_note_submission() {
     n48dcn::FmAdmission admission;
     if (!admission) return;
     if (!(gBootChainMode & kBootChainPhaseB)) return;
-    if (gBootChainMode & kBootChainDrain) return;   // 0.0.269: the drain supersedes Phase B; never both
+    if (gBootChainMode & kBootChainDrain) return;   // The drain supersedes Phase B; never both
     if (gChainState != kChainDone) return;          // never before Phase A finished
     if (__sync_val_compare_and_swap(&gTakeoverLatch, 0u, 1u) != 0u) return;
 
@@ -1926,7 +1926,7 @@ uint32_t hw_hook_boot_chain_state(uint64_t *out, unsigned count) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.269 — THE DRAIN: engine liveness for ANY client, with no ssh step.
+// THE DRAIN: engine liveness for ANY client, with no ssh step.
 // ---------------------------------------------------------------------------
 //
 // WHAT WAS MISSING. `sdmamap` makes Apple's eight SDMA rings run on our spare hardware queues, but
@@ -1994,7 +1994,7 @@ static struct {
     uint64_t ibs, ibsChanged, ibsUnchanged, ibsRefused, ibsUnreadable, ibsOverCap, writeFails, verifyBad;
     uint64_t ringStops, ringFallbackIbs, ringIbsBeyondCap;
     uint64_t regWritesConverted, regWritesLeft, ctx2Bases, pollsNeutered, pollsShifted, pollsAlreadyNeutered;
-    uint64_t pollsKept, pollsAlreadyKept;   // 0.0.358: TLB-invalidate ACK waits KEPT (sdma_drain_xlat.h)
+    uint64_t pollsKept, pollsAlreadyKept;   // TLB-invalidate ACK waits KEPT (sdma_drain_xlat.h)
     uint64_t pteRoots, pteL1, pteLeaves, pteAlready, pteForeign, gpuvmInv, timestamps, memPolls;
     uint64_t microsTotal, microsMax, kicks;
     uint32_t refusalSamples, stopSamples, gpuvmSamples, pollSamples;
@@ -2002,7 +2002,7 @@ static struct {
 } gDx {};
 static n48_wsv_keep gDxKeep {};          // M4-WS-VMID-VALID: this submission's keep-rule input (under gDrainLock)
 static uint32_t     gDxPassBaseMask { 0 };   // the PT-base VMID mask of the IBs of the range being translated (under gDrainLock)
-// 0.0.358: keep the renumbered GCVM_INVALIDATE_ENGn_ACK wait (ref/mask as Apple wrote them) in the shape upstream
+// Keep the renumbered GCVM_INVALIDATE_ENGn_ACK wait (ref/mask as Apple wrote them) in the shape upstream
 // emits, instead of neutering it. ON by default; `gfxneuter 9 | 2 << 8` switches it off (0.0.357 behaviour) for the rest of the
 // boot, `9 | 1 << 8` back on, `9` reads it. Read once per IB under gDrainLock.
 static volatile uint32_t gDxAckReal { 1u };
@@ -2033,12 +2033,12 @@ static void drain_note_pid(int pid, const char *name, uint32_t ibs) {
     HWLOG("drain: FIRST submission serviced for pid %d (%s)", pid, e.name);
 }
 
-// 0.0.363: F3's SDMA watch (defined with the F3 reader below; read-only, armed only with it).
+// F3's SDMA watch (defined with the F3 reader below; read-only, armed only with it).
 static void f3_sdma_watch(uint32_t chanId, uint64_t ib, const uint32_t *d, uint32_t dw, uint32_t vmid);
 
 // One IB: read, translate in place (pure pass, sdma_drain_xlat.h), write back only if changed, read back and
 // compare. Returns 1 changed, 0 unchanged, -1 refused/unreadable/over cap/write or verify failure.
-// 0.0.363: `vmid` is the ring INDIRECT header's VMID field (bits 19:16, upstream SDMA_PKT_INDIRECT_HEADER; SUSPECTED here), used
+// `vmid` is the ring INDIRECT header's VMID field (bits 19:16, upstream SDMA_PKT_INDIRECT_HEADER; SUSPECTED here), used
 // ONLY by the F3 SDMA watch to resolve a destination.
 static int drain_translate_ib(const DrainRing &dr, uint64_t ib, uint32_t dw, uint32_t vmid) {
     gDx.ibs++;
@@ -2056,7 +2056,7 @@ static int drain_translate_ib(const DrainRing &dr, uint64_t ib, uint32_t dw, uin
         return -1;
     }
     memcpy(gDxBack, gDxIb, bytes);                          // the original, for samples
-    f3_sdma_watch(dr.chanId, ib, gDxBack, dw, vmid);        // 0.0.363: read-only, over the ORIGINAL dwords (no-op unless armed)
+    f3_sdma_watch(dr.chanId, ib, gDxBack, dw, vmid);        // Read-only, over the ORIGINAL dwords (no-op unless armed)
     SdmaDrainIbStats st {};
     // M4-WS-VMID-VALID: gDxKeep.armed is 0 unless COMMIT is armed and WindowServer is BOUND on a RECORDED VMID (taken once per
     // submission by drain_write_tail); at 0 this call is aed4ff2's sdma_drain_translate_ib_ex, byte for byte.
@@ -2105,7 +2105,7 @@ static int drain_translate_ib(const DrainRing &dr, uint64_t ib, uint32_t dw, uin
         }
     }
     if (rc == 0) { gDx.ibsUnchanged++; return 0; }
-    // Poll samples, neutered AND (0.0.358) kept: before and after, from the same dword.
+    // Poll samples, neutered AND kept: before and after, from the same dword.
     if ((st.pollsNeutered || st.pollsKept) && gDx.pollSamples < kDrainSamples) {
         for (uint32_t k = 0; k < dw && gDx.pollSamples < kDrainSamples; ) {
             const uint32_t h = gDxBack[k], s2 = sdma_drain_ib_stride(h);
@@ -2452,13 +2452,13 @@ uint32_t hw_hook_drain_state(uint64_t *out, unsigned count) {
         HWLOG("drain: %llu submission(s) from pids beyond the %u-entry table", (unsigned long long)gDxPidOverflow,
               kDrainPids);
     render_drain_report();
-    keystone_report();   // 0.0.373: all zeros and one line unless COMMIT was armed
+    keystone_report();   // All zeros and one line unless COMMIT was armed
     return gDrainState;
 }
 
 
 // ---------------------------------------------------------------------------
-// 0.0.270 — THE RENDER DRAIN: the render path's steps at the only point the drain leaves for them.
+// THE RENDER DRAIN: the render path's steps at the only point the drain leaves for them.
 // ---------------------------------------------------------------------------
 //
 // r99's render recipe translated tri's command stream INSIDE a window: while chan 14's page-table batch sat unrun,
@@ -2493,19 +2493,19 @@ static struct {
     uint64_t keystoneTried, keystoneOk, keystoneAlready, keystoneNoCtx;
     uint32_t lastXlatStatus, lastKeystoneGuard;
     uint64_t lastIbVa; uint32_t lastIbLen;
-    // 0.0.358: the walk's IBs of ANY VMID, split by whether the neuter was armed when the frame was walked
+    // The walk's IBs of ANY VMID, split by whether the neuter was armed when the frame was walked
     // (the X9 v2 identities: found == armed + native, armed == NOPed + mismatched + not-an-IB + over cap), frames sent to the
     // ring NOP, the GFX ring going BACKWARDS (it was counted as "no new work" and never resynced), and the arm-time walk of
     // what the ring already held (the EARLY observer).
     uint64_t ibsFound, ibsArmed, ibsNative, otherVmidIbs, framesNeutered, backwards, resyncs;
     uint32_t preWalked, preWrapped, preStopped, preIbs, prePackets;
     uint64_t preWptr;
-    // 0.0.368: RULE E1's verdict, latched ONCE at arm time (gfx_e1.h). preE1 is 1 only when n48_e1_eval
+    // RULE E1's verdict, latched ONCE at arm time (gfx_e1.h). preE1 is 1 only when n48_e1_eval
     // returned N48_E1_PASS; preE1Clause is what it returned, for the log and for the X9 gather's instrument line.
     uint32_t preE1, preE1Clause;
-    uint64_t suiteNotWs;   // 0.0.362: suite attempts refused because VMID 2 was not WindowServer's by owner
+    uint64_t suiteNotWs;   // Suite attempts refused because VMID 2 was not WindowServer's by owner
 } gRd {};
-// 0.0.358: the CP stall detector (gfx_dep.h n48_stall), sampled under gRenderDrainLock at every GFX writeTail
+// The CP stall detector (gfx_dep.h n48_stall), sampled under gRenderDrainLock at every GFX writeTail
 // entry and at every X9 gather. One stall = one CP_RB0_RPTR position held short of WPTR for kStallUs.
 static n48_stall gStall {};
 static constexpr uint64_t kStallUs = 1000000ull;
@@ -2547,7 +2547,7 @@ static uint32_t render_drain_keystone() {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.276 — THE GFX CENSUS. READ-ONLY: it translates, writes and neuters nothing.
+// THE GFX CENSUS. READ-ONLY: it translates, writes and neuters nothing.
 //
 // testa2 ended with WindowServer blocked in IOAccel2DContext::finish -> finishAllStamps, which waits for EVERY
 // stamp index whose target (em+0xf0+i*24+0xc) is ahead of the live HW stamp (IOAccelEventMachineFast2::finishStamp
@@ -2580,7 +2580,7 @@ static bool gfxc_vm_open(GfxcVm &vm) {
     return vm.ok;
 }
 
-// 0.0.359: THE ROOT THE HARDWARE USES FOR `vmid`, read from its own GFXHUB context registers - READ-ONLY, three
+// THE ROOT THE HARDWARE USES FOR `vmid`, read from its own GFXHUB context registers - READ-ONLY, three
 // register pairs and two CNTLs, nothing written. hp1's other-VMID reader chose a root by probing every live context for a PM4
 // header at IB 0's VA and found TWO (`NOT UNIQUE`, 4 of 4): every Apple context allocates the same VAs upward from 0x400000000,
 // so that probe cannot discriminate. The register can. GCVM_CONTEXTn_PAGE_TABLE_BASE_ADDR_LO32/HI32 = 0x168f + 2n / 0x1690 + 2n
@@ -2592,7 +2592,7 @@ static bool gfxc_vm_open(GfxcVm &vm) {
 // gc_12_0_0_sh_mask.h:9517-9519) equal CONTEXT2's, the layout gfxc_page is proven on. VMID 0 is our GART, never walked here.
 static_assert(kGcvmCtxBaseLo0 + 2u * 3u == 0x1695u && kGcvmCtxStartLo0 + 2u * 3u == 0x16b5u && kGcvmCtxCntl0 + 3u == 0x1627u,
               "GCVM CONTEXT3 registers must be gc_12_0_0_offset.h's");
-static constexpr uint32_t kGcvmProvenLayout = 0x72u;   // 0.0.362: CNTL & 0xF6 as measured on every context (hp3), see below
+static constexpr uint32_t kGcvmProvenLayout = 0x72u;   // CNTL & 0xF6 as measured on every context (hp3), see below
 enum : uint32_t { kVmidOpenOk = 0u, kVmidOpenVmid = 1u, kVmidOpenNoGc = 2u, kVmidOpenDisabled = 3u, kVmidOpenLayout = 4u,
                   kVmidOpenRoot = 5u };
 static uint32_t gfxc_vm_open_vmid(GfxcVm &vm, uint32_t vmid, uint32_t &cntlOut, uint32_t &cntl2Out) {
@@ -2604,7 +2604,7 @@ static uint32_t gfxc_vm_open_vmid(GfxcVm &vm, uint32_t vmid, uint32_t &cntlOut, 
     cntlOut = navi48_reg_read32(gcb + kGcvmCtxCntl0 + vmid);
     cntl2Out = navi48_reg_read32(gcb + kGcvmCtxCntl0 + 2u);
     if (!(cntlOut & 1u)) return kVmidOpenDisabled;
-    // 0.0.362: compared with the PROVEN layout, no longer with CONTEXT2's. CONTEXT2 belongs to whichever client got
+    // Compared with the PROVEN layout, no longer with CONTEXT2's. CONTEXT2 belongs to whichever client got
     // VMID 2 (hp3: the draw client), and once that client is gone its CNTL says nothing about anyone else's table. 0x72 = depth
     // 1, block size 7 (CNTL & 0xF6) is what every context read on hardware held: hp3, 16 of 16 other-VMID lines, "CNTL 0x3fffd73
     // (CONTEXT2's 0x3fffd73)" - the layout gfxc_page walks. CONTEXT2's CNTL is still read and printed, for comparison only.
@@ -2627,7 +2627,7 @@ static const char *gfxc_vmid_open_name(uint32_t r) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 0.0.362 — WINDOWSERVER'S IDENTITY BY THE OWNER OF ITS VM CONTEXT (ws_ident.h, tests/ws_ident_test.cpp).
+// WINDOWSERVER'S IDENTITY BY THE OWNER OF ITS VM CONTEXT (ws_ident.h, tests/ws_ident_test.cpp).
 // ---------------------------------------------------------------------------------------------------------------------
 // hp3: VMID 2 was the forced-draw client's; WindowServer 1142 drew on VMID 3 and SecurityAgent 1263 on VMID 4. Every
 // GFX safety path assumed VMID 2 = WindowServer: the source route judged the draw client's frames and dropped the compositor's,
@@ -2661,7 +2661,7 @@ struct WsFrame {
 };
 static IOLock  *gWsLock { nullptr };
 static n48_ws   gWs {};                       // state NONE: nothing is WindowServer's until the first selection says so
-// build 0.0.541 (switch 98): after every n48_ws_update_table (under gWsLock): a binding that moved (gWs.gen) bumps the walk
+// (switch 98) after every n48_ws_update_table (under gWsLock): a binding that moved (gWs.gen) bumps the walk
 // cache's generation. The cache's key is the VM's own root/START, so this is belt and braces.
 static uint32_t gWcWsGen { 0u };
 static void wc98_ws_gen_note() {
@@ -2679,7 +2679,7 @@ static struct {
 static constexpr uint32_t kWsFrameLines = 24u, kWsTransitionLines = 64u;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 0.0.372 (notes/M4-PREARM-FORGIVENESS.md) — X9-F: THE PRE-BASELINE DROPPED-WRITE FORGIVENESS. DEFAULT OFF.
+// (notes/M4-PREARM-FORGIVENESS.md) X9-F: THE PRE-BASELINE DROPPED-WRITE FORGIVENESS. DEFAULT OFF.
 // ---------------------------------------------------------------------------------------------------------------------
 // The RULE is gfx_forgive.h's and is pure; everything here is the GATHER that feeds it and the two places the kext has to
 // count something it never counted before:
@@ -2707,7 +2707,7 @@ static n48_fg_in gFgIn {};                   // the LAST request the rule was as
 static uint32_t gFgLines { 0 };
 static constexpr uint32_t kFgLines = 24u;
 
-// 0.0.381 — EXIT C: THE RUNNING BUDGET, THE SECOND GRANT SOURCE. `accel gfxneuter 19 | N << 8`.
+// EXIT C: THE RUNNING BUDGET, THE SECOND GRANT SOURCE. `accel gfxneuter 19 | N << 8`.
 // N = 0 AT BOOT, N = 0 BY DEFAULT, AND N = 0 IS OFF: with it 0 the rule answers `N-is-0-(OFF,-the-default)`, the amount
 // is 0, and gfx_dep.h's arithmetic is 0.0.380's byte for byte on every path.
 //
@@ -2732,7 +2732,7 @@ static uint64_t gRbForgiven { 0 };           // gathers this boot that the runni
 static uint64_t gRbForgivenMax { 0 };        // the LARGEST amount it ever forgave - the exposure, in one number
 // WHICH SOURCE FILLED THE SOCKET on the last gather: 0 neither, 1 X9-F, 2 the running budget. Printed, never read by a rule.
 static uint32_t gXdFgSource { 0 };
-// 0.0.381: the COMMIT one-shot's frame budget, `accel gfxneuter 20 | N << 8`. 1 AT BOOT AND BY DEFAULT,
+// The COMMIT one-shot's frame budget, `accel gfxneuter 20 | N << 8`. 1 AT BOOT AND BY DEFAULT,
 // which is the one-shot 0.0.380 shipped. Copied into the shot AT the arm and never read afterwards (gfx_commit.ha).
 static uint32_t gXdShotBudget { 1 };
 
@@ -2921,7 +2921,7 @@ static void wsv_validate_locked(const WsFrame &wf, WsvResult &res) {
             readRegs();                                          // fresh, with no SDMA doorbell possible
             d = n48_wsv_decide(&in, &newLo);
             if (d == N48_WSV_WRITE) {
-                n48_wc_bump(&gN48WcGen, N48_WC_B_WSV_BASE);   // build 0.0.541 (switch 98): a context base register moves
+                n48_wc_bump(&gN48WcGen, N48_WC_B_WSV_BASE);   // (switch 98) a context base register moves
                 navi48_reg_write32(gcb + kGcvmCtxBaseLo0 + 2u * v, newLo);   // LO only: HI is never written
                 res.wrote = 1u;
                 res.rdLo = navi48_reg_read32(gcb + kGcvmCtxBaseLo0 + 2u * v);
@@ -3002,8 +3002,8 @@ static void ws_classify(const uint8_t *info, WsFrame &wf) {
     if (!complete) gWsSnapIncomplete++;    // "exactly one" unprovable -> refused as ambiguous
     const uint32_t gen0 = gWs.gen;
     wf.update = n48_ws_update_table(&gWs, recs, n, complete);
-    wc98_ws_gen_note();   // build 0.0.541 (switch 98): a moved binding bumps the walk cache's generation
-    // 0.0.372 — X9-F's BASELINE, LATCHED ONCE, HERE. This is the bind instant itself, under the bind's own
+    wc98_ws_gen_note();   // (switch 98) a moved binding bumps the walk cache's generation
+    // X9-F's BASELINE, LATCHED ONCE, HERE. This is the bind instant itself, under the bind's own
     // lock, so no drop can land between the bind and the latch: whatever gFgLive holds now IS the pre-baseline census,
     // by construction. The latch is taken on the FIRST bind of the boot only (`!gFgBase.valid`) - a rebind must never
     // move a baseline, because a moved baseline would forgive a prefix that includes the previous binding's own dropped
@@ -3085,8 +3085,8 @@ static void ws_note_gone(uint32_t seq, void *ctx, const char *where) {
     const uint32_t dropped = n48_ws_gone(&gWs, seq, reinterpret_cast<uint64_t>(ctx));
     IOLockUnlock(gWsLock);
     if (dropped && gXdResProv) gfxsrc_rp_ws_gone();   // (switch on only): no WindowServer, no residency provenance
-    if (dropped && gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_WS, 0u, 0u);   // build 0.0.527 (SKIP82.md item 4): every entry
-    if (dropped && gN48D84Live) navi48_d84_inval_all();   // build 0.0.529 (CG84.md item 7): a WindowServer drop - every key
+    if (dropped && gN48Sk82Live) navi48_sk82_ev(N48_SK82_EV_WS, 0u, 0u);   // (SKIP82.md item 4) every entry
+    if (dropped && gN48D84Live) navi48_d84_inval_all();   // (CG84.md item 7) a WindowServer drop - every key
     if (dropped && gWsLines < kWsTransitionLines) {
         gWsLines++;
         const uint64_t up = latch_now_us();
@@ -3111,7 +3111,7 @@ static bool ws_vmid_is_ws_now(uint32_t vmid) {
     uint32_t complete = 0;
     const uint32_t n = ws_snapshot(recs2, op == kVmidOpenOk ? v.root : 0ull, tmp, L, &complete);
     (void)n48_ws_update_table(&gWs, recs2, n, complete);
-    wc98_ws_gen_note();   // build 0.0.541 (switch 98): a moved binding bumps the walk cache's generation
+    wc98_ws_gen_note();   // (switch 98) a moved binding bumps the walk cache's generation
     const bool yes = gWs.state == N48_WS_BOUND && gWs.vmid == vmid && op == kVmidOpenOk && v.root == gWs.root;
     IOLockUnlock(gWsLock);
     return yes;

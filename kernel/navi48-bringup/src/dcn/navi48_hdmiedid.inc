@@ -63,7 +63,7 @@ bool hdmiEdidMatchesBase(const uint8_t *base) {
 }
 // hp2 (live hot-plug, stage P3 / H1): the HDMI monitor's EDID NOW, for the second-display slot's HDMI row (dcn/navi48_dp2_hdmi.inc). The same bounded DC_I2C
 // transport, lease and DDC single-flight flag as the boot read; no latch, no once-guard, nothing published here. Returns N48DR_OK with *len = 128 or 256.
-uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {      // 0.1.110: line = the HDMI route's DDC line
+uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {      // Line = the HDMI route's DDC line
     if (!out || !len || (line != 2u && line != 3u)) return N48DR_BAD_ARG;
     *len = 0u;
     for (unsigned i=0; i<256u; ++i) out[i]=0u;
@@ -95,7 +95,7 @@ uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) { 
 }
 // hp3 (stage P3 / H2): one SCDC write to the HDMI monitor (TMDS_CONFIG 0x20 or the scrambler offset 2) over DDC3, for the slot's HDMI rate change. The same
 // bounded DC_I2C engine, presentation admission and DDC single-flight flag as hdmiEdidReadNow; n48scdc::write_plan allows only those two offsets on line 3.
-uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {      // 0.1.110: line = the HDMI route's DDC line
+uint32_t hdmiScdcWrite(uint32_t offset, uint32_t value, uint32_t line = 3u) {      // Line = the HDMI route's DDC line
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE)) return N48DR_NO_DEVICE;
     n48dr_plan p;
     if (n48scdc::write_plan_route(line, offset, value, &p) != N48DR_OK) return N48DR_BAD_ARG;

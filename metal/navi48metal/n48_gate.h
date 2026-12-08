@@ -1,4 +1,4 @@
-// n48_gate.h - the pure half of the bundle's load policy outside WindowServer (GPU-apps stage G4, kext 0.0.640; an internal design note section 2 and the G2 review).
+// n48_gate.h - the pure half of the bundle's load policy outside WindowServer (GPU-apps stage G4, kext 0.0.640).
 // No Metal, no IOKit, no I/O: host test test-gate.c compiles this very header and drives the very functions Navi48Device.m calls (n48_admit, n48_pc_open, n48_fallback_ok).
 //
 // Three kinds of process load the bundle (every Metal-enumerating process does):
@@ -31,7 +31,7 @@
 #define N48G_CLASS_OTHER 2
 static inline int n48g_class(int isWs, int allowRoot) { return isWs ? N48G_CLASS_WS : allowRoot ? N48G_CLASS_ROOT : N48G_CLASS_OTHER; }
 
-// 0.0.641 (G4 review HIGH 2): only a process whose EFFECTIVE uid is an ordinary user's (>= 501, the same bound as the kernel's kAppMinUid) is ever probed. A root process without N48M_ALLOW=1 and a
+// (G4 review HIGH 2) only a process whose EFFECTIVE uid is an ordinary user's (>= 501, the same bound as the kernel's kAppMinUid) is ever probed. A root process without N48M_ALLOW=1 and a
 // system daemon (euid < 501, _windowserver's 88 included when it is not named WindowServer) is declined BY CLASS, exactly as in 0.0.632, with no kernel open at all: the probe would otherwise open a real
 // session as root for every Metal-enumerating daemon (stalling WindowServer's exclusive open with the switches off, resetting the seqno as first opener).
 #define N48G_APP_MIN_EUID 501u
@@ -56,7 +56,7 @@ static inline int n48g_kill_declines(int isWs, int state, int ignored) {
 #define N48G_FLAG_ABSENT   (-1)
 #define N48G_FLAG_NONUB    (-2)
 static inline int n48g_ready_declines(int isWs, int flag) { return isWs ? (flag == 0) : (flag != 1); }
-// Metal 118 (16 Nov 2026): by class. An ordinary APPLICATION (N48G_CLASS_OTHER) whose sandbox filters the property is no longer declined here:
+// By class. An ordinary APPLICATION (N48G_CLASS_OTHER) whose sandbox filters the property is no longer declined here:
 // Firefox's GPU process may read only a fixed list of IOKit properties (vendor-id, device-id, IOGLBundleName, MetalPluginName, ...; log:
 // "Firefox GPU Helper deny iokit-get-properties iokit-class:Navi48MetalNub property:Navi48,Ready"), so it never got a device and drew every
 // page with the software renderer. For that class the kernel probe that follows in n48_admit is the authority: Navi48,Ready is 0 exactly when
@@ -70,7 +70,7 @@ static inline int n48g_ready_declines_cls(int cls, int flag) {
 static inline int n48g_autodisarm_declines(int isWs, int flag) { (void)isWs; return flag == 1; }
 
 // ---- which service the N48N connection is opened on (G6, bundle 8) ----
-// A sandboxed application's profile admits user clients only on a service that conforms to IOAccelerator (an internal design note "G6 design"). The accelerator port this bundle was initialised with IS such a
+// A sandboxed application's profile admits user clients only on a service that conforms to IOAccelerator. The accelerator port this bundle was initialised with IS such a
 // service, and the aux kext's Navi48Accelerator hands out the same native client on it. So the APP class (CLASS_OTHER: not WindowServer, not an N48M_ALLOW root tool) probes on THAT port and tells Mesa to open
 // "Navi48Accelerator" (radv_darwin_set_service_class); WindowServer and root tools keep Mesa's default, Navi48Bringup, untouched (no setter call at all).
 #define N48G_SVC_ACCEL        "Navi48Accelerator"
@@ -97,7 +97,7 @@ static inline const char *n48g_mesa_service_for_class(int cls) { return cls == N
 #define N48G_PROBE_HUNG   5
 #define N48G_PROBE_NOTAPP 6
 static inline int n48g_probe_retry(uint32_t openRc, int tries) { return openRc == N48G_KR_EXCLUSIVE && tries < N48G_PROBE_RETRIES; }
-// Metal 131 (apps6): LATE ADMISSION of a freshly installed program. The allow-list service (apps2.py) adds a new application about 0.1 s after it lands in an
+// (apps6) LATE ADMISSION of a freshly installed program. The allow-list service (apps2.py) adds a new application about 0.1 s after it lands in an
 // install folder; a program opened sooner was refused for its whole life. When the kernel REFUSES the open (verdict OPEN, nothing else) and this process's own
 // executable changed (ctime) less than N48G_LATE_FRESH_S ago, the probe is repeated every N48G_LATE_STEP_MS, at most N48G_LATE_TRIES times (0.8 s).
 // An older program is refused at once, exactly as before. Off switch: N48_LATE_OFF_FILE (latched per process).
@@ -165,8 +165,8 @@ static inline int n48g_pcache_save(int cls, int rootSaveEnv) { return cls == N48
 static inline int n48g_fallback_ok(int isWs, int force, int testAsWs, int appAdmitted) { return isWs || force || testAsWs || appAdmitted; }
 
 // ---- the AIR dump directories (0.0.641 safety rules, 0.0.652 / bundle build 6: ONE SUBDIRECTORY PER UID; C1 finding A) ----
-// 0.0.641: /tmp/n48m was created 0700 and used only when owned by the caller. That made it per-BOOT, not per-user: the first uid to create it (WindowServer, uid 88) locked every uid-501 app out of
-// dumping, so an admitted app's spvcache misses stayed magenta for good (an internal design note "G6 compatibility", finding A).
+// /tmp/n48m was created 0700 and used only when owned by the caller. That made it per-BOOT, not per-user: the first uid to create it (WindowServer, uid 88) locked every uid-501 app out of
+// dumping, so an admitted app's spvcache misses stayed magenta for good.
 // Now:  PARENT  /tmp/n48m            a real directory (lstat, never a symlink), mode 01777 (sticky, world-writable: every uid can make its own subdirectory, none can remove another's),
 //                                    owned by root, by the translate daemon's user (N48G_DAEMON_UID) or by the caller. A parent that is OURS (owner == caller) with the wrong mode is repaired to 01777
 //                                    without following links (fchmodat AT_SYMLINK_NOFOLLOW); a parent owned by anyone else with the wrong mode (or a symlink) means: skip dumping.

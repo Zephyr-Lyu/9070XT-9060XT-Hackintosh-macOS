@@ -1,6 +1,6 @@
 //
 //  native_g5_pure.h - the PURE half of GPU-apps stage G5 Stage 1 (kext 0.0.650): an application credit that keeps WindowServer from queuing behind app jobs
-//  (an internal design note, "G5 design" and "G5 Stage 1 build spec"). No kernel header is included: tests/native_g5_test.cpp compiles this file and
+// . No kernel header is included: tests/native_g5_test.cpp compiles this file and
 //  drives the very functions the kext calls (amd/native_s1c.cpp ring_submit_app_g5, n1c_g5_stat; Navi48Bringup.cpp accelExperiment).
 //
 //  DEFAULT OFF: boot-arg navi48-g5=1 (effective only with navi48-multisession=1). OFF, n1c_submit calls ring_submit exactly as 0.0.642 and writes no G5 state.

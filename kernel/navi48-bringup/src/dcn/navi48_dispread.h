@@ -1,5 +1,5 @@
 //
-//  navi48_dispread.h - build 0.0.622 (multi-monitor track, stage M1: READ-ONLY instruments; an internal design note, stage M1 and sections 2 / 5).
+//  navi48_dispread.h - build 0.0.622 (multi-monitor track, stage M1: READ-ONLY instruments).
 //
 //  The pure half of three accel verbs, shared (one source of truth) by the kext (dcn/navi48_dispread_flow.h + the glue at the end of dcn/navi48_dcn.cpp), the CLI
 //  (tools/pc/navi48test.c includes this very file) and the host test (tests/native_dispread_test.cpp). Plain C99 + C++17: no kernel header, no libc beyond stdint.
@@ -14,7 +14,7 @@
 //    95  dmubsend <slotspec>      (0.0.625, stage M2/M3) appends ONE allowlisted command to the DMUB inbox1 ring and waits for it (dcn/navi48_dmubcmd.h). 96 dmubmode, 97 dmubctx: the mode block / marker writes.
 //                                 All three are behind boot-arg navi48-dmubcmd=1 (default OFF).
 //
-//    99  scdcread <line> <off> [len]   (0.0.633) READ-ONLY SCDC status read from the HDMI sink (slave 0x54) over the same DC_I2C engine and the same containment as ddcread: lines 2 / 3 only, offsets
+//    99  scdcread <line> <off> [len] READ-ONLY SCDC status read from the HDMI sink (slave 0x54) over the same DC_I2C engine and the same containment as ddcread: lines 2 / 3 only, offsets
 //                                 0x00..0x5F only, 1..16 bytes; the only bus write is the 1-byte register offset. Tells us, unattended, whether the sink locks onto our TMDS (offset 0x40 Status_Flags_0).
 //
 //    93 (0.0.634, stage M4a): dispcensus pages 10..42 = the PLANE census (page 10: the nine DP-watch registers; pages 11..42: DCHUBBUB / DPPCLK / DCN_VM_FAULT / HUBPREQ0-2 VM / the full HUBP0, HUBPREQ0, HUBPRET0 and DPP0
@@ -257,7 +257,7 @@ static inline int n48dr_ddc_arg_ok(uint64_t arg)
 }
 static inline uint64_t n48dr_ddc_arg(uint32_t line, uint32_t block, uint32_t page) { return (uint64_t)block | ((uint64_t)line << 8) | ((uint64_t)page << 16); }
 
-// ---- scdcread (0.0.633) -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// ---- scdcread -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // The HDMI 2.0 Status and Control Data Channel lives at I2C slave 0x54 (Linux dc_hdmi_types.h HDMI_SCDC_ADDRESS). The HF-VSDB of the monitor B SINK-C' EDID says SCDC is present (notes/logs/runs/m1-622/ddc.txt line 3 block 1).
 // scdcread contract: lines 2 and 3 ONLY (as ddcread); offsets 0x00..0x5F ONLY with off + len <= 0x60 (the sink version, TMDS config, scrambler status, status flags and the character error counters live there;
 // nothing above 0x5F is ever addressed); 1..16 bytes. The ONLY bus write is the 1-byte register offset to address 0x54 (bus byte 0xA8); then a repeated-start read from 0xA9 (STOP after it). Nothing is ever
@@ -459,7 +459,7 @@ static inline void n48dr_pack_regs(uint64_t *v, unsigned firstSlot, const uint32
 }
 
 // ---- region4read (0.0.624, multi-monitor stage M1.5) --------------------------------------------------------------------------------------------------------------------------------------
-// The DMUB's REGION4 window is the VRAM the firmware's ring and display service live in (an internal design note, "M1 result: the DMUB dialect"): the ring at +0x0..0x2000, the VBIOS ring state
+// The DMUB's REGION4 window is the VRAM the firmware's ring and display service live in: the ring at +0x0..0x2000, the VBIOS ring state
 // +0x3100..0x3124, the mode block +0x4c00.., the four display contexts +0x6000..0x7fff. The verb reads ONLY inside the first 64 KiB of it, at most 64 dwords per call, READ-ONLY.
 // Argument (one scalar): offset | dwords << 32 | page << 40 (offset a 4-byte aligned window offset, dwords 1..64, nothing above bit 47). A call returns 22 dwords per page, so page 0 does the VRAM read
 // (and stores the dwords) and page 1 / 2 return the stored rest, with no VRAM access, exactly as ddcread's page 1 does.
@@ -535,7 +535,7 @@ static const struct n48dr_reg n48dr_census[N48DR_CENSUS_COUNT] = {
     { "DP_DTO2_PHASE", 1, 0x0089 }, { "DP_DTO2_MODULO", 1, 0x008a }, { "DP_DTO3_PHASE", 1, 0x008d }, { "DP_DTO3_MODULO", 1, 0x008e },
 };
 
-// ---- the M4a pages (0.0.628, multi-monitor stage M4a; an internal design note "M4 design") -------------------------------------------------------------------------------------------
+// ---- the M4a pages (0.0.628, multi-monitor stage M4a) -------------------------------------------------------------------------------------------
 // READ-ONLY census of the clock and PHY state HDMI bring-up depends on, pages 2..7: the DCCG clock-source registers (PIXEL_RATE_CNTL incl. the OTGn_DIO_ERROR_COUNT field [27:16] of
 // OTGn_PIXEL_RATE_CNTL - there is no separate DIO_ERROR_COUNT register in dcn_4_1_0_offset.h, so the page that reads PIXEL_RATE_CNTL reads it - PHYPLL_PIXEL_RATE_CNTL, OTG_PIXEL_RATE_DIV, DP_DTO0..3 PHASE / MODULO,
 // SYMCLKA..E_CLOCK_ENABLE, PHYA..ESYMCLK_CLOCK_CNTL), DIG0..3 FE / BE (CNTL, CLK_CNTL, FE_EN_CNTL, STREAM_MAPPER_CONTROL) and the whole RDPCSTX1 / RDPCSTX2 PHY blocks (PHY_CNTL0..17, FUSE, SRAM_CNTL, CNTL, CLOCK_CNTL, ...)
@@ -612,7 +612,7 @@ static const struct n48dr_reg n48dr_census2[N48DR_CENSUS2_COUNT] = {
     { "RDPCSTX2_RDPCSTX_PHY_CNTL16", 2, 0x2b09 }, { "RDPCSTX2_RDPCSTX_PHY_CNTL17", 2, 0x2b0a }, { "RDPCSTX2_RDPCSTX_DEBUG_CONFIG2", 2, 0x2b0b },
     { "RDPCSTX2_RDPCS_CNTL3", 2, 0x2b0c }, { "RDPCSTX2_RDPCS_TX_PLL_UPDATE_ADDR_OVRRD", 2, 0x2b0d }, { "RDPCSTX2_RDPCS_TX_PLL_UPDATE_DATA_OVRRD", 2, 0x2b0e },
 };
-// ---- the M4c pages (0.0.630, multi-monitor stage M4c; an internal design note "M4b analysis" section 3, "Readable substitutes") ---------------------------------------------------------------
+// ---- the M4c pages (0.0.630, multi-monitor stage M4c) ---------------------------------------------------------------
 // Pages 8 and 9, READS ONLY: the registers that stand in for the RDPCSTX block (which reads all ones) plus OTG0 / OTG1's clock, status and lock state. Page 8 = entries 0..22, page 9 = entries 23..24.
 // Every offset and BASE_IDX is dcn_4_1_0_offset.h's (checked by tests/native_dispread_test.cpp against re/linux-dc).
 static const struct n48dr_reg n48dr_census3[N48DR_CENSUS3_COUNT] = {
@@ -629,7 +629,7 @@ static const struct n48dr_reg n48dr_census3[N48DR_CENSUS3_COUNT] = {
     /* ---- page 9 starts here (index 23) ---- */
     { "OTG0_OTG_UPDATE_LOCK", 2, 0x1b5b }, { "OTG1_OTG_UPDATE_LOCK", 2, 0x1bdb },
 };
-// ---- the M4a plane census (0.0.634, multi-monitor stage M4a; an internal design note "Plane design", M4a) ---------------------------------------------------------------------------------------
+// ---- the M4a plane census (0.0.634, multi-monitor stage M4a) ---------------------------------------------------------------------------------------
 // READS ONLY, like every table above (the census environment has no write member). Every name, BASE_IDX and offset is dcn_4_1_0_offset.h's (tests/native_dispread_test.cpp re-reads the header for each entry).
 // Page 10 (n48dr_census4) is the DP WATCH: the nine registers of the live DP pipe that `disp2` and `dmubsend` compare before / after (dcn/navi48_disp2.h n48d2_dpx_regs; the CLI reads this very page).
 static const struct n48dr_reg n48dr_census4[N48DR_CENSUS4_COUNT] = {

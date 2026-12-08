@@ -1,4 +1,4 @@
-// ws_ident.h — WHICH GPU ADDRESS SPACE IS WINDOWSERVER'S: identity by the OWNER of its VM context (0.0.362).
+// ws_ident.h — WHICH GPU ADDRESS SPACE IS WINDOWSERVER'S: identity by the OWNER of its VM context.
 // Pure C, host-tested by tests/ws_ident_test.cpp (with planted defects); the kext compiles the SAME header.
 //
 // THE DEFECT THIS REPLACES (hp3): every GFX safety path took "VMID 2" to mean "WindowServer". It does not. GPU

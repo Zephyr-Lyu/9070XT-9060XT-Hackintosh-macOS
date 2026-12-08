@@ -10,21 +10,21 @@
 #include "AppleHardwareHook.hpp"
 #include "Navi48Ttl.hpp"
 #include "shadercache.h"
-#include "gfx_subst_caps.h"   // build 0.0.484 (GLASS.md Q2 K1): kScMaxSubstBytes, with the recognition side's K2
-#include "gfx_rv92.h"         // build 0.0.536 (switch 92): which RectPosTexFast_VS image the residency copy writes
+#include "gfx_subst_caps.h"   // (GLASS.md Q2 K1) kScMaxSubstBytes, with the recognition side's K2
+#include "gfx_rv92.h"         // (switch 92) which RectPosTexFast_VS image the residency copy writes
 #include "pairing_policy.h"
 #include "sc_census.h"
 #include <sys/proc.h>
 #include <IOKit/IOKitKeys.h>
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
-#include <kern/thread.h>          // build 0.0.495: current_thread() keys the in-copy substitution slot
+#include <kern/thread.h>          // current_thread() keys the in-copy substitution slot
 #include <IOKit/IOUserClient.h>
 #include "scanout_copy.h"
-#include "fastcopy.h"         // build 0.0.496: switch 63, the residency copy through SDMA (chunk plan, result word)
-#include "hybrid_policy.h"    // build 0.0.503 (HYBRID.md H1): switch 68, who may open the accelerator (slot 239)
-#include <sys/kauth.h>        // build 0.0.503: kauth_getuid, the caller's uid for the hybrid policy
-#include <kern/task.h>        // build 0.0.503: current_task, compared with newUserClient's owner (counted only)
+#include "fastcopy.h"         // Switch 63, the residency copy through SDMA (chunk plan, result word)
+#include "hybrid_policy.h"    // (HYBRID.md H1) switch 68, who may open the accelerator (slot 239)
+#include <sys/kauth.h>        // kauth_getuid, the caller's uid for the hybrid policy
+#include <kern/task.h>        // current_task, compared with newUserClient's owner (counted only)
 
 #define PEERLOG(fmt, ...) ::amdgpu::n48_logf("Navi48AccelPeer: " fmt "\n", ##__VA_ARGS__)
 
@@ -34,7 +34,7 @@ OSDefineMetaClassAndStructors(Navi48AccelPeer, IOService)
 // SpecialAMDKey request the accelerator never makes.
 static Navi48AccelPeer *gPeer { nullptr };
 
-// 0.0.267: the display-pairing stamp is OPT-IN. The decision is taken
+// The display-pairing stamp is OPT-IN. The decision is taken
 // once per boot at kReqAccelStarted from the boot-arg and the `pairing` verb's request
 // (pairing_policy.h); these record it for the verb to report and to refuse late enables.
 static IOLock   *gPairingLock      { nullptr };
@@ -71,7 +71,7 @@ enum : uint32_t {
     kReqDfCstate         = 0x1d,  // GFX10Hardware enable/disable/isEnabled/querySupported
 };
 
-// 0.0.368: RULE E1's ring-generation evidence - every reset-and-replay bracket Apple opened this boot.
+// RULE E1's ring-generation evidence - every reset-and-replay bracket Apple opened this boot.
 // See Navi48AccelPeer.hpp for why this is the sound reading of "the ring has been through a reset since boot".
 static volatile uint64_t gPeerResetReplayKeys = 0;
 uint64_t navi48_peer_reset_replay_keys(void) { return gPeerResetReplayKeys; }
@@ -103,7 +103,7 @@ IOService *Navi48AccelPeer::probe(IOService *provider, SInt32 *score) {
 bool Navi48AccelPeer::start(IOService *provider) {
     gPeer = this;
     if (!super::start(provider)) return false;
-    // 0.0.267: serialises the pairing decision/stamp (Apple's accelerator-start
+    // Serialises the pairing decision/stamp (Apple's accelerator-start
     // thread) against the `pairing` verb (a user-client thread). Allocated once and never
     // freed: the verb may be running when stop() is, and a freed lock would be worse than
     // a few bytes kept for the life of the kernel.
@@ -201,7 +201,7 @@ static constexpr unsigned  kResVtableSlots    = 111;
 static constexpr unsigned  kAccelNewResourceSlot = 334;    // byte 0xa70
 
 static void   **gAccelVt { nullptr };
-static void    *gAccelObj { nullptr };   // 0.0.272: the accelerator gAccelVt belongs to
+static void    *gAccelObj { nullptr };   // The accelerator gAccelVt belongs to
 static uint32_t gStopCalls { 0 };
 
 // The replacement. stop() returns void.
@@ -215,7 +215,7 @@ static void hook_accel_stop(void * /*self*/, void * /*provider*/) {
 
 static bool     gSkipPageCopy { false };   // set by boot-arg navi48-skip-pagecopy=1
 static uint32_t gSkippedCopies { 0 };
-static uint32_t gInspectedCopies { 0 };    // 0.0.201: the observer's own budget
+static uint32_t gInspectedCopies { 0 };    // The observer's own budget
 static void   **gResOrigVt { nullptr };
 static void   **gResCopyVt { nullptr };
 typedef void *(*NewResourceFn)(void *);
@@ -229,7 +229,7 @@ static NewResourceFn gOrigNewResource { nullptr };
 //
 // Destination: memory->vtable[0x158] is AMDRadeonX6000_AMDAccelVidMemory::
 // getPhysicalSegment (0xbdf6c3e, exact-address guard), which returns a 0-based VRAM
-// address (: offset 0xfb00 -> 0x1000fb00, span 0xa500). Source (0.0.201): not
+// address (: offset 0xfb00 -> 0x1000fb00, span 0xa500). Source: not
 // IOAccelSysMemory::getPhysicalSegment, whose DMA walk failed in upload-03 and
 // handed back its 0xAAAA... sentinel, but the backing's own
 // IOMemoryDescriptor (backing_descriptor below).
@@ -359,7 +359,7 @@ static void inspect_pagecopy(void *self, void *dst, void *src) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.201 — the residency copy for pageTexture(toVram), armed per boot by
+// The residency copy for pageTexture(toVram), armed per boot by
 // `accel pagecopy 1`. Unarmed, the hook below behaves exactly as 0.0.200.
 // ---------------------------------------------------------------------------
 // Apple's pageTexture (0xbdd5df6) returns early when the resource's residency masks
@@ -424,9 +424,9 @@ static constexpr uintptr_t kStaticHwCfgFn[3]   = { 0x0be531e6ULL, 0x0be33018ULL,
 // kinds); gRpEverRetiled256bd covers mode 2 (set ONLY by the 256B_D kind, itself only reachable under switch 46) - so
 // with switch 46 OFF, gRpEverRetiled256bd can never become 1 and the page-out check reduces to exactly 0.0.449's.
 static uint32_t gRpEverRetiled4kbdx { 0 }, gRpEverRetiled256bd { 0 };   // sticky for the boot: page-out symmetry
-// build 0.0.492: mode 27 (ADDR_SW_64KB_R_X), set ONLY by a switch-59 backing-sourced copy of such a resource (the wallpaper).
+// Mode 27 (ADDR_SW_64KB_R_X), set ONLY by a switch-59 backing-sourced copy of such a resource (the wallpaper).
 static uint32_t gRpEverRetiled64krx { 0 };
-// build 0.0.493 (ws_resprov.h section 7f): every resource a switch-59 KNOWN-ASSET conversion was prepared for, remembered
+// (ws_resprov.h section 7f) every resource a switch-59 KNOWN-ASSET conversion was prepared for, remembered
 // before its first byte is written (a full table refuses the conversion). Its page-outs are REFUSED (the per-mode flags above cannot
 // see it: its swizzle dword says mode 0). gRpKnownAny = at least one was added (0 unless switch 59 converted a known asset).
 static constexpr uint32_t kRpKnownRes = 16u;
@@ -520,7 +520,7 @@ static uint32_t rp_pageout_swz_dword(const char *r) {
                                                   // unreadable one).
     return n48_rp_swz_dword(&s);
 }
-// build 0.0.492: the page-out symmetry check over all three flags, noinline (hook_page_texture's frame is at its cap): the
+// The page-out symmetry check over all three flags, noinline (hook_page_texture's frame is at its cap): the
 // SAME dword read once, then 0.0.451's n48_rp_pageout_refuse exactly, OR the mode-27 flag (0 unless switch 59 wrote such a resource).
 static int __attribute__((noinline)) rp_pageout_refused(const char *r) {
     const uint32_t d = rp_pageout_swz_dword(r);
@@ -552,7 +552,7 @@ static n48_rp_shape resource_shape(const char *r, const char **cfgWhy) {
     return s;
 }
 // Two buffers of the resource's size, freed on every exit (the gfx10 re-tiles), or the backing-sourced copy's STREAM.
-// build 0.0.492: the 0.0.486 fields `nd` / `kind` (a whole gfx12 image in `dst`, at most 1 MiB) became `ls`, the heap-held
+// The 0.0.486 fields `nd` / `kind` (a whole gfx12 image in `dst`, at most 1 MiB) became `ls`, the heap-held
 // stream of the backing-sourced copy (RpLinStream below: the plan, its two chunk buffers of at most N48_RP_MAX_BYTES each, and
 // the chunk now held); `lin` bit 0 = switch 59 is ON and this copy's record says the backing is LINEAR, so the gfx10 re-tiles must
 // refuse it (ws_resprov.h n48_rp_lin_blocks_old). Same 32 bytes as 0.0.491's struct (`n` <= N48_RP_MAX_BYTES fits 32 bits: the
@@ -561,9 +561,9 @@ struct RpLinStream;
 static void rp_lin_stream_free(RpLinStream *ls);
 struct RtBufs {
     uint32_t *src { nullptr }, *dst { nullptr };
-    RpLinStream *ls { nullptr };   // build 0.0.492: non-null = the backing-sourced copy was prepared (switch 59 ON, check OK)
+    RpLinStream *ls { nullptr };   // Non-null = the backing-sourced copy was prepared (switch 59 ON, check OK)
     uint32_t n { 0 };              // src/dst size (the gfx10 re-tiles only)
-    // build 0.0.492: bit 0 (N48_RT_LINBLK) = the gfx10 re-tiles must refuse this copy (linear backing, 59 ON); bits [31:1] = the
+    // Bit 0 (N48_RT_LINBLK) = the gfx10 re-tiles must refuse this copy (linear backing, 59 ON); bits [31:1] = the
     // prepared gfx12 length (a whole number of 256-byte blocks, <= N48_RP_LIN_MAX_TOTAL = 64 MiB, so bit 0 is always free; 0 = no
     // stream). One word, read like 0.0.486's rt.nd, so the inlined copy keeps no new 64-bit value live across its calls.
     uint32_t lin { 0 };
@@ -575,7 +575,7 @@ static_assert(sizeof(RtBufs) == 32, "build 0.0.492: RtBufs lives in hook_page_te
 static_assert(N48_RP_LIN_MAX_TOTAL == kCopyMaxBytes, "ws_resprov.h's total bound is the copy's own (kCopyMaxBytes)");
 
 // ---------------------------------------------------------------------------
-// build 0.0.486 (an internal design note Q6) - THE BACKING-SOURCED COPY (ws_resprov.h section 6), GENERALISED AND
+// THE BACKING-SOURCED COPY (ws_resprov.h section 6), GENERALISED AND
 // STREAMED BY build 0.0.492.
 // ---------------------------------------------------------------------------
 // Called by residency_copy_to_vram ONLY while n48::hw_resprov_on() (switch 11 with the descriptor path), BEFORE its pre-flight,
@@ -608,7 +608,7 @@ struct RpLinStream {
     uint32_t srcCap, dstCap;
     uint64_t lo, hi;               // the gfx12 bytes [lo, hi) now in dst; hi == 0: nothing converted yet
     uint32_t w, h;
-    // build 0.0.493: known = row + 1 of a KNOWN-ASSET conversion (ws_resprov.h section 7), 0 otherwise. Such a stream holds the
+    // Known = row + 1 of a KNOWN-ASSET conversion (ws_resprov.h section 7), 0 otherwise. Such a stream holds the
     // WHOLE gfx12 image in dst from the start ([lo, hi) = [0, g12Bytes)), so rp_lin_fetch never reads or converts a chunk for it
     // (its plan has no chunk geometry: a fetch outside [lo, hi) fails closed). res = the resource, for the one log line.
     uint32_t known, pad;
@@ -641,7 +641,7 @@ static int __attribute__((noinline)) rp_lin_fetch(RpLinStream *ls, uint64_t off,
     return 1;
 }
 // The write loop's source for a re-tiled copy (hook_page_texture's frame is at its cap: one call, no new live value there).
-// build 0.0.493 - A KNOWN-ASSET ROW FOR NIBBLE-4 TILED IMAGES (ws_resprov.h section 7; switch 59, DEFAULT OFF).
+// A KNOWN-ASSET ROW FOR NIBBLE-4 TILED IMAGES (ws_resprov.h section 7; switch 59, DEFAULT OFF).
 // Called by rp_lin_prepare for a nibble-4 copy (pageTextureWithMemcpy), and nothing else. Switch 59 OFF: returns at once, reading
 // nothing (0.0.492 returned 0 for nibble 4 at the same point). ON, in this order - each step a refusal that keeps the plain copy:
 //   FACTS  the resource's own fields against a row (n48_rp_known_row_for); no row = silent return, nothing read from the backing;
@@ -714,7 +714,7 @@ static int __attribute__((noinline)) rp_retile_bytes(RtBufs *rt, uint64_t off, u
 }
 static constexpr uint64_t kRpBkLines = 128ull;
 static uint64_t gRpBkN { 0ull };
-// build 0.0.492: step 0's non-zero-byte count over the source extent [from, to) of the backing, through one 64 KiB heap
+// Step 0's non-zero-byte count over the source extent [from, to) of the backing, through one 64 KiB heap
 // buffer. 0 = not counted (allocation, a short read, or an extent past the descriptor).
 static int __attribute__((noinline)) rp_step0_count(IOMemoryDescriptor *md, uint64_t mdLen, uint64_t from, uint64_t to, uint64_t *nz) {
     static constexpr uint32_t kBuf = 64u * 1024u;
@@ -808,7 +808,7 @@ static void __attribute__((noinline)) rp_step0_log(const char *r, const char *re
 static uint64_t __attribute__((noinline)) rp_lin_prepare(const char *r, IOMemoryDescriptor *md, uint64_t srcLen, uint64_t dstLen,
                                                          RtBufs *rt) {
     const unsigned nibble = (*reinterpret_cast<const uint32_t *>(r + 0x1b4) >> 26) & 0xfu;
-    if (nibble == 4u) return rp_known_prepare(r, md, rt);   // build 0.0.493: the known-asset rows (switch 59 OFF: returns 0)
+    if (nibble == 4u) return rp_known_prepare(r, md, rt);   // The known-asset rows (switch 59 OFF: returns 0)
     if (nibble != 0u && nibble != 1u && nibble != 7u && nibble != 8u) return 0ull;   // not a texture flavour: nothing read
     n48_rp_lin_in in {};
     in.nibble = nibble;
@@ -838,7 +838,7 @@ static uint64_t __attribute__((noinline)) rp_lin_prepare(const char *r, IOMemory
     }
     in.srcLen = srcLen; in.mdLen = mdLen; in.dstLen = dstLen;
     n48_rp_lin_plan p {};
-    const uint32_t why = rp_lin_check_ool(&in, &p);   // build 0.0.492: out of line (this frame stays 0.0.491's size)
+    const uint32_t why = rp_lin_check_ool(&in, &p);   // Out of line (this frame stays 0.0.491's size)
     const bool sw = n48::hw_resprov_lin_on();
     // build 0.0.492 item 3: switch 59 ON and a LINEAR backing - the gfx10 re-tiles refuse this copy, whatever the check says.
     rt->lin = n48_rp_lin_blocks_old(sw ? 1u : 0u, nibble, in.recOk, in.swzBk) ? N48_RT_LINBLK : 0u;
@@ -848,14 +848,14 @@ static uint64_t __attribute__((noinline)) rp_lin_prepare(const char *r, IOMemory
     // The two helpers are called one after the other, never nested: the deepest stack is this frame plus the larger of the two.
     if (serial <= kRpBkLines) {
         rp_step0_log(r, rec, &in, md, mdLen, backingOffset, dstLen, srcLen, bytes, why, sw, serial);
-        rp_step0_mid(&in, md, mdLen, backingOffset, serial);   // build 0.0.492: middle row, non-zero count
+        rp_step0_mid(&in, md, mdLen, backingOffset, serial);   // Middle row, non-zero count
     }
     if (!n48_rp_lin_take(why, sw ? 1u : 0u)) return 0ull;   // switch 59 off, or any refusal: today's copy, nothing more read
     // STEP 1: every bound was proven by n48_rp_lin_check above; n48_rp_lin_chunk / n48_rp_lin_band re-check each chunk's.
     n48::hw_resprov_lin_note(N48_RP_LINEV_PLANNED);
     return rp_lin_stream_make(&p, md, backingOffset, in.w, in.h, serial, r, rt);
 }
-// build 0.0.492: the copy-side pieces of the backing-sourced copy that residency_copy_to_vram (inlined into hook_page_texture,
+// The copy-side pieces of the backing-sourced copy that residency_copy_to_vram (inlined into hook_page_texture,
 // whose frame is at its cap) would otherwise inline - each noinline, each touching only its arguments and the boot-lived statics.
 static void __attribute__((noinline)) rp_lin_old_blocked(const void *self, const RpLinStream *ls) {
     n48::hw_resprov_lin_note(N48_RP_LINEV_OLDBLK);
@@ -866,7 +866,7 @@ static void __attribute__((noinline)) rp_lin_old_blocked(const void *self, const
 // The page-out flag of the VRAM side's own mode (n48_rp_lin_check admits only 2, 22, 27), set before the first write; returns the
 // gfx12 mode the copy writes (the ledger's rc.mode).
 static uint32_t __attribute__((noinline)) rp_lin_mark_pageout(const RpLinStream *ls) {
-    if (ls->known) return ls->p.g12Mode;   // build 0.0.493: remembered per resource in rp_known_prepare, before this point
+    if (ls->known) return ls->p.g12Mode;   // Remembered per resource in rp_known_prepare, before this point
     if (ls->p.g10Mode == N48_RP_G10_256B_D) gRpEverRetiled256bd = 1;
     else if (ls->p.g10Mode == 27u) gRpEverRetiled64krx = 1;
     else gRpEverRetiled4kbdx = 1;
@@ -879,7 +879,7 @@ static const char *__attribute__((noinline)) rp_retile_suffix(const RpLinStream 
 // A backing-sourced entry: its image's width and height (the ask matches the T# against them) and the format pairing's element size.
 static void __attribute__((noinline)) rp_lin_fill_copy(n48_rp_copy *rc, const RpLinStream *ls) {
     rc->lin = 1u; rc->w = ls->w; rc->h = ls->h; rc->elemBytes = ls->p.bpe;
-    if (ls->known) {   // build 0.0.493: a known-asset conversion names its row (n48_rp_record checks it against the row)
+    if (ls->known) {   // A known-asset conversion names its row (n48_rp_record checks it against the row)
         rc->lin = N48_RP_LIN_KNOWN0 + ls->known - 1u;
         n48::hw_resprov_lin_note(N48_RP_LINEV_KNOWN);
         PEERLOG(N48_RP_KNOWN_FMT, N48_RP_KNOWN_ARGS(ls->known - 1u, ls->res, rc->compared, rc->mismatched));
@@ -889,7 +889,7 @@ static void __attribute__((noinline)) rp_lin_fill_copy(n48_rp_copy *rc, const Rp
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.204 — `kernsub` (action 46): substitute a gfx1201 blit kernel for Apple's
+// `kernsub` (action 46): substitute a gfx1201 blit kernel for Apple's
 // Navi21 one . Apple's blit IB programs COMPUTE_PGM_LO/HI,
 // RSRC1/2/3, the two V#s in USER_DATA_0-7 and DISPATCH_DIRECT itself and never
 // changes (section 309/317); only the CODE BYTES at VA 0x400017b00 (VRAM
@@ -922,7 +922,7 @@ static uint64_t apple_blit_fnv(const uint32_t *d) {
 }
 static constexpr uint64_t kBlitShaderOffset = 0xfb00; // shader VA minus resource VA (section 311)
 
-// 0.0.206 — the substitutable kernels, indexed by `kernsub <mode>`. Modes 2 and 3
+// The substitutable kernels, indexed by `kernsub <mode>`. Modes 2 and 3
 // are INSTRUMENTS (rule 43): they write id registers into blit2's destination page
 // and copy nothing . Apple's slot at +0xfb00 is 64 dwords: its
 // 8-dword kernel, then 56 zero dwords, then the next kernel at +0xfc00 (r30's
@@ -936,7 +936,7 @@ static const SubKernel kSubKernels[5] = {
       "blit_diag_gfx1201", "DIAGNOSTIC kernel (INSTRUMENT: records A+B into the destination page, copies nothing)" },
     { fw_shader_blit_diagmin_gfx1201, &fw_shader_blit_diagmin_gfx1201_size,
       "blit_diagmin_gfx1201", "MINIMAL DIAGNOSTIC kernel (INSTRUMENT: record A only, copies nothing)" },
-    // 0.0.207 : the copy with raw 128-bit load/store at a BYTE
+    // The copy with raw 128-bit load/store at a BYTE
     // offset (offen, index x 16), so no V# record size and no format apply.
     { fw_shader_blit_copy_offen_gfx1201, &fw_shader_blit_copy_offen_gfx1201_size,
       "blit_copy_offen_gfx1201", "copy kernel by byte offset (raw b128, offen)" },
@@ -988,7 +988,7 @@ static uint32_t substitute_blit_kernel_at(uint64_t vramAt, uint32_t mode, uint32
     for (uint32_t i = 8; i < nd; i++) if (cur[i] != 0)                   { *reason = 3; return 0; }
     uint32_t buf[kSubMaxDwords];
     for (uint32_t i = 0; i < nd; i++) buf[i] = k[i];
-    if (gN48Sk82On) navi48_sk82_taint_mine();   // build 0.0.527 (SKIP82.md item 5): kernsub writes inside the copy's scope
+    if (gN48Sk82On) navi48_sk82_taint_mine();   // (SKIP82.md item 5) kernsub writes inside the copy's scope
     if (!navi48_vram_write_mm(vramAt, buf, nd)) { *reason = 4; return 0; }
     uint32_t back[kSubMaxDwords] = { 0 };
     if (!navi48_vram_read_mm(vramAt, back, nd)) { *reason = 4; return 0; }
@@ -1003,7 +1003,7 @@ static uint32_t substitute_blit_kernel_at(uint64_t vramAt, uint32_t mode, uint32
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.239 — MILESTONE 3 step 2: the hash-keyed shader cache at the residency copy
+// MILESTONE 3 step 2: the hash-keyed shader cache at the residency copy
 // ---------------------------------------------------------------------------
 //
 // `kernsub` above substitutes ONE kernel, recognised by an exact byte compare against
@@ -1046,11 +1046,11 @@ static struct {
     uint64_t lastAt, lastOff, lastBytes, dupSkipped, readFails;
     int32_t  openStatus, lastRefusal;
 } gScSt {};
-// 0.0.437 — THE FLAG residency_copy_to_vram READS. shadercache_scan_resource/shadercache_hit
+// THE FLAG residency_copy_to_vram READS. shadercache_scan_resource/shadercache_hit
 // run INSIDE residency_copy_to_vram's own Navi48CopyScope (the call site is below, after that scope is opened);
 // "did this scan leave a partial write or an unstuck mismatch behind" is carried back to the copier through
 // ScCtx (per-call state, below) and shadercache_scan_resource's own out-parameters, never a file-scope flag.
-// 0.0.438 (ScCtx FLAGS FIX): these used to be file-scope globals, set inside shadercache_hit and read
+// (ScCtx FLAGS FIX) these used to be file-scope globals, set inside shadercache_hit and read
 // immediately after shadercache_scan_resource's call returned. Two residency copies running on different pageon
 // threads at once (residency_copy_to_vram takes no lock of its own; only the MM window does) could interleave
 // their scans and CLEAR each other's flag before its own owning call ever read it - one copy's real partial write
@@ -1061,7 +1061,7 @@ static struct {
 // header itself dictates so a shader straddling a window boundary is still compared
 // in full. Both buffers are file-scope: this runs on Apple's pageon thread.
 static constexpr uint32_t kScWindowBytes    = 64u * 1024u;
-// build 0.0.484 (an internal design note Q2 K1): 2048 -> 5376 (gfx_subst_caps.h's N48_SC_MAX_SUBST_BYTES). sc_subst_render
+// 2048 -> 5376 (gfx_subst_caps.h's N48_SC_MAX_SUBST_BYTES). sc_subst_render
 // below writes max(our image, Apple's program) bytes and refuses SC_E_CAPACITY when `sizeof gScOut` is smaller, so at 2048 a
 // glass_background_lph value (5084/5076 B of code in Apple's 5376-byte allocation, rendered to 5376 B) could never be
 // substituted at all, whatever the blob held. gScOut stays a file-scope static (.bss 2 KiB -> 5.25 KiB; nothing on the
@@ -1080,7 +1080,7 @@ static uint8_t gScOut[kScMaxSubstBytes];
 // looks at gScWin, which the scan already filled with Apple's own bytes. Bounded three ways
 // (rule 72): 256 unique fingerprints, a 0x1000-dword extent, and resources above 4 MiB are
 // skipped and COUNTED, because a texture of junk would otherwise cost seconds in pageon.
-// 0.0.269: test A REACHED the 256-key cap with 241 programs beyond it and two
+// Test A REACHED the 256-key cap with 241 programs beyond it and two
 // resources never fingerprinted. The key table is now 4096; the LOG keeps the first
 // kCensusMaxLines new fingerprints verbatim and then every kCensusSampleEvery-th one as a
 // SAMPLE, so the log cannot be flooded and what is counted past the line cap is still witnessed.
@@ -1090,13 +1090,13 @@ static constexpr unsigned kCensusSampleEvery  = 16u;
 static constexpr uint32_t kCensusMaxDwords    = 0x1000u;
 static constexpr uint64_t kCensusMaxResBytes  = 4ull * 1024u * 1024u;
 struct CensusRec { uint64_t key; uint32_t dwords; uint32_t seen; uint8_t ws; };
-// 0.0.275 (test A with liveness): every fingerprint WindowServer makes resident is logged verbatim, never
+// (test A with liveness) every fingerprint WindowServer makes resident is logged verbatim, never
 // sampled - a new key, or a key another process made resident first ("ALSO from") - so its lines are the work list.
 static uint32_t gCensusWsLines = 0, gCensusWsKeys = 0;
 static CensusRec gCensus[kCensusMaxKeys];
 static unsigned  gCensusN = 0;
 static uint64_t  gCensusPrograms = 0, gCensusOverflow = 0, gCensusSkippedRes = 0, gCensusResources = 0;
-static uint64_t  gCensusUnlogged = 0;   // 0.0.269: new fingerprints past the line cap that were NOT sampled
+static uint64_t  gCensusUnlogged = 0;   // New fingerprints past the line cap that were NOT sampled
 struct CensusCtx { uint64_t resBytes; int pid; char name[32]; uint32_t programs, fresh; };
 
 static const char *census_miss_name(uint32_t r) {
@@ -1173,7 +1173,7 @@ struct ScCtx {
     uint64_t      winBase;
     uint64_t      done[kScMaxPerResource];
     uint32_t      nDone;
-    // 0.0.438 (ScCtx FLAGS FIX): per-call state, not file-scope - see the comment on the old
+    // (ScCtx FLAGS FIX) per-call state, not file-scope - see the comment on the old
     // gScPartialWrite/gScMismatch globals above. Zero-initialised by `ScCtx ctx {};` at shadercache_scan_resource's
     // own entry; set only inside shadercache_hit's PARTIAL WRITE / mismatch paths, never cleared mid-scan, so a
     // later successful substitution in the SAME resource can never paper over an earlier one's damage.
@@ -1197,7 +1197,7 @@ static int shadercache_hit(void *vctx, size_t off, const sc_match *m) {
                 nm ? nm : "?", (unsigned long long)m->key);
         return 0;
     }
-    // 0.0.244: this is now a CONTROL, not the mechanism. sc_scan_window gives each
+    // This is now a CONTROL, not the mechanism. sc_scan_window gives each
     // window exclusive ownership of its starts and carries a resource-wide cursor over
     // the boundary, so the library no longer offers the same slot twice - and it skips a
     // matched span whether or not this callback substituted it, which is exactly the
@@ -1222,7 +1222,7 @@ static int shadercache_hit(void *vctx, size_t off, const sc_match *m) {
         return 0;
     }
     uint32_t nb = 0;
-    // build 0.0.536 (switch 92, gfx_rv92.h): the image written - today's (OFF, and every other key), or ON the blob's v3
+    // (switch 92, gfx_rv92.h) the image written - today's (OFF, and every other key), or ON the blob's v3
     // alternative of RectPosTexFast_VS. `m` stays the verified match for everything else below (name, key, capacity).
     sc_match alt92; uint32_t why92 = N48_RV92_OLD;
     const sc_match *use92 = n48_rv92_pick(&gSc, m, n48::hw_rv92_on() ? 1u : 0u, &alt92, &why92);
@@ -1254,7 +1254,7 @@ static int shadercache_hit(void *vctx, size_t off, const sc_match *m) {
     }
     uint32_t bad = 0;
     bool ok = true;
-    // build 0.0.527 (SKIP82.md item 5): VRAM will hold more than the source - this thread's copy cannot establish a switch-82 entry.
+    // (SKIP82.md item 5) VRAM will hold more than the source - this thread's copy cannot establish a switch-82 entry.
     if (gN48Sk82On) navi48_sk82_taint_mine();
     for (uint32_t o = 0; o < nb && ok; o += 256u) {          // rule 81: 64 dwords per call, no more
         const uint32_t take = (nb - o) > 256u ? 256u : (nb - o);
@@ -1266,18 +1266,18 @@ static int shadercache_hit(void *vctx, size_t off, const sc_match *m) {
     }
     if (!ok) {
         gScSt.refused++;
-        // 0.0.437: a batch that landed before the refusing one is already in VRAM - the copy's
+        // A batch that landed before the refusing one is already in VRAM - the copy's
         // range must be poisoned exactly as residency_copy_to_vram's own PARTIAL WRITE paths poison it.
         c->partialWrite = true;
         PEERLOG("shadercache: resource +%#llx '%s': the MM window refused a batch at VRAM %#llx - "
                 "PARTIAL WRITE", (unsigned long long)resOff, nm ? nm : "?", (unsigned long long)at);
         return 0;
     }
-    // 0.0.437: written, but the read-back did not stick - the same VERIFIED hazard
+    // Written, but the read-back did not stick - the same VERIFIED hazard
     // residency_copy_to_vram's own `if (mismatched) cgScope.markMismatch();` guards against, for this write too.
     if (bad) c->mismatch = true;
-    n48::hw_hg_note_substituted(at, nb);   // build 0.0.495: the switch-62 registry (a no-op until 62 is first turned ON)
-    if (why92 != N48_RV92_OLD) n48::hw_rv92_note(why92);   // build 0.0.536: switch 92's substitution counters
+    n48::hw_hg_note_substituted(at, nb);   // The switch-62 registry (a no-op until 62 is first turned ON)
+    if (why92 != N48_RV92_OLD) n48::hw_rv92_note(why92);   // Switch 92's substitution counters
     gScSt.substituted++; gScSt.mismatched += bad;
     gScSt.lastAt = at; gScSt.lastOff = resOff; gScSt.lastBytes = nb;
     if (c->nDone < kScMaxPerResource) c->done[c->nDone++] = resOff;
@@ -1293,7 +1293,7 @@ static int shadercache_hit(void *vctx, size_t off, const sc_match *m) {
 // Scan the resource that was just copied and substitute every shader the cache holds.
 // Reads Apple's bytes from the BACKING descriptor, not back out of VRAM: that is the
 // same source the copy itself used, so a hit is keyed on exactly what was uploaded.
-// 0.0.438 (ScCtx FLAGS FIX): `outPartialWrite`/`outMismatch` replace the retired gScPartialWrite/
+// (ScCtx FLAGS FIX) `outPartialWrite`/`outMismatch` replace the retired gScPartialWrite/
 // gScMismatch globals - each call writes only ITS OWN ScCtx's flags out through these, so two concurrent calls on
 // different threads can never clear one another's answer. Either pointer may be null; both default false so an
 // early return (armed off, bad arguments) reports clean, exactly as the reset-then-early-return order used to.
@@ -1428,7 +1428,7 @@ static void shadercache_scan_resource(void *dstMem, PhysSegmentFn dSeg, IOMemory
             (unsigned long long)kCensusMaxResBytes);
     gScSt.resources++; gScSt.windows += windows;
     gScSt.candidates += cand; gScSt.ambiguous += amb;
-    // build 0.0.529 (CG84.md item 6): the establishing copy's CENSUS for switch 84 - programs found, candidate starts and
+    // (CG84.md item 6) the establishing copy's CENSUS for switch 84 - programs found, candidate starts and
     // substitutions made. Any of them keeps the key from ever writing a delta. A copy that is not this thread's pending one: no-op.
     // 0.0.529 fix pass: `cand` counts EVERY grid start (empty slots too), so it cannot be the test; a program candidate is any start
     // sc_lookup answered other than an empty slot or no terminator (matches, ambiguous, no key, compare, short) - MF-3's predicate.
@@ -1445,7 +1445,7 @@ static void shadercache_scan_resource(void *dstMem, PhysSegmentFn dSeg, IOMemory
     // Printing `candidates - terms` on both sides (as the first draft of this line did)
     // is a tautology that can never fail, which is the same defect again; print the real
     // sum, the real residual, and let the label be contradicted by the numbers beside it.
-    // 0.0.243: the library's terminal buckets are matches + ambiguous + errors + the five
+    // The library's terminal buckets are matches + ambiguous + errors + the five
     // miss reasons (shadercache.c's own sc_scan_total). r80 had ambiguous 0 and errors 0 so
     // omitting them still reconciled, but on any run where one is non-zero this line would
     // have reported DOES NOT ADD UP against perfectly correct library behaviour - sending the
@@ -1467,7 +1467,7 @@ static void shadercache_scan_resource(void *dstMem, PhysSegmentFn dSeg, IOMemory
             (unsigned long long)terms, (unsigned long long)cand, (unsigned long long)resid,
             (terms == cand) ? "ADDS UP"
                             : "DOES NOT ADD UP - a terminal bucket is missing from this line");
-    // 0.0.244: the sum above is sc_scan_total's own formula, and every window was checked
+    // The sum above is sc_scan_total's own formula, and every window was checked
     // against it individually as it was scanned. These two controls must BOTH read 0 now
     // that the library owns the overlap; they are printed whatever they say.
     PEERLOG("shadercache: window accounting - %u window(s) of %#x byte(s), stride %#x, lookahead "
@@ -1493,7 +1493,7 @@ static void shadercache_scan_resource(void *dstMem, PhysSegmentFn dSeg, IOMemory
     if (ctx.nDone >= kScMaxPerResource)
         PEERLOG("shadercache: the per-resource substitution table (%u) is FULL - further slots in "
                 "this resource were re-scanned rather than de-duplicated", kScMaxPerResource);
-    // 0.0.438 (ScCtx FLAGS FIX): hand THIS call's own flags back out - ctx is a local, so nothing here
+    // (ScCtx FLAGS FIX) hand THIS call's own flags back out - ctx is a local, so nothing here
     // can be seen or clobbered by any other concurrent call to this function.
     if (outPartialWrite) *outPartialWrite = ctx.partialWrite;
     if (outMismatch) *outMismatch = ctx.mismatch;
@@ -1566,7 +1566,7 @@ uint32_t navi48_shadercache_control(uint32_t mode, uint64_t *out, unsigned count
         gScArmed = false;
         PEERLOG("shadercache: DISARMED - copies are no longer scanned (already-substituted bytes stay)");
     } else if (mode == 3) {
-        // 0.0.265 — arm, AND permit entries that carry register adjustments.
+        // Arm, AND permit entries that carry register adjustments.
         //
         // READ THE WARRANT BEFORE USING THIS. `accept_adjust` does NOT mean the adjustments are
         // applied here: nothing on this path writes a register. It means "substitute the code even
@@ -1612,7 +1612,7 @@ uint32_t navi48_shadercache_control(uint32_t mode, uint64_t *out, unsigned count
 }
 
 // =============================================================================================================================
-// build 0.0.495 (: RUN D's hang) — SWITCH 62's COPIER SIDE: SUBSTITUTE IN THE COPY. gfx_heapgen.h has the
+// (: RUN D's hang) SWITCH 62's COPIER SIDE: SUBSTITUTE IN THE COPY. gfx_heapgen.h has the
 // whole argument. Here: ic_begin (called by residency_copy_to_vram BEFORE its first VRAM write, only while n48::hw_hg_on())
 // scans the SAME backing bytes the post-copy substitution (shadercache_scan_resource) will scan, with the SAME library calls and
 // the SAME refusal ladder as shadercache_hit (verified match, graphics opt-in, sc_subst_render into a kScMaxSubstBytes window,
@@ -1639,7 +1639,7 @@ struct IcSlot {
     uint32_t  bumped, overlaying, scanFailed, noPlan, vaOk;
     uint64_t  cgLo, cgHi, va, bytes;
     uint64_t  regSeq;                                  // 0.0.496 F1: the registry sequence when this copy began (its prune bound)
-    n48_hg_copy_id hgId;                               // build 0.0.533 (switch 88): this copy's identity; its record's token (tok)
+    n48_hg_copy_id hgId;                               // (switch 88) this copy's identity; its record's token (tok)
 };
 static constexpr uint32_t kIcSlots = 16u;
 static IcSlot gIcSlot[kIcSlots];
@@ -1678,7 +1678,7 @@ static int ic_hit(void *vctx, size_t off, const sc_match *m) {
         return 0;
     }
     uint32_t nb = 0;
-    // build 0.0.536 (switch 92, gfx_rv92.h): the same choice as shadercache_hit, so the patch is the image the post-copy
+    // (switch 92, gfx_rv92.h) the same choice as shadercache_hit, so the patch is the image the post-copy
     // substitution would write. The Apple bytes kept below are still `m`'s (the ones this match verified).
     sc_match alt92; uint32_t why92 = N48_RV92_OLD;
     const sc_match *use92 = n48_rv92_pick(&gSc, m, n48::hw_rv92_on() ? 1u : 0u, &alt92, &why92);
@@ -1727,7 +1727,7 @@ static bool ic_scan(IcScan *c, IOMemoryDescriptor *md, uint64_t backingOffset, u
 
 // Called by residency_copy_to_vram after its pre-flight and copy-guard scope, BEFORE its first VRAM write, only while switch 62
 // is ON. Claims this thread's slot, pre-scans, and bumps the heap generation when the copy overlaps a substituted program.
-// build 0.0.533 (switch 88): `res` is the AMDAccelResource being copied (residency_copy_to_vram's `self`): the identity switch
+// (switch 88) `res` is the AMDAccelResource being copied (residency_copy_to_vram's `self`): the identity switch
 // 88's in_place answer is keyed on (the same resource's previous copy over the identical VRAM range).
 static __attribute__((noinline)) void ic_begin(void *dstMem, PhysSegmentFn dSeg, IOMemoryDescriptor *md, uint64_t backingOffset,
                                                uint64_t bytes, uint32_t noOverlay, uint64_t cgLo, uint64_t cgHi, void *dstMap,
@@ -1742,7 +1742,7 @@ static __attribute__((noinline)) void ic_begin(void *dstMem, PhysSegmentFn dSeg,
         // No slot: this copy cannot be completed later, so it cannot be patched or tracked. Bump with nothing to close it:
         // `active` never returns to 0 and EVERY commit is refused for the rest of the boot (fail closed, loudly).
         gIcNoSlot++;
-        (void)n48::hw_hg_copy_begin(cgLo, cgHi, nullptr, 0u, 1u, nullptr, 0u, nullptr);   // untracked: never waits on PRE (mayWait 0); under 72 M3 it waits on LIVE like any bumping copy (0.0.532); 0.0.533: no identity = an UNKNOWN-range record, never closed
+        (void)n48::hw_hg_copy_begin(cgLo, cgHi, nullptr, 0u, 1u, nullptr, 0u, nullptr);   // untracked: never waits on PRE (mayWait 0); under 72 M3 it waits on LIVE like any bumping copy; 0.0.533: no identity = an UNKNOWN-range record, never closed
         PEERLOG("shaderheap62: NO COPY SLOT (%u in use) - the copy over VRAM [%#llx,%#llx) is untracked: the heap generation stays "
                 "in progress and every later commit is refused this boot (untracked %llu)", kIcSlots, (unsigned long long)cgLo,
                 (unsigned long long)cgHi, (unsigned long long)gIcNoSlot);
@@ -1751,7 +1751,7 @@ static __attribute__((noinline)) void ic_begin(void *dstMem, PhysSegmentFn dSeg,
     s->plan = nullptr; s->bumped = 0u; s->overlaying = 0u; s->scanFailed = 0u; s->noPlan = 0u;
     s->cgLo = cgLo; s->cgHi = cgHi; s->bytes = bytes;
     s->va = map_gpu_va(dstMap, &s->vaOk);
-    // build 0.0.533 (switch 88): the identity, kept in the slot (static: no new local in this frame).
+    // (switch 88) the identity, kept in the slot (static: no new local in this frame).
     s->hgId.res = reinterpret_cast<uintptr_t>(res); s->hgId.va = s->va; s->hgId.bytes = bytes; s->hgId.tok = 0ull;
     s->hgId.pid = proc_selfpid(); s->hgId.va_ok = s->vaOk; s->hgId.range_ok = 1u; s->hgId.pad = 0u;
     if (gScArmed && gScOpened) {
@@ -1770,7 +1770,7 @@ static __attribute__((noinline)) void ic_begin(void *dstMem, PhysSegmentFn dSeg,
     // unpatchable program, or the registry), scanFailed/noPlan make its completion unclean, so its whole range is poisoned.
     const uint32_t np = s->plan ? s->plan->npatch : 0u;
     const uint32_t npo = s->plan ? s->plan->npoison : 0u;
-    // build 0.0.511 (MEDIUM-1): switch 72 may hold back only a FULLY PATCHED copy - every program it overlaps is
+    // (MEDIUM-1) switch 72 may hold back only a FULLY PATCHED copy - every program it overlaps is
     // patched in the copy (np, no poison), the overlay is possible (!noOverlay) and the pre-scan finished with a plan (!scanFailed,
     // !noPlan). What is NOT knowable here: an F4-BAD patch (n48_hg_overlay_checked's re-check in ic_overlay) is found only while
     // the copy writes, AFTER this call; such a copy completes unclean and poisons its range, but it may have waited.
@@ -1814,7 +1814,7 @@ static __attribute__((noinline)) void ic_overlay(uint64_t resOff, uint8_t *raw, 
 // The write loop's read: exactly `md->readBytes(backingOffset + resOff, raw, take)`, then, only while some copy carries patches
 // (gIcOverlaying) and only if it is THIS thread's, the overlay. One call in place of the read, so hook_page_texture (which
 // inlines residency_copy_to_vram) keeps its frame: a separate overlay call beside the read grew it by 0x10.
-// build 0.0.529 (CG84.md item 6): THIS thread's switch-84 ON establishing copy reads the plan-time image (the scratch) instead of
+// (CG84.md item 6) THIS thread's switch-84 ON establishing copy reads the plan-time image (the scratch) instead of
 // the backing, so the key's shadow is exactly what was written. One load while switch 84 is not acting (gN48D84SrcThr 0).
 static __attribute__((noinline)) uint64_t ic_read(IOMemoryDescriptor *md, uint64_t backingOffset, uint64_t resOff, uint8_t *raw,
                                                   uint64_t take) {
@@ -1857,10 +1857,10 @@ __attribute__((noinline)) void navi48_cg_close_scope(int32_t slot, uint64_t lo, 
     const uint32_t sampled = navi48_fc_scope_closed(lo, hi);
     navi48_cg_close(slot, lo, hi, n48_fc_cg_close_wrote(wrote ? 1u : 0u, failed ? 1u : 0u, mismatch ? 1u : 0u, sampled) != 0u, failed, mismatch);
     navi48_ic_scope_closed(lo, hi, wrote, failed, mismatch, sampled != 0u);
-    // build 0.0.527 (SKIP82.md item 6): switch 82's establishment, AFTER the scope closed (its END, poison and slot release
+    // (SKIP82.md item 6) switch 82's establishment, AFTER the scope closed (its END, poison and slot release
     // are done). A scope that is not this thread's pending copy's returns at once. One load while 82 is OFF.
     if (gN48Sk82On) sk82_scope_closed(lo, hi);
-    // build 0.0.529 (CG84.md item 6): switch 84's update, AFTER the scope closed (END pushed, poison decided, slot released): a
+    // (CG84.md item 6) switch 84's update, AFTER the scope closed (END pushed, poison decided, slot released): a
     // scope that is not this thread's pending copy's returns at once. One load while switch 84 never left OFF.
     if (gN48D84Live) navi48_d84_closed(lo, hi, wrote, failed, mismatch);
 }
@@ -1884,7 +1884,7 @@ __attribute__((noinline)) void navi48_ic_chunk_dead(uint64_t pos, uint64_t dAt, 
 }
 
 // =============================================================================================================================
-// build 0.0.496 (an internal design note,) — SWITCH 63's COPIER SIDE. fastcopy.h has the argument; the SDMA
+// SWITCH 63's COPIER SIDE. fastcopy.h has the argument; the SDMA
 // machinery (staging, positive control, submission, fence, verify, the per-copy latch) is Navi48Bringup.cpp's navi48_fc_chunk.
 // Here: the batch producer it calls - THE SAME producer the MM loop below calls, with the same (offset, take) pairs: a re-tiled
 // copy's bytes through rp_retile_bytes, every other copy's through ic_read (readBytes, then 0.0.495's in-copy overlay) - so the
@@ -1892,7 +1892,7 @@ __attribute__((noinline)) void navi48_ic_chunk_dead(uint64_t pos, uint64_t dAt, 
 // anything is submitted. fc_copy_chunk is noinline so hook_page_texture (which inlines residency_copy_to_vram) gains no local.
 // =============================================================================================================================
 // =============================================================================================================================
-// build 0.0.527 (an internal design note, ; gfx_sk82.h) — SWITCH 82's COPIER SIDE. Three noinline helpers, so
+// (gfx_sk82.h) SWITCH 82's COPIER SIDE. Three noinline helpers, so
 // hook_page_texture (which inlines residency_copy_to_vram) keeps its frame: the decision before rp_lin_prepare (sk82_try_skip), the
 // result before the scope closes (sk82_copy_result) and the establishment after it closed (sk82_scope_closed, from
 // navi48_cg_close_scope). The storage, the lock and the pure decision are Navi48Bringup.cpp's and gfx_sk82.h's.
@@ -1955,7 +1955,7 @@ static __attribute__((noinline)) bool sk82_try_skip(void *self, void *dstMap, vo
 }
 // The copier's result, BEFORE its scope closes (item 6): every byte written and read back (compared x 4 >= wBytes), 0 mismatches,
 // not re-tiled, not the backing-sourced image (wBytes == the key's bytes, checked in gfx_sk82.h), no switch-62 bump.
-// build 0.0.529: and switch 84's (CG84.md item 6): its `ok` leaves the read-back count to gfx_cg84.h's update (full under ON,
+// And switch 84's (CG84.md item 6): its `ok` leaves the read-back count to gfx_cg84.h's update (full under ON,
 // "sampled trust" under SHADOW): 0 mismatches, not re-tiled, no switch-62 bump.
 static __attribute__((noinline)) void sk82_copy_result(uint64_t compared, uint64_t mismatched, uint64_t wBytes, uint32_t retiled) {
     const uint32_t bumped = navi48_ic_bumped_mine();
@@ -1981,7 +1981,7 @@ static int fc_fill_batch(void *vc, uint8_t *dst, uint64_t off, uint32_t take) {
 static __attribute__((noinline)) uint64_t fc_copy_chunk(RtBufs *rt, bool retile, IOMemoryDescriptor *md, uint64_t backingOffset,
                                                         uint64_t pos, uint64_t wBytes, uint64_t dAt, uint64_t n, uint8_t *lead,
                                                         uint64_t cgLo, uint64_t cgHi) {
-    // build 0.0.529 (CG84.md item 6): a switch-84 ON establishing copy goes through the MM path (every dword read back). One
+    // (CG84.md item 6) a switch-84 ON establishing copy goes through the MM path (every dword read back). One
     // load while switch 84 is not acting. Declined before navi48_fc_chunk: no staging, no slot, no latch for this copy.
     const uintptr_t d84 = __atomic_load_n(&gN48D84SrcThr, __ATOMIC_RELAXED);
     if (d84 && d84 == (uintptr_t)current_thread()) return 0ull;
@@ -1995,7 +1995,7 @@ static __attribute__((noinline)) uint64_t fc_copy_chunk(RtBufs *rt, bool retile,
     // 0.0.511 LOW-3: the copy's range. build 0.0.521 Part D: `retile` (= switch 59's resprov ON and this image
     // re-tiled, backing-sourced or a known asset: rpOn && rtShape OK, fixed before the first chunk) makes the copy a resprov
     // candidate, latched FULL so resprov's full-read-back rung can record it.
-    // build 0.0.527 (SKIP82.md item 6): a switch-82 CANDIDATE (SKIP mode, the source equals the stored image) is latched FULL
+    // (SKIP82.md item 6) a switch-82 CANDIDATE (SKIP mode, the source equals the stored image) is latched FULL
     // too, so its copy is read back in full and can establish the entry. Asked at the first chunk only (the latch reads it there).
     const uint32_t cand = (retile ? 1u : 0u) | ((pos == 0u && gN48Sk82On) ? navi48_sk82_cand_mine() : 0u);
     const uint64_t r = navi48_fc_chunk(pos, wBytes, dAt, n, &fc_fill_batch, &c, lead, cgLo, cgHi, cand);
@@ -2004,7 +2004,7 @@ static __attribute__((noinline)) uint64_t fc_copy_chunk(RtBufs *rt, bool retile,
 }
 
 // =============================================================================================================================
-// build 0.0.529 (an internal design note item 6, ; gfx_cg84.h) — SWITCH 84's COPIER SIDE. Two noinline helpers so
+// (gfx_cg84.h) SWITCH 84's COPIER SIDE. Two noinline helpers so
 // hook_page_texture (which inlines residency_copy_to_vram) keeps its frame: G0 (d84_plan, after the pre-flight and before the copy's
 // Navi48CopyScope) and the ON delta write (d84_delta_copy, which replaces the rest of the copy). NOTHING OF APPLE'S IS WRITTEN: the
 // delta is our own shadow's diff; Apple's dirty range (res+0x138 / +0x140) is READ, only to count a delta outside it.
@@ -2179,15 +2179,15 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
         return false;
     }
 
-    // build 0.0.486 (switch 59; ws_resprov.h section 6): the backing-sourced copy is decided and PREPARED here, before the
+    // (switch 59; ws_resprov.h section 6) the backing-sourced copy is decided and PREPARED here, before the
     // pre-flight, because its gfx12 image is LONGER than `bytes`: `wBytes` is the length the pre-flight walks through the VRAM
     // guard, the copy-guard scope covers, and the write loop writes. It equals `bytes` for every copy switch 59 does not take
     // (always, while it is off), so everything below is today's code on today's length. rp_lin_prepare also logs STEP 0.
     // Stack (0.0.486 measured hook_page_texture, which inlines this function): no new address-taken local - the prepared
     // image's length and kind lived in `rt` (0.0.486: rt.nd, rt.kind; 0.0.492: the heap stream rt.ls), which this function held.
-    // build 0.0.492: the prepared stream (rt.ls) carries the gfx12 length; the image itself is converted chunk by chunk
+    // The prepared stream (rt.ls) carries the gfx12 length; the image itself is converted chunk by chunk
     // inside the write loop below (rp_lin_fetch), never held whole.
-    // build 0.0.527 (an internal design note item 7; gfx_sk82.h): switch 82, ONCE, before rp_lin_prepare and before the copy's
+    // (gfx_sk82.h) switch 82, ONCE, before rp_lin_prepare and before the copy's
     // scope opens. true = a TRUSTED entry's image equals the whole source and every check passed (SKIP mode): report success with
     // nothing else done - no scope, no ring event, no fast-copy slot, no provenance, no gCopy change, no COPIED line (item 8).
     // Otherwise this is the copy's G0. ONE load while switch 82 is OFF.
@@ -2202,7 +2202,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
     // an internal design note): also track this copy's own BOUNDING range [cgLo, cgHi) across every
     // segment here, so the guard's scope (opened right after this loop, below) covers exactly what the design
     // asks for - "the bounding range that the pre-flight loop already computes" - even for a non-contiguous copy.
-    // build 0.0.486: over wBytes (== bytes unless switch 59 prepared a longer gfx12 image).
+    // Over wBytes (== bytes unless switch 59 prepared a longer gfx12 image).
     unsigned dSegs = 0;
     uint64_t cgLo = 0, cgHi = 0; bool cgHave = false;
     for (uint64_t pos = 0; pos < wBytes; dSegs++) {
@@ -2227,7 +2227,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
         else { if (at < cgLo) cgLo = at; if (at + n > cgHi) cgHi = at + n; }
         pos += n;
     }
-    // build 0.0.529 (an internal design note item 6): switch 84's G0, after the pre-flight and before this copy's scope. 0 (OFF, not
+    // Switch 84's G0, after the pre-flight and before this copy's scope. 0 (OFF, not
     // eligible, no key, busy, SHADOW, or an ON establishing copy - whose source and path d84_plan redirected by thread): the copy
     // below is 0.0.528's. Non-zero: ON with a valid key - the delta (d84_delta_copy, called by d84_plan) replaced the rest of this
     // copy, and this is its answer (1 true, 2 false). ONE load while 84 never left OFF.
@@ -2250,7 +2250,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
     // Defaulted to the always-on 32bpp kind, unchanged, so a switch-46-off run's rc.mode is 0.0.449's line for line.
     uint32_t rtKind = N48_RP_KIND_4KB_D_X_32, rtMode = N48_RP_G12_4KB_2D;
     const char *rtCfgWhy = "switch off";
-    // build 0.0.486 ('s instrument fix): the reason the resprov line prints - the check that got FURTHEST, the 32bpp
+    // ('s instrument fix) the reason the resprov line prints - the check that got FURTHEST, the 32bpp
     // check's or a switch-46 kind's (n48_rp_shape_further). Log text only: rtShape and every counter are unchanged.
     uint32_t rtShapeLog = N48_RP_SHAPE_REASONS;
     n48_rp_shape shp {};
@@ -2308,7 +2308,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
             rtShape = N48_RP_SHAPE_REASONS; rtShapeLog = N48_RP_SHAPE_REASONS;
             rtKind = N48_RP_KIND_4KB_D_X_32; rtMode = N48_RP_G12_4KB_2D;
         }
-        // build 0.0.486: should both ever claim one copy, nothing is written: this pageTexture keeps the skip. 0.0.492: the
+        // Should both ever claim one copy, nothing is written: this pageTexture keeps the skip. 0.0.492: the
         // block just above makes this unreachable (a prepared stream implies a linear backing, so the bit is 1); kept, fail-closed.
         if (linBytes && rtShape == N48_RP_SHAPE_OK) {
             n48::hw_resprov_lin_note(N48_RP_LINEV_FAILED);
@@ -2359,7 +2359,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
                 else gRpEverRetiled4kbdx = 1;
             }
         }
-        // build 0.0.486 (switch 59): the backing-sourced image is what the write loop below writes (0.0.492: streamed through
+        // (switch 59) the backing-sourced image is what the write loop below writes (0.0.492: streamed through
         // rp_lin_fetch, wBytes long). The page-out flag OF THE VRAM SIDE'S OWN MODE is set HERE, before the first write: a later
         // page-out of such a resource is refused and gfx12 bytes never reach system memory (sticky for the boot). 0.0.492: mode 22,
         // 2 or 27 (n48_rp_lin_check admits only kN48RpLinModes), each with its own flag.
@@ -2369,7 +2369,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
         }
     }
     const bool retile = rpOn && rtShape == N48_RP_SHAPE_OK;
-    // build 0.0.495 (switch 62): substitute IN the copy - pre-scan, patches and the heap generation's first bump, all BEFORE
+    // (switch 62) substitute IN the copy - pre-scan, patches and the heap generation's first bump, all BEFORE
     // the first VRAM write below. A re-tiled or longer image cannot carry a patch (its programs are poisoned instead).
     if (n48::hw_hg_on()) ic_begin(dstMem, dSeg, md, backingOffset, bytes, (retile || wBytes != bytes) ? 1u : 0u, cgLo, cgHi, dstMap, self);
     uint64_t t0 = 0; clock_get_uptime(&t0);
@@ -2380,22 +2380,22 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
     uint32_t head[32] = { 0 }; uint32_t headN = 0;     //: every copied resource's first dwords, logged
     unsigned chunks = 0;
     bool contiguous = true;                        //: one VRAM range [firstDst, firstDst + bytes)
-    // build 0.0.486: wBytes == bytes unless switch 59 prepared a longer gfx12 image (the pre-flight walked exactly this).
+    // wBytes == bytes unless switch 59 prepared a longer gfx12 image (the pre-flight walked exactly this).
     while (pos < wBytes) {
         uint64_t dSpan = 0;
         const uint64_t dAt = dSeg(dstMem, pos, &dSpan);
         if (pos == 0) firstDst = dAt;
         else if (dAt != firstDst + pos) contiguous = false;
-        // build 0.0.496: the chunk plan is fastcopy.h's n48_fc_chunk_len - THIS loop's own arithmetic through 0.0.495 (at most
+        // The chunk plan is fastcopy.h's n48_fc_chunk_len - THIS loop's own arithmetic through 0.0.495 (at most
         // the segment's span, at most kCopyChunkBytes, dword boundaries until the tail), shared with the SDMA path and host-tested.
         const uint64_t n = n48_fc_chunk_len(wBytes, pos, dSpan, kCopyChunkBytes);
         if (n == 0 || (dAt & 3) || navi48_vram_apple_dest_check(dAt, (n + 3) & ~3ULL)) {
             gCopy.failed++;
-            // 0.0.437: POISON ONLY WHAT WAS WRITTEN. `pos` IS "byte(s) already written" - the
+            // POISON ONLY WHAT WAS WRITTEN. `pos` IS "byte(s) already written" - the
             // log line right below says so - so a refusal at pos == 0 (the very first chunk, before any MM write
             // this call has ever issued) must not poison at all; a refusal after earlier chunks landed (pos > 0)
             // still does, exactly as before this fix.
-            // 0.0.438: the 0.0.437 fix skipped markFailed() here but left the scope's own
+            // The 0.0.437 fix skipped markFailed() here but left the scope's own
             // `wrote_` at its constructor default (true), so CLOSE still ran n48_cg_close_poison with wrote=1,
             // failed=0 - a CLEAN close over [cgLo, cgHi), which CLEARS any poison a previous failed copy left over
             // that range although this call never wrote a byte of it ('s phantom defect, again). A pos == 0
@@ -2409,7 +2409,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
             return false;
         }
         const char *fail = nullptr;
-        // build 0.0.496 (switch 63, latched per copy): SDMA takes this chunk - the SAME bytes (this loop's producer, overlay
+        // (switch 63, latched per copy) SDMA takes this chunk - the SAME bytes (this loop's producer, overlay
         // included) staged, copied by SDMA0 QUEUE0 into [dAt, dAt + n), which the check just above passed, and verified through
         // the MM window - or it declines and this loop runs it exactly as 0.0.495 did. A failed SDMA chunk takes this loop's
         // FAILED path below (poisoned, the skip kept).
@@ -2432,7 +2432,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
             //: gfx12 order. build 0.0.492: rp_retile_bytes (noinline) - the gfx10 re-tile's whole image (rt.dst, as
             // before), or the backing-sourced copy's gfx12 bytes converted a chunk at a time (rp_lin_fetch).
             if (retile) { if (!rp_retile_bytes(&rt, pos + k, raw, take)) { fail = "the backing-sourced chunk could not be read or converted"; break; } }
-            // build 0.0.495: ic_read = this readBytes, then (switch 62, a patched copy on this thread only) our bytes over it.
+            // ic_read = this readBytes, then (switch 62, a patched copy on this thread only) our bytes over it.
             else if (ic_read(md, backingOffset, pos + k, raw, take) != take) {
                 fail = "readBytes of the backing returned short"; break;
             }
@@ -2475,7 +2475,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
     gCopy.lastDst     = firstDst;
     gCopy.lastBytes   = wBytes;
     gCopy.lastMicros  = ns / 1000;
-    if (gN48Sk82On || gN48D84Live) sk82_copy_result(compared, mismatched, wBytes, retile ? 1u : 0u);   // 0.0.527/0.0.529: before the scope closes
+    if (gN48Sk82On || gN48D84Live) sk82_copy_result(compared, mismatched, wBytes, retile ? 1u : 0u);   // Before the scope closes
     //: the resource's GPU VA, from the destination (VidMemory) map and the source map, and its surface record - so a run ties
     // each copy to the VA a T# names (#585 <-> 0x400006000 was only SUSPECTED in hp5) and censuses the tiled modes copied.
     uint32_t dVaOk = 0, sVaOk = 0;
@@ -2500,13 +2500,13 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
             (unsigned)*reinterpret_cast<const uint16_t *>(r + 0xb2), *reinterpret_cast<const uint32_t *>(r + 0xb8),
             surfRec, rec180, rec180Ok ? "" : (rec180 ? "NOT A KERNEL POINTER " : "n/a "), rec180Swz, rec180Swz & 0x1fu,
             (rec180Swz >> 5) & 3u,
-            retile ? rp_retile_suffix(rt.ls, rtKind) : "");   // build 0.0.486/0.0.492: names the kind / mode + bpp that ran
-    navi48_fc_copy_report(gCopy.copies);   // build 0.0.496: this copy's `via SDMA` line (switch 63 ON only); 0.0.509: the slot is freed at the scope's close
+            retile ? rp_retile_suffix(rt.ls, rtKind) : "");   // Names the kind / mode + bpp that ran
+    navi48_fc_copy_report(gCopy.copies);   // This copy's `via SDMA` line (switch 63 ON only); 0.0.509: the slot is freed at the scope's close
     navi48_c88_copy_note(dVa, dVaOk, wBytes, firstDst, gCopy.copies);   // build 0.0.512 Part B2: the clock88 watch (read-only)
     if (rpOn) {
         n48_rp_copy rc {};
         rc.copied = 1u; rc.retiled = retile ? 1u : 0u;
-        rc.bytes = wBytes; rc.compared = compared; rc.mismatched = mismatched;   // build 0.0.486: the length written
+        rc.bytes = wBytes; rc.compared = compared; rc.mismatched = mismatched;   // The length written
         rc.vaOk = dVaOk; rc.va = dVa;
         rc.contiguous = contiguous ? 1u : 0u; rc.vram = firstDst;
         // build 0.0.450 item 1: rtMode is the KIND that actually matched (N48_RP_G12_4KB_2D by default, the
@@ -2519,8 +2519,8 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
         // rtKind exactly as 0.0.450 left it), so the ask can catch a pitch-collision (a 128bpp resource matching
         // the 64bpp kind's pitch, or a 16bpp one matching the 32bpp kind's) that the shape check alone cannot.
         { uint32_t bw = 0, bh = 0, eb = 0; n48_rp_kind_geom(rtKind, &bw, &bh, &eb); rc.elemBytes = retile ? eb : 0u; }
-        // build 0.0.486 (switch 59): a backing-sourced entry, with the image's own width and height for the T# match.
-        // build 0.0.492: its element size is the format pairing's (n48_rp_lin_fmt_pair), its mode the VRAM side's gfx12 mode.
+        // (switch 59) a backing-sourced entry, with the image's own width and height for the T# match.
+        // Its element size is the format pairing's (n48_rp_lin_fmt_pair), its mode the VRAM side's gfx12 mode.
         if (linBytes && retile) rp_lin_fill_copy(&rc, rt.ls);   // noinline: lin, w, h, elemBytes; counts WRITTEN
         uint64_t key = 0;
         const uint32_t why = n48::hw_resprov_note_copy(&rc, proc_selfpid(), &key, gCopy.copies);
@@ -2562,26 +2562,26 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
             PEERLOG("residency-copy: VRAM %#llx (resource +0xfb00) now reads %08x %08x %08x %08x",
                     (unsigned long long)at, v[0], v[1], v[2], v[3]);
     }
-    // 0.0.239 (MILESTONE 3 step 2): with `shadercache` armed, scan everything that was
+    // (MILESTONE 3 step 2) with `shadercache` armed, scan everything that was
     // just copied and substitute every shader the cache holds. This runs BEFORE kernsub
     // so that, when both are armed, the log shows the general path doing the work and
     // kernsub refusing with reason 3 (the bytes are no longer Apple's) rather than the
     // other way round. Unarmed it does nothing at all.
     bool scPartialWrite = false, scMismatch = false;
     shadercache_scan_resource(dstMem, dSeg, md, backingOffset, bytes, &scPartialWrite, &scMismatch);
-    // 0.0.437: shadercache_hit runs INSIDE this function's own Navi48CopyScope (cgScope, opened
+    // shadercache_hit runs INSIDE this function's own Navi48CopyScope (cgScope, opened
     // above) but has no return value of its own - THIS CALL'S own out-parameters (0.0.438, : replacing the
     // gScPartialWrite/gScMismatch globals) are the least-invasive way to carry "did this scan leave a partial write
     // or an unstuck mismatch behind" back to the copier without threading a new parameter through sc_scan_window's
     // whole callback chain. Read immediately after the call that filled them, exactly once, so a LATER unrelated
     // write into this same cgScope (kernsub, below) is never blamed on an earlier resource's shader-cache damage or
-    // vice versa - and a CONCURRENT residency copy's own scan can never clobber this one's answer (0.0.438).
+    // vice versa - and a CONCURRENT residency copy's own scan can never clobber this one's answer.
     if (scPartialWrite) cgScope.markFailed();
     if (scMismatch) cgScope.markMismatch();
-    // 0.0.204: with `kernsub` armed, replace Apple's Navi21 kernel with the
+    // With `kernsub` armed, replace Apple's Navi21 kernel with the
     // gfx1201 twin at every copy of the shader resource, so the substitution is
     // in place before the CP dispatches and re-applies if Apple ever re-pages.
-    // 0.0.206: the armed mode's kernel (copy or an instrument), same guard.
+    // The armed mode's kernel (copy or an instrument), same guard.
     const uint32_t subBytes = sub_kernel_bytes(gSubMode);
     if (gSubMode && subBytes && bytes >= kBlitShaderOffset + subBytes) {
         uint64_t span = 0;
@@ -2590,7 +2590,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
         if (at && span >= subBytes) {
             const uint32_t st = substitute_blit_kernel_at(at, gSubMode, &reason);
             gSub.lastReason = reason;
-            // 0.0.437: this call runs INSIDE residency_copy_to_vram's own cgScope (unlike the
+            // This call runs INSIDE residency_copy_to_vram's own cgScope (unlike the
             // standalone verb call below, which opens its OWN separate scope) - mirror that call's own two lines
             // exactly: reason 4 is the write/read-back itself failing (a partial write), status 3 is written-but-
             // the-read-back-did-not-stick (a mismatch, VERIFIED to return non-zero anyway).
@@ -2611,7 +2611,7 @@ static bool residency_copy_to_vram(void *self, void *dstMap, void *srcMap) {
 }
 
 // ---------------------------------------------------------------------------
-// 0.0.284 — THE PAGE-OUT COPY: pageTexture(toVram = 0), VRAM -> system memory.
+// THE PAGE-OUT COPY: pageTexture(toVram = 0), VRAM -> system memory.
 // ---------------------------------------------------------------------------
 // probe1: 66 of SecurityAgent's clock drawables were filled with magenta in VRAM and read back clean, and the screen did not
 // change by one pixel, while this hook logged `residency-copy: page-out #1 (VRAM -> sysmem) ... SKIPPED`. Since 0.0.200 every page-out
@@ -2730,7 +2730,7 @@ static bool residency_copy_from_vram(void *self, void *mapA, void *mapB) {
     uint64_t t1 = 0; clock_get_uptime(&t1);
     uint64_t ns = 0; absolutetime_to_nanoseconds(t1 - t0, &ns);
     gOut.copies++; gOut.bytes += bytes; gOut.mismatched += mismatched; gOut.nonzero += nonzero ? 1u : 0u;
-    // 0.0.285: WHO asked (the calling thread's process) and WHERE the backing lives (its first physical segment).
+    // WHO asked (the calling thread's process) and WHERE the backing lives (its first physical segment).
     char who[20] = { 0 };
     proc_selfname(who, (int)sizeof(who));
     const int whoPid = proc_selfpid();
@@ -2755,7 +2755,7 @@ uint32_t navi48_pagecopy_control(bool arm, uint64_t *out, unsigned count) {
     return navi48_pagecopy_control2(arm ? 1u : 0u, out, count);
 }
 
-// 0.0.284: mode 1 arms the page-in copy (as before); mode 2 arms it AND the page-out copy. out[] as before, with
+// Mode 1 arms the page-in copy (as before); mode 2 arms it AND the page-out copy. out[] as before, with
 // out[12] = skipped copies | page-out copies << 16 | page-out refusals << 32 | page-out failures << 48 (each field 16 bits).
 uint32_t navi48_pagecopy_control2(uint32_t mode, uint64_t *out, unsigned count) {
     const bool arm = mode == 1u || mode == 2u;
@@ -2793,7 +2793,7 @@ uint32_t navi48_pagecopy_control2(uint32_t mode, uint64_t *out, unsigned count) 
     return (uint32_t)state;
 }
 
-// 0.0.204 — `kernsub` (action 46). With arm, sets the substitution flag so every
+// `kernsub` (action 46). With arm, sets the substitution flag so every
 // residency copy of the shader resource replaces Apple's Navi21 kernel with the
 // gfx1201 twin, AND, if a copy has already run this boot (the usual order:
 // copyarm, blit2start, then kernsub), performs the substitution immediately at
@@ -2815,7 +2815,7 @@ uint32_t navi48_kernelsub_control(uint32_t mode, uint64_t *out, unsigned count) 
                     "(navi48-skip-pagecopy=1 and fire needed); cannot substitute");
         } else if (gCopyArmed && gCopy.copies > 0 && gCopy.lastDst) {
             at = gCopy.lastDst + kBlitShaderOffset;
-            // 2 (an internal design note): this is the STANDALONE substitute_blit_kernel_at call
+            // 2: this is the STANDALONE substitute_blit_kernel_at call
             // (residency_copy_to_vram's own call, above, is already covered by that function's Navi48CopyScope) -
             // the design asks for it to have its own scope so its navi48_vram_write_mm is never counted unscoped.
             {
@@ -2847,14 +2847,14 @@ uint32_t navi48_kernelsub_control(uint32_t mode, uint64_t *out, unsigned count) 
 }
 
 // The replacement pageTexture. Unarmed: claim the resource is resident, copy
-// nothing. Armed (0.0.201): copy sysmem -> VRAM for the handled shape first.
+// nothing. Armed: copy sysmem -> VRAM for the handled shape first.
 static uint32_t gPageDrawableLog { 0 };
 // build 0.0.531 item 4: noinline, so the timed entry below (the one installed) adds its own small frame on top of this one.
 static __attribute__((noinline)) uint8_t hook_page_texture(void *self, uint8_t toVram, void *dst, void *src);
 static uint8_t hook_page_texture(void *self, uint8_t toVram,
                                  void *dst, void *src) {
     if (gInspectedCopies < 8 && toVram) { gInspectedCopies++; inspect_pagecopy(self, dst, src); }
-    // 0.0.285: every pageTexture on a resource of the clock drawables' shape (type 0xc0, nibble 8: probe2's page-outs),
+    // Every pageTexture on a resource of the clock drawables' shape (type 0xc0, nibble 8: probe2's page-outs),
     // in both directions, with the calling process - the sequence says who renders into and who reads those surfaces.
     if (gCopyOutArmed && gPageDrawableLog < 160u && reinterpret_cast<uintptr_t>(self) >= kKernelHalfBase) {
         const char *r = static_cast<const char *>(self);
@@ -2870,15 +2870,15 @@ static uint8_t hook_page_texture(void *self, uint8_t toVram,
     }
     if (!toVram) {
         ++gCopy.pageOuts;
-        if (gN48D84Live) navi48_d84_pageout(self);   // build 0.0.529 (CG84.md item 7): a page-out invalidates the resource's key
+        if (gN48D84Live) navi48_d84_pageout(self);   // (CG84.md item 7) a page-out invalidates the resource's key
         // PAGE-OUT SYMMETRY: once a resource's OWN gfx10 mode was re-tiled this boot, its page-out keeps the skip, so
         // gfx12-ordered bytes never reach system memory for a later page-in to re-tile a second time. build 0.0.450
         // item 2 (reviewer fix): PER MODE, so a 256B_D resource is never refused unless a 256B_D re-tile actually
         // happened (switch 46 only) - gRpEverRetiled4kbdx/256bd are each 0 unless their own kind was ever retiled.
         // build 0.0.451 item 3 (S3): keyed on rp_pageout_swz_dword (mask-aware, the SAME dword the shape check
         // uses), not the raw res+0x1dc read 0.0.450 had - see rp_pageout_swz_dword's own banner.
-        // build 0.0.492: + mode 27 (gRpEverRetiled64krx, 0 unless switch 59 wrote a mode-27 resource).
-        // build 0.0.493: + the known-asset resources (gRpKnownAny, 0 unless switch 59 converted one).
+        // + mode 27 (gRpEverRetiled64krx, 0 unless switch 59 wrote a mode-27 resource).
+        // + the known-asset resources (gRpKnownAny, 0 unless switch 59 converted one).
         if (gCopyOutArmed && (gRpEverRetiled4kbdx || gRpEverRetiled256bd || gRpEverRetiled64krx || gRpKnownAny) &&
             reinterpret_cast<uintptr_t>(self) >= kKernelHalfBase &&
             rp_pageout_refused(static_cast<const char *>(self))) {
@@ -2887,7 +2887,7 @@ static uint8_t hook_page_texture(void *self, uint8_t toVram,
                         "that mode on page-in, and a page-out would put gfx12-ordered bytes into system memory (refused "
                         "%llu so far)", (unsigned long long)gCopy.pageOuts, self, (unsigned long long)gRt.pageoutRefused);
         } else
-        // 0.0.284: armed, copy it; any refusal keeps the 0.0.200 skip below.
+        // Armed, copy it; any refusal keeps the 0.0.200 skip below.
         if (gCopyOutArmed && residency_copy_from_vram(self, dst, src)) return 1;
         // Page-out (VRAM -> sysmem) otherwise stays skipped; logged, never copied.
         if ((gCopy.pageOuts % 64) == 1)
@@ -2903,7 +2903,7 @@ static uint8_t hook_page_texture(void *self, uint8_t toVram,
     return 1;
 }
 
-// build 0.0.524 item 7 (an internal design note): hook_new_resource's "second, different resource class" path was
+// build 0.0.524 item 7: hook_new_resource's "second, different resource class" path was
 // SILENT, and a resource taking it keeps Apple's own pageTexture (no residency copy of ours ever runs for it). Now it is COUNTED, and
 // the first one per boot is NAMED (getMetaClass()->getClassName(), behind kernel-pointer checks on the object, its vtable, the
 // metaclass and the name). READ-ONLY and unswitched: it patches nothing, changes no return value and writes nothing of Apple's.
@@ -2964,7 +2964,7 @@ static void *hook_new_resource(void *accel) {
     void **copy = static_cast<void **>(IOMalloc(bytes));
     if (!copy) { PEERLOG("newResource: IOMalloc(%lu) failed", (unsigned long)bytes); return res; }
     memcpy(copy, vt - kVtHeader, bytes);
-    copy[kVtHeader + kResPageTextureSlot] = reinterpret_cast<void *>(&hook_page_texture_timed);   // 0.0.531: the timed entry
+    copy[kVtHeader + kResPageTextureSlot] = reinterpret_cast<void *>(&hook_page_texture_timed);   // The timed entry
     gResOrigVt = vt;
     gResCopyVt = copy + kVtHeader;
     __asm__ __volatile__("sfence" ::: "memory");
@@ -2974,7 +2974,7 @@ static void *hook_new_resource(void *accel) {
     return res;
 }
 
-// build 0.0.503 (HYBRID.md H1): puts the slot-239 hook into the accelerator vtable COPY before that copy is published
+// (HYBRID.md H1) puts the slot-239 hook into the accelerator vtable COPY before that copy is published
 // (defined with the hook, below). Guards: the two slide anchors and slot 239 == IOGraphicsAccelerator2::newUserClient.
 static void ucp_install_at_start(IOService *accel, void **vt, void **copy);
 
@@ -3070,7 +3070,7 @@ bool Navi48AccelPeer::tryPatchAcceleratorStop() {
             gSkipPageCopy = false;
         }
     }
-    // build 0.0.503 (an internal design note.2,): the newUserClient hook (slot 239) goes into THIS copy, before
+    // (.2) the newUserClient hook (slot 239) goes into THIS copy, before
     // the copy is published below and while the accelerator is still inside its own start() (it has not registered, so no
     // client can have matched it yet). Switch 68 OFF (the default) it only reads the caller and calls Apple.
     ucp_install_at_start(accel, vt, copy);
@@ -3204,7 +3204,7 @@ static uint8_t call_accel_fn(const char *what, uint64_t staticAddr, void *accel)
 }
 
 // ---------------------------------------------------------------------------
-// MILESTONE 3 (0.0.241) — the display-pairing keys
+// MILESTONE 3 — the display-pairing keys
 // ---------------------------------------------------------------------------
 //
 // IOKit's IOAccelFindAccelerator(framebuffer, &accel, &index) is what pairs a
@@ -3271,7 +3271,7 @@ static uint8_t call_accel_fn(const char *what, uint64_t staticAddr, void *accel)
 // accelerator cannot start, and so cannot announce itself here, until the
 // exposure gate has published LoadAccelerator.
 //
-// 0.0.267: OPT-IN. found WindowServer consults this lookup only when
+// OPT-IN. found WindowServer consults this lookup only when
 // a WindowServer process initialises its displays, and P1 measured that login and logout do
 // not restart it. So the stamp is inert on a normal boot and dangerous exactly when
 // WindowServer crashes or is killed on an armed boot: the new process would put its own
@@ -3413,7 +3413,7 @@ bool Navi48AccelPeer::publishDisplayPairingKeysLocked() {
     return ok;
 }
 
-// 0.0.267: remove the three keys we stamped, under the pairing lock. Returns 0
+// Remove the three keys we stamped, under the pairing lock. Returns 0
 // when they are gone and read back absent, else a reason: 1 nothing of ours is stamped,
 // 2 IOAccelTypes on the node no longer equals the path we wrote (not ours to remove —
 // REFUSED, nothing removed), 3 a key is still present after removal. Registry edits only:
@@ -3535,14 +3535,14 @@ IOReturn Navi48AccelPeer::handleSpecialAMDKey(uint32_t type, void *p2, void *p3,
         // dereferences NULL at +0x133 the moment anything is made resident —
         // measured, 0.0.75 panicked exactly there.
         call_accel_fn("createBltMgr", kStaticCreateBltMgr, p2);
-        // MILESTONE 3 step 3 (0.0.237): this callback is Apple's own "I have
+        // MILESTONE 3 step 3: this callback is Apple's own "I have
         // started" announcement, sent from GraphicsAccelerator::start() as the
         // last thing before it decides whether it started - which is exactly the
         // TTL plateau rule 15 says to wait for, and therefore the right moment to
         // run the accelerator-start sequence ourselves. It starts a kernel thread
         // and returns immediately: pm4powerup blocks for 5 s and must never stall
         // a callback Apple is waiting on. Inert unless navi48-boot-chain bit 0.
-        // MILESTONE 3 (0.0.241): the display-pairing keys. This callback is the
+        // MILESTONE 3: the display-pairing keys. This callback is the
         // first moment the accelerator nub exists, and it can only be reached
         // behind the exposure gate — see publishDisplayPairingKeys() for why
         // that ordering is the whole safety argument. Done BEFORE arming the
@@ -3582,7 +3582,7 @@ IOReturn Navi48AccelPeer::handleSpecialAMDKey(uint32_t type, void *p2, void *p3,
     // request Apple explicitly brackets falling through to "unhandled" is wrong on
     // its face, and it muddies every log we read. Acknowledge it.
     case kReqResetAndReplay:
-        // 0.0.368: RULE E1's reset evidence. Counted BEFORE the log line so a truncated or dropped log
+        // RULE E1's reset evidence. Counted BEFORE the log line so a truncated or dropped log
         // line cannot lose the count - the twelfth of our own strings to mislead was a truncated verdict.
         gPeerResetReplayKeys++;
         PEERLOG("  -> reset-hardware-and-replay bracket (*p2=%u); acknowledging. "
@@ -3603,7 +3603,7 @@ IOReturn Navi48AccelPeer::handleSpecialAMDKey(uint32_t type, void *p2, void *p3,
 }
 
 // =====================================================================================================
-// 0.0.272 — MILESTONE 4 ROUTE c' WALL 3: the per-surface externalMethod hook.
+// MILESTONE 4 ROUTE c' WALL 3: the per-surface externalMethod hook.
 //
 // Apple's AMD surface does not override externalMethod: AMD surface vtable slot 0x850 holds raw
 // 0x400000545b8822 = IOAccelSurface::externalMethod 0x145b8822, whose selector-10 arm returns success having
@@ -3636,7 +3636,7 @@ static constexpr uintptr_t kStaticSurfSetIdMode  = 0x145b7816ULL;  // IOAccelSur
 static constexpr unsigned  kSurfVtableSlots      = 330;            // __ZTV30...AMDAccelSurface 0xbf1b260..0xbf1bcc0
 static constexpr unsigned  kSurfExtMethodSlot    = 266;
 static constexpr unsigned  kSurfSetIdModeSlot    = 321;
-// 0.0.278: WHOLE FRAMES at (0,0), clipped by the plan to the scanout; flush4's band was rows 300-427. Surfaces
+// WHOLE FRAMES at (0,0), clipped by the plan to the scanout; flush4's band was rows 300-427. Surfaces
 // smaller than 640x480 are not copied (a cursor-sized surface over the top-left corner would say nothing about the frame).
 static constexpr uint32_t  kFlushCopyDstY        = 0;
 static constexpr uint32_t  kFlushCopyRows        = 1080;   // 0.0.514 B4: the FALLBACK; the live Console,Height clamps first
@@ -3660,7 +3660,7 @@ static uint32_t     gFlushCalls { 0 }, gFlushBad { 0 }, gFlushCopyOk { 0 }, gFlu
 static uint32_t     gFlushLastCopySt { 0 }, gFlushLastPlan { 0 }, gFlushLastId { 0 }, gFlushLastFbCount { 0 };
 static uint32_t     gFlushLogLines { 0 }, gFlushDetailLines { 0 }, gFlushLogDropped { 0 };
 static uint32_t     gFlushCopyLogs { 0 }, gFlushCopyFailLogs { 0 }, gFlushCopySmall { 0 }, gFlushSel10Lines { 0 };   // 0.0.278
-// 0.0.279: set by the 2D-context method stubs below; once WindowServer's sync has returned, its next surface calls
+// Set by the 2D-context method stubs below; once WindowServer's sync has returned, its next surface calls
 // are logged whatever the shared budget, so the report can say what the present does after the sync.
 static uint64_t     g2dWsFinishReturns { 0 };
 static uint32_t     g2dPostFinishSurfaceLines { 0 };
@@ -3756,7 +3756,7 @@ static bool flush_describe(void *surf, bool log, uint64_t *physOut, uint64_t *le
                     physOk ? "" : " (no contiguous VRAM segment resolved)");
         if (idx == 0) { *wOut = w; *hOut = h; }
         if (idx == 0 && physOk) { *physOut = phys; *lenOut = mlen; resolved = true; }
-        // 0.0.273: the system-memory backing, +0x80 (IOAccelResource2::lockForCPUAccess maps it,
+        // The system-memory backing, +0x80 (IOAccelResource2::lockForCPUAccess maps it,
         // 0x145a81ef: movq 0x80(%rbx),%rdi -> IOAccelSysMemory::lockForCPUAccess), and its descriptor at +0xd0.
         if (idx == 0) {
             void *sm = *reinterpret_cast<void *const *>(r + 0x80);
@@ -3765,7 +3765,7 @@ static bool flush_describe(void *surf, bool log, uint64_t *physOut, uint64_t *le
             IOMemoryDescriptor *md = nullptr;
             if (flush_kptr(sm) && (!strcmp(scls, "IOAccelSysMemory") || !strcmp(scls, "AMDRadeonX6000_AMDAccelSysMemory")))
                 md = backing_descriptor(sm, &prep);
-            // 0.0.274: an unprepared backing is used too; the staged copy prepares and completes it.
+            // An unprepared backing is used too; the staged copy prepares and completes it.
             if (md) *backingOut = md;
             if (log)
                 PEERLOG("flush-hook:   buffer[0] backing +0x80 %p class %s descriptor %p (%s) length %#llx preparationID %#llx%s",
@@ -3777,7 +3777,7 @@ static bool flush_describe(void *surf, bool log, uint64_t *physOut, uint64_t *le
     return resolved;
 }
 
-// 0.0.275: every refused surface create (selector 7) and shape (9, 17) is counted by its FIRST failing check,
+// Every refused surface create (selector 7) and shape (9, 17) is counted by its FIRST failing check,
 // replicated from the bytes, and logged with the process and the three properties CoreDisplay's mapped-display surfaces
 // carry (rule 90) - id < 256, mode bits 0x400/0x800, shape option 0x4000 - so the prediction is settled live.
 // set_id_mode 0x145b7816 order: bad bits 0xff8073c0 (145b7824), both 0x400 and 0x800 (145b7939), windowed 0x20 (145b79a4),
@@ -3862,7 +3862,7 @@ static IOReturn hook_surface_ext(void *self, uint32_t selector, IOExternalMethod
     default: break;
     }
     if (kr != kIOReturnSuccess && (selector == 7 || selector == 9 || selector == 17)) flush_note_rejection(self, selector, args, kr);
-    // 0.0.278: the first flushes are logged whatever the shared budget, which creates and locks can spend first.
+    // The first flushes are logged whatever the shared budget, which creates and locks can spend first.
     if (g2dWsFinishReturns && g2dPostFinishSurfaceLines < k2dPostFinishSurfaceBudget) {
         char pn[32] = { 0 };
         proc_selfname(pn, (int)sizeof(pn));
@@ -3911,7 +3911,7 @@ static IOReturn hook_surface_ext(void *self, uint32_t selector, IOExternalMethod
         uint64_t phys = 0, len = 0; uint32_t w = 0, h = 0;
         IOMemoryDescriptor *backing = nullptr;
         const bool resolved = flush_describe(self, detail, &phys, &len, &w, &h, &backing);
-        // build 0.0.516 (switch 73): THE OTHER SCANOUT WRITER IS IDLE WHILE 73 IS ON. This copy puts a
+        // (switch 73) THE OTHER SCANOUT WRITER IS IDLE WHILE 73 IS ON. This copy puts a
         // flushed surface into the scanout with no P behind it, which is exactly what switch 73 exists to withhold; so while the
         // switch is ON it is skipped (counted in `gfxneuter 73`'s report) whatever the flush-hook mode. OFF, one call answering 0.
         if ((mode & 2u) && n48::hw_p73_on()) n48::hw_p73_flush_held();
@@ -4022,7 +4022,7 @@ uint32_t navi48_flushhook_control(uint64_t arg, uint64_t *out, unsigned count) {
     uint32_t st = 0;
     if (!gFlushLock) gFlushLock = IOLockAlloc();
     if (arg == 4) {
-        // 0.0.275: the rejection counters, a different layout; the mode is not changed.
+        // The rejection counters, a different layout; the mode is not changed.
         uint64_t r[13] = { 0, gRej7, gRej7IdLow, gRej7BadBits, gRej7FrontBack, gRej7NoWin, gRej7Other, gRejShape, gRejShape4000,
                            gRejShapeForce, gRejShapeFb, ((uint64_t)gRejShapeOther << 32) | gRejShapeNoWin,
                            ((uint64_t)gRejWs << 32) | gSel7OkWs };
@@ -4090,7 +4090,7 @@ uint32_t navi48_flushhook_control(uint64_t arg, uint64_t *out, unsigned count) {
 }
 
 // =====================================================================================================
-// 0.0.276 — OBSERVE WindowServer's 2D context. READ-ONLY: every call goes to Apple unchanged.
+// OBSERVE WindowServer's 2D context. READ-ONLY: every call goes to Apple unchanged.
 //
 // testa2 blocked in MPHWSync -> IOAccel2DContext::finish. AMD's 2D context has exactly two operations,
 // AMDRadeonX6000_AMDAccel2DContext::blitCopy (slot 360, 0xbde1fe6) and ::blitFill (slot 361, 0xbde2658); blitFill takes
@@ -4162,7 +4162,7 @@ static void ctx2d_event(const char *when, void *ev) {
             (unsigned long long)q[1], (unsigned long long)q[2], (unsigned long long)q[3]);
 }
 
-// 0.0.277: which of the accelerator's channels (accel+0x1a78[0..62], stamp index at chan+0x20 - the table
+// Which of the accelerator's channels (accel+0x1a78[0..62], stamp index at chan+0x20 - the table
 // `stampgap` reads) this LIVE 2D context holds a pointer to. It scans only the context's own 0x1770-byte object
 // (new2DContext: `movl $0x1770,%edi`, bdc22fb) and the accelerator's own array; nothing read is dereferenced except the channel
 // objects the accelerator itself lists, and only their +0x20 index.
@@ -4215,7 +4215,7 @@ static uint64_t hook_2d_copy(void *self, void *ev, void *a, void *b, void *rects
 }
 
 // =====================================================================================================
-// 0.0.279 — WHERE WINDOWSERVER'S PRESENT GOES, counted: the 2D context's three user-client methods.
+// WHERE WINDOWSERVER'S PRESENT GOES, counted: the 2D context's three user-client methods.
 // IOAccelerator2D.plugin (UUID E0F9FDCE, the image could not name) is a CFPlugIn implementing
 // IOGraphicsAcceleratorInterface; CoreDisplay's MPHWSync calls its WaitComplete (+0xb0 = 0xa79), which is
 // IOConnectCallMethod(selector 0x101, 1 scalar), and IOAccel2DContext2 serves selectors 0x100-0x102 from the legacy table
@@ -4238,7 +4238,7 @@ static uint32_t       g2dTargetGuardRefused { 0 }, g2dEntryRefused { 0 };
 static struct { int pid; char name[20]; uint64_t sel[3], finishReturns, finishMaxUs; } g2dPid[8] {};
 static uint64_t       g2dCalls[3] {}, g2dFinishReturns { 0 }, g2dFinishMaxUs { 0 }, g2dWsFinishCalls { 0 };
 static uint64_t       g2dLastFinishArg { 0 };
-// 0.0.281: the sync latency. Duration buckets (us): <100, <1000, <4000, <16000, <33000, <100000, <1000000, >=1 s;
+// The sync latency. Duration buckets (us): <100, <1000, <4000, <16000, <33000, <100000, <1000000, >=1 s;
 // WindowServer's interval between successive syncs (ms): <8, <17, <34, <100, <500, <1000, <5000, >=5 s.
 static uint64_t       g2dFinishHist[8] {}, g2dWsIntervalHist[8] {};
 static uint64_t       g2dWsLastFinishAbs { 0 };
@@ -4297,7 +4297,7 @@ static IOReturn ctx2d_method_common(unsigned k, void *self, void *a0, void *a1, 
                 (unsigned long long)us, (k == 1 && ws) ? " - WindowServer's sync RETURNED" : "");
     return kr;
 }
-// 0.0.280: wsneuter2 PANICKED here. An IOExternalMethod's `func` is an Itanium member-function pointer: an ODD
+// Wsneuter2 PANICKED here. An IOExternalMethod's `func` is an Itanium member-function pointer: an ODD
 // pointer means "virtual, vtable offset + 1". This kext is built -Os, the linker put ctx2d_stub1 at 0x58f95, and the kernel's
 // shim_io_connect_method_scalarI_scalarO (+0x2ab) indexed WindowServer's 2D-context vtable with it (R11 = 0xffffff801d442f95 =
 // load base + 0x58f95; CR2 = vtable + R11 - 1). 0.0.279's `if (stubAddr & 1) return m;` was folded away by the compiler, which
@@ -4359,7 +4359,7 @@ static void *hook_new_2d(void *accel) {
                 gOrig2dFill = reinterpret_cast<Blit2DFillFn>(vt[k2dFillSlot]);
                 copy[kVtHeader + k2dCopySlot] = reinterpret_cast<void *>(&hook_2d_copy);
                 copy[kVtHeader + k2dFillSlot] = reinterpret_cast<void *>(&hook_2d_fill);
-                // 0.0.279: the method-table hook, under its own exact guard; a refusal leaves the blit hooks in place.
+                // The method-table hook, under its own exact guard; a refusal leaves the blit hooks in place.
                 const uintptr_t tm = reinterpret_cast<uintptr_t>(vt[k2dTargetMethodSlot]) - g2dSlide;
                 g2dStubAddr[0] = reinterpret_cast<uintptr_t>(&ctx2d_stub0);
                 g2dStubAddr[1] = reinterpret_cast<uintptr_t>(&ctx2d_stub1);
@@ -4397,7 +4397,7 @@ static void *hook_new_2d(void *accel) {
 
 void *navi48_accel_object(void) { return gAccelObj; }
 void **navi48_accel_vtable_copy(void) { return gAccelVt; }
-// 0.0.286: the X6000 slide from the accelerator's own two anchors, as navi48_flushhook_control derives it.
+// The X6000 slide from the accelerator's own two anchors, as navi48_flushhook_control derives it.
 uintptr_t navi48_x6000_slide(uint32_t *reason) {
     if (reason) *reason = 0;
     if (!gAccelVt || !gAccelObj) { if (reason) *reason = 1; return 0; }
@@ -4469,7 +4469,7 @@ uint32_t navi48_ctx2d_control(uint64_t arg, uint64_t *out, unsigned count) {
 }
 
 // =====================================================================================================
-// 0.0.333 — `ucprobe`: THE DISPLAY-PIPE USER CLIENT'S OWN externalMethod, IN-KERNEL.
+// `ucprobe`: THE DISPLAY-PIPE USER CLIENT'S OWN externalMethod, IN-KERNEL.
 //
 // WHY. saw userspace issue external method **selector 8** on a connection of our
 // accelerator and get `kr=0`, while `pipe+0x2a4` never latched. That was read as "transactionEnd takes
@@ -4542,7 +4542,7 @@ static uint32_t         gUcLines { 0 }, gUcArgLines { 0 }, gUcCensusLines { 0 };
 static constexpr uint32_t kUcLineBudget = 192, kUcArgBudget = 6, kUcCensusBudget = 48;
 
 // =====================================================================================================
-// 0.0.335 — NAME THE SLOT. Selector 3 `request_notify` carries a 24-byte structIn and the
+// NAME THE SLOT. Selector 3 `request_notify` carries a 24-byte structIn and the
 // dword at structIn+0x10 IS the slot selector. CONFIRMED from the bytes, twice:
 //
 //   IOAccelDisplayPipeUserClient2::s_request_notify  0x145d1e3e
@@ -4709,7 +4709,7 @@ static IOReturn ucp_hook_ext(void *self, uint32_t selector, IOExternalMethodArgu
     if (selector == 8 && args && args->structureInput && args->structureInputSize)
         ucp_dump_txn_args(args->structureInput, args->structureInputSize);
 
-    // 0.0.335 — the VBL state at the moment of the call, and for selector 3 the SLOT.
+    // The VBL state at the moment of the call, and for selector 3 the SLOT.
     // Counters are kept unconditionally so a truncated log cannot lose the answer; only the PEERLOGs
     // are budgeted. (token: N48_REQNOTIFY_TOKEN)
     ucp_vbl_state vb; ucp_read_vbl(pipe, &vb);
@@ -4769,7 +4769,7 @@ static IOReturn ucp_hook_ext(void *self, uint32_t selector, IOExternalMethodArgu
     beginPost = *reinterpret_cast<const uint8_t *>(c + 0x191);
     if (a4post && a4post != 0xffffffff) gDpUcLatched++;
     gDpUcLastKr = (uint32_t)kr; gDpUcLast2a4 = a4post;
-    // 0.0.335 — the same seven fields AFTER the call. `+0x2a0 arm 0 -> 1` is the arm actually happening;
+    // The same seven fields AFTER the call. `+0x2a0 arm 0 -> 1` is the arm actually happening;
     // `+0x2a4 TransactIR` going non-zero is the STOP condition of this brief.
     ucp_vbl_state va; ucp_read_vbl(pipe, &va);
     if (va.cookie) gUcCookieEverLive = 1;
@@ -4834,7 +4834,7 @@ static bool ucp_build_dpuc_copy(void *uc) {
 }
 
 // =====================================================================================================================
-// build 0.0.503 (an internal design note and) — SWITCH 68, THE HYBRID: WindowServer on the GPU,
+// SWITCH 68, THE HYBRID: WindowServer on the GPU,
 // every other process kept off it. The slot-239 hook is installed at tryPatchAcceleratorStop time (ucp_install_at_start,
 // inside the accelerator's own start(), before it registers), so it sees every client from the first. The policy is
 // hybrid_policy.h's n48_hy_decide (host-tested): switch 68 OFF admits everyone and the hook calls Apple exactly as before;
@@ -4875,7 +4875,7 @@ static IOReturn ucp_hook_new_user_client(void *accel, task_t owner, void *sid, U
     }
     const IOReturn kr = gOrigNewUserClient ? gOrigNewUserClient(accel, owner, sid, type, handler)
                                            : kIOReturnUnsupported;
-    if (!gUcInstalled) return kr;                    // build 0.0.503: the 0.0.333 census starts at `ucprobe 1`, as before
+    if (!gUcInstalled) return kr;                    // The 0.0.333 census starts at `ucprobe 1`, as before
     gUcMinted++;
     if (accel != gAccelObj) { gUcForeign++; return kr; }
     IOUserClient *uc = handler ? *handler : nullptr;
@@ -4903,7 +4903,7 @@ static IOReturn ucp_hook_new_user_client(void *accel, task_t owner, void *sid, U
     return kr;
 }
 
-// build 0.0.503 — called from tryPatchAcceleratorStop with Apple's vtable `vt` and our unpublished `copy` of it. The
+// Called from tryPatchAcceleratorStop with Apple's vtable `vt` and our unpublished `copy` of it. The
 // slide comes from the same two anchors as navi48_x6000_slide (start, slot 184; newSurface, slot 326); slot 239 must then be
 // IOGraphicsAccelerator2::newUserClient (0x145bfe02, the ucprobe verb's own guard, CONFIRMED on hardware: "slot 239
 // 0xffffff7fb18a4e02 minus slide = 0x145bfe02"). Any mismatch leaves slot 239 Apple's (the hybrid is then INERT and says so).
@@ -4931,7 +4931,7 @@ static void ucp_install_at_start(IOService *accel, void **vt, void **copy) {
             why ? why : "", gHyOn ? "ON" : "OFF");
 }
 
-// build 0.0.503 — switch 68's three entry points for hw_hook_gfx_neuter (AppleHardwareHook.cpp), which owns the
+// Switch 68's three entry points for hw_hook_gfx_neuter (AppleHardwareHook.cpp), which owns the
 // verb and its mid-arm guard. Declared in Navi48Ttl.hpp.
 uint32_t navi48_hybrid_get(void) { return gHyOn; }
 void navi48_hybrid_set(uint32_t on) { gHyOn = on ? 1u : 0u; }
@@ -4949,16 +4949,16 @@ void navi48_hybrid_report(const char *how) {
 // [5] display-pipe clients SEEN | PATCHED<<32, [6] guard refusals | sel-3 calls<<16 | slot-0<<32 | slot-1<<48,
 // [7] externalMethod calls,
 // [8] selector 4 count | selector 8 count<<32, [9] selector bitmask (bit n = selector n seen),
-// [10] calls that saw +0x2a4 non-zero afterwards | (0.0.335) last sel-3 cookie-before<<32, cookie-after<<33,
+// [10] calls that saw +0x2a4 non-zero afterwards | last sel-3 cookie-before<<32, cookie-after<<33,
 //      arm-before-nonzero<<34, arm-after-nonzero<<35, (last slot selector + 1)<<36 (4 b), last record+0x40<<40 (8 b),
 //      max pipe+0x2a0 ever seen<<48 (8 b), sel-3 calls with the cookie ALREADY live<<56 (8 b),
-// [11] last selector | last kr<<32, [12] last +0x2a4 | (0.0.335) cookie ever non-NULL<<32.
+// [11] last selector | last kr<<32, [12] last +0x2a4 | cookie ever non-NULL<<32.
 uint32_t navi48_ucprobe_control(uint64_t arg, uint64_t *out, unsigned count) {
     uint32_t st = 0;
     if (!gFlushLock) gFlushLock = IOLockAlloc();
     if (arg != 0 && arg != 1 && arg != 2) st = 5;
     if (!st && arg == 1 && !gUcInstalled && gUcHooked) {
-        // build 0.0.503: slot 239 has been ours since the accelerator's start() (ucp_install_at_start); the verb now
+        // Slot 239 has been ours since the accelerator's start() (ucp_install_at_start); the verb now
         // only starts the census, which is what its install did before.
         gUcInstalled = 1;
         PEERLOG("ucprobe: install - slot 239 already ours since accelerator start (slide %#lx) -> INSTALLED (census on)",
@@ -4982,7 +4982,7 @@ uint32_t navi48_ucprobe_control(uint64_t arg, uint64_t *out, unsigned count) {
                 __asm__ __volatile__("sfence" ::: "memory");
                 gAccelVt[kVtHeader + kAccelNewUserClientSlot] = reinterpret_cast<void *>(&ucp_hook_new_user_client);
                 gUcInstalled = 1;
-                gUcHooked = 1u;   // build 0.0.503: the start-time install was refused; the verb's late one carries switch 68 too
+                gUcHooked = 1u;   // The start-time install was refused; the verb's late one carries switch 68 too
             }
             PEERLOG("ucprobe: install - accelerator %p slide %#lx (reason %u); slot %u %#lx minus slide = %#lx "
                     "(want IOGraphicsAccelerator2::newUserClient %#lx) -> %s", gAccelObj, (unsigned long)slide, sr,

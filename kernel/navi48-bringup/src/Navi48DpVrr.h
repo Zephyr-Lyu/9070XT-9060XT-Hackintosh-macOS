@@ -6,7 +6,7 @@
 // (OTG0 V total range + DPCD 0x107 MSA ignore, navi48_vrr.inc) and turns it on from its VRR tick only while the link is live at
 // the mode's rate and nothing moves the link. Private kernel call, read only, like N48_DP_HDR_FUNCTION. The same file is copied into
 // RDNA4FB's source. A kext without the function answers "unsupported": variable refresh stays off.
-// 0.1.149 / RDNA4FB 0.0.59 (version 2): any main monitor, not only the qualified one: modeMilliHz = the selected fixed mode's exact rate
+// (version 2) any main monitor, not only the qualified one: modeMilliHz = the selected fixed mode's exact rate
 // (a foreign monitor's rows are not whole hertz) and rateId = its row id in the foreign-monitor list (0 = the qualified monitor's modes).
 // The kernel takes version 1 (RDNA4FB 0.0.58) as before: modeMilliHz = modeHz * 1000, rateId 0.
 #define N48_DP_VRR_FUNCTION "Navi48MainVrrV1"

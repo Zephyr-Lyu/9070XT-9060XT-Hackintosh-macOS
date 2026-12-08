@@ -128,7 +128,7 @@ bool vcn60DisplayOwned(uint32_t t,n48vcn60::Failure&f){
  C60(!(__atomic_load_n(&dp2e::gLiveSeq,__ATOMIC_ACQUIRE)&1u),SecondaryLiveSeq,dp2e::gLiveSeq);
  C60(dp2e::gUp,SecondaryUp,dp2e::gUp);
  C60(dp2e::gLinkLive||(gV55LinkDown&&vcn55Pipe1LinkDown()),SecondaryLinkLive,dp2e::gLinkLive|(gV55LinkDown?2u:0u));   // v6
- C60(dp2e::gRateMode!=0u,SecondaryRateMode,dp2e::gRateMode);   // 0.0.998: any verified mode
+ C60(dp2e::gRateMode!=0u,SecondaryRateMode,dp2e::gRateMode);   // Any verified mode
  return true;
 #undef C60
 }
@@ -145,7 +145,7 @@ bool vcn60RegistersHeld(uint32_t reference,n48vcn60::Failure&f){
   if(!check(raw!=UINT32_MAX&&(raw&0x1f00u)==(sizes[i]<<8),Id(Det0+i),raw,f))return false;}
  if(!check(n48vcn55::pipe1Dto(gV55Dto1,reference),Pipe1DtoRatio,gV55Dto1,f))return false;
  const auto phase=dcn_rreg(&gDcn,a+0x85u),modulo=dcn_rreg(&gDcn,a+0x86u);
- return check(phase==gV55P1Phase,PixelPhase,phase,f)&&check(modulo==720000000u,PixelModulo,modulo,f);   // 0.0.998: the captured mode's clock
+ return check(phase==gV55P1Phase,PixelPhase,phase,f)&&check(modulo==720000000u,PixelModulo,modulo,f);   // The captured mode's clock
 }
 void vcn60Health(){
  // Worker context only. Exercise the actual health consumer during a dry run.

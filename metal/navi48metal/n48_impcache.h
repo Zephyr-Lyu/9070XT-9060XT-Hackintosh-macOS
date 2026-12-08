@@ -27,17 +27,17 @@ static inline int n48f1_action(int vkResult) { return vkResult == 0 ? N48F1_GO :
 // Test hook N48M_TEST_IMPORT_FAIL_EVERY=<n> (root + N48M_ALLOW=1 only): every n-th import attempt fails as if the kernel refused it. every == 0: never. *ctr counts attempts.
 static inline int n48f1_inject(unsigned every, unsigned long *ctr) { if (!every) return 0; return (++*ctr % every) == 0; }
 
-// Metal 112 (16 Nov 2026): 2 s -> 5 s, and the cap below 1536 -> 3072 MiB. What the surfaces really are (vmmap of Edge's GPU process): Chromium
+// 2 s -> 5 s, and the cap below 1536 -> 3072 MiB. What the surfaces really are (vmmap of Edge's GPU process): Chromium
 // keeps a RING of 26 window surfaces (6016x2688 BGRA = 61.7 MiB each, 1.6 GB) and draws every frame into the next one. One turn of the ring is
 // 26 frames: 0.4 s at 60 fps but 2 s at the 13 fps a mostly static page is redrawn with, and its size was just above the 1536 MiB of Metal 110:
 // both rules let a surface go a moment before its turn came again, in WindowServer and in the browser's own GPU process (which draws into them).
 // A full-screen window makes the ring 26 x 81.6 MiB = 2.1 GiB. The kernel's per-client import cap is 4 GiB.
-// Metal 113 (16 Nov 2026): BACK to 2 s and 512 MiB. The "ring" above was a misreading: those 26 (then 52) surfaces were this cache's own
+// BACK to 2 s and 512 MiB. The "ring" above was a misreading: those 26 (then 52) surfaces were this cache's own
 // unused set in the browser's GPU process (cap / surface size). Chromium makes NEW window surfaces in bursts and never shows them again, so
 // a larger cache only kept up to 3 GiB of dead surfaces wired in WindowServer and again in the browser (card: unused 2.7 - 3.1 GiB, 20
 // imports a second all the same). What made a miss expensive was the kernel (15 872 fenced page-table stores per 62 MiB surface), fixed in
 // Bringup 0.0.952: map + unmap went from 81 on-CPU samples in 5 s to 8.
-// Metal 115 (16 Nov 2026): 5 s and 2048 MiB. Metal 113's return to 512 MiB / 2 s was WORSE on the card: WindowServer imported 44 - 54
+// 5 s and 2048 MiB. Metal 113's return to 512 MiB / 2 s was WORSE on the card: WindowServer imported 44 - 54
 // surfaces a second while a browser redrew (10 - 20 with the 3 GiB cache of Metal 112, which the user had called better), the desktop
 // stuttered, and 22 imports failed in a minute (each failure flushed the whole cache). Metal 112's 3 GiB was too close to the kernel's
 // 4 GiB per-client import cap (refusals -> whole-cache flush -> a hitch at every new tab). 2 GiB of unused imports + what is in use
@@ -45,12 +45,12 @@ static inline int n48f1_inject(unsigned every, unsigned long *ctr) { if (!every)
 #ifndef N48IC_IDLE_NS
 #define N48IC_IDLE_NS  5000000000ULL
 #endif
-// Metal 47: 128 -> 512 MiB of UNUSED imports. CoreDisplay asks for a new texture of each display surface every frame; between two frames the
+// 128 -> 512 MiB of UNUSED imports. CoreDisplay asks for a new texture of each display surface every frame; between two frames the
 // surface's import is "unused" and lives here. With the scaled modes one display surface is 59 / 82 / 102 MB: 128 MiB held two, one, one of the
 // three, so the others were imported again for every frame (about 100 kernel imports a second, each wiring and mapping up to 25 000 pages):
 // ~25 frames a second reached the panel and the pointer lagged (2026-11-11 12:47). 512 MiB holds the three display surfaces of the largest
 // mode with room for window surfaces. The idle rule (2 s) is unchanged; the kernel's per-client import cap is 4 GiB.
-// Metal 110 (16 Nov 2026): 512 MiB -> 1536 MiB. A 4K video sends WindowServer a new surface per picture out of the decoder's pool (about
+// 512 MiB -> 1536 MiB. A 4K video sends WindowServer a new surface per picture out of the decoder's pool (about
 // 21 MiB each on average with the display surfaces); 512 MiB held only ~0.3 s of them, the pool's cycle is longer, so 20 - 28 pictures a second
 // were imported again and their imports destroyed (card: created +216 / cap-evicted +216 per 10 s; ~2 ms of kernel CPU for the map and ~2 ms
 // for the unmap of each, 13 % of a core in WindowServer + the main thread waiting). With smaller pictures the cap never bound and the same
@@ -66,10 +66,10 @@ typedef struct {
     n48ic_rel *rl; size_t nrl, crl;
     uint64_t created, reused, evIdle, evCap, evStale, evFlush, mismatches;
     int twoClass; uint64_t cachedUnproven, evUnprovenCap, evUnprovenIdle, proved;   // Metal 126 (below); cachedUnproven is part of cachedBytes
-    uint64_t idleNs;   // Metal 198: idle time of a (proven / one-class) unused entry; N48IC_IDLE_NS unless the process sets another
+    uint64_t idleNs;   // Idle time of a (proven / one-class) unused entry; N48IC_IDLE_NS unless the process sets another
 } n48ic_cache;
 
-// Metal 126 (17 Nov 2026): TWO CLASSES OF UNUSED IMPORTS (switch c->twoClass; Navi48Device.m sets it for every process except
+// TWO CLASSES OF UNUSED IMPORTS (switch c->twoClass; Navi48Device.m sets it for every process except
 // WindowServer). Measured in a browser's GPU process (Edge, tab switching at 6016x3384, the bundle's own T1 line): 943 imports made,
 // 9 reused, 1.5 - 1.9 GiB of UNUSED imports held all the time. Chromium wraps each of its surfaces once and never again, so there the
 // 2 GiB / 5 s cache only keeps dead surfaces wired; with what is in use and what waits to be freed the process sat AT the kernel's
@@ -84,10 +84,10 @@ typedef struct {
 // which is why the unproven budget is not smaller. The surface ID cannot tell a new surface from an old one (the kernel hands out the
 // lowest free ID and the same address again at once: c4/vtpv/ids), so "would the large cache have hit" cannot be asked afterwards:
 // the proof is taken from real hits only. WindowServer keeps ONE class: its decoder pictures come round after seconds and gigabytes
-// (Metal 110), which no unproven budget below the old cap would let through.
+// , which no unproven budget below the old cap would let through.
 #define N48IC_LOW_IDLE_NS   1000000000ULL
 #define N48IC_LOW_CAP       (1024ULL << 20)
-// Metal 246 (3 Dec 2026): an entry can be put in the unproven class on its own (quick = 1) in a ONE-class cache: WindowServer marks the
+// An entry can be put in the unproven class on its own (quick = 1) in a ONE-class cache: WindowServer marks the
 // single-plane (RGBA / BGRA) surfaces it imports, so its decoder pictures (planar YUV, Metal 110) keep the one-class rule.
 static inline int n48ic_is_unproven(const n48ic_cache *c, const n48ic_ent *e) { return (c->twoClass || e->quick) && !e->proven; }
 // An UNUSED entry leaves the unused set (it is taken again, or it is given up).
@@ -117,7 +117,7 @@ static inline size_t n48ic_flush(n48ic_cache *c, uint64_t stamp) {
     for (size_t i = 0; i < c->n;) { if (c->e[i].refs == 0 && !c->e[i].stale) { n48ic_cached_sub(c, &c->e[i]); c->evFlush++; k++; n48ic_release_ent(c, i, stamp); } else i++; }
     return k;
 }
-// Metal 115: after a refused import give back the OLDEST unused entries until at least `want` bytes are queued (not the whole cache:
+// After a refused import give back the OLDEST unused entries until at least `want` bytes are queued (not the whole cache:
 // freeing everything on the caller's thread was a visible hitch). Returns how many were queued.
 static inline size_t n48ic_flush_some(n48ic_cache *c, uint64_t stamp, uint64_t want) {
     size_t k = 0; uint64_t freed = 0;
@@ -130,7 +130,7 @@ static inline size_t n48ic_flush_some(n48ic_cache *c, uint64_t stamp, uint64_t w
     }
     return k;
 }
-// Metal 121: room under the kernel's per-client import cap. The kernel refuses an import that would take one client past 4 GiB; a
+// Room under the kernel's per-client import cap. The kernel refuses an import that would take one client past 4 GiB; a
 // browser's GPU process gets there (2 GiB of unused imports + what is in use + imports released but not freed yet: Edge, 10 refusals in
 // 51 minutes on Metal 117, each one a failed kernel call followed by freeing everything queued in one go). The bundle now keeps its own
 // total N48IC_HEADROOM under the cap: before an import that would pass that line it gives back the oldest unused imports, just enough plus
@@ -157,7 +157,7 @@ static inline int n48ic_acquire(n48ic_cache *c, uint32_t id, uint64_t base, uint
         n48ic_ent *e = &c->e[i];
         if (e->id != id || e->stale) { i++; continue; }
         if (e->base == base && e->size == size) {
-            if (e->refs == 0) { n48ic_cached_sub(c, e); if (!e->proven) { e->proven = 1; c->proved++; } }   // Metal 126: taken again after being unused = proven
+            if (e->refs == 0) { n48ic_cached_sub(c, e); if (!e->proven) { e->proven = 1; c->proved++; } }   // Taken again after being unused = proven
             e->refs++; *mem = e->mem; c->reused++; hit = 1; i++; continue;
         }
         c->mismatches++;
@@ -181,8 +181,8 @@ static inline int n48ic_unref(n48ic_cache *c, void *mem, uint64_t now, uint64_t 
             else {
                 c->e[i].lastUnref = now; c->cachedBytes += c->e[i].size;
                 if (n48ic_is_unproven(c, &c->e[i])) c->cachedUnproven += c->e[i].size;
-                while (c->cachedUnproven > N48IC_LOW_CAP) {   // Metal 126: the oldest UNPROVEN unused first, inside their own budget
-                    size_t o = c->n; for (size_t k = 0; k < c->n; k++) if (c->e[k].refs == 0 && !c->e[k].stale && n48ic_is_unproven(c, &c->e[k]) && (o == c->n || c->e[k].lastUnref < c->e[o].lastUnref)) o = k;   // Metal 246: only the unproven CLASS (was: every entry not proven)
+                while (c->cachedUnproven > N48IC_LOW_CAP) {   // The oldest UNPROVEN unused first, inside their own budget
+                    size_t o = c->n; for (size_t k = 0; k < c->n; k++) if (c->e[k].refs == 0 && !c->e[k].stale && n48ic_is_unproven(c, &c->e[k]) && (o == c->n || c->e[k].lastUnref < c->e[o].lastUnref)) o = k;   // Only the unproven CLASS (was: every entry not proven)
                     if (o == c->n) break;
                     n48ic_cached_sub(c, &c->e[o]); c->evCap++; c->evUnprovenCap++; n48ic_release_ent(c, o, stamp);
                 }

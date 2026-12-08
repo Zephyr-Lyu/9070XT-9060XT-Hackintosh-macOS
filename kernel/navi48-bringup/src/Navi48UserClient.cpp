@@ -20,23 +20,23 @@ uint32_t navi48_dp2_call(uint32_t op, uint64_t magic, struct Navi48Dp2Report *ou
 #include "Navi48UserClient.hpp"
 #include "Navi48Bringup.hpp"
 #include "amd/amdgpu_init.h"
-#include "amd/native_s1b.h"   // 0.0.600: native_s1b_refuse
-#include "amd/native_disp.h"    // 0.0.613: the display verbs 83..87 open only with boot-arg navi48-metal-disp=1
+#include "amd/native_s1b.h"   // native_s1b_refuse
+#include "amd/native_disp.h"    // The display verbs 83..87 open only with boot-arg navi48-metal-disp=1
 #include "amd/native_disp_pure.h"
-#include "amd/native_s1c.h"   // 0.0.601: n1c_refuse_legacy
-#include "amd/native_g1_pure.h"   // 0.0.623 (G1): the hang-recovery verbs 100..102 open only with boot-arg navi48-g1=1
-#include "amd/native_g2_pure.h"   // 0.0.627 (G2): the session stat verb 103 opens only with boot-arg navi48-multisession=1
-#include "amd/native_g4_pure.h"   // 0.0.640 (G4): the allow-list verb 104 opens only with boot-args navi48-apps=1 + navi48-multisession=1
+#include "amd/native_s1c.h"   // N1c_refuse_legacy
+#include "amd/native_g1_pure.h"   // (G1) the hang-recovery verbs 100..102 open only with boot-arg navi48-g1=1
+#include "amd/native_g2_pure.h"   // (G2) the session stat verb 103 opens only with boot-arg navi48-multisession=1
+#include "amd/native_g4_pure.h"   // (G4) the allow-list verb 104 opens only with boot-args navi48-apps=1 + navi48-multisession=1
 #include "amd/amdgpu_cp.h"
 #include "amd/amdgpu_gmc.h"
 #include "amd/amdgpu_pm4.h"
-#include "amd/n48cap.h"      // 0.0.282: the binary capture ring
+#include "amd/n48cap.h"      // The binary capture ring
 #include "amd/cp_pm4_gfx12.h"
 #include "amd/compute_test.h"
 #include "amd/n48log.h"
 #include "amd/amdgpu_smu.h"
 #include "amd/smu_dal.h"
-#include "dcn/navi48_dcn.hpp"   // 0.0.673: n48dcn::dp120LinkTest (selector 21)
+#include "dcn/navi48_dcn.hpp"   // N48dcn::dp120LinkTest (selector 21)
 #include "amd/vcn_hint_pure.h"   // REVIEW 960: the VCN power hint key (setProperties)
 namespace amdgpu { void vcn50HintSet(const uint32_t *, unsigned); void vcn50HintDescribe(char *, size_t); }
 #include <IOKit/IOLib.h>
@@ -72,8 +72,8 @@ void navi48_note_external_vram_mapping() {
 	__atomic_store_n(&gLegacyScanoutMappingIssued, 1u, __ATOMIC_RELEASE);
 }
 
-IOMemoryDescriptor *navi48_scanout_descriptor(bool viaFramebuffer);   // DisplayPipeGuard.cpp (0.0.287)
-uint32_t navi48_scanfull_read(uint64_t off, void *dst, uint32_t max, uint64_t *total, uint64_t *seq);   // Navi48Bringup.cpp (0.0.542)
+IOMemoryDescriptor *navi48_scanout_descriptor(bool viaFramebuffer);   // DisplayPipeGuard.cpp
+uint32_t navi48_scanfull_read(uint64_t off, void *dst, uint32_t max, uint64_t *total, uint64_t *seq);   // Navi48Bringup.cpp
 
 IOReturn Navi48UserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) {
 	if (!memory) return kIOReturnBadArgument;
@@ -198,7 +198,7 @@ IOReturn Navi48UserClient::doGetInfo(IOExternalMethodArguments *args) {
 }
 
 IOReturn Navi48UserClient::doAllocVRAM(IOExternalMethodArguments *args) {
-	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteAllocVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c (0.0.601): refused once the native VM self-test ran
+	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteAllocVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c: refused once the native VM self-test ran
 	if (args->scalarInputCount < 2 || args->scalarOutputCount < 2) return kIOReturnBadArgument;
 	auto *ctx = owner->bringupContext();
 	if (!ctx || !ctx->gmc.vram_alloc.is_inited()) return kIOReturnNotReady;
@@ -232,7 +232,7 @@ IOReturn Navi48UserClient::doAllocVRAM(IOExternalMethodArguments *args) {
 }
 
 IOReturn Navi48UserClient::doFreeVRAM(IOExternalMethodArguments *args) {
-	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteFreeVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c (0.0.601): refused once the native VM self-test ran
+	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteFreeVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c: refused once the native VM self-test ran
 	if (args->scalarInputCount < 1) return kIOReturnBadArgument;
 	const uint64_t h = args->scalarInput[0];
 	if (h == 0 || h >= kMaxAllocs || !slots[h].inUse) return kIOReturnBadArgument;
@@ -246,7 +246,7 @@ IOReturn Navi48UserClient::doFreeVRAM(IOExternalMethodArguments *args) {
 }
 
 IOReturn Navi48UserClient::doWriteVRAM(IOExternalMethodArguments *args) {
-	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteWriteVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c (0.0.601): refused once the native VM self-test ran
+	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteWriteVRAM)) return kIOReturnNotPermitted;   // NATIVE S1c: refused once the native VM self-test ran
 	if (args->scalarInputCount < 1 || !args->structureInput) return kIOReturnBadArgument;
 	const uint64_t gpu_va = args->scalarInput[0];
 	const uint32_t len    = args->structureInputSize;
@@ -284,7 +284,7 @@ IOReturn Navi48UserClient::doReadVRAM(IOExternalMethodArguments *args) {
 }
 
 IOReturn Navi48UserClient::doSubmitIB(IOExternalMethodArguments *args) {
-	if (amdgpu::native_s1b_refuse(1)) return kIOReturnNotPermitted;   // NATIVE S1b (0.0.600): refused once the VM self-test ran
+	if (amdgpu::native_s1b_refuse(1)) return kIOReturnNotPermitted;   // NATIVE S1b: refused once the VM self-test ran
 	if (args->scalarInputCount < 3 || args->scalarOutputCount < 1) return kIOReturnBadArgument;
 	const uint64_t gpu_va  = args->scalarInput[0];
 	const uint32_t len_dw  = (uint32_t)args->scalarInput[1];
@@ -334,7 +334,7 @@ IOReturn Navi48UserClient::doRegRead(IOExternalMethodArguments *args) {
 // The stress tests run entirely in the kernel: a hundred thousand round trips
 // through IOConnectCallMethod would measure IOKit, not the GPU.
 IOReturn Navi48UserClient::doSelfTest(IOExternalMethodArguments *args) {
-	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteSelfTest)) return kIOReturnNotPermitted;   // NATIVE S1c (0.0.601): refused once the native VM self-test ran
+	if (amdgpu::n1c_refuse_legacy(amdgpu::kN1cSiteSelfTest)) return kIOReturnNotPermitted;   // NATIVE S1c: refused once the native VM self-test ran
 	if (!args->structureInput || args->structureInputSize < sizeof(Navi48SelfTestIn))
 		return kIOReturnBadArgument;
 	if (!args->structureOutput || args->structureOutputSize < sizeof(Navi48SelfTestOut))
@@ -498,7 +498,7 @@ IOReturn Navi48UserClient::doLogReset(IOExternalMethodArguments *args) {
 	return kIOReturnSuccess;
 }
 
-// 0.0.276: the streaming reader's consume. Removes only bytes the reader says it has copied.
+// The streaming reader's consume. Removes only bytes the reader says it has copied.
 IOReturn Navi48UserClient::doLogConsume(IOExternalMethodArguments *args) {
 	if (args->scalarInputCount < 1 || args->scalarOutputCount < 4) return kIOReturnBadArgument;
 	uint64_t consumed = 0, dropped = 0;
@@ -510,7 +510,7 @@ IOReturn Navi48UserClient::doLogConsume(IOExternalMethodArguments *args) {
 	return kIOReturnSuccess;
 }
 
-// 0.0.282: the binary capture ring, read and consumed exactly as the log is (0.0.276).
+// The binary capture ring, read and consumed exactly as the log is.
 IOReturn Navi48UserClient::doReadCap(IOExternalMethodArguments *args) {
 	if (args->scalarInputCount < 1 || !args->structureOutput) return kIOReturnBadArgument;
 	if (args->scalarOutputCount < 1) return kIOReturnBadArgument;
@@ -620,7 +620,7 @@ IOReturn Navi48UserClient::doDpmDiag(IOExternalMethodArguments *args) {
     return kIOReturnSuccess;
 }
 
-// 0.0.673: the one-shot DP 4K120 link test. in: op, magic; out: Navi48Dp120Report. All gates (boot-arg, once per boot, preconditions,
+// The one-shot DP 4K120 link test. in: op, magic; out: Navi48Dp120Report. All gates (boot-arg, once per boot, preconditions,
 // the go magic) are in n48dcn::dp120LinkTest; this only checks the call shape.
 IOReturn Navi48UserClient::doDp120LinkTest(IOExternalMethodArguments *args) {
     if (args->scalarInputCount != 2 || args->structureInputSize || !args->structureOutput ||
@@ -652,7 +652,7 @@ IOReturn Navi48UserClient::doMetrics(IOExternalMethodArguments *args) {
 	if (!dev) return kIOReturnNotReady;
 
 	amdgpu::SmuMetricsResult res {};
-	amdgpu::SmuSeq smuSeq;   // 0.0.604: the whole table-transfer sequence under the shared mailbox lock (PPSMC and DAL)
+	amdgpu::SmuSeq smuSeq;   // The whole table-transfer sequence under the shared mailbox lock (PPSMC and DAL)
 	kern_return_t r = amdgpu::smu_read_metrics(*dev, &res);
 	if (r != kIOReturnSuccess) return r;
 	if (!res.counter_advanced) return kIOReturnNotReady;
@@ -692,12 +692,12 @@ IOReturn Navi48UserClient::doPowerState(IOExternalMethodArguments *args) {
 	if (state > 4) return kIOReturnBadArgument;
 	auto *dev = owner->deviceContext();
 	if (!dev) return kIOReturnNotReady;
-	amdgpu::SmuSeq smuSeq;   // 0.0.604: both clock messages of the power state under the shared mailbox lock
+	amdgpu::SmuSeq smuSeq;   // Both clock messages of the power state under the shared mailbox lock
 	return amdgpu::smu_set_power_state(*dev, state);
 }
 
 
-// build 0.0.542 (apple/scanout_full.h): a slice of the published full-res scanout capture. Read-only; like ReadCap, at most
+// (apple/scanout_full.h) a slice of the published full-res scanout capture. Read-only; like ReadCap, at most
 // NAVI48_UC_MAX_XFER bytes per call. kIOReturnNotFound when nothing is published.
 IOReturn Navi48UserClient::doReadScanFull(IOExternalMethodArguments *args) {
 	if (args->scalarInputCount < 1 || !args->structureOutput || args->scalarOutputCount < 2) return kIOReturnBadArgument;
@@ -728,7 +728,7 @@ IOReturn Navi48UserClient::setProperties(OSObject *properties) {
 	IOService *acc = m ? IOService::copyMatchingService(m) : nullptr;
 	if (m) m->release();
 	if (!acc) return kIOReturnNotFound;
-	// 0.0.938: + IOGVAXDecode (the registry key VideoToolbox's VP9 decoder plug-in requires: AppleGVAVPXDecoder's
+	// + IOGVAXDecode (the registry key VideoToolbox's VP9 decoder plug-in requires: AppleGVAVPXDecoder's
 	// IORegistryRequiredKey) and IOGVAScaler.
 	static const char *const keys[] = { "IOGVAHEVCDecode", "IOGVAHEVCDecodeCapabilities", "IOGVAVP9Decode", "IOGVAVP9DecodeCapabilities",
 	                                    "IOGVAXDecode", "IOGVAXDecodeCapabilities", "IOGVAScaler",
@@ -809,7 +809,7 @@ IOReturn Navi48UserClient::doAccelExperiment(IOExternalMethodArguments *args) {
 	// like a hook that ran and refused. 34 = kiqstamp, 35 = kiqchan,
 	// 36 = gfxmap, 37 = gfxstate, 38 = sdmamap, 39 = sdmastate,
 	// 40 = faultclear, 41 = vmstate, 42 = vmib, 43 = ringib, 44 = pagecopy, 45 = flushdrop,
-	// 46 = kernsub, 47 = vmpage (0.0.206), 48 = renderxlat,
+	// 46 = kernsub, 47 = vmpage, 48 = renderxlat,
 	// 49 = eopbridge (0.0.235, milestone 3 step 1),
 	// 50 = bootchain (0.0.237, milestone 3 step 3, read-only),
 	// 51 = shadercache (0.0.239, milestone 3 step 2, the hash-keyed substitution),
@@ -849,7 +849,7 @@ IOReturn Navi48UserClient::doAccelExperiment(IOExternalMethodArguments *args) {
 	//      disarms only the accel+0x380 pass-through counters to isolate cause 2 of).
 	// 82 = sdmadcc (0.0.417, an internal design note, D1: SDMA0_DCC_CNTL's no-PTE read decompression /
 	//      write compression - 0 read SDMA0+SDMA1, 1 capture-then-clear SDMA0 only, 2 restore; other args refused).
-	//      83..87 = pipeadopt / pipearm / pipestat / pipestamps / pipeshortcut, 88 = pipeagdc (0.0.614), 89 = pipevbl (0.0.618), 90 = pipereload (0.0.619) (0.0.613, #11 11h.2: the display pipe; OPEN only with boot-arg navi48-metal-disp=1 latched, else the bound is 82 as before).
+	//      83..87 = pipeadopt / pipearm / pipestat / pipestamps / pipeshortcut, 88 = pipeagdc, 89 = pipevbl, 90 = pipereload (0.0.613, #11 11h.2: the display pipe; OPEN only with boot-arg navi48-metal-disp=1 latched, else the bound is 82 as before).
 	//      91 = ddcread, 92 = dmubring, 93 = dispcensus (0.0.622, multi-monitor stage M1: HDMI DDC EDID read, DMUB state / ring decode, display register census; same latch, same bound n48disp::kLastAction).
 	//      94 = region4read (0.0.624, stage M1.5: READ-ONLY dump of the DMUB REGION4 window in VRAM through the MM_INDEX reader; same latch, same bound).
 	//      95 = dmubsend, 96 = dmubmode, 97 = dmubctx (0.0.625, stages M2 / M3: the first verbs that SEND to the display firmware; same latch and bound, and each refuses N48DR_CMD_OFF unless boot-arg navi48-dmubcmd=1 as well).
@@ -876,7 +876,7 @@ IOReturn Navi48UserClient::doAccelExperiment(IOExternalMethodArguments *args) {
 	}
 	uint64_t installed = 0, calls = 0, firstUnsup = 0;
 	uint64_t extra[Navi48Bringup::kAccelExtraScalars] = { 0 };
-	// 0.0.194: scalarInput[1] is an optional verb argument (vmib's VA). An older
+	// scalarInput[1] is an optional verb argument (vmib's VA). An older
 	// navi48test sends only the action, which lands here as 0 — every verb that
 	// reads it treats 0 as "use the default".
 	const uint64_t argScalar = (args->scalarInputCount >= 2) ? args->scalarInput[1] : 0;
@@ -941,8 +941,8 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 	                                selector != kNavi48SelDmubPspLoad &&   // D2: PSP ring only, no scanout/DCN write
 	                                selector != kNavi48SelDmubBoot &&   // D3: DMCUB windows/mailbox only, no scanout
 	                                selector != kNavi48SelDpTimingKeys &&   // 795: two IORegistry properties, register reads only
-	                                selector != kNavi48SelVrr &&   // 0.1.145: OTG0 V total range only (scan lock)
-	                                selector != kNavi48SelCursorTest &&   // 0.1.134: cursor planes only (own locks)
+	                                selector != kNavi48SelVrr &&   // OTG0 V total range only (scan lock)
+	                                selector != kNavi48SelCursorTest &&   // Cursor planes only (own locks)
 	                                selector != kNavi48SelThermalRead &&   // 885: read-only reading under the retained DisplayPort owner (its own single flight)
 	                                selector != kNavi48SelDp2);   // 853: its own single flight (the transition flag); must work while the DisplayPort owner is retained
 	if (!admission) return kIOReturnBusy;
@@ -957,7 +957,7 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 		memcpy(args->structureOutput, &out, sizeof(out)); args->structureOutputSize = sizeof(out);
 		return kIOReturnSuccess;
 	}
-	case kNavi48SelVrr: {   // 0.1.145
+	case kNavi48SelVrr: {
 		if (args->scalarInputCount != 4 || args->structureInputSize || args->scalarOutputCount != 8) return kIOReturnBadArgument;
 		uint64_t out[8] = {};
 		const uint32_t bad = n48dcn::vrrExperiment(static_cast<uint32_t>(args->scalarInput[0]), static_cast<uint32_t>(args->scalarInput[1]),
@@ -965,7 +965,7 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 		for (int i = 0; i < 8; i++) args->scalarOutput[i] = out[i];
 		return bad == 0u ? kIOReturnSuccess : bad == 2u ? kIOReturnNotReady : bad == 3u ? kIOReturnBusy : kIOReturnBadArgument;
 	}
-	case kNavi48SelCursorTest: {   // 0.1.134
+	case kNavi48SelCursorTest: {
 		if (args->scalarInputCount != 2 || args->structureInputSize || args->scalarOutputCount != 2 || args->scalarInput[0] > 1 ||
 		    (args->scalarInput[0] == 1 && (args->scalarInput[1] < 1 || args->scalarInput[1] > 10))) return kIOReturnBadArgument;
 		uint64_t out[2] = {};
@@ -1041,9 +1041,9 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
 	case kNavi48SelReadLog:     return doReadLog(args);
 	case kNavi48SelLogReset:    return doLogReset(args);
 	case kNavi48SelLogConsume:  return doLogConsume(args);
-	case kNavi48SelReadCap:     return doReadCap(args);      // 0.0.282
+	case kNavi48SelReadCap:     return doReadCap(args);
 	case kNavi48SelCapConsume:  return doCapConsume(args);
-	case kNavi48SelReadScanFull: return doReadScanFull(args);   // build 0.0.542 (`scanout full`)
+	case kNavi48SelReadScanFull: return doReadScanFull(args);   // `scanout full`
 	case kNavi48SelClockDiag:   return doClockDiag(args);
 	case kNavi48SelDpmDiag:     return doDpmDiag(args);
 	case kNavi48SelLateDalProbe: return doLateDalProbe(args);
@@ -1060,7 +1060,7 @@ IOReturn Navi48UserClient::externalMethod(uint32_t selector,
     }
 	case kNavi48SelPpsmcUclkProbe: return doPpsmcUclkProbe(args);
 	case kNavi48SelPpsmcTableProbe: return doPpsmcTableProbe(args);
-	case kNavi48SelDp120LinkTest: return doDp120LinkTest(args);   // 0.0.673
+	case kNavi48SelDp120LinkTest: return doDp120LinkTest(args);
 	case kNavi48SelMetrics:     return doMetrics(args);
 	case kNavi48SelPowerState:  return doPowerState(args);
 	case kNavi48SelAccelExperiment: return doAccelExperiment(args);

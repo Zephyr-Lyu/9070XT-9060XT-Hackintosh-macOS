@@ -11,7 +11,7 @@ static bool nativeWrite(void*p,uint64_t off,const void*in,uint32_t n){
  auto&t=*static_cast<NativeTransfer*>(p);if(!t.output||!span(off,n,t.output->size))return false;
  amdgpu::bar0_memcpy_to_vram(t.dev,t.output->mc-t.dev.vramMcBase+off,in,n);return true;
 }
-// 0.1.1: the wired-surface cache (N48V_OUT_SURFACE). A decoder writes into a small pool of picture surfaces over and over; wiring a
+// The wired-surface cache (N48V_OUT_SURFACE). A decoder writes into a small pool of picture surfaces over and over; wiring a
 // surface's pages and walking them for every picture cost more than the copy this path replaced (card, 24 Nov 2026: 4K 171 fps
 // against 195 with the copy). An entry keeps one surface of one session wired (its prepare()d descriptor and page list) until the
 // session is destroyed, its client closes, or it was not used for kSurfIdleNs (the pool dropped it).
@@ -27,7 +27,7 @@ struct SurfEntry{uint64_t owner;uint32_t handle;task_t task;uint64_t va,bytes;IO
  uint32_t inUse;      // review 0.1.1 M1: decodes using the entry (a COUNTER, only fetch_add / fetch_sub: re-review M1, a stray +1/-1 of a
                       // lookup that lost the race to a re-claim must not clear another client's mark); Dekker with the claim below
  uint32_t condemned;  // the decoder may still reach the pages: never released, never matched
- // 0.1.2: the surface's own GART range (0 = none). Written in the service context only: set during a decode that holds inUse,
+ // The surface's own GART range (0 = none). Written in the service context only: set during a decode that holds inUse,
  // cleared by surfaceRetire. retire = released by its claimant but still mapped: the service context unmaps, then frees.
  uint64_t gartMc;uint32_t gartFirst,gartGran;uint32_t retire;
 };
@@ -55,7 +55,7 @@ static bool surfTryRelease(SurfEntry&e,uint64_t key){
  // re-review L1: inUse first, then condemned (a decode condemns before it lets go of inUse, so inUse 0 here means its mark is visible)
  if(__atomic_load_n(&e.inUse,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,key,__ATOMIC_RELEASE);return false;}                   // a decode has it
  if(__atomic_load_n(&e.condemned,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,kSurfCondemned,__ATOMIC_RELEASE);return false;}   // wired for ever
- // 0.1.2: a mapped surface is unwired only after its GART range points elsewhere, which is the service context's work: the entry
+ // A mapped surface is unwired only after its GART range points elsewhere, which is the service context's work: the entry
  // stays claimed (nobody matches or reuses it), marked for surfaceRetire, and the service timer is asked to run.
  if(e.gartMc){__atomic_store_n(&e.retire,1u,__ATOMIC_SEQ_CST);surfaceWake();return true;}
  surfFree(e);return true;
@@ -93,7 +93,7 @@ static bool surfSweepAll(uint64_t now){
  bool left=false;
  for(auto&e:gSurf){
   const uint64_t o=__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE);
-  if(o==kSurfClaimed&&__atomic_load_n(&e.retire,__ATOMIC_ACQUIRE)){left=true;surfaceWake();continue;}   // 0.1.2: still waiting to be unmapped
+  if(o==kSurfClaimed&&__atomic_load_n(&e.retire,__ATOMIC_ACQUIRE)){left=true;surfaceWake();continue;}   // Still waiting to be unmapped
   if(!o||o>=kSurfClaimed)continue;
   const uint64_t u=__atomic_load_n(&e.used,__ATOMIC_ACQUIRE);
   if(!__atomic_load_n(&e.inUse,__ATOMIC_ACQUIRE)&&now>u&&now-u>kSurfIdleNs&&surfTryRelease(e,o)){cnt(gSurfDropped);continue;}
@@ -183,14 +183,14 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
   if(retired_now(emitted_now())<s->emitted)return kIOReturnBusy;
  }
  Transfer t{&tr,tr.input?tr.input->size:0,tr.output?tr.output->size:0,nativeRead,nativeWrite,tr.output?tr.output->mc:0};   // REVIEW 927
- // 0.0.999: N48V_OUT_SURFACE. The caller's surface pages are wired HERE, on its own thread and before any service lock or PSP (prepare()
+ // N48V_OUT_SURFACE. The caller's surface pages are wired HERE, on its own thread and before any service lock or PSP (prepare()
  // may fault pages in and sleep), for the layout the request names; the backend uses them only when they still match, points the
  // session's GART window at them for this decode and back at the view before the call returns. Any failure here = no surface: the
  // picture goes to the view and the caller copies it as before. Device pages (a BAR, above DRAM) are never taken.
  SurfaceOut so{};
  struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint32_t n=0;bool leak=false;
   ~Wired(){if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));if(md&&!leak){md->complete();md->release();}}}wired;
- SurfEntry*cached=nullptr;   // 0.1.1: the request's pages are a cache entry's (stay wired after the call)
+ SurfEntry*cached=nullptr;   // The request's pages are a cache entry's (stay wired after the call)
  struct InUse{SurfEntry*&e;~InUse(){if(e)surfDone(e);}}inUse{cached};   // review 0.1.1 M1: the entry is free to go when native() returns
  const uint64_t surfOwner=(uint64_t(ref.slot)<<32)|ref.id;
  if(op==N48V_DECODE){
@@ -198,9 +198,9 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
   if((d.reserved&5u)==5u&&decodeHeight(surfOwner,d.handle,h)){
    n48v_create c{};c.height=h;
    const uint64_t bytes=surfaceBytes(c,d),base=d.output_offset&~4095ull;
-   // 0.1.0: the luma plane may start inside its first page: the range wired starts at that page (surfaceBytes counts the in-page part).
+   // The luma plane may start inside its first page: the range wired starts at that page (surfaceBytes counts the in-page part).
    if(surfaceShape(h,d)&&bytes&&bytes+surfaceMargin(d)<=kSurfaceMaxBytes){
-    // 0.1.1: a surface this session decoded into before is still wired: no wiring, no page walk. Card 24 Nov (0.1.0): wiring 3038
+    // A surface this session decoded into before is still wired: no wiring, no page walk. Card 24 Nov: wiring 3038
     // pages and walking them twice for every 4K picture cost more than the copy it replaced.
     cached=surfFind(surfOwner,d.handle,base,bytes);
     if(cached){so={cached->pages,cached->n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
@@ -231,7 +231,7 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
 // VCN50-BEGIN
  if(n48vcn50::mode2()&&n48vcn50::window()){
   const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
-  if(n48vcn50::requested()){if(tr.input)tr.input->pinLeak=true;if(tr.output)tr.output->pinLeak=true;wired.leak=true;if(cached)surfCondemn(cached);}   // 0.0.999: nor the surface pages
+  if(n48vcn50::requested()){if(tr.input)tr.input->pinLeak=true;if(tr.output)tr.output->pinLeak=true;wired.leak=true;if(cached)surfCondemn(cached);}   // Nor the surface pages
   if(so.unsafe){wired.leak=true;if(cached)surfCondemn(cached);}   // review 999 #1: the decoder may still reach them: they stay wired for ever
   if(op==N48V_DESTROY)surfaceDrop(surfOwner,uint32_t(handle));   // 0.1.1
   return rc;
@@ -239,7 +239,7 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
 // VCN50-END
  const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
  if(so.unsafe){wired.leak=true;if(cached)surfCondemn(cached);}   // review 999 #1 (re-review: a refusal before job() never pointed the window: the pages are released)
- if(op==N48V_DESTROY)surfaceDrop(surfOwner,uint32_t(handle));   // 0.1.1: the session's cached surfaces go with it
+ if(op==N48V_DESTROY)surfaceDrop(surfOwner,uint32_t(handle));   // The session's cached surfaces go with it
  if((wired.leak||(cached&&so.unsafe))&&so.pages){static uint32_t said=0;if(said++<8)N1C_LOG("vcn: surface output: a decode did not end cleanly: the caller's %u surface pages stay wired (never reused)",so.n);}
  return rc;
 }

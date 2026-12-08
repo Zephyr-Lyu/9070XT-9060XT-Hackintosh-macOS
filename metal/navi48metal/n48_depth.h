@@ -119,7 +119,7 @@ static inline void n48rp_ds(unsigned texAspects, int hasDepthDesc, unsigned dept
     o->undefinedInitial = layoutUndefined || ((!hd || dl != N48VK_LOAD) && (!hs || sl != N48VK_LOAD));
 }
 
-// Metal 123: A DEPTH / STENCIL TEXTURE THAT WAS NEVER WRITTEN READS AS ZEROS (the rule Metal 45 gave colour textures). Metal leaves a new
+// A DEPTH / STENCIL TEXTURE THAT WAS NEVER WRITTEN READS AS ZEROS (the rule Metal 45 gave colour textures). Metal leaves a new
 // texture's contents undefined, but macOS drivers hand out zero-filled memory and RenderBox relies on it: the pass that draws a shadow's
 // shape opens a brand-new stencil texture with loadAction Load. n48rp_ds turned that load into DONT_CARE, the stencil kept whatever the
 // recycled memory held, the path's stencil counting started from garbage and the shadow was missing (Microsoft Edge's icon, 16 Nov 2026).
@@ -131,7 +131,7 @@ static inline void n48rp_ds_fresh(unsigned texAspects, int hasDepthDesc, unsigne
     o->depthZero = o->stencilZero = 0;
     if (!layoutUndefined || !freshZero) return;
     const int hd = (texAspects & N48DP_ASP_DEPTH) != 0, hs = (texAspects & N48DP_ASP_STENCIL) != 0;
-    // Metal 124: DontCare too (on the macOS drivers it leaves a new texture's zero-filled memory as it is); only a descriptor's own Clear keeps its value.
+    // DontCare too (on the macOS drivers it leaves a new texture's zero-filled memory as it is); only a descriptor's own Clear keeps its value.
     if (hd && (!hasDepthDesc || depthLoad != N48LA_CLEAR)) { o->ops.depthLoad = N48VK_CLEAR; o->depthZero = 1; }
     if (hs && (!hasStencilDesc || stencilLoad != N48LA_CLEAR)) { o->ops.stencilLoad = N48VK_CLEAR; o->stencilZero = 1; }
 }

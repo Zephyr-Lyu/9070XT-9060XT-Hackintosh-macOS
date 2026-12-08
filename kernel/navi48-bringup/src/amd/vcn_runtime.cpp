@@ -35,7 +35,7 @@ static TestState testState{};
 // VCN45-END
 static uint32_t on=0,latched=0,busy=0,blocked=0,closing=0,observedFlags=0;
 static thread_call_t idleCall=nullptr;
-static IOLock*gTurnLock=nullptr;   // 0.0.950: the decoder service turn queue (vcn_service_runtime.inc); made once in latch(), never freed
+static IOLock*gTurnLock=nullptr;   // The decoder service turn queue (vcn_service_runtime.inc); made once in latch(), never freed
 static IOService *service=nullptr;
 static amdgpu::BringupContext *context=nullptr;
 static const uint8_t *disc=nullptr;
@@ -44,7 +44,7 @@ static uint64_t nowUs(){uint64_t t=0,n=0;clock_get_uptime(&t);absolutetime_to_na
 void latch(bool value) {
  if(__atomic_exchange_n(&latched,1u,__ATOMIC_ACQ_REL))return;
  state.enabled=value;__atomic_store_n(&observedFlags,value?1u:0u,__ATOMIC_RELEASE);
- if(value&&!gTurnLock)gTurnLock=IOLockAlloc();   // 0.0.950: before `on` is set, so before any service call
+ if(value&&!gTurnLock)gTurnLock=IOLockAlloc();   // Before `on` is set, so before any service call
  __atomic_store_n(&on,value?1u:0u,__ATOMIC_RELEASE);
 }
 bool enabled(){return __atomic_load_n(&on,__ATOMIC_ACQUIRE)!=0;}
@@ -158,7 +158,7 @@ struct Env {
   if(s.dfsF==UINT32_MAX||s.dfsD==UINT32_MAX||s.pll==UINT32_MAX)return Code::Device;
   return n48dcn::vcnrtDisplaySample(s,measure);
  }
- Code send(bool up,uint32_t&response,uint32_t&sent){const uint32_t t=n48dcn::vcnrtPstateBegin();const Code c=amdgpu::vcnrtSend(*ctx.dev,up,response,sent);n48dcn::vcnrtPstateEnd(t);return c;}   // 0.1.104: see vcnrtPstateBegin
+ Code send(bool up,uint32_t&response,uint32_t&sent){const uint32_t t=n48dcn::vcnrtPstateBegin();const Code c=amdgpu::vcnrtSend(*ctx.dev,up,response,sent);n48dcn::vcnrtPstateEnd(t);return c;}   // See vcnrtPstateBegin
 // VCN45-BEGIN
  Code resources(){return n48vcnrt::resources(ctx,report);}
  Code pspAcquire(){return n48psp::acquire(true)?Code::Ok:n48psp::poisoned()?Code::PspUncertain:Code::PspBusy;}
@@ -297,7 +297,7 @@ static void idleTick(thread_call_param_t,thread_call_param_t) {
   run(*service,*context,disc,discBytes,Op::IdleDown,nullptr);
   // No firmware retries: a busy shared lock may be tried for at most one
   // second; a sent/failed request already quarantined the state machine.
-  if(idleOverdue(state,nowUs())){   // 0.0.975: kIdleUs + kIdleLateUs (was the literal 11 s beside a 10 s idle time)
+  if(idleOverdue(state,nowUs())){   // kIdleUs + kIdleLateUs (was the literal 11 s beside a 10 s idle time)
    state.quarantined=true;Report r{};r.op=Op::IdleDown;r.code=Code::Owner;flags(state,r);__atomic_store_n(&observedFlags,r.flags&15u,__ATOMIC_RELEASE);publish(*service,r,nullptr);
   }
  }

@@ -29,7 +29,7 @@
 // the foreign front): settle any pending flip; if front is B copy B into A; flip to A; verify SURFACE_EARLIEST_INUSE == A and the
 // programmed address == A (one more flip to A if not, as dcnflip's restore does); flip mode OFF.
 //
-// build 0.0.519 (the 0.0.518 review):
+// (the 0.0.518 review)
 //   F1 (MEDIUM-1) a stuck latch ends: after a timed-out wait the EARLIEST_INUSE it read last is checked - neither A nor B takes
 //      the FOREIGN path (flip mode OFF, nothing written); N48_FM_STUCK_TIMEOUTS consecutive timeouts restore to A and turn flip
 //      mode OFF (N48_FM_OFF_STUCK). A latched wait resets the run.
@@ -39,7 +39,7 @@
 //      (restoreCopyFails) and `aCopyPending` is set; no later restore flips to A until the kext's `a_settled` answers that no
 //      write into A can still be running (SDMA0 QUEUE0 idle and its last fence landed).
 //
-// build 0.0.520 ( MEDIUM-2, the 0.0.519 review): a restore that FAILS on F3 (the B -> A copy failed, or A is not
+// (MEDIUM-2, the 0.0.519 review) a restore that FAILS on F3 (the B -> A copy failed, or A is not
 //   settled) leaves flip mode OFF (on = 0) but ENGAGED with the device's exact flip set {A, B} still in place, instead of
 //   disengaging with B on the glass. So the next restore - the switch OFF, the commit disarm, or the force verb `gfxneuter 842` -
 //   retries it (the copy again, or a_settled then the flip to A), and only a restore that VERIFIED HUBP0 on A (or wrote nothing

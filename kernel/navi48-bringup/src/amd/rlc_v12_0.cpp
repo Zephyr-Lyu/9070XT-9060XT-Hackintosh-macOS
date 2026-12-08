@@ -27,7 +27,7 @@
 //  1. Platform shims: os_log(OS_LOG_DEFAULT, "mac.amdgpu.rlc: " …) ->
 //     IOLog via RLC_LOG (amdgpu_log.h); <DriverKit/IOLib.h> ->
 //     <IOKit/IOLib.h>. No %{public}s existed in this file. uint64_t log
-//     arguments carry explicit (unsigned long long) casts (PORTING.md).
+//     arguments carry explicit (unsigned long long) casts.
 //
 //  2. CSB staging buffer. The reference builds the CSB in a 4 KB stack
 //     array (`uint32_t cpu[1024]`) inside rlc_setup_csb_buffer. A dext

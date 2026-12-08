@@ -37,7 +37,7 @@
 // y1 << 36, 12 bits each, x0 < x1, y0 < y1), M 6 sets the re-open window (payload S seconds, 1..1200, after the arm's
 // CONTINUOUS START; 0 cancels). Anything else is refused unchanged. Joins the continuous mid-arm guard (reads stay allowed).
 //
-// build 0.0.545 ('s MUST-FIX and SHOULD-FIX): ON MADE SAFE AND MEASURABLE.
+// ('s MUST-FIX and SHOULD-FIX) ON MADE SAFE AND MEASURABLE.
 //   (1) THE SIMULATED-ON TABLE. SHADOW feeds the real table with the gate's commitOk, so it records what SHADOW did, never what ON
 //       would have: a refused frame's targets under ON would be NOT_EXEC and ON's cascade stays invisible. A second table
 //       (the kext's gSt103Sim) is fed with n48_st_sim_exec(commitOk, a STALE hit against the simulated table this frame) and asked
@@ -55,7 +55,7 @@
 //       latch (b) is broken: a P plane / layer page that committed once cannot refuse a later P.
 //   The key holds isSys (n48_st_key: bit 63), so one page number in system memory and in VRAM are two rows.
 //
-// build 0.0.546 ('s MUST-FIX and SHOULD-FIXes):
+// ('s MUST-FIX and SHOULD-FIXes)
 //   (1) P_ONCE MEMORY: a P frame's LEDGER proof counts as once-committed (n48_st_classify), and n48_st_slot never evicts a plane /
 //       layer (role) row while a row without a role can go; when only role rows remain the oldest goes, counted evictRole, which
 //       voids ON evidence at STOP like LOST (n48_st_void, both tables). Nothing asks either count (never fail closed,).

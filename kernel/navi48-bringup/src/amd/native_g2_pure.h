@@ -22,9 +22,9 @@
 #include <stdint.h>
 
 #include "native_s1c_pure.h"   // the return codes, would_exceed, kNativeVmid / vmid_ok (via native_s1b_pure.h)
-#include "dp_retain_pure.h"    // 0.0.813 (M2): the DP producer fault test page of sessstat
-#include "n48_userq_pure.h"    // 0.0.819 (C5 / K1): the user-queue experiment page of sessstat
-#include "n48_userq_sess_pure.h"   // 0.0.820 (C5 / K2): the session report's queue flags
+#include "dp_retain_pure.h"    // The DP producer fault test page of sessstat
+#include "n48_userq_pure.h"    // (C5 / K1) the user-queue experiment page of sessstat
+#include "n48_userq_sess_pure.h"   // (C5 / K2) the session report's queue flags
 
 namespace n48native {
 namespace g2 {
@@ -46,7 +46,7 @@ constexpr bool latch_is_on(uint32_t latch) { return latch == kLatchOn; }
 // queue's process one of its VMIDs 1..7 and shares those between the processes. The queue is made with the open itself, and the
 // open is refused when it cannot be made (the caller is told "no device", exactly as with every slot taken before 0.0.944).
 constexpr uint32_t kStaticSlots = 8u;
-constexpr uint32_t kMaxSessions = 64u;   // 0.1.70: 24 -> 64 (all 24 were taken by ordinary desktop apps + their video services: a game got no Metal device)
+constexpr uint32_t kMaxSessions = 64u;   // 24 -> 64 (all 24 were taken by ordinary desktop apps + their video services: a game got no Metal device)
 constexpr uint32_t kNoVmid = 0u;   // an extended slot's "VMID": never programmed, never put into a kernel-ring job (0 is the kernel's own context)
 constexpr bool slot_static(uint32_t slot) { return slot < kStaticSlots; }
 constexpr uint32_t vmid_of_slot(uint32_t slot) { return slot < kStaticSlots ? kNativeVmid + slot : kNoVmid; }
@@ -68,11 +68,11 @@ struct OpenPick { uint32_t rc; uint32_t slot; };
 // context holds the GPU. OFF: slot 0 only, and only when nothing is open (the caller's compare-and-swap has already made that true; this re-states it).
 // ON: never while a G1 test holds; WindowServer only when nothing is open (exactly the open policy's kReasonWsAlreadyOpen, re-checked here under the lock
 // because the policy's view can be stale); otherwise the lowest FREE slot (a DEAD one is never reused); none free = ExclusiveAccess.
-// 0.0.641 (G4 review): with the user-application role ON (apps = navi48-apps AND navi48-multisession) a WindowServer open is admitted whenever a slot is free and no WindowServer session is
+// (G4 review) with the user-application role ON (apps = navi48-apps AND navi48-multisession) a WindowServer open is admitted whenever a slot is free and no WindowServer session is
 // open (wsOpen), whatever else is open (an app that outlives a WindowServer restart no longer denies WindowServer its device), and the LAST free slot is reserved for it: a non-WindowServer
 // open (apps, root tools, a G1 test context) is refused while no WindowServer session is open and only one free slot is left. apps = false (the default): exactly the 0.0.640 / 0.0.632 rule above.
 inline uint32_t free_slots(const uint8_t *state) { uint32_t n = 0; for (uint32_t i = 0; i < kStaticSlots; i++) if (state[i] == kSlotFree) n++; return n; }   // 944: the static slots (the rule's slots before 944)
-// 0.0.944 / 0.0.946: queueApp = the opener is an allow-listed application, every application session runs on its own MES queue
+// queueApp = the opener is an allow-listed application, every application session runs on its own MES queue
 // (navi48-userq=3) AND the caller has just RESERVED a place of the queue budget for it (n48_userq_sess_pure.h). Such an open gets the
 // lowest free EXTENDED slot FIRST: opened one after another, the first applications of a boot then hold the queue places in extended
 // slots and leave the static slots - the only ones a session can use WITHOUT a queue, on the kernel ring - to the applications that
@@ -132,14 +132,14 @@ constexpr uint32_t stall_action(bool multi, bool guiltyKnown, uint8_t guiltySlot
     if (!multi || !guiltyKnown || guiltySlot >= kMaxSessions || !userSession || guiltyIsWs || mesTimedOut || g1Holds) return kStallLatch;
     return kStallRecover;
 }
-// 0.0.629 (G2 review fix R3): at most kMaxAutoRecoveries automatic recoveries per boot (attempts: acknowledged or not). After that every stall latches HUNG.
+// (G2 review fix R3) at most kMaxAutoRecoveries automatic recoveries per boot (attempts: acknowledged or not). After that every stall latches HUNG.
 constexpr uint64_t kMaxAutoRecoveries = 3ull;
 constexpr bool recovery_budget_left(uint64_t attemptsSoFar) { return attemptsSoFar < kMaxAutoRecoveries; }
 // The full decision the kernel's stall_handle takes: stall_action AND the per-boot budget.
 constexpr uint32_t stall_action_budgeted(bool multi, bool guiltyKnown, uint8_t guiltySlot, bool userSession, bool guiltyIsWs, bool mesTimedOut, bool g1Holds, uint64_t attemptsSoFar) {
     return recovery_budget_left(attemptsSoFar) ? stall_action(multi, guiltyKnown, guiltySlot, userSession, guiltyIsWs, mesTimedOut, g1Holds) : (uint32_t)kStallLatch;
 }
-// 0.0.629 (G2 review fix R2): a RING wait (an own-seqno wait or the ring-space wait) reached its 2 s bound, counted from the start of THAT wait. With the switch ON
+// (G2 review fix R2) a RING wait (an own-seqno wait or the ring-space wait) reached its 2 s bound, counted from the start of THAT wait. With the switch ON
 // nobody is blamed for that alone: the stall path runs only when the hang clock (hang_expired: no change of the retired seqno for kHangNs, the clock restarted by
 // every observed advance and by the kick of an idle ring) has expired. busy = HUNG is latched or another call already runs a recovery (the waiter then keeps
 // waiting up to the recovery's bound). Otherwise the waiter returns Timeout and NOBODY is reset or poisoned.
@@ -150,7 +150,7 @@ constexpr bool recovery_ok(bool resetAcked, bool probeEmitted, bool probeRetired
 constexpr uint64_t kVerifyNs = 1000000000ull;   // the probe is one RELEASE_MEM: it retires in microseconds on a healthy queue (G1 measured 32..101 us)
 // After a recovery the guilty session is poisoned: every later Submit is refused and every Wait (and every GPU-dependent call) returns Aborted.
 constexpr uint32_t poison_rc(bool poisoned) { return poisoned ? kAborted : kOk; }
-// Ctx QUERY_STATE2 for a session: RESET | GUILTY when the GPU is HUNG (0.0.626) or this session was poisoned.
+// Ctx QUERY_STATE2 for a session: RESET | GUILTY when the GPU is HUNG or this session was poisoned.
 constexpr uint64_t ctx_state2(bool hung, bool poisoned) { return (hung || poisoned) ? (uint64_t)(N48N_CTX_QUERY2_RESET | N48N_CTX_QUERY2_GUILTY) : 0ull; }
 // Submissions of OTHER sessions that were queued behind the guilty one when the RESET was sent ("collateral"): their seqnos retire with the probe, but
 // whether the CP executed or discarded them is not known (SUSPECTED either way; there is no replay). Counted for the stat page.
@@ -163,7 +163,7 @@ constexpr uint64_t collateral(uint64_t guiltySeq, uint64_t emittedAtReset) { ret
 // 818 (C4b): ONE non-WindowServer session <= 3/8 of the pools (3/4 of the group cap), so one greedy application always leaves >= 1/8
 // (~1.9 GB) of the group cap to the others (C4a: one probe took the whole group cap, every other application would have been refused).
 //
-// 0.0.982: the share is a SETTING, and its default is the whole of the VRAM pools. An application that plans its memory from the
+// The share is a SETTING, and its default is the whole of the VRAM pools. An application that plans its memory from the
 // card's size (DaVinci Resolve: "your graphics card might not be quite powerful enough", 5.7 GB of 16) was held to 3/8; Linux amdgpu
 // has no per-process VRAM cap at all. `pct` = what ONE application may hold, in percent of the pools; all applications together get
 // 4/3 of it (the 818 ratio: 3/8 and 1/2), at most everything. boot-arg navi48-appvram=<25..100>: 38 is the 818 rule back
@@ -192,7 +192,7 @@ static_assert(session_budget_ok(false, false, ~0ull >> 1, 1ull, 0ull, 25u) && vr
 // GTT + host-import bytes of ALL sessions together (switch ON) stay within kSysGlobalCap. WindowServer's session keeps only its per-session caps (kGttCap,
 // kImportCap) and is never refused by this cap, but what it holds counts towards the total; a NEW allocation of any other session that would take the total past
 // the cap is refused (NoMemory). OFF: no global cap (one session: 512 MiB GTT + 4 GiB imports, below it anyway).
-// 0.0.950: 6 -> 10 GiB. A browser keeps a ring of 26 window surfaces (1.6 - 2.1 GiB); both WindowServer and the browser's GPU process keep
+// 6 -> 10 GiB. A browser keeps a ring of 26 window surfaces (1.6 - 2.1 GiB); both WindowServer and the browser's GPU process keep
 // those imported (the Metal bundle's import cache holds up to 3 GiB of unused imports per process since Metal 112), so two such processes
 // alone are past 6 GiB and every other application's new import would be refused. Imports wire memory the applications already hold; this
 // machine has 32 GiB. The per-client caps (kGttCap 512 MiB, kImportCap 4 GiB) are unchanged.
@@ -225,12 +225,12 @@ template <class S> inline void sess_wipe_keep_lock(S *s) {
 constexpr uint32_t kActSessStat = 103u;
 constexpr bool is_g2_action(uint32_t a) { return a == kActSessStat; }
 constexpr bool action_admitted(bool latchOn, uint32_t a) { return latchOn && is_g2_action(a); }
-// Pages (0.0.809): 0..3 slots 0..3 and 4 the global page exactly as before (n48sess, the black box and the watchdog keep working); page 5 stays
+// Pages: 0..3 slots 0..3 and 4 the global page exactly as before (n48sess, the black box and the watchdog keep working); page 5 stays
 // G5's application-credit page (native_g5_pure.h kStatPage); the new slots 4..7 are pages 6..9.
 constexpr uint32_t kStatGlobal = 4u;
 constexpr uint32_t kStatSlotHiBase = 6u;   // page of slot 4
 constexpr uint32_t kStatLastPage = kStatSlotHiBase + (kStaticSlots - 4u) - 1u;   // 9
-// 0.0.944: the extended slots 8..kMaxSessions-1 are pages 16.. (pages 0..9 keep their meaning).
+// The extended slots 8..kMaxSessions-1 are pages 16.. (pages 0..9 keep their meaning).
 constexpr uint32_t kStatExtBase = 16u;
 constexpr uint32_t kStatExtLast = kStatExtBase + (kMaxSessions - kStaticSlots) - 1u;   // 71 (0.1.70; was 31)
 constexpr bool stat_page_is_slot(uint64_t p) { return p < 4u || (p >= kStatSlotHiBase && p <= kStatLastPage) || (p >= kStatExtBase && p <= kStatExtLast); }
@@ -238,13 +238,13 @@ constexpr uint32_t stat_slot_of_page(uint64_t p) { return p < 4u ? (uint32_t)p :
 constexpr uint64_t stat_page_of_slot(uint32_t slot) { return slot < 4u ? slot : slot < kStaticSlots ? (uint64_t)(slot - 4u + kStatSlotHiBase) : (uint64_t)(slot - kStaticSlots + kStatExtBase); }
 static_assert(kStatLastPage == 9u && kStatExtLast == 71u && stat_slot_of_page(9) == 7u && stat_slot_of_page(16) == 8u && stat_slot_of_page(71) == 63u &&
               stat_page_of_slot(7) == 9u && stat_page_of_slot(8) == 16u && stat_page_of_slot(63) == 71u && !stat_page_is_slot(5) && !stat_page_is_slot(10) && !stat_page_is_slot(72), "sessstat pages");
-// 0.0.813 (M2): page n48retain::kStatDpFaultTest is the root test hook that retains WindowServer's live DP producer once (not a report).
-// 0.0.819 (C5 / K1): page n48userq::kStatProbe runs the MES user-queue experiment (root; refused by itself without the boot-arg navi48-userq=1).
+// Page n48retain::kStatDpFaultTest is the root test hook that retains WindowServer's live DP producer once (not a report).
+// (C5 / K1) page n48userq::kStatProbe runs the MES user-queue experiment (root; refused by itself without the boot-arg navi48-userq=1).
 constexpr bool args_ok(uint32_t a, uint64_t arg) { return a == kActSessStat && (arg == (uint64_t)kStatGlobal || stat_page_is_slot(arg) || arg == n48retain::kStatDpFaultTest || arg == n48userq::kStatProbe); }
 constexpr bool native_exempt(bool latchOn, uint32_t a, uint64_t arg) { return action_admitted(latchOn, a) && args_ok(a, arg); }
 constexpr uint32_t kOutN = 13u;
 enum StatCode : uint32_t { kStatOk = 0u, kStatOff = 1u, kStatBadArg = 2u };
-// 0.0.629 (G2 review fix R5): the GCVM L2 protection-fault registers, READ ONLY (never written, never cleared: the S1b self-test's VMID-8 fault stays latched
+// (G2 review fix R5) the GCVM L2 protection-fault registers, READ ONLY (never written, never cleared: the S1b self-test's VMID-8 fault stays latched
 // until something clears it, so only a CHANGE tells a new fault). fault_word packs STATUS_LO32 (GFXHUB dword 0x15d0) | ADDR_LO32 (0x15d2) << 32, the two
 // registers native_s1b.cpp's fault leg reads. Session page o[11]: the word at that session's open. Global page o[11]: the word now; o[12]: the word at the
 // PREVIOUS sessstat 4 call (0 before the first). A new fault = o[11] differs from both.
@@ -253,12 +253,12 @@ constexpr uint32_t fault_word_vmid(uint64_t w) { return (uint32_t)((w >> 20) & 0
 constexpr bool fault_changed(uint64_t before, uint64_t now) { return before != now; }
 struct SessView { uint8_t state; bool ws, hello, poisoned; uint32_t vmid, id; uint64_t vram, gtt, imported, ptBytes, lastSeq; uint32_t nBos; uint64_t faultAtOpen; bool app = false; uint64_t vmFaults = 0; uint32_t uq = 0; };   /* 0.0.817 (C3d): vmFaults */
 struct GlobalView { uint32_t open; bool hung; uint64_t emitted, retired, othersVram, othersCap, recoveries, lastGuiltySeq, collateralTotal; uint32_t lastGuiltySlot, dead; uint64_t faultNow, faultPrev; uint32_t mappedLeakBos = 0; uint64_t appVisBytes = 0; uint32_t appVisCapMiB = 0; };
-// 0.0.641 (G4 review): sessstat 4 o[2] bits 36..55 = visible-VRAM KiB held by non-WindowServer sessions (user applications' pool, apps ON), bits 56..63 = its cap in MiB (navi48-appvis, default 64). Both 0 with apps OFF.
+// (G4 review) sessstat 4 o[2] bits 36..55 = visible-VRAM KiB held by non-WindowServer sessions (user applications' pool, apps ON), bits 56..63 = its cap in MiB (navi48-appvis, default 64). Both 0 with apps OFF.
 constexpr uint64_t appvis_bits(uint64_t visBytes, uint32_t capMiB) { return (((visBytes >> 10) & 0xFFFFFull) << 36) | ((uint64_t)(capMiB & 0xFFu) << 56); }
 constexpr uint64_t sess_flags(const SessView &v) { return (uint64_t)v.state | (v.ws ? 0x100ull : 0ull) | (v.hello ? 0x200ull : 0ull) | (v.poisoned ? 0x400ull : 0ull) | (v.app ? 0x800ull : 0ull) | n48uqs::stat_flags(v.uq); }   /* 0.0.640 (G4): 0x800 = an allow-listed user application (APP) */
 inline void sess_out(uint32_t slot, const SessView &v, uint64_t *o) {
     o[0] = kStatOk; o[1] = slot; o[2] = sess_flags(v); o[3] = v.vmid; o[4] = v.id; o[5] = v.vram; o[6] = v.gtt; o[7] = v.imported; o[8] = v.ptBytes;
-    o[9] = v.lastSeq; o[10] = v.nBos; o[11] = v.faultAtOpen; o[12] = v.vmFaults;   // 0.0.817 (C3d): o[12] = GPU page faults of this session (was 0)
+    o[9] = v.lastSeq; o[10] = v.nBos; o[11] = v.faultAtOpen; o[12] = v.vmFaults;   // (C3d) o[12] = GPU page faults of this session (was 0)
 }
 inline void global_out(const GlobalView &g, uint64_t *o) {
     o[0] = kStatOk; o[1] = kStatGlobal; o[2] = (uint64_t)g.open | ((uint64_t)g.dead << 8) | (g.hung ? 0x10000ull : 0ull) | ((uint64_t)(g.mappedLeakBos & 0xFFFFu) << 20) | appvis_bits(g.appVisBytes, g.appVisCapMiB);   /* 0.0.640 (G4): bits 20..35 = BOs leaked at close by a surviving CPU mapping (0 until it happens) */ o[3] = g.emitted; o[4] = g.retired;

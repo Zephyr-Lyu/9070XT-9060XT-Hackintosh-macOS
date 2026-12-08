@@ -1,6 +1,6 @@
 // Included inside amdgpu after probe_response_rc / probe_mailbox_snapshot.
 // Dedicated owner transport: never extends the generic PPSMC allowlist.
-static uint32_t gVcnrtSendMsg,gVcnrtSendResp,gVcnrtSendUs;   // 0.1.102: the last power request: message, answer, how long it took
+static uint32_t gVcnrtSendMsg,gVcnrtSendResp,gVcnrtSendUs;   // The last power request: message, answer, how long it took
 void vcnrtSendLast(uint32_t&msg,uint32_t&resp,uint32_t&us){msg=gVcnrtSendMsg;resp=gVcnrtSendResp;us=gVcnrtSendUs;}
 n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint32_t&sent) {
  using n48vcnrt::Code;
@@ -27,13 +27,13 @@ n48vcnrt::Code vcnrtSend(const DeviceContext&dev,bool up,uint32_t&response,uint3
  uint32_t dal[3],after[3];
  probe_mailbox_snapshot(dev,dal,n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp);
  response=RREG32(dev,rr);
- // 0.1.9: the display (DAL) mailbox must be idle. "Idle" was "its response word reads OK", which is what it reads after the boot's DAL
+ // The display (DAL) mailbox must be idle. "Idle" was "its response word reads OK", which is what it reads after the boot's DAL
  // messages on Navi 48. A card whose boot never used that mailbox (Navi 44 tester steps: no early DAL) may still show the reset state,
  // all three words zero: nobody has a request in it, so that counts as idle too. A zero response with a message word set stays refused.
  const bool dalIdle=dal[2]==SMUResp::OK||(dal[0]==0u&&dal[1]==0u&&dal[2]==0u);
  if(response!=SMUResp::OK||!dalIdle)return Code::Mailbox;
  const uint64_t serial=smu_traffic_serial(),begin=probe_now_us();
- // 0.1.102: the bound is kVcnrtSendUs (was 1 s). On a tester's RX 9060 XT with the display clocks held at 620 MHz and the main display at
+ // The bound is kVcnrtSendUs (was 1 s). On a tester's RX 9060 XT with the display clocks held at 620 MHz and the main display at
  // 75 Hz (3 Dec 2026, kernel 0.1.101) the firmware answered PowerUpVcn OK, but later than 1 s: the driver had already taken the request
  // for unanswered (SMU-uncertain, quarantined for the boot, all video in software) while the report made afterwards shows the message
  // answered (PPSMC_MSG 0x2a, PPSMC_RESP 1) and the video clock divider moved (DFS 0x16e72 0x19 -> 0xa), exactly as after a normal power-up.

@@ -123,7 +123,7 @@
 //     executing at address 0. cp_init_full now runs it between the halt
 //     and the queue programming, where gfx_v12_0_hw_init:3814 runs it.
 //
-// 12. THE SECOND MISSING STAGE (0.0.15): cp_config_rs64_caches. With
+// 12. THE SECOND MISSING STAGE: cp_config_rs64_caches. With
 //     PRGRM_CNTR_START in place, 0.0.14 showed the PFP/ME start and
 //     immediately fault at VA page 0 (GCVM 0x0d33, client 6 = CPG) and
 //     re-halt themselves — the RS64 instruction-cache bases are 0,
@@ -1729,7 +1729,7 @@ cp_gfx_mqd_init_external(const DeviceContext &dev, CPContext &cp,
     m[GfxMqd::cp_gfx_hqd_vmid] = 0;
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUEUE_PRIORITY;
-    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, (mes_ws_prio() & 1u) ? 15u : 0u);   // 0.1.151: as cp_gfx_mqd_init
+    tmp = REG_SET_FIELD(tmp, CP_GFX_HQD_QUEUE_PRIORITY, PRIORITY_LEVEL, (mes_ws_prio() & 1u) ? 15u : 0u);   // As cp_gfx_mqd_init
     m[GfxMqd::cp_gfx_hqd_queue_priority] = tmp;
 
     tmp = GfxMqd::kDefault_CP_GFX_HQD_QUANTUM;
