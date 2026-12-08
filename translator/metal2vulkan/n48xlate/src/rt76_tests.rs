@@ -5,6 +5,7 @@ fn validate(ll:&str,entry:&str,stage:&str,functions:Value)->(String,Value) {
     metal2vulkan::tools::spirv_val_bytes(&spv,&tmp).unwrap();
     (metal2vulkan::disassemble(&spv).unwrap(),serde_json::from_slice(&meta).unwrap())
 }
+#[cfg(feature = "reviewer-fixtures")] // reads ref/real-air (not published)
 #[test] fn real_runtime_compiler_ray_validates() {
     let (asm,meta)=validate(include_str!("../../../ref/real-air/ray72.ll"),"ray72","kernel",json!([]));
     assert!(asm.contains("OpRayQueryInitializeKHR"));assert_eq!(meta["rt72"]["as_binding"],0);

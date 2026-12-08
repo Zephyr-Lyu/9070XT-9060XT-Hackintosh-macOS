@@ -1,3 +1,5 @@
+// Needs the real AIR captures under ref/real-air (not published): cargo test --features reviewer-fixtures
+#![cfg(feature = "reviewer-fixtures")]
 use n48xlate::vft::package;
 use serde_json::{json,Value};
 fn validate(r:Value)->(Vec<u8>,Value) {

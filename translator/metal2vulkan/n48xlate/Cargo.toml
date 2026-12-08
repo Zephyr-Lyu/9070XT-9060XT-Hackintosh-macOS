@@ -21,3 +21,5 @@ default = []
 # begins with the exit marker is a deliberate process exit), so the catch_unwind boundary and the
 # crash guard can be exercised. Never enabled in the shipped library.
 test-hooks = []
+# Test-only: tests that read captured AIR from ../ref (kept outside the public tree).
+reviewer-fixtures = []

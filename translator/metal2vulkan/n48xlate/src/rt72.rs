@@ -342,10 +342,13 @@ mod motion262_tests {
         metal2vulkan::tools::spirv_val_bytes(&spv,&tmp).unwrap();
         (metal2vulkan::disassemble(&spv).unwrap(),serde_json::from_slice(&meta).unwrap())
     }
+    // Both read AIR captured from the motion-blur sample in the private metal3/ tree.
+    #[cfg(feature = "reviewer-fixtures")]
     #[test] fn primitive_motion_intersect_becomes_a_box_query() {
         let (asm,meta)=run(include_str!("../../../../metal3/motion/kp.ll"),"kp");
         assert!(asm.contains("OpRayQueryGenerateIntersectionKHR"),"{asm}");assert_eq!(meta["rt72"]["motion"],30);
     }
+    #[cfg(feature = "reviewer-fixtures")]
     #[test] fn instanced_motion_intersect_becomes_a_box_query() {
         let (asm,meta)=run(include_str!("../../../../metal3/motion/ki.ll"),"ki");
         assert!(asm.contains("OpRayQueryGenerateIntersectionKHR"),"{asm}");assert_eq!(meta["rt72"]["motion"],30);

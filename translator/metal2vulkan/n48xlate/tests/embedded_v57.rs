@@ -1,3 +1,5 @@
+// Needs the reviewer AIR captures under ref/probe2 (not published): cargo test --features reviewer-fixtures
+#![cfg(feature = "reviewer-fixtures")]
 //! CPU-only witnesses from the reviewer's AIR. No Metal device or bundle load.
 use serde_json::{json, Value};
 use n48xlate::{translate_text, trim_meta};
