@@ -19,7 +19,7 @@ HDR allowed in their own menu (OSD).
 | **HDR colours stronger** (optional) | `mkdir -p /Users/Shared/RDNA4 && echo "110 108" > /Users/Shared/RDNA4/hdr-vivid`. The two numbers are **saturation** and **brightness** in percent (saturation 50-200, brightness 70-200; `100 100` = exactly as macOS draws it). Takes effect within 2 seconds, no restart. Back to normal: `rm /Users/Shared/RDNA4/hdr-vivid`. |
 | **10-bit desktop** (SDR, smoother gradients) | Run `Tools/depth 30` from the DMG once (drag `depth` from the DMG's `Tools` folder into Terminal, type ` 30`, press Enter). `depth` alone lists the modes, `depth 24` goes back to 8-bit. macOS keeps the choice after a restart. |
 | **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. Main display, and since 0.1.2 the second display (off for the second display: `sudo nvram navi48-rotate2=0`, then restart). |
-| **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display (1920 x 1080, 60 Hz; the main display stays at 60 Hz with three displays). Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
+| **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display: three displays are supported. The HDMI monitor is driven at 1920 x 1080, 60 Hz; with three displays the main display keeps its boot mode. Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
 | **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
 | **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
 | **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
@@ -68,7 +68,7 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 > - **10 bit masaüstü:** DMG'deki `Tools` klasöründen `depth`'i Terminal'e sürükleyin, ` 30` yazıp Enter'a basın (bir kez yeter).
 >   `depth` modları listeler, `depth 24` 8 bite döner. Seçim yeniden başlatmadan sonra da kalır.
 > - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**. Ana ekran ve 0.1.2'den beri ikinci ekran (ikinci ekran için kapatmak: `sudo nvram navi48-rotate2=0`, yeniden başlatın).
-> - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır (1920 x 1080, 60 Hz; üç ekranda ana ekran 60 Hz'de kalır). Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
+> - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır: üç ekran desteklenir. HDMI monitör 1920 x 1080, 60 Hz ile sürülür; üç ekranda ana ekran açılıştaki modunda kalır. Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
 > - **Giriş ekranı** giriş penceresinden ~6 sn sonra 10 bit / HDR olur.
 > - **10 biti tamamen kapatmak:** `sudo nvram rdna4-10bit=0`; **HDR'yi tamamen kapatmak:** `sudo nvram rdna4-hdr=0` (geri almak:
 >   `sudo nvram -d rdna4-hdr`); ikisinden sonra yeniden başlatın.
@@ -96,7 +96,7 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 > - **10 位桌面：** 将 DMG 中 `Tools` 文件夹里的 `depth` 拖入终端，输入 ` 30` 后回车（只需一次）。`depth` 列出模式，
 >   `depth 24` 切回 8 位。重启后仍保留。
 > - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。主屏，以及自 0.1.2 起的副屏（仅关闭副屏旋转：`sudo nvram navi48-rotate2=0`，然后重启）。
-> - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮（1920 x 1080，60 Hz；三屏时主屏保持 60 Hz）。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。
+> - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮：支持三台显示器。HDMI 显示器以 1920 x 1080、60 Hz 驱动；三屏时主屏保持开机时的模式。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。
 > - **登录界面**在登录窗口出现约 6 秒后进入 10 位 / HDR。
 > - **完全关闭 10 位：** `sudo nvram rdna4-10bit=0`；**完全关闭 HDR：** `sudo nvram rdna4-hdr=0`（恢复：`sudo nvram -d rdna4-hdr`）；
 >   之后重启。

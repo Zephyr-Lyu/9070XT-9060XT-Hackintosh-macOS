@@ -7,8 +7,8 @@
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
-- Three displays (0.1.2, first stage, RX 9070 / 9070 XT with the reference 4K monitor as the main display): the HDMI monitor runs
-  at 1920 x 1080, 60 Hz only; the main display stays at 60 Hz (its 120 / 144 / 160 Hz round is not run with three displays);
+- Three displays are supported (0.1.2, RX 9070 / 9070 XT with the reference 4K monitor as the main display). The HDMI monitor is
+  driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
   pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays is not
   tried. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
