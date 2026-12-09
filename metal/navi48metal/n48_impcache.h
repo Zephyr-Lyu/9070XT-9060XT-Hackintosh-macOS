@@ -1,4 +1,4 @@
-// n48_impcache.h: P4 decisions as plain C (no Vulkan, no Foundation; host test: test-impcache.c). Navi48Core.m does the Vulkan / IOSurface calls and holds ONE mutex
+// n48_impcache.h: P4 decisions as plain C (no Vulkan, no Foundation; host test: test-impcache.c). Navi48CoreImport.m does the Vulkan / IOSurface calls and holds ONE mutex
 // around every call into this header. Time is a parameter (ns) so the tests control it.
 //
 //  (A) IMPORT CACHE.  One host import (a VkDeviceMemory over the whole IOSurface allocation) is shared by all live textures of the same IOSurface. Key: (IOSurface id,
@@ -17,7 +17,7 @@
 
 // ---- build 16 (app-fix round 1, P5) -------------------------------------------------------------------------------------------------
 // F2: the import cache is ON by default (one import per IOSurface instead of one per texture wrapper). The file /private/tmp/n48m-noimpcache is a KILL file (killedStat = it exists); the old presence
-// file /private/tmp/n48m-impcache is no longer read. n48ic_default_on is what Navi48Core.m's latch calls.
+// file /private/tmp/n48m-impcache is no longer read. n48ic_default_on is what Navi48CoreImport.m's latch calls.
 static inline int n48ic_default_on(int killedStat) { return killedStat ? 0 : 1; }
 // F1: what a texture does when the import of its IOSurface is refused (out of the kernel's import budget, a bad range): NEVER return nil (SkyLight aborts on a nil texture: AbortWithTextureInfo).
 // 0 = imported, go on; 1 = fall back to the GPU-only image (the "baseless" path: the captured content is blank, the process stays up). Applies to every process that gets an import failure.
@@ -69,7 +69,7 @@ typedef struct {
     uint64_t idleNs;   // Idle time of a (proven / one-class) unused entry; N48IC_IDLE_NS unless the process sets another
 } n48ic_cache;
 
-// TWO CLASSES OF UNUSED IMPORTS (switch c->twoClass; Navi48Core.m sets it for every process except
+// TWO CLASSES OF UNUSED IMPORTS (switch c->twoClass; Navi48CoreImport.m sets it for every process except
 // WindowServer). Measured in a browser's GPU process (Edge, tab switching at 6016x3384, the bundle's own T1 line): 943 imports made,
 // 9 reused, 1.5 - 1.9 GiB of UNUSED imports held all the time. Chromium wraps each of its surfaces once and never again, so there the
 // 2 GiB / 5 s cache only keeps dead surfaces wired; with what is in use and what waits to be freed the process sat AT the kernel's

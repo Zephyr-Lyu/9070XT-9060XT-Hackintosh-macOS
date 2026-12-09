@@ -1,5 +1,5 @@
 // n48_early.h: the pure rules of the DP private-copy path's EARLY slot plan and of the bounded PLAN WAIT. No Vulkan, no ObjC, no locking.
-// The bundle (Navi48Core.m, n48s_plan) calls these under its scanout mutex; tests/test-m125-early.c checks them on the host, with a model
+// The bundle (Navi48CorePresent.m, n48s_plan) calls these under its scanout mutex; tests/test-m125-early.c checks them on the host, with a model
 // checker that walks every reachable state of (kernel front / pending flip, slots in flight).
 //
 // WHY (card, 16 Nov 2026, WindowServer's cblog under a window-drag load, n1/cbl_parse.py): WindowServer makes one frame per refresh (160 a second),

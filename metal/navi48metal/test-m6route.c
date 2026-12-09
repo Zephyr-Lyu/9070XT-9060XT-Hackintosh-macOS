@@ -125,9 +125,9 @@ int main(int argc, char **argv) {
               && countof(seg, "pthread_mutex_lock(&N48S.mu)") == 2 && call && l2 && call < l2 && countof(seg, "n48s_dp_frame_call(") == 1
               && countof(seg, "n48df_complete_held(") == 1 && countof(seg, "n48df_skip_content(") == 1 && pv && sp && pv < sp && countof(seg, "n48s_crc_free(rec);") == 5 && countof(seg, "return;") == 5); free(seg); }
       CHECK("glue (S3): bundle 11's sleeping final decision is gone", strstr(m, "n48s_m6_final_locked") == NULL);
-      { const char *ra2 = strstr(m, "static void n48s_m6_refresh_async(void) {"); const char *rd = ra2 ? strstr(ra2, "n48s_m6_read(&tmp)") : NULL, *lk = ra2 ? strstr(ra2, "pthread_mutex_lock(&N48S.mu);") : NULL;
+      { const char *ra2 = strstr(m, "void n48s_m6_refresh_async(void) {"); const char *rd = ra2 ? strstr(ra2, "n48s_m6_read(&tmp)") : NULL, *lk = ra2 ? strstr(ra2, "pthread_mutex_lock(&N48S.mu);") : NULL;
         CHECK("glue (S3): the async refresh reads the registry with NO lock held, stores under N48S.mu, and runs at most one at a time", ra2 && rd && lk && rd < lk && strstr(ra2, "if (rc == 0) { if (n48m6_store(&N48S.m6, &tmp) != 0 && N48S.m6.store_refused <= 3)") && strstr(ra2, "atomic_exchange(&n48s_m6_refreshing, 1)") && strstr(ra2, "dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)")); }
-      { const char *sl = strstr(m, "static void n48s_m6_skip_locked(int slot, uint32_t sid, int plan, n48df_t *sm) {");
+      { const char *sl = strstr(m, "void n48s_m6_skip_locked(int slot, uint32_t sid, int plan, n48df_t *sm) {");
         CHECK("glue (S3): a skipped frame is counted once, logged (first 12) and its slot released through n48df_skip_content", sl && strstr(sl, "n48df_skip_content(sm, slot);") && strstr(sl, "n48m6_final_count(&N48S.m6, sid,") && strstr(sl, "if (lg < 12)")); }
       const char *rf2 = strstr(m, "static void n48s_m6_refresh_locked(void) {"); const char *u1 = rf2 ? strstr(rf2, "pthread_mutex_unlock(&N48S.mu);") : NULL, *rd = rf2 ? strstr(rf2, "n48s_m6_read(&tmp)") : NULL, *l1 = rf2 ? strstr(rf2, "pthread_mutex_lock(&N48S.mu);") : NULL;
       CHECK("glue: the report's registry read happens with N48S.mu DROPPED", rf2 && u1 && rd && l1 && u1 < rd && rd < l1);

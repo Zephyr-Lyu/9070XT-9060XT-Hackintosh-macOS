@@ -53,12 +53,14 @@ compiles each to an object and links them.
 
 | File | What it holds |
 |---|---|
-| `Navi48Internal.h` | every declaration the files share: includes, macros, types, class interfaces, and the declaration of each name that more than one file uses (`N48_SHARED` = visible inside the bundle only) |
-| `Navi48Core.m` | shared helpers and state: logging, switches, the RADV device, queues, pools, caches, the display path |
-| `Navi48Buffer.m`, `Navi48Texture.m` | `MTLBuffer`; `MTLTexture` and the IOSurface imports |
+| `Navi48Internal.h` | the one header the files include. It includes the topic headers `Navi48InternalBase.h`, `Navi48InternalDevice.h`, `Navi48InternalDisplay.h`, `Navi48InternalResources.h`, `Navi48InternalPipelines.h`, `Navi48InternalCommands.h` and `Navi48InternalMetal4.h` in that order, which hold every declaration the files share: includes, macros, types, class interfaces, and the declaration of each name that more than one file uses (`N48_SHARED` = visible inside the bundle only) |
+| `Navi48Core.m`, `Navi48CoreDevice.m`, `Navi48CoreImport.m` | shared helpers and state: logging, switches, admission; the Vulkan entry points, the RADV device and queue, memory and descriptor pools; IOSurface imports, VRAM shadows, the live-import ledger, one-shot command buffers |
+| `Navi48CoreDisplay.m`, `Navi48CoreScanout.m`, `Navi48CorePresent.m` | the display path: the display-surface rules and the kernel's scanout calls; display surfaces in VRAM, classification, the plane acquire; the DP private-copy plan, copy and completion |
+| `Navi48CoreResources.m` | AIR dump and cache keys, resource completion for OpenGL clients, Managed-buffer twins |
+| `Navi48Buffer.m`, `Navi48Texture.m`, `Navi48TextureClass.m` | `MTLBuffer`; texture helpers; `MTLTexture` and the IOSurface imports |
 | `Navi48HeapSampler.m` | `MTLHeap`, `MTLSamplerState`, `MTLDepthStencilState`, fences |
-| `Navi48Pipelines.m` | shader translation, linked functions, libraries, reflection, render and compute pipeline states |
-| `Navi48CommandBuffer.m` | `MTLCommandQueue` and `MTLCommandBuffer` (encode, commit, present) |
+| `Navi48Pipelines.m`, `Navi48PipelineStates.m` | shader translation, linked functions, libraries, reflection, descriptor set layouts; render and compute pipeline states |
+| `Navi48CommandBuffer.m`, `Navi48CommandBufferClass.m`, `Navi48EncoderShared.m` | `MTLCommandQueue`, batched submission, IOSurface coherency; `MTLCommandBuffer` (encode, commit, present); what the encoders share, the frame dump |
 | `Navi48RenderEncoder.m`, `Navi48ComputeBlit.m` | the render encoder; the compute and blit encoders |
 | `Navi48Metal4.m` | Metal 4 objects: registry, argument tables, residency sets |
 | `Navi48Device.m` | the `MTLDevice` itself (the bundle's principal class) and argument encoders |
@@ -67,12 +69,14 @@ compiles each to an object and links them.
 Two rules keep the files one program:
 
 - A function or variable used by more than one file is defined once, without `static`, and declared in
-  `Navi48Internal.h` with `N48_SHARED`.
+  `Navi48Internal.h` (one of its topic headers) with `N48_SHARED`.
 - State must have one copy. A `static` variable in a header that every file includes would exist once per file,
   and a file that only reads it would never see another file's write. Such a variable is declared
   `N48_SHARED extern` under `#ifdef N48_SHARED` (with the `static` form under `#else`, for a host test that
-  includes the header alone) and defined in one file. `make lint` checks the sources for this
-  (`tools/dev/check-metal-state.py`), and `build.sh` checks the objects (`metal/navi48metal/check-parts.sh`).
+  includes the header alone) and defined in one file. A header function that keeps a `static` variable of its
+  own (the translation engine of `n48_xlate.h`, for example) is called from one file only, for the same reason.
+  `make lint` checks the sources for the first case (`tools/dev/check-metal-state.py`), and `build.sh` checks
+  the objects for both (`metal/navi48metal/check-parts.sh`).
 
 Tests run on any Mac and never touch the GPU:
 

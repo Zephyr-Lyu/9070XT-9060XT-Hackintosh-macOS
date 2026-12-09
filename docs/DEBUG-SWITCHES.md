@@ -17,160 +17,160 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48-novrrrestore` | **tools/vrr**: `tools/vrr/vrrrestore.c` |
 | `/private/tmp/n48av1-signbias` | **video/vtav1**: `video/vtav1/Navi48AV1Decoder.c` |
 | `/private/tmp/n48m` | **metal/navi48metal** **services/navi48**: `metal/navi48metal/n48_m3.h`, `services/navi48/pc-translate.py` |
-| `/private/tmp/n48m-agecap` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-agecap` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-bigbuf264-force` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-catchup` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-cblog` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-crc` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-damage` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_dispflip.h` |
-| `/private/tmp/n48m-drawopt` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-drawopt-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-catchup` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-cblog` | **metal/navi48metal**: `metal/navi48metal/Navi48CorePresent.m`, `metal/navi48metal/Navi48InternalDisplay.h` |
+| `/private/tmp/n48m-crc` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h` |
+| `/private/tmp/n48m-damage` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
+| `/private/tmp/n48m-drawopt` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-drawopt-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-early` | **metal/navi48metal**: `metal/navi48metal/n48_early.h` |
-| `/private/tmp/n48m-earlypresent` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-earlyschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-framedump` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-headless-no` | **kernel/navi48-bringup** **metal/navi48metal** **services/navi48**: `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `metal/navi48metal/Navi48Device.m`, `metal/navi48metal/Navi48Internal.h` (+2) |
-| `/private/tmp/n48m-hold` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_dispflip.h` |
-| `/private/tmp/n48m-imp-adobe-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-imp-oneclass` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-earlypresent` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-earlyschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-framedump` | **metal/navi48metal**: `metal/navi48metal/Navi48EncoderShared.m`, `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-headless-no` | **kernel/navi48-bringup** **metal/navi48metal** **services/navi48**: `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `metal/navi48metal/Navi48Device.m`, `metal/navi48metal/Navi48InternalDevice.h` (+2) |
+| `/private/tmp/n48m-hold` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
+| `/private/tmp/n48m-imp-adobe-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-imp-oneclass` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-impcache` | **metal/navi48metal**: `metal/navi48metal/n48_impcache.h` |
-| `/private/tmp/n48m-lateschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-lateschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-metal3` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/n48_m3.h`, `metal/navi48metal/n48_m3apps.h` (+1) |
 | `/private/tmp/n48m-metal4` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Metal4.m`, `metal/navi48metal/n48_m4.h` (+1) |
 | `/private/tmp/n48m-metal4-family` | **metal/navi48metal**: `metal/navi48metal/n48_m4default.h` |
-| `/private/tmp/n48m-no10bit` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-noa8k` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-no10bit` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-noa8k` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalResources.h` |
 | `/private/tmp/n48m-noamp263` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48RenderEncoder.m`, `metal/navi48metal/n48_amp263.inc` |
-| `/private/tmp/n48m-noasyncfree` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-noasyncimport` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-nob199` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nobacklogcap` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-noasyncfree` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
+| `/private/tmp/n48m-noasyncimport` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
+| `/private/tmp/n48m-nob199` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-nobacklogcap` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nobarrierdev` | **translator/metal2vulkan**: `translator/metal2vulkan/src/native/emitter/ops/air_calls.rs` |
-| `/private/tmp/n48m-nobary254` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-nobary254` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nobatch` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nobgreset` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-nobgreset` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nobigbuf264` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nobigpool` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
-| `/private/tmp/n48m-nobtcache236` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-nobigpool` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
+| `/private/tmp/n48m-nobtcache236` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreScanout.m`, `metal/navi48metal/Navi48InternalDisplay.h` |
 | `/private/tmp/n48m-nobufzero` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m` |
-| `/private/tmp/n48m-nobump275` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nocanon` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-nobump275` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-nocanon` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nocl219` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nocl221` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nocoherent` | **translator/metal2vulkan**: `translator/metal2vulkan/n48xlate/src/lib.rs` |
 | `/private/tmp/n48m-noconv10` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
 | `/private/tmp/n48m-nocoop270` | **translator/metal2vulkan**: `translator/metal2vulkan/src/mpp267.rs` |
-| `/private/tmp/n48m-nodisp272` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-nodropsup238` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-nodisp272` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-nodropsup238` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
 | `/private/tmp/n48m-nodylib255` | **metal/navi48metal**: `metal/navi48metal/n48_rt76_dynamic.inc` |
-| `/private/tmp/n48m-nodyncache` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
-| `/private/tmp/n48m-noearlyfree` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nofinalrule235` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-noflip` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-nodyncache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
+| `/private/tmp/n48m-noearlyfree` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nofinalrule235` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
+| `/private/tmp/n48m-noflip` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/Navi48InternalDisplay.h` |
 | `/private/tmp/n48m-noflip1` | **kernel/navi48-bringup** **metal/navi48metal**: `kernel/navi48-bringup/src/dcn/navi48_scanx_flow.h`, `metal/navi48metal/n48_m6x.h`, `metal/navi48metal/test-m6x.c` |
 | `/private/tmp/n48m-noflip2` | **kernel/navi48-bringup** **metal/navi48metal**: `kernel/navi48-bringup/src/dcn/navi48_scanx_flow.h`, `metal/navi48metal/n48_m6x.h`, `metal/navi48metal/test-m6x.c` |
 | `/private/tmp/n48m-nofreshclear` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m` |
 | `/private/tmp/n48m-nofreshmsaa` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m`, `metal/navi48metal/n48_fresh.h` |
-| `/private/tmp/n48m-noglmanaged223` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Device.m` |
-| `/private/tmp/n48m-nogpuwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-nohdrvivid278` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nohead239` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nohold238` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-noglmanaged223` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m`, `metal/navi48metal/Navi48Device.m` |
+| `/private/tmp/n48m-nogpuwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-nohdrvivid278` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-nohead239` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m`, `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
+| `/private/tmp/n48m-nohold238` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m`, `metal/navi48metal/Navi48CoreScanout.m` |
 | `/private/tmp/n48m-nohostfb242` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m` |
 | `/private/tmp/n48m-noicbpos` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m` |
-| `/private/tmp/n48m-noimpcache` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_impcache.h` (+1) |
-| `/private/tmp/n48m-noinproc` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_xlate.h` |
+| `/private/tmp/n48m-noimpcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` (+2) |
+| `/private/tmp/n48m-noinproc` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalPipelines.h`, `metal/navi48metal/n48_xlate.h` |
 | `/private/tmp/n48m-noint4271` | **metal/navi48metal**: `metal/navi48metal/n48_m4tensor104.inc` |
 | `/private/tmp/n48m-noinvariant` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
-| `/private/tmp/n48m-noioalias` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_ioalias.h` (+1) |
-| `/private/tmp/n48m-nolate` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/test-gate.c` |
-| `/private/tmp/n48m-nolate244` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-noioalias` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_ioalias.h` (+1) |
+| `/private/tmp/n48m-nolate` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/test-gate.c` |
+| `/private/tmp/n48m-nolate244` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nolayered` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
-| `/private/tmp/n48m-nolin213` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nolinalias215` | **metal/navi48metal**: `metal/navi48metal/Navi48Texture.m` |
+| `/private/tmp/n48m-nolin213` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nolinalias215` | **metal/navi48metal**: `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/tmp/n48m-nomac1` | **metal/navi48metal**: `metal/navi48metal/n48_mac1.h` |
 | `/private/tmp/n48m-nometal3` | **metal/navi48metal**: `metal/navi48metal/n48_m3default.h` |
 | `/private/tmp/n48m-nometal4` | **metal/navi48metal**: `metal/navi48metal/n48_m4default.h` |
-| `/private/tmp/n48m-nominlod261` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nomissask251` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-nominlod261` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nomissask251` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-noml265` | **metal/navi48metal**: `metal/navi48metal/n48_ml265.inc` |
 | `/private/tmp/n48m-nomotion262` | **metal/navi48metal**: `metal/navi48metal/n48_rt_impl.inc` |
 | `/private/tmp/n48m-nompp267` | **translator/metal2vulkan**: `translator/metal2vulkan/src/mpp267.rs` |
 | `/private/tmp/n48m-noname286` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
 | `/private/tmp/n48m-nonoucd269` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-noobsquirk` | **metal/navi48metal**: `metal/navi48metal/n48_quirk_obs.inc` |
-| `/private/tmp/n48m-nopace274` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nopcache` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-nopace274` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-nopcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nopieces223` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
-| `/private/tmp/n48m-noplanes` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/Navi48Texture.m` |
+| `/private/tmp/n48m-noplanes` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/tmp/n48m-noposorder` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-noprelink` | **metal/navi48metal**: `metal/navi48metal/n48_prelink210.inc` |
-| `/private/tmp/n48m-nops260` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/n48_ps260.inc` |
+| `/private/tmp/n48m-nops260` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/n48_ps260.inc` |
 | `/private/tmp/n48m-nopsocache217` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
-| `/private/tmp/n48m-nopst261` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/n48_ps260.inc` |
+| `/private/tmp/n48m-nopst261` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/n48_ps260.inc` |
 | `/private/tmp/n48m-nopull259` | **metal/navi48metal**: `metal/navi48metal/Navi48Features.m` |
-| `/private/tmp/n48m-noqpkeep` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-noqpkeep` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-noqpoolreuse` | **metal/navi48metal**: `metal/navi48metal/n48_counter_impl.inc` |
-| `/private/tmp/n48m-noquick246` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-noreadwait` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-noreswait230` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-noretaindedupe` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-norog256` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-noquick246` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-noreadwait` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-noreswait230` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
+| `/private/tmp/n48m-noretaindedupe` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-norog256` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nort3d` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m` |
-| `/private/tmp/n48m-nosam` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nosam-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-nosam` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nosam-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-noscale` | **metal/navi48metal**: `metal/navi48metal/n48_m6x.h` |
 | `/private/tmp/n48m-noscaled233` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
-| `/private/tmp/n48m-nosdr10277` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-noselfwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-noser243` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nosigovertake` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-nosdr10277` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-noselfwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-noser243` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nosigovertake` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
 | `/private/tmp/n48m-nosigwait270` | **metal/navi48metal**: `metal/navi48metal/n48_m4command.inc` |
-| `/private/tmp/n48m-nosmall252` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nosp257` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nosubmitwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
+| `/private/tmp/n48m-nosmall252` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-nosp257` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-nosubmitwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nosysprofquirk` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
 | `/private/tmp/n48m-notensor266` | **metal/navi48metal** **translator/metal2vulkan**: `metal/navi48metal/n48_m4tensor104.inc`, `translator/metal2vulkan/src/tensor266.rs` |
 | `/private/tmp/n48m-notg195` | **metal/navi48metal**: `metal/navi48metal/Navi48ComputeBlit.m` |
 | `/private/tmp/n48m-notg209` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-notgcache215` | **metal/navi48metal**: `metal/navi48metal/n48_m4tg104.inc` |
 | `/private/tmp/n48m-notruckvk` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-notwin` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-notwin214` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-notwin220` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nouc245` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nouc245-ws` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-nouint` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/test-intfmt.c` |
-| `/private/tmp/n48m-nounknowndp237` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-notwin` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m`, `metal/navi48metal/Navi48InternalResources.h` |
+| `/private/tmp/n48m-notwin214` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
+| `/private/tmp/n48m-notwin220` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
+| `/private/tmp/n48m-nouc245` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-nouc245-ws` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
+| `/private/tmp/n48m-nouint` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalResources.h`, `metal/navi48metal/test-intfmt.c` |
+| `/private/tmp/n48m-nounknowndp237` | **metal/navi48metal**: `metal/navi48metal/Navi48CorePresent.m` |
 | `/private/tmp/n48m-nounroll216` | **metal/navi48metal**: `metal/navi48metal/n48_prelink210.inc` |
-| `/private/tmp/n48m-nousecount` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_ledger.h` |
+| `/private/tmp/n48m-nousecount` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_ledger.h` |
 | `/private/tmp/n48m-novbarg285` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
-| `/private/tmp/n48m-novd282` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
+| `/private/tmp/n48m-novd282` | **metal/navi48metal**: `metal/navi48metal/Navi48PipelineStates.m` |
 | `/private/tmp/n48m-nowait214` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nowb210` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nowr280` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-nowritewait` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-nows273` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-nowb210` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nowr280` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nowritewait` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-nows273` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nozero220-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
 | `/private/tmp/n48m-nozero284` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
-| `/private/tmp/n48m-off` | **metal/navi48metal** **services/navi48**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_dispflip.h`, `metal/navi48metal/n48_gate.h` (+2) |
-| `/private/tmp/n48m-ok` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-pace274` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-passtime` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-passtime-ws` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/test-rootflag.c` |
+| `/private/tmp/n48m-off` | **metal/navi48metal** **services/navi48**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_dispflip.h`, `metal/navi48metal/n48_gate.h` (+2) |
+| `/private/tmp/n48m-ok` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-pace274` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/tmp/n48m-passtime` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-passtime-ws` | **metal/navi48metal**: `metal/navi48metal/Navi48EncoderShared.m`, `metal/navi48metal/test-rootflag.c` |
 | `/private/tmp/n48m-pipecache.bin` | **metal/navi48metal**: `metal/navi48metal/test-gate.c` |
 | `/private/tmp/n48m-pixunnorm` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
-| `/private/tmp/n48m-pool` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-pool-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-presentall` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_dispflip.h` |
-| `/private/tmp/n48m-probe` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/tmp/n48m-starts` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
+| `/private/tmp/n48m-pool` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/tmp/n48m-pool-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
+| `/private/tmp/n48m-presentall` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
+| `/private/tmp/n48m-probe` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/tmp/n48m-starts` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-stderr` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-submitwaitall` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
-| `/private/tmp/n48m-syncupload` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
+| `/private/tmp/n48m-submitwaitall` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-syncupload` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-truckvk.log` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-twinall` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/tmp/n48m-usecount` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/n48_ledger.h` |
+| `/private/tmp/n48m-twinall` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreResources.m` |
+| `/private/tmp/n48m-usecount` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/n48_ledger.h` |
 | `/private/tmp/n48m-wrap220` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
 | `/private/tmp/n48m-xdump` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m`, `metal/navi48metal/test-rootflag.c` |
 | `/private/tmp/n48rf-does-not-exist` | **metal/navi48metal**: `metal/navi48metal/test-rootflag.c` |
@@ -192,15 +192,15 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48va-surf-o` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
 | `/private/tmp/n48va-surf-p` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
 | `/private/tmp/n48xlate-real.XXXXXX` | **metal/navi48metal**: `metal/navi48metal/test-xlate-linked-real.c` |
-| `/private/var/tmp/n48m-cblog` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/var/tmp/n48m-dispvram-off` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48Texture.m` |
+| `/private/var/tmp/n48m-cblog` | **metal/navi48metal**: `metal/navi48metal/Navi48CorePresent.m`, `metal/navi48metal/Navi48InternalDisplay.h` |
+| `/private/var/tmp/n48m-dispvram-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreScanout.m`, `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/var/tmp/n48m-early` | **metal/navi48metal**: `metal/navi48metal/n48_early.h` |
-| `/private/var/tmp/n48m-frames` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48Internal.h` |
-| `/private/var/tmp/n48m-noshadow` | **metal/navi48metal**: `metal/navi48metal/Navi48Internal.h` |
-| `/private/var/tmp/n48m-noshadow8` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/var/tmp/n48m-pipecache.bin` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/test-gate.c` |
-| `/private/var/tmp/n48m-readwait` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
-| `/private/var/tmp/n48m-spv` | **metal/navi48metal** **services/navi48**: `metal/navi48metal/Navi48Internal.h`, `metal/navi48metal/Navi48Pipelines.m`, `metal/navi48metal/n48_xlate.h` (+1) |
+| `/private/var/tmp/n48m-frames` | **metal/navi48metal**: `metal/navi48metal/Navi48EncoderShared.m`, `metal/navi48metal/Navi48InternalCommands.h` |
+| `/private/var/tmp/n48m-noshadow` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h` |
+| `/private/var/tmp/n48m-noshadow8` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/var/tmp/n48m-pipecache.bin` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/test-gate.c` |
+| `/private/var/tmp/n48m-readwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
+| `/private/var/tmp/n48m-spv` | **metal/navi48metal** **services/navi48**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/Navi48Pipelines.m`, `metal/navi48metal/n48_xlate.h` (+1) |
 | `/private/var/tmp/n48m-translate-state` | **services/LaunchDaemons** **services/navi48**: `services/LaunchDaemons/com.navi48.translate.plist`, `services/navi48/pc-translate.py` |
 | `/private/var/tmp/n48va-enc-keys` | **services/LaunchDaemons** **services/navi48**: `services/LaunchDaemons/com.navi48.gva.plist`, `services/navi48/gva/gva-boot.py` |
 | `/private/var/tmp/n48va-enc-off` | **services/navi48** **video/va-bridge**: `services/navi48/gva/gva-boot.py`, `video/va-bridge/src/n48avd.c` |

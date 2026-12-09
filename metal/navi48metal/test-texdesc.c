@@ -2,7 +2,7 @@
 // Build/run (from this directory):  cc -O1 -Wall -Wextra -Werror -o /tmp/test-texdesc test-texdesc.c && /tmp/test-texdesc .
 //   argv[1] = the directory holding the bundle sources and n48_texdesc.h (default ".").
 // The rule this file enforces: every descriptor the bundle accepted BEFORE build 9 (2D, 1D, 1DArray, 3D) maps EXACTLY as before.  The old mapping is reproduced below
-// VERBATIM from build 8 (Navi48Texture.m N48Texture initWithDevice:descriptor:error:, the check, VkImageType, arrayLayers, view type, _layers, textureType, arrayLength, heap layers)
+// VERBATIM from build 8 (Navi48TextureClass.m N48Texture initWithDevice:descriptor:error:, the check, VkImageType, arrayLayers, view type, _layers, textureType, arrayLength, heap layers)
 // and a grid over every field is compared with the new function.
 #include <stdio.h>
 #include <stdlib.h>

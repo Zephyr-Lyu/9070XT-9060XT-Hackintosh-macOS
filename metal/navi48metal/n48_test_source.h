@@ -1,7 +1,8 @@
 /* n48_test_source.h - the bundle's Objective-C source as one text, for the host tests that pin how the glue is wired.
  * The bundle is built from several files (see SOURCES); a pin looks for its text in all of them:
- * every file of SOURCES in that order, then Navi48Internal.h (so that a search for a function finds its
- * definition, not its declaration). Returns a malloc'ed string, NULL on error. */
+ * every file of SOURCES in that order, then Navi48Internal.h and the topic headers it includes
+ * (#include "Navi48Internal<Topic>.h", in that order), so that a search for a function finds its
+ * definition, not its declaration. Returns a malloc'ed string, NULL on error. */
 #ifndef N48_TEST_SOURCE_H
 #define N48_TEST_SOURCE_H
 #include <stdio.h>
@@ -27,6 +28,15 @@ static char *n48_bundle_source(const char *dir) {
         if (line[0] && line[0] != '#') all = n48_test_append(all, &len, dir, line);
     }
     fclose(l);
-    return all ? n48_test_append(all, &len, dir, "Navi48Internal.h") : NULL;   // last: a pin finds a definition before its declaration
+    // last: a pin finds a definition before its declaration
+    if (!all || !(all = n48_test_append(all, &len, dir, "Navi48Internal.h"))) return NULL;
+    snprintf(p, sizeof p, "%s/Navi48Internal.h", dir);
+    FILE *h = fopen(p, "r"); if (!h) { free(all); return NULL; }
+    while (all && fgets(line, sizeof line, h)) {
+        char name[128];
+        if (sscanf(line, "#include \"%127[^\"]\"", name) == 1 && !strncmp(name, "Navi48Internal", 14)) all = n48_test_append(all, &len, dir, name);
+    }
+    fclose(h);
+    return all;
 }
 #endif

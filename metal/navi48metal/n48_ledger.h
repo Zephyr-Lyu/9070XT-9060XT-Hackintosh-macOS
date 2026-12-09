@@ -2,7 +2,7 @@
 //  (A) THE LIVE-IMPORT LEDGER (Step 0, logging only). One entry per live IOSurface-backed texture: its surface id, the import bytes it stands for, pixel format, plane count, birth time and the
 //      number of command buffers that have touched it and not finished yet. A snapshot gives: live textures, distinct live surface ids, bytes (per texture and per distinct surface), textures
 //      with NO command buffer in flight (a WindowServer that keeps textures nothing draws with is the "held for no reason" signature), and the top 5 groups by (size, pixel format, planes) with the
-//      age of the oldest member. Navi48Core.m holds ONE mutex around every call.
+//      age of the oldest member. Navi48CoreImport.m holds ONE mutex around every call.
 //  (B) THE USE-COUNT POLICY (F3). Our texture used to call IOSurfaceIncrementUseCount for its whole life. Apple's own Metal does not (measured on the host Mac's M4, macOS 27.0.1, IOSurfaceGetUseCount /
 //      IOSurfaceIsInUse stay 0 at every point: fresh surface, after newTexture, encoded, committed, completed, texture released), so a decoder pool that recycles only surfaces "not in use" never
 //      recycled the ones WindowServer had wrapped: a Safari/YouTube 1080p video made new surfaces all the time and WindowServer imported every one of them. The policy now: a surface is use-counted

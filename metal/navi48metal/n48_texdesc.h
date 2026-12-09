@@ -44,7 +44,7 @@ static inline int n48td_map(unsigned long tt, unsigned long w, unsigned long h, 
     o->ok = 0; o->why = NULL; o->kind = N48TD_K_2D; o->imageType = N48TD_VK_IMAGE_2D; o->viewType = N48TD_VK_VIEW_2D; o->layers = 1; o->flags = 0; o->layersIvar = 0;
     o->levels = (unsigned)levels; o->depth = (unsigned)depth; o->is1D = is1D; o->is3D = is3D; o->samples = 1; o->noStorage = 0;
     if (tt == N48TD_MTL_CUBEARRAY) { o->why = "cube-array textures (MTLTextureTypeCubeArray) are not supported; only cube (6 faces) and 2D-array textures exist"; return 0; }
-    if (tt == N48TD_MTL_2DMS) {   // bundle 10: MSAA colour / depth targets.  The sample count itself (2, 4, 8) is checked against the device in Navi48Texture.m (n48_depth.h n48ms_texture_ok).
+    if (tt == N48TD_MTL_2DMS) {   // bundle 10: MSAA colour / depth targets.  The sample count itself (2, 4, 8) is checked against the device in Navi48TextureClass.m (n48_depth.h n48ms_texture_ok).
         if (sampleCount < 2) { o->why = "a 2D multisample texture needs sampleCount >= 2"; return 0; }
         if (arrayLength != 1) { o->why = "a 2D multisample texture has arrayLength 1 (2DMultisampleArray is not supported)"; return 0; }
         if (depth != 1) { o->why = "a 2D multisample texture has depth 1"; return 0; }
@@ -52,7 +52,7 @@ static inline int n48td_map(unsigned long tt, unsigned long w, unsigned long h, 
         // roadmap-4k160 Metal 39: ANGLE (Chromium's WebGL) creates its MSAA targets with ShaderRead|ShaderWrite|RenderTarget out of
         // habit; refusing them made every antialiased WebGL context fail (GL_OUT_OF_MEMORY, the GPU process exits). A multisample image
         // cannot be a storage image here, so ShaderWrite is ACCEPTED but ignored (noStorage): the image has no storage usage, and binding
-        // it as a writable texture is refused at the draw instead (Navi48Texture.m, storage-image band).
+        // it as a writable texture is refused at the draw instead (Navi48TextureClass.m, storage-image band).
         if (usage & N48TD_USE_SHADERWRITE) o->noStorage = 1;
         o->kind = N48TD_K_2DMS; o->imageType = N48TD_VK_IMAGE_2D; o->viewType = N48TD_VK_VIEW_2D; o->layers = 1; o->flags = 0; o->layersIvar = 0; o->samples = (unsigned)sampleCount;
         o->ok = 1; return 1;
