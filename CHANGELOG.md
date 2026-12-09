@@ -6,16 +6,16 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 ## 0.1.3 (2026-12-09)
 
 **The same driver, rebuilt from reorganised sources**: nothing on screen changes. The kernel driver (0.1.158) and the Metal
-driver (286) are built from sources split into smaller files (4 and 11); their machine code was compared function by function
-with 0.1.2. The Metal debug **recording** switches (frame dump, pixel probe, pass timing, command-buffer log, shader dump) now
+driver (286) are built from sources split into smaller files (4 and 21); compared with 0.1.2 they have the same classes, methods,
+symbols and data. The Metal debug **recording** switches (frame dump, pixel probe, pass timing, command-buffer log, shader dump) now
 need a switch file made by root (`sudo touch`); switches that turn a feature off work as before. The installer refuses to write
-to the system volume when its mount point is missing. Every host test runs again (`make test`).
+to the system volume when its mount point is missing. Every host test runs again (`make test`); the card test suite is in `tests/card`, the old `port-0.0.982` folder in `archive/`.
 
 **Türkçe:** **Aynı sürücü, yeniden düzenlenmiş kaynaklardan derlendi**: ekranda bir şey değişmez. Kernel sürücüsü (0.1.158) ve
-Metal sürücüsü (286) küçük dosyalara bölünmüş kaynaklardan derlendi (4 ve 11); makine kodu 0.1.2 ile fonksiyon fonksiyon
-karşılaştırıldı. Metal **kayıt** anahtarları (kare kaydı, piksel ölçümü, geçiş süresi, komut günlüğü, shader dökümü) artık root'un
+Metal sürücüsü (286) küçük dosyalara bölünmüş kaynaklardan derlendi (4 ve 21); 0.1.2 ile karşılaştırıldığında sınıflar,
+metotlar, adlar ve veriler aynı. Metal **kayıt** anahtarları (kare kaydı, piksel ölçümü, geçiş süresi, komut günlüğü, shader dökümü) artık root'un
 oluşturduğu bir dosya ister (`sudo touch`); bir özelliği kapatan anahtarlar eskisi gibi çalışır. Kurulum programı, sistem biriminin
-bağlama noktası yoksa sisteme yazmaz. Bütün testler yeniden çalışıyor (`make test`).
+bağlama noktası yoksa sisteme yazmaz. Bütün testler yeniden çalışıyor (`make test`); kart testleri `tests/card`, eski `port-0.0.982` klasörü `archive/` altında.
 
 ## 0.1.2 (2026-12-08)
 

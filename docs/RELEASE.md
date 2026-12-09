@@ -90,7 +90,7 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.2" --version 0.1.3 --out /
    | Binary in 0.1.3 | Built from this repository | Result |
    |---|---|---|
    | `Navi48Bringup.kext` 0.1.158 | `kernel/navi48-bringup` (sources split into four files) | SAME FUNCTIONS (5010 / 5010) |
-   | `Navi48Metal.bundle` executable 286 | `metal/navi48metal/build.sh` (sources split into eleven files) | SAME FUNCTIONS (3309 / 3309) |
+   | `Navi48Metal.bundle` executable 286 | `metal/navi48metal/build.sh` (sources split into 21 files) | same exported (1067) and undefined (431) symbols, ObjC classes (107) and methods (1864), state and constructor order as the 0.1.2 build; functions differ only by inlining across the new file borders |
    | `RDNA4FB.kext`, `Navi48Accel.kext` | as in 0.1.2 | unchanged files; `accel/navi48accel` now writes its real version (0.0.25) into the kmod info, the 0.1.2 binary carries 0.0.17 there (data only) |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
