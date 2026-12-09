@@ -1,3 +1,7 @@
+> **Archive.** This folder is a record of the 0.0.982 port (19-21 November 2026) and is not built, tested or installed.
+> What is still in use moved out of it: the card test suite is `tests/card/suite`, the frame-dump readers are `tools/framedump`.
+> Paths like `tests/suite` and `tests/framedump` below are the old places.
+
 > **Note for the public repository:** `install/` holds the developer's own step-by-step install / rollback scripts for ONE machine.
 > Home paths and EFI partition UUIDs in them were replaced by placeholders (`$HOME`, `<YOUR-EFI-PARTITION-UUID>`); they are kept as a
 > record of how each change was tried, not as an installer. Users install with the DMG from the Releases page.

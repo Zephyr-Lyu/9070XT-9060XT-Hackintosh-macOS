@@ -49,7 +49,7 @@ static inline unsigned n48dp_copy_aspect(unsigned aspects) { return (aspects == 
 
 // Texture descriptor rules for the depth/stencil formats.  feats = the device's optimalTilingFeatures for the format.  1 = accepted; 0 with *why.
 static inline int n48dp_check(unsigned long texType, unsigned long usage, unsigned long storage, unsigned feats, const char **why) {
-    /* Metal 145 (tests/suite formats_create, depth_array_cube): 2D arrays, cubes and cube arrays are accepted too. They are what engines use
+    /* Metal 145 (tests/card/suite formats_create, depth_array_cube): 2D arrays, cubes and cube arrays are accepted too. They are what engines use
      * for cascaded and point-light shadow maps; the image, the per-layer attachment view (n48AttViewLevel:layer:) and the layered sampling
      * view were already written for every layered type, and the translator knows depth2d_array / depthcube. 1D and 3D stay refused. */
     if (texType != N48DP_T_2D && texType != N48DP_T_2DMS && texType != 3 /* 2DArray */ && texType != 5 /* Cube */ && texType != 6 /* CubeArray */) {

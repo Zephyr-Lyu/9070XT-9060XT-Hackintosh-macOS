@@ -4,9 +4,14 @@
 //   ./Resolve <name>...       run these tests (one process per test is best: a crash then costs one test)
 //   ./Resolve all             run everything in this process
 // The binary must be named Resolve (a name on the driver's allow-list). Build:
-//   clang -fobjc-arc -O1 -framework Foundation -framework Metal -o Resolve suite.m
+//   clang -fobjc-arc -O1 -framework Foundation -framework Metal -framework IOKit -framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph -framework MetalFX -o Resolve suite.m
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
 #import <Metal/Metal.h>
+#import <IOKit/IOKitLib.h>
+@interface NSObject (N48Staged)
+- (instancetype)initWithAcceleratorPort:(uint32_t)port;
+@end
 
 static id<MTLDevice> D; static id<MTLCommandQueue> Q; static int gFails, gPass; static __unused int gSkip;
 #define FAIL(fmt, ...) do { printf("FAIL %s: " fmt "\n", T, ##__VA_ARGS__); gFails++; return; } while (0)
@@ -101,21 +106,37 @@ static id<MTLSamplerState> SAMP(void (^cfg)(MTLSamplerDescriptor *d)) { MTLSampl
 #include "t_render.h"
 #include "t_texture.h"
 #include "t_compute.h"
+#include "t_mps.h"
+#include "t_metal3.h"
+#include "t_mppbench.h"
 
 typedef void (*TestFn)(const char *T);
 static const struct { const char *name; TestFn fn; } kTests[] = {
 #define X(n) { #n, t_##n },
-    RENDER_TESTS TEXTURE_TESTS COMPUTE_TESTS
+    RENDER_TESTS TEXTURE_TESTS COMPUTE_TESTS MPS_TESTS METAL3_TESTS
 #undef X
+    { "bench_mpp", t_bench_mpp },   // keep last: not listed, not part of "all"
 };
 int main(int argc, char **argv) {
     @autoreleasepool {
         const int n = (int)(sizeof kTests / sizeof kTests[0]);
-        if (argc < 2 || !strcmp(argv[1], "list")) { for (int i = 0; i < n; i++) puts(kTests[i].name); return 0; }
-        D = MTLCreateSystemDefaultDevice(); Q = [D newCommandQueue];
+        if (argc < 2 || !strcmp(argv[1], "list")) { for (int i = 0; i < n - 1; i++) puts(kTests[i].name); return 0; }
+        // N48_BUNDLE=<path to a staged Navi48Metal.bundle>: run against that bundle instead of the installed one (no install needed).
+        // The installed bundle must not get loaded into the same process (two copies of the classes).
+        const char *staged = getenv("N48_BUNDLE");
+        if (staged) {
+            NSBundle *b = [NSBundle bundleWithPath:@(staged)]; NSError *err = nil;
+            if (![b loadAndReturnError:&err]) { printf("FAIL device: staged bundle did not load: %s\n", err.description.UTF8String); return 2; }
+            io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("Navi48Accelerator"));
+            Class c = NSClassFromString(@"Navi48Device");
+            if (!svc || !c) { printf("FAIL device: no accelerator service / device class\n"); return 2; }
+            D = [(id)[c alloc] initWithAcceleratorPort:svc];
+            fprintf(stderr, "staged bundle %s (version %s): device %s\n", staged, [[b objectForInfoDictionaryKey:@"CFBundleVersion"] description].UTF8String, D ? D.name.UTF8String : "nil");
+            Q = [D newCommandQueue];
+        } else { D = MTLCreateSystemDefaultDevice(); Q = [D newCommandQueue]; }
         if (!D || !Q) { printf("FAIL device: no Metal device\n"); return 2; }
         for (int a = 1; a < argc; a++) for (int i = 0; i < n; i++) {
-            if (strcmp(argv[a], "all") && strcmp(argv[a], kTests[i].name)) continue;
+            if (strcmp(argv[a], kTests[i].name) && (strcmp(argv[a], "all") || i == n - 1)) continue;
             @autoreleasepool { @try { kTests[i].fn(kTests[i].name); } @catch (NSException *ex) { printf("FAIL %s: exception %s: %s\n", kTests[i].name, ex.name.UTF8String, ex.reason.UTF8String); gFails++; } }
             fflush(stdout);
         }

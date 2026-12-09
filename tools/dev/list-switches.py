@@ -11,7 +11,7 @@ from collections import defaultdict
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "DEBUG-SWITCHES.md")
 NAME = re.compile(r"/private/(?:var/)?tmp/n48[A-Za-z0-9_.-]*[A-Za-z0-9_]")
-SKIP = re.compile(r"^(docs/|CHANGELOG|port-|translator/metal2vulkan/tests/fixtures/|tools/dev/list-switches\.py$)")
+SKIP = re.compile(r"^(docs/|CHANGELOG|archive/|translator/metal2vulkan/tests/fixtures/|tools/dev/list-switches\.py$)")
 SRC = re.compile(r"\.(c|cc|cpp|h|hpp|inc|m|mm|rs|py|sh|zsh|plist|swift)$")
 
 

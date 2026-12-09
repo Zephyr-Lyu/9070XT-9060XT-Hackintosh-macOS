@@ -98,7 +98,7 @@ VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err) {
     VkSamplerAddressMode am[3]; int in[3] = { c->as, c->at, c->ar }; BOOL zero = NO;
     for (int i = 0; i < 3; i++) switch (in[i]) {
         case 0: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; break;   // MTLSamplerAddressModeClampToEdge
-        case 1: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;   // (tests/suite address_modes) MirrorClampToEdge gave a NIL sampler. RADV maps the mode itself (radv_tex_wrap) whatever the device was created with
+        case 1: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE; break;   // (tests/card/suite address_modes) MirrorClampToEdge gave a NIL sampler. RADV maps the mode itself (radv_tex_wrap) whatever the device was created with
         case 2: am[i] = VK_SAMPLER_ADDRESS_MODE_REPEAT; break;
         case 3: am[i] = VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; break;
         case 4: am[i] = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER; zero = YES; break;   // ClampToZero

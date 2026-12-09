@@ -19,4 +19,4 @@ edge is also published as `TG1d`. VirtualSMC looks a plugin's keys up by binary 
   with `IORegistryEntrySetCFProperties` (`N48EdgeC`, `N48MemC`; the kext accepts it from an administrator task only). A
   value older than 12 s reads as 0 in the kext; the service keeps a value for at most 3 s across refusals.
 
-Install scripts for one machine: `port-0.0.982/install/10-smcgpu`.
+Install scripts for one machine: `archive/port-0.0.982/install/10-smcgpu`.

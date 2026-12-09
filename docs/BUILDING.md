@@ -29,7 +29,9 @@
 | `tools/vrr` | VRR helpers: restore Adaptive-Sync on the second display after login, list a display's modes | MIT |
 | `tools/n48probe` | read-only temperature, fan and display-clock readout used by **RDNA4 Report** | MIT |
 | `docs` | design notes (RX 9060 XT plan, fan code review) | MIT |
-| `port-0.0.982` | the earlier 0.0.982 port, kept as a record (not built or installed) | MIT |
+| `tests/card` | the Metal test suite that runs on the card (`tests/card/README.md`) | MIT |
+| `tools/framedump` | readers for the Metal frame dump, pixel probe and pass timing | MIT |
+| `archive/port-0.0.982` | the earlier 0.0.982 port and its one-machine install steps, kept as a record (not built or installed) | MIT |
 
 ## Building (developers)
 

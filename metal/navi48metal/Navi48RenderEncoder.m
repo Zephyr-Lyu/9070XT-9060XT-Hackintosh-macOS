@@ -341,14 +341,14 @@ N48_DNR(N48RenderEncoder)
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a { _blend[0] = r; _blend[1] = g; _blend[2] = b; _blend[3] = a; }
 - (void)setTriangleFillMode:(MTLTriangleFillMode)m {
     if (_gl92Live && n48gl92_features.fillModeNonSolid && m <= 2) { _gl92Raster = (_gl92Raster & ~(N48GL_LINE | N48GL_POINT)) | (m == 1 ? N48GL_LINE : m == 2 ? N48GL_POINT : 0); [self setCullMode:_cull]; return; }
-    // (tests/suite cull_winding_fill) the same pipeline variant the OpenGL path uses, for every application. The device feature
+    // (tests/card/suite cull_winding_fill) the same pipeline variant the OpenGL path uses, for every application. The device feature
     // fillModeNonSolid is enabled for applications at device creation (n48_gl92_device.inc); the variant key travels in the cull value's high bits.
     if (!_gl92Live && n48gl92_features.fillModeNonSolid && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_LINE) | (m == 1 ? N48GL_LINE : 0); [self setCullMode:_cull]; return; }
     if (m != MTLTriangleFillModeFill) N48_ONCE("setTriangleFillMode: non-solid mode unavailable");
 }
 - (void)setDepthClipMode:(NSUInteger)m {
     if (_gl92Live && n48gl92_features.depthClamp) { _gl92Raster = (_gl92Raster & ~N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
-    // (tests/suite depth_clip_clamp) depth clamp for every application (shadow passes use it), see setTriangleFillMode:.
+    // (tests/card/suite depth_clip_clamp) depth clamp for every application (shadow passes use it), see setTriangleFillMode:.
     if (!_gl92Live && n48gl92_features.depthClamp && m <= 1) { _m145Raster = (_m145Raster & ~(unsigned)N48GL_CLAMP) | (m ? N48GL_CLAMP : 0); [self setCullMode:_cull]; return; }
     if (m) N48_ONCE("setDepthClipMode: Clamp unavailable");
 }

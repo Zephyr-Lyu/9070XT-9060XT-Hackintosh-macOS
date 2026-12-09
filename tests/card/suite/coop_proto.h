@@ -1,0 +1,20 @@
+// Prototype kernels for the blocked matmul microkernel (bench only).
+static NSString *kProtoSrc =
+@"template <typename T> inline vec<float, 4> pld4(device T *p) { return vec<float, 4>(*(device packed_vec<T, 4> *)p); }\n"
+ "kernel void bpro(device TY *a [[buffer(0)]], device TY *b [[buffer(1)]], device float *c [[buffer(2)]], constant uint4 &dm [[buffer(3)]],\n"
+ "                 uint2 tg [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]]) {\n"
+ "    // 64 x 32 tile per group of 128 threads: thread t owns 16 consecutive n of one row\n"
+ "    long N = dm.y, K = dm.z; long m = tg.y * 64 + t / 2, n0 = tg.x * 32 + (t % 2) * 16;\n"
+ "    device TY *pa = a + m * K; device TY *pb = b + n0;\n"
+ "    for (int j = 0; j < 16; j += W4 * 4) {\n"
+ "        vec<float, 4> acc[W4]; for (int w = 0; w < W4; w++) acc[w] = 0;\n"
+ "        long k = 0;\n"
+ "        for (; k + 4 <= K; k += 4) {\n"
+ "            vec<float, 4> av = pld4(pa + k);\n"
+ "            for (int w = 0; w < W4; w++) {\n"
+ "                device TY *q = pb + j + w * 4 + k * N;\n"
+ "                acc[w] += av.x * pld4(q) + av.y * pld4(q + N) + av.z * pld4(q + 2 * N) + av.w * pld4(q + 3 * N);\n"
+ "            }\n"
+ "        }\n"
+ "        for (int w = 0; w < W4; w++) *(device packed_float4 *)(c + m * N + n0 + j + w * 4) = acc[w];\n"
+ "    }\n}\n";

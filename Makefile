@@ -44,16 +44,16 @@ test-services:
 test-translator:
 	cd translator/metal2vulkan && cargo test --release --workspace
 
-# port-0.0.982/ is a historical record and is not linted.
+# archive/ is a historical record and is not linted.
 lint:
 	@fail=0; \
-	for f in $$(git ls-files '*.sh' | grep -v '^port-0.0.982/'); do \
+	for f in $$(git ls-files '*.sh' | grep -v '^archive/'); do \
 	  case "$$(head -1 "$$f")" in *zsh*) zsh -n "$$f" ;; *) bash -n "$$f" ;; esac || { echo "syntax: $$f"; fail=1; }; \
 	done; \
-	git ls-files '*.py' | grep -v -e '^port-0.0.982/' -e '^mesa/' | \
+	git ls-files '*.py' | grep -v -e '^archive/' -e '^mesa/' | \
 	  PYTHONDONTWRITEBYTECODE=1 xargs python3 -c 'import ast,sys; [ast.parse(open(p).read(), p) for p in sys.argv[1:]]' || fail=1; \
 	if command -v shellcheck >/dev/null; then \
-	  for f in $$(git ls-files '*.sh' | grep -v '^port-0.0.982/'); do \
+	  for f in $$(git ls-files '*.sh' | grep -v '^archive/'); do \
 	    case "$$(head -1 "$$f")" in *zsh*) ;; *) echo "$$f" ;; esac; \
 	  done | xargs shellcheck --severity=error || fail=1; \
 	else echo "shellcheck not installed: skipped"; fi; \

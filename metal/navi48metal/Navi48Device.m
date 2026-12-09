@@ -707,7 +707,7 @@ static NSString *n48_product_name(void) {
     return name;
 }
 - (NSString *)productName { return n48_product_name(); }
-// (tests/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none) storage images are read and
+// (tests/card/suite compute_textures passes read_write on R32Float; the answer was the base class's 0 = none) storage images are read and
 // written without a format qualifier (shaderStorageImageRead/WriteWithoutFormat), which is what tier 2 asks for. WindowServer keeps its answer.
 - (NSUInteger)readWriteTextureSupport {
     if (n48_is_ws()) { Class sc = class_getSuperclass([Navi48Device class]);

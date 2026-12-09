@@ -476,7 +476,7 @@ N48_DNR(N48BlitEncoder)
         }
     }
     if ([a n48Aspects] != [b n48Aspects] || [a n48Samples] != [b n48Samples]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: the textures differ in aspects (colour / depth / stencil) or sample count"]; return; }   // bundle 10
-    // (tests/suite bc_copy_rounded_small_levels) a Direct3D-style engine copies the small levels of a BC texture with
+    // (tests/card/suite bc_copy_rounded_small_levels) a Direct3D-style engine copies the small levels of a BC texture with
     // a BLOCK-ROUNDED size (4x4 from a 2x2 or 1x1 level; Rise of the Tomb Raider: 84 such copies per start). The size is clamped to the
     // edge of both levels, which is what the copy means and what vkCmdCopyImage accepts. A region that is still not possible is SKIPPED with
     // its numbers; it no longer fails the command buffer (a failed command buffer is never submitted: everything encoded with it was lost).

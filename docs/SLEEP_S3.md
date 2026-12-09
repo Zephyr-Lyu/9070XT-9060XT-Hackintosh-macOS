@@ -69,7 +69,7 @@ MP1 14.0.2 / 14.0.3), then displays, VRAM content and queues on the way back.
 
 **Not measured yet:** the display side. At a cold boot the firmware has lit the panels before the driver; after S3 nothing has.
 
-Scripts: `port-0.0.982/install/27-sleep-probe-bo-table/`.
+Scripts: `archive/port-0.0.982/install/27-sleep-probe-bo-table/`.
 
 ## Real S3 resume in the driver (kernel 0.1.17 - 0.1.68, RX 9070 XT, proven 28 Nov 2026)
 
@@ -96,7 +96,7 @@ What made the 160 Hz round work after S3:
 Measured on the last run (0.1.68, video playing): video engine down after 230 ms, return to 60 Hz rc 0 in 4.5 s, resumed in 11 s,
 160 Hz round rc 0, 160 / 165 frames in 1 s.
 
-Scripts: `port-0.0.982/install/28-s3-resume-ports/` (`evidence-s3r.sh --sleep-in 99999` = manual sleep from the Apple menu).
+Scripts: `archive/port-0.0.982/install/28-s3-resume-ports/` (`evidence-s3r.sh --sleep-in 99999` = manual sleep from the Apple menu).
 
 ## Kernel 0.1.119 (4 Dec 2026): no resume on a foreign main display
 A user's report (XFX RX 9070 XT, 2560 x 1440 144 Hz monitor on DisplayPort, rc6v): black screen after the wake, forced power-off;

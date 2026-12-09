@@ -140,7 +140,7 @@ as DisplayPort, three displays, a main monitor that is not the ASUS XG27UCS, and
 
 ## Video decode without the CPU copies (owner, 24 Nov 2026: "VTDecoder çok işlemci yiyor")
 
-**Done (kernel 0.0.999 - 0.1.2, Navi48VADriver 0.5.8 - 0.5.11; `port-0.0.982/install/25-video-copy-free/NOTES.md`).** The decoder
+**Done (kernel 0.0.999 - 0.1.2, Navi48VADriver 0.5.8 - 0.5.11; `archive/port-0.0.982/install/25-video-copy-free/NOTES.md`).** The decoder
 writes the picture straight into AppleGVA's IOSurface: the plug-in's copy (the only CPU copy there was) is gone. VTDecoderXPCService on a
 YouTube VP9 stream at 60 fps: 4K 12.5 % -> 2.9 %, 1080p 3.1 % -> 2.1 %; decode-only speed 4K H.264 192 -> 208 fps.
 

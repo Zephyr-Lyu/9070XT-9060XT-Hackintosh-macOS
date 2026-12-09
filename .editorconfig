@@ -28,7 +28,7 @@ indent_style = tab
 trim_trailing_whitespace = false
 
 # Imported code keeps its upstream formatting.
-[{kernel/dml/vendor/**,mesa/**,installer/third_party/**,port-0.0.982/**}]
+[{kernel/dml/vendor/**,mesa/**,installer/third_party/**,archive/**}]
 indent_style = unset
 indent_size = unset
 trim_trailing_whitespace = unset
