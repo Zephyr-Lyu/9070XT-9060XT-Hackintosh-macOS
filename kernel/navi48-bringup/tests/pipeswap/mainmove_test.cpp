@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <vector>
 #include "dcn/navi48_mainmove_pure.h"
+#include <map>
+#include "dcn/navi48_dp_bootproof.h"
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
 using namespace n48mm;
@@ -155,6 +157,30 @@ int main() {
         CHECK(tick(s, false, two, freeTwo).move);
         State t{};
         for (int i = 0; i < 8; ++i) CHECK(!tick(t, false, both, freeAll).move);      // two candidates: none is chosen
+    }
+    // The new connector's AUX words before the return to 60 Hz adopts the link (n48dpboot::close_aux_rules; run_main_move calls it after the
+    // exchange flipped). The transport's guard reads the boot-proof rules at every step.
+    {
+        using Regs = std::map<uint32_t, uint32_t>;
+        const auto run = [](Regs &r, unsigned &writes) {
+            writes = 0;
+            return n48dpboot::close_aux_rules([&](uint32_t o) { return r.count(o) ? r[o] : 0u; }, [&](uint32_t o, uint32_t want, uint32_t) { r[o] = want; ++writes; });
+        };
+        const auto firstBad = [](Regs &r) { uint32_t off = 0, val = 0; return n48dpboot::first_failing_rule([&](uint32_t o) { return r.count(o) ? r[o] : 0u; }, off, val); };
+        // the words of a connector the firmware set up (boot, no sleep since): every rule holds, nothing is written (the moves of 10 Dec 2026 that worked)
+        const Regs fw{ {0x21b7, 0x100}, {0x21e0, 0x10000200}, {0x16ce, 0x01140101}, {0x16d7, 0x00021c7a}, {0x16d8, 0x103d1110}, {0x16d9, 0x4500}, {0x28d4, 0x00410000}, {0x291d, 0x000182aa},
+                       {0x28f7, 0x100}, {0x1762, 0x12}, {0x1764, 0x10000000}, {0x21b8, 0x10}, {0x21b9, 1}, {0x21df, 0x10}, {0x21e1, 1} };
+        unsigned w = 0;
+        { Regs r = fw; CHECK(run(r, w) == 0u && w == 0u && r == fw && firstBad(r) < 0); }
+        // after a wake: a connector that was not the main one reads the reset word in 0x16d8 (0x103d1010, as the wake's own log names it)
+        { Regs r = fw; r[0x16d8] = 0x103d1010; CHECK(firstBad(r) == 4); CHECK(run(r, w) == 1u && w == 1u && r[0x16d8] == 0x103d1110 && firstBad(r) < 0); }
+        // only a failing rule's bits change: what the rule does not cover stays as the card has it
+        { Regs r = fw; r[0x16d8] = 0x803d1018; r[0x16d9] = 0xabc00000; CHECK(run(r, w) == 2u && r[0x16d8] == 0x903d1118 && r[0x16d9] == 0xabc04500 && firstBad(r) < 0); }
+        // an AUX block nobody wrote: all four words
+        { Regs r = fw; r[0x16ce] = 0; r[0x16d7] = 0; r[0x16d8] = 0; r[0x16d9] = 0; CHECK(run(r, w) == 4u && firstBad(r) < 0); }
+        // a word that cannot be read is left alone, and nothing outside the AUX block is ever written (the encoder's words are the move's own)
+        { Regs r = fw; r[0x16d8] = 0xffffffffu; CHECK(run(r, w) == 0u && r[0x16d8] == 0xffffffffu); }
+        { Regs r = fw; r[0x21e0] = 0x20000200; r[0x1764] = 0; CHECK(run(r, w) == 0u && r[0x21e0] == 0x20000200 && r[0x1764] == 0u && firstBad(r) == 1); }
     }
     if (fails) { std::printf("mainmove_test: %d FAILED\n", fails); return 1; }
     std::printf("mainmove_test: ok\n");

@@ -290,12 +290,17 @@ void idleRestore() {
     }
     // HUBP_TTU_DISABLE (DCHUBP_CNTL bit 12; hubp2_set_blank_regs writes it with BLANK_EN): the power gating above reset it to 1 on pipes
     // 1..3, the firmware leaves it 0 (a pipe the second display takes then gets no urgency: ODM underflow, the 9 Dec 2026 swap boot).
-    uint32_t ttu = 0;
+    // ONLY in the role swap's own run (n48swap::idle_hubp_cntl). 0.1.159 cleared it in every run, so in every wake from sleep too: the
+    // second display was relit with TTU on, the power firmware gave no answer to the first clock floor after the wake (DAL 0x9, 2 s), the
+    // policy was not held and every 160 Hz round after it was refused: no desktop after a wake (10 Dec 2026; 0.1.158 keeps the bit and wakes).
+    uint32_t ttu = 0, hc[4] = {};
     for (uint32_t h = 1; h < 4u; h++) {
-        const uint32_t a = A(2, 0x5f4u + 0xdcu * h), v = R32(a);
-        if (v != 0xffffffffu && (v & 0x1000u)) { W32(a, v & ~0x1000u); ttu++; }
+        const uint32_t a = A(2, 0x5f4u + 0xdcu * h), v = R32(a), w = n48swap::idle_hubp_cntl(gPlanOnly, v);
+        if (w != v) { W32(a, w); ttu++; }
+        hc[h] = w;
     }
-    if (ttu) N48LOG("cold idle: HUBP_TTU_DISABLE cleared on %u idle pipe(s), as the firmware leaves them", ttu);
+    if (ttu) N48LOG("cold idle: HUBP_TTU_DISABLE cleared on %u idle pipe(s), as the firmware leaves them (the role swap's run)", ttu);
+    else if (!gPlanOnly) N48LOG("cold idle: HUBP_TTU_DISABLE kept as the power gating left it (a wake from sleep): HUBP1..3_DCHUBP_CNTL 0x%08x 0x%08x 0x%08x", hc[1], hc[2], hc[3]);
     uint32_t detSlow = 0;
     for (uint32_t d = 0; d < 4u; d++) {
         const uint32_t a = A(2, 0x4bbu + d); uint32_t v = R32(a), t = 0;

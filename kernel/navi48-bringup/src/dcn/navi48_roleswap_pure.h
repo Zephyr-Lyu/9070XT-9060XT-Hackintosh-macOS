@@ -69,6 +69,13 @@ constexpr Decision decide(bool armed, bool nativeOn, bool hdmiMain, bool irregul
     if (to == litConn) return { Why::Same, litConn, litConn };
     return { Why::Go, litConn, to };
 }
+// The cold light's idle pipes (navi48_coldlight.inc idleRestore): the word to leave in HUBP<1..3>_DCHUBP_CNTL, from the word read.
+// The power gating resets HUBP_TTU_DISABLE (bit 12) to 1 there. The role swap's own run (swapRun) clears it, as the firmware leaves
+// it: the second display then takes such a pipe over the plan's hub words (TTU off: ODM underflow, the 9 Dec 2026 swap boot).
+// Every other run of the cold light is a wake from sleep and KEEPS the bit: 0.1.159 cleared it there too, the second display was relit
+// with TTU on and the power firmware did not answer the first clock floor after the wake (no desktop, 10 Dec 2026).
+constexpr uint32_t kHubpTtuDisable = 0x1000u;
+constexpr uint32_t idle_hubp_cntl(bool swapRun, uint32_t read) { return (swapRun && read != 0xffffffffu) ? (read & ~kHubpTtuDisable) : read; }
 constexpr const char *why_name(Why w) {
     return w == Why::Go ? "the 4K is lit as the main display" : w == Why::NotArmed ? "not armed" : w == Why::LitQualified ? "the firmware lit the qualified display (nothing to swap)" :
            w == Why::NoQualified ? "no other connector carries the qualified display" : w == Why::TwoQualified ? "two other connectors carry a qualified display" :

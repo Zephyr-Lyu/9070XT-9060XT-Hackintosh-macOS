@@ -44,6 +44,22 @@ template<class Read> inline int first_failing_rule(Read rd,uint32_t&off,uint32_t
  for(const auto&r:initial){val=rd(r.off);off=r.off;if(!rule(r,val))return n;++n;}
  return -1;
 }
+// The AUX block's stable rules (0x16ce..0x16d9: the timings the firmware used on its own AUX) made to hold on the main connector's
+// AUX. The firmware writes them on every connector at boot; after a wake from sleep only the main connector's are written back
+// (s3RoundPrep), every other connector holds the reset words (0x16d8 reads 0x103d1010), and the transport's guard refuses the first
+// step on such a connector. rd(off) reads and wr(off, want, was) writes a seg2 offset in the engine's frame; only a failing rule's
+// bits change. Returns the number of words written. Used when the main display moves to another connector (navi48_mainmove.inc).
+constexpr uint32_t kAuxRuleFirst=0x16ce,kAuxRuleLast=0x16d9;
+template<class Read,class Write> inline unsigned close_aux_rules(Read rd,Write wr){
+ unsigned n=0;
+ for(const auto&r:stable){
+  if(r.off<kAuxRuleFirst||r.off>kAuxRuleLast)continue;
+  const uint32_t v=rd(r.off);
+  if(v==UINT32_MAX||rule(r,v))continue;
+  wr(r.off,(v&~r.mask)|r.value,v);++n;
+ }
+ return n;
+}
 // Full captured ROM fingerprint plus literal display-object table comparison.
 // FNV is an identity/corruption check on trusted kernel-cached ROM, not signing.
 inline uint64_t fingerprint(const uint8_t*b,size_t n){

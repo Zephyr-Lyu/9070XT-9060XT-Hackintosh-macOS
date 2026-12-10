@@ -52,6 +52,13 @@ int main() {
     CHECK(n48swap::decide(true, true, false, false, 1u, true, two, all).why == Why::TwoQualified);
     CHECK(n48swap::decide(true, true, false, false, 7u, true, t12, s12).why == Why::LitUnknown);
     CHECK(n48swap::decide(true, true, false, false, 0u, true, t12, s12).to == 2u);
+    // 4. The idle pipes' HUBP_TTU_DISABLE: cleared in the role swap's run only. A wake from sleep keeps the word the power gating left
+    //    (0x000f101b is HUBP1 in the wake that works, kernel 0.1.158; 0.1.159 wrote 0x000f001b there and the desktop did not come back).
+    CHECK(n48swap::idle_hubp_cntl(false, 0x000f101bu) == 0x000f101bu);
+    CHECK(n48swap::idle_hubp_cntl(false, 0x000f103bu) == 0x000f103bu);
+    CHECK(n48swap::idle_hubp_cntl(true, 0x000f101bu) == 0x000f001bu);
+    CHECK(n48swap::idle_hubp_cntl(true, 0x000f001bu) == 0x000f001bu);
+    CHECK(n48swap::idle_hubp_cntl(true, 0xffffffffu) == 0xffffffffu);      // not readable: nothing is written
     std::printf("roleswap: %u steps checked, DIG1 -> DIG0 differences %u, steps the exchange moves %u%s\n", n48coldplan::kSteps, differ, moved0, fails ? "" : ": OK");
     return fails ? 1 : 0;
 }

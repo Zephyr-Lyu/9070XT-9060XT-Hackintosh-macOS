@@ -205,6 +205,20 @@ bool run_main_move(Ctx &c, uint32_t newReal) {
            ok ? "done: the return to 60 Hz retrains the link" : res.mutated ? "STOPPED after it had changed something (no further move in this boot; restart if the picture does not return)" : "refused, nothing changed");
     if (!ok && res.mutated) gMainMoveDead = 1;
     { char t[80]; snprintf(t, sizeof(t), "5 move ended: %s, stage %u (5 = complete), back end 0x%x", ok ? "ok" : res.mutated ? "STOPPED after a change" : "refused", res.stage, res.be); mm_crumb(t); }
+    // The new connector's AUX must pass the transport's boot-proof rules before the return to 60 Hz adopts the link: its guard reads
+    // them at every step. In a boot without a sleep the firmware's words are still on every connector and the move passed. After a
+    // wake only the then-main connector's words are written back (s3RoundPrep): a move to another connector met the reset words, the
+    // return ended rc 3 in its first step and the 4K stayed black for the rest of the boot (10 Dec 2026, connector 0 -> 1 after a wake).
+    // The same closing as the role swap's (roleSwapRoundPrep); then all rules are read once and the first failing one is named.
+    if (ok && res.flipped) {
+        const unsigned wrote = n48dpboot::close_aux_rules([](uint32_t o) { return dplt_rd2(o); }, [](uint32_t o, uint32_t want, uint32_t was) {
+            dcn_wreg(&gDcn, gDcn.seg[2] + o, want);
+            N48LOG("DP main move: boot-proof seg2+0x%x 0x%08x -> 0x%08x (reads 0x%08x)", o, was, want, dplt_rd2(o)); });
+        uint32_t off = 0, val = 0;
+        const int bad = n48dpboot::first_failing_rule([](uint32_t o) { return dplt_rd2(o); }, off, val);
+        N48LOG("DP main move: boot-proof rules on the new connector: %u AUX word(s) written; %s (rule %d seg2+0x%x = 0x%08x)", wrote, bad < 0 ? "all pass" : "one FAILS", bad, off, val);
+        { char t[96]; snprintf(t, sizeof(t), "5a link rules on the new connector: %u AUX word(s) written, %s", wrote, bad < 0 ? "all pass" : "one FAILS"); mm_crumb(t); }
+    }
     if (!ok && !c.faulted) return stop(c, N48DP2_STATE, 80u + res.stage, 0, res.moves, res.mutated);
     return ok;
 }
