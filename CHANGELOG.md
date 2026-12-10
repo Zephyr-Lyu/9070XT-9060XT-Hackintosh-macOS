@@ -3,6 +3,43 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.1.5 (2026-12-10)
+
+**The desktop comes back after sleep again: a fault of 0.1.4 is fixed** (kernel 0.1.160; everything else is 0.1.4's). **If you
+installed 0.1.4, update.** With 0.1.4 the desktop did not come back after a wake from sleep on the test Mac (RX 9070 XT, the 4K main
+monitor at 160 Hz and a 1080p 165 Hz second monitor, both on DisplayPort); only a restart brought it back. 0.1.3 and earlier do not
+have the fault. Cause: a step that 0.1.4's kernel added for the start-up with the 4K as the second display (it clears one bit,
+HUBP_TTU_DISABLE, on the display pipes that are not in use) also ran in every wake. After it the card's power firmware gave no
+answer to the driver's first request after the wake, and the driver then refused every change of the main monitor's rate, about
+once a second. The step now runs only in the start-up it was written for. Why the power firmware goes silent is not known; what is
+known is the comparison on that Mac: 0.1.3's kernel woke, 0.1.4's did not, and this one wakes with only that step changed. The step
+is in the wake path of every card, so it ran wherever real sleep is on; whether a single monitor or an RX 9060 XT was hit is not
+known. **Moving the 4K main monitor after a wake** (the optional `navi48-mainmove=1` of 0.1.4): the monitor stayed black on the new
+DisplayPort output until a restart. The card's firmware prepares the link settings of every output at start-up, and after a wake
+only the output in use gets them back; the move now checks the new output's settings and writes the missing ones before it brings
+the link up. Run on that Mac with this kernel: one sleep and wake (both monitors back at 160 Hz and 165 Hz; the driver's resume took
+about 11 seconds, as with 0.1.3's kernel), then one move of the 4K main monitor to another output (160 Hz there). Not tried: a long
+sleep, more than one sleep in one boot, a single monitor, an RX 9060 XT. **Update:** RDNA4 Install -> Update, restart once. From
+0.1.4 only the kernel driver changes (the one in the EFI folder); the two drivers macOS asks to allow are the same files as in 0.1.4.
+
+**Türkçe:** **Uykudan sonra masaüstü yine geliyor: 0.1.4'ün bir hatası düzeltildi** (kernel 0.1.160; gerisi 0.1.4 ile aynı).
+**0.1.4 kurduysanız güncelleyin.** 0.1.4 ile deneme Mac'inde (RX 9070 XT, 160 Hz'de 4K ana monitör ve 1080p 165 Hz ikinci monitör,
+ikisi de DisplayPort) uykudan uyanınca masaüstü geri gelmiyordu; yalnızca yeniden başlatmak getiriyordu. 0.1.3 ve öncesinde bu hata
+yok. Neden: 0.1.4'ün kernel sürücüsüne, 4K'nın ikinci ekran olduğu açılış için eklenen bir adım (kullanılmayan görüntü hatlarında tek
+bir biti, HUBP_TTU_DISABLE'ı temizler) her uyanmada da çalışıyordu. Ondan sonra kartın güç yazılımı, sürücünün uyanma sonrasındaki
+ilk isteğine yanıt vermiyor, sürücü de ana monitörün her hız değişimini, saniyede yaklaşık bir kez, reddediyordu. Adım artık yalnızca
+yazıldığı açılışta çalışıyor. Güç yazılımının neden sustuğu bilinmiyor; bilinen, o Mac'teki karşılaştırma: 0.1.3'ün kernel'i uyandı,
+0.1.4'ünki uyanmadı, bu sürüm yalnızca o adım değiştirilerek uyanıyor. Adım her kartın uyanma yolunda, yani gerçek uykunun açık
+olduğu her yerde çalışıyordu; tek monitörlü bir kurulumun ya da bir RX 9060 XT'nin etkilenip etkilenmediği bilinmiyor. **Uyanmadan
+sonra 4K ana monitörü taşımak** (0.1.4'ün isteğe bağlı `navi48-mainmove=1` özelliği): monitör yeni DisplayPort çıkışında yeniden
+başlatana kadar siyah kalıyordu. Kartın ürün yazılımı her çıkışın bağlantı ayarlarını açılışta hazırlar; uyanmadan sonra bunlar
+yalnızca kullanılan çıkışa geri yazılır. Taşıma artık bağlantıyı kurmadan önce yeni çıkışın ayarlarını denetliyor ve eksik olanları
+yazıyor. O Mac'te bu kernel ile çalıştırıldı: bir uyku ve uyanma (iki monitör de 160 Hz ve 165 Hz'de geri geldi; sürücünün uyanması,
+0.1.3'ün kernel'indeki gibi, yaklaşık 11 saniye sürdü), ardından 4K ana monitörün başka bir çıkışa bir kez taşınması (orada 160 Hz).
+Denenmedi: uzun uyku, bir açılışta birden fazla uyku, tek monitör, RX 9060 XT. **Güncelleme:** RDNA4 Install -> Update, bir kez
+yeniden başlatın. 0.1.4'ten yalnızca kernel sürücüsü değişiyor (EFI klasöründeki); macOS'un izin istediği iki sürücü 0.1.4'tekiyle
+aynı dosyalar.
+
 ## 0.1.4 (2026-12-10)
 
 **The 4K monitor keeps 120 / 144 / 160 Hz as the second display, a second DisplayPort monitor comes up beside any main monitor, and

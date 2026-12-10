@@ -12,7 +12,7 @@
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.4.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.5.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -24,6 +24,32 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
+## New in 0.1.5 (10 December 2026)
+
+A fix for 0.1.4; only the kernel driver changed (0.1.160). **If you installed 0.1.4, update.** Full notes: [Changelog](CHANGELOG.md).
+
+- **The desktop comes back after sleep again.** With 0.1.4 it did not come back after a wake on the test Mac (RX 9070 XT, two
+  DisplayPort monitors) until a restart: a step that 0.1.4 added for another start-up layout also ran in every wake. It now runs
+  only where it belongs. 0.1.3 and earlier do not have the fault.
+- **Moving the 4K main monitor after a wake** (the optional `navi48-mainmove=1`): the monitor stayed black on the new output until a
+  restart; the move now prepares the new output's link settings first.
+- **Updating:** RDNA4 Install -> Update, restart once. From 0.1.4 only the kernel driver in the EFI folder changes.
+- Run on one RX 9070 XT: one sleep and wake, then one move of the 4K main monitor. Not tried: a long sleep, a single monitor, an
+  RX 9060 XT.
+
+> **Türkçe - 0.1.5'te yeni:** 0.1.4'ün bir hatası düzeltildi; yalnızca kernel sürücüsü değişti (0.1.160). **0.1.4 kurduysanız
+> güncelleyin.** (1) **Uykudan sonra masaüstü yine geliyor:** 0.1.4 ile deneme Mac'inde (RX 9070 XT, iki DisplayPort monitör) uykudan
+> uyanınca masaüstü yeniden başlatana kadar gelmiyordu; 0.1.4'te başka bir açılış düzeni için eklenen bir adım her uyanmada da
+> çalışıyordu. 0.1.3 ve öncesinde bu hata yok. (2) **Uyanmadan sonra 4K ana monitörü taşımak** (isteğe bağlı `navi48-mainmove=1`):
+> monitör yeni çıkışta siyah kalıyordu; taşıma artık önce yeni çıkışın bağlantı ayarlarını hazırlıyor. Güncelleme: RDNA4 Install ->
+> Update, bir kez yeniden başlatın. Bir RX 9070 XT'de bir uyku ve uyanma, ardından bir taşıma çalıştırıldı; uzun uyku, tek monitör ve
+> RX 9060 XT denenmedi. Ayrıntılar: [CHANGELOG.md](CHANGELOG.md).
+>
+> **中文 - 0.1.5 新增：** 修复 0.1.4 的一个故障，仅内核驱动有变化（0.1.160）。**已安装 0.1.4 的用户请更新。**（1）**睡眠唤醒后桌面恢复正常：**
+> 使用 0.1.4 时，测试机（RX 9070 XT、两台 DisplayPort 显示器）唤醒后桌面不出现，只能重启；0.1.3 及更早版本没有此问题。（2）**唤醒后把 4K 主屏
+> 换到另一个 DisplayPort 接口**（可选的 `navi48-mainmove=1`）不再黑屏。更新方法：RDNA4 Install -> Update，重启一次。已在一块 RX 9070 XT
+> 上运行一次睡眠唤醒和一次换接口；未测试长时间睡眠、单显示器和 RX 9060 XT。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## New in 0.1.4 (10 December 2026)
 
@@ -95,7 +121,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.4 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.5 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 

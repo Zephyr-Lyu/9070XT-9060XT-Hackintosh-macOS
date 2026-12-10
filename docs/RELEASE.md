@@ -66,6 +66,14 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.3" --version 0.1.4 --out /
   --file navi48/apps/apps2.py=services/navi48/apps/apps2.py
 ```
 
+0.1.5 is 0.1.4 with the kernel driver (0.1.160); the kext put in is the build that ran the card tests:
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.4" --version 0.1.5 --out /tmp/rel-0.1.5 \
+  --readfirst "READ FIRST 0.1.5.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext
+```
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:
@@ -108,6 +116,11 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.3" --version 0.1.4 --out /
    | `Navi48Bringup.kext` 0.1.159 | `kernel/navi48-bringup` | SAME CODE as the build that ran the card tests of 10 Dec 2026 (only the version in `Info.plist` differs) |
    | `RDNA4FB.kext` 0.0.61 | `framebuffer/rdna4fb` | SAME CODE as the build that ran those tests |
    | everything else | as in 0.1.3 | unchanged files |
+
+   | Binary in 0.1.5 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.160 | `kernel/navi48-bringup` | the file in the DMG is the build that ran the card tests of 10 Dec 2026 (a sleep and wake, a main move after it); a build from a clean copy of the commit is SAME CODE |
+   | everything else | as in 0.1.4 | unchanged files |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
    `translator/` and are not compared yet.

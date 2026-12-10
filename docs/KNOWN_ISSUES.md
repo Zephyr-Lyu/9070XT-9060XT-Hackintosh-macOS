@@ -4,6 +4,10 @@
 
 ## Known issues
 
+- **0.1.4 only: no desktop after a wake from sleep.** With package 0.1.4 (kernel 0.1.159) the desktop did not come back after a
+  wake on the test Mac (RX 9070 XT, two DisplayPort monitors) until a restart. Fixed in 0.1.5 (kernel 0.1.160): update. 0.1.3 and
+  earlier do not have the fault. With 0.1.5 one sleep and wake was run on that Mac; a long sleep, more than one sleep in one boot,
+  a single monitor and an RX 9060 XT were not tried with it.
 - A short pink flash in a newly opened app (more often with HDR on) is normal: a shader is translated the first time it is needed
   and drawn pink until then; the result is saved, so it does not come back. See [Settings guide](SETTINGS.md).
 - HDR (0.1.1): DisplayPort monitors only; a monitor on HDMI gets no HDR switch. The second display's HDR is sent as 8 bit.
@@ -27,7 +31,8 @@
   `sudo nvram navi48-mainmove=1`, restart): run on one RX 9070 XT in two directions, once with a video playing. The move needs the
   4K as the main display at 120 / 144 / 160 Hz (at 60 Hz it is refused: restart with the cable in the new output instead) and is off
   while the 4K is the second display. A video that was playing goes on in software after the move; reload the page for the card's
-  decoder. Not tried: a second move in one boot, the way back to the first output, sleep after a move. Moving BOTH monitors' cables
+  decoder. Not tried: a second move in one boot, the way back to the first output, sleep after a move. A move after a wake from sleep works
+  from 0.1.5 (kernel 0.1.160; with 0.1.4 the monitor stayed black on the new output until a restart): run once, in one direction. Moving BOTH monitors' cables
   one after the other failed in one try (the rate engine stopped for that boot: restart). While this work was developed the Mac froze four times when the
   cable sat in the new output and the move did not start; one cause was found and fixed (a wrong order of the clock switches), the
   move now starts half a second after the plug and did not freeze in its two last runs, but a remaining cause is not ruled out. If
