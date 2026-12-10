@@ -47,5 +47,29 @@ the lists are empty and should stay so.
 - Never add personal data: logs, registry dumps, EDIDs with serial numbers, NVRAM dumps, signing keys.
 - Third-party code keeps its licence header; add new third-party code to `THIRD-PARTY.md`.
 
+## Switches
+
+- A new boot-argument or NVRAM variable is named `navi48-<what>` or `rdna4-<what>` and read through the readers the code has
+  (`PE_parse_boot_argn`, `nb_nvram_u32`, `nb_switch_on`, ...). Run `tools/dev/list-boot-switches.py`: it rewrites
+  [docs/BOOT-SWITCHES.md](docs/BOOT-SWITCHES.md), and `make lint` fails while that list is out of date, so no switch arrives unseen.
+- A switch a user is meant to set is explained in [docs/SETTINGS.md](docs/SETTINGS.md) in the same change: what it does, its
+  values, how to undo it. A switch that guards an experiment stays in the list's "Development" group.
+- When the experiment is settled, the switch goes: the proven behaviour becomes the only path (or one documented "off" switch
+  stays when users need the way back) and the name is deleted. That changes the driver's code, so it needs a run on the card
+  like any other change.
+- File switches under `/private/tmp` follow the same rule with `tools/dev/list-switches.py` and
+  [docs/DEBUG-SWITCHES.md](docs/DEBUG-SWITCHES.md).
+
+## Source files
+
+- A hand-written source file stays under 3000 lines (`tools/dev/check-source-size.py`, run by `make lint`). The files that
+  were larger when the check was added are listed in that script with a ceiling each; they must not grow past it.
+- A large file is kept in parts: `Name.cpp` includes `NameTopic.inc` (or the folder's own prefix, for example `ahh_*.inc`)
+  in place: one translation unit, the same order. The first line of a part says what it holds.
+- Moving text into a part must not change the code. `tools/dev/split-source.py` does the move; build before and after and
+  compare the object file and the linked binary with `tools/dev/same-sections.py` (every section identical).
+- A test that pins source text reads a divided file through `kernel/navi48-bringup/tests/source_text.h`
+  (`n48test::source_with_parts`), which puts the parts back in place.
+
 By sending a change you agree that it is published under this repository's MIT licence (or the licence of the component
 folder you change, for the components listed in `THIRD-PARTY.md`).
