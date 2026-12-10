@@ -787,6 +787,16 @@ void RDNA4FB::probeEDID() {
 	size_t n = atomBios.getDisplayPaths(paths, AtomBios::MaxDisplayPaths);
 	bool any = false;
 	bool cacheChosen = edidLen != 0;
+	bool cacheFitsFb = true, cacheRetaken = false;      // the role swap's retake (below)
+	// Role swap (Navi48Bringup, NVRAM navi48-roleswap=1, one boot): the kernel driver lights the 4K on pipe 0 although the firmware lit
+	// another display. This driver usually starts before it, so the switch is still 1 here (the kernel driver writes it back to 0).
+	bool swapArmed = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSData *v = OSDynamicCast(OSData, options->getProperty("navi48-roleswap")))
+			swapArmed = v->getLength() >= 1 && static_cast<const char *>(v->getBytesNoCopy())[0] == '1';
+		options->release();
+	}
+	if (swapArmed) FBLOG("edid: NVRAM navi48-roleswap=1: a later DisplayPort 4K sink may become the main display");
 	for (size_t i = 0; i < n; i++) {
 		AtomBios::ConnectorType ct =
 		    AtomBios::connectorType(paths[i].connectorObjId);
@@ -850,8 +860,131 @@ void RDNA4FB::probeEDID() {
 
 		// Choose the first valid base only once. An incomplete primary AUX
 		// cache must not silently substitute a later HDMI connector's EDID.
-		if (!cacheChosen) {
+		// Role swap (the kernel's NVRAM navi48-roleswap=1, stage 2): the kernel driver sized the console for the display it lights
+		// as the main one. When the first EDID's preferred size is not the console's and a LATER DisplayPort sink's is, that sink is the
+		// main display: its EDID replaces the first choice (once). Any other layout keeps the first valid EDID, as before.
+		const bool is4k = t.hActive == 3840u && t.vActive == 2160u;
+		if (swapArmed && cacheChosen && viaAux && is4k && !cacheRetaken && cacheFitsFb && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u)) {
+			// The console becomes 3840 x 2160 at the same base before macOS or the kernel driver use its size: the 4K scans it on pipe 0.
+			PE_Video video {};
+			IOPlatformExpert *platform = getPlatform();
+			if (platform && platform->getConsoleInfo(&video) == kIOReturnSuccess && video.v_width == fbWidth && video.v_height == fbHeight) {
+				PE_Video big = video;
+				big.v_width = 3840u; big.v_height = 2160u; big.v_rowBytes = 3840u * 4u; big.v_length = 3840u * 4u * 2160u;
+				// Until the kernel driver lights the 4K, the firmware's display (pipe 0) still scans this memory with ITS stride. The
+				// console drawn at the 4K stride read with the old one is the garbled picture of the first ~20 s. So the boot picture is
+				// first copied to the centre of the 4K layout (below the rows the firmware shows: no visible change), then pipe 0 reads
+				// the 4K stride from the centre (pitch 3840, viewport start (960,540)): the same picture, whole, and what the console
+				// draws later (centred) shows there too. The margins are filled with the background afterwards. The light reprograms
+				// pipe 0 entirely (viewport start 0, pitch 3840), so nothing of this outlives it.
+				const uint32_t oldW = (uint32_t)video.v_width, oldH = (uint32_t)video.v_height, oldRow = (uint32_t)video.v_rowBytes;
+				// A verbose boot (-v) is a TEXT console: after the size change the kernel starts its text again at the top left of the 4K
+				// frame, without clearing. There the firmware's display reads the top left quarter and the whole frame is cleared to black
+				// (the old text is not kept: mixed with the new lines it was the unreadable picture). A graphic boot keeps its picture, centred.
+				uint32_t verboseArg = 0;
+				const bool textBoot = PE_parse_boot_argn("-v", &verboseArg, sizeof(verboseArg));
+				const uint32_t ox = textBoot ? 0u : (3840u - oldW) / 2u, oy = textBoot ? 0u : (2160u - oldH) / 2u;
+				const uint32_t pitch0 = regReadDmu(2, 0x0607), vst0 = regReadDmu(2, 0x05e9), dim0 = regReadDmu(2, 0x05eb);
+				const bool pipeMatches = pitch0 != 0xFFFFFFFFu && vst0 == 0u && oldW <= 3840u && oldH <= 2160u && oldRow == oldW * 4u &&
+				                         (pitch0 & 0x3fffu) + 1u == oldW && dim0 == ((oldH << 16) | oldW);
+				IOMemoryMap *cmap = nullptr;
+				// The console base carries flag bits in its low bits (0x...001 here): the frame starts at the page, as captureConsoleInfo takes it.
+				const uint64_t cpage = static_cast<uint64_t>(video.v_baseAddr) & ~0xFFFULL, cdelta = 0;
+				if (pipeMatches) {
+					IODeviceMemory *cmem = IODeviceMemory::withRange(cpage, cdelta + static_cast<uint64_t>(big.v_length));
+					if (cmem) { cmap = cmem->map(kIOMapWriteCombineCache); cmem->release(); }
+				}
+				bool recentred = false;
+				uint32_t bg = 0;
+				if (cmap) {
+					uint8_t *b = reinterpret_cast<uint8_t *>(cmap->getVirtualAddress()) + cdelta;
+					const uint64_t oldBytes = static_cast<uint64_t>(oldH) * oldRow, allBytes = static_cast<uint64_t>(big.v_length);
+					auto black = [&](uint64_t off, uint64_t bytes) {
+						volatile uint32_t *q = reinterpret_cast<volatile uint32_t *>(b + off);
+						for (uint64_t k = 0; k < bytes / 4u; ++k) q[k] = 0u;
+					};
+					if (textBoot) black(oldBytes, allBytes - oldBytes);       // everything the firmware's display does not show yet
+					else {
+						bg = *reinterpret_cast<volatile uint32_t *>(b);
+						// Bottom-up: every destination row lies at or above its source (larger stride, positive offsets).
+						for (uint32_t y = oldH; y-- > 0;)
+							memmove(b + (static_cast<uint64_t>(y + oy) * 15360u) + ox * 4u, b + static_cast<uint64_t>(y) * oldRow, oldW * 4u);
+					}
+					// HUBP latches its double-buffered surface registers (pitch, viewport) with a flip: the new values are written, then the
+					// SAME surface address (high, then low: the low write arms it) makes the flip at the next vertical blank.
+					const uint32_t flip0 = regReadDmu(2, 0x0613), lock0 = regReadDmu(2, 0x1b89);
+					const uint32_t ahi = regReadDmu(2, 0x060b), alo = regReadDmu(2, 0x060a);
+					regWriteDmu(2, 0x0607, (pitch0 & ~0x3fffu) | 0x0effu);
+					regWriteDmu(2, 0x05e9, (oy << 16) | ox);
+					regWriteDmu(2, 0x060b, ahi);
+					regWriteDmu(2, 0x060a, alo);
+					uint32_t flip1 = 0, waited = 0;
+					for (; waited < 100u; ++waited) {
+						flip1 = regReadDmu(2, 0x0613);
+						if (flip1 == 0xFFFFFFFFu || !(flip1 & 0x100u)) break;
+						IOSleep(1);
+					}
+					FBLOG("edid: role swap: pipe 0 flip at the 4K stride: flip control 0x%08x -> 0x%08x after %u ms (update lock 0x%08x), pitch 0x%08x start 0x%08x, in use 0x%08x%08x (address 0x%08x%08x)",
+					      flip0, flip1, waited, lock0, regReadDmu(2, 0x0607), regReadDmu(2, 0x05e9), regReadDmu(2, 0x061d), regReadDmu(2, 0x061c), ahi, alo);
+					if (textBoot) black(0, oldBytes);                         // the old text, now read at the 4K stride: black before the kernel writes again
+					recentred = true;
+				} else FBLOG("edid: role swap: pipe 0 is not the console's plain scan-out (pitch 0x%08x start 0x%08x size 0x%08x, console %ux%u row %u): not re-centred",
+				             pitch0, vst0, dim0, oldW, oldH, oldRow);
+				const IOReturn rc = platform->setConsoleInfo(&big, kPEBaseAddressChange);
+				PE_Video now {};
+				const bool resized = rc == kIOReturnSuccess && platform->getConsoleInfo(&now) == kIOReturnSuccess && now.v_width == 3840u && now.v_height == 2160u;
+				if (cmap) {
+					uint8_t *b = reinterpret_cast<uint8_t *>(cmap->getVirtualAddress()) + cdelta;
+					if (resized && textBoot) {
+						FBLOG("edid: role swap: verbose boot: the 4K console is cleared and the firmware's display reads its top left %ux%u (pitch 3840; was pitch %u) until the light",
+						      oldW, oldH, (pitch0 & 0x3fffu) + 1u);
+						const uint32_t one = 1u;
+						setProperty("RDNA4,ConsoleRecentred", const_cast<uint32_t *>(&one), sizeof(one));
+					} else if (resized) {
+						auto fill = [&](uint64_t off, uint64_t bytes) {
+							volatile uint32_t *q = reinterpret_cast<volatile uint32_t *>(b + off);
+							for (uint64_t k = 0; k < bytes / 4u; ++k) q[k] = bg;
+						};
+						fill(0, static_cast<uint64_t>(oy) * 15360u);
+						for (uint32_t y = oy; y < oy + oldH; ++y) {
+							fill(static_cast<uint64_t>(y) * 15360u, ox * 4u);
+							fill(static_cast<uint64_t>(y) * 15360u + (ox + oldW) * 4u, (3840u - ox - oldW) * 4u);
+						}
+						fill(static_cast<uint64_t>(oy + oldH) * 15360u, static_cast<uint64_t>(2160u - oy - oldH) * 15360u);
+						FBLOG("edid: role swap: the firmware's display reads the 4K console from its centre (pitch 3840, start %u,%u; was pitch %u): the boot picture stays whole until the light",
+						      ox, oy, (pitch0 & 0x3fffu) + 1u);
+						const uint32_t one = 1u;
+						setProperty("RDNA4,ConsoleRecentred", const_cast<uint32_t *>(&one), sizeof(one));
+					} else if (recentred) {
+						// The console keeps its size: pipe 0 back to it (the original rows were not touched).
+						regWriteDmu(2, 0x05e9, vst0);
+						regWriteDmu(2, 0x0607, pitch0);
+						regWriteDmu(2, 0x060b, regReadDmu(2, 0x060b));
+						regWriteDmu(2, 0x060a, regReadDmu(2, 0x060a));
+					}
+					cmap->release();
+				}
+				if (resized) {
+					FBLOG("edid: role swap: the console %ux%u is now 3840x2160 (stride 15360) at the same base", (unsigned)fbWidth, (unsigned)fbHeight);
+					fbWidth = 3840u; fbHeight = 2160u; fbRowBytes = 3840u * 4u; fbLength = static_cast<uint64_t>(fbRowBytes) * fbHeight;
+					cacheFitsFb = false;      // the first choice (the firmware's display) no longer fits the console
+					const uint32_t one = 1u;
+					setProperty("RDNA4,ConsoleResized", const_cast<uint32_t *>(&one), sizeof(one));
+				} else FBLOG("edid: role swap: the console could not be resized (rc 0x%x): the first choice stays", rc);
+			}
+		}
+		const bool fitsFb = t.hActive == fbWidth && t.vActive == fbHeight && fbWidth != 0;
+		const bool retake = cacheChosen && viaAux && fitsFb && !cacheFitsFb && !cacheRetaken;
+		if (retake) {
+			cacheRetaken = true;
+			FBLOG("edid: connector %zu (%s%u) is the console's size %ux%u and the first choice (AUX%u) is not: it becomes the main display's EDID",
+			      i, bus, inst, (unsigned)fbWidth, (unsigned)fbHeight, (unsigned)sinkAuxInst);
+			setProperty("RDNA4,MainEdidRetaken", static_cast<unsigned long long>(inst), 32);
+			edidLen = 0;
+		}
+		if (!cacheChosen || retake) {
 			cacheChosen = true;
+			cacheFitsFb = fitsFb;
 			if (viaAux) {
 				// Power targets the selected sink even if extension acquisition fails.
 				sinkAuxInst = inst;
@@ -2802,7 +2935,8 @@ bool RDNA4FB::start(IOService *provider) {
 
 	// The drawing sizes and their aperture need the PANEL size, known only from here on (0.0.33 sized them before
 	// captureConsoleInfo(): fbWidth was 0, so no aperture and no HiDPI sizes at all, also on the qualified 4K monitor).
-	{
+	// (role swap) run again after the EDID probe when it resized the console for the 4K
+	auto sizeDrawing = [&]() {
 		genSizes = rdna4hidpi::sizes_for(fbWidth, fbHeight);          // The steps of THIS panel (used when the monitor is not the qualified one); 0.0.47: below 3840 wide the plain smaller resolutions
 		if (genSizes.count) {
 			char t[160]; size_t at = 0; t[0] = 0;
@@ -2821,7 +2955,8 @@ bool RDNA4FB::start(IOService *provider) {
 			FBLOG("start: drawing sizes up to %u x %u requested (rdna4-hidpi=%u): aperture %s (%lu bytes)", (unsigned)big.width, (unsigned)big.height, (unsigned)dpHiDpiRequested,
 			      drawAperture ? "allocated" : "NOT allocated, size not published", (unsigned long)bytes);
 		}
-	}
+	};
+	sizeDrawing();
 
 	// Enable memory space so the aperture is reachable; do NOT enable bus
 	// mastering — we never issue DMA.
@@ -2864,6 +2999,14 @@ bool RDNA4FB::start(IOService *provider) {
 		dumpDCN();
 		tryForce8bpc();
 		probeEDID();
+		if (getProperty("RDNA4,ConsoleResized")) {      // role swap: the panel is now 3840 x 2160; the drawing sizes and the console facts follow
+			if (drawAperture) { drawAperture->release(); drawAperture = nullptr; }
+			sizeDrawing();
+			setProperty("Console,Width", static_cast<uint64_t>(fbWidth), 32);
+			setProperty("Console,Height", static_cast<uint64_t>(fbHeight), 32);
+			setProperty("Console,RowBytes", static_cast<uint64_t>(fbRowBytes), 32);
+			setProperty("Console,Length", fbLength, 64);
+		}
 		dumpModeState();
 		initHWCursor();
 		dmubHistory();
