@@ -24,6 +24,10 @@ bool navi48_dp_snapshot_copy_rearm();
 bool navi48_dp_frame_copy(uint64_t sourceMc,uint64_t destMc,uint64_t bytes,
                          uint64_t nonce,uint64_t deadlineNs,Navi48DpSnapshotCopyReport *report);
 bool navi48_dp_frame_copy_verified(const Navi48DpSnapshotCopyReport &report);
+// Option 4, stage 6: one 3840x2160 frame of the SECOND display into its surface A before a rate round takes the plane back (the frame
+// the display keeps showing while the engine runs). The frame operator's lock, fence and nonce sequence; it needs no transition copy
+// (the second display's producer has none). A failed attempt poisons the operator like any other: later rounds then show a black A.
+bool navi48_dp2_freeze_copy(uint64_t sourceMc,uint64_t destMc,uint64_t deadlineNs,Navi48DpSnapshotCopyReport *report);
 
 // roadmap-4k160 E12b: diagnostic SDMA copy self-test. Two PRIVATE low-pool VRAM buffers of the
 // exact 4K snapshot size; the source is filled with a CPU pattern, the SAME n48dpsnapcopy packet

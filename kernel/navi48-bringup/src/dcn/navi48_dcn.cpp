@@ -52,6 +52,11 @@
 #include "ipdiscovery.hpp"
 #include "amd/amdgpu_regs.h"
 #include <IOKit/IOLib.h>
+#include <IOKit/IODeviceTreeSupport.h>   // gIODTPlane: the NVRAM switch of a main move (navi48_mainmove.inc)
+#include <sys/vnode.h>                   // the main move's trace file (navi48_mainmove.inc)
+#include <sys/fcntl.h>
+#include <sys/mount.h>
+#include <kern/clock.h>
 #include <IOKit/graphics/IOFramebuffer.h> // read-only same-PCI boot cursor prerequisite
 #include <kern/clock.h>
 #include <kern/thread.h>            // kernel_thread_start, the scanout watchdog (the kext's established out-of-lock deferral)
@@ -68,6 +73,9 @@
 #include "Navi48NativeABI.h"        // N48n_scan_query / n48n_scan_status (filled here)
 #include "navi48_dp_scan_hold.h"
 #include "navi48_dp160_rounds.h"   // (D1b-2) the round re-arm rules (pure)
+#include "navi48_engine_view_pure.h"   // option 4: the engine view (connector + pipe exchange)
+#include "navi48_dp2_engine_rows_pure.h"   // option 4 (4b): the 4K's high rates as rows of the second display
+#include "navi48_dp2_engine_producer_pure.h"   // option 4 (4c): instance 1 as the engine's producer
 #include "navi48_dp_pair_runtime.h"
 #include "navi48_dp_scan_return.h"
 #include "../Navi48FbWriters.h"
@@ -113,6 +121,7 @@ extern "C" {
 #include "edidaux.hpp"          // (C3 S2) RDNA4FB's E-DDC session over DP AUX (pure), used for the second link's EDID
 #include "navi48_coldplan_table.h"   // The recorded cold plan (navi48_coldlight.inc)
 #include "navi48_bootcap.h"          // The boot capture the cold light reads
+#include "navi48_roleswap_pure.h"     // The role swap: the DIG2 cold plan and its decision (navi48_coldlight.inc)
 #include "navi48_scanout_pure.h"    // The decisions (host-tested)
 #include "amd/native_disp_pure.h"     // (V1) vbl_period_ns / vbl_delay_ns (the vblank timing sample)
 #include "amd/native_disp.h"          // N48m6_latched_on (the scan_query flag)
@@ -4309,6 +4318,29 @@ uint32_t hdmiMeasure(uint32_t token,uint32_t clock,uint32_t ht,uint32_t vt,
 
 #include "navi48_hdmi_trial144.inc"
 #include "navi48_dp_pair_rate.inc"   // A3
+// Option 4, stage 2: the 4K engine's own view (navi48_engine_view_pure.h). OFF (the identity) until a later stage turns it on for a boot
+// with the 4K as the second display; DpTransport::readAbs / writeAbs pass every engine access through it.
+n48view::View gDpView{};
+// Option 4, stage 4b: the engine serves the SECOND display (navi48_dp2_engine_rows_pure.h). Only with NVRAM / boot-arg navi48-4k2=1 AND the
+// engine view on with the firmware's commands on the view's connector (a later stage sets both up). Then the want tick reads macOS's
+// selection of the second display (recorded by the nub's set_mode, gDp2EngSel) instead of RDNA4FB's, and the "foreign main" gate of
+// the engine does not apply (the main display is not the engine's).
+static uint32_t gDp2EngRoute=0;   // stage 5: set once by the native boot (dp2EngineViewBoot) when its layout decision says On
+static uint32_t gDp2EngMaxHz=0;   // the 4K's own top rate (n48e2r::max_hz of its EDID), set by the native boot before the view
+void dp2EngineSetMaxHz(uint32_t hz){__atomic_store_n(&gDp2EngMaxHz,hz,__ATOMIC_RELEASE);}
+static bool dp2EngineRoute(){return __atomic_load_n(&gDp2EngRoute,__ATOMIC_ACQUIRE)!=0u;}
+bool dp2EngineTarget(){return dp2EngineRoute()&&gDpView.on&&!amdgpu::gPortSwap.on&&dcn41_dmub_port()==gDpView.port;}
+static n48e2r::Selection gDp2EngSel;
+static bool gDp2EngLock=false;   // a leaf spin lock over gDp2EngSel (held for a copy)
+static n48e2r::Selection dp2EngSelGet(){
+ while(__atomic_test_and_set(&gDp2EngLock,__ATOMIC_ACQUIRE)){}
+ const n48e2r::Selection s=gDp2EngSel;__atomic_clear(&gDp2EngLock,__ATOMIC_RELEASE);return s;
+}
+static bool dp2EngSelect(uint32_t id,uint32_t base60Id){
+ while(__atomic_test_and_set(&gDp2EngLock,__ATOMIC_ACQUIRE)){}
+ const bool ok=n48e2r::select(gDp2EngSel,id,base60Id,::now_ns());__atomic_clear(&gDp2EngLock,__ATOMIC_RELEASE);return ok;
+}
+#include "navi48_dp_prod_shim.inc"   // option 4 (4c): the engine's producer / scan / owner boundaries (main = forwarded unchanged)
 #include "navi48_dp_transport.inc"
 #include "navi48_dp_fb_owner.inc"
 #include "navi48_dp_cursor_runtime.inc"
@@ -4319,6 +4351,8 @@ uint32_t hdmiMeasure(uint32_t token,uint32_t clock,uint32_t ht,uint32_t vt,
 #include "navi48_dp_hdr.inc"   // HDR stage 2
 #include "navi48_dp160_trial.inc"
 #include "navi48_dp_want_runtime.inc"   // A1b
+// Stage 5: the 4K engine owns the second link (n48e2r::link_owned): its own operations and its hot-plug watcher stand back.
+static bool dp2EngineOwnsLink(){return n48e2r::link_owned(dp2EngineTarget(),dpWantLink());}
 // (HDR stage 3) RDNA4FB's switch for the 10-bit desktop (Navi48DpHdr.h Flag10Bit). Asked when IOPresentment gathers the DP's
 // pipeline capabilities (DisplayPipeGuard 0x711): with it ARGB2101010 is listed next to ARGB8888 and CoreDisplay may pick 'l10r'.
 bool hdrDeepAdvertise() { n48dphdr::State s{}; return !__atomic_load_n(&gScanFmtDead, __ATOMIC_ACQUIRE) && dpHdrQuery(&s) && (s.flags & n48dphdr::Flag10Bit) != 0u; }   // Not after the latch-off
@@ -4484,6 +4518,8 @@ struct D2KextEnv {
 		return true;
 	}
 	void vflush() { amdgpu::amdgpu_hdp_flush(*gDcn.dev); }
+	// Boot-arg navi48-d2bars=1 keeps the colour bars in the buffers (the picture that shows link, DSC and ODM are right while a plane is stuck on A).
+	bool keep_bars() { static int k = -1; if (k < 0) { uint32_t v = 0; k = PE_parse_boot_argn("navi48-d2bars", &v, sizeof(v)) && v == 1u ? 1 : 0; } return k == 1; }
 	bool vread(unsigned k, uint32_t byteOff, uint32_t *dw) { return k <= 1u && gD2Off[d2i(inst)][k] != 0u && navi48_vram_read_mm(gD2Off[d2i(inst)][k] + byteOff, dw, 1u); }
 };
 }  // namespace
@@ -4801,9 +4837,21 @@ bool vcnHoldsDisplay(); void vcnDisplayYield(bool on);   // hp5: the VCN side (v
 bool vcnDisplayYieldWanted(); void hpYieldSet(bool on);   // hp5: navi48_vcn_yield.inc (the watcher's record)
 #include "navi48_dp2.inc"   // C3, M-A
 #include "navi48_dp2_rate.inc"   // C3 S2b
+#include "navi48_dp2_engine_rows.inc"   // option 4 (4b): the 4K's high rates as rows of the second display
 #include "navi48_dp2_hdmi.inc"   // hp2: the slot's HDMI row (hp3: after the rate engine, whose RateRun / rate_capture60 it uses)
 #include "navi48_dp2_live.inc"   // live swap, stage L2
 #include "navi48_dp2_hotplug.inc"
+// The engine's own connector (the view's when the 4K is the second display, else the main display's) reads "no sink". Only a readable
+// register answers yes: an unreadable one never holds a rate operation back. One read; a monitor's millisecond attention pulse delays one tick.
+namespace {
+bool dpEngineSinkAbsent(){
+ if(!gDcn.dev||!__atomic_load_n(&gDcn.armed,__ATOMIC_ACQUIRE))return false;
+ const uint32_t real=dp2EngineTarget()?gDpView.port:dp2e::main_real(amdgpu::gPortSwap.on!=0u,amdgpu::gPortSwap.port);
+ if(real>=n48port::kDpConnectors)return false;
+ const uint32_t v=dp2e::rd(dp2e::abs2(dp2e::regs(dp2e::conn_virt(real)).kHpdStatus));
+ return v!=0xffffffffu&&(v&2u)==0u;
+}
+}
 bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lanes);   // Navi48_main_rate.inc (the cold light of a foreign main display)
 #include "navi48_coldlight.inc"   // (S3 step 2) pipe 0 + the main link lit from nothing, late start with the cold light only
 #include "navi48_mainmove.inc"   // (H-B) the main display's move to another connector
@@ -4896,6 +4944,8 @@ IOLock *sx_lock(uint32_t inst) {
 static inline bool sx_latched() { return n48m6_latched_on() && n48m6flip_latched_on(); }
 static inline bool sx_latched_inst(uint32_t inst) { return inst == 2u ? sx_latched() : inst == 1u ? (sx_latched() && n48m6flip1_latched_on()) : false; }
 void sx_watchdog(void *arg, wait_result_t);
+// Option 4 (4c): while the 160 Hz engine changes instance 1's plane (the 4K as the second display) the bundle may not acquire it (gate: busy).
+volatile uint32_t gSxEngineHold = 0;
 struct SXEnv {
 	const n48scanx::XDesc &d;
 	explicit SXEnv(const n48scanx::XDesc &dd) : d(dd) {}
@@ -4913,6 +4963,10 @@ struct SXEnv {
 		if (amdgpu::native_s1b_state().gate != n48native::kGateOn) return n48scan::kNotReady;      // native boots only
 		if (amdgpu::n1c_hung()) return n48scan::kNotReady;
 		if (__atomic_load_n(&gMt.busy, __ATOMIC_SEQ_CST) != 0u) return n48scan::kBusy;             // a mode trial / hold is running
+		// Option 4 (4c): the 160 Hz engine's hold is NOT a busy answer here. Third hardware trial (10 Dec 2026): the bundle's Status got kBusy during
+		// the hold, which it reads as an error on this instance ("FAIL CLOSED / OFF"), and never drew on the 4K again (the plane stayed on A: the boot's
+		// colour bars at 160 Hz). Status and Present answer what the take-back marked (REVOKED: "a size change", the bundle frees its slots and asks
+		// again); only Acquire and Register are busy while the engine holds the plane (scanXAcquire / scanXRegister), which the bundle retries.
 		if (sx_lock(d.inst) == nullptr) return n48scan::kNoResources;
 		return 0u;
 	}
@@ -4923,6 +4977,9 @@ struct SXEnv {
 		amdgpu::WREG32(*gDcn.dev, abs, v);
 		return true;
 	}
+	// Option 4, stage 3: the paired descriptor's group update lock (OTG<otg> over both HUBPs). Only a paired descriptor, only its own OTG.
+	bool group_lock(uint32_t otg) { return d.paired && otg == d.otgInst && dcn41_otg_lock(&gDcn.d, otg) == DCN41_OK; }
+	bool group_unlock(uint32_t otg) { return d.paired && otg == d.otgInst && dcn41_otg_unlock(&gDcn.d, otg) == DCN41_OK; }
 // VCN55-BEGIN
  bool retained_clock(){
   if(d.inst!=1u||!vcn55Pipe1Retained())return true;
@@ -5254,6 +5311,7 @@ uint32_t scanXAcquire(uint32_t inst, uint64_t out[5]) {
 	if (d == nullptr || d->inst != inst) return n48scan::kBadArg;
 	if (!sx_latched_inst(inst)) return n48scan::kUnsupported;
 	if (inst == 1u && __atomic_load_n(&gDp2Resizing, __ATOMIC_ACQUIRE)) return n48scan::kBusy;      // 919: the plane is changing size: the bundle asks again shortly
+	if (inst == 1u && __atomic_load_n(&gSxEngineHold, __ATOMIC_ACQUIRE) != 0u) return n48scan::kBusy;   // option 4 (4c): the 160 Hz engine holds the plane: asked again shortly, as above
 // VCN55-BEGIN
  n48hdmilease::Admission vcn55Admission(gV55Pipe1Mutators,n48vcn50::mode2()&&inst==1u);
  if(!vcn55Admission){return n48scan::kBusy;}
@@ -5273,6 +5331,33 @@ uint32_t scanXAcquire(uint32_t inst, uint64_t out[5]) {
 		N48LOG("scanx: Acquire(instance 1) fell into a size change: given back (A verified %llu), answered busy", (unsigned long long)r[0]);
 		rc = n48scan::kBusy;
 	}
+	// Option 4, stage 6 (fourth hardware trial, 10 Dec 2026): right after the 160 Hz engine paired the plane, the bundle's Acquire was refused on a
+	// half's DCHUBP_CNTL (reason 11) and the bundle switched the 4K OFF for the session (the boot's colour bars stayed). A half that has just been
+	// started can still carry its LATCHED underflow status (862), or be a frame away from unblanked: neither is "the plane is lost". The bundle is
+	// answered busy (it asks again in 200 ms); a latched underflow is cleared once per ask (the 862 strobe). Bounded: after kSxPairRetries asks the
+	// refusal stands.
+	if (inst == 1u && d->paired) {
+		static uint32_t tries = 0;
+		if (rc == n48scan::kOk) tries = 0;
+		else if (rc == n48scan::kNotReady && gSX[1].lastAcquireWhy == n48scanx::kWhyHubp && tries < 40u) {
+			++tries;
+			const uint32_t regs[2] = { d->regHubpCntl, d->pHubpCntl };
+			uint32_t was[2] = { 0, 0 }, now[2] = { 0, 0 };
+			for (unsigned i = 0; i < 2; ++i) {
+				was[i] = now[i] = env.rd(regs[i]);
+				if (was[i] == 0xFFFFFFFFu || (was[i] & N48D2_HUBP_UNDERFLOW_MASK) == 0u) continue;
+				if (!dcn41_allow_write(&gDcn.allow, regs[i], was[i] | 0x80000000u, "sx-pair-ufclear")) continue;
+				amdgpu::WREG32(*gDcn.dev, regs[i], was[i] | 0x80000000u);
+				dcn_udelay(nullptr, 50);
+				amdgpu::WREG32(*gDcn.dev, regs[i], env.rd(regs[i]) & ~0x80000000u);
+				now[i] = env.rd(regs[i]);
+			}
+			if (tries <= 6u || !(tries & 7u))
+				N48LOG("scanx: Acquire(instance 1, paired) not ready on a half's DCHUBP_CNTL (ask %u): HUBP%u %#x -> %#x, HUBP%u %#x -> %#x: answered busy", tries,
+				       (unsigned)d->otgInst, was[0], now[0], (unsigned)d->pInst, was[1], now[1]);
+			rc = n48scan::kBusy;
+		}
+	}
 	if (rc == n48scan::kOk && inst == 2u) firstFaultArm(0,n48firstfault::FirstAcquire);
 	if (rc == n48scan::kOk) { out[0] = o[0]; out[1] = o[1]; out[2] = (uint64_t)n48disp_m6_gen(); out[3] = 0ull; out[4] = (uint64_t)d->w | ((uint64_t)d->h << 16) | ((uint64_t)d->pitchPx << 32); }
 	return rc;
@@ -5290,6 +5375,7 @@ uint32_t scanXRegister(uint32_t inst, bool boVis, uint64_t boMc, uint64_t boSize
 // VCN55-END
 	n48hdmilease::Admission hdmiAdmission(gHdmiLease, inst == 2u);
 	if (!hdmiAdmission) return n48scan::kBusy;
+	if (inst == 1u && __atomic_load_n(&gSxEngineHold, __ATOMIC_ACQUIRE) != 0u) return n48scan::kBusy;   // option 4 (4c): no slot while the engine holds the plane
 	SXEnv env(*d);
 	n48scanx::Excl ex;
 	sx_excl_snapshot(inst, &ex);
@@ -5374,6 +5460,150 @@ uint32_t scanXRevoke(uint32_t inst) {
 	if (have) { IOLockLock(gSXLock[inst]); if (!late && !was && gSX[inst].acquires != acq0 && !gSX[inst].acquired) was = true; if (was) gSX[inst].revoked = true; IOLockUnlock(gSXLock[inst]); }
 	N48LOG("scanx: instance %u taken back for a size change (was acquired %u): rc %#x, A verified %llu, plane MC %#llx", inst, was ? 1u : 0u, rc, (unsigned long long)o[0], (unsigned long long)o[1]);
 	return rc == 0u && o[0] == 1u ? 1u : 0u;
+}
+// ---- Option 4, stage 4c: instance 1 as the 160 Hz engine's producer (rules: navi48_dp2_engine_producer_pure.h) --------------------------------------
+// ---- Stage 6 (10 Dec 2026, the owner: "the screen stays dark too long at a rate change") --------------------------------------------------------------
+// While the engine holds the plane the display scans surface A, which is black: about 2.5 s for a round, 3.7 s for a return, both for a change
+// between two high rates, and then until WindowServer draws its next frame (the bundle asks for the plane back only with a frame: 5 s more
+// were measured on an idle desktop). The main display's engine shows a frozen copy of the desktop instead; the same here: right before a
+// take-back the frame the plane shows is copied into A (one SDMA copy of the 3840x2160 slot), so the picture stays (frozen) through the
+// round and until the first new frame. Only the link's own retraining is dark then.
+// A must not keep that picture: a plane that goes back to A later (WindowServer gone, the login window) would show an old desktop. A watcher
+// makes A black again once the bundle presents its own slots. Until then A is what the display shows, and it is the desktop as it was (an
+// idle desktop draws no frame: blacking A on a timer would turn an idle screen black).
+// Boot-arg navi48-d2freeze=0 turns the copy off (a black A through the round, as before).
+static volatile uint32_t gSxFrozen = 0;          // A holds a desktop frame (1) / the watcher thread is running (bit 1)
+constexpr uint32_t kFreezeStepMs = 500u;
+constexpr uint64_t kSxFreezeBytes = (uint64_t)n48eprod::kW * 4u * n48eprod::kH;      // the copy operator's one image size (navi48_dp2_freeze_copy)
+static bool sxFreezeOn() { static int k = -1; if (k < 0) { uint32_t v = 1; k = PE_parse_boot_argn("navi48-d2freeze", &v, sizeof(v)) && v == 0u ? 0 : 1; } return k == 1; }
+// 0 = not yet (a round holds the plane, or the bundle does not show a slot of its own), 1 = written, 2 = cannot be written.
+// The instance lock is held over the write (a few tens of milliseconds, once per round): the next round's copy into A waits for it.
+static uint32_t sxFreezeBlackA() {
+	if (!gSXLock[1] || !gDcn.dev) return 2u;
+	uint32_t rc = 0u;
+	IOLockLock(gSXLock[1]);
+	const n48scanx::ScanX &x = gSX[1];
+	if (__atomic_load_n(&gSxEngineHold, __ATOMIC_ACQUIRE) == 0u && x.acquired && !x.restoring && !x.wantRestore && x.tbl.front != n48scan::kNoSlot) {
+		const uint64_t A = x.bufA, base = gDcn.dev->vramMcBase, bytes = kSxFreezeBytes;
+		if (A < base || A - base > gDcn.dev->bar0Size || bytes > gDcn.dev->bar0Size - (A - base)) rc = 2u;
+		else { amdgpu::bar0_memset_vram(*gDcn.dev, A - base, 0xFF000000u, bytes); amdgpu::amdgpu_hdp_flush(*gDcn.dev); rc = 1u; }
+	}
+	IOLockUnlock(gSXLock[1]);
+	return rc;
+}
+static void sxFreezeWatch(void *, wait_result_t) {
+	uint32_t rc = 0u;
+	while (rc == 0u) { IOSleep(kFreezeStepMs); rc = sxFreezeBlackA(); }
+	N48LOG("DP2 engine producer: surface A black again (the bundle presents its own frames): %s", rc == 1u ? "done" : "NOT written");
+	__atomic_store_n(&gSxFrozen, 0u, __ATOMIC_RELEASE);
+	thread_terminate(current_thread());
+}
+// Right before a take-back: the frame the bundle shows now -> A. Nothing happens when the plane is not the bundle's or does not show one of its slots.
+static void sxEngineFreeze(const char *when) {
+	if (!sxFreezeOn() || !gSXLock[1]) return;
+	const n48scanx::XDesc d = gSXDescA;
+	SXEnv env(d);
+	uint64_t prog = 0, early = 0, A = 0, src = 0; bool pend = true;
+	Navi48DpSnapshotCopyReport r{};
+	bool ok = false;
+	const uint64_t t0 = ::now_ns();
+	IOLockLock(gSXLock[1]);      // held over the copy: no Present changes the shown slot meanwhile (a few milliseconds)
+	const n48scanx::ScanX &x = gSX[1];
+	A = x.bufA;
+	if (x.acquired && !x.restoring && !x.wantRestore && x.width == n48eprod::kW && x.height == n48eprod::kH && x.pitchPx == n48eprod::kW &&
+	    n48scanx::read_plane(env, d, &prog, &early, &pend))
+		for (uint32_t i = 0; i < n48scan::kMaxSlots; ++i)
+			if (x.tbl.s[i].used && x.tbl.s[i].mc == prog && x.tbl.s[i].bytes >= kSxFreezeBytes) src = prog;
+	if (src != 0u && A != 0u && A != src) ok = navi48_dp2_freeze_copy(src, A, t0 + 200000000ull, &r);
+	IOLockUnlock(gSXLock[1]);
+	N48LOG("DP2 engine producer: frame for the %s: plane %#llx (pending %u) -> A %#llx: %s (status %u attempted %u completed %u, %llu us)", when,
+	       (unsigned long long)prog, pend ? 1u : 0u, (unsigned long long)A, ok ? "copied" : src ? "NOT copied (A stays as it is)" : "no slot on the plane (nothing copied)",
+	       (unsigned)r.status, (unsigned)r.attempted, (unsigned)r.completed, (unsigned long long)((::now_ns() - t0) / 1000ull));
+	if (!r.attempted) return;      // nothing was written to A
+	if (__atomic_exchange_n(&gSxFrozen, 1u, __ATOMIC_ACQ_REL) == 0u) {      // one watcher at a time; a running one sees the next round's hold
+		thread_t th = nullptr;
+		if (kernel_thread_start(&sxFreezeWatch, nullptr, &th) == KERN_SUCCESS) thread_deallocate(th);
+		else { __atomic_store_n(&gSxFrozen, 0u, __ATOMIC_RELEASE); N48LOG("DP2 engine producer: no watcher thread: surface A keeps the frame until the next round"); }
+	}
+}
+// Take instance 1 back for a round (the 919 take-back, then the hold that keeps the bundle out) and judge the surface the engine will scan:
+// buffer A on HUBP1, the single 60 Hz plane. *a / *alloc = A and its allocation. false = no surface (the hold stays: the caller releases it).
+bool sxEngineTakeBack(uint64_t *a, uint64_t *alloc, uint32_t *why) {
+	if (!a || !alloc || !why) return false;
+	*a = 0u; *alloc = 0u; *why = (uint32_t)n48eprod::Why::Dead;
+	if (!gSXLock[1]) return false;
+	__atomic_store_n(&gSxEngineHold, 1u, __ATOMIC_RELEASE);          // before the take-back: no Acquire slips in between
+	sxEngineFreeze("round");
+	if (scanXRevoke(1u) != 1u) { N48LOG("DP2 engine producer: instance 1 could not be taken back (A not verified)"); return false; }
+	const n48scanx::XDesc &d = gSXDescA;
+	IOLockLock(gSXLock[1]);
+	const bool held = !d.paired && !gSX[1].acquired && !gSX[1].restoring;
+	IOLockUnlock(gSXLock[1]);
+	if (!held) { N48LOG("DP2 engine producer: instance 1 still held (paired %u)", d.paired ? 1u : 0u); return false; }
+	SXEnv env(d);
+	n48scanx::Geom g{}; n48scanx::read_geom(env, d, &g);
+	uint64_t prog = 0, early = 0; bool pend = true;
+	const bool rd = n48scanx::read_plane(env, d, &prog, &early, &pend);
+	const uint32_t vmid = env.rd(d.regVmid), ctl = env.rd(d.regSurfControl), vps = env.rd(d.regViewStart);
+	const n48eprod::Plane p{ g.w, g.h, g.pitchPx, g.fmt, g.sw, g.dcc, vmid & 0xFu, (ctl & 1u) != 0u, vps,
+	                         gDcn.d.hubp_power_gated[1] != 0, pend, !rd || vmid == 0xFFFFFFFFu, prog, early };
+	const uint64_t A = env.d2_mc(0);
+	const n48eprod::Why w = n48eprod::surface(p, A, d.allocBytes);
+	*why = (uint32_t)w;
+	N48LOG("DP2 engine producer: instance 1 taken back; HUBP1 %ux%u pitch %u fmt %u, plane %#llx earliest %#llx pending %u, A %#llx (%llu bytes): %s",
+	       g.w, g.h, g.pitchPx, g.fmt, (unsigned long long)prog, (unsigned long long)early, pend ? 1u : 0u, (unsigned long long)A,
+	       (unsigned long long)d.allocBytes, w == n48eprod::Why::Ok ? "the engine's surface" : "REFUSED");
+	if (w != n48eprod::Why::Ok) return false;
+	*a = A; *alloc = d.allocBytes;
+	return true;
+}
+// Instance 1's descriptor single <-> paired (HUBP1 + HUBP3 under OTG1's lock), only while the bundle does not hold the plane.
+bool sxEnginePaired(bool on) {
+	if (!gSXLock[1]) return false;
+	if (__atomic_exchange_n(&gD2Busy, 1u, __ATOMIC_ACQ_REL) != 0u) return false;
+	IOLockLock(gSXLock[1]);
+	const bool ok = n48eprod::desc_change_ok(gSX[1].acquired, gSX[1].restoring);
+	if (ok && on != gSXDescA.paired) {
+		n48scanx::XDesc single = gSXDescA;
+		single.paired = false; single.pInst = 0u;
+		single.pSurfConfig = single.pTiling = single.pViewStart = single.pViewDim = single.pHubpCntl = single.pPitch = single.pVmid = 0u;
+		single.pAddr = single.pAddrHigh = single.pSurfControl = single.pFlipControl = single.pEarlyLo = single.pEarlyHi = 0u;
+		gSXDescA = on ? n48scanx::desc_paired(single, 3u) : single;
+	}
+	IOLockUnlock(gSXLock[1]);
+	__atomic_store_n(&gD2Busy, 0u, __ATOMIC_RELEASE);
+	N48LOG("DP2 engine producer: instance 1's descriptor %s: %s", on ? "PAIRED (HUBP1 + HUBP3, OTG1's lock)" : "single (HUBP1)", ok ? "done" : "REFUSED (the bundle holds the plane)");
+	return ok;
+}
+// The bundle may acquire instance 1 again (through the descriptor in force).
+void sxEngineRelease() { __atomic_store_n(&gSxEngineHold, 0u, __ATOMIC_RELEASE); }
+bool sxEngineHeld() { return __atomic_load_n(&gSxEngineHold, __ATOMIC_ACQUIRE) != 0u; }
+bool sxEngineAcquired() {
+	if (!gSXLock[1]) return true;                                    // unknown = held by someone: never "free"
+	IOLockLock(gSXLock[1]); const bool a = gSX[1].acquired || gSX[1].restoring; IOLockUnlock(gSXLock[1]);
+	return a;
+}
+// The return: the hold again and the take-back of the PAIRED plane (the restore writes A into both halves under OTG1's lock).
+bool sxEngineRetake() {
+	if (!gSXLock[1]) return false;
+	__atomic_store_n(&gSxEngineHold, 1u, __ATOMIC_RELEASE);
+	sxEngineFreeze("return to 60 Hz");
+	const bool ok = scanXRevoke(1u) == 1u && !sxEngineAcquired();
+	N48LOG("DP2 engine producer: the paired plane taken back for the return to 60 Hz: %s", ok ? "on A" : "NOT verified (the hold stays)");
+	return ok;
+}
+// After the engine's 60 Hz restore: HUBP1 ALONE scans `a` (read from the hardware, not from the descriptor), nothing pending, fetched.
+bool sxEngineSingleOn(uint64_t a) {
+	if (a == 0u || gDcn.d.hubp_power_gated[1]) return false;
+	gDcn.d.hubp_request_addr[1] = a; gDcn.d.hubp_request_valid[1] = 1;   // the restore wrote HUBP1 with checked IO: associate the expected address (as resume_single does)
+	bool pending = true; uint64_t early = 0, cur = 0;
+	const bool ok = dcn41_hubp_is_flip_pending(&gDcn.d, 1u, &pending, &early) == DCN41_OK && dcn41_hubp_read_primary_addr(&gDcn.d, 1u, &cur) == DCN41_OK &&
+	                !pending && cur == a && early == a;
+	const uint32_t dim = gDcn.d.rreg(gDcn.d.cookie, gSXDescA.regViewDim);
+	const bool whole = (dim & 0xFFFFu) == n48eprod::kW && ((dim >> 16) & 0xFFFFu) == n48eprod::kH;     // one pipe shows the whole 3840 again
+	N48LOG("DP2 engine producer: HUBP1 alone after the return: plane %#llx earliest %#llx pending %u viewport %#x: %s", (unsigned long long)cur,
+	       (unsigned long long)early, pending ? 1u : 0u, dim, ok && whole ? "on A" : "NOT the single plane");
+	return ok && whole;
 }
 uint32_t scanXBoGone(uint32_t inst, uint32_t pinMask, uint32_t pinGen, bool alwaysFull, uint64_t *out) {
     n48topology::Admission topologyAdmission(gDisplayTopology);

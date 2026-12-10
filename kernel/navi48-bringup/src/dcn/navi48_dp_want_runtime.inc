@@ -123,6 +123,7 @@ static void dpBootTick(const n48dpwant::Want&w,n48dpwant::Link link){
  dpBootRun(w.milliHz);                                              // a non-160 high rate: 160 first, then the rules below move on
 }
 static bool dpWantQuery(n48dpwant::Want*out){
+ if(out&&dp2EngineTarget()){*out=n48e2r::want_of(dp2EngSelGet());return true;}   // option 4 (4b): the engine serves the second display
  if(!out||!gDcn.owner)return false;auto*pci=gDcn.owner->getProvider();if(!pci)return false;
  auto*it=pci->getChildIterator(gIOServicePlane);if(!it)return false;
  IOService*fb=nullptr;unsigned found=0;
@@ -138,6 +139,14 @@ static bool dpWantQuery(n48dpwant::Want*out){
  }
  if(fb)fb->release();return ok;
 }
+static volatile uint32_t gDpWantRetrain=0;   // set by the hot-plug watcher (another thread), taken by the want tick
+static uint32_t gDpWantNoSink=0;             // the want tick's own: "not started, no monitor" was logged for this episode
+bool dpEngineSinkAbsent();                   // defined after the second link's watcher (navi48_dcn.cpp): a VALID read says "no sink"
+void dpWantRetrain(){__atomic_store_n(&gDpWantRetrain,1u,__ATOMIC_RELEASE);}
+// 10 Dec 2026 (the main display's move to another connector, navi48_mainmove.inc): while a move's trace is open, the return and the round
+// that follow it are written to the same NVRAM trace BEFORE each starts and after it ends, so a freeze inside one of them names it.
+static void(*gDpWantTrace)(const char*)=nullptr;static volatile uint32_t gDpWantTraceOn=0;
+void dpWantTraceSet(void(*fn)(const char*),bool on){gDpWantTrace=fn;__atomic_store_n(&gDpWantTraceOn,on?1u:0u,__ATOMIC_RELEASE);}
 static n48dpwant::Link dpWantLink(){
  const uint32_t operation=__atomic_load_n(&gDp160Operation,__ATOMIC_ACQUIRE);
  if(operation!=2u)return n48dpwant::link_of(operation,0,0,false);
@@ -351,7 +360,15 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
   dpBootTick(w,dpWantLink());                                       // 851 (N3): the first transition of this boot
   if(gDpBootDone)scanFmtBootHold(false,"the boot rate transition is over");   // 0.1.138
   const auto link=dpWantLink();
-  const auto act=gDpWant.decide(w,link,::now_ns());
+  if(__atomic_exchange_n(&gDpWantRetrain,0u,__ATOMIC_ACQ_REL)){gDpWant.retrain();N48LOG("DP want: the monitor's cable is back at a high rate: the link is trained again (return to 60 Hz, then the wanted rate)");}
+  auto act=gDpWant.decide(w,link,::now_ns());
+  // 10 Dec 2026 (hot-plug): no rate operation is started while the engine's own connector reads "no sink" (the cable is out, or the monitor
+  // is on another connector now). A return or a round without a monitor fails at its link training and ends the transitions of the boot.
+  // Nothing is counted: the same decision is taken again at the next tick; the watcher asks for the retrain when the cable is back.
+  if(act!=n48dpwant::Act::None&&dpEngineSinkAbsent()){
+   if(!gDpWantNoSink){gDpWantNoSink=1u;N48LOG("DP want: macOS selected %u mHz, link %s: NOT started, the engine's connector has no monitor (asked again when it has one)",w.milliHz,dpWantLinkName(link));}
+   act=n48dpwant::Act::None;
+  }else if(act!=n48dpwant::Act::None)gDpWantNoSink=0u;
   if(!__atomic_exchange_n(&gDpWantLogged,1u,__ATOMIC_ACQ_REL))
    N48LOG("DP want: active (macOS selects the rate): wanted %u mHz, link %s",w.milliHz,dpWantLinkName(link));
   if(act!=n48dpwant::Act::None){
@@ -376,6 +393,8 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    // sees it and the return ends there with the 4K dark ("first refusal reason 17 address 0x28f7", 30 Nov 11:20).
    const uint32_t graceHits=gDpHpdGraceHits,graceMisses=gDpHpdGraceMisses;
    if(back)__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // No cursor / DMUB register trace here (0.1.82 froze the 4K after a wake)
+   const bool traced=__atomic_load_n(&gDpWantTraceOn,__ATOMIC_ACQUIRE)!=0u&&gDpWantTrace;
+   if(traced)gDpWantTrace(back?"6 the return to 60 Hz STARTS (op 7)":"8 the round to the wanted rate STARTS (op 6)");
    const uint32_t bad=dp160TrialRate(back?7u:6u,back?NAVI48_DP160_RETURN_MAGIC:NAVI48_DP160_LIVE_MAGIC,back?160u:n48dpwant::round_hz(act),&out);
    if(back){
     __atomic_fetch_sub(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);
@@ -383,6 +402,8 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    }
    if(yielded)vcnDisplayYield(false);   // the VCN also expires a forgotten request by itself after 15 s
    const uint32_t rc=bad?1u:out.rc;
+   if(traced){char t[72];snprintf(t,sizeof(t),back?"7 the return to 60 Hz ended rc %u":"9 the round ended rc %u%s",rc,(!back&&rc==0u)?": the link is LIVE on the new connector, move COMPLETE":"");
+    gDpWantTrace(t);if(!back&&rc!=2u&&rc!=4u)__atomic_store_n(&gDpWantTraceOn,0u,__ATOMIC_RELEASE);}
    gDpWant.result(act,rc,::now_ns());
    N48LOG("DP want: %s rc %u (0 done, 2 busy, 4 not ready: repeated; 3 failed: ended for this boot; other: request dropped); attempts %u, refusals in a row %u%s%s",
     back?"return":"round",rc,gDpWant.attempts(),gDpWant.refusals(),gDpWant.ended()?"; ENDED for this boot":"",gDpWant.dropped()?"; request DROPPED":"");

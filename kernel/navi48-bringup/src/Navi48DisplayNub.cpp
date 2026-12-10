@@ -23,6 +23,7 @@
 #include "dcn/navi48_hdmic_why.h"     // N48hdmic::aper_len (the aperture length when rows of other sizes are listed)
 #include "dcn/navi48_dispread.h"      // N48DR_ statuses
 #include "dcn/navi48_dp2_modes_pure.h" // 865 (C3 S2c): the mode list / answer codes of the second DisplayPort display
+#include "dcn/navi48_dp2_engine_rows_pure.h" // option 4 (4b): the 4K's 120 / 144 / 160 Hz engine rows
 #include "Navi48VrrEdid.h"            // The second display's Variable rows
 #include "Navi48HdrEdid.h"            // The second display's HDR10 rows
 #include "Navi48DpHdr.h"             // Its HDR static metadata packet
@@ -163,6 +164,8 @@ static int op4_mode_at_fixed(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 }
 static int op4_set_mode_fixed(void *nub, uint32_t mode, uint32_t *now) {
 	if (!now) return N48_SMR_REFUSED;
+	// Option 4 (4b): while the 160 Hz engine serves this display, its rows and the way back to 60 are the engine's (recorded, not programmed here).
+	if (dp2_nub(nub)) { const int er = n48dcn::dp2EngineSetMode(&gSnap[1], mode, now); if (er >= 0) return er; }
 	// 884: a mode id = rate id | drawing-size step << 8 (n48dp2m). The rate part goes to the engine as before; the step is only recorded.
 	const uint32_t rate = n48dp2m::rate_of(mode), step = n48dp2m::size_of(mode);
 	*now = n48dp2m::mode_id(n48dcn::dp2RateMode(), n48dcn::dp2DrawSize());
@@ -187,6 +190,7 @@ static int op4_set_mode_fixed(void *nub, uint32_t mode, uint32_t *now) {
 }
 static int op4_mode_state_fixed(void *nub, uint32_t *now, uint32_t *flags) {
 	if (!dp2_nub(nub) || !now || !flags) return -1;
+	if (n48dcn::dp2EngineModeState(now, flags)) return 0;      // option 4 (4b): what the engine's link scans
 	const uint32_t rnow = n48dcn::dp2RateMode();
 	*now = n48dp2m::mode_id(rnow, n48dcn::dp2DrawSize()); *flags = n48dp2m::mst(rnow, n48dcn::dp2RateBusy());      // 884: rate | step << 8
 	return 0;
@@ -231,7 +235,7 @@ static bool dp2_vrr_has(void *nub, uint32_t fixedId, uint32_t *minHz) {
 	}
 	return false;
 }
-static int op4_mode_at_base(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+static int op4_mode_at_vrr(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	const int rc = op4_mode_at_fixed(nub, ordinal, out);
 	if (rc != 1 || !out) return rc;
 	const uint32_t seq = n48dcn::dp2LiveSeq();
@@ -242,6 +246,17 @@ static int op4_mode_at_base(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	const bool have = dp2_vrr_row(nub, ordinal - fixed, out, nullptr);
 	if (n48dcn::dp2LiveSeq() != seq) return -1;
 	return have ? 0 : 1;
+}
+// Option 4 (4b): after the fixed and Variable rows, the 4K's 120 / 144 / 160 Hz rows of the engine (only while it serves this display). They
+// are the LAST rows of this layer, so the HDR layer's twins of them are the last rows of all and end the list (no HDR twin of an engine row).
+static int op4_mode_at_base(void *nub, uint32_t ordinal, N48DispMode4 *out) {
+	const int rc = op4_mode_at_vrr(nub, ordinal, out);
+	if (rc != 1 || !out || !dp2_nub(nub)) return rc;
+	uint32_t n = 0;
+	N48DispMode4 m{};
+	while (n < N48_DISP_MODES4_MAX && op4_mode_at_vrr(nub, n, &m) == 0) ++n;
+	if (ordinal < n) return rc;
+	return n48dcn::dp2EngineRow(&gSnap[1], ordinal - n, out) ? 0 : 1;
 }
 static int op4_set_mode_base(void *nub, uint32_t mode, uint32_t *now) {
 	const bool vrr = (mode & n48vrredid::kRowBit) != 0u;
@@ -293,6 +308,7 @@ int op4_mode_at(void *nub, uint32_t ordinal, N48DispMode4 *out) {
 	const int r2 = op4_mode_at_base(nub, ordinal - n, out);
 	if (n48dcn::dp2LiveSeq() != seq) return -1;
 	if (r2 != 0) return r2;
+	if (n48e2r::is_engine(n48dp2m::rate_of(out->id))) return 1;   // option 4 (4b): no HDR twin of an engine row, at any drawing size (they are the last: the list ends)
 	out->id |= N48_DM4_HDR_ID;
 	out->flags = (out->flags & ~(N48_DM4_SAFE | N48_DM4_DEFAULT)) | N48_DM4_HDR;
 	return 0;
@@ -301,7 +317,7 @@ int op4_set_mode(void *nub, uint32_t mode, uint32_t *now) {
 	const bool hdr = (mode & N48_DM4_HDR_ID) != 0u;
 	const uint32_t base = mode & ~N48_DM4_HDR_ID;
 	uint8_t sdp[n48dphdr::SdpBytes] = {};
-	if (hdr && (!dp2_hdr_rows(nub) || !dp2_hdr_sdp(sdp))) {
+	if (hdr && (!dp2_hdr_rows(nub) || !dp2_hdr_sdp(sdp) || n48e2r::is_engine(n48dp2m::rate_of(base)))) {
 		FBLOG("second DisplayPort display: HDR10 mode %#x REFUSED (no HDR10 rows for this display)", mode);
 		if (now) { uint32_t fl = 0; if (op4_mode_state_base(nub, now, &fl) != 0) *now = 0; }
 		return (now && *now) ? N48_SMR_REFUSED : N48_SMR_FAILED;

@@ -21,14 +21,14 @@ struct DpHardwareCommit {
  n48dpclock::Report clockReport{};
  bool paused() {
   n48dp_msg now{};
-  return amdgpu::n1c_dp_pause_control(session,N48DP_POLL,&producer,&now,nullptr)==kIOReturnSuccess&&
+  return dpprod::n1c_dp_pause_control(session,N48DP_POLL,&producer,&now,nullptr)==kIOReturnSuccess&&
    n48dp_token(&producer,&now)&&!now.fault&&now.phase==N48DP_ACKED&&
    now.generation==generation&&now.session==session.id&&
-   amdgpu::n1c_dp_pause_drained(session,producer);
+   dpprod::n1c_dp_pause_drained(session,producer);
  }
  bool owned() {
   return phase!=Idle&&phase!=Failed&&::now_ns()/1000ull<deadline&&
-   amdgpu::dal_hdmi_owned(token)&&scanDpHoldHealthy(generation)&&paused()&&
+   amdgpu::dal_hdmi_owned(token)&&dpprod::scanDpHoldHealthy(generation)&&paused()&&
    evidence.framebuffer&&evidence.framebuffer->healthy()&&
    evidence.transport.stillOwned&&evidence.transport.stillOwned(evidence.transport.owner);
  }
@@ -41,9 +41,9 @@ struct DpHardwareCommit {
  }
  bool fail() {
   if(phase!=Failed)first=phase;
-  phase=Failed;scanDpHoldFault(generation);
+  phase=Failed;dpprod::scanDpHoldFault(generation);
   n48dp_msg fault=producer,out{};fault.fault=N48DP_F_PROTOCOL;
-  (void)amdgpu::n1c_dp_pause_control(session,N48DP_FAULT,&fault,&out,nullptr);
+  (void)dpprod::n1c_dp_pause_control(session,N48DP_FAULT,&fault,&out,nullptr);
   (void)gDpTransport.fail();
   // Retain lease, floor, snapshot, producer and both old/new buffers. No
   // implicit release, restore, mode publication, firmware retry or cleanup.
@@ -53,7 +53,7 @@ struct DpHardwareCommit {
   if(!owned())return false;
   const uint32_t a=gDcn.seg[2]+0x1b4du,b=gDcn.seg[2]+0x1c4du;
   if(b>=gDcn.dev->rmmioSize/4)return false;
-  main=dcn_rreg(&gDcn,a);secondary=dpSecondaryFrames(dcn_rreg(&gDcn,b));   // 852 (H2)
+  main=dpvRead(a);secondary=dpSecondaryFrames(dpvRead(b));   // 852 (H2)
   return main!=UINT32_MAX&&secondary!=UINT32_MAX&&owned();
  }
  bool verifyRates(){
@@ -77,7 +77,7 @@ struct DpHardwareCommit {
      !p.clockMemoryPolicy||!p.allWritersAndCursorOwned||!p.manual60Qualified||
      !p.transport.stillOwned||!p.transport.modeStage||!lease||!gen||
      ack.phase!=N48DP_ACKED||ack.fault||ack.generation!=gen||ack.session!=ref.id||
-     !hdmiLeaseReady(lease)||!scanDpHoldHealthy(gen)||!hdmiBuffersValidate(lease))return false;
+     !hdmiLeaseReady(lease)||!dpprod::scanDpHoldHealthy(gen)||!hdmiBuffersValidate(lease))return false;
   session=ref;producer=ack;token=lease;generation=gen;evidence=p;
   deadline=::now_ns()/1000ull+2000000;phase=Prepared;
   if(!owned())return fail();
@@ -90,7 +90,7 @@ struct DpHardwareCommit {
   // Establish retention before the very first possible mailbox write. The
   // narrow clock sender itself verifies current600/DPM/owner before sending.
   phase=Clock;
-  if(!scanDpHoldMarkMutation(gen)||!hdmiLeaseMutating(lease))return fail();
+  if(!dpprod::scanDpHoldMarkMutation(gen)||!hdmiLeaseMutating(lease))return fail();
   const auto rc=amdgpu::dal_dp_clock_raise(*gDcn.dev,lease,p.clockMemoryPolicy,&clockReport);
   attempted=clockReport.attempted;
   if(rc!=n48dpclock::Ok||!amdgpu::dal_dp_clock_held(lease))return fail();
@@ -104,21 +104,21 @@ struct DpHardwareCommit {
   phase=Unblank;if(!gDpTransport.runMode(DCN41_DP_MS_UNBLANK))return fail();
   phase=Verify;if(!verifyRates())return fail();
   phase=Pair;
-  if(!owned()||!gDpTransport.pairReady()||!scanDpPairPrepare(gen,lease,mc,true))return fail();
+  if(!owned()||!gDpTransport.pairReady()||!dpprod::scanDpPairPrepare(gen,lease,mc,true))return fail();
   bool live=false;
   for(unsigned n=0;n<100&&owned();++n){
-   if(scanDpPairActivate(gen,lease)){live=true;break;}
-   if(scanDpPairState(gen,lease)!=2)return fail();
+   if(dpprod::scanDpPairActivate(gen,lease)){live=true;break;}
+   if(dpprod::scanDpPairState(gen,lease)!=2)return fail();
    IOSleep(1);
   }
   if(!live)return fail();
   // The gate now admits presentation only; retained DAL/scan ownership blocks
   // legacy writes. Main producer resumes only after both physical halves agree.
   n48dp_msg resumed{};
-  if(amdgpu::n1c_dp_pause_resume(session,&producer,&resumed)!=kIOReturnSuccess||
+  if(dpprod::n1c_dp_pause_resume(session,&producer,&resumed)!=kIOReturnSuccess||
      !n48dp_token(&producer,&resumed)||resumed.phase!=N48DP_RESUMED||resumed.fault)return fail();
   producer=resumed;phase=Live;
-  return scanDpPairHealthy(gen,lease)&&amdgpu::dal_dp_clock_held(lease)?true:fail();
+  return dpprod::scanDpPairHealthy(gen,lease)&&amdgpu::dal_dp_clock_held(lease)?true:fail();
  }
  // No manual restore implementation is inferred from snapshot[]. PHY60/sink
  // state, cursor/provider ownership and verified two-display handoff are open.

@@ -243,11 +243,27 @@ static bool put(amdgpu::DeviceContext&d,unsigned idx,unsigned a,uint32_t off,con
  if(!current(nullptr)||!src||!span(off,n,m.size)||m.gpu_va<d.vramMcBase||!span(m.gpu_va-d.vramMcBase,m.size,d.bar0Size))return false;
  amdgpu::bar0_memcpy_to_vram(d,m.gpu_va-d.vramMcBase+off,src,n);return true;
 }
-static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
+// 10 Dec (a cable move with a video playing): what the last decoder job did, for one log line written AFTER the PSP is released
+// (decReport()), only when it failed. kind 0 session start (also a replay), 1 one picture, 2 session close.
+// stage: 1 preconditions, 3 message + IB + cleared fence in memory, 4 ring packet written, 5 WPTR written (in flight), 6 fence seen,
+// 7 status registers read, 9 done. okSinceRing = pictures decoded since the ring last started (a restart after a yield included).
+static struct DecDiag {int kind;uint32_t stage,seq,seen,waited,us,status[4],wptr;bool ok,fresh,afterReplay;} decDiag={};
+static uint32_t decOkSinceRing=0,decOkBoot=0,decDiagBad=0,decStop=0/* the ring stop after the failure: 0 not tried, 1 proven, 2 NOT proven */;static bool decAfterReplay=false;
+static void decReport(){
+ if(!decDiag.fresh)return;decDiag.fresh=false;
+ if(decDiag.ok||decDiagBad>=16u)return;++decDiagBad;
+ AMDGPU_LOG("vcnrt","decoder job FAILED: kind %d stage %u, fence %u seen %u after %u us (%u us in all); %u picture(s) decoded since the ring started%s, %u this boot",
+  decDiag.kind,decDiag.stage,decDiag.seq,decDiag.seen,decDiag.waited,decDiag.us,decOkSinceRing,decDiag.afterReplay?" (a ring restarted after a display change)":"",decOkBoot);
+ AMDGPU_LOG("vcnrt","decoder job registers: UVD_STATUS %x POWER_STATUS %x VCPU_CNTL %x RB_RPTR %u, wptr %u; the ring stop after it: %s",
+  decDiag.status[0],decDiag.status[1],decDiag.status[2],decDiag.status[3],decDiag.wptr,decStop==1u?"proven":decStop==2u?"NOT proven":"not tried");
+ decStop=0;
+}
+static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
  using namespace n48vcnrt;
  Backend b{*ctx.dev,ctx.psp,r};auto&dev=b.dev;const auto l=layout(s.config);
  const uint64_t start=time46(nullptr);
  if(!running||sequence==UINT32_MAX)return false;
+ decDiag.stage=1;
  // REVIEW 940: where the frame comes from (the caller's view) and where the snapshot goes (private system buffer).
  const bool inSys=kind==1&&d&&(d->reserved&2u)&&sysMap[idx]&&sysMem[idx].cpu;
  // N48V_OUT_SURFACE asked (with a view); the window goes back to the view when this function returns, whatever happens.
@@ -371,25 +387,27 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
  lastOutputFlags=(sys?48u:direct?16u:0u)|(surf&&sys?N48V_FLAG_SURFACE:0u);   // 0.0.999
  const unsigned len=n48vcn46::ib(rr,kind==1,scratch,kind==1&&vp9(s.config)?Vp9Probs:kind==1&&av1(s.config)?Av1Probs/* 0.1.91 */:0u,kind==1&&hevc(s.config)?HevcIts:0u);uint32_t value=0;   // REVIEW 939, 941
  if(!put(dev,idx,5,0,scratch,256)||!put(dev,idx,5,0x800,&value,4)||!flush(&b))return false;
- value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);if(value)return false;
- const uint32_t seq=++sequence;
+ value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);decDiag.seen=value;if(value)return false;
+ const uint32_t seq=++sequence;decDiag.stage=3;decDiag.seq=seq;
  n48vcn::ibPacket(scratch,0,rr.control,len,rr.control+0x800,seq);
  // One in flight; prior fence means the previous ring packet has retired.
  // Hardware read/write pointers wrap at the 1024-dword ring size.
  if(!words(&b,rr.ring+uint64_t(wptr)*4,scratch,64)||!flush(&b))return false;
- wptr=(wptr+64)&1023;uint32_t reg=0;
+ wptr=(wptr+64)&1023;uint32_t reg=0;decDiag.stage=4;
 // VCN50-BEGIN
  if(!n48vcn50::flightBegin())return false;
  struct Flight50 {~Flight50(){n48vcn50::flightEnd();}}flight50;
 // VCN50-END
  window.submitted=true;   // review 999 #1: from here the decoder may run
  if(!n48vcn::registerAddress(resource.bases[regUVD_RB_WPTR_BASE_IDX],regUVD_RB_WPTR,resource.mmioBytes,reg)||!write(&b,reg,wptr))return false;
+ decDiag.stage=5;
 // VCN50-BEGIN
  // VCN50 flight is armed below before WPTR; its destructor retires the CPU poll.
 // VCN50-END
  const uint64_t submittedUs=time46(nullptr);uint32_t waited=0;
  for(;;){
   if(!flush(&b))return false;value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);
+  decDiag.seen=value;decDiag.waited=uint32_t(time46(nullptr)-submittedUs);
   if(value==seq)break;
 // VCN50-BEGIN
   if(n48vcn50::fenceExpired())return false;
@@ -397,12 +415,14 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
   if(value||waited>=1000000||time46(nullptr)-submittedUs>2000000)return false;
   delay(nullptr,100);waited+=100;
  }
+ decDiag.stage=6;
 // VCN50-BEGIN
  n48vcn50::flightEnd();
  if(n48vcn50::requested())return false;
 // VCN50-END
  o.firmware_fence=seq;o.wait_us=waited;window.fenced=true;   // review 999 #1: the decoder is done with the target
  if(!status46(&b,o.status))return false;
+ decDiag.stage=7;
  if(kind==1&&(direct||sys)){if(!flush(&b))return false;completed(s,*d);o.fence=d->fence;}   // REVIEW 927: already in the caller's BO; REVIEW 936: or in the system-memory picture
  else if(kind==1){
   // Copy visible samples only, row by row. No target address reaches firmware.
@@ -422,7 +442,20 @@ static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const
   if(!flush(&b))return false;
   completed(s,*d);o.fence=d->fence;
  }
- o.elapsed_us=time46(nullptr)-start;return true;
+ o.elapsed_us=time46(nullptr)-start;decDiag.stage=9;return true;
+}
+static bool job(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
+ using namespace n48vcnrt;
+ const uint64_t start=time46(nullptr);
+ decDiag={};decDiag.kind=kind;decDiag.afterReplay=decAfterReplay;
+ const bool ok=jobRun(ctx,s,idx,kind,d,t,o,r);
+ decDiag.ok=ok;decDiag.fresh=true;decDiag.wptr=wptr;decDiag.us=uint32_t(time46(nullptr)-start);
+ if(ok){if(kind==1){++decOkSinceRing;++decOkBoot;}}
+ // A job that failed in flight: the registers as they stand (the block is still powered: the stop comes after this), unless the
+ // runtime asked for the emergency way down meanwhile. A refused picture (reason Argument) is not a failure of the decoder.
+ else if(o.reason==uint32_t(Code::Argument))decDiag.fresh=false;
+ else if(decDiag.stage>=5u&&decDiag.stage<7u&&!n48vcn50::requested()){Backend b{*ctx.dev,ctx.psp,r};(void)status46(&b,decDiag.status);}
+ return ok;
 }
 // REVIEW 955-BEGIN: hardware encode. One job = one firmware task in its own IB (arena 0, 16 KiB) with its own fence:
 // kind 0 session start, 1 one picture, 2 session close, 3 rate control (re)start. The input picture is the session's
@@ -564,14 +597,18 @@ bool yieldStop(amdgpu::BringupContext&ctx){
 }
 // The ring start of the first CREATE, for a replay after a yield (the VCN has just been powered up again by the service call).
 // v3: the caller ran resources() BEFORE the PSP acquire (allocator never inside PSP ownership, as in CREATE).
+// 10 Dec (0.1.145): a restart under kept decoder sessions keeps the firmware's context and sends no CREATE again (see prepare()).
+// false = the 0.1.144 way (context cleared, CREATE replayed), which hung the first picture on the card; kept for a comparison build.
+static constexpr bool replayKeep(){return true;}
 static n48vcnrt::Code ringRestart(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t discBytes,n48vcnrt::Report&r){
  using namespace n48vcnrt;
- Code rc=prepare(ctx,disc,discBytes,r);
+ Code rc=prepare(ctx,disc,discBytes,r,replayKeep());   // 10 Dec: the firmware's context stays (see prepare())
  if(rc!=Code::Ok)return rc;
  Backend b{*ctx.dev,ctx.psp,r};auto io=ringIO(b);
  resource.ibArea=0;resource.keepRunning=true;resource.stopOnly=false;
  r.test.ring=n48vcn::startDpgAndTest(resource,io);resource.keepRunning=false;
  running=r.test.ring.error==n48vcn::RingError::Ok&&!r.test.ring.stopped;wptr=r.test.ring.wptr;
+ decOkSinceRing=0;decAfterReplay=true;   // 10 Dec: for the failure line of a decoder job
  return running?Code::Ok:Code::RingFailed;
 }
 // VCNYIELD-END
@@ -661,7 +698,7 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   }
   lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|N48V_FLAG_SURFACE_ANY/* 0.1.0 */|N48V_FLAG_SURFACE_CACHE/* 0.1.1 */|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
   if(rc==Code::Ok&&l.enc)lastOutputFlags=N48V_FLAG_SYSTEM_INPUT|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u);   // REVIEW 955   // REVIEW 940: CREATE reply: the view takes the bitstream; REVIEW 942: and where
-  n48psp::release();fill(s,o);if(l.enc)encReport();   // REVIEW 956
+  n48psp::release();fill(s,o);if(l.enc)encReport();else decReport();   // REVIEW 956; 10 Dec: the decoder's failure line
   return rc;
  }
  s=sessions.find(owner,uint32_t(handle));if(!s)return Code::Argument;
@@ -681,13 +718,15 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    if(!running){const Code rr=resources(ctx,r);if(rr!=Code::Ok){fill(s,o);return rr;}}   // v3: before the PSP acquire
    if(!n48psp::acquire(true))return Code::PspBusy;
    Code rc=running?Code::Ok:ringRestart(ctx,disc,discBytes,r);
-   if(rc==Code::Ok&&!job(ctx,*s,idx,0,nullptr,t,o,r))rc=Code::DecodeFailed;
+   // 10 Dec: with the firmware's context kept the session is still in it: no CREATE message.
+   const bool keep=replayKeep();
+   if(rc==Code::Ok&&!keep&&!job(ctx,*s,idx,0,nullptr,t,o,r))rc=Code::DecodeFailed;
    if(rc!=Code::Ok){
     AMDGPU_LOG("vcnrt","yield: replay of decoder session %u FAILED (code %u)",idx,uint32_t(rc));
-    s->uncertain=true;uncertain=true;stop(ctx,r);n48psp::release();fill(s,o);return rc;
+    s->uncertain=true;uncertain=true;decStop=stop(ctx,r)?1u:2u;n48psp::release();decReport();fill(s,o);return rc;
    }
    n48psp::release();replay[idx]=false;
-   AMDGPU_LOG("vcnrt","yield: decoder session %u replayed after a display change",idx);
+   AMDGPU_LOG("vcnrt","yield: decoder session %u %s after a display change",idx,keep?"goes on in the kept firmware context (no CREATE message)":"replayed");
   }
  }
  // VCNYIELD-END
@@ -721,9 +760,9 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(!n48psp::acquire(true))return Code::PspBusy;
  bool ok=op==N48V_DECODE?job(ctx,*s,idx,1,static_cast<const n48v_decode*>(in),t,o,r):destroy(ctx,*s,idx,o,r);
  if(!ok&&o.reason==uint32_t(Code::Argument)){n48psp::release();return Code::Argument;}
- if(!ok){s->uncertain=true;uncertain=true;stop(ctx,r);}
+ if(!ok){s->uncertain=true;uncertain=true;decStop=stop(ctx,r)?1u:2u;}
  if(ok&&!inFirmware())ok=stop(ctx,r);   // v3: parked sessions are not in the firmware
- n48psp::release();fill(s,o);
+ n48psp::release();if(!enc(s->config))decReport();fill(s,o);
  if(enc(s->config))encReport();   // REVIEW 956
  if(ok&&op==N48V_DESTROY)freeSession(ctx,idx);
  return ok?Code::Ok:Code::DecodeFailed;

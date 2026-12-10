@@ -7,6 +7,7 @@
 // Off switch: boot-arg navi48-dp2hp=0; pause / resume at run time: ops HPOFF / HPON.
 namespace dp2e {
 volatile uint32_t gHpStarted = 0, gHpStop = 0, gHpPaused = 0, gHpAlive = 0;
+n48e2r::ReplugState gEngReplug, gMainReplug;      // the watcher thread's own (the 4K as the second display / as the main display)
 bool hp_sense(uint32_t real) {
     const Regs r = regs(conn_virt(real));
     const uint32_t v = rd(abs2(r.kHpdStatus));
@@ -21,9 +22,13 @@ void hp_observe(n48hpo::State &os) {
     sense[n48hpo::kHdmi] = n48dp2h::hpd_high(y, hr());      // The HDMI route's byte (3 on UNIPHY_D: (y >> 24) & 1 as before)
     const bool first = os.init == 0u;
     const uint32_t mask = n48hpo::tick(os, sense);
-    if (!mask && !first) return;
+    // 10 Dec: the text also names the second link's connector and whether it is live; both change AFTER the pin does (the relink runs a
+    // few ticks later), so the property is written again when they do (before: "second on 2 - no link" stayed after a relink on 1).
+    static uint32_t saidLink = ~0u; static char last[96] = { 0 };
+    const uint32_t link = (uint32_t(gConnReal) << 1) | (gLinkLive ? 1u : 0u);
+    if (!mask && !first && link == saidLink) return;
+    saidLink = link;
     const uint32_t mainReal = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
-    char last[96]; last[0] = 0;
     for (uint32_t i = 0; i < n48hpo::kLines; ++i) {
         if (!(mask & (1u << i))) continue;
         const uint32_t r = n48hpo::role(i, mainReal, gUp != 0u, gConnReal);
@@ -40,11 +45,15 @@ void hp_thread(void *, wait_result_t) {
     n48dp2hp::State st{};
     n48hpo::State os{};
     n48mm::State mst{};
+    uint32_t mmRefused = 0u;      // connector + 1 of a move the rule refused (not asked again until the cables change)
     Navi48Dp2Report *r = IONew(Navi48Dp2Report, 1);
     while (r && !__atomic_load_n(&gHpStop, __ATOMIC_ACQUIRE)) {
         IOSleep(n48dp2hp::kTickMs);
         if (__atomic_load_n(&gHpStop, __ATOMIC_ACQUIRE)) break;
         if (!gUp || !gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) { gHpState = 0u; st = n48dp2hp::State{}; continue; }
+        // 10 Dec 2026: the black box of a trial boot (NVRAM navi48-mainmove=1) runs from the 60th second on, in EVERY layout (the freezes of the
+        // 06:15 / 06:35 / 06:46 trials came about 10 s after the 4K was put into another connector, with nothing of the move run).
+        if (gMainMoveBox && !gMmBoxStarted && ::now_ns() > 60000000000ull) mm_box_start();
         hp_observe(os);      // hp1: reads only; also while the watcher is paused or an op runs
         {   // hp5: an op of the last tick was refused because a VCN bracket held the display lock: ask the bracket to yield (the VCN runtime ends it)
             const bool busyVcn = __atomic_exchange_n(&gOpBusyVcn, 0u, __ATOMIC_ACQ_REL) != 0u;
@@ -59,34 +68,96 @@ void hp_thread(void *, wait_result_t) {
         if (__atomic_load_n(&gHpPaused, __ATOMIC_ACQUIRE)) { gHpState = 3u; st = n48dp2hp::State{}; continue; }
         gHpState = gLinkLive ? 1u : 2u;
         if (__atomic_load_n(&gBusy, __ATOMIC_ACQUIRE)) continue;                       // an op is running: its connector may be changing under us
+        if (dp2EngineOwnsLink()) {                                                     // stage 5: the 4K engine has this link; the ops below are looked at again at 60 Hz
+            // 10 Dec 2026: the cable out and back on the same connector at a high rate -> the link is trained again (n48e2r::replug_tick)
+            const n48dpwant::Link wl = dpWantLink();
+            const bool live = wl == n48dpwant::Link::Live160 || wl == n48dpwant::Link::Live144 || wl == n48dpwant::Link::Live120;
+            const n48e2r::Replug ra = n48e2r::replug_tick(gEngReplug, live, gConnReal < n48port::kDpConnectors && hp_sense(gConnReal));
+            if (ra != n48e2r::Replug::None) {
+                char text[160];
+                snprintf(text, sizeof(text), ra == n48e2r::Replug::Out ? "connector %u lost its sink at a high rate: waiting for it on the same connector"
+                                                                         : "connector %u has its sink again: the link is trained again (return to 60 Hz, then the wanted rate)", gConnReal);
+                N48LOG("DP2 hot-plug (engine): %s", text);
+                if (gDcn.owner) gDcn.owner->setProperty("Navi48,EngineHotplug", text);
+                if (ra == n48e2r::Replug::Retrain) { ++gHpEvents; dpWantRetrain(); }
+            }
+            continue;
+        }
+        gEngReplug = n48e2r::ReplugState{};
+        // The same for the MAIN display when the engine is its own (the 4K on the main connector, 10 Dec 2026 05:16: the owner's cable on the other
+        // port made the 4K the main display): its cable out and back on the same connector at a high rate -> the link is trained again. Reads only
+        // here; the second link's watcher below goes on.
+        if (!dp2EngineTarget()) {
+            const n48dpwant::Link wl = dpWantLink();
+            const bool live = wl == n48dpwant::Link::Live160 || wl == n48dpwant::Link::Live144 || wl == n48dpwant::Link::Live120;
+            const uint32_t mainReal = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+            const n48e2r::Replug ra = n48e2r::replug_tick(gMainReplug, live, mainReal < n48port::kDpConnectors && hp_sense(mainReal));
+            if (ra != n48e2r::Replug::None) {
+                char text[160];
+                snprintf(text, sizeof(text), ra == n48e2r::Replug::Out ? "main connector %u lost its sink at a high rate: waiting for it on the same connector"
+                                                                         : "main connector %u has its sink again: the link is trained again (return to 60 Hz, then the wanted rate)", mainReal);
+                N48LOG("DP hot-plug (main engine): %s", text);
+                if (gDcn.owner) gDcn.owner->setProperty("Navi48,EngineHotplug", text);
+                if (gMainMoveBox && ra == n48e2r::Replug::Out) mm_box_start();      // the black box runs from the first lost sink to the end of the boot
+                if (gMainMoveSwitch) mm_crumb(ra == n48e2r::Replug::Out ? "- main connector lost its sink (seen by the watcher)" : "- main connector has its sink again on the SAME connector: retrain asked");
+                if (ra == n48e2r::Replug::Retrain) { ++gHpEvents; dpWantRetrain(); }
+            }
+        } else gMainReplug = n48e2r::ReplugState{};
         // 917 (stage L2): no display on the link for three seconds (and macOS has the display powered): macOS takes the display out of the desktop
         if (gHdmiLive) { gLive.absent = 0u; gLive.slept = 0u; }      // hp2: a display drives the slot over HDMI: present (n48dp2l::tick's linkLive branch)
         else if (n48dp2l::tick(gLive, gLinkLive != 0u, ::n48fb_dp2_power_on(), live_offline_on())) live_notify("no display on the link");
         // 877 (H-B): the MAIN display's connector lost its sink and one free connector has one: move the main encoder there, then the ordinary return to 60 Hz
         // retrains the link (the rate reconciler brings the wanted rate back). Armed by op MAINHPON; one attempt, then a pause; a stopped move ends it for the boot.
-        if (gMainHp && !gMainMoveDead) {
+        if (gMainHp && !gMainMoveDead && !dp2EngineTarget()) {      // never while the 4K is the SECOND display (the engine's view is not this move's)
             const uint32_t mainReal = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
             bool msense[n48port::kDpConnectors], mfree[n48port::kDpConnectors];
             for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) { msense[i] = hp_sense(i); mfree[i] = i != mainReal && i != gConnReal; }
             const n48mm::Decision md = n48mm::tick(mst, mainReal < n48port::kDpConnectors && hp_sense(mainReal), msense, mfree);
+            // A move that was REFUSED by its rule (layout, link not live, ...) is not asked again for the same connector: at 08:00 on 10 Dec 2026 a
+            // refused move was repeated every 10 s and each try took the display from the video engine for 3 s. Forgotten when the main
+            // connector has its sink again or the refused connector loses its own.
+            if (mmRefused && ((mainReal < n48port::kDpConnectors && hp_sense(mainReal)) || !msense[mmRefused - 1u])) mmRefused = 0u;
+            if (md.move && mmRefused == md.connector + 1u) { n48mm::attempted(mst); continue; }
+            if (md.move && gMainMoveObserve) {
+                // 10 Dec 2026 (after the 07:04 trial): the FIRST event of a boot calls NO op at all - the rule is only recorded, and the watcher
+                // pauses 20 s. Four trials froze 6 - 10 s after the dry run; the same cable change without any op (the 4K as the second display,
+                // 06:59) did not. If the machine lives through these 20 s, the op's entry is what starts the freeze; if not, the op is innocent.
+                gMainMoveObserve = 0u;
+                N48LOG("DP main move: OBSERVE ONLY: main connector %u has no sink, connector %u has one; NO op is called now; the dry run follows in 20 s", mainReal, md.connector);
+                { char t[112]; snprintf(t, sizeof(t), "0o observe only: connector %u -> %u would move; NO op is called; the dry run follows in 20 s", mainReal, md.connector); mm_crumb(t); }
+                n48mm::attempted(mst); mst.backoff = 40u;
+                continue;
+            }
             if (md.move) {
+                const n48mm::Why pre = mm_verdict(md.connector);
+                if (pre != n48mm::Why::Ok) {      // refused by the rule before anything is asked of the video engine or the op
+                    mmRefused = md.connector + 1u; n48mm::attempted(mst);
+                    N48LOG("DP main move: connector %u -> %u is REFUSED by the rule (%u: 1 argument, 2 same connector, 3 the second display's connector, 4 link not live at a high rate, 5 old connector has a sink, 6 new connector has none, 7 layout); not asked again until the cables change", mainReal, md.connector, (uint32_t)pre);
+                    { char t[112]; snprintf(t, sizeof(t), "R connector %u -> %u refused by the rule (%u); not asked again until the cables change", mainReal, md.connector, (uint32_t)pre); mm_crumb(t); }
+                    if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainMove", "refused by the rule (see the log)");
+                    continue;
+                }
                 N48LOG("DP main move: the main display's connector %u has no sink, connector %u has one -> op %u", mainReal, md.connector, (uint32_t)N48DP2_OP_MAINMOVE0 + md.connector);
+                { char t[96]; snprintf(t, sizeof(t), "0 watcher: main connector %u has no sink, connector %u has one: the op is called next", mainReal, md.connector); mm_crumb(t); }
                 const uint32_t mbad = dp2((uint32_t)N48DP2_OP_MAINMOVE0 + md.connector, N48DP2_MAGIC, r, nullptr);
                 const bool mbusy = !mbad && r->rc == N48DP2_BUSY, mdone = !mbad && r->rc == N48DP2_OK;
                 if (!mbusy) n48mm::attempted(mst);
-                char text[128];
-                uint32_t rrc = 99u;
-                if (mdone) {
-                    for (uint32_t t = 0; t < 12u; ++t) {      // the return to 60 Hz: "busy" / "not ready, nothing changed" are asked again for six seconds
-                        Navi48Dp160TrialReport out{};
-                        const uint32_t bad7 = dp160TrialRate(7u, NAVI48_DP160_RETURN_MAGIC, 160u, &out);
-                        rrc = bad7 ? 1u : out.rc;
-                        if (rrc != 2u && rrc != 4u) break;
-                        IOSleep(500);
-                    }
-                    if (rrc == 3u) gMainMoveDead = 1u;
+                if (!mbad && !mbusy && !mdone && r->stage == 75u && r->reason >= 70u && r->reason < 78u) {
+                    mmRefused = md.connector + 1u;
+                    N48LOG("DP main move: REFUSED by the rule (reason %u: 71 argument, 72 same connector, 73 the second display's connector, 74 link not live at a high rate, 75 old connector has a sink, 76 new connector has none, 77 layout); not asked again for connector %u until the cables change", r->reason, md.connector);
+                    { char t[112]; snprintf(t, sizeof(t), "R move refused by the rule (reason %u); not asked again for connector %u until the cables change", r->reason, md.connector); mm_crumb(t); }
                 }
-                snprintf(text, sizeof(text), "connector %u -> %u: move rc %u stage %u reason %u; return to 60 Hz rc %u (0 done; the wanted rate follows by itself)", mainReal, md.connector, mbad ? 99u : r->rc, r->stage, r->reason, rrc);
+                if (mbusy) N48LOG("DP main move: the op was refused as BUSY (reason %u: 1 = another second-link op, 2 = a 4K transition or a video bracket holds the display, 3 = the engine owns the link / no ring); asked again at the next tick", r->reason);
+                char text[128];
+                if (mdone) {
+                    // 10 Dec 2026: the link is trained again by the path a cable put back into the SAME connector takes every day (proven on the card:
+                    // the rate reconciler's return to 60 Hz, then its round), not by a second caller of the return engine as in 877. The same-connector
+                    // rule starts over (the new connector is the main one now), and the trace stays open through the return and the round.
+                    gMainReplug = n48e2r::ReplugState{};
+                    dpWantTraceSet(&mm_crumb, true);
+                    dpWantRetrain();
+                }
+                snprintf(text, sizeof(text), "connector %u -> %u: move rc %u stage %u reason %u; link retrain asked %u (the return to 60 Hz and the wanted rate follow from the rate reconciler)", mainReal, md.connector, mbad ? 99u : r->rc, r->stage, r->reason, mdone ? 1u : 0u);
                 N48LOG("DP main move: %s", text);
                 if (gDcn.owner) gDcn.owner->setProperty("Navi48,MainMove", text);
                 continue;
@@ -176,6 +247,7 @@ void dp2HotplugStart() {
     uint32_t v = 1;
     if (PE_parse_boot_argn("navi48-dp2hp", &v, sizeof(v)) && v == 0u) { N48LOG("DP2 hot-plug: boot-arg navi48-dp2hp=0: the watcher is OFF for this boot"); return; }
     if (__atomic_exchange_n(&gHpStarted, 1u, __ATOMIC_ACQ_REL)) return;
+    mm_trace_boot();      // 10 Dec 2026: the main move's switch
     __atomic_store_n(&gHpAlive, 1u, __ATOMIC_RELEASE);
     thread_t th = nullptr;
     if (kernel_thread_start(&hp_thread, nullptr, &th) != KERN_SUCCESS) { __atomic_store_n(&gHpAlive, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gHpStarted, 0u, __ATOMIC_RELEASE); N48LOG("DP2 hot-plug: the watcher thread did not start"); return; }

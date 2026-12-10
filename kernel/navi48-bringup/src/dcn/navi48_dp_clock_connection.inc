@@ -19,20 +19,34 @@ struct Dp160ClockConnection {
  dcn41_dp_profile60 originalStream{};
  static constexpr uint32_t offsets[8]={0x1b2a,0x1b2b,0x1b2c,0x1b2d,0x1b2f,0x1b38,0x1b39,0x1b3a};
  static constexpr uint32_t masks[8]={0x7fff,0x7fff7fff,0x7fff7fff,1,0x7fff,0x7fff7fff,0x7fff7fff,0x101};
+ uint32_t ownedWhy=0;   // the first failed check of the last owned() (log only)
  bool paused(){
   n48dp_msg out{};
-  return amdgpu::n1c_dp_pause_control(session,N48DP_POLL,&producer,&out,nullptr)==kIOReturnSuccess&&
+  return dpprod::n1c_dp_pause_control(session,N48DP_POLL,&producer,&out,nullptr)==kIOReturnSuccess&&
    n48dp_token(&producer,&out)&&out.phase==N48DP_ACKED&&!out.fault&&
    out.generation==lease.generation&&out.session==session.id&&
-   amdgpu::n1c_dp_pause_drained(session,producer);
+   dpprod::n1c_dp_pause_drained(session,producer);
  }
+ // The return's "the original producer is still paused": the main display's producer stays ACKED for the whole 160 Hz life (private
+ // frames present); the second display's producer is LIVE on the pair then (Active) and ACKED again from the return's take-back on.
+ bool pausedOrLive(){return paused()||dpprod::frameLive2(producer);}
  bool owned(){
-  if(!prepared||failed||!gDcn.armed||!gDcn.dev||!gDcn.owner||!fb||!cursor||
-     ::now_ns()/1000ull>=deadline||
-     !hdmiLeaseReady(lease.token)||
-     !amdgpu::dal_hdmi_owned(lease.token)||!scanDpHoldHealthy(lease.generation)||
-     !hdmiBuffersValidate(lease.token)||!fb->healthy()||!paused()||!cursor->lock||
-     (returning&&!amdgpu::n1c_dp_frame_return_owned(session,producer)))return false;
+  // Stage 6 (second hardware trial, 10 Dec 2026: "owned 0" at the raise): the second display's pointer is its own hardware cursor
+  // (navi48_dp2_cursor.inc); the engine's cursor runtime is never prepared there, so it has no lock and no state to check.
+  const bool second=dpprod::second();
+  ownedWhy=0;
+  if(!prepared||failed||!gDcn.armed||!gDcn.dev||!gDcn.owner||!fb||!cursor)ownedWhy=1;
+  else if(::now_ns()/1000ull>=deadline)ownedWhy=2;
+  else if(!hdmiLeaseReady(lease.token))ownedWhy=3;
+  else if(!amdgpu::dal_hdmi_owned(lease.token))ownedWhy=4;
+  else if(!dpprod::scanDpHoldHealthy(lease.generation))ownedWhy=5;
+  else if(!hdmiBuffersValidate(lease.token))ownedWhy=6;
+  else if(!fb->healthy())ownedWhy=7;
+  else if(!paused())ownedWhy=8;
+  else if(!second&&!cursor->lock)ownedWhy=9;
+  else if(returning&&!dpprod::n1c_dp_frame_return_owned(session,producer))ownedWhy=10;
+  if(ownedWhy)return false;
+  if(second)return true;
   // No caller holds gScan.lock here. Same cursor->native/scan ordering as the
   // existing cursor runtime. A prepared cursor which is still active refuses.
   IOLockLock(cursor->lock);
@@ -49,15 +63,15 @@ struct Dp160ClockConnection {
   auto&s=*static_cast<Dp160ClockConnection*>(p);s.failed=true;
   if(s.fb)s.fb->quarantine();
   if(s.lease.token)(void)gHdmiLease.close_present(s.lease.token);
-  scanDpHoldFault(s.lease.generation);
+  dpprod::scanDpHoldFault(s.lease.generation);
   n48dp_msg q=s.producer,out{};q.fault=N48DP_F_GPU_UNKNOWN;
-  (void)amdgpu::n1c_dp_pause_control(s.session,N48DP_FAULT,&q,&out,nullptr);
+  (void)dpprod::n1c_dp_pause_control(s.session,N48DP_FAULT,&q,&out,nullptr);
  }
  bool read(uint32_t off,uint32_t&value){
   if(!owned())return false;
   const uint64_t a=uint64_t(gDcn.seg[2])+off;
   if(a>UINT32_MAX||a>=gDcn.dev->rmmioSize/4)return false;
-  value=dcn_rreg(&gDcn,uint32_t(a));return value!=UINT32_MAX&&owned();
+  value=dpvRead(uint32_t(a));return value!=UINT32_MAX&&owned();   // stage 5: the engine's timings and frame counter (through the view)
  }
  bool timings(bool capture){
   if(!capture&&!timingSaved)return false;
@@ -160,7 +174,7 @@ struct Dp160ClockConnection {
   fb=&provider;cursor=&cur;session=ref;producer=ack;lease={token,generation,tables.epoch};
   deadline=end;original=saved;originalStream=savedStream;prepared=true;
   {const bool o=owned();const bool t1=o&&timings(true);const bool t2=t1&&timings(false);const bool m=t2&&measure60(end);
-   if(!m){N48LOG("DP160 clock raise refused: owned %u timings-main %u timings-hdmi %u measure60 %u",o,t1,t2,m);
+   if(!m){N48LOG("DP160 clock raise refused: owned %u (check %u) timings-main %u timings-hdmi %u measure60 %u",o,ownedWhy,t1,t2,m);
     fault(this,n48shared::Fault::Admission);return false;}}
   amdgpu::DpSharedClockBinding b{};b.ctx=this;b.lease=lease;
   // This bridge is ONLY for the already-proven0/3 primary+2 HDMI routing.
@@ -170,6 +184,7 @@ struct Dp160ClockConnection {
   // 861 (C3 M-D): with the second display on pipe 1 that pipe is an OWNER without a requirement of its own: the controller keeps the clock it has
   // (planDtos: an active pipe with requiredKHz 0 keeps base x phase / modulo; its DTO is re-planned for the raised reference and restored on return).
   b.plan.ownerMask=dpClockPlanOwners();
+  dpvClockPlan(b.plan);   // stage 5: the plan above is the engine's; the controller works on the hardware's pipes
   b.plan.dcf750=amdgpu::dal_dp_dcf750_armed();
   b.plan.roundedDisplay=true;
   b.quiescedOwned=guard;b.measured60_165=measured;b.retainFault=fault;b.preparation60_165=preparation;
@@ -280,7 +295,7 @@ static bool dp160PausePrivateForReturn(void*,uint64_t endUs){
  if(!gHdmiLease.close_present(s.lease.token))return false;
  for(unsigned n=0;n<3001&&last<pauseEnd;n++){
   {const auto t=::now_ns()/1000u;if(t<last||t>=pauseEnd)return false;last=t;}   // never call past the fixed sub-deadline
-  const auto rc=amdgpu::n1c_dp_frame_return_begin(s.session,s.producer,pauseEnd*1000u);
+  const auto rc=dpprod::n1c_dp_frame_return_begin(s.session,s.producer,pauseEnd*1000u);
   const auto now=::now_ns()/1000u;if(now<last||now>=pauseEnd)return false;
   if(rc==kIOReturnSuccess&&hdmiLeaseReady(s.lease.token)){
    // roadmap-4k160 800: HDMI flipped freely while the 160 Hz desktop was live; its preflight snapshot is stale. The gate is
@@ -295,15 +310,16 @@ static bool dp160PausePrivateForReturn(void*,uint64_t endUs){
 }
 static bool dp160PairEndedForReturn(void*,uint64_t endUs){
  const auto&s=gDp160ClockConnection;
- return ::now_ns()/1000u<endUs&&amdgpu::n1c_dp_frame_return_owned(s.session,s.producer);
+ return ::now_ns()/1000u<endUs&&dpprod::n1c_dp_frame_return_owned(s.session,s.producer);
 }
 static bool dp160CursorOffForReturn(void*,uint64_t endUs){
+ if(dpprod::second())return ::now_ns()/1000u<endUs;   // stage 6: no engine cursor on the second display (its own hardware cursor follows the plane)
  auto*s=gDp160ClockConnection.cursor;return s&&s->retireForReturn(endUs);
 }
 static bool dp160ResumeSingleForReturn(void*,const n48return60::Saved&saved,uint64_t endUs){
  const auto&s=gDp160ClockConnection;
- return ::now_ns()/1000u<endUs&&amdgpu::n1c_dp_frame_return_owned(s.session,s.producer)&&
-  scanDpPrivateResumeSingle(saved.generation,saved.lease,saved.singleMc,saved.pitchBytes)&&
+ return ::now_ns()/1000u<endUs&&dpprod::n1c_dp_frame_return_owned(s.session,s.producer)&&
+  dpprod::scanDpPrivateResumeSingle(saved.generation,saved.lease,saved.singleMc,saved.pitchBytes)&&
   ::now_ns()/1000u<endUs;
 }
 static bool dp160MeasureForReturn(void*,uint64_t endUs){
@@ -324,11 +340,11 @@ static bool dp160DesktopOwned(void*){
     !(s.desktopHdmiOpen?hdmiBuffersPinnedOpen(s.lease.token):hdmiBuffersValidate(s.lease.token))||
     !(s.desktopHdmiOpen?gHdmiLease.presentation_owner(s.lease.token):hdmiLeaseReady(s.lease.token)))return false;
  if(!(s.desktopProviderOpen?s.fb->released60:s.fb->healthy()))return false;
- return s.desktopScanOpen?amdgpu::n1c_dp_frame_return_ready(s.session,s.producer):
-  amdgpu::n1c_dp_frame_return_owned(s.session,s.producer);
+ return s.desktopScanOpen?dpprod::n1c_dp_frame_return_ready(s.session,s.producer):
+  dpprod::n1c_dp_frame_return_owned(s.session,s.producer);
 }
 static bool dp160DesktopCursor(void*,uint64_t end){auto&s=gDp160ClockConnection;return s.fb&&s.fb->restoreOriginalCursor(end);}
-static bool dp160DesktopScan(void*){auto&s=gDp160ClockConnection;s.desktopScanOpen=scanDpReturnAdmission(s.lease.generation,s.lease.token);return s.desktopScanOpen;}
+static bool dp160DesktopScan(void*){auto&s=gDp160ClockConnection;s.desktopScanOpen=dpprod::scanDpReturnAdmission(s.lease.generation,s.lease.token);return s.desktopScanOpen;}
 // roadmap-4k160 828 (live 827, d1b3-061130): while the return holds the HDMI presentation gate closed (about 4 s) no HDMI scanout call
 // is admitted, so the HDMI idle stamp goes stale. The watchdog skips its check while the gate is closed, but right after the reopen
 // it saw "5 s idle" before WindowServer's next keep-alive (about 1 per second on an idle HDMI desktop) and, because the DP owner
@@ -342,7 +358,7 @@ static bool dp160DesktopHdmi(void*){
  return s.desktopHdmiOpen;
 }
 static bool dp160DesktopProvider(void*){auto&s=gDp160ClockConnection;s.desktopProviderOpen=s.fb&&s.fb->releaseAfter60();return s.desktopProviderOpen;}
-static bool dp160DesktopProducer(void*){auto&s=gDp160ClockConnection;return amdgpu::n1c_dp_frame_return_resume(s.session,s.producer)==kIOReturnSuccess;}
+static bool dp160DesktopProducer(void*){auto&s=gDp160ClockConnection;return dpprod::n1c_dp_frame_return_resume(s.session,s.producer)==kIOReturnSuccess;}
 static void dp160DesktopFault(void*){Dp160ClockConnection::fault(&gDp160ClockConnection,n48shared::Fault::Return60);}
 static n48desktop::Return gDp160DesktopReturn;
 // Persistent state records the first attempted return; no stack object can

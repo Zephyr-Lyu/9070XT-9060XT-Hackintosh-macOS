@@ -140,7 +140,24 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out) {
         for (uint32_t waited = 0;; waited += 5u) { if (!__atomic_exchange_n(flag, 1u, __ATOMIC_ACQ_REL)) return true; if (waited >= waitMs) return false; IOSleep(5); }
     };
     if (!n48dp2r::find(gModes, mode)) { out->rc = N48DP2_BAD_ARG; out->reason = 50; return; }      // 869: a mode of the run-time table
+    if (dp2EngineOwnsLink()) { out->rc = N48DP2_BUSY; out->reason = 3; return; }      // stage 5: the 4K engine has this link
     if (!take(&dp2e::gBusy)) { out->rc = N48DP2_BUSY; out->reason = 1; return; }
+    // A powered video engine keeps the display lock for its whole bracket, so every rate change macOS asked for on the second display
+    // was refused ("set_mode 4 -> answer 2 (engine rc 4 stage 50 reason 2)") for as long as any video session stayed open: the display
+    // stayed at 60 Hz and macOS re-laid out both screens after each refusal. Ask the engine to yield the display, as the main display's
+    // rate rounds (navi48_dp_want_runtime.inc) and the sleep path do: it ends its bracket through its ordinary power-down, its sessions
+    // stay open and it powers up again at its next job. Wait up to 3 s; the request is released after the lock below (reverse order).
+    bool yielded = false;
+    if (mode != gRateMode && (n48vcnrt::powerReserved() || vcnHoldsDisplay())) {      // the same mode again needs no lock (answered below)
+        // The request is one flag, not a count: when the hot-plug watcher already asked (hpYieldSet), it keeps owning it and this change
+        // only waits; otherwise this change asks and releases it.
+        if (!vcnDisplayYieldWanted()) { vcnDisplayYield(true); yielded = true; }
+        uint32_t waited = 0u;
+        while ((n48vcnrt::powerReserved() || vcnHoldsDisplay()) && waited < 3000u) { IOSleep(10); waited += 10u; }
+        N48LOG("DP2 rate: video engine %s after %u ms (display yield requested for the second display's change to mode %u)",
+               (n48vcnrt::powerReserved() || vcnHoldsDisplay()) ? "STILL HOLDS THE DISPLAY" : "down", waited, mode);
+    }
+    struct YieldRelease { bool on; ~YieldRelease() { if (on) vcnDisplayYield(false); } } yieldRelease{ yielded };   // the VCN also expires a forgotten request after 15 s
     if (!dpOperationAcquire()) { __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); out->rc = N48DP2_BUSY; out->reason = 2; return; }   // a 4K transition (or its plan) is running
     struct Unlock { ~Unlock() { __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE); __atomic_store_n(&dp2e::gBusy, 0u, __ATOMIC_RELEASE); } } unlock;
     vrrSuspendPipe(1u, "a second-display rate change");   // 0.1.149

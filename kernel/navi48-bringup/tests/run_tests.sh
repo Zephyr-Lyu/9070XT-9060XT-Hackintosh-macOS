@@ -46,6 +46,15 @@ TESTS=(
   "tests/prt_test.cpp|"
   "tests/ptbatch_test.cpp|"
   "tests/quar_test.cpp|"
+  "tests/roleswap/roleswap_test.cpp|"
+  "tests/pipeswap/pipeswap_test.cpp|"
+  "tests/pipeswap/engine_view_test.cpp|"
+  "tests/pipeswap/scanx_pair_test.cpp|"
+  "tests/pipeswap/engine_rows_test.cpp|"
+  "tests/pipeswap/mainmove_test.cpp|"
+  "tests/pipeswap/engine_producer_test.cpp|"
+  "tests/pipeswap/d2cursor_pair_test.cpp|"
+  "tests/pipeswap/extfloor_clock_test.cpp|"
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
   "tests/vcn_foreign_test.cpp|"
@@ -134,6 +143,9 @@ if [ -n "$ONLY" ]; then
   [ "$fail" = 0 ]; exit
 fi
 build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }
+# The generated pipe-exchange table must match the plans it was made from.
+if python3 tools/gen-pipeswap.py --check; then printf 'pass        %s\n' "tools/gen-pipeswap.py --check"; pass=$((pass + 1))
+else printf 'FAIL        %s\n' "tools/gen-pipeswap.py --check"; fail=$((fail + 1)); failed+=("gen-pipeswap"); fi
 for e in "${TESTS[@]}"; do run_one "$e"; done
 if [ "$ALL" = 1 ]; then
   echo "--- stale tests (known failures) ---"

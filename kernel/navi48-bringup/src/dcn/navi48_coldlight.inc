@@ -28,6 +28,23 @@ struct Stat { uint32_t run, writes, waits, timeouts, aux, auxFail, fwWords; int3
 // fwLanes = the link the firmware trained (report only: the link here is trained at HBR2 x 4, the rate engine is told what it got).
 struct Exec { Ctx *c; Regs r; uint32_t conn; Stat st; uint64_t surface; bool haveSurface, hpdSeen, foreign; uint32_t pixKhz, dpgDim, fwLinkKhz, fwLanes, fgn, fgnMiss; };
 Exec *gX;      // single flight: the late start runs once
+// Role swap (dcn/navi48_roleswap_pure.h, NVRAM navi48-roleswap=1): the boot capture is ANOTHER display's (the 1080p the firmware lit), so
+// no step takes a word from it but the global timer, the console surface and the idle pipes' words: the plan's own values (Linux's for
+// 3840x2160) everywhere else. And the plan for DIG2, which nothing recorded: the DIG1 plan through the connector exchange (p = 2).
+bool gPlanOnly = false;
+Step *gDig2 = nullptr;
+const Step *planFor(uint32_t conn) {
+    if (conn == 0u) return n48coldplan::kPipe0Dig0;
+    if (conn == 1u) return n48coldplan::kPipe0Dig1;
+    if (conn != 2u) return nullptr;
+    if (!gDig2) {
+        Step *d = (Step *)IOMalloc(sizeof(Step) * n48coldplan::kSteps);
+        if (!d) return nullptr;
+        for (uint32_t i = 0; i < n48coldplan::kSteps; i++) d[i] = n48swap::move_step(n48coldplan::kPipe0Dig1[i], 2u, gDcn.seg[1], gDcn.seg[2]);
+        gDig2 = d;      // kept for the boot (a few KiB)
+    }
+    return gDig2;
+}
 uint32_t gColdLinkKhz = 0;      // The link the last cold light trained (x 4 lanes); 0 = none
 inline uint32_t A(uint32_t seg, uint32_t off) { return gDcn.seg[seg] + off; }
 // RAW register access. Everything in this file is written for the REAL main connector (main_real, the plan of that
@@ -194,8 +211,8 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
         case 'R': { const uint32_t v = R32(a); if (v == 0xffffffffu || (v & e.mask) != e.value) { st.failStep = (int32_t)i; st.failOp = 'R'; st.failReg = a; st.failGot = v; st.failWant = e.value;
                         N48LOG("cold %s: step %u REQUIRE failed: %s: reads 0x%08x, mask 0x%08x, wanted 0x%08x", what, i, e.name, v, e.mask, e.value); return false; } break; }
         case 'W': case 'K': case 'M': W32(a, e.value); st.writes++; break;
-        case 'X': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); W32(a, cap ? fw : e.value); st.writes++; if (cap) st.fwWords++; break; }      // Written once = the firmware's word
-        case 'Y': { uint32_t fw = 0; const bool cap = capWord(e.seg, e.off, fw); const uint32_t v = R32(a);
+        case 'X': { uint32_t fw = 0; const bool cap = !gPlanOnly && capWord(e.seg, e.off, fw); W32(a, cap ? fw : e.value); st.writes++; if (cap) st.fwWords++; break; }      // Written once = the firmware's word
+        case 'Y': { uint32_t fw = 0; const bool cap = !gPlanOnly && capWord(e.seg, e.off, fw); const uint32_t v = R32(a);
                     if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'Y'; st.failReg = a; st.failGot = v; return false; }
                     W32(a, (v & ~e.mask) | ((cap ? fw : e.value) & e.mask)); st.writes++; if (cap) st.fwWords++; break; }
         case 'U': { const uint32_t v = R32(a); if (v == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = 'U'; st.failReg = a; st.failGot = v; return false; } W32(a, (v & ~e.mask) | e.value); st.writes++; break; }
@@ -205,7 +222,7 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
                     break; }
         case 'D': pause_us(e.arg); break;
         case 'C': if (init) { W32(a, R32(A(e.seg, e.arg))); st.writes++; }
-                  else { uint32_t fw = 0; if (capWord(e.seg, e.off, fw)) { W32(a, fw); st.writes++; } }      // "as the lit pipe has it": there is no lit pipe; the firmware-lit word of this boot instead
+                  else { uint32_t fw = 0; if (!gPlanOnly && capWord(e.seg, e.off, fw)) { W32(a, fw); st.writes++; } }      // "as the lit pipe has it": there is no lit pipe; the firmware-lit word of this boot instead
                   break;
         case 'H': if (!x.haveSurface) { st.failStep = (int32_t)i; st.failOp = 'H'; return false; } W32(a, (uint32_t)(x.surface >> 32)); st.writes++; break;
         case 'L': if (!x.haveSurface) { st.failStep = (int32_t)i; st.failOp = 'L'; return false; } W32(a, (uint32_t)x.surface); st.writes++; break;
@@ -271,6 +288,14 @@ void idleRestore() {
         if (cur == 0xffffffffu) { miss++; continue; }
         if (cur != want) { W32(a, want); wrote++; } else same++;
     }
+    // HUBP_TTU_DISABLE (DCHUBP_CNTL bit 12; hubp2_set_blank_regs writes it with BLANK_EN): the power gating above reset it to 1 on pipes
+    // 1..3, the firmware leaves it 0 (a pipe the second display takes then gets no urgency: ODM underflow, the 9 Dec 2026 swap boot).
+    uint32_t ttu = 0;
+    for (uint32_t h = 1; h < 4u; h++) {
+        const uint32_t a = A(2, 0x5f4u + 0xdcu * h), v = R32(a);
+        if (v != 0xffffffffu && (v & 0x1000u)) { W32(a, v & ~0x1000u); ttu++; }
+    }
+    if (ttu) N48LOG("cold idle: HUBP_TTU_DISABLE cleared on %u idle pipe(s), as the firmware leaves them", ttu);
     uint32_t detSlow = 0;
     for (uint32_t d = 0; d < 4u; d++) {
         const uint32_t a = A(2, 0x4bbu + d); uint32_t v = R32(a), t = 0;
@@ -292,7 +317,7 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
     if (level > 5u) level = 5u;      // 6 and 7 = all of 5, then the idle pipes and the native activation (Navi48Bringup.cpp)
     if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return say(2, "the display layer is not armed");
     const uint32_t conn = main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
-    const Step *plan = conn == 0u ? n48coldplan::kPipe0Dig0 : conn == 1u ? n48coldplan::kPipe0Dig1 : nullptr;
+    const Step *plan = (conn == 2u && !gPlanOnly) ? nullptr : planFor(conn);      // DIG2's derived plan only for the role swap (stage 1)
     if (!plan) return say(3, "no recorded plan for the main connector %u (plans exist for DIG0 and DIG1)", conn);
     uint32_t iEnc = 0, iPlane = 0, iSleep = 0;
     const Regs rr = regs(conn);
@@ -308,7 +333,7 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
     c->r = rep; c->start = us_now(); c->deadline = c->start + 8000000ull; c->faulted = false;
     x->c = c; x->r = rr; x->conn = conn; x->st.failStep = -1; gX = x;
     x->pixKhz = kPlanPixKhz; x->dpgDim = (3840u << 16) | 2160u;
-    if (dpMainForeign()) {      // The monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
+    if (!gPlanOnly && dpMainForeign()) {      // The monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
         Edid::DetailedTiming bt{}; uint32_t lk = 0, ln = 0;
         if (!mainS3BootTiming(bt, lk, ln)) { gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1); return say(6, "foreign main display without a boot timing from the rate engine: not lit"); }
         x->foreign = true; x->pixKhz = bt.pixelClockKHz; x->dpgDim = ((uint32_t)bt.hActive << 16) | bt.vActive; x->fwLinkKhz = lk; x->fwLanes = ln;
@@ -333,12 +358,12 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
         where = "init";
         if (!run(*x, n48coldplan::kInit, 0u, n48coldplan::kInitSteps, true, where)) { rc = 10; break; }
         W32(A(2, 0x00a0u), R32(A(2, 0x00a0u)) | 1u);
-        restoreRows(n48coldplan::kHub, n48coldplan::kHubSteps, "hub arbiter");      // 0.1.27
+        if (!gPlanOnly) restoreRows(n48coldplan::kHub, n48coldplan::kHubSteps, "hub arbiter");      // 0.1.27 (the role swap keeps Linux's: the firmware's are for the 1080p)
         // 3b. the main connector's AUX again (the init list sets up the link encoders; the pads and the engine as level 2 left them)
         { const uint32_t mA = A(2, rr.kDdcMask), cA = A(2, kAuxCtrl5), eA = A(2, rr.kAuxControl); const uint32_t m0 = R32(mA), c0 = R32(cA), e0 = R32(eA); uint32_t fw = 0;
           if (!(m0 & kPadAuxMode)) W32(mA, m0 | kPadAuxMode);
           if (c0 & rr.kPadI2cBit) W32(cA, c0 & ~rr.kPadI2cBit);
-          const uint32_t want = capWord(2u, rr.kAuxControl, fw) ? fw : ((e0 & ~kAuxHpdSelMask) | (conn << 20) | kAuxEngineBits);
+          const uint32_t want = (!gPlanOnly && capWord(2u, rr.kAuxControl, fw)) ? fw : ((e0 & ~kAuxHpdSelMask) | (conn << 20) | kAuxEngineBits);
           if (e0 != want) W32(eA, want);
           N48LOG("coldlight: main AUX after the init list: DDC mask 0x%08x -> 0x%08x, AUX_CTRL_5 0x%08x -> 0x%08x, AUX_CONTROL 0x%08x -> 0x%08x", m0, R32(mA), c0, R32(cA), e0, R32(eA)); }
         N48LOG("coldlight: init: %u steps, %u writes, %u waits (%u timed out); IP request 0x%08x; OTG0 control 0x%08x", x->st.run, x->st.writes, x->st.waits, x->st.timeouts, R32(A(2, 0x00a0u)), R32(A(2, 0x1b43u)));
@@ -475,4 +500,136 @@ uint32_t coldSinkWake(char *note, size_t cap) {
                        conn, last == DCN41_AUX_OK ? "acknowledged" : "NOT acknowledged", tries, last, back, st[0], st[1], st[2], aux);
     N48LOG("s3resume: before the sleep: %s", note ? note : "sink wake");
     return last == DCN41_AUX_OK ? 0u : 1u;
+}
+
+// Role swap, stage 1 (dcn/navi48_roleswap_pure.h; NVRAM navi48-roleswap=1, one boot). The firmware lit `from` (a foreign display) on pipe 0;
+// the reference 4K is on `to`. Called after this driver's DAL firmware runs and after the display clock floor is held: the firmware's
+// stream and link on `from` off (the pattern of the second link's own stop: video stream, front end, the firmware's transmitter DISABLE,
+// back end), OTG0 stopped, the exchange moved to `to`, then the cold light of the 4K on pipe 0 with the plan's own values (levels 3..5 and
+// the idle pipes). Raw accessors throughout (the REAL connectors). 0 = the 4K is lit; the text says how far it came.
+// Role swap: DISPCLK / DPPCLK to 600 MHz (the firmware's values when it lights the 4K itself) through the resume's rest floors: two
+// hard minimums with no lease, no DP memory policy, no DCF pin, so the boot's 160 Hz round later starts from the qualified boot's state.
+uint32_t roleSwapClocks(char *note, size_t cap) {
+    if (note && cap) note[0] = 0;
+    if (!gDcn.dev) return 9u;
+    const uint32_t rc = amdgpu::dal_dp_s3_rest_floors(*gDcn.dev, note, cap);
+    if (rc == 0u) {
+        char rb[200]; const bool ok = amdgpu::dal_dp_shared_clock_boot_rebase(*gDcn.dev, gDcn.seg[1], rb, sizeof(rb));
+        N48LOG("roleswap: the 160 Hz round's rest clocks %s: %s", ok ? "rebased" : "NOT rebased (the round may refuse its start clocks)", rb);
+    }
+    return rc;
+}
+// Role swap, after the light: what the qualified boot's firmware leaves and the 160 Hz round checks (the same gaps the S3 resume
+// closes in s3RoundPrep, there from its own capture). The power domains the cold light gates (DOMAIN0, DSC 16 / 22 / 25) on as the
+// boot capture had them; the main AUX's boot-proof words (n48dpboot stable rules 0x16ce..0x16d9: the timings the firmware used on
+// its own AUX) on the 4K's AUX. Then the round's own checks are run read-only and every failing row is logged.
+void roleSwapRoundPrep() {
+    using namespace dp2e; using namespace dp2e::cold;
+    static const uint16_t kPg[4] = { 0x80u, 0x89u, 0x92u, 0x98u };
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t fw = 0, fwSt = 0;
+        if (!capWord(2u, kPg[i], fw)) continue;
+        (void)capWord(2u, kPg[i] + 1u, fwSt);
+        const uint32_t before = R32(A(2, kPg[i])), stBefore = R32(A(2, kPg[i] + 1u));
+        if (before != fw) W32(A(2, kPg[i]), fw);
+        uint32_t t = 0, st = 0;
+        for (; t < 1000u; t++) { st = R32(A(2, kPg[i] + 1u)); if ((st & 0xc0000000u) == (fwSt & 0xc0000000u)) break; dcn_udelay(nullptr, 10); }
+        N48LOG("roleswap: power domain PG_CONFIG 0x%x 0x%08x -> 0x%08x (capture), status 0x%08x -> 0x%08x (capture 0x%08x)%s", kPg[i], before, fw, stBefore, st, fwSt, t >= 1000u ? " NOT reached" : "");
+    }
+    for (const auto &r : n48dpboot::stable) {
+        if (r.off < 0x16ceu || r.off > 0x16d9u) continue;      // the AUX block only (exchanged to the 4K's AUX by the accessor)
+        const uint32_t a = gDcn.seg[2] + r.off, v = dplt_rd2(r.off);
+        if (v == 0xffffffffu || n48dpboot::rule(r, v)) continue;
+        const uint32_t want = (v & ~r.mask) | r.value;
+        dcn_wreg(&gDcn, a, want);
+        N48LOG("roleswap: boot-proof seg2+0x%x 0x%08x -> 0x%08x (read back 0x%08x)", r.off, v, want, dplt_rd2(r.off));
+    }
+    uint32_t off = 0, val = 0;
+    const int bad = n48dpboot::first_failing_rule([](uint32_t o) { return dplt_rd2(o); }, off, val);
+    N48LOG("roleswap: boot-proof rules: %s (rule %d seg2+0x%x = 0x%08x)", bad < 0 ? "all pass" : "one FAILS", bad, off, val);
+    const auto readSeg = [](void *, unsigned seg, uint32_t o, uint32_t *v) {
+        if (seg < 1 || seg > 3 || !gDcn.dev) return false;
+        const uint64_t a = (uint64_t)gDcn.seg[seg] + o; if (a >= gDcn.dev->rmmioSize / 4) return false;
+        *v = dcn_rreg(&gDcn, (uint32_t)a); return *v != 0xffffffffu; };
+    // Pipe 0's front end as the firmware leaves it when it lights the 4K itself (the preflight's configuration rows, reasons 1 and 2:
+    // surface, format, colour bypass, the 1:1 scaler, the blender). The cold light programmed Linux's equivalent (scaler bypassed);
+    // the picture is the same. Power / reset rows (reason 4) are never written here.
+    {
+        dcn41_dp_ms_precheck fix[64]{};
+        const unsigned n = dcn41_dp160_modeset_precheck_all(nullptr, readSeg, fix, 64);
+        unsigned wrote = 0, skipped = 0;
+        for (unsigned i = 0; i < n && i < 64u; ++i) {
+            const auto &r = fix[i];
+            if ((r.reason != 1u && r.reason != 2u) || r.segment < 1u || r.segment > 3u ||
+                n48rounds::tolerated_row(r.segment, r.offset, r.mask, r.expected)) { skipped++; continue; }
+            const uint32_t a = gDcn.seg[r.segment] + r.offset, cur = dcn_rreg(&gDcn, a);
+            if (cur == 0xffffffffu) { skipped++; continue; }
+            dcn_wreg(&gDcn, a, (cur & ~r.mask) | (r.expected & r.mask));
+            wrote++;
+        }
+        N48LOG("roleswap: pipe 0 front end to the firmware's 4K values: %u failing row(s), %u written, %u left alone", n, wrote, skipped);
+    }
+    dcn41_dp_ms_precheck rows[8]{};
+    const unsigned failing = dcn41_dp160_modeset_precheck_all(nullptr, readSeg, rows, 8);
+    N48LOG("roleswap: the 160 Hz round's front-end preflight: %u failing row(s)", failing);
+    for (unsigned i = 0; i < failing && i < 8u; ++i)
+        N48LOG("roleswap:   row %u reason %u seg%u+0x%x mask 0x%08x expected 0x%08x observed 0x%08x%s", rows[i].index, rows[i].reason, rows[i].segment,
+               rows[i].offset, rows[i].mask, rows[i].expected, rows[i].observed,
+               n48rounds::tolerated_row(rows[i].segment, rows[i].offset, rows[i].mask, rows[i].expected) ? " (tolerated)" : "");
+}
+uint32_t roleSwapLight(uint32_t from, uint32_t to, char *note, size_t cap) {
+    using namespace dp2e; using namespace dp2e::cold;
+    if (note && cap) note[0] = 0;
+    auto say = [&](uint32_t rc, const char *fmt, ...) -> uint32_t { if (note && cap) { va_list ap; va_start(ap, fmt); vsnprintf(note, cap, fmt, ap); va_end(ap); N48LOG("roleswap: %s", note); } return rc; };
+    if (from >= n48port::kDpConnectors || to >= n48port::kDpConnectors || from == to) return say(1, "connectors %u -> %u are not two DisplayPort connectors", from, to);
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) || gDcn.seg[1] == 0u || gDcn.seg[2] == 0u) return say(2, "the display layer is not armed");
+    if (amdgpu::gPortSwap.on && amdgpu::gPortSwap.port == to) {
+        // The native boot already turned the exchange to the 4K's connector (its EDID, its rates); the firmware's display is still on `from`.
+        // Back to the lit layout for the steps that turn it off (every register and firmware command below means the REAL `from`);
+        // step 4 turns the exchange to `to` again.
+        __atomic_store_n(&amdgpu::gPortSwap.on, 0u, __ATOMIC_RELEASE);
+        amdgpu::gPortSwap.port = from; amdgpu::gPortSwap.aux = from; amdgpu::gPortSwap.edidPort = from;
+        dcn41_dmub_set_port(from);
+        if (n48port::active(from)) __atomic_store_n(&amdgpu::gPortSwap.on, 1u, __ATOMIC_RELEASE);
+        N48LOG("roleswap: the exchange is back on the lit connector %u for the firmware display's off steps", from);
+    }
+    if (amdgpu::gPortSwap.on && amdgpu::gPortSwap.port != from) return say(3, "the exchange already names connector %u, not the lit %u", amdgpu::gPortSwap.port, from);
+    const Regs ro = regs(from);
+    const uint32_t otgA = A(2, 0x1b43u);
+    N48LOG("roleswap: before: OTG0 control 0x%08x; connector %u: video stream 0x%08x, front end 0x%08x, back end 0x%08x, hot-plug 0x%08x; connector %u: back end 0x%08x, hot-plug 0x%08x",
+           R32(otgA), from, R32(A(2, ro.kVidStream)), R32(A(2, ro.kFeEn)), R32(A(2, ro.kBeEn)), R32(A(2, ro.kHpdStatus)), to, R32(A(2, regs(to).kBeEn)), R32(A(2, regs(to).kHpdStatus)));
+    // 1. the stream: DP_VID_STREAM_ENABLE off, wait for its status (bit 16) to drop; the front end off
+    U32(A(2, ro.kVidStream), 1u, 0u);
+    uint32_t t = 0; for (; t < 50u && (R32(A(2, ro.kVidStream)) & 0x10000u); t++) IOSleep(1);
+    U32(A(2, ro.kFeEn), 1u, 0u);
+    // 2. the link: the firmware's transmitter DISABLE on the REAL phy / hot-plug numbers, then the back end
+    Ctx *c = IONew(Ctx, 1); Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
+    if (!c || !rep) { if (c) IODelete(c, Ctx, 1); if (rep) IODelete(rep, Navi48Dp2Report, 1); return say(5, "no memory (the stream of connector %u is already off)", from); }
+    memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep);
+    c->r = rep; c->start = us_now(); c->deadline = c->start + 2000000ull; c->faulted = false;
+    dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, (uint8_t)from, 0, 0, 0, 0, (uint8_t)(from + 1u), 0, 0x13, 0xf4, 0);
+    const bool txOff = send(*c, cmd, 241);
+    const uint32_t txRc = rep->rc, txReason = rep->reason;
+    IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1);
+    if (R32(A(2, ro.kBeEn)) & 1u) U32(A(2, ro.kBeEn), 1u, 0u);
+    // 3. pipe 0's timing generator off (the plan's first REQUIRE: not running), at most 100 ms for the frame to end
+    U32(otgA, 1u, 0u);
+    for (t = 0; t < 100u && (R32(otgA) & 0x00010001u); t++) IOSleep(1);
+    N48LOG("roleswap: firmware display off: transmitter DISABLE %s (rc %u reason %u); video stream 0x%08x front end 0x%08x back end 0x%08x; OTG0 control 0x%08x after %u ms",
+           txOff ? "consumed" : "REFUSED", txRc, txReason, R32(A(2, ro.kVidStream)), R32(A(2, ro.kFeEn)), R32(A(2, ro.kBeEn)), R32(otgA), t);
+    if (R32(otgA) & 0x00010001u) return say(10, "OTG0 did not stop (control 0x%08x): the 4K is not lit; connector %u's stream is off", R32(otgA), from);
+    // 4. the exchange: from here on "connector 1" of every engine is the 4K's connector
+    amdgpu::gPortSwap.seg1 = gDcn.seg[1]; amdgpu::gPortSwap.seg2 = gDcn.seg[2];
+    amdgpu::gPortSwap.lo = gDcn.seg[1] + n48port::kWindowLo1; amdgpu::gPortSwap.hi = gDcn.seg[2] + n48port::kWindowHi2;
+    amdgpu::gPortSwap.port = to; amdgpu::gPortSwap.aux = to; amdgpu::gPortSwap.edidPort = to;
+    dcn41_dmub_set_port(to);
+    __atomic_store_n(&amdgpu::gPortSwap.on, n48port::active(to) ? 1u : 0u, __ATOMIC_RELEASE);
+    if (gDcn.owner) gDcn.owner->setProperty("Navi48,DpConnector", (uint64_t)to, 32);
+    // 5. the 4K on pipe 0
+    static char cnote[420];
+    gPlanOnly = true;
+    const uint32_t crc = coldLightRun(6u, cnote, sizeof cnote);
+    gPlanOnly = false;
+    if (crc) return say(20 + crc, "the cold light of the 4K on connector %u stopped (code %u): %s", to, crc, cnote);
+    return say(0, "the 4K on connector %u is lit on pipe 0 (the firmware's display on connector %u is off): %s", to, from, cnote);
 }

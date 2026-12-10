@@ -24,6 +24,9 @@ bool dal_dp_shared_clock_rearm(DeviceContext &, uint32_t token, n48shared::Repor
 bool dal_dp_shared_clock_s3_rebase(DeviceContext &, uint32_t token, char *note, size_t cap);
 void dal_dp_shared_clock_last_text(char *t, size_t cap);
 uint32_t dal_dp_s3_rest_floors(DeviceContext &, char *note, size_t cap);
+bool dal_dp_shared_clock_boot_rebase_external(DeviceContext &, uint32_t dcnSegment1, char *note, size_t cap);   // stage 6: a foreign owner's raised floors are the rest clocks
+bool dal_dp_shared_clock_rest_ok(uint32_t khz);   // a rest clock of this boot (600000 / 620689, or the external floors)
+bool dal_dp_shared_clock_boot_rebase(DeviceContext &, uint32_t dcnSegment1, char *note, size_t cap);   // role swap: the first raise starts from PMFW's rest values
 uint32_t dal_dp_shared_clock_round_precheck(DeviceContext &, uint32_t token, char *note, size_t cap);
 uint32_t dal_dp_shared_clock_base_khz(unsigned which);   // 827: 0 DISP, 1 DPP (log only)   // roadmap-4k160 827: Restored -> Fresh for another round
 bool dal_dp_shared_clock_return60(DeviceContext &, uint32_t token,

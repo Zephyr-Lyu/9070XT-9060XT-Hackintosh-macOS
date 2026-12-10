@@ -20,14 +20,15 @@ struct Dp160ReturnHardware {
  static bool retained(void*p,const n48return60::Saved&s){
   auto&r=self(p);auto&c=gDp160ClockConnection;
   return r.bound&&!aborted(p)&&s.bootEpoch==c.lease.epoch&&s.generation==c.lease.generation&&s.lease==c.lease.token&&
-   gDcn.armed&&gDcn.dev&&c.fb&&c.fb->healthy()&&c.paused()&&scanDpHoldHealthy(s.generation)&&
+   gDcn.armed&&gDcn.dev&&c.fb&&c.fb->healthy()&&c.pausedOrLive()&&dpprod::scanDpHoldHealthy(s.generation)&&
    amdgpu::dal_hdmi_owned(s.lease)&&gHdmiLease.presentation_owner(s.lease)&&dp160ReturnHdmiPins(s.lease)&&
    amdgpu::dal_dp_memory_held_ready(s.lease)&&amdgpu::dal_dp_clock_held(s.lease)&&
    (!r.started||!r.transport.faulted);
  }
  static bool owner(void*p){
   auto&r=self(p);auto&c=gDp160ClockConnection;
-  if(!retained(p,r.saved)||!hdmiLeaseReady(r.saved.lease)||!amdgpu::n1c_dp_frame_return_owned(c.session,c.producer)||!c.cursor||!c.cursor->lock)return false;
+  if(!retained(p,r.saved)||!hdmiLeaseReady(r.saved.lease)||!dpprod::n1c_dp_frame_return_owned(c.session,c.producer)||!c.cursor||(!dpprod::second()&&!c.cursor->lock))return false;
+  if(dpprod::second())return true;   // stage 6: no engine cursor on the second display
   IOLockLock(c.cursor->lock);
   const bool ok=!c.cursor->active&&!c.cursor->failed&&c.cursor->hw.state==7&&c.cursor->hw.old_retired;
   IOLockUnlock(c.cursor->lock);return ok;
@@ -102,7 +103,7 @@ static n48return60::Report gDp160ReturnHardwareReport{};
 static uint32_t dp160ReturnFacts(const n48return60::Saved&saved,n48return60::Facts&f){
  auto&c=gDp160ClockConnection;f={};
  f.bootEpoch=c.lease.epoch;f.generation=c.lease.generation;f.lease=c.lease.token;
- f.healthyLivePair=scanDpPairState(f.generation,f.lease)==3;
+ f.healthyLivePair=dpprod::scanDpPairState(f.generation,f.lease)==3;
  f.transportUnpoisoned=gDpTransport.active&&gDpTransport.locked&&!gDpTransport.faulted&&!gDpTransport.transferredToReturn&&
   !gDpTransport.phy.poisoned&&!gDpTransport.link.aux.poisoned&&!gDpTransport.stream.faulted&&!gDpTransport.pipeline.faulted;
  // 831: ... and the whole return still fits in the inbox (n48dpringreturn::room_for_return); otherwise the return is NOT READY.
@@ -113,9 +114,11 @@ static uint32_t dp160ReturnFacts(const n48return60::Saved&saved,n48return60::Fac
  if(gScan.lock){IOLockLock(gScan.lock);
   f.originalTableRetained=gScan.dpOriginal.matches(f.generation,f.lease)&&gScan.dpOriginal.mc==saved.singleMc;
   IOLockUnlock(gScan.lock);}
- f.originalSourceImmutable=c.paused();f.privateProducerPauseQualified=f.healthyLivePair;
+ if(dpprod::second())f.originalTableRetained=saved.singleMc!=0u&&saved.singleMc==dpprod::surfaceA();   // stage 6: the single plane the return restores is surface A
+ f.originalSourceImmutable=c.pausedOrLive();f.privateProducerPauseQualified=f.healthyLivePair;
  f.providerReturnQualified=c.fb->mode160Live();
- IOLockLock(c.cursor->lock);f.cursorReturnQualified=c.cursor->prepared&&!c.cursor->failed&&c.cursor->active&&c.cursor->hw.old_retired;IOLockUnlock(c.cursor->lock);
+ if(dpprod::second())f.cursorReturnQualified=true;   // stage 6: no engine cursor (and no lock) on the second display
+ else{IOLockLock(c.cursor->lock);f.cursorReturnQualified=c.cursor->prepared&&!c.cursor->failed&&c.cursor->active&&c.cursor->hw.old_retired;IOLockUnlock(c.cursor->lock);}
  f.secondarySyncCaptured=n48dpclockcontract::same_profile(saved.stream,c.originalStream)&&saved.registers.valid;
  return (f.healthyLivePair?1u:0u)|(f.transportUnpoisoned?2u:0u)|(f.ringContinuationKnown?4u:0u)|(f.clockHeld?8u:0u)|
   (f.memoryPolicyHeld?16u:0u)|(f.allPinsHeld?32u:0u)|(f.originalTableRetained?64u:0u)|(f.originalSourceImmutable?128u:0u)|
@@ -128,7 +131,7 @@ static uint32_t dp160ReturnFacts(const n48return60::Saved&saved,n48return60::Fac
 static __attribute__((used)) bool dp160ReturnReadiness(const n48return60::Saved&saved,uint32_t*preOut,uint32_t*factsOut){
  auto&r=gDp160ReturnHardware;auto&c=gDp160ClockConnection;
  const uint32_t pre=(!r.bound?1u:0u)|(!c.failed?2u:0u)|(c.prepared?4u:0u)|(c.report.state==n48shared::State::Held?8u:0u)|
-  (dcn41_dp_profile60_bw_code(saved.stream.link_khz)?16u:0u)|((c.fb&&c.cursor&&c.cursor->lock)?32u:0u)|
+  (dcn41_dp_profile60_bw_code(saved.stream.link_khz)?16u:0u)|((c.fb&&c.cursor&&(dpprod::second()||c.cursor->lock))?32u:0u)|
   (__atomic_load_n(&gDp160ReturnHardwareOperation,__ATOMIC_ACQUIRE)==0u?64u:0u)|
   (__atomic_load_n(&gDp160ReturnOperation,__ATOMIC_ACQUIRE)==0u?128u:0u);
  uint32_t facts=0,keep=0;n48return60::Facts f{};
@@ -137,10 +140,10 @@ static __attribute__((used)) bool dp160ReturnReadiness(const n48return60::Saved&
   // roadmap-4k160 800: what the engine's own "retained" guard needs before its first step (it is not part of the facts):
   // bit 8 scan hold healthy, 9 DAL HDMI owner, 10 presentation owner, 11 HDMI pins, 12 DAL memory held, 13 DAL clock held,
   // 14 provider healthy, 15 producer paused + drained. Reported in the upper byte of pre (all good = 0xffff).
-  keep=(scanDpHoldHealthy(saved.generation)?0x100u:0u)|(amdgpu::dal_hdmi_owned(saved.lease)?0x200u:0u)|
+  keep=(dpprod::scanDpHoldHealthy(saved.generation)?0x100u:0u)|(amdgpu::dal_hdmi_owned(saved.lease)?0x200u:0u)|
    (gHdmiLease.presentation_owner(saved.lease)?0x400u:0u)|(dp160ReturnHdmiPins(saved.lease)?0x800u:0u)|
    (amdgpu::dal_dp_memory_held_ready(saved.lease)?0x1000u:0u)|(amdgpu::dal_dp_clock_held(saved.lease)?0x2000u:0u)|
-   (c.fb->healthy()?0x4000u:0u)|(c.paused()?0x8000u:0u);
+   (c.fb->healthy()?0x4000u:0u)|(c.pausedOrLive()?0x8000u:0u);
  }
  if(preOut)*preOut=pre|keep;if(factsOut)*factsOut=facts;
  N48LOG("DP return readiness: DMUB inbox write pointer %u of %u (mode %u, ring %s): a return %s",gDpTransport.ring.wptr,gDpTransport.ring.capacity,
@@ -199,7 +202,7 @@ static __attribute__((used)) n48return60::Report dp160ReturnDesktop(const n48ret
  const auto finish=[](n48return60::Report result){gDp160ReturnHardwareReport=result;__atomic_store_n(&gDp160ReturnHardwareOperation,2u,__ATOMIC_RELEASE);return result;};
  auto&r=gDp160ReturnHardware;auto&c=gDp160ClockConnection;
  if(r.bound||c.failed||!c.prepared||c.report.state!=n48shared::State::Held||
-    !dcn41_dp_profile60_bw_code(saved.stream.link_khz)||!c.fb||!c.cursor||!c.cursor->lock)return finish({});
+    !dcn41_dp_profile60_bw_code(saved.stream.link_khz)||!c.fb||!c.cursor||(!dpprod::second()&&!c.cursor->lock))return finish({});
  const auto start=Dp160ReturnHardware::now(nullptr);if(start>UINT64_MAX-n48return60::BudgetUs)return finish({});
  r.saved=saved;r.bound=true;r.end=start+n48return60::BudgetUs;
  n48return60::Facts f{};const uint32_t facts=dp160ReturnFacts(saved,f);

@@ -70,11 +70,11 @@ struct PreholdIO {
   // Both pipes keep presenting at 60 Hz across the DTO change (HDMI is still 60 here).
   if(!gDcn.dev)return false;
   const uint32_t a=gDcn.seg[2]+0x1b4du,b=gDcn.seg[2]+0x1c4du;
-  const auto a0=dcn_rreg(&gDcn,a),b0=dcn_rreg(&gDcn,b);const auto start=now();
+  const auto a0=dpvRead(a),b0=dpvRead(b);const auto start=now();
   if(start>=end||end-start<=1100000)return false;
   uint64_t t=start;unsigned polls=0;
   do{if(abort()||polls++>=1101)return false;IOSleep(1);t=now();}while(t-start<1000000);
-  const auto a1=dcn_rreg(&gDcn,a),b1=dcn_rreg(&gDcn,b);const auto us=now()-start;
+  const auto a1=dpvRead(a),b1=dpvRead(b);const auto us=now()-start;
   return n48dp160::rate(a0,a1,us,60)&&n48dp160::rate(b0,b1,us,60);
  }
  bool raiseShared(uint64_t end,uint32_t&m){
@@ -85,6 +85,7 @@ struct PreholdIO {
   mutated=true;
   amdgpu::DpSharedClockBinding bind{};bind.ctx=this;bind.lease={token,gen,epoch};
   bind.plan={15,9,4,{705882,0,392470,705882}};bind.dcnSegment1=gDcn.seg[1];   // same plan as Dp160ClockConnection::raise
+  dpvClockPlan(bind.plan);
   bind.plan.dcf750=amdgpu::dal_dp_dcf750_armed();
   bind.quiescedOwned=owned;bind.measured60_165=noReturn;bind.retainFault=fault;
   const bool ok=amdgpu::dal_dp_shared_clock_prepare(*gDcn.dev,bind,&shared,end);m=delta(s0,serial());

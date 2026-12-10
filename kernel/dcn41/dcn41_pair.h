@@ -19,6 +19,11 @@ struct dcn41_pair_sample {
 };
 /* Bounded repeat-read snapshot, not hardware-atomic. No reads on marked gated pipes. */
 int dcn41_pair03_sample(struct dcn41_dev *, struct dcn41_pair_sample *);
+/* Option 4, stage 3: the same for any ODM pair: `otg` holds the group lock over pipes `pa` (left half) and `pb` (right half), all
+ * different from each other except otg == pa. pair03 = {0, 0, 3}; the 4K as the second display = {1, 1, 3}. */
+int dcn41_pair_flip(struct dcn41_dev *, uint32_t otg, uint32_t pa, uint32_t pb, uint64_t mc, bool group_qualified,
+                    struct dcn41_pair_result *);
+int dcn41_pair_sample(struct dcn41_dev *, uint32_t otg, uint32_t pa, uint32_t pb, struct dcn41_pair_sample *);
 #ifdef __cplusplus
 }
 #endif

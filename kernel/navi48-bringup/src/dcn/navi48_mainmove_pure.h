@@ -10,7 +10,8 @@
 //   1. read the lit image (connector 1) and the idle image (the new connector, under the number the exchange gives it now);
 //   2. the old encoder goes idle: enables off, the firmware's transmitter off, then the idle image over the registers that differ;
 //   3. the exchange is flipped to the new connector (and the firmware-command translation, and the second link's own accessor number);
-//   4. the new encoder - now "connector 1" - gets the lit image: clocks, configuration, the firmware's transmitter on, enables;
+//   4. the new encoder - now "connector 1" - gets the lit image in the proven bring-up's order: the symbol clock's source, clocks, configuration,
+//      the firmware's transmitter on, and only THEN the symbol clock's root enable and the PHY's clock gate, then the enables;
 //      the values that name an instance (which front end, which hot-plug line, which back end) are translated by the exchange itself;
 //   5. the link is NOT trained here. The caller then runs the engines that already retrain the link every day: the return to 60 Hz
 //      (dp160Trial op 7) and, from the rate reconciler, the round back to the rate macOS wants (op 6). Seen through the exchange they
@@ -25,7 +26,7 @@ namespace n48mm {
 constexpr uint32_t kEncBase = 0x2068u, kEncStride = 0x124u, kEncSpan = 0x124u;      // n48port::kBlocks[0]
 constexpr uint32_t kMaxMoves = 64u;
 // encoder-block offsets with a role (dcn_4_1_0_offset.h: DIGn / DPn)
-constexpr uint32_t kFeClk = 0x2cu, kFeEn = 0x2du, kFifo0 = 0x33u, kBeClk = 0x53u, kBeCntl = 0x54u, kBeEn = 0x55u, kVidStream = 0xbau, kSecCntl = 0xd9u;
+constexpr uint32_t kFeCntl = 0x2bu, kFeClk = 0x2cu, kFeEn = 0x2du, kFifo0 = 0x33u, kBeClk = 0x53u, kBeCntl = 0x54u, kBeEn = 0x55u, kVidStream = 0xbau, kSecCntl = 0xd9u;
 enum : uint32_t { kClock = 0u, kConfig = 1u, kEnable = 2u };
 constexpr uint32_t role(uint32_t off) {
     return (off == kFeClk || off == kBeClk) ? kClock : (off == kFeEn || off == kBeEn || off == kFifo0 || off == kVidStream || off == kSecCntl) ? kEnable : kConfig;
@@ -41,6 +42,7 @@ constexpr uint32_t aux_control(uint32_t seg2, uint32_t i) { return seg2 + n48por
 constexpr uint32_t hpd_int_control(uint32_t seg2, uint32_t i) { return seg2 + 0x175au + 8u * i + 1u; }
 constexpr uint32_t ddc_mask(uint32_t seg2, uint32_t i) { return seg2 + 0x28d0u + 4u * i; }
 constexpr uint32_t aux_ctrl5(uint32_t seg2) { return seg2 + n48port::kAuxCtrl5; }
+constexpr uint32_t kSymRoot = 1u;      // SYMCLKx_CLOCK_ENABLE bit 0, the symbol clock's ROOT enable: only while the connector's transmitter is on (see step 4)
 constexpr uint32_t kHpdAckBits = 0x00100001u;      // DC_HPD_INT_ACK / DC_HPD_RX_INT_ACK: never written as 1
 constexpr uint32_t kPadI2cHome = 1u << (12u + n48port::kHome);      // DC_GPIO_AUX_CTRL_5: the main connector's pad I2C-mode bit, in the driver's view
 
@@ -119,19 +121,30 @@ inline bool execute(E &e, uint32_t seg1, uint32_t seg2, uint32_t oldReal, uint32
     r.stage = kStFlip;
     e.flip(newReal);
     r.flipped = 1u;
-    // 4. the new encoder gets the lit image: symbol clock, clocks, configuration, mapper, pad / AUX / hot-plug, the firmware's transmitter, enables
+    // 4. the new encoder gets the lit image IN THE ORDER OF THE PROVEN BRING-UP (navi48_dp2.inc stage_route / stage_enable).
+    //    10 Dec 2026 07:39, on the card: this step wrote the lit symbol-clock words (root enable set, the PHY's clock gate) and then turned the
+    //    back-end clock on while the new connector's transmitter was still OFF. The back end was then fed a clock that did not run, and from the
+    //    next read on EVERY register of the card answered all ones after 220 ms (machine lost). The proven order never does that: before the
+    //    firmware's transmitter ENABLE it sets only the symbol clock's source and front-end bit; the root enable and the PHY's clock gate are
+    //    the firmware's, and are completed after the ENABLE.
     r.stage = kStNewLit;
-    if (!e.put(symen(seg1, 1u), litSymEn) || !e.put(symcntl(seg2, 1u), litSymCntl)) return false;
-    for (uint32_t i = 0; i < sc.plan.n; ++i) if (role(sc.plan.m[i].off) == kClock && !e.put(enc(seg2, 1u, sc.plan.m[i].off), sc.plan.m[i].lit)) return false;
-    for (uint32_t i = 0; i < sc.plan.n; ++i) if (role(sc.plan.m[i].off) == kConfig && !e.put(enc(seg2, 1u, sc.plan.m[i].off), sc.plan.m[i].lit)) return false;
+    if (!e.put(symen(seg1, 1u), litSymEn & ~kSymRoot)) return false;                                   // source + front-end bit, NO root enable
     if (!e.put(mapper(seg2, 1u), litMapper)) return false;
+    const uint32_t first[4] = { kFeCntl, kBeCntl, kBeClk, kFeClk };      // the two selects, then the clocks: back end first (no initializer_list in the kernel)
+    for (uint32_t k = 0; k < 4u; ++k) if (const Move *m = find(sc.plan, first[k])) if (!e.put(enc(seg2, 1u, m->off), m->lit)) return false;
+    if (const Move *m = find(sc.plan, kFeEn)) if (!e.put(enc(seg2, 1u, kFeEn), m->lit)) return false;
+    for (uint32_t i = 0; i < sc.plan.n; ++i) {
+        const uint32_t off = sc.plan.m[i].off;
+        if (role(off) == kConfig && off != kFeCntl && off != kBeCntl && !e.put(enc(seg2, 1u, off), sc.plan.m[i].lit)) return false;
+    }
     {   // the pad of the new connector as the old one had it: AUX mode (not I2C), the AUX engine on its own hot-plug line, the hot-plug interrupt setup (never an acknowledge bit)
         const uint32_t pad = e.rd(aux_ctrl5(seg2));
         if (pad == 0xffffffffu || !e.put(ddc_mask(seg2, 1u), litDdc) || !e.put(aux_ctrl5(seg2), (pad & ~kPadI2cHome) | (litPad & kPadI2cHome)) ||
             !e.put(aux_control(seg2, 1u), litAux) || !e.put(hpd_int_control(seg2, 1u), litHpd & ~kHpdAckBits)) return false;
     }
-    if (!e.tx(newReal, true, linkKhz)) return false;                        // a symbol clock for the encoder; the return engine stops and retrains the link
-    for (int k = 0; k < 5; ++k) if (const Move *m = find(sc.plan, kEnableOn[k])) if (!e.put(enc(seg2, 1u, m->off), m->lit)) return false;
+    if (!e.tx(newReal, true, linkKhz)) return false;                        // the PHY runs from here: a symbol clock exists; the return engine stops and retrains the link
+    if (!e.put(symcntl(seg2, 1u), litSymCntl) || !e.put(symen(seg1, 1u), litSymEn)) return false;      // now the PHY's clock gate and the root enable
+    for (int k = 1; k < 5; ++k) if (const Move *m = find(sc.plan, kEnableOn[k])) if (!e.put(enc(seg2, 1u, m->off), m->lit)) return false;
     r.be = e.rd(enc(seg2, 1u, kBeEn)); r.vid = e.rd(enc(seg2, 1u, kVidStream));
     r.stage = kStDone;
     return true;

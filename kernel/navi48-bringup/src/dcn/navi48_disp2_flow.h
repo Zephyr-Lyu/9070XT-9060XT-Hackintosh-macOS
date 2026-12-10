@@ -451,6 +451,22 @@ inline bool latch_gate(E &e, uint32_t inst, uint32_t reg, uint32_t frames, uint6
 inline void wait_reset(n48d2_out &o) { o.wfail = 0u; o.wait_abs = 0u; o.wait_val = 0u; }
 inline void wait_gate(n48d2_out &o) { o.pre_abs = o.wait_abs; o.pre_val = o.wait_val; o.pre_wait = 1u; }
 
+// After the verification both buffers go dark (opaque black, row by row, then the HDP flush). The bars have done their work by then: they proved
+// the writes through the GPU's view. What a person sees until the desktop takes the plane, and whenever the kernel puts A back (the login
+// window's first seconds, a 160 Hz round), is a black screen instead of the test picture. E::keep_bars() keeps the picture (diagnosis).
+template <class E>
+inline bool plane_dark(E &e, uint32_t inst)
+{
+    if (e.keep_bars()) return true;
+    const n48d1_geom *const G = geom_of(e, 0);
+    const n48d2_surf *const sf = n48d2_surf_g(G, inst);
+    for (uint32_t k = 0; k < 2u; k++)
+        for (uint32_t row = 0; row < sf->h; row++)
+            if (!e.vfill(k, row * sf->pitch_bytes, 0xFF000000u, sf->bar_px * 8u * 4u)) return false;
+    e.vflush();
+    return true;
+}
+
 // Judge one list with the instance's guard. false: the status is GUARD_REFUSED (or the list did not fit) and nothing has been read.
 inline bool plane_judge(const n48d1_geom *G, n48d2_out &o, uint32_t inst, const n48d2_step *s, uint32_t n)
 {
@@ -644,7 +660,7 @@ inline bool plane_exec(E &e, uint32_t inst, uint32_t op, uint32_t bufIdx, n48d2_
             if (n48d2_surface_overlaps_n(h0, pl->mc[0], pl->dp_bytes, bsz) || n48d2_surface_overlaps_n(h0, pl->mc[1], pl->dp_bytes, bsz)) { o.pre_abs = N48D2_HUBPREQ0_PRIMARY_LOW; o.pre_val = (uint32_t)h0; st = N48D2_PRECHECK; break; }       // a buffer may never overlap the DP's live surface (0.0.636: overlap, not equality)
             if (n48d2_surface_overlaps_n(i0, pl->mc[0], pl->dp_bytes, bsz) || n48d2_surface_overlaps_n(i0, pl->mc[1], pl->dp_bytes, bsz)) { o.pre_abs = N48D2_HUBPREQ0_EARLIEST_LOW; o.pre_val = (uint32_t)i0; st = N48D2_PRECHECK; break; }     // ... nor HUBP0's EARLIEST_INUSE (the surface it is scanning NOW)
             pl->odm_sticky = e.rd(pr->odm_ctl) & N48D2_ODM_UNDERFLOW_MASK;
-            if (!plane_fill_verify(e, inst)) { st = N48D2_NO_BUFFER; break; }                     // the only VRAM write; nothing has touched a register
+            if (!plane_fill_verify(e, inst) || !plane_dark(e, inst)) { st = N48D2_NO_BUFFER; break; }                     // the only VRAM write; nothing has touched a register
             // ---- 5. part A (0.0.636, Linux's order): the DPP clocks, BLANK_EN = 1 READ BACK (the ONLY pre-clock gate), pitch, address HIGH / LOW (A). HUBP2 fetches nothing: it is blanked and its clock is still off.
             wrote = true;
             uint32_t n = n48d2_build_plane_a_g(G, inst, s, pl->mc[0]);

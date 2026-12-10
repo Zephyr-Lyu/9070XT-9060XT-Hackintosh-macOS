@@ -27,6 +27,10 @@ uint64_t  g_consumed  = 0;   // Bytes a streaming reader has taken out
 uint64_t  g_dropped   = 0;   // Bytes refused while full
 IOSimpleLock *g_lock  = nullptr;
 
+char      g_tap[96u * 1024u];   // the black box's side buffer (n48_log_tap)
+uint32_t  g_tapUsed = 0, g_tapLost = 0;
+volatile uint32_t g_tapOn = 0;
+
 IOSimpleLock *lock() {
     if (!g_lock) g_lock = IOSimpleLockAlloc();   // first call is single-threaded (kext start)
     return g_lock;
@@ -55,10 +59,22 @@ void n48_logf(const char *fmt, ...)
 
     IOSimpleLock *l = lock();
     if (!l) return;
+    // the black box: the stamp is formatted before the lock
+    char stamp[24]; uint32_t sl = 0;
+    const bool tap = __atomic_load_n(&g_tapOn, __ATOMIC_RELAXED) != 0u;
+    if (tap) {
+        uint64_t abs = 0, ns = 0; clock_get_uptime(&abs); absolutetime_to_nanoseconds(abs, &ns);
+        const int k = snprintf(stamp, sizeof(stamp), "%llu.%03llu ", (unsigned long long)(ns / 1000000000ull), (unsigned long long)((ns / 1000000ull) % 1000ull));
+        sl = k > 0 && k < (int)sizeof(stamp) ? (uint32_t)k : 0u;
+    }
     IOInterruptState s = IOSimpleLockLockDisableInterrupt(l);
     if (!n48logring::append(g_buf, kN48LogBytes, g_ring, line, len, kHeadBytes, kTrimChunk)) {
         g_overflow = true;
         g_dropped += len + 1;
+    }
+    if (tap) {
+        if (g_tapUsed + sl + len + 1u <= sizeof(g_tap)) { memcpy(g_tap + g_tapUsed, stamp, sl); memcpy(g_tap + g_tapUsed + sl, line, len); g_tap[g_tapUsed + sl + len] = '\n'; g_tapUsed += sl + len + 1u; }
+        else ++g_tapLost;
     }
     IOSimpleLockUnlockEnableInterrupt(l, s);
     if (pf) { clock_get_uptime(&pt3); navi48_pf540_log_note(pt0, pt1, pt2, pt3); }
@@ -94,6 +110,19 @@ uint32_t n48_log_consume(uint32_t upTo, uint64_t *consumedTotal, uint64_t *dropp
     if (droppedTotal) *droppedTotal = g_dropped;
     IOSimpleLockUnlockEnableInterrupt(l, s);
     return held;
+}
+
+void n48_log_tap(bool on) { __atomic_store_n(&g_tapOn, on ? 1u : 0u, __ATOMIC_RELEASE); }
+
+uint32_t n48_log_tap_take(void *dst, uint32_t max)
+{
+    if (dst == nullptr || max == 0) return 0;
+    IOSimpleLock *l = lock();
+    IOInterruptState s = IOSimpleLockLockDisableInterrupt(l);
+    uint32_t n = g_tapUsed < max ? g_tapUsed : max;
+    if (n) { memcpy(dst, g_tap, n); if (n < g_tapUsed) memmove(g_tap, g_tap + n, g_tapUsed - n); g_tapUsed -= n; }
+    IOSimpleLockUnlockEnableInterrupt(l, s);
+    return n;
 }
 
 void n48_log_reset(void)

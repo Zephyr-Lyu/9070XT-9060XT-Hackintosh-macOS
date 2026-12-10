@@ -1,6 +1,7 @@
 // VCN50-BEGIN
 // Included in n48vcnrt after the old publisher. No allocations at boot.
 static uint32_t g50Mode=0,g50Fault=0,g50Flight=0,g50Quiesced=0,g50Done=0,g50Attempted=0;
+static uint32_t g50DisplayFreed=0;   // 10 Dec: a proven emergency close gave the display side back (tick50)
 static uint64_t g50RequestUs=0;
 static uintptr_t g50ServiceThread=0;
 static thread_call_t g50Call=nullptr;
@@ -65,16 +66,33 @@ static void tick50(thread_call_param_t,thread_call_param_t){
  if(amdgpu::vcn60Active()){if(!restored)amdgpu::vcn60Stop();else if(!amdgpu::vcn60Drained())schedule60Drain();}
 // VCN60-END
  if(restored&&own)state.powered=false;
- // Even a restored emergency keeps quarantine/round exclusion: health is
- // sticky. Never attempt a mode return, another message, or a policy change.
+ // Even a restored emergency keeps the QUARANTINE: health is sticky. Never another message to the video block, never a power-up.
+ // 10 Dec (0.1.145, a cable move with a video playing): the DISPLAY side's exclusion ends with a PROVEN close, as in the ordinary
+ // power-down (run50): the power-down was answered, vcn50Close() read the clocks back at their held values and closed the window.
+ // Before, the display token / round exclusion stayed for the whole boot: every later display change (a relink of the second
+ // display, a rate change of the 4K one) answered "busy" until the restart. An unproven close (event 6) keeps everything, as before.
+ // In the VCN60 bracket the window's old readers drain first, as before its own release (release60()); 10 ms at most, as
+ // vcn50Close() waits in the VCN50 bracket. (The first build asked for "not VCN60" and so never acted: card 10 Dec 05:51.)
+ bool drained=true;
+ if(restored&&amdgpu::vcn60Active()){drained=false;for(unsigned n=0;n<1000u&&!drained;++n){drained=amdgpu::vcn60Drained();if(!drained)IODelay(10);}}
+ const bool freeDisplay=restored&&drained;
  __atomic_fetch_or(&observedFlags,4u|8u,__ATOMIC_ACQ_REL);
  if(restored)__atomic_fetch_and(&observedFlags,~2u,__ATOMIC_ACQ_REL);
+ if(freeDisplay&&own)state.reserved=false;   // a parked service thread clears its own copy (service50Park)
  if(own)leave();
- __atomic_store_n(&g50Done,restored?1u:2u,__ATOMIC_RELEASE);
  before.flags=__atomic_load_n(&observedFlags,__ATOMIC_ACQUIRE)&15u;
+ down.event=restored?5u:6u;down.reason=__atomic_load_n(&g50Fault,__ATOMIC_ACQUIRE);
+ (void)n48dcn::vcn50Sample(down,false);   // captured before another rate owner can run
+ if(freeDisplay){
+  n48dcn::vcn50DisplayRelease();__atomic_store_n(&blocked,0u,__ATOMIC_RELEASE);
+  __atomic_fetch_and(&observedFlags,~8u,__ATOMIC_ACQ_REL);__atomic_store_n(&g50DisplayFreed,1u,__ATOMIC_RELEASE);
+ }
+ down.flags=__atomic_load_n(&observedFlags,__ATOMIC_ACQUIRE)&15u;
+ __atomic_store_n(&g50Done,restored?1u:2u,__ATOMIC_RELEASE);
  if(service)n48vcn50::publish(*service,before);
- down.flags=__atomic_load_n(&observedFlags,__ATOMIC_ACQUIRE)&15u;down.event=restored?5u:6u;down.reason=__atomic_load_n(&g50Fault,__ATOMIC_ACQUIRE);
- (void)n48dcn::vcn50Sample(down,false);if(service)n48vcn50::publish(*service,down);
+ if(service)n48vcn50::publish(*service,down);
+ if(freeDisplay)AMDGPU_LOG("vcnrt","emergency close PROVEN (reason %u): the display side is free again (relinks and rate changes work); the video engine stays off until the restart",down.reason);
+ else AMDGPU_LOG("vcnrt","emergency close NOT proven (reason %u, power-down code %u, clocks closed %u, readers drained %u): the display side stays excluded until the restart",down.reason,uint32_t(c),restored?1u:0u,drained?1u:0u);
 }
 static bool run50(IOService&s,amdgpu::BringupContext&ctx,const uint8_t*data,size_t bytes,Op op,uint64_t*out){
 // VCN60-BEGIN
@@ -152,7 +170,7 @@ static void service50Park(){
   if(n48vcn50::expired(start,nowUs(),3100000))break;IOSleep(1);
  }
  state.quarantined=true;
- if(__atomic_load_n(&g50Done,__ATOMIC_ACQUIRE)==1u)state.powered=false;
+ if(__atomic_load_n(&g50Done,__ATOMIC_ACQUIRE)==1u){state.powered=false;if(__atomic_load_n(&g50DisplayFreed,__ATOMIC_ACQUIRE))state.reserved=false;}   // 10 Dec
 }
 // VCN50-END
 // VCN60-BEGIN

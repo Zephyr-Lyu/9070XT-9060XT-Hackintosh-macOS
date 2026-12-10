@@ -49,6 +49,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "Navi48NativeClient.hpp"   // (native S1c) the N48N user client
 #include "Navi48UserClient.hpp"
 #include "dcn/navi48_dcn.hpp"
+#include "dcn/navi48_dp2_engine_rows_pure.h"   // option 4, stage 5: n48e2r::boot (the 4K as the second display)
 #include "dcn/navi48_hdmic_why.h"   // The HdmiC adoption (NVRAM navi48-n44hdmirates)
 // HDMI40-BEGIN
 #include "dcn/navi48_hdmiedid.hpp"
@@ -408,12 +409,63 @@ bool Navi48Bringup::consoleWrite(uint64_t consoleOff, const void *src, size_t le
 }
 
 
+// Role swap (dcn/navi48_roleswap_pure.h; NVRAM navi48-roleswap=1, a ONE-boot switch written back to 0 when it is read, so a boot that
+// goes wrong is followed by an ordinary one). Stage 2: the firmware lit another display on the lowest connector; this driver lights the 4K
+// on pipe 0 and the boot goes on as in the qualified layout. Read in captureBootFramebuffer (the console must be sized for the 4K
+// before RDNA4FB and this driver's own VRAM plan use it), decided in nativeBoot from the EDIDs, lit after the DAL firmware start.
+static bool gRoleSwapArmed = false, gRoleSwapConsole = false;
+static uint32_t gRoleSwapFrom = 0xffu, gRoleSwapTo = 0xffu;
+namespace { uint32_t nb_nvram_u32(const char *name); }
+static bool nb_roleswap_take() { return gRoleSwapArmed; }
+bool n48_roleswap_active() { return gRoleSwapTo < n48port::kDpConnectors; }      // the S3 arming refuses a swapped boot
+static bool nb_roleswap_disarm() {
+	if (nb_nvram_u32("navi48-roleswap") != 1u) return false;
+	bool wr = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSData *zero = OSData::withBytes("0", 1)) {
+			wr = options->setProperty("navi48-roleswap", zero);
+			(void)options->setProperty("IONVRAM-FORCESYNCNOW-PROPERTY", "navi48-roleswap");
+			zero->release();
+		}
+		options->release();
+	}
+	const bool ok = wr && nb_nvram_u32("navi48-roleswap") == 0u;
+	N48LOG("roleswap: NVRAM navi48-roleswap=1 read and %s", ok ? "written back to 0 (one boot)" : "NOT written back: ignored");
+	return ok;
+}
+
 bool Navi48Bringup::captureBootFramebuffer() {
 	PE_Video video {};
 	IOPlatformExpert *platform = getPlatform();
 	if (!platform || platform->getConsoleInfo(&video) != kIOReturnSuccess) {
 		N48LOG("vram: getConsoleInfo failed — boot framebuffer location unknown");
 		return false;
+	}
+	// Role swap: the firmware lit a display on the lowest connector and another DisplayPort connector has a sink. The console becomes
+	// 3840 x 2160 (same base, 32 bpp) BEFORE RDNA4FB reads it and before this driver places its own VRAM above it: the 4K that the
+	// native boot lights on pipe 0 scans that size. The EDIDs are checked later (nativeBoot); a mismatch there stops the activation.
+	if (!gRoleSwapArmed && nb_roleswap_disarm()) {
+		gRoleSwapArmed = true;
+		uint32_t be[n48port::kDpConnectors] = {}, hpd[n48port::kDpConnectors] = {}; uint32_t others = 0u;
+		IpDiscovery::IpEntry e {};
+		const bool regs = ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) && e.numBases >= 3;
+		for (uint32_t i = 0; regs && i < n48port::kDpConnectors; ++i) {
+			be[i] = regRead32((e.bases[2] + n48port::kDigBeEn0 + n48port::kEncStride * i) * 4u);
+			hpd[i] = regRead32((e.bases[2] + n48port::kHpdStatus0 + 8u * i) * 4u);
+		}
+		const uint32_t lit = regs ? n48port::discover(be, hpd) : 0xffu;
+		for (uint32_t i = 0; regs && i < n48port::kDpConnectors; ++i) if (i != lit && hpd[i] != 0xffffffffu && (hpd[i] & 2u)) ++others;
+		const bool small = video.v_width != 3840u || video.v_height != 2160u;
+		if (regs && lit < n48port::kDpConnectors && others >= 1u && small && video.v_depth == 32u) {
+			PE_Video big = video;
+			big.v_width = 3840u; big.v_height = 2160u; big.v_rowBytes = 3840u * 4u; big.v_length = 3840u * 4u * 2160u;
+			const IOReturn rc = platform->setConsoleInfo(&big, kPEBaseAddressChange);
+			PE_Video now {};
+			if (rc == kIOReturnSuccess && platform->getConsoleInfo(&now) == kIOReturnSuccess && now.v_width == 3840u && now.v_height == 2160u) {
+				N48LOG("roleswap: the console %lux%lu (rowBytes %lu) is now 3840x2160 (rowBytes 15360) at the same base: the 4K is lit on pipe 0 later in this boot", video.v_width, video.v_height, video.v_rowBytes);
+				video = now; gRoleSwapConsole = true;
+			} else N48LOG("roleswap: the console could not be resized (rc %#x): the swap is off for this boot", rc);
+		} else N48LOG("roleswap: the console is not resized here (lit connector %u, other sinks %u, console %lux%lu depth %lu; RDNA4FB, which starts first, may have done it)", lit, others, video.v_width, video.v_height, video.v_depth);
 	}
 	// v_baseAddr carries flag bits in its low bits on this platform (RDNA4FB
 	// observed 0x840000001); the base itself is page aligned.
@@ -772,6 +824,7 @@ namespace amdgpu { uint32_t gMainHdmiDdc = 0xffffffffu; }      // The single def
 static uint32_t gBootBeLit = 0u;      // Bit i = DIGi's back end was enabled when this driver started (i = 0..2; 0.1.130: and 3); read once in resolvePortSwap
 static bool gPortExchangeForcedOff = false;      // Boot-arg navi48-port=1 or a safe boot: no exchange of any kind   // the single definition (see amd/amdgpu_regs.h)
 namespace amdgpu { volatile uint32_t gN48NoHwAccess = 0u; }
+namespace amdgpu { volatile uint32_t gN48MmioWatch = 0u; volatile uint64_t gN48MmioSlot[64] = {}; }      // 10 Dec 2026: the register-access watch of the black box (amd/amdgpu_regs.h)
 namespace amdgpu { volatile uint32_t gN48TesterDesktop = 0u; }   // (981) see amd/card_profile.h   // 0.0.977 / 0.0.982: the single definition (see amd/amdgpu_regs.h)
 
 void Navi48Bringup::resolvePortSwap() {
@@ -798,8 +851,14 @@ void Navi48Bringup::resolvePortSwap() {
 	setProperty("Navi48,DpConnector", static_cast<uint64_t>(found), 32);
 	setProperty("Navi48,DpConnectorExchange", on ? kOSBooleanTrue : kOSBooleanFalse);
 	gPortExchangeForcedOff = forcedHome || safeBoot;
-	// 878: as in 876 again - nothing of the exchange is set while it is off (877 set the segments here for its live move, which is withdrawn).
-	if (!on) return;
+	// 10 Dec 2026 (877 again, proven on the card 07:54): the live move of the main display needs the card's segments ALSO in a boot whose monitor
+	// sits on the home connector (exchange off): 08:00 the move 1 -> 2 was refused as "layout" for exactly that (the segments were 0). The
+	// accessors read these four words only while the exchange is on, so setting them changes nothing until a move flips it. Not when the
+	// exchange is forced off (boot-arg navi48-port=1, safe boot): then the move stays refused.
+	if (!on) {
+		if (!gPortExchangeForcedOff) { amdgpu::gPortSwap.seg1 = seg1; amdgpu::gPortSwap.seg2 = seg2; amdgpu::gPortSwap.lo = seg1 + n48port::kWindowLo1; amdgpu::gPortSwap.hi = seg2 + n48port::kWindowHi2; }
+		return;
+	}
 	amdgpu::gPortSwap.port = found; amdgpu::gPortSwap.edidPort = found; amdgpu::gPortSwap.aux = found; amdgpu::gPortSwap.seg1 = seg1; amdgpu::gPortSwap.seg2 = seg2;
 	amdgpu::gPortSwap.lo = seg1 + n48port::kWindowLo1; amdgpu::gPortSwap.hi = seg2 + n48port::kWindowHi2;
 	dcn41_dmub_set_port(found);
@@ -2072,6 +2131,7 @@ static volatile uint32_t gS3LateStart;
 // exists, and NVRAM navi48-s3light=<level> says how far the cold light may go in this one boot (1 = start our DAL firmware on the
 // zeroed DMCUB and stop). Both switches are one-boot switches, written back to 0 when they are read.
 #include "dcn/navi48_bootcap.h"
+#include "dcn/navi48_roleswap_pure.h"
 namespace n48bootcap { Store gStore; }
 static uint32_t gS3LightLevel;          // 0 = no cold light (every other mode); set once, before the witness starts
 void n48_coldlight_after_dal(Navi48Bringup *drv, uint32_t rc, uint32_t stage);   // defined next to the DMUB boot op
@@ -2699,6 +2759,7 @@ namespace {
 // found it gone and skipped the activation).
 bool nb_nvram_read(const char *name);
 uint32_t nb_nvram_u32(const char *name);
+bool nb_switch_on(const char *name);
 bool nb_nvram_on() {
 	static uint32_t latched = 0;      // 0 = not read yet, 1 = off, 2 = on (start() is single-threaded for these two callers)
 	if (latched == 0) {
@@ -2761,6 +2822,20 @@ uint32_t nb_nvram_u32(const char *name) {
 	}
 	if (!ok) { uint32_t a = 0; if (nb_os27_arg(name, a) && a <= 9999u) return a; }
 	return ok ? v : 0u;
+}
+// 10 Dec 2026: a layout switch that is ON when nobody set it (n48e2r::switch_on): the driver reads the monitors and decides by itself.
+// Set in NVRAM (or, when NVRAM does not hold it, on the boot-args line) it says what it says: 1 = on, 0 = off.
+bool nb_switch_on(const char *name) {
+	bool present = false;
+	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSObject *value = options->copyProperty(name)) { present = true; value->release(); }
+		options->release();
+	}
+	uint32_t v = present ? nb_nvram_u32(name) : 0u;
+	if (!present && (nb_os27_arg(name, v) || PE_parse_boot_argn(name, &v, sizeof(v)))) present = true;
+	const bool on = n48e2r::switch_on(present, v);
+	if (present) N48LOG("native-boot: switch %s is set to %u: %s", name, v, on ? "on" : "OFF");
+	return on;
 }
 // 895: a short text from NVRAM (returns its length, 0 = absent / too long); same two value types as nb_nvram_read
 size_t nb_nvram_text(const char *name, char *out, size_t cap) {
@@ -3071,8 +3146,55 @@ void Navi48Bringup::nativeBoot() {
 	if (!switchOn) { setProperty("Navi48,NativeBoot", "off"); return; }
 	// 879: from here on the rate engines know whose pipe 0 this is (before anything can ask them)
 	n48dcn::dpSetMainForeign(foreign);
-	// stage 1b, a trial switch: NVRAM navi48-foreign2=1 = a second DisplayPort display beside the foreign one (typed 1080p60, that one mode); absent / 0 = the foreign display alone
-	const bool foreignSecond = foreign && nb_nvram_u32("navi48-foreign2") == 1u;
+	if (nb_roleswap_take()) {      // Role swap: which connector carries the qualified 4K, from the EDIDs RDNA4FB read and the hot-plug pins
+		bool typed[n48port::kDpConnectors] = {}, sensed[n48port::kDpConnectors] = {};
+		uint8_t *ed = (uint8_t *)IOMalloc(256);
+		for (uint32_t i = 0; i < n48port::kDpConnectors; ++i) {
+			sensed[i] = hpdY != 0xffffffffu && ((hpdY >> (8u * i)) & 1u) != 0u;
+			if (!ed || !fb) continue;
+			char key[16]; snprintf(key, sizeof(key), "EDID,AUX%u", i);
+			n48role::Info inf {};
+			typed[i] = n48role::classify(ed, nb_framebuffer_edid(pci, key, ed, 256u), inf) == n48role::Main::Typed;
+		}
+		if (ed) IOFree(ed, 256);
+		const uint32_t lit = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : n48port::kHome;
+		const n48swap::Decision d = n48swap::decide(true, switchOn, mainHdmi, amdgpu::gPortsIrregular != 0u, lit, mainKind == n48role::Main::Foreign, typed, sensed);
+		// The console must already be the 4K's size (this driver at its start, or RDNA4FB, which usually starts first and reads the console then)
+		if (!gRoleSwapConsole && nb_framebuffer_ready(pci, "RDNA4,ConsoleResized")) gRoleSwapConsole = true;
+		const bool go = d.why == n48swap::Why::Go && gRoleSwapConsole;
+		char rs[220];
+		snprintf(rs, sizeof(rs), "%s (lit connector %u; qualified EDID on 0/1/2: %u/%u/%u; hot-plug %u/%u/%u; console resized %u)%s", n48swap::why_name(d.why), lit,
+		         typed[0], typed[1], typed[2], sensed[0], sensed[1], sensed[2], gRoleSwapConsole, go ? "; waiting for the DAL firmware start" :
+		         d.why == n48swap::Why::Go ? "; the console is still the firmware's size: nothing changed" : "; nothing changed");
+		setProperty("Navi48,RoleSwap", rs);
+		N48LOG("roleswap: %s", rs);
+		if (go) {
+			gRoleSwapFrom = d.from; gRoleSwapTo = d.to;
+			// From here on the boot is the qualified layout: the exchange names the 4K's connector (every engine's "connector 1"), its EDID
+			// is the main display's, the 1080p is a second DisplayPort display. The hardware still shows the firmware's display until the
+			// light after the DAL firmware start; until then nothing writes a display register.
+			IpDiscovery::IpEntry e {};
+			if (ipDiscovery.findIp(IpDiscovery::HwDmu, 0, e) && e.numBases >= 3) { amdgpu::gPortSwap.seg1 = e.bases[1]; amdgpu::gPortSwap.seg2 = e.bases[2];
+				amdgpu::gPortSwap.lo = e.bases[1] + n48port::kWindowLo1; amdgpu::gPortSwap.hi = e.bases[2] + n48port::kWindowHi2; }
+			amdgpu::gPortSwap.port = d.to; amdgpu::gPortSwap.aux = d.to; amdgpu::gPortSwap.edidPort = d.to;
+			dcn41_dmub_set_port(d.to);
+			__atomic_store_n(&amdgpu::gPortSwap.on, n48port::active(d.to) ? 1u : 0u, __ATOMIC_RELEASE);
+			setProperty("Navi48,DpConnector", static_cast<uint64_t>(d.to), 32);
+			setProperty("Navi48,DpConnectorExchange", n48port::active(d.to) ? kOSBooleanTrue : kOSBooleanFalse);
+			uint8_t *e4 = (uint8_t *)IOMalloc(256);
+			if (e4) { mainKind = n48role::classify(e4, nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), e4, 256u), mainInfo); IOFree(e4, 256); }
+			foreign = false;
+			n48dcn::dpSetMainForeign(false);
+			setProperty("Navi48,NativeBootMain", "qualified (role swap)");
+			N48LOG("roleswap: the boot goes on as the qualified layout: main display %s %ux%u on connector %u (EDID %s), second display on connector %u",
+			       n48role::main_name(mainKind), mainInfo.w, mainInfo.h, d.to, amdgpu::dp_edid_key(), d.from);
+		}
+	} else if (gRoleSwapConsole) {      // the console was sized for a swap that is not happening: stop cleanly (restart: the switch is 0)
+		setProperty("Navi48,RoleSwap", "stage 2: the console was sized for the 4K but the EDIDs do not show the swap layout: activation stopped");
+	}
+	if (gRoleSwapConsole && gRoleSwapTo >= n48port::kDpConnectors) { fail("roleswap-layout", 0, 0, 0); return; }
+	// stage 1b: a second DisplayPort display beside the foreign one. A tester switch until 10 Dec 2026 (NVRAM navi48-foreign2=1); now on unless it is set to 0 (the foreign display alone)
+	const bool foreignSecond = foreign && nb_switch_on("navi48-foreign2");
 	setProperty("Navi48,NativeBootMain", foreign ? (foreignSecond ? "foreign + second" : "foreign") : "qualified");
 
 	// 0. the accelerator kext (auxiliary collection). The service loads it with kmutil; here the kernel asks for it. Asynchronous.
@@ -3196,6 +3318,41 @@ void Navi48Bringup::nativeBoot() {
 	// whose firmware command templates (3 / 5 / 7) and display ops exist unchanged. Only with the tester switch NVRAM navi48-hdmic=1, only when no
 	// other second display was chosen, never when the main display is on that link; 1920x1080@60 (the instance's typed timing).
 	bool hdmic = false;
+	// Option 4, stage 5: decided ONCE, right after the second link is up and BEFORE its framebuffer is published: the aux framebuffer reads its
+	// mode list when it attaches, and the 120 / 144 / 160 Hz rows exist only while the view is on (first hardware boot, 9 Dec 2026: decided
+	// after the publish, the view was on but macOS listed 60 Hz only).
+	bool second4k = false, decided4k = false;
+	uint32_t max4k = 0u;
+	auto decide4k = [&]() {
+		decided4k = true;
+		n48e2r::BootFacts f {};
+		f.route = nb_switch_on("navi48-4k2");      // on unless set to 0: the facts below decide
+		f.foreign = foreign; f.mainHdmi = mainHdmi; f.portSwap = amdgpu::gPortSwap.on != 0u; f.irregular = amdgpu::gPortsIrregular != 0u;
+		f.second = dp2; f.secondIdle = dp2Idle; f.secondHdmi = hdmi || hdmic || hdmiSlot; f.third = third != 0u || hdmi3; f.rates = nb_rates_on() && gS3LightLevel != 6u;
+		f.secondConnector = dp2Conn;
+		if (f.route && dp2 && !dp2Idle && pci) {
+			uint8_t *e2 = (uint8_t *)IOMalloc(256);
+			if (e2) {
+				n48role::Info inf {};
+				const uint32_t el = nb_framebuffer_edid(pci, kAuxKey[dp2Conn < 3u ? dp2Conn : 2u], e2, 256u);
+				f.secondQualified = n48role::classify(e2, el, inf) == n48role::Main::Typed;
+				max4k = n48e2r::max_hz(e2, el);      // this monitor's own top rate: the rows above it are not listed
+				IOFree(e2, 256);
+			}
+			uint32_t bi[6] = { 0, 0, 0, 0, 0, 0 };
+			n48dcn::dp2BaseInfo(bi);
+			f.secondW = bi[0]; f.secondH = bi[1]; f.secondKhz = bi[2];
+		}
+		const n48e2r::Boot b4k = n48e2r::boot(f);
+		uint32_t vrc = 0u;
+		if (b4k == n48e2r::Boot::On) { n48dcn::dp2EngineSetMaxHz(max4k); vrc = n48dcn::dp2EngineViewBoot(dp2Conn); second4k = vrc == 0u; }
+		char s4[200];
+		if (b4k == n48e2r::Boot::On && !second4k) snprintf(s4, sizeof(s4), "off: the engine's view could not be set up (rc %u)", vrc);
+		else if (second4k) snprintf(s4, sizeof(s4), "on: the 4K on the second display's connector lists the engine's rates up to its own top rate, %u Hz (120 / 144 / 160 Hz, the DSC pair engine on pipes 1 + 3)", max4k);
+		else snprintf(s4, sizeof(s4), "%s", n48e2r::boot_name(b4k));
+		setProperty("Navi48,Second4K", s4);
+		if (f.route || second4k) N48LOG("native-boot: 4K as the second display (navi48-4k2): %s (second connector %u, EDID qualified %u, top rate %u Hz, timing %ux%u %u kHz)", s4, dp2Conn, f.secondQualified, max4k, f.secondW, f.secondH, f.secondKhz);
+	};
 	{
 		// ON by default on the RX 9060 XT desktop step (tester report 28 Nov: the HDMI monitor on PHY C stayed dark); NVRAM navi48-nohdmic=1 turns it off
 		const bool want = nb_nvram_u32("navi48-hdmic") == 1u || (amdgpu::tester_desktop() && nb_nvram_u32("navi48-nohdmic") != 1u);
@@ -3225,7 +3382,7 @@ void Navi48Bringup::nativeBoot() {
 		if (vic) N48LOG("native-boot: the second display's base timing is FORCED to CTA video code %u (NVRAM navi48-dp2base) when its EDID lists it", vic);
 	}
 	// 884: list the second display's drawing sizes (HiDPI steps) with the trial switch NVRAM navi48-dp2hidpi=1; decided before the nub is published (the aux kext asks the list once)
-	if (dp2) n48dcn::dp2SetDrawSizes(nb_nvram_u32("navi48-dp2hidpi") == 1u);
+	if (dp2) n48dcn::dp2SetDrawSizes(nb_switch_on("navi48-dp2hidpi"));      // on unless set to 0 (a trial switch until 10 Dec 2026)
 	// And its SMALLER drawing sizes (1600x900, 1280x720 on a 1080p plane; the Metal bundle 247 scales them up). Built in; NVRAM navi48-dp2nodown=1 = off.
 	if (dp2 || hdmic) { const bool down = nb_nvram_u32("navi48-dp2nodown") != 1u; n48dcn::dp2SetDownSizes(down); setProperty("Navi48,SecondDownSizes", down ? "on" : "off (NVRAM navi48-dp2nodown=1)"); }      // Also the HDMI monitor on PHY C
 	// 917 (live swap, stage L2): the off switch of "macOS follows the display on the second link" (bit 0: never report offline; bit 1: no table change). Absent = everything on,
@@ -3374,6 +3531,28 @@ void Navi48Bringup::nativeBoot() {
 			fail("dp2-firmware-start", d3r.stage, d3r.rc, 0); return;
 		}
 		N48LOG("native-boot: DAL firmware loaded and started after %llu ms", ms());
+		if (gRoleSwapTo < n48port::kDpConnectors) {      // Role swap: the display clock floor, the firmware's display off, the 4K on pipe 0, then the boot goes on
+			// The firmware left 163.6 MHz for the 1080p; the 4K needs the 600 MHz it leaves when it lights the 4K itself. NOT the foreign
+			// clock floor: that one keeps the HDMI lease / DP memory owner for the boot and pins DCF at 750, and the 160 Hz round needs both free.
+			static char fc[600]; fc[0] = 0;
+			const uint32_t frc = n48dcn::roleSwapClocks(fc, sizeof(fc));
+			setProperty("Navi48,RoleSwapClocks", fc[0] ? fc : "not run");
+			N48LOG("roleswap: display clocks to 600 MHz rc %u after %llu ms: %s", frc, ms(), fc);
+			if (frc != 0u) {
+				setProperty("Navi48,RoleSwap", "the display clocks were not raised: the 4K was not lit, nothing of the displays changed");
+				fail("roleswap-clock", frc, gRoleSwapFrom, gRoleSwapTo); return;
+			}
+			static char rnote[600];
+			const uint32_t rrc = n48dcn::roleSwapLight(gRoleSwapFrom, gRoleSwapTo, rnote, sizeof(rnote));
+			char rs[640];
+			snprintf(rs, sizeof(rs), "stage 2 %s after %llu ms (rc %u): %s", rrc == 0u ? "lit, the activation goes on" : "STOPPED", ms(), rrc, rnote);
+			setProperty("Navi48,RoleSwap", rs);
+			N48LOG("roleswap: %s", rs);
+			if (rrc != 0u) { fail("roleswap-light", rrc, gRoleSwapFrom, gRoleSwapTo); return; }
+			n48dcn::roleSwapRoundPrep();
+			const uint32_t g = n48dcn::coldLightGoldenRetake();
+			N48LOG("roleswap: pipe 0 re-created, golden copies again (%u): continuing into the native activation (second display on connector %u)", g, gRoleSwapFrom);
+		}
 		if (gS3LightLevel != 0u) {      // 0.1.20, the late start with the cold light only
 			n48_coldlight_after_dal(this, 0u, d3r.stage);
 			if (gS3LightLevel <= 1u) {
@@ -3411,12 +3590,12 @@ void Navi48Bringup::nativeBoot() {
 		// 882 (route J stage 2b): beside a foreign main display the clock floor comes BEFORE the second link (881 ran it after: T3, 12 Nov, held at
 		// 750 MHz), so that the second display can come up at ITS preferred timing - with the trial switch NVRAM navi48-foreign-pref=1 and only
 		// when the floor is really held. Otherwise the typed 1080p60 base of 879 stays. One mode either way.
-		if (foreign && nb_nvram_u32("navi48-foreign-clk") == 1u) {
+		if (foreign && nb_switch_on("navi48-foreign-clk")) {      // on unless set to 0 (a trial switch until 10 Dec 2026)
 			char fc[224];
 			const uint32_t frc = n48dcn::foreignClockRun(false, fc, sizeof(fc));
 			setProperty("Navi48,ForeignClock", fc[0] ? fc : "not run");
 			N48LOG("native-boot: foreign clock floor (before the second link) rc %u after %llu ms: %s", frc, ms(), fc);
-			if (frc == 0u && nb_nvram_u32("navi48-foreign-pref") == 1u) {
+			if (frc == 0u && nb_switch_on("navi48-foreign-pref")) {
 				n48dcn::dp2SetBaseVic(0u);
 				setProperty("Navi48,NativeBootSecondBase", (uint64_t)0u, 32);
 				setProperty("Navi48,NativeBootMain", "foreign + second (preferred timing)");
@@ -3437,6 +3616,7 @@ void Navi48Bringup::nativeBoot() {
 		IODelete(lr, Navi48Dp2Report, 1);
 		if (lbad || lrc != 0u) { fail("dp2-link", lstage, lrc, lreason); return; }
 		N48LOG("native-boot: second DisplayPort link up after %llu ms", ms());
+		decide4k();
 		static const struct { uint32_t action; uint64_t arg; const char *name; } seq2[] = {
 			{ 98, 0x108, "dp2-plane" }, { 98, 0x109, "dp2-show" }, { 98, 0x10b, "dp2-crc" }, { 98, 0x10e, "dp2-fbhold" }, { 105, 0x1, "dp2-fbpublish" } };
 		for (const auto &s : seq2) {
@@ -3510,7 +3690,7 @@ void Navi48Bringup::nativeBoot() {
 	// 880 (route J stage 2a, amd/n48_foreign_clock_pure.h): beside a foreign main display, the DISPCLK / DPPCLK floor of 720 MHz through the
 	// owned pre-desktop chain. Here: before the Metal nub and the restart window (the firmware stops answering clock messages after the
 	// native WindowServer start). Trial switch NVRAM navi48-foreign-clk=1. Whatever it ends in, the boot goes on (the displays keep their modes).
-	if (foreign && !dp2 && nb_nvram_u32("navi48-foreign-clk") == 1u) {      // 882: with a second display it ran before the second link (above)
+	if (foreign && !dp2 && nb_switch_on("navi48-foreign-clk")) {      // 882: with a second display it ran before the second link (above)
 		(void)n48dcn::bind(this);
 		char fc[224];
 		const uint32_t frc = n48dcn::foreignClockRun(false, fc, sizeof(fc));
@@ -3574,6 +3754,10 @@ void Navi48Bringup::nativeBoot() {
 	// 859 (C3 M-D): the rate engines know that pipe 1 is the second display (its three "unused pipe" rows are vacuous), so the 4K's rates work
 	// in this layout too. For the engines this is the no-HDMI case: armed with 1 (the plan's HDMI rows do not exist).
 	n48dcn::dpSetSecondPipe1(dp2 || hdmic);   // The HDMI monitor on PHY C also sits on pipe 1
+	// Option 4, stage 5 (dcn/navi48_dp2_engine_rows_pure.h n48e2r::boot): a foreign DisplayPort main display on connector 1 and the qualified 4K
+	// as the second DisplayPort display. With NVRAM / boot-arg navi48-4k2=1 the 4K engine is taken to the second display: its view goes on
+	// (nothing is written), the second display lists 120 / 144 / 160 Hz, and the boot's first transition is armed below. Anything else: as before.
+	if (!decided4k) decide4k();      // no second DisplayPort display was lit: the decision is still told (off, and why)
 	if (foreign) setProperty("Navi48,BootRates", "unsupported: the main display is not the qualified one (its firmware mode stays)");
 	// The main monitor's own rates are a trial switch again, NVRAM navi48-mainrates=1 (the same switch RDNA4FB reads: without it
 	// the framebuffer driver refuses the list anyway). 0.1.93 turned the kernel half on by default on the RX 9060 XT desktop step and
@@ -3615,6 +3799,9 @@ void Navi48Bringup::nativeBoot() {
 	else if (third != 0u) setProperty("Navi48,BootRates", third == 1u ? "not armed: three displays (stage 1: no three-pipe rate profile yet; the main display keeps its firmware mode)" : "not armed: the third display's stage stopped after a change to pipe 2");
 	else if (nb_rates_on() && gS3LightLevel != 6u) n48dcn::dpWantBootArm(hdmi ? 2u : 1u);      // Cold light level 6 = the activation at 60 Hz only
 	else setProperty("Navi48,BootRates", gS3LightLevel == 6u ? "off (cold light level 6)" : "off");
+	// Option 4, stage 5: the 4K engine serves the second display: the want tick reads the second display's selection and starts the boot's
+	// first transition itself (one attempt per boot, only when the engine's read-only plan shows the ready boot state through the view).
+	if (second4k) n48dcn::dpWantBootArm(1u);
 	n48dcn::vrrArm();      // Variable refresh on every DisplayPort monitor that announces it (navi48_vrr_tick.inc)
 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
 	if (gS3Resume) s3ResumeArm();      // NVRAM navi48-s3=1: this boot may sleep; the driver brings the card back itself (s3_resume.inc)

@@ -111,14 +111,43 @@ static inline const char *dp_edid_key() {
 // thread is still running: every read answers 0xFFFFFFFF, every write is dropped. ONE object, defined in Navi48Bringup.cpp, for the
 // same reason as gPortSwap above.
 extern volatile uint32_t gN48NoHwAccess;
+// 10 Dec 2026 (the black box of the main-display move trials): while the watch is on, every register access notes itself in its CPU's slot
+// before it is made and clears the note after it ((sequence << 32) | 0x80000000 | register while in flight; the low half 0 when done). The
+// recorder thread (dcn/navi48_mainmove.inc) reads the slots every 20 ms: the same in-flight note twice = that CPU sits in ONE register access
+// (the card does not answer), written to the black box with the register. Off (every boot without the trial switch): one load per access.
+// ONE object each, defined in Navi48Bringup.cpp.
+extern volatile uint32_t gN48MmioWatch;
+extern volatile uint64_t gN48MmioSlot[64];
+#ifdef KERNEL
+extern "C" int cpu_number(void);
+static inline unsigned n48_mmio_cpu() { return (unsigned)cpu_number() & 63u; }
+#else
+static inline unsigned n48_mmio_cpu() { return 0u; }
+#endif
 static inline uint32_t RREG32_raw(const DeviceContext &ctx, uint32_t reg) {
     if (!ctx.rmmio || (size_t)reg * 4 + 4 > ctx.rmmioSize) return 0xFFFFFFFFu;
     if (gN48NoHwAccess) return 0xFFFFFFFFu;
+    if (__builtin_expect(gN48MmioWatch != 0u, 0)) {
+        const unsigned c = n48_mmio_cpu();
+        const uint64_t seq = ((gN48MmioSlot[c] >> 32) + 1ull) << 32;
+        gN48MmioSlot[c] = seq | 0x80000000ull | reg;
+        const uint32_t v = ctx.rmmio[reg];
+        gN48MmioSlot[c] = seq;
+        return v;
+    }
     return ctx.rmmio[reg];
 }
 static inline void WREG32_raw(const DeviceContext &ctx, uint32_t reg, uint32_t value) {
     if (!ctx.rmmio || (size_t)reg * 4 + 4 > ctx.rmmioSize) return;
     if (gN48NoHwAccess) return;
+    if (__builtin_expect(gN48MmioWatch != 0u, 0)) {
+        const unsigned c = n48_mmio_cpu();
+        const uint64_t seq = ((gN48MmioSlot[c] >> 32) + 1ull) << 32;
+        gN48MmioSlot[c] = seq | 0xc0000000ull | reg;      // bit 30: a write
+        ctx.rmmio[reg] = value;
+        gN48MmioSlot[c] = seq;
+        return;
+    }
     ctx.rmmio[reg] = value;
 }
 static inline uint32_t RREG32(const DeviceContext &ctx, uint32_t reg) {

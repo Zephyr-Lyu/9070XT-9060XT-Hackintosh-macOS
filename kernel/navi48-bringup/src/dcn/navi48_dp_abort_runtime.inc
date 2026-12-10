@@ -4,6 +4,7 @@
 // existing provider cursor restore after proven complete old-cursor retirement.
 namespace {
 static bool dpAbortProviderCapable(){
+ if(dpprod::second())return true;   // stage 5: the second display's owner is virtual (no RDNA4FB handoff to cancel)
  if(!gDcn.owner)return false;auto*pci=gDcn.owner->getProvider();if(!pci)return false;
  auto*it=pci->getChildIterator(gIOServicePlane);if(!it)return false;
  IOService*fb=nullptr;unsigned found=0;
@@ -49,15 +50,20 @@ struct DpPreparationAbort {
   // The baseline is captured only at the boot 600MHz floors. After a completed,
   // authenticated inverse (roadmap-4k160 776) PMFW may leave 620689 kHz (DID 29).
   if(!c.ok||!c.dentAgree||!c.chgDone)return false;
-  if(capture){if(c.dispKhz!=600000||c.dppKhz!=600000)return false;clock=a;return true;}
+  // The boot rest clocks are the shared controller's base: 600000 at boot, or what PMFW gave for the 600 floors in a role swap boot
+  // (n48shared::Controller::boot_rebase, 600000 or 620689 - the values a resume also accepts).
+  const uint32_t bd=amdgpu::dal_dp_shared_clock_base_khz(0),bp=amdgpu::dal_dp_shared_clock_base_khz(1);
+  if(!amdgpu::dal_dp_shared_clock_rest_ok(bd)||!amdgpu::dal_dp_shared_clock_rest_ok(bp))return false;   // stage 6: or the external floors
+  if(capture){if(c.dispKhz!=bd||c.dppKhz!=bp)return false;clock=a;return true;}
   if(!baseline)return false;
-  if(!clockCancelled())return c.dispKhz==600000&&c.dppKhz==600000&&same(clock,a);
-  return n48shared::restKHz(c.dispKhz)&&n48shared::restKHz(c.dppKhz)&&
+  if(!clockCancelled())return c.dispKhz==bd&&c.dppKhz==bp&&same(clock,a);
+  return amdgpu::dal_dp_shared_clock_rest_ok(c.dispKhz)&&amdgpu::dal_dp_shared_clock_rest_ok(c.dppKhz)&&
    n48shared::Registers::sameAfterRoundedInverse(clock,a);
  }
  bool rd(uint32_t off,uint32_t&v){
   if(!basic())return false;const uint64_t a=uint64_t(gDcn.seg[2])+off;
-  return a<=UINT32_MAX&&readAbsolute(this,uint32_t(a),&v);
+  if(a>UINT32_MAX||uint64_t(a)>=gDcn.dev->rmmioSize/4)return false;
+  v=dpvRead(uint32_t(a));return v!=UINT32_MAX&&basic();   // stage 5: display registers of the engine (the clock registers stay readAbsolute)
  }
  bool timings(bool capture){
   if(!capture&&!baseline)return false;
@@ -100,12 +106,12 @@ struct DpPreparationAbort {
   if(t.framebuffer.acquired){
    if(!(t.framebuffer.released60?t.framebuffer.releasedHealthy():t.framebuffer.healthy()))return false;
   }else if(!dpAbortProviderCapable())return false;
-  return (nativeBegun?amdgpu::n1c_dp_abort_owned(t.producerRef,t.producerToken,t.lease):
-   amdgpu::n1c_dp_pause_drained(t.producerRef,t.producerToken))&&
-   scanDpAbortObserve(t.gen,t.lease,t.privateFrame.sourceMC);
+  return (nativeBegun?dpprod::n1c_dp_abort_owned(t.producerRef,t.producerToken,t.lease):
+   dpprod::n1c_dp_pause_drained(t.producerRef,t.producerToken))&&
+   dpprod::scanDpAbortObserve(t.gen,t.lease,t.privateFrame.sourceMC);
  }
  bool native_begin(uint64_t end){
-  nativeBegun=amdgpu::n1c_dp_abort_begin(t.producerRef,t.producerToken,t.lease,end);return nativeBegun;
+  nativeBegun=dpprod::n1c_dp_abort_begin(t.producerRef,t.producerToken,t.lease,end);return nativeBegun;
  }
  bool measure(uint64_t end){
   if(!owned()||!clocks(false)||!timings(false))return false;
@@ -131,7 +137,7 @@ struct DpPreparationAbort {
   cursorDone=true;return true;
  }
  bool transport(){return gDpTransport.cancelVerifiedPreparation(t.lease,t.gen);}
- bool scan(){scanOpen=scanDpAbortAdmission(t.gen,t.lease,t.privateFrame.sourceMC);return scanOpen;}
+ bool scan(){scanOpen=dpprod::scanDpAbortAdmission(t.gen,t.lease,t.privateFrame.sourceMC);return scanOpen;}
  bool hdmi(){
   if(!scanOpen||!hdmiBuffersValidate(t.lease))return false;
   hdmiOpen=gHdmiLease.open_present(t.lease);if(hdmiOpen)dpltHdmiTouch();return hdmiOpen;
@@ -140,14 +146,14 @@ struct DpPreparationAbort {
  bool producer(uint64_t end){
   return now()<end&&scanOpen&&hdmiOpen&&cursorDone&&
    (!t.framebuffer.acquired||t.framebuffer.releasedHealthy())&&
-   amdgpu::n1c_dp_abort_resume(t.producerRef,t.producerToken,t.lease);
+   dpprod::n1c_dp_abort_resume(t.producerRef,t.producerToken,t.lease);
  }
  void retain(){
   retained=true;if(t.leaseTaken)(void)gHdmiLease.close_present(t.lease);
-  scanDpHoldFault(t.gen);t.framebuffer.quarantine();
+  dpprod::scanDpHoldFault(t.gen);t.framebuffer.quarantine();
   if(t.begun)(void)gDpTransport.fail();
   n48dp_msg q=t.producerToken,out{};q.fault=N48DP_F_GPU_UNKNOWN;
-  (void)amdgpu::n1c_dp_pause_control(t.producerRef,N48DP_FAULT,&q,&out,nullptr);
+  (void)dpprod::n1c_dp_pause_control(t.producerRef,N48DP_FAULT,&q,&out,nullptr);
  }
  bool run(){
   if(ran)return false;ran=true;n48abort::Recovery<DpPreparationAbort> recovery(*this);

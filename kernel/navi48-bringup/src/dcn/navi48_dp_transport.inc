@@ -115,6 +115,9 @@ struct DpTransport {
      pipeline.faulted||modes.faulted||gHdmiDmState.poisoned)return stopReject(StopFault);
   if(n<start||n>=deadline)return stopReject(StopDeadline,start,deadline,n);
   if(!gDcn.dev||!gDcn.armed)return stopReject(StopDevice);
+  // Option 4: with the engine view on, the firmware commands the engine builds (PHY / hot-plug of "connector 1") must name the 4K's
+  // connector too (dcn41_dmub_set_port): otherwise a transmitter command would reach the firmware's display. Every step passes here.
+  if(gDpView.on&&(dcn41_dmub_port()!=gDpView.port||amdgpu::gPortSwap.on))return stopReject(StopState);
   if(!dm_latched_on())return stopReject(StopLatched);
   if(__atomic_load_n(&gTrialClosing,__ATOMIC_ACQUIRE))return stopReject(StopClosing);
   if(__atomic_load_n(&gMt.busy,__ATOMIC_ACQUIRE))return stopReject(StopTrialBusy);
@@ -124,7 +127,7 @@ struct DpTransport {
   const uint64_t t1=::now_ns();
   if(!hdmiBuffersValidate(token))return stopReject(StopBuffers);
   const uint64_t t2=::now_ns();
-  if(!scanDpHoldHealthy(generation))return stopReject(StopScanHold);
+  if(!dpprod::scanDpHoldHealthy(generation))return stopReject(StopScanHold);
   const uint64_t t3=::now_ns();
   if(!proof.stillOwned)return stopReject(StopOwnerMissing);
   if(!proof.stillOwned(proof.owner))return stopReject(StopOwnerLost);
@@ -136,12 +139,12 @@ struct DpTransport {
  }
  bool rawRule(const n48dpboot::Rule&r){
   uint32_t a;if(!absolute(2,r.off,a))return stopReject(StopRuleAddress,r.off);
-  uint32_t value=dcn_rreg(&gDcn,a);
+  uint32_t value=dpvRead(a);   // stage 5: the rule is the engine's (connector 1): through the view, as route_ready reads it
   if(n48dpboot::rule(r,value))return true;
   if((r.off==0x28f7u||r.off==0x1762u)&&__atomic_load_n(&gDpHpdGrace,__ATOMIC_ACQUIRE)){
    const uint64_t t0=::now_ns();
    for(unsigned i=0;i<100u;i++){
-    IODelay(100);value=dcn_rreg(&gDcn,a);
+    IODelay(100);value=dpvRead(a);
     if(n48dpboot::rule(r,value)){
      const uint32_t us=(uint32_t)((::now_ns()-t0)/1000ull);
      gDpHpdGraceHits++;if(us>gDpHpdGraceMaxUs)gDpHpdGraceMaxUs=us;
@@ -154,7 +157,7 @@ struct DpTransport {
  }
  bool localStable(){
   if(!bootFb||!bootEdid||!gDcn.owner||bootFb->getProvider()!=gDcn.owner->getProvider()||
-     !identityStable()||bootFb->getProperty(amdgpu::dp_edid_key())!=bootEdid)return stopReject(StopProvider);
+     !identityStable()||bootFb->getProperty(dpvEdidKey())!=bootEdid)return stopReject(StopProvider);
   const uint64_t tr=::now_ns();
   for(const auto&r:n48dpboot::stable)if(!rawRule(r))return false;
   prof.ns[5]+=::now_ns()-tr;
@@ -172,7 +175,7 @@ struct DpTransport {
   // Properties are immutable startup exports of the actual same-PCI provider.
   // No ROM mapping/config write and no EDID probe is performed by this step.
   auto*rom=bootFb->copyProperty("AtomBIOS,DiagnosticImage");
-  auto*edid=bootFb->copyProperty(amdgpu::dp_edid_key());
+  auto*edid=bootFb->copyProperty(dpvEdidKey());
   bootRom=OSDynamicCast(OSData,rom);bootEdid=OSDynamicCast(OSData,edid);
   if(rom&&!bootRom)rom->release();if(edid&&!bootEdid)edid->release();
   if(bootRom){
@@ -190,7 +193,7 @@ struct DpTransport {
  }
  bool fail() {
   faulted=true;
-  if(touched){phy.poisoned=true;gHdmiDmState.poisoned=true;scanDpHoldFault(generation);}
+  if(touched){phy.poisoned=true;gHdmiDmState.poisoned=true;dpprod::scanDpHoldFault(generation);}
   return false;
  }
  bool mutation() {
@@ -198,7 +201,7 @@ struct DpTransport {
   if(!touched){
    // Mark retention before the first attempted MMIO or ring-memory write.
    touched=true;
-   if(!scanDpHoldMarkMutation(generation))return stopFailure(StopMarkScan);
+   if(!dpprod::scanDpHoldMarkMutation(generation))return stopFailure(StopMarkScan);
    if(!hdmiLeaseMutating(token))return stopFailure(StopMarkLease);
   }
   return true;
@@ -228,7 +231,11 @@ struct DpTransport {
  bool readAbs(uint32_t a,uint32_t&v){
   if(!guard())return fail();
   if(a>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,a);
-  v=dcn_rreg(&gDcn,a);
+  // `a` is in the engine's frame; the view (off = identity) names the register and the word the hardware really has.
+  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopReadRange,a);   // two connector exchanges must never stack
+  const uint32_t h=n48view::hw_addr(gDpView,a);
+  if(h>=gDcn.dev->rmmioSize/4)return stopFailure(StopReadRange,h);
+  v=n48view::engine_word(gDpView,a,dcn_rreg(&gDcn,h));
   if(v==0xffffffffu)return stopFailure(StopReadAllOnes,a,0,v);
   return guard()?true:fail();
  }
@@ -238,7 +245,9 @@ struct DpTransport {
   if(!dcn41_allow_write(&gDcn.allow,a,v,"dp120-private")){lastWriteAbsReason=2;return stopFailure(StopWriteAllow,a,v);}
   if(!mutation()){lastWriteAbsReason=3;return stopFailure(StopMutation,a,v);}
   if(a<gDcn.seg[2]||!auxReg(a-gDcn.seg[2],true))nonAuxWriteAttempted=true;
-  lastWriteAbsIssued=true;amdgpu::WREG32(*gDcn.dev,a,v);
+  if(gDpView.on&&amdgpu::gPortSwap.on)return stopFailure(StopWriteAllow,a,v);   // two connector exchanges must never stack
+  // The allow list and the engine's contract are in the engine's frame (`a`); the hardware gets the view's register and word.
+  lastWriteAbsIssued=true;amdgpu::WREG32(*gDcn.dev,n48view::hw_addr(gDpView,a),n48view::hw_word(gDpView,a,v));
   if(!guard()){lastWriteAbsReason=4;return fail();}
   return true;
  }
@@ -605,7 +614,7 @@ struct DpTransport {
  void logAuxDiag(const char*where){
   const auto&x=link.aux;
   uint32_t ctl=0xffffffffu,mask=0xffffffffu;
-  if(gDcn.dev){ctl=dcn_rreg(&gDcn,gDcn.seg[2]+n48dpboot::kAuxCtrl5);mask=dcn_rreg(&gDcn,gDcn.seg[2]+n48dpboot::kDdc2Mask);}
+  if(gDcn.dev){ctl=dpvRead(gDcn.seg[2]+n48dpboot::kAuxCtrl5);mask=dpvRead(gDcn.seg[2]+n48dpboot::kDdc2Mask);}
   N48LOG("DP aux diag (%s): poisoned=%u first=%u fail_stage=%u fail_status=0x%08x fail_reply=%u held=%u; last %s 0x%05x len %u attempts %u class %u stage %u status 0x%08x reply %u",
    where,(unsigned)x.poisoned,(unsigned)x.first_error,x.fail_stage,x.fail_status,(unsigned)x.fail_reply,(unsigned)x.engine_held,
    x.last_write?"write":"read",x.last_address,x.last_size,x.last_attempts,(unsigned)x.last_class,x.stage,x.status,(unsigned)x.reply);

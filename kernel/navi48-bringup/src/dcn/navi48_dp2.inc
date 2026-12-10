@@ -25,9 +25,10 @@ uint32_t gRateMode = 1u;     // what the second display is verified to scan: 1 =
 uint32_t gSinkMask = n48dp2m::kMaskAll, gSinkState = 0, gSwapWant = 0, gSwapBefore = 0, gFakeSink = 0;
 // 877 (H-B): the main display's move to another connector (navi48_mainmove.inc). gMainHp: the watcher acts by itself (ops MAINHPON / MAINHPOFF; off at boot in this build);
 // gMainMoves: moves done; gMainMoveDead: a move stopped after it had changed something (no further move in this boot).
-uint32_t gMainHp = 0, gMainMoves = 0, gMainMoveDead = 0;
+uint32_t gMainHp = 0, gMainMoves = 0, gMainMoveDead = 0, gMainMoveSwitch = 0, gMainMoveDry = 0, gMainMoveObserve = 0, gMainMoveBox = 0;      // gMainMoveSwitch: NVRAM navi48-mainmove=1 was read at the watcher's start (10 Dec 2026)
 struct Ctx;
 bool run_main_move(Ctx &c, uint32_t newReal);
+void mm_crumb(const char *text); void mm_trace_boot(); void mm_box_start(); extern volatile uint32_t gMmBoxStarted; n48mm::Why mm_verdict(uint32_t newReal);      // 10 Dec 2026: one step of a main move, written to a file and flushed before it is taken (navi48_mainmove.inc): it survives a freeze
 bool hp_sense(uint32_t real);
 uint8_t gFakeEdid[256];
 uint8_t gEdidBoot[128]; uint32_t gEdidBootValid = 0;   // the base block read at the first `up` (a relink says whether the same monitor came back)
@@ -756,9 +757,15 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
     if (magic != N48DP2_MAGIC) return 1;
     if (op >= N48DP2_OP_MODEL60 && op <= N48DP2_OP_MODEL165) { dp2ModelRun(op - N48DP2_OP_MODEL60 + 1u, out); return 0; }      // 868: arithmetic only: no flag, no register
     if (op == N48DP2_OP_FAKEOFF || op == N48DP2_OP_FAKEON) { dp2e::gFakeSink = op == N48DP2_OP_FAKEON ? 1u : 0u; N48LOG("DP2 live swap test: the next relink treats the display as %s", dp2e::gFakeSink ? "ANOTHER one (base block, another serial, no extension)" : "itself"); report_regs(out); out->us = us_now() - t0; return 0; }
-    if (op == N48DP2_OP_MAINHPOFF || op == N48DP2_OP_MAINHPON) { dp2e::gMainHp = 0u;      // 878: WITHDRAWN. The live move of 877 froze the machine on its first hardware trial (12 Nov 2026): the watcher can no longer be armed.
-        N48LOG("DP main move: withdrawn in 878 (op %u ignored); the watcher stays off", op); report_regs(out); out->us = us_now() - t0; return 0; }
+    // 878 withdrew the live move of 877 (it froze the machine on its first hardware trial, 12 Nov 2026; the cause was never found). 10 Dec 2026: it
+    // is back for TRIALS behind NVRAM navi48-mainmove=1 (read once at the watcher's start), with a trace file of every step (mm_crumb). The ops
+    // only pause / resume the watcher of a boot that has the switch; without the switch they are ignored as in 878.
+    if (op == N48DP2_OP_MAINHPOFF || op == N48DP2_OP_MAINHPON) {
+        if (dp2e::gMainMoveSwitch) dp2e::gMainHp = op == N48DP2_OP_MAINHPON ? 1u : 0u; else dp2e::gMainHp = 0u;
+        N48LOG("DP main move: op %u: the watcher is %s%s", op, dp2e::gMainHp ? "ARMED" : "off", dp2e::gMainMoveSwitch ? "" : " (NVRAM navi48-mainmove is not 1: the op is ignored)"); report_regs(out); out->us = us_now() - t0; return 0; }
     if (op == N48DP2_OP_HPOFF || op == N48DP2_OP_HPON) { dp2HotplugPause(op == N48DP2_OP_HPOFF); report_regs(out); out->us = us_now() - t0; return 0; }
+    // Stage 5: the 4K engine has this link (high rate on pipes 1 + 3, or in a round): nothing of this engine may run on it. Asked again later.
+    if (dp2EngineOwnsLink()) { out->rc = N48DP2_BUSY; out->reason = 3; report_regs(out); out->us = us_now() - t0; return 0; }
     if (op >= N48DP2_OP_RATE60 && op <= N48DP2_OP_RATE165) { dp2RateSet(op - N48DP2_OP_RATE60 + 1u, 0u, out); return 0; }   // 864 (S2b): takes both flags itself
     if (op > N48DP2_OP_MODE_BASE && op <= N48DP2_OP_MODE_BASE + 16u) { dp2RateSet(op - N48DP2_OP_MODE_BASE, 0u, out); return 0; }      // 869: any id of the mode table
     if (__atomic_exchange_n(&dp2e::gBusy, 1u, __ATOMIC_ACQ_REL)) { out->rc = N48DP2_BUSY; out->reason = 1; return 0; }
@@ -857,7 +864,7 @@ uint32_t dp2x(uint32_t op, uint64_t magic, struct ::Navi48Dp2Report *out, amdgpu
     else if (op > N48DP2_OP_HDMIRATE_BASE && op <= N48DP2_OP_LAST) ok = run_hdmi_rate(*c, op - N48DP2_OP_HDMIRATE_BASE);      // hp3: the HDMI row's rate
     else if (op == N48DP2_OP_UNLINK) ok = run_unlink(*c);
     else if (op >= N48DP2_OP_RELINK0 && op <= N48DP2_OP_RELINK2) ok = run_relink(*c, op - N48DP2_OP_RELINK0);
-    else if (op >= N48DP2_OP_MAINMOVE0 && op <= N48DP2_OP_MAINMOVE2) ok = stop(*c, N48DP2_LAYOUT, 79u, 0, op, 0);      // 878: the live move of 877 is WITHDRAWN (it froze the machine); run_main_move is not reachable
+    else if (op >= N48DP2_OP_MAINMOVE0 && op <= N48DP2_OP_MAINMOVE2) ok = dp2e::gMainMoveSwitch ? run_main_move(*c, op - N48DP2_OP_MAINMOVE0) : stop(*c, N48DP2_LAYOUT, 79u, 0, op, 0);      // 878: the live move of 877 is WITHDRAWN (it froze the machine); run_main_move is not reachable
     else if (op == N48DP2_OP_DOWN) { ok = preconditions(*c, false) && run_down(*c); dp2e::gUp = 0; dp2e::gLinkLive = 0; dp2e::gLinkKhz = 0; }
     else { out->rc = N48DP2_BAD_ARG; }
     if (ok) out->rc = N48DP2_OK;

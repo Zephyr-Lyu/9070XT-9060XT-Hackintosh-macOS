@@ -419,6 +419,20 @@ bool navi48_dp_frame_copy(uint64_t src,uint64_t dst,uint64_t bytes,uint64_t nonc
  }else out->status=n48dpsnapcopy::Spent;
  IOLockUnlock(l);return ok;
 }
+bool navi48_dp2_freeze_copy(uint64_t src,uint64_t dst,uint64_t deadlineNs,Navi48DpSnapshotCopyReport*out){
+ if(!out)return false;*out={src,dst,n48dpsnapcopy::ImageBytes,0,0,n48dpsnapcopy::NoContext,0,0};
+ IOLock*l=dp_frame_copy_lock();if(!l)return false;
+ if(!IOLockTryLock(l)){out->status=n48dpsnapcopy::Busy;return false;}
+ bool ok=false;
+ if(!gDpFrameCopyPoisoned&&gDpFrameCopyFence<UINT32_MAX-1u&&gDpFrameCopyNonce<UINT64_MAX){
+  const uint64_t nonce=gDpFrameCopyNonce+1u;
+  gDpFrameCopy={};gDpFrameCopy.nextFence=gDpFrameCopyFence;
+  ok=dp_copy_locked_run(gDpFrameCopy,true,src,dst,n48dpsnapcopy::ImageBytes,nonce,deadlineNs,out);
+  gDpFrameCopyFence=gDpFrameCopy.nextFence;
+  if(out->attempted){gDpFrameCopyNonce=nonce;if(!ok)gDpFrameCopyPoisoned=true;}
+ }else out->status=n48dpsnapcopy::Spent;
+ IOLockUnlock(l);return ok;
+}
 
 // roadmap-4k160 E12b: SDMA copy self-test (see Navi48DpSnapshotCopy.h). Own copy State, own buffers.
 static n48dpsnapcopy::State gDpCopySelfTest;

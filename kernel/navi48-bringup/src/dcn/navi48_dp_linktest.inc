@@ -26,6 +26,7 @@ bool dplt_closing() { return __atomic_load_n(&gTrialClosing, __ATOMIC_ACQUIRE) !
 // claim hardwareReady. The later owned snapshot and disabled-engine capture
 // remain mandatory; no lease, pause, firmware or register write occurs here.
 bool dplt_cursor_ready() {
+ if(dpprod::second())return true;   // stage 5: the second display's pointer is its own hardware cursor (navi48_dp2_cursor.inc, 4d), not the engine's
  if(!gDcn.owner)return false;
  auto*pci=gDcn.owner->getProvider();if(!pci)return false;
  uint32_t mode=0;
@@ -56,9 +57,14 @@ bool dplt_cursor_ready() {
  if(fb)fb->release();
  return ready;
 }
+// `off` is in the engine's frame (pipe 0, connector 1): with the engine view on (option 4) the register and word are the 4K's
+// (n48view, gDpView); off, the identity. Never on together with the connector exchange (gPortSwap): then the read refuses.
 uint32_t dplt_rd2(uint32_t off) {
  if (!gDcn.dev || gDcn.seg[2] + off >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
- return dcn_rreg(&gDcn, gDcn.seg[2] + off);
+ if (gDpView.on && amdgpu::gPortSwap.on) return 0xffffffffu;
+ const uint32_t h = n48view::hw_addr(gDpView, gDcn.seg[2] + off);
+ if (h >= gDcn.dev->rmmioSize / 4) return 0xffffffffu;
+ return n48view::engine_word(gDpView, gDcn.seg[2] + off, dcn_rreg(&gDcn, h));
 }
 bool dplt_profile_read(void *, uint32_t off, uint32_t *v) { *v = dplt_rd2(off); return *v != 0xffffffffu; }
 // DIG1 the DP SST path of OTG0 (the dp60-kayit.py dig1_ok rule).
@@ -136,8 +142,8 @@ struct DpLinkTest {
   sink = dscCheck = 0xffffffffu; mainBefore = mainAfter = hdmiBefore = hdmiAfter = 0; windowUs = measuredAtNs = 0;
  }
  static bool owned(void *p) { auto &t = *static_cast<DpLinkTest *>(p); return !dplt_closing() && amdgpu::dal_hdmi_owned(t.lease) &&
-   amdgpu::n1c_dp_pause_drained(t.producerRef,t.producerToken) && t.framebuffer.healthy() &&
-   t.snapshotPrepared && amdgpu::n1c_dp_snapshot_healthy(t.producerRef,t.producerToken,t.privateFrame); }
+   dpprod::n1c_dp_pause_drained(t.producerRef,t.producerToken) && t.framebuffer.healthy() &&
+   t.snapshotPrepared && dpprod::n1c_dp_snapshot_healthy(t.producerRef,t.producerToken,t.privateFrame); }
  static bool stageOk(void *p, dcn41_dp_modeset_stage st) {
   auto &t = *static_cast<DpLinkTest *>(p);
   return (st == DCN41_DP_MS_BLANK && !t.clockPhase) || amdgpu::dal_dp_clock_held(t.lease);
@@ -147,6 +153,8 @@ struct DpLinkTest {
  }
  // The scanned main allocation: HUBP0's settled address and its known size (console or a registered slot), under the scan lock.
  bool surface() {
+  // Stage 5: the second display's engine scans instance 1's surface A, judged by the take-back (sxEngineTakeBack, n48eprod::surface).
+  if (dpprod::second()) { mc = dpprod::surfaceA(); bytes = dpprod::allocA(); return mc != 0u && bytes >= 3840ull * 2160ull * 4ull; }
   IOLock *lk = gScan.lock; if (!lk) return false;
   IOLockLock(lk);
   uint64_t cur=0,early=0;bool pending=true;
@@ -200,7 +208,7 @@ struct DpLinkTest {
   if(step==n48dpboot::PadClear){
    const uint32_t a=gDcn.seg[2]+n48dpboot::kAuxCtrl5;
    if(!dcn41_allow_write(&gDcn.allow,a,want,"dp120-aux-pad")){N48LOG("DP120 route refused before pause: allowlist denied AUX_CTRL_5 0x%x",a);return false;}
-   amdgpu::WREG32(*gDcn.dev,a,want);
+   if(!dpvWrite(a,want))return false;   // stage 5: through the view (the 4K's pad), as the read above
    const uint32_t back=dplt_rd2(n48dpboot::kAuxCtrl5);
    N48LOG("DP120 AUX pad 2: DDC_PAD2_I2CMODE 1 -> 0 (AUX_CTRL_5 0x%08x -> 0x%08x, read back 0x%08x)",ctl,want,back);
    if(back!=want)return false;
@@ -214,7 +222,7 @@ struct DpLinkTest {
   const auto readSeg=[](void*,unsigned seg,uint32_t o,uint32_t*v){
    if(seg<1||seg>3||!gDcn.dev)return false;
    const uint64_t a=(uint64_t)gDcn.seg[seg]+o;if(a>=gDcn.dev->rmmioSize/4)return false;
-   *v=dcn_rreg(&gDcn,(uint32_t)a);return *v!=0xffffffffu;};
+   *v=dpvRead((uint32_t)a);return *v!=0xffffffffu;};   // stage 5: the profile's rows are the engine's
   if(roundMode&&targetHz==160){
    // 827: every failing row is looked at; only the two rows that say "pipe 3 was never used" may fail.
    dcn41_dp_ms_precheck rows[8]{};
@@ -253,7 +261,7 @@ struct DpLinkTest {
    if(!(off==0x16cf||off==0x16d0||off==0x16d1||off==0x16d4)||!gDcn.dev)return false;
    const uint32_t a=gDcn.seg[2]+off;
    if(!dcn41_allow_write(&gDcn.allow,a,v,"dp120-aux-probe"))return false;
-   amdgpu::WREG32(*gDcn.dev,a,v);return true;
+   return dpvWrite(a,v);   // stage 5: the same AUX engine the reads above see
   }
   static bool ok(void*){return gDcn.dev&&gDcn.armed&&!dplt_closing();}
   static void wait(void*,uint32_t us){IODelay(us);}
@@ -324,7 +332,7 @@ struct DpLinkTest {
   // Reject a known missing cursor before the mutation mark or producer pause.
   // The plan can be stale, so query the actual provider again for GO.
   if(!dplt_cursor_ready()){N48LOG("DP120 preflight refused: cursor image ingress unavailable; producer not paused");return false;}
-  const IOReturn ownerRc=amdgpu::n1c_dp_pause_owner(gen,&producerRef,&producerToken);
+  const IOReturn ownerRc=dpprod::n1c_dp_pause_owner(gen,&producerRef,&producerToken);
   if(ownerRc!=kIOReturnSuccess){N48LOG("DP120 preflight refused: producer-owner rc 0x%x generation %u",(unsigned)ownerRc,gen);return false;}
   if(!hdmiLeaseClose(lease)){N48LOG("DP120 preflight refused: HDMI reservation close generation %u",gen);return false;}
   const uint64_t drain = now_us() + 200000ull;
@@ -344,7 +352,7 @@ struct DpLinkTest {
   mutationMarked=true;
   // Reserve teardown/restore protection without blocking normal main status
   // or already-planned presentation. REQUESTED and ACK must precede the hold.
-  return hdmiLeaseMutating(lease)&&scanDpPauseReserve(gen,lease);
+  return hdmiLeaseMutating(lease)&&dpprod::scanDpPauseReserve(gen,lease);
  }
  bool quiesceFail(n48dplt::QuiesceStep step,uint64_t end,uint32_t detail=0) {
   if(!quiesceStep){
@@ -356,7 +364,7 @@ struct DpLinkTest {
    // Snapshot CPU-owned protocol state once after failure. No gate mutation,
    // firmware query, MMIO access, retry or change to drain admission.
    amdgpu::N1cDpPauseDiag d{};
-   const bool captured=amdgpu::n1c_dp_pause_diagnose(producerRef,producerToken,&d);
+   const bool captured=dpprod::n1c_dp_pause_diagnose(producerRef,producerToken,&d);
    N48LOG("DP120 quiesce producer: captured %u phase %u fault %u mask 0x%x generation %llu live %u request %llu drain-request %llu drain-seq %llu emitted %llu retired %llu",
     captured,d.phase,d.fault,d.mask,(unsigned long long)d.generation,d.liveGeneration,
     (unsigned long long)d.request,(unsigned long long)d.drainRequest,
@@ -372,13 +380,13 @@ struct DpLinkTest {
   if(!mutationMarked||now_us()>=end||dplt_closing())return quiesceFail(n48dplt::QuiesceEntry,end);
   pauseRequested=true;
   n48dp_msg requested{};
-  IOReturn rc=amdgpu::n1c_dp_pause_request(producerRef,&producerToken,end*1000ull,&requested);
+  IOReturn rc=dpprod::n1c_dp_pause_request(producerRef,&producerToken,end*1000ull,&requested);
   if(rc!=kIOReturnSuccess)return quiesceFail(n48dplt::QuiescePauseRequest,end,(uint32_t)rc);
   producerToken=requested;
   bool drained=false;
   for(unsigned n=0;n<500&&now_us()<end&&!dplt_closing();++n){
    ++quiescePolls;
-   if(amdgpu::n1c_dp_pause_drained(producerRef,producerToken)){drained=true;break;}
+   if(dpprod::n1c_dp_pause_drained(producerRef,producerToken)){drained=true;break;}
    IOSleep(1); // no native/scan/producer lock held while waiting for completion
   }
   if(!drained)return quiesceFail(n48dplt::QuiescePauseDrain,end);
@@ -389,19 +397,19 @@ struct DpLinkTest {
   const uint64_t settleEnd=end-settleStart>100000ull?settleStart+100000ull:end;
   while(now_us()<settleEnd&&!dplt_closing()){
    bool pendingOnly=false;
-   if(!amdgpu::n1c_dp_pause_drained(producerRef,producerToken))return quiesceFail(n48dplt::QuiescePauseDrain,end);
-   if(scanDpHoldBegin(gen,lease,&pendingOnly,roundMode)){holdTaken=true;break;}   // 827: a round re-takes the returned hold
+   if(!dpprod::n1c_dp_pause_drained(producerRef,producerToken))return quiesceFail(n48dplt::QuiescePauseDrain,end);
+   if(dpprod::scanDpHoldBegin(gen,lease,&pendingOnly,roundMode)){holdTaken=true;break;}   // 827: a round re-takes the returned hold
    if(!pendingOnly)return quiesceFail(n48dplt::QuiesceHoldBegin,end);
    IOSleep(1);
   }
   if(!holdTaken)return quiesceFail(n48dplt::QuiesceHoldBegin,end);
-  if(!scanDpHoldMarkMutation(gen))return quiesceFail(n48dplt::QuiesceHoldMark,end);
+  if(!dpprod::scanDpHoldMarkMutation(gen))return quiesceFail(n48dplt::QuiesceHoldMark,end);
   if(navi48_legacy_scanout_mapping_issued())return quiesceFail(n48dplt::QuiesceLegacyMapping,end);
   if(!surface())return quiesceFail(n48dplt::QuiesceSurface,end);
-  rc=amdgpu::n1c_dp_snapshot_prepare(producerRef,producerToken,mc,15360,3840,2160,&privateFrame);
+  rc=dpprod::n1c_dp_snapshot_prepare(producerRef,producerToken,mc,15360,3840,2160,&privateFrame);
   if(rc!=kIOReturnSuccess)return quiesceFail(n48dplt::QuiesceSnapshot,end,(uint32_t)rc);
   snapshotPrepared=true;
-  rc=amdgpu::n1c_dp_frame_prepare(producerRef,producerToken,privateFrame,&framePool);
+  rc=dpprod::n1c_dp_frame_prepare(producerRef,producerToken,privateFrame,&framePool);
   if(rc!=kIOReturnSuccess)return quiesceFail(n48dplt::QuiesceFramePool,end,(uint32_t)rc);
   if(!(roundMode?framebuffer.beginRound(framePool.range,3,gen,lease,end):framebuffer.beginRanges(framePool.range,3,gen,lease,end)))
    return quiesceFail(n48dplt::QuiesceFramebufferBegin,end);
@@ -409,7 +417,7 @@ struct DpLinkTest {
   for(unsigned i=0;i<3;++i)if(!framebuffer.contains(framePool.range[i].mc,framePool.range[i].bytes))return quiesceFail(n48dplt::QuiesceFrameRange,end,i);
   if(!framebuffer.contains(privateFrame.range.mc,privateFrame.range.bytes))return quiesceFail(n48dplt::QuiesceSnapshotRange,end);
   if(now_us()>=end)return quiesceFail(n48dplt::QuiesceCursorDeadline,end);
-  if(!gDpCursor.prepare(framebuffer,producerRef,producerToken,lease,gen))return quiesceFail(n48dplt::QuiesceCursorPrepare,end);
+  if(!dpprod::second()&&!gDpCursor.prepare(framebuffer,producerRef,producerToken,lease,gen))return quiesceFail(n48dplt::QuiesceCursorPrepare,end);
   if(now_us()>=end||dplt_closing())return quiesceFail(n48dplt::QuiesceCompletion,end);
   return true;
  }
@@ -437,9 +445,10 @@ struct DpLinkTest {
   if(!clock_admission()||clockPolicy!=n48dpclock::Ready||now_us()>=end||dplt_closing())return refuse("admission",(uint32_t)clockPolicy);
   // The source remains fenced and native Submit remains held until activation.
   // The destination has no client handle, GPU mapping or CPU descriptor.
-  {const IOReturn rc=amdgpu::n1c_dp_snapshot_mark_copy(producerRef,producerToken,privateFrame);
+  {const IOReturn rc=dpprod::n1c_dp_snapshot_mark_copy(producerRef,producerToken,privateFrame);
    if(rc!=kIOReturnSuccess)return refuse("mark-copy",(uint32_t)rc);}
-  {const uint64_t t0=now_us();
+  // 4c: the second display's engine scans instance 1's surface A itself: no private copy (the producer's snapshot IS A).
+  if(!dpprod::second()){const uint64_t t0=now_us();
    const bool copied=navi48_dp_snapshot_copy(privateFrame.sourceMC,privateFrame.range.mc,privateFrame.imageBytes,
                              privateFrame.copyNonce,end*1000ull,&copyReport);
    N48LOG("DP capture copy: ok %u status %u attempted %u completed %u fence %u bytes %llu src %#llx dst %#llx elapsed_us %llu nonce %llu",
@@ -447,7 +456,7 @@ struct DpLinkTest {
     (unsigned long long)copyReport.bytes,(unsigned long long)copyReport.sourceMc,(unsigned long long)copyReport.destMc,
     (unsigned long long)(now_us()-t0),(unsigned long long)copyReport.nonce);
    if(!copied)return refuse("sdma-copy",copyReport.status);}
-  {const IOReturn rc=amdgpu::n1c_dp_snapshot_seal(producerRef,producerToken,privateFrame,copyReport);
+  {const IOReturn rc=dpprod::n1c_dp_snapshot_seal(producerRef,producerToken,privateFrame,copyReport);
    if(rc!=kIOReturnSuccess)return refuse("seal",(uint32_t)rc);}
   mc=privateFrame.range.mc;bytes=privateFrame.range.bytes;
   if(!framebuffer.contains(mc,bytes))return refuse("range",0);
@@ -495,7 +504,7 @@ struct DpLinkTest {
  bool blank(uint64_t end) {
   // The full original register snapshot was captured before this cursor write.
   // Its old image must retire before BLANK/ODM changes pipe0's topology.
-  if(now_us()>=end||!clock_held()||(targetHz!=160&&!gDpCursor.disable())||now_us()>=end||abort())return false;
+  if(now_us()>=end||!clock_held()||(targetHz!=160&&!dpprod::second()&&!gDpCursor.disable())||now_us()>=end||abort())return false;
   return gDpTransport.runMode(DCN41_DP_MS_BLANK);
  }
  bool link_stop(uint64_t) { return gDpTransport.stopMain(); }
@@ -524,7 +533,7 @@ struct DpLinkTest {
   pairStep=step;pairRc=rc;
   if(pairLogged)return false;
   pairLogged=true;
-  const uint64_t now=now_us();uint32_t sd[5];scanDpPairDiag(gen,lease,sd);
+  const uint64_t now=now_us();uint32_t sd[5];dpprod::scanDpPairDiag(gen,lease,sd);
   const auto&m=gDpTransport.modes;
   N48LOG("DP pair diag: step %u rc %d iter %u pairstate %u; t0 %llu now %llu end %llu measuredAgo_us %llu; closing %u abort %u",
    step,rc,pairIter,pairLastState,(unsigned long long)pairT0,(unsigned long long)now,(unsigned long long)end,
@@ -542,19 +551,19 @@ struct DpLinkTest {
   if(!snapshotPrepared)return pairFail(2,0,end);
   if(!framebuffer.healthy())return pairFail(3,0,end);
   if(!gDpTransport.pairReady())return pairFail(4,0,end);
-  {const IOReturn rc=amdgpu::n1c_dp_snapshot_activate(producerRef,producerToken,privateFrame,lease);
+  {const IOReturn rc=dpprod::n1c_dp_snapshot_activate(producerRef,producerToken,privateFrame,lease);
    snapshotActive=rc==kIOReturnSuccess;
    if(!snapshotActive)return pairFail(5,(int)rc,end);}
   uint64_t privateMC[3];for(unsigned i=0;i<3;++i)privateMC[i]=framePool.range[i].mc;
-  if(!scanDpPrivatePrepare(gen,lease,privateMC,framePool.initialSlot))return pairFail(6,0,end);
+  if(!dpprod::scanDpPrivatePrepare(gen,lease,privateMC,framePool.initialSlot))return pairFail(6,0,end);
   // 828: the pair activation below opens HDMI presentation again after several seconds behind the closed gate; the stamp is
   // refreshed before (see dp160DesktopHdmi) as well as in producer_resume.
   dpltHdmiTouch();
   bool pair=false;
   for(unsigned n=0;n<100&&now_us()<end&&!dplt_closing();++n){
    pairIter=n;
-   if(scanDpPrivateActivate(gen,lease)){pair=true;break;}
-   pairLastState=scanDpPairState(gen,lease);
+   if(dpprod::scanDpPrivateActivate(gen,lease)){pair=true;break;}
+   pairLastState=dpprod::scanDpPairState(gen,lease);
    if(pairLastState!=2u)return pairFail(7,0,end);
    IOSleep(1);
   }
@@ -564,9 +573,9 @@ struct DpLinkTest {
   const uint32_t da=(mainAfter-mainBefore)&0xffffffu,db=(hdmiAfter-hdmiBefore)&0xffffffu;
   if(!(targetHz==160?framebuffer.publish160(measuredAtNs,windowUs,da,db):framebuffer.publish120(measuredAtNs,windowUs,da,db)))return pairFail(9,0,end);
   if(now_us()>=end)return pairFail(10,0,end);
-  if(!gDpCursor.activate())return pairFail(11,0,end);
+  if(!dpprod::second()&&!gDpCursor.activate())return pairFail(11,0,end);   // 4c: no engine cursor on the second display yet (4d)
   if(now_us()>=end||abort())return pairFail(12,0,end);
-  {const IOReturn rc=amdgpu::n1c_dp_frame_activate(producerRef,producerToken,framePool,lease);
+  {const IOReturn rc=dpprod::n1c_dp_frame_activate(producerRef,producerToken,framePool,lease);
    movingActive=rc==kIOReturnSuccess;
    if(!movingActive)return pairFail(13,(int)rc,end);}
   if(now_us()>=end)return pairFail(14,0,end);
@@ -576,12 +585,12 @@ struct DpLinkTest {
   // Kernel ACK remains held. Typed STATUS activates only the new staging-copy
   // producer; the old ScanPresent path never regains private-buffer authority.
   // roadmap-4k160 788: same checks and order as before; the first failing one is logged (read-only evidence).
-  const bool frameOk=movingActive&&amdgpu::n1c_dp_frame_healthy(producerRef,producerToken,framePool);
+  const bool frameOk=movingActive&&dpprod::n1c_dp_frame_healthy(producerRef,producerToken,framePool);
   // scanDpPrivateActivate already opened presentation admission while
   // retaining the same lease. Reopening would reject an otherwise valid pair.
   const bool owner=frameOk&&gHdmiLease.presentation_owner(lease);
   if(!frameOk||!owner){
-   uint32_t sd[5];scanDpPairDiag(gen,lease,sd);
+   uint32_t sd[5];dpprod::scanDpPairDiag(gen,lease,sd);
    N48LOG("DP producer diag: moving %u frame healthy %u presentation owner %u; scan flags 0x%x first %u stage %u q 0x%x; fb poll 0x%x",
     (unsigned)movingActive,(unsigned)frameOk,(unsigned)owner,sd[0],sd[1],sd[2],sd[3],framebuffer.pollBits());
    return false;
@@ -669,7 +678,7 @@ uint32_t dp120LinkTest(uint32_t op, uint64_t magic, Navi48Dp120Report *out) {
    // A failure can precede acquisition of the actual main hold. The sticky
    // reservation must then stop legacy restore/teardown and later presentation
    // too, including an outer coordinator deadline/abort before quiesce ran.
-   if(r!=n48dpco::kOk&&gDpLt.mutationMarked)scanDpHoldFault(gDpLt.gen);
+   if(r!=n48dpco::kOk&&gDpLt.mutationMarked)dpprod::scanDpHoldFault(gDpLt.gen);
    cleanup = n48dplt::cleanup_after(gDpLt.leaseTaken, touched, gDpLt.live);
    // The one shot is spent only once something was attempted (AUX / MMIO / firmware / SMU message); an untouched refusal can be retried.
    if (touched || gDpLt.clock.attempted) __atomic_store_n(&gDpLtRan, 1u, __ATOMIC_RELEASE);
@@ -686,7 +695,7 @@ uint32_t dp120LinkTest(uint32_t op, uint64_t magic, Navi48Dp120Report *out) {
    } else if (cleanup == n48dplt::CleanupCancel) {
     bool undone = true;
     if (gDpLt.begun) undone = gDpTransport.cancelUnwritten() && undone;
-    if (gDpLt.holdTaken) undone = scanDpHoldCancelUnwritten(gDpLt.gen) && undone;
+    if (gDpLt.holdTaken) undone = dpprod::scanDpHoldCancelUnwritten(gDpLt.gen) && undone;
     undone = hdmiLeaseCancel(gDpLt.lease) && undone;
     if (undone && !gDpLt.clock.attempted) {
      // Nothing reached the hardware: a fresh transport and owner (field by field - no multi-KiB temporary on the kernel stack).
@@ -702,7 +711,7 @@ uint32_t dp120LinkTest(uint32_t op, uint64_t magic, Navi48Dp120Report *out) {
    } else if (cleanup == n48dplt::CleanupOpenHdmi && !gDpLt.live) {
     // Present alone cannot preserve HDMI if the native render barrier is still
     // held. An incomplete migration must never reopen raw writes to the old main.
-    const bool safe=gDpLt.snapshotActive&&amdgpu::n1c_dp_snapshot_healthy(gDpLt.producerRef,gDpLt.producerToken,gDpLt.privateFrame);
+    const bool safe=gDpLt.snapshotActive&&dpprod::n1c_dp_snapshot_healthy(gDpLt.producerRef,gDpLt.producerToken,gDpLt.privateFrame);
     const bool open=safe&&gHdmiLease.open_present(gDpLt.lease);
     if(open)dpltHdmiTouch();
     N48LOG("DP 4K120 link test: failure retained; private main active %u, HDMI rendering/presents admitted %u; no rollback",safe,open);

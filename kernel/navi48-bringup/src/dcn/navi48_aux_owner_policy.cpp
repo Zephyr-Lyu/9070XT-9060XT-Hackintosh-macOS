@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include "../Navi48AuxOwner.h"
 namespace n48auxowner_private {
-#include "../../../../fb/src/i2cowner.hpp"
+#include "../../../../framebuffer/rdna4fb/src/i2cowner.hpp"
 }
 namespace n48auxowner {
 bool validatePhase(const Request&q){return n48auxowner_private::I2cOwner::valid(q);}

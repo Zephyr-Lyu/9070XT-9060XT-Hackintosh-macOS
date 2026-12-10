@@ -99,7 +99,7 @@ bool table(void*p,uint64_t mc,const uint32_t*w,uint32_t n){auto&b=*static_cast<B
  return kr==kIOReturnSuccess;
 }
 }
-Code prepare(amdgpu::BringupContext&ctx,const uint8_t*data,size_t bytes,Report&r) {
+Code prepare(amdgpu::BringupContext&ctx,const uint8_t*data,size_t bytes,Report&r,bool keepWorkspace) {
  using namespace amdgpu;using namespace n48vcn;
  r.test.phase=2;
  if(!current(nullptr)||!pinned.ready||pinned.context!=reinterpret_cast<uintptr_t>(&ctx)||!ctx.dev)return Code::Owner;
@@ -152,9 +152,18 @@ Code prepare(amdgpu::BringupContext&ctx,const uint8_t*data,size_t bytes,Report&r
  r.firmware|=2;resource.tmr=tmr;resource.tmrQualified=true;
  // No earlier attempt can still reference these areas: a failed attempt
  // quarantines the state; a successful one required verified stop.
+ // 10 Dec (0.1.145): a restart under KEPT decoder sessions (after a proven stop for a display change) leaves the workspace
+ // (areas[0]: the firmware's stack, its 512 KiB context and fw_shared) as the stopped firmware left it. The firmware keeps every
+ // session's state there: Linux never clears it between a power gate and the next start (the idle gate of vcn_v5_0_0.c with a
+ // paused video), and its sessions go on. 0.1.144 cleared it and replayed the CREATE message: the first picture after that
+ // (an inter picture for a session the firmware had just been told was new) never returned (card 10 Dec: stage 5, fence not
+ // written after 1.1 s, UVD_STATUS 0x26, the stop afterwards not proven). The ring and the register table are cleared as before.
  Backend b{d,p,r};
- for(const auto&a:areas)for(uint64_t off=0;off<a.size;off+=sizeof zero)
-  if(!copy(b,a.gpu_va+off,zero,sizeof zero))return Code::Resources;
+ for(unsigned i=0;i<sizeof areas/sizeof areas[0];++i){
+  const auto&a=areas[i];if(keepWorkspace&&i==0u)continue;
+  for(uint64_t off=0;off<a.size;off+=sizeof zero)
+   if(!copy(b,a.gpu_va+off,zero,sizeof zero))return Code::Resources;
+ }
  if(!flush(&b))return Code::Resources;
  resource.workspaceZeroed=true;
  return Code::Ok;

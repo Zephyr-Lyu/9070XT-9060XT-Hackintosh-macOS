@@ -227,6 +227,32 @@ uint32_t dal_dp_s3_rest_floors(DeviceContext &dev,char *note,size_t cap) {
         rc,d.arg,d.resp,d.refuse,p.arg,p.resp,p.refuse,done,polls,before[0],before[1],before[2],before[3],after[0],after[1],after[2],after[3]);
     return rc;
 }
+// Role swap: the controller's boot rest clocks = what PMFW gave for the rest floors (n48shared::Controller::boot_rebase). No message.
+bool dal_dp_shared_clock_boot_rebase(DeviceContext &dev,uint32_t dcnSegment1,char *note,size_t cap) {
+    if(note&&cap)note[0]=0;
+    n48shared::Snapshot s{};
+    // No round has bound the controller yet (binding.dcnSegment1 is 0): the caller's segment, the same read-only accessors.
+    const n48shared::Registers r{&dev,dcnSegment1,dev.rmmioSize/4,s3RawOwned,s3RawRead,s3RawWrite};
+    const bool rd=dcnSegment1&&r.valid()&&r.snapshot(s);
+    const bool ok=rd&&gSharedClock.control.boot_rebase(s);
+    if(note)snprintf(note,cap,"read %u rebased %u: disp %u dpp %u (did %u/%u, dentist agree %u) dcf %u",(unsigned)rd,(unsigned)ok,
+        s.clock.dispKhz,s.clock.dppKhz,s.clock.dispDid,s.clock.dppDid,(unsigned)s.clock.dentAgree,s.dcfKHz);
+    return ok;
+}
+// Stage 6 (the 4K as the second display beside a foreign main display): the foreign owner's raised floors are the controller's rest clocks
+// (n48shared::Controller::boot_rebase_external). No message, no register write.
+bool dal_dp_shared_clock_boot_rebase_external(DeviceContext &dev,uint32_t dcnSegment1,char *note,size_t cap) {
+    if(note&&cap)note[0]=0;
+    n48shared::Snapshot s{};
+    const n48shared::Registers r{&dev,dcnSegment1,dev.rmmioSize/4,s3RawOwned,s3RawRead,s3RawWrite};
+    const bool rd=dcnSegment1&&r.valid()&&r.snapshot(s);
+    const bool ok=rd&&gSharedClock.control.boot_rebase_external(s,dal_dp_dcf750_armed());
+    if(note)snprintf(note,cap,"read %u rebased %u: disp %u dpp %u (did %u/%u, dentist agree %u chg %u, vco %u) dcf %u (750 allowed %u) dpref %u dtb %u known %x enabled %x dto %08x %08x %08x %08x",
+        (unsigned)rd,(unsigned)ok,s.clock.dispKhz,s.clock.dppKhz,s.clock.dispDid,s.clock.dppDid,(unsigned)s.clock.dentAgree,(unsigned)s.clock.chgDone,s.clock.vcoKhz,
+        s.dcfKHz,(unsigned)dal_dp_dcf750_armed(),s.dprefKHz,s.dtbKHz,s.knownMask,s.enabledMask,s.dto[0],s.dto[1],s.dto[2],s.dto[3]);
+    return ok;
+}
+bool dal_dp_shared_clock_rest_ok(uint32_t khz) {return gSharedClock.control.rest_ok(khz);}
 // The last snapshot the controller read (log only).
 void dal_dp_shared_clock_last_text(char *t,size_t cap) {
     if(!t||!cap)return;

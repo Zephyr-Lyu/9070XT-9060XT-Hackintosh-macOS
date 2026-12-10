@@ -48,4 +48,9 @@ bool n48_log_overflowed(void);
 // bytes still held; reports the running totals of consumed and of dropped-while-full bytes.
 uint32_t n48_log_consume(uint32_t upTo, uint64_t *consumedTotal, uint64_t *droppedTotal);
 
+// 10 Dec 2026 (the "black box" of a main-display move trial): while the tap is on, every line is ALSO copied, with the uptime in ms in front,
+// into a small side buffer that a recorder thread takes and writes to a file at once (dcn/navi48_mainmove.inc). Off: one load per line.
+void n48_log_tap(bool on);
+uint32_t n48_log_tap_take(void *dst, uint32_t max);   // copies and removes at most `max` bytes (whole buffer or nothing more); returns the bytes
+
 } // namespace amdgpu

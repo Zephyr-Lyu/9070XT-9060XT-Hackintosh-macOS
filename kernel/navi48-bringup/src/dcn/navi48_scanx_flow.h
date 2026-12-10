@@ -52,7 +52,27 @@ struct XDesc {
     uint32_t regVmFault, regOtgFrame, regOtgUpdLock, regOdmGlobal, regOtgControl;
     const char *killName;         // the bundle's kill file for this instance (documentation; the bundle polls it)
     const char *name;
+    // Option 4, stage 3: the PAIRED mode (the 4K at 120 / 144 / 160 Hz as the second display: ODM 2:1, OTG1 drives HUBP1 = the left half and
+    // HUBP3 = the right half, both scanning the SAME surface). Off for every existing descriptor (the defaults below); desc_paired() builds it.
+    // The partner's registers (p*) are the same registers of the partner HUBP. A paired write is staged under OTG<otgInst>'s group update lock
+    // (E::group_lock / group_unlock: an environment without them can never write a paired descriptor), both halves read back, then one unlock.
+    bool paired = false;
+    uint32_t pInst = 0u;
+    uint32_t pSurfConfig = 0u, pTiling = 0u, pViewStart = 0u, pViewDim = 0u, pHubpCntl = 0u, pPitch = 0u, pVmid = 0u, pAddr = 0u, pAddrHigh = 0u,
+             pSurfControl = 0u, pFlipControl = 0u, pEarlyLo = 0u, pEarlyHi = 0u;
 };
+constexpr uint32_t kHubpStride = 0xdcu;      // HUBP / HUBPREQ register stride between instances (dcn_4_1_0_offset.h; tests/pipeswap)
+// The paired descriptor of `d` with HUBP `partner` as the right half (the same plane registers, `partner - d.otgInst` HUBPs further on). `w`
+// stays the WHOLE surface width (each half shows w / 2). The 4K as the second display: desc_paired(kDescMonA, 3).
+constexpr XDesc desc_paired(const XDesc &d, uint32_t partner) {
+    XDesc r = d;
+    const uint32_t k = (partner - d.otgInst) * kHubpStride;
+    r.paired = true; r.pInst = partner;
+    r.pSurfConfig = d.regSurfConfig + k; r.pTiling = d.regTiling + k; r.pViewStart = d.regViewStart + k; r.pViewDim = d.regViewDim + k;
+    r.pHubpCntl = d.regHubpCntl + k; r.pPitch = d.regPitch + k; r.pVmid = d.regVmid + k; r.pAddr = d.regAddr + k; r.pAddrHigh = d.regAddrHigh + k;
+    r.pSurfControl = d.regSurfControl + k; r.pFlipControl = d.regFlipControl + k; r.pEarlyLo = d.regEarlyLo + k; r.pEarlyHi = d.regEarlyHi + k;
+    return r;
+}
 // the monitor B: exactly 0.0.661's constants (the update-lock register is N48D2_OTG2_OTG_MASTER_UPDATE_LOCK = 0x5149; the frame count register is the other one; the stray comment 0.0.661 carried on the lock-mask line is NOT copied)
 inline constexpr XDesc kDescMonB = {
     2u, 2u, 1u, 0x20u, 1920u, 1080u, 1920u, 0x77Fu, 8294400ull, 8323072ull,
@@ -106,7 +126,7 @@ constexpr uint32_t kFlipPendingMask = 0x100u;              // DCSURF_FLIP_CONTRO
 constexpr uint32_t kFlipTypeMask    = 0x2u;                // DCSURF_FLIP_CONTROL.SURFACE_FLIP_TYPE
 constexpr uint64_t kMc48            = 0x0000FFFFFFFFFFFFull;
 // THE write allowlist, by register AND instance: this instance's address HIGH / LOW and nothing else (the glue's wr judges it again; the DCN allowlist is range-coarse, so this is the only per-instance guard).
-constexpr bool write_reg_ok(const XDesc &d, uint32_t abs) { return abs == d.regAddrHigh || abs == d.regAddr; }
+constexpr bool write_reg_ok(const XDesc &d, uint32_t abs) { return abs == d.regAddrHigh || abs == d.regAddr || (d.paired && (abs == d.pAddrHigh || abs == d.pAddr)); }
 
 // ---- the state --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 struct Excl { uint32_t n; uint64_t lo[kMaxExcl], bytes[kMaxExcl]; };   // ranges a new slot must not overlap (the DP console and slots, the other display's pair and slots): a snapshot the glue took BEFORE the lock
@@ -147,6 +167,11 @@ inline void reset(ScanX &x) { char *p = reinterpret_cast<char *>(&x); for (unsig
 enum WMode : uint32_t { kModePresent = 1, kModeRestore = 2 };
 // The whole 64-bit address is judged (the disp2 guard judges the two halves separately, which would admit a mixed address). present: a registered slot of THIS table, never A, never B;
 // restore: exactly A. Both: 48-bit, the same HIGH dword as A (a flip never changes HIGH), 64 KiB aligned. HIGH first, then LOW. false = nothing (or only HIGH, with the SAME value as before) reached the card.
+// The paired mode's group lock (OTG<otgInst>'s master update lock over both HUBPs). An environment without it has no paired write.
+template<class E> inline auto group_lock(E&e,const XDesc&d,int)->decltype(e.group_lock(d.otgInst)){return e.group_lock(d.otgInst);}
+template<class E> inline bool group_lock(E&,const XDesc&,long){return false;}
+template<class E> inline auto group_unlock(E&e,const XDesc&d,int)->decltype(e.group_unlock(d.otgInst)){return e.group_unlock(d.otgInst);}
+template<class E> inline bool group_unlock(E&,const XDesc&,long){return false;}
 template <class E>
 inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) {
     bool ok = x.descInst == d.inst;                              // The state was acquired through THIS descriptor (a state / descriptor mix-up writes nothing)
@@ -156,6 +181,18 @@ inline bool write_addr(E &e, const XDesc &d, ScanX &x, uint64_t mc, WMode mode) 
     else ok = false;
     if (ok && ((mc >> 48) != 0ull || (mc >> 32) != (x.bufA >> 32) || (mc & 0xFFFFull) != 0ull)) ok = false;
     if (!ok) { x.writeRefused++; e.note("scanx: writer REFUSED %#llx (mode %u): not an address this mode may write", (unsigned long long)mc, (unsigned)mode); return false; }
+    if (d.paired) {
+        // Both halves change in ONE frame or not at all: stage both under the group lock, prove both, then the single unlock. A failure after the
+        // lock leaves it HELD (the display keeps its last whole frame instead of tearing); the caller's restore of A takes the lock again.
+        if (!group_lock(e, d, 0)) { x.writeFailed++; e.note("scanx: %s: the group update lock of OTG%u was not taken: nothing written", d.name, (unsigned)d.otgInst); return false; }
+        if (!e.wr(d.regAddrHigh, (uint32_t)(mc >> 32)) || !e.wr(d.regAddr, (uint32_t)mc) ||
+            !e.wr(d.pAddrHigh, (uint32_t)(mc >> 32)) || !e.wr(d.pAddr, (uint32_t)mc)) { x.writeFailed++; return false; }
+        const uint64_t l = ((uint64_t)e.rd(d.regAddrHigh) << 32) | e.rd(d.regAddr), r = ((uint64_t)e.rd(d.pAddrHigh) << 32) | e.rd(d.pAddr);
+        if (l != mc || r != mc) { x.writeFailed++; e.note("scanx: %s: readback %#llx / %#llx is not %#llx: the group lock stays held", d.name, (unsigned long long)l, (unsigned long long)r, (unsigned long long)mc); return false; }
+        if (!group_unlock(e, d, 0)) { x.writeFailed++; return false; }
+        x.lastWritten = mc;
+        return true;
+    }
     if (!e.wr(d.regAddrHigh, (uint32_t)(mc >> 32))) { x.writeFailed++; return false; }
     if (!e.wr(d.regAddr, (uint32_t)mc)) { x.writeFailed++; return false; }
     x.lastWritten = mc;
@@ -167,17 +204,35 @@ struct Geom { uint32_t w, h, pitchPx, fmt, sw; bool dcc; };
 template <class E> inline void read_geom(E &e, const XDesc &d, Geom *g) {
     const uint32_t dim = e.rd(d.regViewDim), pitch = e.rd(d.regPitch), cfg = e.rd(d.regSurfConfig), tile = e.rd(d.regTiling), ctl = e.rd(d.regSurfControl);
     g->w = dim & 0xFFFFu; g->h = (dim >> 16) & 0xFFFFu; g->pitchPx = (pitch & 0xFFFFu) + 1u; g->fmt = cfg & 0x7Fu; g->sw = tile & 0x1Fu; g->dcc = (ctl & 0x2u) != 0u;
+    if (!d.paired) return;
+    // Paired: the plane is the two halves side by side. The right half must show the same surface the same way, start where the left half ends
+    // and be as tall; then the plane is left width + right width wide. Anything else reads as width 0 (never a good geometry).
+    const uint32_t pdim = e.rd(d.pViewDim), pst = e.rd(d.pViewStart);
+    if (e.rd(d.pPitch) != pitch || e.rd(d.pSurfConfig) != cfg || e.rd(d.pTiling) != tile || e.rd(d.pSurfControl) != ctl ||
+        ((pdim >> 16) & 0xFFFFu) != g->h || pst != (dim & 0xFFFFu) || dim == 0xFFFFFFFFu || pdim == 0xFFFFFFFFu) { g->w = 0u; return; }
+    g->w += pdim & 0xFFFFu;
 }
 inline bool geom_good(const ScanX &x, const Geom &g) {
     return n48scan::geom_check(g.w, g.h, g.pitchPx, g.fmt, g.sw, g.dcc) == n48scan::kGeomOk && g.w == x.width && g.h == x.height && g.pitchPx == x.pitchPx;
 }
 // EARLIEST_INUSE (48 bits) and the programmed address and the pending bit; false when a read was dead.
-template <class E> inline bool read_plane(E &e, const XDesc &d, uint64_t *programmed, uint64_t *early, bool *pend) {
+// Paired: `early2` receives the right half's EARLIEST_INUSE (single: the same as `early`). While the halves disagree (one latched, or one still
+// fetching the old surface) the plane reads PENDING and `programmed` / `early` are the left half's: nothing settles until both agree.
+template <class E> inline bool read_plane(E &e, const XDesc &d, uint64_t *programmed, uint64_t *early, bool *pend, uint64_t *early2 = nullptr) {
     const uint32_t pl = e.rd(d.regAddr), ph = e.rd(d.regAddrHigh), el = e.rd(d.regEarlyLo), eh = e.rd(d.regEarlyHi), fc = e.rd(d.regFlipControl);
     *programmed = (((uint64_t)ph << 32) | pl) & kMc48;
     *early = (((uint64_t)(eh & 0xFFFFu) << 32) | el) & kMc48;
     *pend = (fc & kFlipPendingMask) != 0u;
-    return !(pl == 0xFFFFFFFFu && ph == 0xFFFFFFFFu) && el != 0xFFFFFFFFu && fc != 0xFFFFFFFFu;
+    if (early2) *early2 = *early;
+    bool ok = !(pl == 0xFFFFFFFFu && ph == 0xFFFFFFFFu) && el != 0xFFFFFFFFu && fc != 0xFFFFFFFFu;
+    if (d.paired) {
+        const uint32_t ql = e.rd(d.pAddr), qh = e.rd(d.pAddrHigh), fl = e.rd(d.pEarlyLo), fh = e.rd(d.pEarlyHi), qc = e.rd(d.pFlipControl);
+        const uint64_t q = (((uint64_t)qh << 32) | ql) & kMc48, f = (((uint64_t)(fh & 0xFFFFu) << 32) | fl) & kMc48;
+        if (early2) *early2 = f;
+        if ((qc & kFlipPendingMask) != 0u || q != *programmed || f != *early) *pend = true;
+        ok = ok && !(ql == 0xFFFFFFFFu && qh == 0xFFFFFFFFu) && fl != 0xFFFFFFFFu && qc != 0xFFFFFFFFu;
+    }
+    return ok;
 }
 template <class E> inline uint64_t frame_now(E &e, const XDesc &d, ScanX &x) {
     const uint32_t raw = e.rd(d.regOtgFrame);
@@ -196,7 +251,13 @@ template <class E> inline bool poll_locked(E &e, const XDesc &d, ScanX &x) {
     if (!x.tbl.pendActive) return false;
     const uint32_t fcr = e.rd(d.regFlipControl);
     if (fcr == 0xFFFFFFFFu) return false;                       // a dead read is "still pending", never a latch
-    if (!n48scan::latch_observe(x.tbl, (fcr & kFlipPendingMask) != 0u, fcNow)) return false;
+    bool pending = (fcr & kFlipPendingMask) != 0u;
+    if (d.paired) {                                              // paired: latched only when BOTH halves took it (one write under one lock: one frame)
+        const uint32_t pf = e.rd(d.pFlipControl);
+        if (pf == 0xFFFFFFFFu) return false;
+        pending = pending || (pf & kFlipPendingMask) != 0u;
+    }
+    if (!n48scan::latch_observe(x.tbl, pending, fcNow)) return false;
     const uint64_t t = e.now_ns();
     if (x.firstLatchNs == 0ull) x.firstLatchNs = t;
     x.lastLatchNs = t;
@@ -228,6 +289,7 @@ inline uint32_t acquire(E &e, const XDesc &d, ScanX &x, uint64_t out[2]) {
     e.sleep_ms(kCountWaitMs);                                    // the OTG must COUNT: judged over a real interval, with the lock dropped
     e.lock();
     uint32_t rc = kOk;
+    uint32_t whyReg = 0u, whyVal = 0u;                           // the register a refusal was judged on (log only)
     do {
         if (x.acquired || x.restoring) { x.lastAcquireWhy = kWhyBusy; rc = kBusy; break; }
         if (e.d2_stage() != N48D2_PL_HELD || e.d2_mc(0) != A || e.d2_mc(1) != B) { x.lastAcquireWhy = kWhyStage; rc = kNotReady; break; }
@@ -235,10 +297,18 @@ inline uint32_t acquire(E &e, const XDesc &d, ScanX &x, uint64_t out[2]) {
         if (fc0 == 0xFFFFFFFFu || fc1 == 0xFFFFFFFFu || ((fc0 ^ fc1) & kFcMask) == 0u) { x.lastAcquireWhy = kWhyNotCounting; rc = kNotReady; break; }
         Geom gm; read_geom(e, d, &gm);
         const uint32_t dim = e.rd(d.regViewDim), pitch = e.rd(d.regPitch), cfg = e.rd(d.regSurfConfig), tile = e.rd(d.regTiling), ctl = e.rd(d.regSurfControl);
-        if (dim != (d.w | (d.h << 16)) || pitch != d.pitchReg || cfg != kFmtArgb8888 || (tile & 0x1Fu) != 0u || ctl != 0u ||
+        const uint32_t halfW = d.paired ? d.w / 2u : d.w;          // paired: each half shows half the surface (read_geom judged the right half's match)
+        if (dim != (halfW | (d.h << 16)) || pitch != d.pitchReg || cfg != kFmtArgb8888 || (tile & 0x1Fu) != 0u || ctl != 0u || gm.w != d.w ||
             geom_check(gm.w, gm.h, gm.pitchPx, gm.fmt, gm.sw, gm.dcc) != kGeomOk) { x.lastAcquireWhy = kWhyGeometry; rc = kUnsupported; break; }
         const uint32_t vmid = e.rd(d.regVmid), fcr = e.rd(d.regFlipControl), vps = e.rd(d.regViewStart);
         if (!restore_exact(vmid & 0xFu, (ctl & 0x1u) != 0u, (fcr & kFlipTypeMask) >> 1, vps)) { x.lastAcquireWhy = kWhyRestoreExact; rc = kUnsupported; break; }
+        if (d.paired) {                                          // the right half: the same VMID / flip type / no surface update lock (its start is halfW, judged by read_geom)
+            const uint32_t pv = e.rd(d.pVmid), pf = e.rd(d.pFlipControl);
+            if (pv == 0xFFFFFFFFu || pf == 0xFFFFFFFFu || !restore_exact(pv & 0xFu, (ctl & 0x1u) != 0u, (pf & kFlipTypeMask) >> 1, 0u) || (pf & kFlipUpdLockMask) != 0u) {
+                x.lastAcquireWhy = kWhyRestoreExact; rc = kUnsupported; break; }
+            const uint32_t ph = e.rd(d.pHubpCntl);
+            if ((ph & N48D2_HUBP_UNDERFLOW_MASK) != 0u || (ph & N48D2_HUBP_BLANK_EN_MASK) != 0u || ((ph >> 4) & 0xFu) != d.otgInst) { x.lastAcquireWhy = kWhyHubp; whyReg = d.pHubpCntl; whyVal = ph; rc = kNotReady; break; }
+        }
         uint64_t prog = 0, early = 0; bool pend = true;
         const bool rd = read_plane(e, d, &prog, &early, &pend);
         if (!rd) { x.lastAcquireWhy = kWhyDead; rc = kNotReady; break; }
@@ -246,7 +316,7 @@ inline uint32_t acquire(E &e, const XDesc &d, ScanX &x, uint64_t out[2]) {
         if (pend) { x.lastAcquireWhy = kWhyPending; rc = kBusy; break; }
         if ((fcr & kFlipUpdLockMask) != 0u || (e.rd(d.regOtgUpdLock) & 0x101u) != 0u) { x.lastAcquireWhy = kWhyUpdateLock; rc = kBusy; break; }   // S3: the surface update lock and this OTG's master update lock must both be clear (READS only)
         const uint32_t hc = e.rd(d.regHubpCntl);
-        if ((hc & N48D2_HUBP_UNDERFLOW_MASK) != 0u || (hc & N48D2_HUBP_BLANK_EN_MASK) != 0u || ((hc >> 4) & 0xFu) != d.otgInst) { x.lastAcquireWhy = kWhyHubp; rc = kNotReady; break; }
+        if ((hc & N48D2_HUBP_UNDERFLOW_MASK) != 0u || (hc & N48D2_HUBP_BLANK_EN_MASK) != 0u || ((hc >> 4) & 0xFu) != d.otgInst) { x.lastAcquireWhy = kWhyHubp; whyReg = d.regHubpCntl; whyVal = hc; rc = kNotReady; break; }
         if (e.rd(d.regVmFault) != 0u) { x.lastAcquireWhy = kWhyVmFault; rc = kNotReady; break; }
         // all preconditions hold: take the plane (still no write)
         x.bufA = A; x.bufB = B; x.haveConsole = true;
@@ -267,7 +337,7 @@ inline uint32_t acquire(E &e, const XDesc &d, ScanX &x, uint64_t out[2]) {
         e.note("scanx: ACQUIRED(%s) gen %u: instance %u plane %ux%u pitch %u px, console (A) %#llx, B %#llx, frame %llu (OTG%u counted %u -> %u)", d.name, x.gen, (unsigned)d.inst, (unsigned)d.w, (unsigned)d.h, (unsigned)d.pitchPx,
                (unsigned long long)A, (unsigned long long)B, (unsigned long long)x.fc.v, (unsigned)d.otgInst, fc0 & kFcMask, fc1 & kFcMask);
     } while (false);
-    if (rc != kOk) { x.acquireRefused++; e.note("scanx: Acquire(%s) refused (reason %u, status %#x): nothing was written", d.name, (unsigned)x.lastAcquireWhy, (unsigned)rc); }
+    if (rc != kOk) { x.acquireRefused++; e.note("scanx: Acquire(%s) refused (reason %u, status %#x; register %#x = %#x): nothing was written", d.name, (unsigned)x.lastAcquireWhy, (unsigned)rc, (unsigned)whyReg, (unsigned)whyVal); }
     e.unlock();
     return rc;
 }
@@ -335,11 +405,11 @@ inline uint32_t present(E &e, const XDesc &d, ScanX &x, uint64_t slotId, uint64_
             x.geomRefused++; x.refused++; rc = kNotReady; break; }
         (void)poll_locked(e, d, x);                                  // resolve the previous Present first: a latch not seen yet is not "replaced"
         if (!x.tbl.s[k].used) { rc = kNotFound; break; }
-        uint64_t prog = 0, early = 0; bool pend = true;
-        const bool rd = read_plane(e, d, &prog, &early, &pend);
+        uint64_t prog = 0, early = 0, early2 = 0; bool pend = true;
+        const bool rd = read_plane(e, d, &prog, &early, &pend, &early2);
         if (!rd) { x.refused++; rc = kNotReady; break; }
-        // the new refusal: a slot that is pending, or that the hardware is still fetching (this instance's EARLIEST_INUSE == slot.mc), is never programmed again
-        if ((x.tbl.pendActive && x.tbl.pendSlot == k) || early == x.tbl.s[k].mc) { x.reuseInuseRefused++; x.refused++; rc = kBusy; break; }
+        // the new refusal: a slot that is pending, or that the hardware is still fetching (this instance's EARLIEST_INUSE == slot.mc; paired: either half's), is never programmed again
+        if ((x.tbl.pendActive && x.tbl.pendSlot == k) || early == x.tbl.s[k].mc || early2 == x.tbl.s[k].mc) { x.reuseInuseRefused++; x.refused++; rc = kBusy; break; }
         const Table saved = x.tbl;
         const uint64_t fcNow = frame_now(e, d, x);
         const uint64_t id = x.presentSeq + 1ull;
@@ -496,7 +566,11 @@ inline bool watchdog_step(E &e, const XDesc &d, ScanX &x, uint32_t myGen) {
     Geom gm; read_geom(e, d, &gm);
     // S3: what made the restore EXACT at Acquire (VMID 0, FLIP_TYPE 0, TMZ 0, viewport start 0) is judged again every round: any change -> restore A (READS only)
     const uint32_t wv = e.rd(d.regVmid), wf = e.rd(d.regFlipControl), wc = e.rd(d.regSurfControl), ws = e.rd(d.regViewStart);
-    const bool exactBad = wv == 0xFFFFFFFFu || wf == 0xFFFFFFFFu || !n48scan::restore_exact(wv & 0xFu, (wc & 0x1u) != 0u, (wf & kFlipTypeMask) >> 1, ws);
+    bool exactBad = wv == 0xFFFFFFFFu || wf == 0xFFFFFFFFu || !n48scan::restore_exact(wv & 0xFu, (wc & 0x1u) != 0u, (wf & kFlipTypeMask) >> 1, ws);
+    if (d.paired) {                                              // the right half too (its start is judged by geom_good through read_geom)
+        const uint32_t pv = e.rd(d.pVmid), pf = e.rd(d.pFlipControl);
+        exactBad = exactBad || pv == 0xFFFFFFFFu || pf == 0xFFFFFFFFu || !n48scan::restore_exact(pv & 0xFu, (wc & 0x1u) != 0u, (pf & kFlipTypeMask) >> 1, 0u);
+    }
     const char *why = nullptr;
     if (x.wantRestore) why = x.wantWhy ? x.wantWhy : "requested";
     else if (!geom_good(x, gm)) why = "live plane geometry changed";
@@ -527,8 +601,8 @@ inline uint32_t bo_gone(E &e, const XDesc &d, ScanX &x, uint32_t pinMask, uint32
     uint32_t rc = 0u;
     if (!x.acquired && x.gen == pinGen && x.restoreFailed) rc = 2u;
     if (x.acquired && x.gen == pinGen) {
-        uint64_t prog = 0, early = 0; bool pend = true;
-        const bool ok = !x.restoring && read_plane(e, d, &prog, &early, &pend);
+        uint64_t prog = 0, early = 0, early2 = 0; bool pend = true;
+        const bool ok = !x.restoring && read_plane(e, d, &prog, &early, &pend, &early2) && early2 == early;   // paired halves that disagree: no verdict (fail safe)
         const UnpinPlan plan = unpin_plan(x.tbl, (uint8_t)pinMask, alwaysFull || x.restoring, early, ok);
         full = plan.fullRelease;
         if (!full) {

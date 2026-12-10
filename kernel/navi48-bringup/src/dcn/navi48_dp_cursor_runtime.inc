@@ -43,15 +43,18 @@ struct DpCursorRuntime {
   auto&s=*static_cast<DpCursorRuntime*>(v);
   if(!out||!guard(v)||!dcn41_dp_cursor_mask(seg,off,false)||seg>=DCN41_NUM_SEGS)return false;
   const uint64_t a=(uint64_t)gDcn.seg[seg]+off;if(a>=gDcn.dev->rmmioSize/4)return false;
-  *out=dcn_rreg(&gDcn,(uint32_t)a);return *out!=UINT32_MAX&&!s.failed;
+  // The engine's frame -> the hardware's (option 4: HUBP0 / CM_CUR0 / OTG0 are the 4K's HUBP1 / CM_CUR1 / OTG1 with the view on; identity off).
+  if(gDpView.on&&amdgpu::gPortSwap.on)return false;
+  const uint32_t h=n48view::hw_addr(gDpView,(uint32_t)a);if(h>=gDcn.dev->rmmioSize/4)return false;
+  *out=n48view::engine_word(gDpView,(uint32_t)a,dcn_rreg(&gDcn,h));return *out!=UINT32_MAX&&!s.failed;
  }
  static bool write(void*v,uint32_t seg,uint32_t off,uint32_t value){
   auto&s=*static_cast<DpCursorRuntime*>(v);uint32_t before=0;
   const uint32_t mask=dcn41_dp_cursor_mask(seg,off,true),ro=dcn41_dp_cursor_status_mask(seg,off);
   if(!mask||!gScan.dpHold.touched||!read(v,seg,off,&before)||((before^value)&~(mask|ro))||(value&ro))return false;
-  const uint32_t a=gDcn.seg[seg]+off;
-  if(!dcn41_allow_write(&gDcn.allow,a,value,"dp120-cursor")||!guard(v))return false;
-  s.hw.mutation_attempted=true;amdgpu::WREG32(*gDcn.dev,a,value);return guard(v);
+  const uint32_t e=gDcn.seg[seg]+off,a=n48view::hw_addr(gDpView,e),hv=n48view::hw_word(gDpView,e,value);   // read() refused a stacked exchange
+  if(!dcn41_allow_write(&gDcn.allow,a,hv,"dp120-cursor")||!guard(v))return false;
+  s.hw.mutation_attempted=true;amdgpu::WREG32(*gDcn.dev,a,hv);return guard(v);
  }
  static void delay(void*,uint32_t us){IODelay(us);}
  // why: 1 provider / producer 2 hardware state 3 pull or ownership 4 split 5 upload 6 move or submit 7 generation 8 disable 9 retire 10 activate
@@ -63,7 +66,7 @@ struct DpCursorRuntime {
   failed=true;active=false;hw.state=5;
   if(gScan.lock){IOLockLock(gScan.lock);scan_pair_fault_locked(n48dppair::Fault::Readback);IOLockUnlock(gScan.lock);}
   n48dp_msg q=token,out{};q.fault=N48DP_F_GPU_UNKNOWN;
-  (void)amdgpu::n1c_dp_pause_control(ref,N48DP_FAULT,&q,&out,gDcn.owner);
+  (void)dpprod::n1c_dp_pause_control(ref,N48DP_FAULT,&q,&out,gDcn.owner);
   return false;
  }
  bool validSource()const{
@@ -90,7 +93,7 @@ struct DpCursorRuntime {
   provider=&fb;ref=r;token=t;lease=l;generation=gen;
   bool ok=fb.cursorSnapshot(&snapshot)&&validSource();
   if(ok)source=snapshot.source;
-  ok=ok&&amdgpu::n1c_dp_cursor_prepare(ref,token,&storage)==kIOReturnSuccess&&pull();
+  ok=ok&&dpprod::n1c_dp_cursor_prepare(ref,token,&storage)==kIOReturnSuccess&&pull();
   uint64_t mc[4]{};for(unsigned i=0;i<4;i++)mc[i]=storage.range.mc+(uint64_t)i*65536u;
   if(ok){
    dcn41_dp_cursor_io io{this,read,write,guard,delay};
@@ -131,7 +134,7 @@ struct DpCursorRuntime {
  // mutation accounting, before main BLANK/STOP/ODM. Reads precede any write.
  bool disable(){
   if(!lock||!prepared||failed)return false;IOLockLock(lock);
-  bool ok=provider->healthy()&&amdgpu::n1c_dp_pause_drained(ref,token);
+  bool ok=provider->healthy()&&dpprod::n1c_dp_pause_drained(ref,token);
   if(ok){IOLockLock(gScan.lock);ok=dcn41_dp_cursor_disable_old(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);}
   for(unsigned i=0;ok&&hw.state!=3&&i<251;i++){
    IOSleep(1);IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);ok=hw.state!=5;
@@ -143,7 +146,7 @@ struct DpCursorRuntime {
   // Close the asynchronous ticker before waiting. Keep all four image pins.
   active=false;
   bool ok=provider&&provider->healthy()&&
-   amdgpu::n1c_dp_frame_return_owned(ref,token)&&::now_ns()/1000u<endUs;
+   dpprod::n1c_dp_frame_return_owned(ref,token)&&::now_ns()/1000u<endUs;
   for(unsigned n=0;ok&&hw.state==4&&n<251;n++){
    IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);
    ok=hw.state!=5&&::now_ns()/1000u<endUs;
@@ -153,7 +156,7 @@ struct DpCursorRuntime {
   if(ok){IOLockLock(gScan.lock);ok=dcn41_dp_cursor_disable_private(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);}
   for(unsigned n=0;ok&&hw.state==6&&n<251;n++){
    IOSleep(1);
-   ok=::now_ns()/1000u<endUs&&provider->healthy()&&amdgpu::n1c_dp_frame_return_owned(ref,token);
+   ok=::now_ns()/1000u<endUs&&provider->healthy()&&dpprod::n1c_dp_frame_return_owned(ref,token);
    if(ok){IOLockLock(gScan.lock);(void)dcn41_dp_cursor_poll(&hw,::now_ns()/1000u);IOLockUnlock(gScan.lock);ok=hw.state!=5;}
   }
   ok=ok&&hw.state==7&&::now_ns()/1000u<endUs;
@@ -162,7 +165,7 @@ struct DpCursorRuntime {
  bool step(){ // caller holds cursor lock, no native/scan lock
   ++steps;
   {const uint64_t n=::now_ns();if(n-cmCheckNs>500000000ull){cmCheckNs=n;cursorCmFixMain();}}   // Twice a second, the 4K's CM_BYPASS
-  if(failed||!provider->healthy()||!amdgpu::n1c_dp_pause_drained(ref,token))return fault(1);
+  if(failed||!provider->healthy()||!dpprod::n1c_dp_pause_drained(ref,token))return fault(1);
   IOLockLock(gScan.lock);
   {const uint64_t us=::now_ns()/1000u;   // See cursorLateGrace
    if((hw.state==2u||hw.state==4u||hw.state==6u)&&us>=hw.deadline_us&&hw.last_us&&us>hw.last_us&&us-hw.last_us>100000u&&cursorLateGraceOn()){
@@ -196,7 +199,7 @@ struct DpCursorRuntime {
      dst[y*n48cursor::Side+x]=snapshot.frame.pixels[(y+c.sourceY)*n48cursor::Side+x+c.sourceX];}
    image[i]={storage.range.mc+(uint64_t)(set*2u+i)*65536u,c.x,c.y,c.visible?c.width:1u,c.visible?c.height:1u,c.visible};
   }
-  if(!moveOnly&&!amdgpu::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault(5);
+  if(!moveOnly&&!dpprod::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault(5);
   if(moveOnly)++moves;else ++submits;
   IOLockLock(gScan.lock);
   const bool ok=scan_pair_geometry_locked()&&(moveOnly?

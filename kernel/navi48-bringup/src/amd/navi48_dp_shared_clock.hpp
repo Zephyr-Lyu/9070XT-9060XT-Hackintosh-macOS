@@ -144,6 +144,13 @@ class Controller {
     // roadmap-4k160 827 (D1b-2): the rest clocks a raise starts from. 600000 at boot; a completed return leaves what PMFW gave for
     // the 600 MHz floor (600000 or 620689, restKHz) and the next raise of the same boot must start from exactly that.
     uint32_t baseDispKHz=600000,baseDppKHz=600000;
+    // Option 4, stage 6 (the 4K as the second display beside a foreign main display): the boot's clock floors are ANOTHER owner's
+    // raised floors (720000 / 750000, navi48_foreign_clock.inc), kept for the whole boot because the second display's 4K60 needs them.
+    // They are this controller's rest clocks then: a raise starts from them (its two floor messages ask for what is already there),
+    // and a return / cancellation restores the DTOs only and never lowers a floor (the DTO ratios of the running displays were made
+    // against that reference: the 600 MHz floors would underclock them). Set once, by boot_rebase_external, before any raise.
+    bool extFloor=false;
+    bool rest(uint32_t k) const { return restKHz(k) || (extFloor && (k==720000||k==750000)); }
     // (S3 resume) after a system sleep the card starts cold and no UEFI/VBIOS display init runs: DENTIST_DISPCLK_CNTL keeps its
     // reset dividers (0.1.61: 0x64190064) while the DFS dividers PMFW gave read 0x1e/0x1e (600 MHz). At boot the UEFI init had written
     // DENTIST to match; PMFW rewrites it with every DFS change (boot log: 0x1e7f1e1e -> 0x1e1f1818 -> 0x18791818 on the 720/750 raise).
@@ -299,12 +306,12 @@ class Controller {
         // Restore the original ratios while the reference is still high.
         // Lowering DPP first with the new smaller ratios could underclock HDMI.
         for(unsigned n=0;n<Pipes;n++)if(!setDto(n,saved.dto[n]))return false;
-        if(!restKHz(dppKHz)&&!setFloor(Domain::Dpp,600))return false;
-        if(!restKHz(dispKHz)&&!setFloor(Domain::Disp,600))return false;
+        if(!rest(dppKHz)&&!setFloor(Domain::Dpp,600))return false;
+        if(!rest(dispKHz)&&!setFloor(Domain::Disp,600))return false;
         result.restDispKHz=dispKHz;result.restDppKHz=dppKHz;
         return rested();
     }
-    bool rested(){return restKHz(dispKHz)&&restKHz(dppKHz)&&check(dispKHz,dppKHz);}
+    bool rested(){return rest(dispKHz)&&rest(dppKHz)&&check(dispKHz,dppKHz);}
     bool measured() {
         if (!alive()) return false;
         const bool ok = io.measured60_165(io.ctx, lease, end);
@@ -318,7 +325,7 @@ public:
     // raise's base. Nothing is sent or written here. A cancelled, faulted, held or fresh controller is never re-armed.
     bool rearm_after_restored() {
         if (result.state != State::Restored || result.first != Fault::None || result.cancelAttempted ||
-            !restKHz(result.restDispKHz) || !restKHz(result.restDppKHz) ||
+            !rest(result.restDispKHz) || !rest(result.restDppKHz) ||
             dispKHz != result.restDispKHz || dppKHz != result.restDppKHz) return false;
         baseDispKHz = result.restDispKHz; baseDppKHz = result.restDppKHz;
         result = Report{}; saved = Snapshot{}; expected = Snapshot{};
@@ -341,6 +348,25 @@ public:
             __atomic_store_n(&vcn57DcfKHz, now.dcfKHz, __ATOMIC_RELEASE);
         return true;
     }
+    // Role swap (a boot whose 4K this driver lit, Navi48Bringup roleswap): PMFW answered the 600 MHz floors with 600000 or 620689 like
+    // after a resume; the first raise of the boot starts from what it gave. Only before any raise (Fresh), only the two rest values.
+    bool boot_rebase(const Snapshot &now) {
+        if (result.state != State::Fresh || !now.clock.ok || !now.clock.dentAgree || !restKHz(now.clock.dispKhz) || !restKHz(now.clock.dppKhz)) return false;
+        baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz; dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
+        return true;
+    }
+    // Stage 6: the external floors as the base (see extFloor). Only before any raise, only the two raised values, both domains raised.
+    // The snapshot must already pass the raise's own first-snapshot rule (clocks(): PLL, both dividers on the grid, DENTIST agreeing,
+    // DPREF / DTB 720000, the DCF rule; every DTO readable): what a raise would refuse after the mark is refused here, at boot.
+    bool boot_rebase_external(const Snapshot &now, bool dcf750Plan) {
+        const auto raised = [](uint32_t k) { return k == 720000 || k == 750000; };
+        if (result.state != State::Fresh || extFloor || !raised(now.clock.dispKhz) || !raised(now.clock.dppKhz) ||
+            !clocks(now, now.clock.dispKhz, now.clock.dppKhz, dcf750Plan) || now.knownMask != 15) return false;
+        baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz; dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
+        extFloor = true; return true;
+    }
+    bool external_floor() const { return extFloor; }
+    bool rest_ok(uint32_t k) const { return rest(k); }
     bool s3_cold_dentist() const { return s3ColdDentist; }
     const Snapshot &last_read(uint32_t *ok) const { if (ok) *ok = lastReadOk; return lastRead; }
     uint32_t cold_disp_w() const { return coldDispW; }
@@ -476,7 +502,8 @@ public:
         expected = saved;
         prefixKnown=true;
         targetEnabledMask = saved.enabledMask | plan.mainMask;
-        if(!planDtos(720000))return false; // validate all pipe ratios before writing
+        // validate all pipe ratios before writing; from external floors the reference is already there and can only stay or rise
+        if(!planDtos(extFloor?baseDppKHz:720000))return false;
         if (!setFloor(Domain::Disp,720) || !setFloor(Domain::Dpp,720)) return false;
         if(!planDtos(dppKHz))return false; // use the measured DPP reference, not DISP
         for (unsigned n = 0; n < Pipes; ++n)

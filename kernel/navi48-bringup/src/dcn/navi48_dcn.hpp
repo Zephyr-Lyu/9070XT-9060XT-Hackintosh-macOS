@@ -142,6 +142,9 @@ bool scanDpHoldBegin(uint32_t generation, uint32_t leaseToken, bool *pendingOnly
 bool scanDpHoldMarkMutation(uint32_t generation);
 bool scanDpHoldHealthy(uint32_t generation);
 uint32_t coldLightRun(uint32_t level, char *note, size_t cap);   // Navi48_coldlight.inc (levels 3..5 of the cold light)
+uint32_t roleSwapClocks(char *note, size_t cap);
+void roleSwapRoundPrep();
+uint32_t roleSwapLight(uint32_t from, uint32_t to, char *note, size_t cap);   // navi48_coldlight.inc: role swap stage 1 (NVRAM navi48-roleswap=1)
 uint32_t coldLightGoldenRetake();   // Golden copies again after the cold light (navi48_dcn.cpp); bit 0 timing, bit 1 mode trial
 // Kernel-only proof that both frozen ODM halves fetch the private snapshot.
 // pitch is bytes; this does not resume the main producer or perform a flip.
@@ -362,6 +365,13 @@ bool dp2SetConnector(uint32_t real);
 // 869 (S3b): the second display's run-time mode table (built from its EDID with the display model when the link comes up)
 bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out);
 bool dp2ModeOffered(const struct N48DispSnap *s, uint32_t id);
+// Option 4 (4b): the 4K's 120 / 144 / 160 Hz rows of the second display (navi48_dp2_engine_rows.inc). Inert unless dp2EngineTarget().
+bool dp2EngineTarget();
+uint32_t dp2EngineViewBoot(uint32_t port);   // stage 5: the native boot turns the engine's view on (0 = on)
+void dp2EngineSetMaxHz(uint32_t hz);         // the second display's own top rate (its EDID): engine rows above it are not listed
+bool dp2EngineRow(const struct N48DispSnap *s, uint32_t k, struct N48DispMode4 *out);
+int dp2EngineSetMode(const struct N48DispSnap *s, uint32_t mode, uint32_t *now);   // -1 = not the engine's: the old path decides
+bool dp2EngineModeState(uint32_t *now, uint32_t *flags);                           // false = not the engine's
 uint64_t dp2PixHzForRaster(uint32_t hTot, uint32_t vTot);   // 0 = no mode with these totals
 uint32_t dp2Connector();
 void dp2SwapForget();   // 876 (live swap): the user chose a mode: nothing is restored over it later
