@@ -59,6 +59,7 @@ lint:
 	else echo "shellcheck not installed: skipped"; fi; \
 	python3 tools/dev/list-switches.py --check || fail=1; \
 	python3 tools/dev/list-boot-switches.py --check || fail=1; \
+	python3 tools/dev/check-source-size.py --check || fail=1; \
 	python3 tools/dev/check-metal-state.py || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 
