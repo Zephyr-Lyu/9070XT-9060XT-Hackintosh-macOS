@@ -12,7 +12,7 @@
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.3.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.4.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -43,8 +43,8 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 | Area | State |
 |---|---|
 | Desktop | WindowServer on the card (Metal), AMFI and SIP left on (each Mac signs its own Metal bundle) |
-| Displays | DisplayPort 4K at 160 Hz + a second monitor at 165 Hz; modes and rates from the monitor's EDID; HDMI 2.0 up to 165 Hz |
-| Hot-plug | second monitor plugged / unplugged / moved while running, also while a video plays |
+| Displays | DisplayPort 4K at 160 Hz + a second monitor at 165 Hz, whichever of the two is the main display (0.1.4); modes and rates from the monitor's EDID; HDMI 2.0 up to 165 Hz |
+| Hot-plug | second monitor plugged / unplugged / moved while running, also while a video plays; optional (0.1.4, off by default): the 4K main monitor moved to another DisplayPort output while running, see [Settings guide](docs/SETTINGS.md) |
 | Metal | Metal 3 for apps (Metal 4 layer for applications), OpenGL through Apple's GL-on-Metal renderer |
 | WebGL | Google Maps (vector map) in Edge: 3D textures and their mipmaps, MSAA, integer vertex attributes (Navi48Metal 231-234) |
 | Scaled HiDPI | 4K in a scaled mode (e.g. 3008x1692): only finished frames reach the screen (glass sidebars no longer flicker; Navi48Metal 235) |

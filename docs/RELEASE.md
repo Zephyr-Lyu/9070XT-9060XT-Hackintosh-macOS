@@ -56,6 +56,16 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.2" --version 0.1.3 --out /
   --file ../n48-install-root.sh=installer/n48-install-root.sh
 ```
 
+0.1.4 is 0.1.3 with the kernel driver (0.1.159), the framebuffer driver (0.0.61) and the application service of this repository:
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.3" --version 0.1.4 --out /tmp/rel-0.1.4 \
+  --readfirst "READ FIRST 0.1.4.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap Extensions/RDNA4FB.kext=framebuffer/rdna4fb/build/RDNA4FB.kext \
+  --file navi48/apps/apps2.py=services/navi48/apps/apps2.py
+```
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:
@@ -92,6 +102,12 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.2" --version 0.1.3 --out /
    | `Navi48Bringup.kext` 0.1.158 | `kernel/navi48-bringup` (sources split into four files) | SAME FUNCTIONS (5010 / 5010) |
    | `Navi48Metal.bundle` executable 286 | `metal/navi48metal/build.sh` (sources split into 21 files) | same exported (1067) and undefined (431) symbols, ObjC classes (107) and methods (1864), state and constructor order as the 0.1.2 build; functions differ only by inlining across the new file borders |
    | `RDNA4FB.kext`, `Navi48Accel.kext` | as in 0.1.2 | unchanged files; `accel/navi48accel` now writes its real version (0.0.25) into the kmod info, the 0.1.2 binary carries 0.0.17 there (data only) |
+
+   | Binary in 0.1.4 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.159 | `kernel/navi48-bringup` | SAME CODE as the build that ran the card tests of 10 Dec 2026 (only the version in `Info.plist` differs) |
+   | `RDNA4FB.kext` 0.0.61 | `framebuffer/rdna4fb` | SAME CODE as the build that ran those tests |
+   | everything else | as in 0.1.3 | unchanged files |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
    `translator/` and are not compared yet.

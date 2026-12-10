@@ -3,6 +3,44 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.1.4 (2026-12-10)
+
+**The 4K monitor keeps 120 / 144 / 160 Hz as the second display, a second DisplayPort monitor comes up beside any main monitor, and
+cables can be moved while macOS runs** (RX 9070 / 9070 XT; kernel 0.1.159, RDNA4FB 0.0.61, application service). The card's firmware
+makes the monitor on the first occupied DisplayPort output the main display. When that is another monitor, a 4K monitor of the
+reference kind (preferred timing 3840 x 2160 at 533.25 MHz, for example the ASUS XG27UCS) on a later output now lists 120 / 144 / 160 Hz
+there too, at every drawing size (0.1.3: 60 Hz); the rows come from the monitor's own EDID range. A second DisplayPort monitor beside a
+main monitor other than the reference one comes up by itself, at its preferred timing (0.1.3 needed trial switches). Off:
+`sudo nvram navi48-4k2=0` (the 4K stays at 60 Hz there) or `sudo nvram navi48-foreign2=0` (the main monitor alone, as in 0.1.3), then
+restart. Real sleep is not available while the 4K is the second display. **Moving cables:** the second monitor can be moved to another
+DisplayPort output while a video plays (before, a hardware-decoded video could leave every display change refused until a restart);
+the 4K monitor unplugged and plugged into the same output comes back at its rate. **Optional, off by default:** moving the 4K **main**
+monitor to another DisplayPort output while macOS runs: `sudo nvram navi48-mainmove=1`, restart; the picture is back at 160 Hz on the
+new output about 9 seconds after the plug (off again: `sudo nvram -d navi48-mainmove`). Also: the 4K's rate change as the second display
+shows the last frame instead of black (off: boot-arg `navi48-d2freeze=0`) and the second display starts black instead of colour bars.
+**Applications opened right after the start-up get the card** (a 0.1.3 report: Logic Pro opened in the first 2.5 minutes had no
+playhead): the application service gives the driver the previous boot's allow-list as soon as it starts (26 seconds after the start-up
+on the test Mac; the full scan follows as before), and it no longer runs out of file descriptors on a Mac with many applications. Tested on one RX 9070 XT with an ASUS XG27UCS and a
+1080p 165 Hz monitor; limits and what was not tried: [Known issues](docs/KNOWN_ISSUES.md).
+
+**Türkçe:** **4K monitör ikinci ekranken de 120 / 144 / 160 Hz, her ana monitörün yanında ikinci DisplayPort monitör ve bilgisayar
+çalışırken kablo değişimi** (RX 9070 / 9070 XT; kernel 0.1.159, RDNA4FB 0.0.61, uygulama hizmeti). Kartın ürün yazılımı, dolu olan ilk
+DisplayPort çıkışındaki monitörü ana ekran yapar. O başka bir monitörse, sonraki bir çıkıştaki referans türü 4K monitör (tercihli
+zamanlaması 3840 x 2160, 533,25 MHz; örnek: ASUS XG27UCS) artık orada da, her çizim boyutunda 120 / 144 / 160 Hz listeler (0.1.3: 60 Hz);
+satırlar monitörün kendi EDID aralığından gelir. Referans monitör dışındaki bir ana monitörün yanındaki ikinci DisplayPort monitör
+kendiliğinden, tercihli zamanlamasıyla açılır (0.1.3'te deneme anahtarları gerekiyordu). Kapatmak: `sudo nvram navi48-4k2=0` (4K orada
+60 Hz'de kalır) ya da `sudo nvram navi48-foreign2=0` (0.1.3'teki gibi yalnız ana monitör), sonra yeniden başlatın. 4K ikinci ekranken
+gerçek uyku yoktur. **Kablo değişimi:** ikinci monitör, video oynarken de başka bir DisplayPort çıkışına taşınabilir (önceden kartta
+çözülen bir video, yeniden başlatana kadar her ekran değişikliğinin reddedilmesine yol açabiliyordu); 4K monitör çıkarılıp aynı çıkışa
+takılınca hızına geri döner. **İsteğe bağlı, varsayılan kapalı:** 4K **ana** monitörü bilgisayar çalışırken başka bir DisplayPort
+çıkışına taşımak: `sudo nvram navi48-mainmove=1`, yeniden başlatın; kablo takıldıktan yaklaşık 9 saniye sonra görüntü yeni çıkışta
+160 Hz'de geri gelir (kapatmak: `sudo nvram -d navi48-mainmove`). Ayrıca: 4K ikinci ekranken hız değişiminde siyah yerine son kare
+görünür (kapatmak: boot-arg `navi48-d2freeze=0`), ikinci ekran renk şeritleri yerine siyah açılır. **Açılıştan hemen sonra açılan
+uygulamalar ekran kartını alır** (bir 0.1.3 bildirimi: ilk 2,5 dakikada açılan Logic Pro'da oynatma çizgisi yoktu): uygulama hizmeti,
+başlar başlamaz önceki açılışın izin listesini sürücüye verir (deneme Mac'inde açılıştan 26 saniye sonra; tam tarama eskisi gibi
+arkadan gelir) ve çok uygulamalı bir Mac'te artık dosya tanıtıcısı tükenmez. Bir RX 9070 XT'de ASUS XG27UCS ve 1080p 165 Hz monitörle denendi; sınırlar ve denenmeyenler:
+[Bilinen sorunlar](docs/KNOWN_ISSUES.md).
+
 ## 0.1.3 (2026-12-09)
 
 **The same driver, rebuilt from reorganised sources**: nothing on screen changes. The kernel driver (0.1.158) and the Metal

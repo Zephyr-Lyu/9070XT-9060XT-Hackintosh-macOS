@@ -20,6 +20,8 @@ HDR allowed in their own menu (OSD).
 | **10-bit desktop** (SDR, smoother gradients) | Run `Tools/depth 30` from the DMG once (drag `depth` from the DMG's `Tools` folder into Terminal, type ` 30`, press Enter). `depth` alone lists the modes, `depth 24` goes back to 8-bit. macOS keeps the choice after a restart. |
 | **Rotate the screen** 90 / 180 / 270 | System Settings -> Displays -> choose the monitor -> **Rotation**. Main display, and since 0.1.2 the second display (off for the second display: `sudo nvram navi48-rotate2=0`, then restart). |
 | **Third display on HDMI** (0.1.2; RX 9070 / 9070 XT) | With a main and a second monitor on DisplayPort, a monitor on HDMI is lit as a third display: three displays are supported. The HDMI monitor is driven at 1920 x 1080, 60 Hz; with three displays the main display keeps its boot mode. Old behaviour (HDMI dark, main display at its full rate): `sudo nvram navi48-nohdmi3=1`, then restart. Undo: `sudo nvram -d navi48-nohdmi3`. |
+| **4K monitor as the second display at 120 / 144 / 160 Hz** (0.1.4; RX 9070 / 9070 XT) | Nothing to set. At start-up the card makes the monitor on the first occupied DisplayPort output the main display. When that is another monitor, the 4K monitor (preferred timing 3840 x 2160 at 533.25 MHz, for example the ASUS XG27UCS) on a later output lists 120 / 144 / 160 Hz too: System Settings -> Displays -> the 4K monitor -> Refresh Rate. No real sleep in this layout. Swapping the two cables and restarting swaps which monitor is the main display. Off (the 4K stays at 60 Hz there): `sudo nvram navi48-4k2=0`, then restart. Undo: `sudo nvram -d navi48-4k2`. |
+| **Move the 4K main monitor to another DisplayPort output while macOS runs** (0.1.4; optional, **off by default**; RX 9070 / 9070 XT) | On: `sudo nvram navi48-mainmove=1`, then restart. With the 4K monitor as the main display at 120 / 144 / 160 Hz: pull its cable and plug it into a free DisplayPort output; the picture comes back at the same rate about 9 seconds after the plug. Do not touch the other monitor's cable at the same time. Off: `sudo nvram -d navi48-mainmove`, then restart. Limits: [Known issues](KNOWN_ISSUES.md). |
 | **Login screen** | comes up in 10-bit / HDR about 6 seconds after the login window appears. |
 | **10-bit off completely** | `sudo nvram rdna4-10bit=0`, then restart. |
 | **HDR off completely** (the driver offers no HDR) | `sudo nvram rdna4-hdr=0`, then restart. Undo: `sudo nvram -d rdna4-hdr`. |
@@ -52,6 +54,11 @@ Each new fix has a switch that turns it off, so you can tell whether it is the c
 | Photoshop 4K picture freeze after a pointer update (rc7k) | boot-arg `navi48-curgrace=0` |
 | Text moved on the Photoshop canvas (rc7k, Metal 280) | file `/private/tmp/n48m-nowr280` |
 | HDR colour strength (rc7k) | file `/private/tmp/n48m-nohdrvivid278` (or remove `/Users/Shared/RDNA4/hdr-vivid`) |
+| A second DisplayPort monitor beside a main monitor other than the reference one comes up by itself (0.1.4) | `sudo nvram navi48-foreign2=0` (the main monitor alone, as in 0.1.3); `sudo nvram navi48-foreign-pref=0` (the second monitor at 1920 x 1080, 60 Hz only); `sudo nvram navi48-foreign-clk=0` (no display-clock step at start-up); restart. Undo: `sudo nvram -d <name>` |
+| 4K monitor as the second display lists 120 / 144 / 160 Hz (0.1.4) | `sudo nvram navi48-4k2=0`, restart |
+| Second display lists scaled (HiDPI) drawing sizes (0.1.4) | `sudo nvram navi48-dp2hidpi=0`, restart |
+| Last frame instead of black while the 4K second display changes its rate (0.1.4) | boot-arg `navi48-d2freeze=0` |
+| Second display starts black instead of colour bars (0.1.4) | boot-arg `navi48-d2bars=1` |
 
 **A short pink flash is normal.** In a newly opened app (more often with HDR on) a window or part of it can be pink for a moment.
 The first time a shader is needed, it is translated for the card and drawn pink until then; the result is saved in
@@ -69,6 +76,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   `depth` modları listeler, `depth 24` 8 bite döner. Seçim yeniden başlatmadan sonra da kalır.
 > - **Ekranı döndürmek** 90 / 180 / 270: Sistem Ayarları -> Ekranlar -> monitör -> **Döndürme**. Ana ekran ve 0.1.2'den beri ikinci ekran (ikinci ekran için kapatmak: `sudo nvram navi48-rotate2=0`, yeniden başlatın).
 > - **HDMI'da üçüncü ekran** (0.1.2; RX 9070 / 9070 XT): DisplayPort'ta ana + ikinci monitör varken HDMI'daki monitör üçüncü ekran olarak açılır: üç ekran desteklenir. HDMI monitör 1920 x 1080, 60 Hz ile sürülür; üç ekranda ana ekran açılıştaki modunda kalır. Eski davranış (HDMI karanlık, ana ekran tam hızında): `sudo nvram navi48-nohdmi3=1`, yeniden başlatın.
+> - **4K monitör ikinci ekranken 120 / 144 / 160 Hz** (0.1.4; RX 9070 / 9070 XT): ayar gerekmez. Kart açılışta, dolu olan ilk DisplayPort çıkışındaki monitörü ana ekran yapar; o başka bir monitörse sonraki çıkıştaki 4K monitör de 120 / 144 / 160 Hz listeler (Sistem Ayarları -> Ekranlar -> 4K monitör -> Yenileme Hızı). Bu düzende gerçek uyku yoktur. İki kablonun yerini değiştirip yeniden başlatmak ana ekranı değiştirir. Kapatmak: `sudo nvram navi48-4k2=0`, yeniden başlatın (geri almak: `sudo nvram -d navi48-4k2`).
+> - **4K ana monitörü bilgisayar çalışırken başka bir DisplayPort çıkışına taşımak** (0.1.4; isteğe bağlı, **varsayılan kapalı**): açmak için `sudo nvram navi48-mainmove=1`, yeniden başlatın. 4K ana ekran 120 / 144 / 160 Hz'deyken kablosunu çıkarıp boş bir DisplayPort çıkışına takın; görüntü yaklaşık 9 saniye sonra aynı hızda geri gelir. Aynı anda öbür monitörün kablosuna dokunmayın. Kapatmak: `sudo nvram -d navi48-mainmove`, yeniden başlatın. Sınırlar: [Bilinen sorunlar](KNOWN_ISSUES.md).
 > - **Giriş ekranı** giriş penceresinden ~6 sn sonra 10 bit / HDR olur.
 > - **10 biti tamamen kapatmak:** `sudo nvram rdna4-10bit=0`; **HDR'yi tamamen kapatmak:** `sudo nvram rdna4-hdr=0` (geri almak:
 >   `sudo nvram -d rdna4-hdr`); ikisinden sonra yeniden başlatın.
@@ -97,6 +106,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 >   `depth 24` 切回 8 位。重启后仍保留。
 > - **旋转屏幕** 90 / 180 / 270：系统设置 -> 显示器 -> 选择显示器 -> **旋转**。主屏，以及自 0.1.2 起的副屏（仅关闭副屏旋转：`sudo nvram navi48-rotate2=0`，然后重启）。
 > - **HDMI 上的第三台显示器**（0.1.2；RX 9070 / 9070 XT）：DisplayPort 上已有主屏和副屏时，HDMI 上的显示器会作为第三台显示器点亮：支持三台显示器。HDMI 显示器以 1920 x 1080、60 Hz 驱动；三屏时主屏保持开机时的模式。恢复旧行为（HDMI 不亮，主屏用满刷新率）：`sudo nvram navi48-nohdmi3=1`，然后重启。
+> - **4K 显示器作为副屏时的 120 / 144 / 160 Hz**（0.1.4；RX 9070 / 9070 XT）：无需设置。开机时显卡把第一个接有显示器的 DisplayPort 接口上的显示器作为主屏；若那是另一台显示器，后面接口上的 4K 显示器也会列出 120 / 144 / 160 Hz（系统设置 -> 显示器 -> 4K 显示器 -> 刷新率）。此布局下没有真正的睡眠。关闭：`sudo nvram navi48-4k2=0`，然后重启（恢复：`sudo nvram -d navi48-4k2`）。
+> - **macOS 运行时把 4K 主屏换到另一个 DisplayPort 接口**（0.1.4；可选，**默认关闭**）：开启：`sudo nvram navi48-mainmove=1`，然后重启。4K 主屏处于 120 / 144 / 160 Hz 时，拔下线缆并插入空闲的 DisplayPort 接口，约 9 秒后画面以原刷新率恢复。请勿同时移动另一台显示器的线缆。关闭：`sudo nvram -d navi48-mainmove`，然后重启。限制见 [Known issues](KNOWN_ISSUES.md)。
 > - **登录界面**在登录窗口出现约 6 秒后进入 10 位 / HDR。
 > - **完全关闭 10 位：** `sudo nvram rdna4-10bit=0`；**完全关闭 HDR：** `sudo nvram rdna4-hdr=0`（恢复：`sudo nvram -d rdna4-hdr`）；
 >   之后重启。

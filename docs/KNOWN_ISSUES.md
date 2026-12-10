@@ -11,6 +11,29 @@
   driven at 1920 x 1080, 60 Hz. With three displays the main display keeps its boot mode (its 120 / 144 / 160 Hz round is not run);
   pulling the HDMI cable while macOS runs is not handled (macOS keeps the display in its list); sleep with three displays is not
   tried. Old behaviour: `sudo nvram navi48-nohdmi3=1`, then restart.
+- Which monitor is the main display (RX 9070 / 9070 XT): the card's firmware lights the monitor on the first occupied DisplayPort
+  output at start-up, and that one is the main display. Swapping the two cables and restarting swaps the roles.
+- 4K monitor as the second display at 120 / 144 / 160 Hz (0.1.4; kernel 0.1.159; one RX 9070 XT, ASUS XG27UCS beside a 1080p 165 Hz
+  main monitor): only a 4K monitor whose preferred timing is 3840 x 2160 at 533.25 MHz gets these rows; any other 4K monitor stays a
+  plain second display at 60 Hz. 160 and 144 Hz were run, also at a scaled drawing size and twice in one boot; 120 Hz was not tried
+  in this layout. Not in this layout: real sleep (Apple menu > Sleep turns the displays off, the Mac stays awake), a main monitor on
+  HDMI, a third display. Off: `sudo nvram navi48-4k2=0`, restart.
+- A second DisplayPort monitor beside a main monitor other than the reference one (0.1.4): on by itself now (0.1.3: trial switches).
+  At start-up the driver first raises the display clock floor (only with the power firmware version it was written for, the RX 9070 XT's 0x685000; refused elsewhere, the boot goes on),
+  then lights the second monitor at its EDID preferred timing, or at 1920 x 1080, 60 Hz when the clock step was refused. Tried with ONE
+  pair of monitors (1080p 165 Hz main + the 4K). Not run on an RX 9060 XT. Off: `sudo nvram navi48-foreign2=0` (main monitor alone),
+  `navi48-foreign-clk=0` (no clock step), `navi48-foreign-pref=0` (1920 x 1080, 60 Hz only), restart.
+- Moving the 4K main monitor to another DisplayPort output while macOS runs (0.1.4; **optional, off by default**:
+  `sudo nvram navi48-mainmove=1`, restart): run on one RX 9070 XT in two directions, once with a video playing. The move needs the
+  4K as the main display at 120 / 144 / 160 Hz (at 60 Hz it is refused: restart with the cable in the new output instead) and is off
+  while the 4K is the second display. A video that was playing goes on in software after the move; reload the page for the card's
+  decoder. Not tried: a second move in one boot, the way back to the first output, sleep after a move. Moving BOTH monitors' cables
+  one after the other failed in one try (the rate engine stopped for that boot: restart). While this work was developed the Mac froze four times when the
+  cable sat in the new output and the move did not start; one cause was found and fixed (a wrong order of the clock switches), the
+  move now starts half a second after the plug and did not freeze in its two last runs, but a remaining cause is not ruled out. If
+  the picture does not come back within 30 seconds: restart with the cable where it is. `sudo nvram navi48-mainmove=2` also writes a
+  diagnostic record (`/Library/Logs/RDNA4/n48-mainmove-box.txt`, it grows at every boot): for bug reports only.
+- Role swap at start-up (NVRAM `navi48-roleswap=1`): written, never run on a card; leave it unset.
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
@@ -182,6 +205,11 @@
   draws without the GPU (white windows, very slow UI) can be added by its process name (as in Activity Monitor):
   `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "UAD Console"`
   (`--deny "Name"` removes one, `--status` shows what reached the driver and what was left out).
+  From 0.1.4 the service gives the driver the previous boot's list as soon as it starts (`cached_list_applied` in
+  `/var/log/navi48-apps.log`, 26 s after the start-up on the test Mac with 37 applications); before, an application opened in the
+  first 2.5 minutes was declined and drew without the card (reported with Logic Pro: no playhead). An application opened in those
+  first seconds, or one installed since the last boot, still waits for the full scan. The service asks for 4096 file descriptors and
+  watches at most 1024 folders (0.1.3 could log `Too many open files` on a Mac with many applications; not reproduced on the test Mac).
 - Video decoding needs the card's CPU window (BAR0) at 1 GiB: OpenCore `Booter -> Quirks -> ResizeAppleGpuBars = 10`. With `0`
   macOS gives the card only 256 MiB and AV1 / VP9 / 4K video falls back to software in every browser (a 9060 XT tester: fixed by
   0 -> 10). From rc6b RDNA4 Install sets it to 10 (shown in its plan; RDNA4 Uninstall puts the old value back). Keep
