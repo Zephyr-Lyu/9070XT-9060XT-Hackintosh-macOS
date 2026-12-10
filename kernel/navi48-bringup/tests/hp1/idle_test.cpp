@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include "../source_text.h"
 #include "dcn/navi48_dp2_rate_pure.h"
 #include "dcn/navi48_dp2_modes_pure.h"
 #include "dcn/navi48_dp2_live_pure.h"
@@ -133,11 +134,11 @@ int main(int argc, char **argv) {
     }
     // ---- 6. the kext's glue (source scan)
     const std::string dp2 = slurp(src + "/dcn/navi48_dp2.inc"), hp = slurp(src + "/dcn/navi48_dp2_hotplug.inc"), live = slurp(src + "/dcn/navi48_dp2_live.inc"),
-                      nub = slurp(src + "/Navi48DisplayNub.cpp"), abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = slurp(src + "/dcn/navi48_dcn.cpp");
+                      nub = slurp(src + "/Navi48DisplayNub.cpp"), abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = n48test::source_with_parts(src + "/dcn/navi48_dcn.cpp");
     // The bring-up code is one unit kept in several files: a pin on it ("exactly once") counts over all of them.
     std::string br; bool brAll = true;
     for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp", "/Navi48BringupInternal.hpp" }) {
-        const std::string text = slurp(src + part);
+        const std::string text = n48test::source_with_parts(src + part);
         if (text.empty()) { brAll = false; std::printf("FAIL the source file %s%s was not found or is empty\n", src.c_str(), part); }
         br += text;
     }

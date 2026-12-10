@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include "../source_text.h"
 #include "navi48_main_depth_pure.h"
 static int checks = 0, bad = 0;
 #define CHECK(x) do { ++checks; if (!(x)) { ++bad; if (bad < 40) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -135,7 +136,7 @@ int main(int argc, char **argv) {
     // ---- the glue (source order) ----
     if (argc > 1) {
         const std::string src = argv[1];
-        const std::string mr = slurp(src + "/dcn/navi48_main_rate.inc"), nb = slurp(src + "/Navi48Bringup.cpp"), dcn = slurp(src + "/dcn/navi48_dcn.cpp");
+        const std::string mr = slurp(src + "/dcn/navi48_main_rate.inc"), nb = n48test::source_with_parts(src + "/Navi48Bringup.cpp"), dcn = n48test::source_with_parts(src + "/dcn/navi48_dcn.cpp");
         CHECK(!mr.empty() && !nb.empty() && !dcn.empty());
         auto at = [&](const std::string &s, const char *t, size_t from = 0) { return s.find(t, from); };
         const size_t np = std::string::npos;

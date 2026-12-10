@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include "../source_text.h"
 #include "navi48_dp2_hdmi_pure.h"
 #include "navi48_dmubcmd.h"
 static int checks = 0, bad = 0;
@@ -105,8 +106,8 @@ int main(int argc, char **argv) {
     }
     // ---- 4. the glue
     const std::string dp2 = slurp(src + "/dcn/navi48_dp2.inc"), hdmi = slurp(src + "/dcn/navi48_dp2_hdmi.inc"), hp = slurp(src + "/dcn/navi48_dp2_hotplug.inc"),
-                      live = slurp(src + "/dcn/navi48_dp2_live.inc"), rate = slurp(src + "/dcn/navi48_dp2_rate.inc"), br = slurp(src + "/Navi48Bringup.cpp"),
-                      abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = slurp(src + "/dcn/navi48_dcn.cpp"), edid = slurp(src + "/dcn/navi48_hdmiedid.inc");
+                      live = slurp(src + "/dcn/navi48_dp2_live.inc"), rate = slurp(src + "/dcn/navi48_dp2_rate.inc"), br = n48test::source_with_parts(src + "/Navi48Bringup.cpp"),
+                      abi = slurp(src + "/Navi48Dp2ABI.h"), dcn = n48test::source_with_parts(src + "/dcn/navi48_dcn.cpp"), edid = slurp(src + "/dcn/navi48_hdmiedid.inc");
     CHECK(!dp2.empty() && !hdmi.empty() && !hp.empty() && !live.empty() && !rate.empty() && !br.empty() && !abi.empty() && !dcn.empty() && !edid.empty());
     CHECK(count(abi, "N48DP2_OP_HDMIUP = 31,") == 1u && count(abi, "N48DP2_OP_HDMIDOWN = 49,") == 1u && count(abi, "N48DP2_OP_LAST = 66 };") == 1u);
     CHECK(count(dp2, "else if (op == N48DP2_OP_HDMIUP) ok = run_hdmi_up(*c);") == 1u);
@@ -119,7 +120,7 @@ int main(int argc, char **argv) {
         CHECK(d3 != std::string::npos && set != std::string::npos && d3 < set);
         CHECK(count(br, "bool hdmi3 = ") == 1u && count(br, "hdmi3 = ") == 1u);      // decided once, never changed afterwards
         size_t calls = 0;
-        for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp" }) calls += count(slurp(src + part), "dp2SetHdmiAllowed(");
+        for (const char *part : { "/Navi48Bringup.cpp", "/Navi48BringupScanout.cpp", "/Navi48BringupVram.cpp", "/Navi48BringupSdma.cpp" }) calls += count(n48test::source_with_parts(src + part), "dp2SetHdmiAllowed(");
         CHECK(calls == 1u);
     }
     CHECK(count(hdmi, "if (!gHdmiAllowed) return stop(c, N48DP2_OFF, 130);") == 1u);

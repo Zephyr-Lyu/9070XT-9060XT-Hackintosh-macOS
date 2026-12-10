@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include "../source_text.h"
 #include "navi48_dp2_hdmi_rate_pure.h"
 #include "navi48_dp2_idle_pure.h"
 static int checks = 0, bad = 0;
@@ -49,7 +50,7 @@ int main(int argc, char **argv) {
         CHECK(n48dp2h::tick(s, true, true, true, true) == n48dp2h::Act::None);
     }
     // ---- 4. the source
-    const std::string br = slurp(src + "/Navi48Bringup.cpp"), hp = slurp(src + "/dcn/navi48_dp2_hotplug.inc"), dp2 = slurp(src + "/dcn/navi48_dp2.inc"), hpp = slurp(src + "/dcn/navi48_dcn.hpp");
+    const std::string br = n48test::source_with_parts(src + "/Navi48Bringup.cpp"), hp = slurp(src + "/dcn/navi48_dp2_hotplug.inc"), dp2 = slurp(src + "/dcn/navi48_dp2.inc"), hpp = slurp(src + "/dcn/navi48_dcn.hpp");
     CHECK(!br.empty() && !hp.empty() && !dp2.empty() && !hpp.empty());
     const size_t parked = br.find("if (n48role::second(true, dp2, false) == n48role::Second::Dp2) { hdmi = false; hdmiParked = true; }"),
                  slot = br.find("if (n48dcn::dp2HdmiOnSlot(hdmi, hdmiSearched, dp2, nb_nvram_u32(\"navi48-dp2idle\"), dp2Allowed, foreign, nb_nvram_u32(\"navi48-dp2hdmi\") == 1u,"),

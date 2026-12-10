@@ -4,6 +4,7 @@
 #include <string>
 #include <fstream>
 #include <sstream>
+#include "../source_text.h"
 #include "amd/n48_mainhdmi_pure.h"
 static int gChecks = 0, gFails = 0;
 #define EXPECT(c) do { ++gChecks; if (!(c)) { ++gFails; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -98,7 +99,7 @@ int main(int argc, char **argv) {
     // ---- the glue (source order) ----
     if (argc > 1) {
         const std::string src = argv[1];
-        const std::string nb = slurp(src + "/Navi48Bringup.cpp"), regs = slurp(src + "/amd/amdgpu_regs.h");
+        const std::string nb = n48test::source_with_parts(src + "/Navi48Bringup.cpp"), regs = slurp(src + "/amd/amdgpu_regs.h");
         EXPECT(!nb.empty() && !regs.empty());
         auto at = [&](const char *t, size_t from = 0) { return nb.find(t, from); };
         const size_t fn = at("void Navi48Bringup::nativeBoot()"), res = at("auto resolveMainHdmi = [&]()", fn), setv = at("amdgpu::gMainHdmiDdc = line;", res);

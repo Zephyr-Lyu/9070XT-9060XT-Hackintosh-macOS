@@ -29,7 +29,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-earlypresent` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-earlyschedule` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-framedump` | **metal/navi48metal**: `metal/navi48metal/Navi48EncoderShared.m`, `metal/navi48metal/Navi48InternalCommands.h` |
-| `/private/tmp/n48m-headless-no` | **kernel/navi48-bringup** **metal/navi48metal** **services/navi48**: `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `metal/navi48metal/Navi48Device.m`, `metal/navi48metal/Navi48InternalDevice.h` (+2) |
+| `/private/tmp/n48m-headless-no` | **kernel/navi48-bringup** **metal/navi48metal** **services/navi48**: `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc`, `metal/navi48metal/Navi48Device.m`, `metal/navi48metal/Navi48InternalDevice.h` (+2) |
 | `/private/tmp/n48m-hold` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
 | `/private/tmp/n48m-imp-adobe-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-imp-oneclass` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
