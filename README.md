@@ -106,7 +106,7 @@ Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known i
 | Metal | Metal 3 for apps (Metal 4 layer for applications), OpenGL through Apple's GL-on-Metal renderer |
 | WebGL | Google Maps (vector map) in Edge: 3D textures and their mipmaps, MSAA, integer vertex attributes (Navi48Metal 231-234) |
 | Scaled HiDPI | 4K in a scaled mode (e.g. 3008x1692): only finished frames reach the screen (glass sidebars no longer flicker; Navi48Metal 235) |
-| Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime. AV1 (8/10-bit, up to 4096x2304) in Safari and Edge; Safari also VP9 (YouTube live) and H.264 / HEVC on the card, see [AV1 hardware decoding](docs/SETTINGS.md#av1-hardware-decoding-youtube-safari-edge) |
+| Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime. AV1 (8/10-bit, up to 4096x2304) in Safari and Edge, no browser extension needed; Safari also VP9 (YouTube live) and H.264 / HEVC on the card, see [AV1 hardware decoding](docs/SETTINGS.md#av1-hardware-decoding-youtube-safari-edge) |
 | Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
 | Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
 | Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
