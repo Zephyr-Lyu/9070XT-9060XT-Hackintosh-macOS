@@ -157,8 +157,9 @@ system volume (macOS loads third-party video decoders only from there), and macO
 AV1 videos are decoded in software and Safari decodes VP9 in software; everything else works as before.
 
 - **Safari:** nothing to do. YouTube sends Safari AV1 (or VP9) and Safari plays it on the card; H.264 / HEVC too.
-- **Edge / Chrome:** VP9 is already decoded on the card there, nothing to do for it. The user script is only to make YouTube send
-  these browsers **AV1** instead of VP9:
+- **Edge / Chrome:** nothing to do, no extension is needed. YouTube picks the format itself and the card decodes both (Edge 158
+  with an empty profile, 10 Dec 2026: AV1 up to 1080p, VP9 at 1440p). **Optional:** the user script only makes YouTube send these
+  browsers **AV1** at the larger sizes too:
   1. install the **Tampermonkey** extension ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo));
   2. open the extension page (Edge: `edge://extensions`, Chrome / Brave / Opera: `chrome://extensions`) -> Tampermonkey ->
      **Details** -> turn on **Allow user scripts**;
@@ -180,8 +181,8 @@ Credit: the AV1 parser, the VideoToolbox plug-in structure (including the VP9 de
 > YouTube'da (AV1) Safari'nin GPU işlemi ~%100'den %2,6 CPU'ya, WindowServer %30-46'dan %11'e; YouTube canlı yayında (VP9) GPU işlemi
 > %62-100'den ~%4'e; 4K60 H.264 ~%4 CPU. Kurulum programı `authenticated-root` ayarını değiştirmez, yalnızca kapalıysa kullanır
 > (kapatmak için: OpenCore'da `csr-active-config`'e `0x800` biti, ör. `03000000` -> `03080000`). Açıksa AV1 işlemcide çözülür, Safari
-> yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da VP9 zaten kartta çözülür; kullanıcı betiği yalnızca
-> YouTube'un bu tarayıcılara VP9 yerine AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), eklenti sayfasında (Edge: `edge://extensions`, Chrome:
+> yazılımla çizer ve VP9 / H.264 / HEVC'yi yazılımla çözer. Edge / Chrome'da eklenti şart değildir: biçimi YouTube seçer (boş profilli Edge 158'de 1080p'ye kadar AV1, 1440p'de VP9), kart ikisini de çözer; isteğe bağlı kullanıcı betiği yalnızca
+> YouTube'un bu tarayıcılara büyük boyutlarda da AV1 göndermesi içindir: Tampermonkey'i kurun ([Edge](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)), eklenti sayfasında (Edge: `edge://extensions`, Chrome:
 > `chrome://extensions`) Tampermonkey -> Ayrıntılar -> "Allow user scripts"i açın ve yukarıdaki betiği yükleyin (RDNA4 Control -> Video'daki düğme de açar). YouTube canlı
 > yayınlarında AV1 yoktur, VP9 kalır (o da kartta). Kontrol: videoda sağ tık -> Stats for nerds -> `av01` / `vp09`. AV1'de 12-bit,
 > 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür. Geri almak için RDNA4 Uninstall.

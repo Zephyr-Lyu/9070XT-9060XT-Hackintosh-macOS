@@ -203,7 +203,7 @@
   `sudo nvram navi48-mainnodepth=1`.
 - Sleep: power-button wake only (mouse / keyboard do not wake it); RX 9060 XT: works since 0.1.0, off by default (point 3). With two monitors of the SAME size a
   wake can still leave the main monitor frozen (the frame filter cannot tell them apart yet): restart.
-- Safari uses the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); otherwise it draws and decodes video in software.
+- Safari decodes AV1 / VP9 on the card only with `authenticated-root` disabled (see [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); drawing and H.264 / HEVC are on the card either way since rc7l.
 - Application allow-list: from kernel 0.1.92 it holds 1024 apps (128 before) and is filled by priority, not alphabetically:
   your own entries first, then GPU helpers, browsers, video services and RDNA4 apps, then everything else; uninstallers,
   licence tools, updaters and script applets are skipped. Your list survives RDNA4 Uninstall / Install. An app that still

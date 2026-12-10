@@ -1,8 +1,9 @@
 # YouTube: prefer AV1 (Edge / Chrome)
 
 With kernel 0.1.91+ and the VideoToolbox plug-in (`video/vtav1`), AV1 video is decoded by the card's VCN.
-YouTube in Chromium browsers still picks VP9 first. VP9 is decoded on the card there too, so this script is optional: it only
-makes YouTube send these browsers AV1 (smaller streams at the same quality) when a video has it.
+The script is optional. Without it YouTube picks the format itself and the card decodes both: Edge 158 with an empty profile got
+AV1 up to 1080p and VP9 at 1440p (10 Dec 2026). The script only makes YouTube send these browsers AV1 at the larger sizes too
+(smaller streams at the same quality) when a video has it.
 YouTube live streams have no AV1: they stay VP9 whatever the script says.
 
 `youtube-prefer-av1.user.js` does two things on youtube.com before the player starts:

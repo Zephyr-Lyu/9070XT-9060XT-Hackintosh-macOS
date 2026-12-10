@@ -58,11 +58,13 @@ Premiere Pro, Steam or a browser) starts **without the GPU**: white or empty win
 an app you install later is added within about 30 seconds. The same one-time wait happens once after a boot that did not finish
 cleanly (power cut, forced restart).
 
-**2. YouTube in AV1 on the card (Edge / Chrome / Brave / Opera).**
+**2. Video in the browsers: nothing to install.**
 Since rc6a the card decodes **AV1** in hardware (with `authenticated-root` disabled, see
 [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); **H.264, HEVC and VP9** are decoded on the card either way.
 - **Safari:** nothing to do. It plays YouTube's AV1 (and VP9, live streams included) on the card by itself.
-- **Edge, Chrome, Brave, Opera:** these browsers get VP9 from YouTube (also on the card). To have YouTube send them **AV1**, add our
+- **Edge, Chrome, Brave, Opera:** nothing to do, no extension is needed. YouTube picks the format itself and the card decodes both:
+  Edge 158 with an empty profile got AV1 up to 1080p and VP9 at 1440p (10 Dec 2026, RX 9070 XT), each decoded on the card.
+  **Optional:** to have YouTube send these browsers AV1 at the larger sizes too (a smaller stream at the same quality), add our
   small user script:
   1. install the **Tampermonkey** extension: [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Store](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave and Opera use the Chrome one);
   2. open the browser's extension page (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Details** -> turn on
@@ -71,8 +73,8 @@ Since rc6a the card decodes **AV1** in hardware (with `authenticated-root` disab
      button for this).
 - **Firefox:** decodes AV1 on the CPU; set `media.av1.enabled` to `false` in `about:config` so YouTube sends it VP9.
 
-Reload the YouTube tab afterwards. "Stats for nerds" (right-click the video) shows `av01` (Safari, and Chromium browsers with the
-script) or `vp09`. YouTube live streams have no AV1 version, they always come as VP9 (on the card too).
+"Stats for nerds" (right-click the video) shows the format a video came in: `av01` or `vp09` (after adding the script, reload the
+YouTube tab first). YouTube live streams have no AV1 version, they always come as VP9 (on the card too).
 
 **3. Sleep (RX 9070 / 9070 XT): wake with the POWER BUTTON.** Apple menu > Sleep really puts the Mac to sleep, as often as you
 like (rc5c). **Press the power button once (short) to wake it; mouse and keyboard do not wake it.** Both monitors and 160 Hz
@@ -93,11 +95,13 @@ beyaz/boş pencere, "GPU desteklenmiyor" uyarısı ya da kapanma. **Çözüm: uy
 itibaren kurulu uygulamalar ilk saniyeden GPU alır; sonradan kurduğunuz bir uygulama da yaklaşık 30 saniye içinde listeye eklenir.
 Düzgün kapanmayan bir açılıştan sonra (elektrik kesintisi, zorla yeniden başlatma) bu bekleme bir kez daha olur.
 
-**2. YouTube'da AV1, ekran kartında (Edge / Chrome / Brave / Opera).** rc6a'dan beri kart **AV1**'i donanımda çözer
+**2. Tarayıcılarda video: kurulacak bir şey yok.** rc6a'dan beri kart **AV1**'i donanımda çözer
 (`authenticated-root` kapalıyken, bkz. [AV1 hardware decoding](SETTINGS.md#av1-hardware-decoding-youtube-safari-edge)); **H.264, HEVC ve VP9**
 her durumda kartta çözülür.
 - **Safari:** hiçbir şey gerekmez; YouTube'un AV1'ini (ve canlı yayınlar dahil VP9'u) kendiliğinden kartta oynatır.
-- **Edge, Chrome, Brave, Opera:** bu tarayıcılara YouTube VP9 gönderir (o da kartta çözülür). **AV1** göndermesi için küçük
+- **Edge, Chrome, Brave, Opera:** hiçbir şey gerekmez, eklenti şart değildir. Biçimi YouTube kendisi seçer, kart ikisini de çözer:
+  boş profilli Edge 158'e 1080p'ye kadar AV1, 1440p'de VP9 geldi (10 Aralık 2026, RX 9070 XT); ikisi de kartta çözüldü.
+  **İsteğe bağlı:** YouTube'un bu tarayıcılara büyük boyutlarda da AV1 göndermesi için (aynı kalitede daha küçük akış) küçük
   kullanıcı betiğimizi ekleyin:
   1. **Tampermonkey** eklentisini kurun: [Edge Eklentileri](https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd) / [Chrome Web Mağazası](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Brave ve Opera Chrome'dakini kullanır);
   2. tarayıcının eklenti sayfasında (`edge://extensions` / `chrome://extensions`) -> Tampermonkey -> **Ayrıntılar** ->
@@ -106,8 +110,8 @@ her durumda kartta çözülür.
      sekmesindeki düğme de açar).
 - **Firefox:** AV1'i işlemcide çözer; `about:config` sayfasında `media.av1.enabled` değerini `false` yapın, YouTube VP9 göndersin.
 
-Ardından YouTube sekmesini yenileyin. Videoya sağ tıklayıp "İstatistikler"de `av01` (Safari'de ve betikli Chromium tarayıcılarda) ya
-da `vp09` görürsünüz. YouTube canlı yayınlarının AV1 sürümü yoktur, her zaman VP9 gelir (o da kartta).
+Videoya sağ tıklayıp "İstatistikler"de videonun hangi biçimde geldiğini görürsünüz: `av01` ya da `vp09` (betiği eklediyseniz önce
+YouTube sekmesini yenileyin). YouTube canlı yayınlarının AV1 sürümü yoktur, her zaman VP9 gelir (o da kartta).
 
 **3. Uyku (RX 9070 / 9070 XT): GÜÇ TUŞUYLA uyandırın.** Apple menüsü > Uyut Mac'i gerçekten uyutur, istediğiniz kadar (rc5c).
 **Uyandırmak için güç tuşuna bir kez kısa basın; fare ve klavye uyandırmaz.** İki monitör ve 160 Hz yaklaşık 10 saniyede geri gelir.
