@@ -25,6 +25,38 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
 
+## New in 0.1.4 (10 December 2026)
+
+For the RX 9070 / 9070 XT; tested on one RX 9070 XT with an ASUS XG27UCS (4K) and a 1080p 165 Hz monitor, both on DisplayPort.
+Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known issues](docs/KNOWN_ISSUES.md) · switches: [Settings guide](docs/SETTINGS.md).
+
+- **The 4K monitor keeps 120 / 144 / 160 Hz as the second display.** The card makes the monitor on the first occupied DisplayPort
+  output the main display. When that is another monitor, the 4K monitor on a later output now lists its high rates there too, at
+  every drawing size (0.1.3: 60 Hz).
+- **A second DisplayPort monitor beside any main monitor** comes up by itself (0.1.3 needed trial switches).
+- **Cables can be moved while macOS runs.** The second monitor can go to another DisplayPort output also while a video plays; the 4K
+  monitor unplugged and plugged into the same output comes back at its rate.
+- **Optional, off by default: move the 4K main monitor to another DisplayPort output while macOS runs.** `sudo nvram navi48-mainmove=1`,
+  restart; the picture is back at 160 Hz on the new output about 9 seconds after the plug. Off: `sudo nvram -d navi48-mainmove`.
+- **Applications opened right after the start-up get the card** (a 0.1.3 report: Logic Pro opened in the first 2.5 minutes had no
+  playhead): the previous boot's allow-list reaches the driver 26 seconds after the start-up instead of after 2.5 minutes.
+- **Updating from 0.1.3:** RDNA4 Install -> Update, allow the changed display driver when macOS asks (System Settings -> Privacy &
+  Security), restart.
+
+> **Türkçe - 0.1.4'te yeni:** (1) **4K monitör ikinci ekranken de 120 / 144 / 160 Hz:** kart, dolu olan ilk DisplayPort çıkışındaki
+> monitörü ana ekran yapar; o başka bir monitörse sonraki çıkıştaki 4K monitör artık orada da yüksek hızlarını listeler (0.1.3: 60 Hz).
+> (2) **Her ana monitörün yanında ikinci DisplayPort monitör** kendiliğinden açılır. (3) **Bilgisayar çalışırken kablo değişimi:** ikinci
+> monitör video oynarken de başka bir çıkışa taşınabilir; 4K monitör çıkarılıp aynı çıkışa takılınca hızına döner. (4) **İsteğe bağlı,
+> varsayılan kapalı:** 4K ana monitörü çalışırken başka bir DisplayPort çıkışına taşımak (`sudo nvram navi48-mainmove=1`, yeniden
+> başlatın; görüntü yaklaşık 9 saniyede yeni çıkışta 160 Hz'de geri gelir; kapatmak: `sudo nvram -d navi48-mainmove`). (5) **Açılıştan
+> hemen sonra açılan uygulamalar ekran kartını alır** (Logic Pro bildirimi): izin listesi sürücüye 2,5 dakika yerine 26 saniyede ulaşır.
+> 0.1.3'ten güncelleme: RDNA4 Install -> Update, macOS sorduğunda değişen ekran sürücüsüne izin verin, yeniden başlatın. Ayrıntılar:
+> [CHANGELOG.md](CHANGELOG.md), sınırlar: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+>
+> **中文 - 0.1.4 新增：** 4K 显示器作为副屏时也提供 120 / 144 / 160 Hz；任意主屏旁的第二台 DisplayPort 显示器自动点亮；macOS 运行时可移动线缆
+> （副屏在播放视频时也可以）；可选（默认关闭）：运行时把 4K 主屏换到另一个 DisplayPort 接口（`sudo nvram navi48-mainmove=1`）；开机后立即打开的应用
+> 可以使用显卡。详见 [CHANGELOG.md](CHANGELOG.md) 与 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
+
 ## Documentation
 
 | Read this | When |
