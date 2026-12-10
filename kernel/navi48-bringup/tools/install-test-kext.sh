@@ -54,8 +54,12 @@ if [ -n "$FB" ]; then
   [ "$(uuid "$L.new/Contents/MacOS/RDNA4FB")" = "$FBW" ] || die "the RDNA4FB copy does not match (nothing replaced)"
   rm -rf "$L" && mv "$L.new" "$L"
   echo "installed: $L ($FBW)"
-  if kmutil install --update-all; then echo "auxiliary kext collection rebuilt"
-  else echo "NOTE: kmutil returned an error (RDNA4FB.kext is in place; check after the restart that its UUID $FBW is loaded)"; fi
+  # macOS puts a changed kext into the auxiliary collection only after the user allowed it. This request is what makes it ask
+  # (the installer does the same); "kmutil install --update-all" alone left the old RDNA4FB loaded (10 Dec 2026).
+  kmutil load -p "$L" 2>&1 | sed 's/^/  kmutil: /' || true
+  kmutil install --update-all >/dev/null 2>&1 || true
+  echo "RDNA4FB: if macOS asks, ALLOW it (System Settings -> Privacy & Security) and restart after that."
+  echo "         Restarted before allowing: the old RDNA4FB stays loaded; allow it, then restart once more. Check: its UUID $FBW is loaded."
 fi
 
 sh "$REPO/installer/n48-install-root.sh" manifest "$EFI"
