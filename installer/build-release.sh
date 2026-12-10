@@ -41,6 +41,7 @@ done
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] || die "version '$VER' is not like 0.1.3"
 [ -d "$BASE/RDNA4 Install.app" ] || die "$BASE does not look like a release folder (no RDNA4 Install.app)"
 [ ! -e "$OUT" ] || die "$OUT exists; choose a new folder"
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac   # the file list below is written from inside the installer folder
 
 DST="$OUT/pub/RDNA4 $VER"
 I="$DST/RDNA4 Install.app/Contents/Resources/Installer"
