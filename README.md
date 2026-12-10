@@ -88,6 +88,22 @@ Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known i
 
 Known issues: see [Known issues](docs/KNOWN_ISSUES.md).
 
+## Cards it has run on
+
+The boards recorded in this repo's notes and issues. The developer also has reports from users of other RX 9070 XT and RX 9060 XT
+cards that it runs without problems; if your board is not in the table, an issue with the board make, the monitors and the version helps.
+
+| Card | Board | Who | What ran | Reported with |
+|---|---|---|---|---|
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.4 |
+| RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
+| RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
+
+What is open on these boards (sleep in the XFX RX 9070 XT report, single dark frames on the RX 9060 XT): [Known issues](docs/KNOWN_ISSUES.md).
+
+> **Türkçe:** Tabloda bu depoda kayıtlı kartlar var. Geliştiriciye başka RX 9070 XT ve RX 9060 XT kartlarından da sorunsuz çalıştığı
+> bildirildi; kartınız tabloda yoksa kart markasını, monitörlerinizi ve sürümü yazan bir bildirim (issue) listeyi büyütür.
+
 ## Install
 
 Download the DMG from [Releases](../../releases/latest), read `READ FIRST.txt` in it, **back up your EFI folder to a USB stick**,
