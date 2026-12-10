@@ -71,6 +71,10 @@ KERNEL_MAX = 128              # the driver's allow-list size when it cannot be a
 KERNEL_ASK_MAX = 4096         # apps5 (15 Nov): the size the driver reports (`n48appallow list`: "... of N") is used, bounded by this (0.1.92 reports 1024).
                               # The tool prints only the first pages of the list, but its header line carries the kernel's own count and size of the
                               # WHOLE table (verb outputs o[1] / o[3]), which is all this service needs.
+EARLY_TRIES, EARLY_STEP_S = 10, 2   # apps9: how long the cached list waits for the driver to answer its first request at boot (20 s)
+WATCH_MAX = 1024              # apps9: watched folders at most (one descriptor each); the fallback scan covers the rest
+NOFILE_WANT = 4096            # apps9: the descriptor limit the service asks for (launchd's default is 256)
+LOG = Path('/var/log/navi48-apps.log')
 KEY_CHARS = 16                # the driver keys on the first 16 characters of the process name (MAXCOMLEN)
 DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/Users/*/Applications/*', '/Users/*/Downloads', '/Users/*/Desktop',
                  # apps5 (15 Nov): games outside /Applications: Steam's game folders (RELEASE: no machine-specific volume names)
@@ -413,6 +417,51 @@ def edit(host, plan, name, add):
                      None if live is not None else 'the arguments are not active on this boot: effective after a restart')
 
 
+def last_logged(lines):
+    """apps9: the names of the service's last list in the log (an "allow_list_applied" or "allow_list_FAILED" line) plus the names it added
+    later; [] without one. The same reading as nb/applist.py logged() (the early NVRAM list is built from it too)."""
+    names = None
+    for line in lines:
+        i = line.find('{')
+        if i < 0 or '"status"' not in line:
+            continue
+        try:
+            r = json.loads(line[i:])
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        st = r.get('status'); ns = r.get('names')
+        if st in ('allow_list_applied', 'allow_list_FAILED') and isinstance(ns, (list, dict)):
+            names = list(ns)
+        elif st == 'added_later' and names is not None and isinstance(ns, list):
+            names += ns
+    return [n for n in (names or []) if isinstance(n, str) and valid_name(n)]
+
+
+def early_apply(host):
+    """apps9 (10 Dec 2026, a 0.1.3 report: Logic Pro started 84 s after the boot was declined, the list arrived at 2 min 37 s; the wait is
+    the desktop confirmation plus CONFIRM_S, not the scan): the list the service applied on an EARLIER boot goes to the kernel as soon as
+    the service starts, before the desktop is confirmed. Until now only the early NVRAM list did that, and it holds 128 keys: a Mac with
+    more applications had the others without the GPU for the first minutes. The names: allow.txt, then the last logged list (not when the
+    discovery is off), minus exclude.txt, in the usual order and size. The full scan follows as before and adds what is new.
+    Returns the names that are on the kernel's list now."""
+    cached = host.cached_names() if host.auto() else []
+    manual, excluded = host.names(), host.excluded()
+    first, _ = effective(manual, cached, excluded, 1)
+    if not first:
+        return []
+    r = host.kernel_list('add', first[0])
+    for _ in range(EARLY_TRIES):                             # this early the driver may not answer yet: the first name waits for it
+        if listed(r) or host.term:
+            break
+        host.pause(EARLY_STEP_S); r = host.kernel_list('add', first[0])
+    if not listed(r):
+        return []                                            # the driver does not take requests now: the usual path applies the list later
+    names, _ = effective(manual, cached, excluded, host.kernel_max())   # asked only now: the size the driver reports
+    return first + [n for n in names[1:] if listed(host.kernel_list('add', n))]
+
+
 def run(host, plan, before, after):
     """The boot service."""
     if not host.installed():
@@ -435,6 +484,13 @@ def run(host, plan, before, after):
         notes.append(reason)
     if not host.arguments_active(plan):
         return out(status='arguments_not_active')
+    # apps9: a release applies its last list at once (early_apply). Not after a boot that went down before its desktop was confirmed, and
+    # not on the boot after WindowServer changed under an early list (early_hold): those boots wait for the confirmation as before.
+    early = []
+    if release and not bad and hasattr(host, 'cached_names') and not host.early_hold():
+        t0 = host.time()
+        early = early_apply(host)
+        host.note(dict(status='cached_list_applied', count=len(early), seconds=round(host.time() - t0, 1)))
     host.begin()
     health = host.wait_health()                    # 'ok' | 'none' (no Metal desktop this boot, or a clean shutdown) | 'bad'
     if health == 'bad':
@@ -442,9 +498,14 @@ def run(host, plan, before, after):
         if not release:
             return revert(host, plan, before, after, reason, [host.boot()])
         host.close_boots([host.boot()])            # apps8: this boot's list is not applied; the next boot starts clean
+        removed = [n for n in early if host.kernel_list('remove', n).get('rc') == 0]   # apps9: nor does the early one stay
+        if early:
+            host.set_early_hold(True)
         host.record(dict(status='noted', reason=reason))
-        return out(status='windowserver_changed', allow_list_applied=False, reason=reason)
+        return out(status='windowserver_changed', allow_list_applied=False, reason=reason, **(dict(early_removed=len(removed)) if early else {}))
     host.mark(health)
+    if health == 'ok' and hasattr(host, 'set_early_hold'):
+        host.set_early_hold(False)
     if health != 'ok':
         return out(status='no_metal_desktop', allow_list_applied=False)
     # apps5 (15 Nov): the list goes to the kernel as soon as the desktop is confirmed (no longer after the 165 / 160 Hz boot steps, ~2.5 min):
@@ -703,6 +764,30 @@ class Host:
     def begin(self):
         self._json(self.state / (self.boot() + '.begin'), dict(time=self.time()))
 
+    # --- apps9: the cached list at the start of the boot
+    def cached_names(self):
+        try:
+            with open(LOG, errors='replace') as f:
+                f.seek(0, os.SEEK_END); size = f.tell(); f.seek(max(0, size - (8 << 20)))      # the last lines are enough
+                return last_logged(f.read().splitlines())
+        except OSError:
+            return []
+
+    def early_hold(self):
+        return os.path.lexists(self.state / 'early-hold.json')
+
+    def set_early_hold(self, on):
+        if on:
+            self._json(self.state / 'early-hold.json', dict(boot_id=self.boot(), time=self.time()))
+        else:
+            try:
+                os.unlink(self.state / 'early-hold.json')
+            except OSError:
+                pass
+
+    def note(self, d):
+        print(time.strftime('%Y-%m-%d %H:%M:%S ') + json.dumps(d), flush=True)
+
     def mark(self, health):
         self._json(self.state / (self.boot() + '.' + health), dict(time=self.time()))
 
@@ -854,7 +939,10 @@ class Host:
             if pattern.endswith('/*'):
                 out.update(glob.glob(pattern[:-2]))
         out.add('/Volumes')
-        return sorted(f for f in out if os.path.isdir(f))
+        # apps9: at most WATCH_MAX folders, the shallow ones (the roots themselves) first. Every watched folder holds one descriptor; a Mac
+        # with hundreds of folders in Downloads or in a Steam library used up launchd's 256 and every scan then failed ("scan_failed ...
+        # OSError(24, 'Too many open files')", a 0.1.3 report of 8 Dec 2026). What is not watched is still found by the periodic scan.
+        return sorted(sorted((f for f in out if os.path.isdir(f)), key=lambda f: (f.count('/'), f))[:WATCH_MAX])
 
     def wait_change(self, timeout):
         """apps6: True as soon as an entry is added, removed or renamed in a watched folder (kqueue, EVFILT_VNODE), False after `timeout`
@@ -988,6 +1076,21 @@ def status(host):
     return out
 
 
+def raise_nofile(want=NOFILE_WANT):
+    """apps9: the service's own descriptor limit (launchd starts it with 256): the watched folders plus the scan's files and pipes must fit.
+    Never lowered, never above the hard limit; a refusal changes nothing."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = want if hard == resource.RLIM_INFINITY else min(want, hard)
+        if soft == resource.RLIM_INFINITY or soft >= target:
+            return soft
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        return target
+    except (ImportError, OSError, ValueError):
+        return None
+
+
 def main():
     require(os.geteuid() == 0, 'root required')
     a = sys.argv[1:]
@@ -1009,6 +1112,7 @@ def main():
         r = dict(status='automatic discovery ' + a[1], goes_to_kernel=wanted(host)[0], left_out=wanted(host)[1],
                  note='effective at the next boot, or at once for new names while the service is running')
     elif mode == '--run':
+        raise_nofile()
         plan = dict(plan, disk_wait_s=90)
         for attempt in range(4):                       # only a failed config write is retried; marks stay for the next boot
             try:

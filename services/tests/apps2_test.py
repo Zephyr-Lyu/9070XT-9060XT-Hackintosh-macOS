@@ -195,6 +195,126 @@ class Run(unittest.TestCase):
             self.assertIn('/Volumes/*/Applications', f.read().split('\n'))
 
 
+class Cached(unittest.TestCase):
+    """apps9: the last list goes to the kernel when the service starts, before the desktop is confirmed."""
+    REL = {'release': True, 'boot_args_added': ''}
+
+    def host(self, cached, manual=('Chess',), found=('Logic Pro', 'Safari'), health='ok', bad=(), kmax=1024, answers_after=0):
+        h = FakeHost(list(manual), list(found), kmax=kmax)
+        h.st = dict(hold=False, notes=[], closed=[], order=[], calls=0)
+        h.term = False
+        h.installed = lambda: True; h.disabled = lambda: False
+        h.unhealthy_boots = lambda: [b for b in bad if b not in h.st['closed']]
+        h.close_boots = lambda boots: h.st['closed'].extend(boots)
+        h.record = lambda r: None; h.boot = lambda: 'THIS'; h.time = lambda: 100.0
+        h.begin = lambda: h.st['order'].append(('begin', list(h.kernel)))
+        h.wait_health = lambda: health
+        h.mark = lambda x: None
+        h.cached_names = lambda: list(cached)
+        h.early_hold = lambda: h.st['hold']
+        h.set_early_hold = lambda on: h.st.__setitem__('hold', on)
+        h.note = lambda d: h.st['notes'].append(d)
+        plain = h.kernel_list
+        def kernel_list(op, name):
+            h.st['calls'] += 1
+            return dict(rc=1, code=None) if h.st['calls'] <= answers_after else plain(op, name)
+        h.kernel_list = kernel_list
+        return h
+
+    def test_cached_list_is_on_the_kernel_before_the_desktop_wait(self):
+        h = self.host(['Chess', 'Logic Pro', 'Final Cut Pro'])
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(h.st['order'], [('begin', ['Chess', 'Final Cut Pro', 'Logic Pro'])])      # all three before the wait began
+        self.assertEqual(h.st['notes'], [dict(status='cached_list_applied', count=3, seconds=0.0)])
+        self.assertEqual(r['status'], 'allow_list_applied')
+        self.assertIn('Safari', h.kernel)                                     # the scan still adds what the cache did not have
+        self.assertEqual(r['names'], ['Chess', 'Safari', 'Logic Pro'])        # the logged list is the scan's, not the cache's
+
+    def test_excluded_and_hand_added_names(self):
+        h = self.host(['Chess', 'Logic Pro', 'Old Game'], manual=('New Tool', 'Chess'))
+        h.excl = ['Old Game']
+        apps2.early_apply(h)
+        self.assertEqual(h.kernel, ['New Tool', 'Chess', 'Logic Pro'])         # allow.txt first, a denied name never
+
+    def test_discovery_off_applies_the_hand_list_only(self):
+        h = self.host(['Chess', 'Logic Pro'])
+        h.auto = lambda: False
+        self.assertEqual(apps2.early_apply(h), ['Chess'])
+
+    def test_driver_not_answering_yet(self):
+        h = self.host(['Chess', 'Logic Pro'], answers_after=3)                 # three refusals, then it answers
+        self.assertEqual(apps2.early_apply(h), ['Chess', 'Logic Pro'])
+        self.assertEqual(h.paused, 3)
+        h = self.host(['Chess', 'Logic Pro'], answers_after=10 ** 6)           # never: nothing early, no endless wait
+        self.assertEqual(apps2.early_apply(h), [])
+        self.assertEqual(h.paused, apps2.EARLY_TRIES)
+
+    def test_size_is_the_drivers(self):
+        h = self.host(['App %03d' % i for i in range(300)], manual=(), found=(), kmax=128)
+        self.assertEqual(len(apps2.early_apply(h)), 128)
+
+    def test_windowserver_change_removes_the_early_list_and_holds_one_boot(self):
+        h = self.host(['Chess', 'Logic Pro'], health='bad')
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(r['status'], 'windowserver_changed')
+        self.assertEqual(r['early_removed'], 2)
+        self.assertEqual(h.kernel, [])
+        self.assertTrue(h.st['hold'])
+        h.wait_health = lambda: 'ok'; h.st['notes'].clear(); h.st['order'].clear()
+        r = apps2.run(h, self.REL, None, None)                                 # the next boot waits for the confirmation, as before apps9
+        self.assertEqual(h.st['notes'], [])
+        self.assertEqual(h.st['order'], [('begin', [])])
+        self.assertEqual(r['status'], 'allow_list_applied')
+        self.assertFalse(h.st['hold'])                                         # and the boot after that is early again
+
+    def test_not_after_a_boot_that_went_down(self):
+        h = self.host(['Chess', 'Logic Pro'], bad=['OLD'])
+        r = apps2.run(h, self.REL, None, None)
+        self.assertEqual(h.st['notes'], [])
+        self.assertEqual(h.st['order'], [('begin', [])])
+        self.assertEqual(r['status'], 'allow_list_applied')
+
+    def test_per_machine_plan_is_unchanged(self):
+        h = self.host(['Chess', 'Logic Pro'])
+        apps2.run(h, {'boot_args_added': 'x'}, None, None)
+        self.assertEqual(h.st['notes'], [])
+        self.assertEqual(h.st['order'], [('begin', [])])
+
+    def test_last_logged(self):
+        lines = ['2026-12-01 10:00:00 {"status": "allow_list_applied", "count": 1, "names": ["Old"]}',
+                 '2026-12-09 20:46:54 {"status": "allow_list_applied", "count": 2, "names": ["Chess", "Logic Pro"], "attempts": 1}',
+                 '2026-12-09 20:50:00 {"status": "added_later", "names": ["New Game"]}',
+                 '2026-12-09 20:51:00 {"status": "scan_failed", "error": "OSError(24, \'Too many open files\')"}',
+                 '2026-12-10 08:00:00 {"status": "cached_list_applied", "count": 3, "seconds": 2.1}',
+                 'service attempt 1 failed: x', '2026-12-10 08:00:01 {"status": "added_later", "names": ["bad/name", 7]}']
+        self.assertEqual(apps2.last_logged(lines), ['Chess', 'Logic Pro', 'New Game'])
+        self.assertEqual(apps2.last_logged(lines[:1] + ['2026-12-02 {"status": "allow_list_FAILED", "names": {"A": {"rc": 1}, "B": {"rc": 0}}}']), ['A', 'B'])
+        self.assertEqual(apps2.last_logged(['nothing', '{"status": "added_later", "names": ["X"]}', '[1]']), [])
+        self.assertEqual(applist.logged(lines)[0][:3], ['Chess', 'Logic Pro', 'New Game'])   # the early NVRAM list reads the same log the same way
+
+    def test_watch_cap_and_descriptor_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.realpath(d)
+            for i in range(40):
+                os.mkdir(os.path.join(root, 'folder %02d' % i))
+            h = apps2.Host()
+            h.roots = lambda: [root, root + '/*']
+            old = apps2.WATCH_MAX
+            try:
+                apps2.WATCH_MAX = 10
+                w = h.watch_folders()
+            finally:
+                apps2.WATCH_MAX = old
+            self.assertEqual(len(w), 10)
+            self.assertIn(root, w)                                             # the root itself is never the one left out
+            self.assertEqual(len(h.watch_folders()), 42)                       # root, its 40 folders, /Volumes
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        got = apps2.raise_nofile(soft)                                         # asking for what it has changes nothing
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE), (soft, hard))
+        self.assertEqual(got, soft)
+
+
 class Early(unittest.TestCase):
     def log(self, *results):
         return ['2026-12-02 10:00:00 ' + json.dumps(r) + '\n' for r in results]
