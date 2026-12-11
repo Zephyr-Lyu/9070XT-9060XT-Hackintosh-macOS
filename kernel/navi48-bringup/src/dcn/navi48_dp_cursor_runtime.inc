@@ -24,14 +24,14 @@ struct DpCursorRuntime {
  uint32_t pixels[n48cursor::Pixels*2]{};
  uint32_t generation=0,lease=0,source=n48cursor::SourceNone;
  uint64_t loadedImageSequence=0;uint32_t loadedWidth=0,loadedHeight=0;
- bool prepared=false,active=false,failed=false;
+ bool prepared=false,active=false,failed=false,metaSupported=true;
  // Test square (selector 36). While testUntilNs is ahead the pulled frame is replaced by a 64x64 square across the x1920 seam;
  // afterwards the real frames get seqBias added so the hardware sequence keeps rising (dcn41_dp_cursor_submit/move need seq > last).
  uint64_t testUntilNs=0,testSeq=0,seqBias=0;uint32_t testRuns=0;
  uint64_t cmCheckNs=0;   // 0.1.135
  uint64_t lastMoveNs=0,vrrUnstallSeq=0;uint32_t vrrUnstallFrame=0;
  // (second sleep of a boot) what the engine did, for the log only
- uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
+ uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0,metaPulls=0,fullPulls=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
   auto&s=*static_cast<DpCursorRuntime*>(v);
   const bool owner=hdmiLeaseReady(s.lease)||((gScan.dpPair.live||gScan.dpOriginal.returning)&&gHdmiLease.presentation_owner(s.lease));
@@ -83,9 +83,29 @@ struct DpCursorRuntime {
   const uint64_t off=storage.range.mc-ctx->gmc.vram_start;
   if(off>gDcn.dev->bar0Size||storage.range.bytes>gDcn.dev->bar0Size-off||off>UINT64_MAX-gDcn.dev->bar0Phys)return false;
   n48cursor::Request q;q.owner=provider->request;q.storage={gDcn.dev->bar0Phys+off,storage.range.bytes};
-  return provider->fb->callPlatformFunction(provider->cursorSymbol,false,gDcn.owner,&q,&snapshot,nullptr)==kIOReturnSuccess&&
-   snapshot.version==n48cursor::Version&&snapshot.size==sizeof(snapshot)&&validSource()&&
+  if(provider->fb->callPlatformFunction(provider->cursorSymbol,false,gDcn.owner,&q,&snapshot,nullptr)!=kIOReturnSuccess)return false;
+  ++fullPulls;
+  return snapshot.version==n48cursor::Version&&snapshot.size==sizeof(snapshot)&&validSource()&&
    snapshot.source==source&&snapshot.storageDisjoint&&!snapshot.reserved&&provider->healthy();
+ }
+ bool pullMeta(bool&pulledFull){
+  pulledFull=false;
+  if(!metaSupported){pulledFull=true;return pull();}
+  if(!provider||!provider->healthy()||!provider->fb||!gDcn.owner||!gDcn.dev)return false;
+  if(!provider->cursorMetaSymbol)provider->cursorMetaSymbol=OSSymbol::withCString(N48_DP_CURSOR_META_FUNCTION);
+  if(!provider->cursorMetaSymbol){pulledFull=true;return pull();}
+  auto*ctx=gDcn.owner->bringupContext();if(!ctx||storage.range.mc<ctx->gmc.vram_start)return false;
+  const uint64_t off=storage.range.mc-ctx->gmc.vram_start;
+  if(off>gDcn.dev->bar0Size||storage.range.bytes>gDcn.dev->bar0Size-off||off>UINT64_MAX-gDcn.dev->bar0Phys)return false;
+  n48cursor::Request q;q.owner=provider->request;q.storage={gDcn.dev->bar0Phys+off,storage.range.bytes};
+  n48cursor::MetaSnapshot m{};
+  const IOReturn rc=provider->fb->callPlatformFunction(provider->cursorMetaSymbol,false,gDcn.owner,&q,&m,nullptr);
+  if(rc==kIOReturnUnsupported){metaSupported=false;pulledFull=true;return pull();}
+  if(rc!=kIOReturnSuccess||m.version!=n48cursor::Version||m.size!=sizeof(m)||
+     m.source!=source||!m.storageDisjoint||m.reserved)return false;
+  n48cursor::apply_meta(snapshot,m);
+  ++metaPulls;
+  return validSource()&&provider->healthy();
  }
  bool prepare(DpFramebufferOwner&fb,const amdgpu::N1cRef&r,const n48dp_msg&t,uint32_t l,uint32_t gen){
   if(prepared||provider||!gen||!l||!gScan.lock)return false;
@@ -184,10 +204,13 @@ struct DpCursorRuntime {
      vrr_frame(vrrPipe);}}}
   IOLockUnlock(gScan.lock);
   if(hw.state==5)return fault(2);if(hw.state!=3)return true;
-  if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
+  bool pulledFull=false;
+  if(!pullMeta(pulledFull)||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
+  bool testActive=false;
   if(testUntilNs){
    auto&f=snapshot.frame;
    if(::now_ns()<testUntilNs){
+    testActive=true;
     if(!testSeq)testSeq=hw.sequence+1u;
     for(unsigned j=0;j<n48cursor::Pixels;j++)f.pixels[j]=0;
     for(unsigned y=0;y<64u;y++)for(unsigned x=0;x<64u;x++)f.pixels[y*n48cursor::Side+x]=(x<4u||x>=60u||y<4u||y>=60u)?0xffffffffu:0xffff0000u;
@@ -196,13 +219,22 @@ struct DpCursorRuntime {
   }
   if(!testUntilNs&&seqBias){snapshot.frame.sequence+=seqBias;if(snapshot.frame.imageSequence)snapshot.frame.imageSequence+=seqBias;}
   if(snapshot.frame.sequence==hw.sequence)return true;
-  const auto&f=snapshot.frame;
-  if(!f.valid||!f.sequence||!f.imageSequence||f.imageSequence>f.sequence||
-     !f.width||!f.height||f.width>n48cursor::Side||f.height>n48cursor::Side||f.visible>1u)return fault(4);
+  const auto*fp=&snapshot.frame;
+  if(!fp->valid||!fp->sequence||!fp->imageSequence||fp->imageSequence>fp->sequence||
+     !fp->width||!fp->height||fp->width>n48cursor::Side||fp->height>n48cursor::Side||fp->visible>1u)return fault(4);
+  bool moveOnly=n48cursorpoll::can_move_only(hw.active_set,loadedImageSequence,loadedWidth,loadedHeight,
+   fp->imageSequence,fp->width,fp->height);
+  // Fetch the 64 KiB pixel bitmap only when the cursor shape actually changed (or first upload).
+  if(!moveOnly&&!pulledFull&&!testActive){
+   if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
+   if(!testUntilNs&&seqBias){snapshot.frame.sequence+=seqBias;if(snapshot.frame.imageSequence)snapshot.frame.imageSequence+=seqBias;}
+   fp=&snapshot.frame;
+   if(!fp->valid||!fp->sequence||!fp->imageSequence||fp->imageSequence>fp->sequence||
+      !fp->width||!fp->height||fp->width>n48cursor::Side||fp->height>n48cursor::Side||fp->visible>1u)return fault(4);
+  }
+  const auto&f=*fp;
   n48cursorpoll::PipePlace pl[2]{};
   if(!n48cursorpoll::place_odm2(f.x,f.y,f.width,f.height,f.visible!=0u,pl))return fault(4);
-  const bool moveOnly=n48cursorpoll::can_move_only(hw.active_set,loadedImageSequence,loadedWidth,loadedHeight,
-   f.imageSequence,f.width,f.height);
   const unsigned set=moveOnly?hw.active_set:(hw.active_set==0u?1u:0u);dcn41_dp_cursor_image image[2]{};
   if(!moveOnly){
    for(unsigned j=0;j<n48cursor::Pixels;j++)pixels[j]=0;
@@ -262,10 +294,10 @@ struct DpCursorRuntime {
    o[0]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b89u);o[1]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b9eu);o[2]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b4du);o[3]=dcn_rreg(&gDcn,gDcn.seg[2]+0x1b90u);
    IOLockUnlock(gScan.lock);have=true;
   }
-  N48LOG("DP cursor trace [%s]: engine prepared %u active %u failed %u; hw state %u (3 idle 4 image pending 5 fault 7 retired) first error %u active set %u pending %u sequence %llu old retired %u captured-disabled %u cm %#x; ticks %llu steps %llu moves %llu submits %llu pull fails %llu; faults %u (first why %u hw state %u error %u)",
+  N48LOG("DP cursor trace [%s]: engine prepared %u active %u failed %u; hw state %u (3 idle 4 image pending 5 fault 7 retired) first error %u active set %u pending %u sequence %llu old retired %u captured-disabled %u cm %#x; ticks %llu steps %llu moves %llu submits %llu metaPulls %llu fullPulls %llu pull fails %llu; faults %u (first why %u hw state %u error %u)",
    when,(unsigned)prepared,(unsigned)active,(unsigned)failed,hw.state,hw.first_error,hw.active_set,hw.pending_set,(unsigned long long)hw.sequence,
    (unsigned)hw.old_retired,(unsigned)hw.captured_disabled,hw.cm_control,(unsigned long long)ticks,(unsigned long long)steps,(unsigned long long)moves,
-   (unsigned long long)submits,(unsigned long long)pullFails,faults,faultWhy,faultState,faultError);
+   (unsigned long long)submits,(unsigned long long)metaPulls,(unsigned long long)fullPulls,(unsigned long long)pullFails,faults,faultWhy,faultState,faultError);
   N48LOG("DP cursor trace [%s]: snapshot source %u (1 legacy hardware 2 software) ownership %u (2 private hardware) hw-ready %u mode %u old %ux%u at %#llx; frame sequence %llu image %llu size %ux%u at %d,%d visible %u valid %u; loaded image %llu; storage %#llx; submitted L %#llx %u,%u %ux%u vis %u / R %#llx %u,%u %ux%u vis %u",
    when,snapshot.source,snapshot.ownership,snapshot.hardwareReady,snapshot.hardwareMode,snapshot.oldWidth,snapshot.oldHeight,(unsigned long long)snapshot.oldMc,
    (unsigned long long)snapshot.frame.sequence,(unsigned long long)snapshot.frame.imageSequence,snapshot.frame.width,snapshot.frame.height,(int)snapshot.frame.x,(int)snapshot.frame.y,

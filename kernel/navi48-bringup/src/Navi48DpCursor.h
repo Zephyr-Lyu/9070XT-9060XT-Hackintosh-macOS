@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "Navi48FbWriters.h"
 #define N48_DP_CURSOR_FUNCTION "Navi48MainCursorV1"
+#define N48_DP_CURSOR_META_FUNCTION "Navi48MainCursorMetaV1"
 #define N48_DP_CURSOR_PROBE_FUNCTION "Navi48MainCursorProbeV1"
 // Kernel-to-kernel cursor ingress and immutable old-image identity. No user
 // selector, GPU mapping, or writable pointer escapes. Caller must hold provider's protocol lock around Store operations.
@@ -17,9 +18,32 @@ struct Frame {
  int32_t x=0,y=0; // hotspot-adjusted top-left, signed (do not clamp to edge)
  uint32_t pixels[Pixels]{}; // converted premultiplied ARGB, pitch128
 };
+struct FrameMeta {
+ uint64_t sequence=0,imageSequence=0;
+ uint32_t width=0,height=0,visible=0,valid=0;
+ int32_t x=0,y=0;
+};
 struct Request {uint32_t version=Version,size=sizeof(Request);n48fbw::Message owner{};n48fbw::Range storage{};};
 struct Snapshot {uint32_t version=Version,size=sizeof(Snapshot);uint64_t oldMc=0;uint32_t hardwareReady=0,hardwareMode=0,oldWidth=0,oldHeight=0,storageDisjoint=0,reserved=0,source=SourceNone,ownership=Software;Frame frame{};};
+struct MetaSnapshot {uint32_t version=Version,size=sizeof(MetaSnapshot);uint64_t oldMc=0;uint32_t hardwareReady=0,hardwareMode=0,oldWidth=0,oldHeight=0,storageDisjoint=0,reserved=0,source=SourceNone,ownership=Software;FrameMeta frame{};};
 static_assert(sizeof(Request)==120&&sizeof(Frame)==65576&&sizeof(Snapshot)==65624,"cursor handoff ABI");
+static_assert(sizeof(FrameMeta)==40&&sizeof(MetaSnapshot)==88,"cursor metadata ABI");
+inline void fill_meta(FrameMeta&dst,const Frame&src){
+ dst.sequence=src.sequence;dst.imageSequence=src.imageSequence;
+ dst.width=src.width;dst.height=src.height;dst.visible=src.visible;dst.valid=src.valid;
+ dst.x=src.x;dst.y=src.y;
+}
+inline void apply_meta(Snapshot&dst,const MetaSnapshot&src){
+ dst.version=src.version;dst.size=sizeof(dst);dst.oldMc=src.oldMc;
+ dst.hardwareReady=src.hardwareReady;dst.hardwareMode=src.hardwareMode;
+ dst.oldWidth=src.oldWidth;dst.oldHeight=src.oldHeight;
+ dst.storageDisjoint=src.storageDisjoint;dst.reserved=src.reserved;
+ dst.source=src.source;dst.ownership=src.ownership;
+ dst.frame.sequence=src.frame.sequence;dst.frame.imageSequence=src.frame.imageSequence;
+ dst.frame.width=src.frame.width;dst.frame.height=src.frame.height;
+ dst.frame.visible=src.frame.visible;dst.frame.valid=src.frame.valid;
+ dst.frame.x=src.frame.x;dst.frame.y=src.frame.y;
+}
 struct Store {
  Frame frame{};bool failed=false;
  bool advance(){if(failed||frame.sequence==UINT64_MAX){failed=true;return false;}++frame.sequence;return true;}

@@ -7,6 +7,7 @@ struct DpFramebufferOwner {
  IOService *fb=nullptr;
  const OSSymbol *symbol=nullptr;
  const OSSymbol *cursorSymbol=nullptr;
+ const OSSymbol *cursorMetaSymbol=nullptr;
  const OSSymbol *modeSymbol=nullptr;
  const OSSymbol *mode2Symbol=nullptr;
  n48fbw::Message request{};

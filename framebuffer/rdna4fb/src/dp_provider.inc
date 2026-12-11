@@ -69,13 +69,14 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  const bool probe=fn&&fn->isEqualTo(N48_DP_CURSOR_PROBE_FUNCTION);
  const bool abortProbe=fn&&fn->isEqualTo(N48_DP_ABORT_PROBE_FUNCTION);
  const bool cursor=fn&&fn->isEqualTo(N48_DP_CURSOR_FUNCTION);
+ const bool cursorMeta=fn&&fn->isEqualTo(N48_DP_CURSOR_META_FUNCTION);
  const bool mode2=fn&&fn->isEqualTo(N48_DP_MODE2_FUNCTION);
  const bool mode1=fn&&fn->isEqualTo(N48_DP_MODE_FUNCTION);
  const bool want=fn&&fn->isEqualTo(N48_DP_WANT_FUNCTION);   // A1b
  const bool hdr=fn&&fn->isEqualTo(N48_DP_HDR_FUNCTION);     // HDR stage 2
  const bool mainRates=fn&&fn->isEqualTo(N48_MAIN_RATES_FUNCTION);   // Navi48MainRates.h
  const bool vrr=fn&&fn->isEqualTo(N48_DP_VRR_FUNCTION);   // Navi48DpVrr.h
- if(!writers&&!probe&&!abortProbe&&!cursor&&!mode2&&!mode1&&!want&&!hdr&&!mainRates&&!vrr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
+ if(!writers&&!probe&&!abortProbe&&!cursor&&!cursorMeta&&!mode2&&!mode1&&!want&&!hdr&&!mainRates&&!vrr)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(!dpProtocolLock||wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
  if(!caller||!caller->metaCast("Navi48Bringup")||caller->getProvider()!=pciDevice||caller->isInactive())return kIOReturnNotPermitted;
@@ -195,8 +196,8 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
   o={n48dpmode2::Version,sizeof(o),dpMode.milliHz(),dpMode.phase()};return kIOReturnSuccess;
  }
  if(!dpWriters.healthy())return kIOReturnNotReady;
- if(cursor){
-  const auto&q=*static_cast<const n48cursor::Request*>(p2);auto&o=*static_cast<n48cursor::Snapshot*>(p3);
+ if(cursor||cursorMeta){
+  const auto&q=*static_cast<const n48cursor::Request*>(p2);
   if(q.version!=n48cursor::Version||q.size!=sizeof(q)||!n48fbw::identity(dpOwner,q.owner)||!dpCursorCapable()||
      dpMode.phase()==n48dpmode2::Fault)return kIOReturnBadArgument;
   bool disjoint=false;
@@ -207,6 +208,14 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
    for(unsigned i=0;i<dpOwner.count;i++)if(n48fbw::overlap(q.storage,dpOwner.ranges[i]))return kIOReturnNotPermitted;
    disjoint=true;
   }
+  if(cursorMeta){
+   auto&o=*static_cast<n48cursor::MetaSnapshot*>(p3);
+   bzero(&o,sizeof(o));o.version=n48cursor::Version;o.size=sizeof(o);o.oldMc=cursorMcAddr;
+   o.hardwareReady=1;o.hardwareMode=hwCursorMode;o.oldWidth=dpOldWidth;o.oldHeight=dpOldHeight;
+   o.storageDisjoint=disjoint;o.source=n48cursor::LegacyHardware;o.ownership=n48cursor::PrivateHardware;
+   n48cursor::fill_meta(o.frame,dpCursorStore->frame);return kIOReturnSuccess;
+  }
+  auto&o=*static_cast<n48cursor::Snapshot*>(p3);
   bzero(&o,sizeof(o));o.version=n48cursor::Version;o.size=sizeof(o);o.oldMc=cursorMcAddr;
   o.hardwareReady=1;o.hardwareMode=hwCursorMode;o.oldWidth=dpOldWidth;o.oldHeight=dpOldHeight;
   o.storageDisjoint=disjoint;o.source=n48cursor::LegacyHardware;o.ownership=n48cursor::PrivateHardware;

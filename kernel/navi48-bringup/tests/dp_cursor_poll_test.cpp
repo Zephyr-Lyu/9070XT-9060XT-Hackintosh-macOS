@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "Navi48DpCursor.h"
 #include "navi48_dp_cursor_poll_pure.h"
 #include "../../dcn41/dcn41_dp_cursor.h"
 #include "../../dcn41/dcn41_dp_target.h"
@@ -390,12 +391,63 @@ static void test_dcn41_hotspot_move_across_seam_and_edges() {
 	CHECK(!dcn41_dp_cursor_move(&hw, badImg, 5u, nowUs + 2000ull) && hw.state == 3u);
 }
 
+static void test_cursor_meta_snapshot_fast_path() {
+	n48cursor::Store store{};
+	uint32_t img[4 * 4];
+	for (unsigned i = 0; i < 16; ++i) img[i] = 0xff112233u + i;
+	CHECK(store.image(img, 4u, 4u));
+	CHECK(store.position(1900, 500, true));
+
+	n48cursor::Snapshot snap{};
+	snap.frame.pixels[0] = 0xdeadbeefu;
+	snap.frame.pixels[n48cursor::Pixels - 1u] = 0xcafebabeu;
+
+	n48cursor::MetaSnapshot meta{};
+	meta.oldMc = 0x8000100000ull;
+	meta.hardwareReady = 1u;
+	meta.hardwareMode = 2u;
+	meta.oldWidth = 64u;
+	meta.oldHeight = 64u;
+	meta.storageDisjoint = 1u;
+	meta.source = n48cursor::LegacyHardware;
+	meta.ownership = n48cursor::PrivateHardware;
+	n48cursor::fill_meta(meta.frame, store.frame);
+	n48cursor::apply_meta(snap, meta);
+
+	// Metadata fields updated, 64 KiB pixel buffer completely untouched.
+	CHECK(snap.version == n48cursor::Version && snap.size == sizeof(snap));
+	CHECK(snap.oldMc == 0x8000100000ull && snap.storageDisjoint == 1u);
+	CHECK(snap.source == n48cursor::LegacyHardware && snap.ownership == n48cursor::PrivateHardware);
+	CHECK(snap.frame.sequence == 2u && snap.frame.imageSequence == 1u);
+	CHECK(snap.frame.x == 1900 && snap.frame.y == 500 && snap.frame.width == 4u && snap.frame.height == 4u);
+	CHECK(snap.frame.visible == 1u && snap.frame.valid == 1u);
+	CHECK(snap.frame.pixels[0] == 0xdeadbeefu && snap.frame.pixels[n48cursor::Pixels - 1u] == 0xcafebabeu);
+
+	// Position-only change keeps imageSequence invariant -> moveOnly == true (skips full 64 KiB pull).
+	CHECK(n48cursorpoll::can_move_only(0u, 1u, 4u, 4u, snap.frame.imageSequence, snap.frame.width, snap.frame.height));
+
+	// Show/hide toggle keeps imageSequence invariant -> still moveOnly == true.
+	CHECK(store.position(1900, 500, false));
+	n48cursor::fill_meta(meta.frame, store.frame);
+	n48cursor::apply_meta(snap, meta);
+	CHECK(snap.frame.sequence == 3u && snap.frame.imageSequence == 1u && snap.frame.visible == 0u);
+	CHECK(n48cursorpoll::can_move_only(0u, 1u, 4u, 4u, snap.frame.imageSequence, snap.frame.width, snap.frame.height));
+
+	// New cursor shape advances imageSequence -> moveOnly == false (triggers full 64 KiB pull).
+	CHECK(store.image(img, 4u, 4u));
+	n48cursor::fill_meta(meta.frame, store.frame);
+	n48cursor::apply_meta(snap, meta);
+	CHECK(snap.frame.sequence == 4u && snap.frame.imageSequence == 4u);
+	CHECK(!n48cursorpoll::can_move_only(0u, 1u, 4u, 4u, snap.frame.imageSequence, snap.frame.width, snap.frame.height));
+}
+
 int main() {
 	test_adaptive_sleep_ms();
 	test_vrr_unstall_rules();
 	test_dcn41_cursor_dst_offset_and_vrr_lifecycle();
 	test_odm2_hotspot_placement();
 	test_dcn41_hotspot_move_across_seam_and_edges();
+	test_cursor_meta_snapshot_fast_path();
 	if (gFails) {
 		fprintf(stderr, "dp_cursor_poll_test: %d failure(s)\n", gFails);
 		return 1;
