@@ -80,6 +80,43 @@ BOOL n48b_on(void) {
     }
     return v == 1;
 }
+// Decouple per-queue command-pool lock, VkCommandBuffer/VkFence recycling, and off-thread reset from n48b_on()
+// so WindowServer benefits without enabling multi-CB batching. Kill file /private/tmp/n48m-nocbrecycle (read once).
+BOOL n48_cb_recycle_on(void) {
+    static _Atomic int st; int v = atomic_load_explicit(&st, memory_order_relaxed);
+    if (!v) {
+        v = access("/private/tmp/n48m-nocbrecycle", F_OK) == 0 ? 2 : 1;
+        atomic_store_explicit(&st, v, memory_order_relaxed);
+        if (v == 2) N48LOG("command-buffer/fence recycling OFF (/private/tmp/n48m-nocbrecycle)");
+    }
+    return v == 1;
+}
+// Single process-wide FIFO async submit worker (N48R.sq, bounded depth 16).
+// Kill file /private/tmp/n48m-noasyncsub (read once).
+#define N48_SQ_MAX 16
+static _Atomic int n48_sq_depth;
+static __thread int n48_on_sq;
+static void n48_sq_scope_end(int *active) {
+    if (*active) {
+        n48_on_sq = 0;
+        atomic_fetch_sub_explicit(&n48_sq_depth, 1, memory_order_release);
+    }
+}
+BOOL n48_asyncsub_on(void) {
+    static _Atomic int st; int v = atomic_load_explicit(&st, memory_order_relaxed);
+    if (!v) {
+        v = access("/private/tmp/n48m-noasyncsub", F_OK) == 0 ? 2 : 1;
+        atomic_store_explicit(&st, v, memory_order_relaxed);
+        if (v == 1) N48LOG("single-FIFO async submit worker ON (depth cap %d; /private/tmp/n48m-noasyncsub turns it off)", N48_SQ_MAX);
+        else N48LOG("async submit worker OFF (/private/tmp/n48m-noasyncsub)");
+    }
+    return v == 1;
+}
+void n48_submit_drain(void) {
+    if (n48_on_sq || !N48R.sq) return;
+    if (atomic_load_explicit(&n48_sq_depth, memory_order_acquire) == 0) return;
+    dispatch_sync(N48R.sq, ^{});
+}
 // Call with N48B.mu held (recursive: a scheduled / completed handler may commit again on this thread).
 void n48b_flush_locked(int why) {
     const NSUInteger n = n48b_cbs.count;
@@ -98,6 +135,7 @@ void n48b_flush_locked(int why) {
     if (ok) {
         for (N48CommandBuffer *cb in cbs) [cb n48SetFenceBox:box fence:box->f];
         VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = k, .pCommandBuffers = v };
+        n48_submit_drain();   // Preserve global FIFO order relative to any prior async-queued non-batchable CB
         n48_qlock();
         for (N48CommandBuffer *cb in cbs) [cb n48CBSubmit:t0];   // Stage 0b (logs only when its switch is on)
         r = vkQueueSubmit(N48R.q, 1, &si, box->f);
@@ -197,7 +235,7 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     // storage (the observed dispatch_release(NULL) crash).
     id qd = desc ? [desc copy] : [[NSClassFromString(@"MTLCommandQueueDescriptor") alloc] init];
     if ([[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] == 0) [qd setValue:@64 forKey:@"maxCommandBufferCount"];   // base asserts on 0
-    if (n48b_on() && [[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] < 256) [qd setValue:@256 forKey:@"maxCommandBufferCount"];   // A batch holds up to 32 of them until it is sent; Apple's OpenGL layer then waited for free ones in -commandBuffer
+    if ((n48b_on() || n48_cb_recycle_on()) && [[qd valueForKey:@"maxCommandBufferCount"] unsignedIntegerValue] < 256) [qd setValue:@256 forKey:@"maxCommandBufferCount"];   // Keep ample in-flight slots for batching / async pipelining
     self = [super initWithDevice:dev descriptor:qd];
     if (!self) { if (err) *err = n48_err(50, @"_MTLCommandQueue initWithDevice:descriptor: returned nil"); return nil; }
     VkCommandPoolCreateInfo cpc = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = N48R.qfi,
@@ -209,13 +247,21 @@ static void n48b_add(N48CommandQueue *q, N48CommandBuffer *cb) {
     N48LOG("N48CommandQueue %p: pool %p", (__bridge void *)self, (void *)_pool);
     return self;
 }
-- (void)dealloc { if (N48R.ok && _pool) vkDestroyCommandPool(N48R.dev, _pool, NULL); }   // destroying the pool frees the kept command buffers too
+- (void)dealloc {
+    if (N48R.ok) {
+        for (int i = 0; i < _nrf; i++) if (_rf[i]) vkDestroyFence(N48R.dev, _rf[i], NULL);
+        if (_pool) vkDestroyCommandPool(N48R.dev, _pool, NULL);   // destroying the pool frees the kept command buffers too
+    }
+    pthread_mutex_destroy(&_plk);
+}
 N48_DNR(N48CommandQueue)
 - (VkCommandPool)pool { return _pool; }
 - (pthread_mutex_t *)n48PoolLock { return &_plk; }
 - (dispatch_queue_t)n48CQ { return _cq; }
 - (VkCommandBuffer)n48TakeCB { VkCommandBuffer c = VK_NULL_HANDLE; os_unfair_lock_lock(&_rcl); if (_nrc) c = _rc[--_nrc]; os_unfair_lock_unlock(&_rcl); return c; }
 - (BOOL)n48GiveCB:(VkCommandBuffer)c { BOOL ok = NO; os_unfair_lock_lock(&_rcl); if (_nrc < 256) { _rc[_nrc++] = c; ok = YES; } os_unfair_lock_unlock(&_rcl); return ok; }
+- (VkFence)n48TakeFence { VkFence f = VK_NULL_HANDLE; os_unfair_lock_lock(&_rcl); if (_nrf) f = _rf[--_nrf]; os_unfair_lock_unlock(&_rcl); return f; }
+- (BOOL)n48GiveFence:(VkFence)f { BOOL ok = NO; os_unfair_lock_lock(&_rcl); if (_nrf < 64) { _rf[_nrf++] = f; ok = YES; } os_unfair_lock_unlock(&_rcl); return ok; }
 - (id)device { return _ndev; }
 // ---- gap census: MTLCommandQueueSPI, sent by SkyLight right after -newCommandQueue (census rdt1). Priorities are recorded; there is one hardware queue. ----
 // Return values as measured on an Apple-silicon Mac (mtlprobe apigaps): setGPUPriority: YES, the background setters NO.
@@ -239,6 +285,109 @@ N48_DNR(N48CommandQueue)
     (void)d; N48LOGR("queue commandBufferWithDescriptor:");
     return [[N48CommandBuffer alloc] initWithQueue:self retainedReferences:YES];
 }
+- (void)n48SubmitOne:(N48CommandBuffer *)cb ok:(BOOL)ok err:(NSError *)err t0:(uint64_t)t0 isFrame:(BOOL)isFrame {
+    VkFence fence = VK_NULL_HANDLE;
+    if (ok) {
+        fence = n48_cb_recycle_on() ? [self n48TakeFence] : VK_NULL_HANDLE;
+        if (fence == VK_NULL_HANDLE) {
+            VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+            VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &fence);
+            if (r != VK_SUCCESS) { err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
+        }
+    }
+    if (ok) {
+        [cb setFence:fence];
+        VkCommandBuffer vcb = [cb vk];
+        VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &vcb };
+        if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE display admission",(__bridge void *)cb);
+        const BOOL dpAdmitted = [cb n48DispAdmit];
+        VkResult r = VK_ERROR_UNKNOWN;
+        if (dpAdmitted) {
+            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE queue lock",(__bridge void *)cb);
+            n48_qlock();
+            [cb n48DispTakeSeq];   // lock-free atomic sequence number in GPU submission order
+            [cb n48CBSubmit:t0];   // Stage 0b
+            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit",(__bridge void *)cb);
+            r = vkQueueSubmit(N48R.q, 1, &si, fence);
+            if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
+            pthread_mutex_unlock(&N48R.qlock);
+            if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // outside N48R.qlock, before completion dispatch
+        }
+        N48LOGR("vkQueueSubmit = %d", r);
+        if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
+    }
+    uint64_t t1 = n48_now();
+    if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
+    if (ok && n48bk_on()) [cb n48BkIn];   // On the GPU from now on
+    const BOOL lateSched = ok && [cb n48LateSchedule];   // Reported after the fence instead (below)
+    if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
+    N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
+    if (!ok) {
+        if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone];
+        else [cb n48PoolTimeout:VK_ERROR_UNKNOWN];
+        [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN];
+        // Never invoke user completion handlers, drawable presents, or event listeners directly on N48R.sq.
+        if (n48_on_sq) dispatch_async(_cq, ^{ [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; });
+        else { [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; }
+        return;
+    }
+    id keep = cb;
+    // 10e test hook: N48M_TEST_TIMEOUT_MS=<ms> shrinks the FIRST fence wait of the process to one slice of <ms>. On timeout the
+    // error is delivered as usual, but this block still waits the fence to completion before releasing `keep` (the command
+    // buffer, its render passes and framebuffers), so nothing is freed while the GPU uses it.
+    static _Atomic int testUsed; static long testMs = -1;
+    if (testMs < 0) { const char *e = getenv("N48M_TEST_TIMEOUT_MS"); testMs = e ? atol(e) : 0; }
+    BOOL testWait = testMs > 0 && atomic_exchange(&testUsed, 1) == 0;
+    long tms = testMs;
+    uint64_t tenq = n48_now();
+    dispatch_async(_cq, ^{
+        n48bk_tl_completion = 1;   // cleared by the next line's scope end below: every return path of this block
+        __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
+        n48t_add(&T1.wake, n48_now() - tenq);
+        NSError *werr = nil; VkResult r = VK_TIMEOUT; int slices = 0; BOOL delivered = NO;
+        if (testWait) {
+            r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, (uint64_t)tms * 1000000ULL); slices = 1;
+            N48LOG("TEST_TIMEOUT: first fence wait of %ld ms = %d", tms, r);
+            if (r == VK_TIMEOUT) {
+                werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d (TIMEOUT after %ld ms; test hook, GPU still busy)", r, tms]);
+                [keep n48DpRetainUnknown:r]; // early timeout is not a completed GPU fence
+                if (lateSched) [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];   // Never completed without having been scheduled
+                [keep n48PdFire]; [keep n48SignalEvents];
+                [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+                N48LOG("TEST_TIMEOUT: commandBufferDidComplete(error) sent; still waiting the fence before release");
+                delivered = YES;
+            }
+        }
+        if (!testWait) n48cl221_spin(fence);
+        while (r == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap
+            r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
+            if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
+        }
+        n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
+        n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory
+        [keep n48DpRetainUnknown:r]; // before pool/events/completion handlers, without consuming the ticket
+        if (r == VK_SUCCESS || (r == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:r])) [keep n48PoolDone];
+        else [keep n48PoolTimeout:r];   // close pool serial so N48P.p.completed is never permanently frozen; quarantine only this CB's own GPU handles until its fence retires
+        if (delivered) { [keep n48DispDone:r]; N48LOG("TEST_TIMEOUT: fence finally = %d after %d slice(s)", r, slices); return; }
+        if (r != VK_SUCCESS)
+            werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
+        { uint64_t tg_ = n48_now() - t1; n48t_add(&T1.gpu, tg_); if (isFrame) n48t_add(&T1.fgpu, tg_); }
+        N48LOGR("fence wait done = %d after %d slice(s)", r, slices);
+        [keep n48CBFence:(int)r];   // Stage 0b
+        [keep n48DispDone:r];   // S5.2a: present the appended copy's slot (VK_SUCCESS only)
+        if (lateSched) {   // The GPU has finished: now it is "scheduled"
+            static _Atomic uint64_t nLate; const uint64_t k = atomic_fetch_add(&nLate, 1) + 1;
+            if (k <= 3 || k % 5000 == 0) N48LOG("Metal 157: late schedule #%llu, %.2f ms after the submission", (unsigned long long)k, (double)(n48_now() - t1) / 1e6);
+            [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];
+        }
+        [keep n48PdFire];   // The frame is rendered: now the drawable goes to its layer
+        [keep n48SignalEvents];
+        [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
+        [keep n48AfterComplete:r];
+        N48LOGR("commandBufferDidComplete sent");
+        if (!werr) n48_mark_clean();
+    });
+}
 - (void)submitCommandBuffers:(id __unsafe_unretained const *)cbs count:(NSUInteger)n {
     N48LOGR("queue submitCommandBuffers:count:%lu", (unsigned long)n);
     for (NSUInteger i = 0; i < n; i++) {
@@ -250,100 +399,28 @@ N48_DNR(N48CommandQueue)
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER finish ok=%d",(__bridge void *)cb,ok);
         BOOL isFrame = [cb n48IsFrame];
         if (isFrame) { atomic_fetch_add(&n48_t1_frames, 1); uint64_t lf = atomic_exchange(&n48_t1_lastframe, t0); if (lf) n48t_add(&T1.fgap, t0 - lf); }
-        if (ok && n48b_on() && !n48cl221_latency() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }   // Metal 222: not in an OpenCL process; the pool lock choice stays n48b_on()
+        if (ok && n48b_on() && !n48cl221_latency() && !n48_m4_pool_lock(self) && [cb n48Batchable]) { n48b_add(self, cb); continue; }
         n48b_flush(N48B_OTHER);   // Whatever was batched goes first (commit order = GPU order)
-        if (ok) ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks the submission, in commit order
+        if (ok && [cb n48HasWaitEvents]) {
+            n48_submit_drain();   // Earlier queued signals must reach n48IFRegister before checking waits
+            ok = [cb n48WaitEvents:&err];   // gap census: encodeWaitForEvent blocks on caller thread, never N48R.sq
+        }
         if(n48_m4_pool_lock(self))N48LOG("M95 submit %p AFTER event waits ok=%d",(__bridge void *)cb,ok);
-        VkFence fence = VK_NULL_HANDLE;
-        if (ok) {
-            VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-            VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &fence);
-            if (r != VK_SUCCESS) { err = n48_err(52, [NSString stringWithFormat:@"vkCreateFence = %d", r]); ok = NO; }
+        const BOOL canAsync = ok && n48_asyncsub_on() && N48R.sq && !n48_on_sq && !n48cl221_latency()
+            && !n48_m4_pool_lock(self) && ![cb n48HasSchedH]
+            && atomic_load_explicit(&n48_sq_depth, memory_order_relaxed) < N48_SQ_MAX;
+        if (canAsync) {
+            atomic_fetch_add_explicit(&n48_sq_depth, 1, memory_order_release);
+            N48CommandQueue *q = self;
+            dispatch_async(N48R.sq, ^{
+                int sqActive_ __attribute__((cleanup(n48_sq_scope_end))) = 1; (void)sqActive_;
+                n48_on_sq = 1;
+                [q n48SubmitOne:cb ok:YES err:nil t0:t0 isFrame:isFrame];
+            });
+            continue;
         }
-        if (ok) {
-            [cb setFence:fence];
-            VkCommandBuffer vcb = [cb vk];
-            VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &vcb };
-            if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE display admission",(__bridge void *)cb);
-            const BOOL dpAdmitted = [cb n48DispAdmit];
-            VkResult r = VK_ERROR_UNKNOWN;
-            if (dpAdmitted) {
-                if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE queue lock",(__bridge void *)cb);
-                n48_qlock();
-                [cb n48DispTakeSeq];   // lock-free atomic sequence number in GPU submission order
-                [cb n48CBSubmit:t0];   // Stage 0b
-                if(n48_m4_pool_lock(self))N48LOG("M95 submit %p BEFORE vkQueueSubmit",(__bridge void *)cb);
-                r = vkQueueSubmit(N48R.q, 1, &si, fence);
-                if (r == VK_SUCCESS && n48if_on()) [cb n48IFRegister];   // Its signals are on the GPU now (under the queue lock: no later buffer is submitted before this)
-                pthread_mutex_unlock(&N48R.qlock);
-                if (r == VK_SUCCESS) [cb n48DispPostSubmit];   // outside N48R.qlock, before completion dispatch
-            }
-            N48LOGR("vkQueueSubmit = %d", r);
-            if (r != VK_SUCCESS) { err = n48_err(53, [NSString stringWithFormat:@"vkQueueSubmit = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : ""]); ok = NO; }
-        }
-        uint64_t t1 = n48_now();
-        if (!ok) [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN]; // error schedule handlers may release references
-        if (ok && n48bk_on()) [cb n48BkIn];   // On the GPU from now on
-        const BOOL lateSched = ok && [cb n48LateSchedule];   // Reported after the fence instead (below)
-        if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
-        N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
-        if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; else [cb n48PoolTimeout:VK_ERROR_UNKNOWN]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
-        id keep = cb;
-        // 10e test hook: N48M_TEST_TIMEOUT_MS=<ms> shrinks the FIRST fence wait of the process to one slice of <ms>. On timeout the
-        // error is delivered as usual, but this block still waits the fence to completion before releasing `keep` (the command
-        // buffer, its render passes and framebuffers), so nothing is freed while the GPU uses it.
-        static _Atomic int testUsed; static long testMs = -1;
-        if (testMs < 0) { const char *e = getenv("N48M_TEST_TIMEOUT_MS"); testMs = e ? atol(e) : 0; }
-        BOOL testWait = testMs > 0 && atomic_exchange(&testUsed, 1) == 0;
-        long tms = testMs;
-        uint64_t tenq = n48_now();
-        dispatch_async(_cq, ^{
-            n48bk_tl_completion = 1;   // cleared by the next line's scope end below: every return path of this block
-            __attribute__((cleanup(n48bk_tl_clear))) int bkScope_ = 0; (void)bkScope_;
-            n48t_add(&T1.wake, n48_now() - tenq);
-            NSError *werr = nil; VkResult r = VK_TIMEOUT; int slices = 0; BOOL delivered = NO;
-            if (testWait) {
-                r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, (uint64_t)tms * 1000000ULL); slices = 1;
-                N48LOG("TEST_TIMEOUT: first fence wait of %ld ms = %d", tms, r);
-                if (r == VK_TIMEOUT) {
-                    werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d (TIMEOUT after %ld ms; test hook, GPU still busy)", r, tms]);
-                    [keep n48DpRetainUnknown:r]; // early timeout is not a completed GPU fence
-                    if (lateSched) [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];   // Never completed without having been scheduled
-                    [keep n48PdFire]; [keep n48SignalEvents];
-                    [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
-                    N48LOG("TEST_TIMEOUT: commandBufferDidComplete(error) sent; still waiting the fence before release");
-                    delivered = YES;
-                }
-            }
-            if (!testWait) n48cl221_spin(fence);
-            while (r == VK_TIMEOUT && slices < 30) {   // 2 s slices, 60 s cap
-                r = vkWaitForFences(N48R.dev, 1, &fence, VK_TRUE, 2000000000ULL); slices++;
-                if (r == VK_TIMEOUT) N48LOG("vkWaitForFences: slice %d timed out", slices);
-            }
-            n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
-            n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory
-            [keep n48DpRetainUnknown:r]; // before pool/events/completion handlers, without consuming the ticket
-            if (r == VK_SUCCESS || (r == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:r])) [keep n48PoolDone];
-            else [keep n48PoolTimeout:r];   // close pool serial so N48P.p.completed is never permanently frozen; quarantine only this CB's own GPU handles until its fence retires
-            if (delivered) { [keep n48DispDone:r]; N48LOG("TEST_TIMEOUT: fence finally = %d after %d slice(s)", r, slices); return; }
-            if (r != VK_SUCCESS)
-                werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);
-            { uint64_t tg_ = n48_now() - t1; n48t_add(&T1.gpu, tg_); if (isFrame) n48t_add(&T1.fgpu, tg_); }
-            N48LOGR("fence wait done = %d after %d slice(s)", r, slices);
-            [keep n48CBFence:(int)r];   // Stage 0b
-            [keep n48DispDone:r];   // S5.2a: present the appended copy's slot (VK_SUCCESS only)
-            if (lateSched) {   // The GPU has finished: now it is "scheduled"
-                static _Atomic uint64_t nLate; const uint64_t k = atomic_fetch_add(&nLate, 1) + 1;
-                if (k <= 3 || k % 5000 == 0) N48LOG("Metal 157: late schedule #%llu, %.2f ms after the submission", (unsigned long long)k, (double)(n48_now() - t1) / 1e6);
-                [keep didScheduleWithStartTime:t0 endTime:t1 error:nil];
-            }
-            [keep n48PdFire];   // The frame is rendered: now the drawable goes to its layer
-            [keep n48SignalEvents];
-            [self commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
-            [keep n48AfterComplete:r];
-            N48LOGR("commandBufferDidComplete sent");
-            if (!werr) n48_mark_clean();
-        });
+        n48_submit_drain();
+        [self n48SubmitOne:cb ok:ok err:err t0:t0 isFrame:isFrame];
     }
 }
 // Base version runs right after submitCommandBuffers:count: (F4) and would complete before the GPU is done.

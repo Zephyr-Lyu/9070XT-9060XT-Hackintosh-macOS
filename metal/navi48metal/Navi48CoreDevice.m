@@ -586,6 +586,8 @@ static BOOL n48_radv_open_once(NSError **err) {
         } else N48LOG("radv: VK_EXT_external_memory_host NOT available (IOSurface-backed textures will be refused)");
         vkGetPhysicalDeviceMemoryProperties(N48R.pd, &N48R.mp);
         pthread_mutex_init(&N48R.qlock, NULL);
+        { dispatch_queue_attr_t sqa = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+          N48R.sq = dispatch_queue_create("navi48.submit", sqa); }
         VkCommandPoolCreateInfo opc = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = qfi, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
         r = vkCreateCommandPool(N48R.dev, &opc, NULL, &N48R.opool);   // one-shot uploads (replaceRegion, getBytes)
         if (r != VK_SUCCESS) { N48R.err = n48_err(8, [NSString stringWithFormat:@"vkCreateCommandPool(one-shot) = %d", r]); goto fail; }

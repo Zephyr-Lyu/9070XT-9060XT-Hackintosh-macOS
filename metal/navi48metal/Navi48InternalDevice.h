@@ -108,7 +108,7 @@ N48_SHARED extern PFN_vkGetMemoryHostPointerPropertiesEXT n48_vkGetMHPP;
 struct N48R_s {
     BOOL tried; BOOL ok; NSError *err;
     void *lib; VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qfi;
-    VkPhysicalDeviceMemoryProperties mp; pthread_mutex_t qlock; VkPhysicalDeviceLimits lim; VkCommandPool opool; VkPipelineCache pc;   // pc: T2 persisted pipeline cache (VK_NULL_HANDLE = none)
+    VkPhysicalDeviceMemoryProperties mp; pthread_mutex_t qlock; dispatch_queue_t sq; VkPhysicalDeviceLimits lim; VkCommandPool opool; VkPipelineCache pc;   // sq: single process-wide FIFO async submit worker; pc: T2 persisted pipeline cache (VK_NULL_HANDLE = none)
     BOOL bcEnabled, indirectFirstInstance; // M59: requested outside WindowServer only
     BOOL occPrecise, occOK;   // build 18 (P2): occlusionQueryPrecise enabled on the device; every query entry point resolved
     BOOL dbClamp;   // bundle 10: depthBiasClamp enabled on the device (a non-zero clamp in setDepthBias is passed on only then)
@@ -179,6 +179,7 @@ struct T1_s { n48t_hist spv, shm, gfx, cmp, imp, enc, gpu, wake, qlk, fgap, fgpu
 N48_SHARED extern struct T1_s T1;
 N48_SHARED extern _Atomic uint64_t n48_t1_frames, n48_t1_lastframe, n48_pipes_new;
 N48_SHARED void n48_qlock(void);
+N48_SHARED void n48_submit_drain(void);
 N48_SHARED BOOL n48_radv_open(NSError **err);
 N48_SHARED int n48_find_mem(uint32_t bits, VkMemoryPropertyFlags want);
 

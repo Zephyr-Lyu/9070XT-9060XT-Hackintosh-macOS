@@ -17,6 +17,7 @@
     NSUInteger _gprio, _bprio; id _compQ;   // gap census: SkyLight's priority / completion-queue setters (recorded only)
     pthread_mutex_t _plk;   // Guards _pool (allocate / free of command buffers) instead of the queue-submit lock
     os_unfair_lock _rcl; VkCommandBuffer _rc[256]; int _nrc;   // Finished Vulkan command buffers kept for the next command buffer (begin resets them)
+    VkFence _rf[64]; int _nrf;   // Already-reset unsignaled Vulkan fences kept for reuse (guarded by _rcl)
 }
 - (instancetype)initWithDevice:(id)dev descriptor:(id)desc error:(NSError **)err;
 - (VkCommandPool)pool;
@@ -24,6 +25,8 @@
 - (dispatch_queue_t)n48CQ;
 - (VkCommandBuffer)n48TakeCB;
 - (BOOL)n48GiveCB:(VkCommandBuffer)c;
+- (VkFence)n48TakeFence;
+- (BOOL)n48GiveFence:(VkFence)f;
 @end
 
 @interface N48CommandBuffer : _MTLCommandBuffer {
@@ -63,6 +66,8 @@
     n48uc_list _uc; BOOL _ucLive; n48ia _ia;   // build 16: F3 the surfaces this command buffer use-counts while in flight (n48UCRelease gives them back, exactly once); P1 the per-range aliasing state
 }
 - (BOOL)n48Batchable;
+- (BOOL)n48HasWaitEvents;
+- (BOOL)n48HasSchedH;
 - (BOOL)n48Waited214; - (void)n48SetWaited214;   // call with N48B.mu held
 - (void)n48SetFenceBox:(id)box fence:(VkFence)f;
 - (void)n48M77BeginEncoder;
@@ -308,6 +313,8 @@ N48_SHARED n48crc_rec_t *n48s_crc_check(N48Texture *dt, int slot, uint64_t seq);
 struct N48B_s { pthread_mutex_t mu; uint64_t gen, t0; _Atomic int state; _Atomic uint64_t flushes, cbs; };
 N48_SHARED extern struct N48B_s N48B;
 N48_SHARED BOOL n48b_on(void);
+N48_SHARED BOOL n48_cb_recycle_on(void);
+N48_SHARED BOOL n48_asyncsub_on(void);
 N48_SHARED void n48b_flush_locked(int why);
 N48_SHARED void n48_ios_writeback(VkCommandBuffer cmd, N48Texture *t);
 N48_SHARED void n48sh_writeback_rows(VkCommandBuffer cmd, N48Texture *t, int32_t y0, int32_t y1);

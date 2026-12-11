@@ -260,6 +260,7 @@ static BOOL n48_gl_present_caller(void) {
         else { static _Atomic uint64_t skip; const uint64_t k = atomic_fetch_add(&skip, 1) + 1; if (k <= 3 || k % 20000 == 0) N48LOG("Metal 178b: no wait for flush #%llu (not the present flush)", (unsigned long long)k); }
     }
     [super commitAndWaitUntilSubmitted];
+    if (!n48_is_ws()) n48_submit_drain();   // Cross-process callers expect vkQueueSubmit completed before commitAndWaitUntilSubmitted returns
     if (sw) {
         static _Atomic uint64_t n, lateN, us;
         const uint64_t t0 = n48_now();
@@ -360,9 +361,9 @@ static BOOL n48_gl_present_caller(void) {
     _dslot = -1; _nq = q; _rps = [NSMutableArray array]; _fbs = [NSMutableArray array]; _refs = [NSMutableArray array]; _pools = [NSMutableArray array];
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = [_nq pool],
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
-    pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;   // The pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
+    pthread_mutex_t *plk_ = n48_cb_recycle_on() ? [_nq n48PoolLock] : &N48R.qlock;   // The pool has its own lock (the completion thread's -dealloc no longer queues behind submissions)
     VkResult vr = VK_SUCCESS;
-    if (!(n48b_on() && (_vk = [_nq n48TakeCB]))) {   // A kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
+    if (!(n48_cb_recycle_on() && (_vk = [_nq n48TakeCB]))) {   // A kept one first (vkBeginCommandBuffer below resets it: the pool has RESET_COMMAND_BUFFER_BIT)
         pthread_mutex_lock(plk_);
         vr = vkAllocateCommandBuffers(N48R.dev, &ai, &_vk);
         pthread_mutex_unlock(plk_);
@@ -414,7 +415,7 @@ static BOOL n48_gl_present_caller(void) {
         if (!liveFence) {
             for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(!_timedOut && N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }   // P1: ON -> the pool goes to the fence-gated free list
             if (_qpools.count) {   // build 18 (P2); Metal 130: kept for the next command buffer when the GPU is certainly finished with them (fence signalled, or never submitted)
-                BOOL idle_ = !_timedOut && (!_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS);
+                BOOL idle_ = !_timedOut && (_gpuDone || !_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS);
                 for (NSValue *v in _qpools) { VkQueryPool q_ = (VkQueryPool)v.pointerValue; if (!(idle_ && n48qp_give(q_))) vkDestroyQueryPool(N48R.dev, q_, NULL); }
             }
             for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
@@ -422,7 +423,7 @@ static BOOL n48_gl_present_caller(void) {
         }
         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
         if (_fence && !_fbox && !liveFence) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
-        if (_vk && _nq && !liveFence && !(n48b_on() && !_timedOut && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
+        if (_vk && _nq && !liveFence && !(n48_cb_recycle_on() && !_timedOut && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48_cb_recycle_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
     }
     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
     [m4PoolLock unlock];
@@ -530,6 +531,8 @@ N48_DNR(N48CommandBuffer)
     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
     return r;
 }
+- (BOOL)n48HasWaitEvents { return _evWait.count != 0; }
+- (BOOL)n48HasSchedH { return _schedH; }
 - (void)addScheduledHandler:(void (^)(id))h { _schedH = YES; [super addScheduledHandler:h]; }   // Whoever waits for "scheduled" is told at once (never batched)
 - (BOOL)n48Waited214 { return _waited214; }
 - (void)n48SetWaited214 { _waited214 = YES; }
@@ -870,7 +873,14 @@ static BOOL n48_earlyfree_on(void) {
     return v == 1;
 }
 - (void)n48AfterComplete:(VkResult)r {
-    if (r != VK_SUCCESS || !n48_earlyfree_on()) return;
+    if (r != VK_SUCCESS) return;
+    // Recycle signaled per-CB VkFence off-thread on _cq after n48PoolDone / n48OccResolve / n48ctr_complete finished reading it.
+    if (N48R.ok && _fence && !_fbox && !_timedOut && _gpuDone && _nq && n48_cb_recycle_on() && vkResetFences) {
+        VkFence f = _fence; _fence = VK_NULL_HANDLE;
+        if (!(vkResetFences(N48R.dev, 1, &f) == VK_SUCCESS && [_nq n48GiveFence:f]))
+            vkDestroyFence(N48R.dev, f, NULL);
+    }
+    if (!n48_earlyfree_on()) return;
     _ring = nil; _ringUsed = 0;
     [_refs removeAllObjects];
     free(_rset); _rset = NULL; _rcap = 0; _rn = 0;
@@ -878,8 +888,8 @@ static BOOL n48_earlyfree_on(void) {
     // (the harness stopped at ~4200 held buffers after the pools were fixed). Same rule as -dealloc: the queue keeps <= 256, the rest is freed.
     if (N48R.ok && _vk && _nq && _gpuDone) {
         VkCommandBuffer c = _vk; _vk = VK_NULL_HANDLE;
-        if (!(n48b_on() && [_nq n48GiveCB:c])) {
-            pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock;
+        if (!(n48_cb_recycle_on() && [_nq n48GiveCB:c])) {
+            pthread_mutex_t *plk_ = n48_cb_recycle_on() ? [_nq n48PoolLock] : &N48R.qlock;
             pthread_mutex_lock(plk_); vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_);
         }
     }
@@ -954,7 +964,7 @@ void n48_tq_drain(void) {
         static _Atomic uint64_t nEarly; const uint64_t k = atomic_fetch_add(&nEarly, 1) + 1;
         if (k == 1 || k % 20000 == 0) N48LOG("Metal 207: descriptor pools of %llu completed command buffer(s) given back at completion", (unsigned long long)k);
     }
-    if (_vk && _nq && _fence && n48b_on() && n48_bgreset_on()) {
+    if (_vk && _nq && _fence && n48_cb_recycle_on() && n48_bgreset_on()) {
         pthread_mutex_t *plk_ = [_nq n48PoolLock];
         pthread_mutex_lock(plk_); (void)vkResetCommandBuffer(_vk, 0); pthread_mutex_unlock(plk_);
     }

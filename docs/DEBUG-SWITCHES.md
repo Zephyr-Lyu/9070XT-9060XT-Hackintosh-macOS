@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-194 names.
+196 names.
 
 | Name | Read by |
 |---|---|
@@ -43,6 +43,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-noamp263` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m`, `metal/navi48metal/Navi48RenderEncoder.m`, `metal/navi48metal/n48_amp263.inc` |
 | `/private/tmp/n48m-noasyncfree` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
 | `/private/tmp/n48m-noasyncimport` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m`, `metal/navi48metal/Navi48InternalResources.h` |
+| `/private/tmp/n48m-noasyncsub` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
 | `/private/tmp/n48m-nob199` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nobacklogcap` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-nobarrierdev` | **translator/metal2vulkan**: `translator/metal2vulkan/src/native/emitter/ops/air_calls.rs` |
@@ -55,6 +56,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nobufzero` | **metal/navi48metal**: `metal/navi48metal/Navi48Buffer.m` |
 | `/private/tmp/n48m-nobump275` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nocanon` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nocbrecycle` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m` |
 | `/private/tmp/n48m-nocl219` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nocl221` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-nocoherent` | **translator/metal2vulkan**: `translator/metal2vulkan/n48xlate/src/lib.rs` |

@@ -687,6 +687,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     if (r == VK_SUCCESS) r = vkCreateFence(N48R.dev, &fc, NULL, &f);
     if (r == VK_SUCCESS) {
         VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &c };
+        n48_submit_drain();   // Preserve global FIFO order relative to any prior async-queued CBs
         n48_qlock();
         r = vkQueueSubmit(N48R.q, 1, &si, f);
         pthread_mutex_unlock(&N48R.qlock);

@@ -93,6 +93,7 @@ static NSString *n48ps_bind_info(const VkBindSparseInfo *si) {
     VkFence f = VK_NULL_HANDLE; VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
     VkResult r = vkCreateFence(N48R.dev, &fc, NULL, &f);
     if (r != VK_SUCCESS) return [NSString stringWithFormat:@"vkCreateFence = %d", r];
+    n48_submit_drain();
     n48_qlock();
     r = bind(N48R.q, 1, si, f);
     pthread_mutex_unlock(&N48R.qlock);

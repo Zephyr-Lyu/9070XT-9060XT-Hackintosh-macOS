@@ -136,6 +136,7 @@ static VkResult n48io_wait_gpu(void) {
     /* Status copies are finalizers, including error/cancellation paths. Use the
        SDK's NSInteger-sized MTLIOStatus, never a guessed 32-bit enum. */
     if(statuses.count) {
+        n48_submit_drain();
         n48_qlock(); VkResult r=n48io_wait_gpu();
         if(r!=VK_SUCCESS && !problem)problem=n48io_error(2,@"GPU wait for IO status copy failed");
         MTLIOStatus final=problem?MTLIOStatusError:state.cancelled?MTLIOStatusCancelled:MTLIOStatusComplete;
@@ -180,6 +181,7 @@ static VkResult n48io_wait_gpu(void) {
         }
         NSMutableData *data=[NSMutableData dataWithLength:n];
         NSError *e=n48io_read((id)h,data.mutableBytes,n,o,b); if(e || [b cancelled])return e;
+        n48_submit_drain();
         n48_qlock(); VkResult r=n48io_wait_gpu();
         if(r==VK_SUCCESS)memcpy((uint8_t *)[dst contents]+offset,data.bytes,n);
         pthread_mutex_unlock(&N48R.qlock);
