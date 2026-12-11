@@ -43,6 +43,7 @@ TESTS=(
   "tests/fairq_test.cpp|"
   "tests/copywait_test.cpp|"
   "tests/ext_slots_test.cpp|"
+  "tests/idlex_test.cpp|"
   "tests/kcprofile_test.cpp|"
   "tests/park_test.cpp|"
   "tests/prt_test.cpp|"

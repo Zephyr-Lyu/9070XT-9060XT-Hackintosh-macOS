@@ -143,7 +143,8 @@ constexpr uint32_t kCpfStuckPattern = kCpfBusy | kCpfCmpBusy | kCpfPostWptrGfx; 
 constexpr bool poke_wanted(const Snap &s) {
     return (s.grbm & kGuiActive) != 0u && s.cpStat == 0u && s.cpf == kCpfStuckPattern && (s.grbm2 & (kS2CpgBusy | kS2CpcBusy)) == 0u;
 }
-constexpr uint32_t kPokeTickMs = 1u, kPokeTimeoutUs = 20000u, kPokeMaxFailures = 3u;
+constexpr uint32_t kPokeTickMs = 1u, kPokeTickBackoffMs = 8u, kPokeTickBoostMs = 8u, kPokeQuietAfterTicks = 4u, kPokeTimeoutUs = 20000u, kPokeMaxFailures = 3u;
+constexpr uint64_t kKickCoalesceNs = 1000000ull;   // 1 ms trailing coalesce window for non-WS EOP bursts
 // 901: with the poke (900, 10:53 boot) the firmware's activity fell from 100 to 85 % once, but GUI_ACTIVE was still set in every
 // sample: after a poke the core does not go to idle at run time, it sits in a third state, CP_STAT 0 with CP_CPF_STATUS 0x80000000
 // (CPF_BUSY alone), while the RLC is busy with its idle / clock-gating entry; then the next frame arrives. The tick therefore counts
@@ -170,6 +171,26 @@ constexpr bool cpf80_poke_now(uint32_t bits, uint64_t ticks, uint32_t runTicks, 
 enum class KickDo : uint32_t { Done, Poke, Again };
 constexpr KickDo kick_step(St st) { return st == St::Idle ? KickDo::Done : st == St::Stuck88 ? KickDo::Poke : KickDo::Again; }
 constexpr uint32_t kKickLooks = 4u, kKickAgainUs = 25u;      // at most 4 looks, 75 us of waiting, per kick
+// Adaptive tick interval (ms): when bit 9 (EOP kick) handles immediate post-frame recovery, back off the polling net to 8 ms (125 Hz)
+// once the GPU is stably Idle/Cpf80 for >= kPokeQuietAfterTicks ticks or while busy boost is active without WindowServer waiting.
+constexpr uint32_t next_tick_ms(uint32_t bits, St st, uint32_t quietRun, uint32_t cpf80Pokes, uint64_t ticks, bool boost, bool wsWaiting) {
+    if (!poke_kick(bits)) return kPokeTickMs;
+    if (boost) return wsWaiting ? kPokeTickMs : kPokeTickBoostMs;
+    if (st == St::Idle && quietRun >= kPokeQuietAfterTicks) return kPokeTickBackoffMs;
+    if (st == St::Cpf80 && quietRun >= kPokeQuietAfterTicks) {
+        if (poke_cpf80(bits) && cpf80_interval(ticks) && cpf80Pokes < kCpf80PokesPerEpisode) return kPokeTickMs;
+        return kPokeTickBackoffMs;
+    }
+    return kPokeTickMs;
+}
+// Coalescing delay (us) for EOP kick bursts: 0 us (immediate) for WindowServer frames or after >= 1 ms quiet;
+// otherwise coalesce trailing EOPs into one wake at lastRunNs + kKickCoalesceNs.
+constexpr uint32_t kick_delay_us(uint64_t nowNs, uint64_t lastRunNs, bool wsWaiting) {
+    if (wsWaiting || lastRunNs == 0u || nowNs <= lastRunNs) return 0u;
+    const uint64_t elapsed = nowNs - lastRunNs;
+    if (elapsed >= kKickCoalesceNs) return 0u;
+    return static_cast<uint32_t>((kKickCoalesceNs - elapsed + 999ull) / 1000ull);
+}
 // After a poke: failures in a row -> keep ticking?
 constexpr bool poke_keep_going(uint32_t failuresInARow) { return failuresInARow < kPokeMaxFailures; }
 inline const char *verdict(const Snap &s) {
