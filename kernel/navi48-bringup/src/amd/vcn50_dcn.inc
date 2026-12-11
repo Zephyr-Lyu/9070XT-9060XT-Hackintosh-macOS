@@ -9,11 +9,13 @@ static uint32_t gV50DisplayToken=0;
 // plane words, the frame checks of execute(), the second display rules) is unchanged and refuses on its own if a word differs.
 static inline bool vcnPairLive(){
  const uint32_t hz=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
+ if(dp4kActive())return hz>=100u&&hz==gDpPairHz&&dp4kFindHz(hz)!=nullptr;
  return hz==160u||((vcnRatesMask()&2u)&&(hz==120u||hz==144u)&&hz==gDpPairHz);
 }
 // The live raster of each pair rate: totals (vbl_raster: register + 1) and pixel clock from the forward tables
 // (dcn41_dp160 / dp144_modeset_profile.h OTG totals 3936x2230 / 4000x2220, the DisplayID 4K120 4000x2287) and dpPairPixelKhz().
 static inline bool vcnPairRaster(uint32_t ht,uint32_t vt,uint64_t hz){
+ if(dp4kActive())return dp4kVcnRaster(ht,vt,hz);
  const uint32_t live=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
  if(live==160u)return ht==3936u&&vt==2230u&&hz==1404370000ull;
  if(live==144u)return ht==4000u&&vt==2220u&&hz==1277400000ull;

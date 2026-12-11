@@ -9,6 +9,15 @@ static uint32_t gDpPairHz=160u;
 static uint32_t gDpLiveHz=0u;
 static inline bool dpPair120(){return gDpPairHz==120u;}
 // 837 (A4): a third pair rate, 144 (the monitor's 143.85 Hz timing). One place says what each rate means.
-static inline bool dpPairValid(uint32_t hz){return hz==160u||hz==120u||hz==144u;}
-static inline uint32_t dpPairStreamTarget(){return gDpPairHz==120u?1200u:gDpPairHz==144u?1440u:160u;}
-static inline uint32_t dpPairPixelKhz(){return gDpPairHz==120u?1097750u:gDpPairHz==144u?1277400u:1404370u;}
+static inline bool dpPairValid(uint32_t hz){
+ if(dp4kActive())return dp4kFindHz(hz)!=nullptr;
+ return hz==160u||hz==120u||hz==144u;
+}
+static inline uint32_t dpPairStreamTarget(){
+ if(dp4kActive())return gDpPairHz;
+ return gDpPairHz==120u?1200u:gDpPairHz==144u?1440u:160u;
+}
+static inline uint32_t dpPairPixelKhz(){
+ if(dp4kActive()){const auto*r=dp4kFindHz(gDpPairHz);return r?r->timing.pixelClockKHz:0u;}
+ return gDpPairHz==120u?1097750u:gDpPairHz==144u?1277400u:1404370u;
+}

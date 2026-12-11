@@ -3,7 +3,7 @@
 #include "navi48_dp_abort_runtime.inc"
 #include "navi48_dp160_rounds.h"   // roadmap-4k160 824 (D1b-1): the round-status bits (pure)
 namespace {
-bool dp160_armed(){uint32_t value=0;return PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1;}
+bool dp160_armed(){uint32_t value=0;return (PE_parse_boot_argn("navi48-dp160-trial",&value,sizeof(value))&&value==1)||dp4kActive();}
 bool dp160_diag_armed(){uint32_t value=0;return PE_parse_boot_argn("navi48-smu-transport-diag",&value,sizeof(value))&&value==1;}
 struct Dp160Trial : DpLinkTest {
  n48thermal::State thermal{};n48fixed::State policy{};
@@ -33,7 +33,7 @@ struct Dp160Trial : DpLinkTest {
  }
  bool query(uint64_t end){
   uint32_t t=0;foreignOwner=false;
-  if(dpprod::second()&&dpMainForeign()&&dpForeignHold(&t,nullptr,nullptr))return adopt_foreign(t,end);
+  if((dpprod::second()||dp4kActive())&&dpMainForeign()&&dpForeignHold(&t,nullptr,nullptr))return adopt_foreign(t,end);
   bool attempted=false;return memory_query(end,&attempted);
  }
  bool inherit_memory(uint64_t end){
@@ -653,7 +653,8 @@ static uint32_t dp160RoundResetApply(){
 // completed return): the first transition of a boot is always the 160 pair (it creates the snapshot both pair profiles
 // share). Every other operation, and every tool call (dp160Trial below), runs with 160.
 uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialReport*out){
- if(!out||op>9||!dpPairValid(hz)||(hz!=160u&&op!=6u))return 1;
+ const bool hzOk=dp4kActive()?(op==6u?dpPairValid(hz):(hz==160u||(op==7u&&dpPairValid(hz)))):(dpPairValid(hz)&&(hz==160u||op==6u));
+ if(!out||op>9||!hzOk)return 1;
 // DP51-BEGIN
  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
 // DP51-END
@@ -672,7 +673,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
 #endif
 // VCN48-END
 // VCN43-END
- if(op&&dpMainForeign()&&!dp2EngineTarget()){out->rc=1;N48LOG("DP160 operation %u refused: the main display is not the qualified one",op);return 0;}
+ if(op&&dpMainForeign()&&!dp2EngineTarget()&&!dp4kActive()){out->rc=1;N48LOG("DP160 operation %u refused: the main display is not the qualified one",op);return 0;}
  // D4: between D2 and a proven D3 no DMUB user may start (nothing written, nothing latched).
  if(op&&dmubMode()==n48dmubmode::Replaced){out->rc=1;N48LOG("DP160 operation %u refused: DMUB replaced, DAL not ready",op);return 0;}
  // 856 (C3 M-B1): the high-rate profiles take pipe 1's detile buffer (DET1 -> 0): never under a running plane of the second DisplayPort link.
@@ -795,7 +796,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   const auto x=t.returned;
   dp160_fill(gDp160Cached);gDp160Cached.op=7;gDp160Cached.quiesceStep=pre;gDp160Cached.quiesceRc=facts;
   if(ok){
-   gDpLiveHz=0u;   // 835: back at the saved 60 Hz mode
+   gDpLiveHz=0u;dp4kOnLive(0u);   // 835: back at the saved 60 Hz mode
    gDp160Cached.rc=0;gDp160Cached.result=static_cast<uint32_t>(n48dp160::Result::Complete);
    gDp160Cached.phase=static_cast<uint32_t>(n48dp160::Phase::Complete);gDp160Cached.returnedDesktop=1;
    gDp160Cached.mainFrames=gDp160ClockConnection.measuredMain;gDp160Cached.hdmiFrames=gDp160ClockConnection.measuredHdmi;
@@ -825,7 +826,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   if(!dpOperationAcquire()){out->rc=2;return 0;}
   struct Unlock{~Unlock(){__atomic_store_n(&gDpLtBusy,0u,__ATOMIC_RELEASE);}}unlock;
   auto&t=gDp160Trial;
-  gDpPairHz=hz;   // 835: the pair profile of THIS round (under gDpLtBusy; nothing else writes it)
+  gDpPairHz=hz;dp4kSetTargetHz(hz);   // 835: the pair profile of THIS round (under gDpLtBusy; nothing else writes it)
   uint32_t failing=0,foreign=0;
   const uint32_t facts=dp160RoundFacts(out);out->op=6;
   const uint32_t dry=dp160RoundDrySteps(facts,out,&failing,&foreign);
@@ -854,7 +855,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
    gDp160ForwardOwner=nullptr;
    if(ok)t.log_sink_status("live round");
    if(ok)dpWantArm();   // 834 (A1b)
-   if(ok)gDpLiveHz=gDpPairHz;   // 835
+   if(ok){gDpLiveHz=gDpPairHz;dp4kOnLive(gDpLiveHz);}   // 835
   }
   dp160_fill(gDp160Cached);gDp160Cached.op=6;gDp160Cached.rc=ok?0u:3u;
   if(rearm){gDp160Cached.result=static_cast<uint32_t>(n48dp160::Result::Failed);gDp160Cached.modeStep=rearm;}
@@ -866,7 +867,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
   return 0;
  }
  if(__atomic_load_n(&gPreholdRan,__ATOMIC_ACQUIRE)){out->rc=1;return 0;}   // memory/DAL state belongs to the hold
- if(hz!=160u){out->rc=1;N48LOG("DP160 operation %u refused: the first transition of a boot is the 160 Hz pair (a %u Hz round needs a completed return first)",op,hz);return 0;}   // 835
+ if(!dp4kActive()&&hz!=160u){out->rc=1;N48LOG("DP160 operation %u refused: the first transition of a boot is the 160 Hz pair (a %u Hz round needs a completed return first)",op,hz);return 0;}   // 835
  const bool diagnostic=op==2,clockOnly=op==5,stayLive=op==6;
  if(!dp160_armed()||
     (diagnostic?(magic!=NAVI48_DP160_THERMAL_MAGIC||!dp160_diag_armed()):
@@ -880,7 +881,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  __atomic_store_n(&gDp160Operation,1u,__ATOMIC_RELEASE);
  __atomic_store_n(&gDpLtOperationSeen,1u,__ATOMIC_SEQ_CST);
  __atomic_store_n(&gDpLtRan,1u,__ATOMIC_RELEASE);
- gDpPairHz=160u;   // 835: the first transition is always the 160 pair
+ gDpPairHz=dp4kActive()?hz:160u;dp4kSetTargetHz(gDpPairHz);   // 835: the first transition is always the 160 pair (or macOS's chosen rate under dp4k)
  gDp160ForwardOwner=static_cast<DpLinkTest*>(&gDp160Trial);
  gDp160Trial.clockOnly=clockOnly;
  const bool ok=clockOnly?gDp160Coordinator.run<true>():stayLive?gDp160Coordinator.run<false,true>():gDp160Coordinator.run(diagnostic);
@@ -888,7 +889,7 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
  // roadmap-4k160 790: live 789 ended Live with a black panel. Record the sink's status once (DPCD reads only).
  if(stayLive&&ok)gDp160Trial.log_sink_status("live");
  if(stayLive&&ok)dpWantArm();   // 834 (A1b): from now on the mode macOS selects moves the link
- if(stayLive&&ok)gDpLiveHz=160u;   // 835
+ if(stayLive&&ok){gDpLiveHz=gDpPairHz;dp4kOnLive(gDpLiveHz);}   // 835
  dp160_fill(gDp160Cached);gDp160Cached.op=op;gDp160Cached.rc=ok?0:3;
  *out=gDp160Cached;
  __atomic_store_n(&gDp160Operation,2u,__ATOMIC_RELEASE);

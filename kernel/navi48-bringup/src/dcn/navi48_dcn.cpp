@@ -95,6 +95,8 @@ extern bool navi48_legacy_scanout_mapping_issued();
 #include "navi48_dp_clock_probe.h" // 699: isolated pre-pause clock-only diagnostic
 #include "navi48_dp_dsc_preflight.h"
 #include "dcn41_dp_profile60.h"
+#include "dcn41_dp_dyn_profile.h"
+#include "navi48_dp4k_pure.h"
 #include "dcn41_dp_hdr.h"          // HDR static metadata SDP
 #include "Navi48DpHdr.h"           // RDNA4FB's HDR answer
 #include "Navi48DpVrr.h"           // RDNA4FB's Variable-mode answer
@@ -1636,6 +1638,7 @@ void fmCrcEnd(const FmAdmission &admission) {
 	crc_disable(0u);
 }
 
+#include "navi48_dp4k_state.inc"
 #include "navi48_dcn_scan.inc"
 
 }  // namespace n48dcn
@@ -2760,6 +2763,7 @@ bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lane
 #include "navi48_aux_owner.inc"
 #include "navi48_dp2_model.inc"   // S3a
 #include "navi48_main_rate.inc"   // The main display's rates beside a foreign monitor (behind navi48-mainrates=1)
+#include "navi48_dp4k_init.inc"
 #include "navi48_dp2_hdmic.inc"   // The HdmiC display (RX 9060 XT) adopted by the HDMI row (NVRAM navi48-n44hdmirates=1)
 #include "navi48_dp2_cursor.inc"   // The second display's hardware cursor (the nub's cursor hook)
 #include "navi48_dp2_hdr.inc"   // HDR on the second DisplayPort display (looked at by the VRR tick)

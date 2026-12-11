@@ -1047,8 +1047,15 @@ void Navi48Bringup::nativeBoot() {
 			       (n >= 128u && ed[126] != 0u && n < 256u) ? "; the extension was not published: only the base block's timings can be listed" : "");
 			n48dcn::mainRatesSetLower(nb_nvram_u32("navi48-mainnodepth") != 1u);      // Rates the link carries only at 8 bpc (NVRAM navi48-mainnodepth=1 = not listed)
 			(void)n48dcn::bind(this);   // The display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
-			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
-			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			uint32_t dp4kRc = 1u;
+			if (n48dcn::dp4kLevel() >= 1u && third == 0u && !dp2 && !hdmic) {
+				dp4kRc = n48dcn::dp4kInit(ed, n, hdmi ? 2u : 1u);
+				N48LOG("native-boot: dp4k (tier %u): %s (rc %u)", n48dcn::dp4kLevel(), dp4kRc == 0u ? "4K DSC modes offered" : "fallback to mainRatesInit", dp4kRc);
+			}
+			if (dp4kRc != 0u) {
+				const uint32_t mr = n48dcn::mainRatesInit(ed, n);
+				N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			}
 			IOFree(ed, 1024);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition

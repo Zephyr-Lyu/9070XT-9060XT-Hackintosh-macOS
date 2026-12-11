@@ -179,6 +179,7 @@ void Navi48Bringup::s3ResumeArm() {
 	// Option 4, stage 5: the 4K engine serves the second display (its view is on). The resume's round preparation writes the engine's saved
 	// words raw at the engine's addresses and the cold light knows nothing of the pair on pipes 1 + 3: no sleep in this layout yet.
 	if (n48dcn::dp2EngineTarget()) { s3VetoSleep("NOT armed: the 4K engine serves the second display (navi48-4k2): sleep is not supported in this layout yet"); return; }
+	if (n48dcn::dp4kActive() || n48dcn::dp4kPromoted()) { s3VetoSleep("NOT armed: generic 4K DP DSC mode (navi48-dp4k): sleep is not supported in this layout yet"); return; }
 	// The resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
 	// A foreign DisplayPort main display in its own boot mode, opt-in (NVRAM navi48-s3foreign=1) and only when its rate engine runs.
 	const bool foreign = n48dcn::dpMainForeign();
