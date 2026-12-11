@@ -20,19 +20,47 @@ jobs:
     env:
       ARCH: arm64          # va-bridge builds its tests for the runner's own architecture
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
       - name: make test
         run: make test
+
+  # The two kernel extensions are compiled and linked exactly as for a release (x86_64, MacKernelSDK at the commit the
+  # releases are built with). Before this job a pull request that broke the kext build, or left an undefined symbol,
+  # passed CI: only host tests ran.
+  kexts:
+    name: Build the kernel extensions
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+      - name: Fetch MacKernelSDK (pinned)
+        run: |
+          git init -q "$RUNNER_TEMP/MacKernelSDK"
+          git -C "$RUNNER_TEMP/MacKernelSDK" fetch -q --depth 1 https://github.com/acidanthera/MacKernelSDK.git 3f750085caa17ec3a7880f11c11bf4f48cd6a164
+          git -C "$RUNNER_TEMP/MacKernelSDK" checkout -q FETCH_HEAD
+      - name: Navi48Bringup.kext
+        run: make -C kernel/navi48-bringup all MKSDK="$RUNNER_TEMP/MacKernelSDK"
+      - name: RDNA4FB.kext
+        run: make -C framebuffer/rdna4fb MKSDK="$RUNNER_TEMP/MacKernelSDK"
+      - name: Both are x86_64 kernel extensions with their start and stop symbols
+        run: |
+          for k in kernel/navi48-bringup/build/Navi48Bringup.kext/Contents/MacOS/Navi48Bringup framebuffer/rdna4fb/build/RDNA4FB.kext/Contents/MacOS/RDNA4FB; do
+            file "$k" | grep -q 'x86_64' || { echo "$k is not an x86_64 binary"; exit 1; }
+            nm "$k" | grep -q '_kmod_info' || { echo "$k has no kmod_info"; exit 1; }
+          done
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+        with:
+          fetch-depth: 0        # tools/release/check-versions.py compares with the last release tag
       - name: Install shellcheck and zsh
         run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
       - name: make lint
         run: make lint
+      - name: A kext that changed since the last release has a new version
+        run: python3 tools/release/check-versions.py --require
 
   translator:
     name: Shader translator (Rust)
@@ -41,16 +69,18 @@ jobs:
       run:
         working-directory: translator/metal2vulkan
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
       - name: Install SPIR-V tools
         run: brew install spirv-tools
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1   # the "stable" branch on 11 Dec 2026
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2
         with:
           workspaces: translator/metal2vulkan
       - name: Build
         run: cargo build --release --workspace
-      # 26 tests are #[ignore]d with their reason: 18 need fixtures or captures that are not
+      # 27 tests are #[ignore]d with their reason: 18 need fixtures or captures that are not
       # published, 8 pin translator output older than the 0.1.2 translator. `cargo test -- --ignored` lists them.
       - name: Test
         run: |
