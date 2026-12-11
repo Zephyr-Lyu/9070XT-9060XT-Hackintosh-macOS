@@ -176,6 +176,7 @@ void Navi48Bringup::s3WatchFire(thread_call_param_t p0, thread_call_param_t) {
 	if (self && gS3Resume && !self->s3SleepNotifier) self->s3VetoSleep("not armed 5 minutes after start (the native activation did not get that far)");
 }
 void Navi48Bringup::s3Teardown() {
+	amdgpu::smu_boot_dpm_set_s3_defer(false);
 	if (s3WatchCall) { thread_call_cancel_wait(s3WatchCall); thread_call_free(s3WatchCall); s3WatchCall = nullptr; }
 	if (s3SleepNotifier) { s3SleepNotifier->remove(); s3SleepNotifier = nullptr; }
 	if (s3PciNotifier) { s3PciNotifier->remove(); s3PciNotifier = nullptr; }
@@ -229,6 +230,7 @@ void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Runs || !s3ResumeCall) { s3VetoSleep("NOT armed: no memory / thread call"); return; }
 	s3SleepNotifier = registerPrioritySleepWakeInterest(s3SleepNotice, this, nullptr);
 	if (!s3SleepNotifier) { s3VetoSleep("NOT armed: no sleep notifier"); return; }
+	amdgpu::smu_boot_dpm_set_s3_defer(true);
 	s3PciNotifier = pciDevice->registerInterest(gIOGeneralInterest, s3SleepNotice, this, nullptr);
 	{   // The host copy reserved now (used video memory + 25 %, pageable: no RAM is taken before it is written); if this fails, veto now
 		uint64_t used = ctx.dev->vramBase + 0x900000ull + ctx.gmc.vram_alloc.bytes_used() + ctx.gmc.vram_alloc_hi.bytes_used();
@@ -273,6 +275,7 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 		__atomic_store_n(&self->s3ResumeQueued, 0u, __ATOMIC_RELEASE);
 		if (self->s3Phase == 1u && self->s3ResumeCall) {      // a dark wake and a new sleep before the resume ran: the saved copy is still the one
 			thread_call_cancel(self->s3ResumeCall);
+			amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep);
 			N48LOG("s3resume: a new sleep before the resume ran: the resume waits for the next wake (the saved memory still holds)");
 			break;
 		}
@@ -291,6 +294,8 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			}
 			self->s3Phase = ok ? 1u : 9u;
 			self->setProperty("Navi48,S3ResumeState", ok ? "asleep: video memory saved, registers fenced" : "asleep: the save FAILED (see the log)");
+		} else {
+			amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep);
 		}
 		break;
 	case kIOMessageSystemWillNotSleep:
@@ -347,8 +352,8 @@ void Navi48Bringup::s3ResumeFire(thread_call_param_t p0, thread_call_param_t) {
 bool Navi48Bringup::s3Save() {
 	const uint64_t t0 = dp_snapshot_now_ns();
 	auto &ctx = gBringup;
-	if (!ctx.dev || !gS3Bounce.valid() || !gS3Runs || !gScanoutLock) { N48LOG("s3resume: save: not armed"); return false; }
-	if (ctx.dev != &dev) { N48LOG("s3resume: the bring-up context is not this driver's device"); return false; }
+	if (!ctx.dev || !gS3Bounce.valid() || !gS3Runs || !gScanoutLock) { amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep); N48LOG("s3resume: save: not armed"); return false; }
+	if (ctx.dev != &dev) { amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep); N48LOG("s3resume: the bring-up context is not this driver's device"); return false; }
 	// The rate reconciler stands still. 0.1.32: NO return to 60 Hz here any more: at the sleep notice the monitor already sleeps and
 	// does not answer AUX (0.1.31, first try: DPCD 0x102 write failed, return rc 3 after 508 ms, the engines left "not actionable").
 	n48dcn::dpWantS3Hold(true);
@@ -378,6 +383,7 @@ bool Navi48Bringup::s3Save() {
 	// The session door closes before anything is copied: no Submit, allocation or present runs from here to the end of the resume.
 	(void)amdgpu::n1c_s3_hold(true, 3000u);
 	(void)amdgpu::n1c_s3_wait_idle(1000u);      // What is already queued finishes first
+	amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep);   // Now that dpS3Return60 and session close completed, invalidate the pre-sleep SMU boot DPM snapshot
 	(void)amdgpu::n1c_s3_redirect(true);        // From here no application writes into its mapped video memory until it is back
 	amdgpu::n1c_s3_probe_all("before the sleep");
 	if (intSource) intSource->disable();      // first: an end-of-pipe kick must not reach the idle poke's thread calls while they are freed

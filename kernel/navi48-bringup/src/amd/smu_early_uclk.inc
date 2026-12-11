@@ -10,6 +10,7 @@
 static uint64_t gBootDpmEpoch = 1;
 static uint32_t gBootDpmReady;
 static uint32_t gBootDpmPowerChanged;
+static uint32_t gBootDpmS3Defer;
 static n48dpmem::BootTables gBootDpmTables{};
 static const DeviceContext *gBootDpmDevice;
 static volatile uint32_t *gBootDpmMmio;
@@ -38,6 +39,18 @@ void smu_boot_dpm_invalidate()
            !__atomic_compare_exchange_n(&gBootDpmEpoch, &epoch, epoch + 1u, false,
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
     n48dm::observe_invalidate(__atomic_load_n(&gBootDpmEpoch,__ATOMIC_ACQUIRE));
+}
+
+void smu_boot_dpm_set_s3_defer(bool defer)
+{
+    __atomic_store_n(&gBootDpmS3Defer, defer ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+void smu_boot_dpm_s3_sleep_invalidate(uint32_t message)
+{
+    __atomic_store_n(&gBootDpmPowerMessage, message, __ATOMIC_RELEASE);
+    __atomic_store_n(&gBootDpmPowerChanged, 1u, __ATOMIC_RELEASE);
+    smu_boot_dpm_invalidate();
 }
 
 bool smu_boot_dpm_current(const DeviceContext &dev, uint64_t epoch)
@@ -109,6 +122,13 @@ static IOReturn smu_boot_dpm_power_notice(void *, void *, UInt32 message,
         if (ignorable) __atomic_add_fetch(&gBootDpmNoticeIgnored, 1u, __ATOMIC_RELAXED);
         notice->maxWaitForReply = 0;
         if (ignorable) return kIOReturnSuccess;
+    }
+    if (n48dpmem::sleep_notice_deferred_to_s3(
+            __atomic_load_n(&gBootDpmS3Defer, __ATOMIC_ACQUIRE) != 0u,
+            message, kIOMessageCanSystemSleep, kIOMessageSystemWillSleep)) {
+        if (argument && size >= sizeof(IOPowerStateChangeNotification))
+            static_cast<IOPowerStateChangeNotification *>(argument)->returnValue = 0;
+        return kIOReturnSuccess;
     }
     switch (message) {
     case kIOMessageCanSystemSleep:
