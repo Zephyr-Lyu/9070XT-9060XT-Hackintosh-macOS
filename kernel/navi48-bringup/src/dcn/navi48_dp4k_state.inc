@@ -64,6 +64,10 @@ bool dp4kActive() {
     return gDp4k && __atomic_load_n(&gDp4k->active, __ATOMIC_ACQUIRE) != 0u;
 }
 
+bool dp4kPromoted() {
+    return __atomic_load_n(&gDp4kPromoted, __ATOMIC_ACQUIRE) != 0u;
+}
+
 namespace {
 static inline const n48dp4k::ModeCandidate *dp4kFindHz(uint32_t hz) {
     if (!dp4kActive() || hz < 100u) return nullptr;

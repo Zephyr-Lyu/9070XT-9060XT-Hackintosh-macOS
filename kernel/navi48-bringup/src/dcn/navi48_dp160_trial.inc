@@ -653,7 +653,8 @@ static uint32_t dp160RoundResetApply(){
 // completed return): the first transition of a boot is always the 160 pair (it creates the snapshot both pair profiles
 // share). Every other operation, and every tool call (dp160Trial below), runs with 160.
 uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialReport*out){
- if(!out||op>9||!dpPairValid(hz)||(hz!=160u&&op!=6u))return 1;
+ const bool hzOk=dp4kActive()?(op==6u?dpPairValid(hz):(hz==160u||(op==7u&&dpPairValid(hz)))):(dpPairValid(hz)&&(hz==160u||op==6u));
+ if(!out||op>9||!hzOk)return 1;
 // DP51-BEGIN
  if(op==6u||op==7u)N48LOG("DP51 round op %u rate %u variant=%s",op,hz,dp51Variant());
 // DP51-END

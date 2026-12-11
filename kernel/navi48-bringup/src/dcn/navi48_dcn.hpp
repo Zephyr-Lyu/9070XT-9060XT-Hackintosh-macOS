@@ -436,6 +436,7 @@ bool mainHdrLook(uint32_t *bpc, bool *onePipe);
 // Generic 4K high-refresh DP 1.4 + DSC 1.2 + ODM 2:1 engine (behind boot-arg navi48-dp4k=1|2; default 0 = off).
 uint32_t dp4kLevel();
 bool dp4kActive();
+bool dp4kPromoted();
 bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len);
 bool dp4kOtgActive4k();
 uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap);
