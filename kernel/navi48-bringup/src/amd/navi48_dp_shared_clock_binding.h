@@ -21,10 +21,12 @@ struct DpSharedClockBinding {
 bool dal_dp_shared_clock_prepare(DeviceContext &, const DpSharedClockBinding &,
     n48shared::Report *, uint64_t deadlineUs);
 bool dal_dp_shared_clock_rearm(DeviceContext &, uint32_t token, n48shared::Report *out);
-bool dal_dp_shared_clock_s3_rebase(DeviceContext &, uint32_t token, char *note, size_t cap);
+bool dal_dp_shared_clock_s3_rebase(DeviceContext &, uint32_t token, char *note, size_t cap, uint32_t dcnSegment1 = 0);
 void dal_dp_shared_clock_last_text(char *t, size_t cap);
 uint32_t dal_dp_s3_rest_floors(DeviceContext &, char *note, size_t cap);
+uint32_t dal_dp_s3_external_floors(DeviceContext &, uint32_t token, uint64_t deadlineUs, char *note, size_t cap);
 bool dal_dp_shared_clock_boot_rebase_external(DeviceContext &, uint32_t dcnSegment1, char *note, size_t cap);   // stage 6: a foreign owner's raised floors are the rest clocks
+bool dal_dp_shared_clock_external_floor();
 bool dal_dp_shared_clock_rest_ok(uint32_t khz);   // a rest clock of this boot (600000 / 620689, or the external floors)
 bool dal_dp_shared_clock_boot_rebase(DeviceContext &, uint32_t dcnSegment1, char *note, size_t cap);   // role swap: the first raise starts from PMFW's rest values
 uint32_t dal_dp_shared_clock_round_precheck(DeviceContext &, uint32_t token, char *note, size_t cap);

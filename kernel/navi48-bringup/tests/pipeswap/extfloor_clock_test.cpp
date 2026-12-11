@@ -95,6 +95,48 @@ int main() {
         CHECK(c.return60(1000000u) && c.report().state == State::Restored && w.floors600 == 2 && w.disp == 620689 && w.dpp == 620689);
         CHECK(c.report().restDispKHz == 620689 && c.rearm_after_restored() && !c.external_floor());
     }
+    // 4. S3 rebase across Fresh & Restored with and without external floors, including cold DENTIST and Tier 2 (782 MHz) raise.
+    {
+        // 4a. Non-extFloor controller: Fresh accepts 600/620.689 MHz and rejects 750 MHz.
+        World w; w.disp = w.dpp = 620689; w.dto[0] = kMain; w.dto[1] = k4k60; w.enabled = 3;
+        Controller c;
+        Snapshot s = snap(w); s.clock.dentAgree = false; s.dentist = 0x64190064u;
+        CHECK(c.s3_rebase(s) && c.base_disp_khz() == 620689 && c.base_dpp_khz() == 620689 && c.s3_cold_dentist());
+        CHECK(c.round_precheck(s, false) == 0u);
+        w.disp = w.dpp = 750000;
+        CHECK(!c.s3_rebase(snap(w))); // 750 MHz rejected without extFloor
+    }
+    {
+        // 4b. External-floor controller sleeping in Fresh (before round 1) then raising (Tier 1 & Tier 2) after S3.
+        World w; w.disp = w.dpp = 750000; w.dcf = 750000; w.dto[0] = kMain; w.dto[1] = k4k60; w.enabled = 3;
+        Controller c;
+        CHECK(c.boot_rebase_external(snap(w), true));
+        // Simulate S3 resume where external 720 MHz floors gave 720000/720000 (different from boot 750000) with cold DENTIST.
+        w.disp = w.dpp = 720000;
+        Snapshot s = snap(w); s.clock.dentAgree = false; s.dentist = 0x64190064u;
+        CHECK(c.s3_rebase(s) && c.report().state == State::Fresh && c.base_disp_khz() == 720000 && c.base_dpp_khz() == 720000 && c.s3_cold_dentist());
+        CHECK(c.round_precheck(s, true) == 0u);
+        CHECK(c.raise(io_of(w), lease, plan4k2(), 1000000u) && c.report().state == State::Held && w.floors600 == 0 && w.floors720 == 2);
+        // s3_rebase must reject while Held
+        CHECK(!c.s3_rebase(snap(w)));
+        CHECK(c.return60(1000000u) && c.report().state == State::Restored && w.floors600 == 0);
+        // Simulate second S3 resume while Restored, re-applying external 720 MHz -> 750000/750000, then Tier 2 (782 MHz) raise!
+        w.disp = w.dpp = 750000;
+        CHECK(c.s3_rebase(snap(w)) && c.report().restDispKHz == 750000 && c.report().restDppKHz == 750000);
+        CHECK(c.rearm_after_restored() && c.report().state == State::Fresh && c.base_disp_khz() == 750000 && c.base_dpp_khz() == 750000);
+        auto w782_floor = [](void *p, Domain d, uint32_t mhz, uint64_t, Write *out) -> bool {
+            auto &ww = *static_cast<World *>(p);
+            const uint32_t k = mhz == 782 ? 782608u : (mhz == 720 ? 750000u : 620689u);
+            if (mhz == 720) ww.floors720++; else if (mhz == 600) ww.floors600++;
+            (d == Domain::Disp ? ww.disp : ww.dpp) = k;
+            *out = Write{ true, true, true, k };
+            return true;
+        };
+        Io io2 = io_of(w); io2.floor = w782_floor;
+        Plan p2 = plan4k2(); p2.floorMhz = 782; p2.requiredKHz[1] = 752000; p2.requiredKHz[3] = 752000;
+        CHECK(c.raise(io2, lease, p2, 1000000u) && c.report().state == State::Held && w.disp == 782608 && w.dpp == 782608);
+        CHECK(c.return60(1000000u) && c.report().state == State::Restored && w.floors600 == 0 && w.disp == 750000 && w.dpp == 750000);
+    }
     std::printf("extfloor_clock_test: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }
