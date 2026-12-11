@@ -12,6 +12,9 @@ struct Dp4kState {
     volatile uint32_t liveHz = 0;
     uint8_t edidBase[128]{};
     Edid::DetailedTiming boot60{};
+    uint32_t bootNeedDispKhz = 0;
+    uint32_t bootNeedDppKhz = 0;
+    dcn41_dp_promote60_overlay promote60{};
     n48dp4k::ModeTable modes{};
     dcn41_dp_dyn_overlay overlays[n48dp4k::kMaxModes]{};
     dcn41_dp_stream_target targets[n48dp4k::kMaxModes]{};

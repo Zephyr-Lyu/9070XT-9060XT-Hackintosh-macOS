@@ -32,6 +32,7 @@ Exec *gX;      // single flight: the late start runs once
 // no step takes a word from it but the global timer, the console surface and the idle pipes' words: the plan's own values (Linux's for
 // 3840x2160) everywhere else. And the plan for DIG2, which nothing recorded: the DIG1 plan through the connector exchange (p = 2).
 bool gPlanOnly = false;
+bool gClearIdleTtu = false;   // true ONLY for boot-time roleSwapLight / promote4kLight; NEVER on S3 wake
 const dcn41_dp_promote60_overlay *gPromote60 = nullptr;   // dp4k same-connector 4K60 promote overlay
 Step *gDig2 = nullptr;
 const Step *planFor(uint32_t conn) {
@@ -312,12 +313,12 @@ void idleRestore() {
     // policy was not held and every 160 Hz round after it was refused: no desktop after a wake (10 Dec 2026; 0.1.158 keeps the bit and wakes).
     uint32_t ttu = 0, hc[4] = {};
     for (uint32_t h = 1; h < 4u; h++) {
-        const uint32_t a = A(2, 0x5f4u + 0xdcu * h), v = R32(a), w = n48swap::idle_hubp_cntl(gPlanOnly, v);
+        const uint32_t a = A(2, 0x5f4u + 0xdcu * h), v = R32(a), w = n48swap::idle_hubp_cntl(gClearIdleTtu, v);
         if (w != v) { W32(a, w); ttu++; }
         hc[h] = w;
     }
-    if (ttu) N48LOG("cold idle: HUBP_TTU_DISABLE cleared on %u idle pipe(s), as the firmware leaves them (the role swap's run)", ttu);
-    else if (!gPlanOnly) N48LOG("cold idle: HUBP_TTU_DISABLE kept as the power gating left it (a wake from sleep): HUBP1..3_DCHUBP_CNTL 0x%08x 0x%08x 0x%08x", hc[1], hc[2], hc[3]);
+    if (ttu) N48LOG("cold idle: HUBP_TTU_DISABLE cleared on %u idle pipe(s), as the firmware leaves them (boot light)", ttu);
+    else if (!gClearIdleTtu) N48LOG("cold idle: HUBP_TTU_DISABLE kept as the power gating left it (a wake from sleep): HUBP1..3_DCHUBP_CNTL 0x%08x 0x%08x 0x%08x", hc[1], hc[2], hc[3]);
     uint32_t detSlow = 0;
     for (uint32_t d = 0; d < 4u; d++) {
         const uint32_t a = A(2, 0x4bbu + d); uint32_t v = R32(a), t = 0;
@@ -650,7 +651,9 @@ uint32_t roleSwapLight(uint32_t from, uint32_t to, char *note, size_t cap) {
     // 5. the 4K on pipe 0
     static char cnote[420];
     gPlanOnly = true;
+    gClearIdleTtu = true;
     const uint32_t crc = coldLightRun(6u, cnote, sizeof cnote);
+    gClearIdleTtu = false;
     gPlanOnly = false;
     if (crc) return say(20 + crc, "the cold light of the 4K on connector %u stopped (code %u): %s", to, crc, cnote);
     return say(0, "the 4K on connector %u is lit on pipe 0 (the firmware's display on connector %u is off): %s", to, from, cnote);
@@ -685,10 +688,30 @@ uint32_t promote4kLight(uint32_t conn, const dcn41_dp_promote60_overlay &ov60, c
     if (R32(otgA) & 0x00010001u) return say(10, "OTG0 did not stop (0x%08x)", R32(otgA));
     static char cnote[420]; cnote[0] = 0;
     gPlanOnly = true;
+    gClearIdleTtu = true;
     gPromote60 = &ov60;
     const uint32_t crc = coldLightRun(6u, cnote, sizeof cnote);
     gPromote60 = nullptr;
+    gClearIdleTtu = false;
     gPlanOnly = false;
     if (crc) return say(20u + crc, "coldLightRun failed on connector %u (rc %u): %s", conn, crc, cnote);
     return say(0, "4K60 lit on connector %u (%ux%u @ %u kHz): %s", conn, (unsigned)ov60.htotal_m1 + 1u, (unsigned)ov60.vtotal_m1 + 1u, ov60.pixel_khz, cnote);
+}
+
+// Post-S3 cold light for generic 4K DP DSC (navi48-dp4k): uses the 4K60 promote overlay + plan (incl. DIG2)
+// while keeping HUBP_TTU_DISABLE as power-gating left it (gClearIdleTtu = false) to avoid PMFW DAL timeouts on wake.
+uint32_t coldLightDp4kWake(uint32_t conn, const dcn41_dp_promote60_overlay &ov60, char *note, size_t cap) {
+    using namespace dp2e::cold;
+    if (note && cap) note[0] = 0;
+    if (conn >= n48port::kDpConnectors || !ov60.valid) {
+        if (note && cap) snprintf(note, cap, "invalid connector %u or 4K60 overlay", conn);
+        return 1u;
+    }
+    gPlanOnly = true;
+    gClearIdleTtu = false;
+    gPromote60 = &ov60;
+    const uint32_t crc = coldLightRun(6u, note, cap);
+    gPromote60 = nullptr;
+    gPlanOnly = false;
+    return crc;
 }

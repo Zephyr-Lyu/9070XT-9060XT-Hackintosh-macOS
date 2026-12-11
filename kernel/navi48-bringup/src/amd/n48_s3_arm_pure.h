@@ -17,15 +17,36 @@
 #pragma once
 #include <stdint.h>
 namespace n48s3arm {
-enum class Arm : uint32_t { Yes = 0u, ForeignMain = 1u, ForeignNotReady = 2u };
+enum class Arm : uint32_t { Yes = 0u, ForeignMain = 1u, ForeignNotReady = 2u, Dp4kOptIn = 3u, Dp4kNotReady = 4u };
 constexpr Arm decide(bool mainForeign, uint32_t nvForeign, bool foreignReady) {
     return !mainForeign ? Arm::Yes : nvForeign != 1u ? Arm::ForeignMain : foreignReady ? Arm::Yes : Arm::ForeignNotReady;
+}
+constexpr Arm decide_dp4k(bool dp4kActive, bool dp4kPromoted, uint32_t nvDp4k, bool dp4kReady) {
+    if (!dp4kActive && !dp4kPromoted) return Arm::Yes;
+    if (nvDp4k != 1u) return Arm::Dp4kOptIn;
+    return (dp4kActive && dp4kReady) ? Arm::Yes : Arm::Dp4kNotReady;
 }
 constexpr const char *why(Arm a) {
     return a == Arm::ForeignMain
         ? "NOT armed: the main display is not the reference monitor; the resume of a foreign monitor's own mode is still opt-in (NVRAM navi48-s3foreign=1); Sleep turns the displays off, the system stays awake"
         : a == Arm::ForeignNotReady
         ? "NOT armed: navi48-s3foreign=1, but this foreign main display cannot be lit again after a sleep (the reason is in Navi48,S3Foreign and the log); Sleep turns the displays off, the system stays awake"
+        : a == Arm::Dp4kOptIn
+        ? "NOT armed: generic 4K DP DSC mode (navi48-dp4k); sleep/wake is opt-in (NVRAM navi48-s3dp4k=1); Sleep turns the displays off, the system stays awake"
+        : a == Arm::Dp4kNotReady
+        ? "NOT armed: navi48-s3dp4k=1, but this 4K DP DSC layout is not ready to relight after sleep (see Navi48,Dp4k and the log); Sleep turns the displays off, the system stays awake"
         : "armed";
+}
+// DarkWake deferral gate for IOPMrootDomain notifications (kIOMessageSystemCapabilityChange / kIOMessageSystemHasPoweredOn).
+// True only when capability notices were observed with CPU active and Graphics absent (e.g. 0x9 DarkWake).
+// If no capability notice was seen yet, returns false so a real full wake is never stranded.
+constexpr bool is_dark_wake(bool capsSeen, uint32_t capsNow, uint32_t cpuBit, uint32_t gfxBit) {
+    return capsSeen && (capsNow & cpuBit) != 0u && (capsNow & gfxBit) == 0u;
+}
+constexpr bool should_schedule_on_power_on(bool capsSeen, uint32_t capsNow, uint32_t cpuBit, uint32_t gfxBit) {
+    return !is_dark_wake(capsSeen, capsNow, cpuBit, gfxBit);
+}
+constexpr bool should_schedule_on_cap_change(bool poweredOn, bool alreadyQueued, uint32_t toCaps, uint32_t gfxBit) {
+    return poweredOn && !alreadyQueued && (toCaps & gfxBit) != 0u;
 }
 }   // namespace n48s3arm

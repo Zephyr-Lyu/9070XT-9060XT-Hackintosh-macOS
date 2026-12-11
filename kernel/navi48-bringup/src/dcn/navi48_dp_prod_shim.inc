@@ -46,6 +46,7 @@ inline const char *dpvEdidKey() {
 // (the HDMI / DAL owner, reserved, presentation open, never mutated), its memory policy and its DCF pin. The engine's first transaction of
 // such a boot runs under THAT owner (one owner per boot: the memory policy holds it), see Dp160Trial::adopt_foreign.
 static bool dpForeignHold(uint32_t *token, n48dpmem::State *memory, n48fixed::State *policy);
+static void dpForeignHoldRefresh(const n48dpmem::State &memory, const n48fixed::State &policy);
 
 namespace dpprod {
 static uint32_t gSecond = 0;   // sticky for the boot once an operation ran for the second display (a running pair must keep its producer)

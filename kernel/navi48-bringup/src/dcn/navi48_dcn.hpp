@@ -403,7 +403,7 @@ uint32_t s3DcnRestorePipe0();
 uint32_t s3DcnRestoreCursor0(char *note, size_t cap);
 void s3RoundCapture();                      // Before the sleep (working 60 Hz): power-domain configs + boot-proof registers
 uint32_t s3RoundPrep(char *note, size_t cap);
-uint32_t s3PolicyReacquire(char *note, size_t cap);   // Memory hold + DCF policy again on the new SMU epoch   // 0.1.52: after the resume: those + the round's saved 60 Hz words written back
+uint32_t s3PolicyReacquire(char *note, size_t cap, bool restFloorsDone = false);   // Memory hold + DCF policy again on the new SMU epoch
 uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // The second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
 uint32_t thermalMonitorRead(struct ::Navi48ThermalReading *out);   // roadmap-4k160 885 (selector 35): one temperature / fan reading, read-only
 uint32_t foreignClockRun(bool second, char *text, uint32_t cap);   // 880: the 720 MHz clock floor beside a foreign main (native boot only)
@@ -441,6 +441,12 @@ bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len);
 bool dp4kOtgActive4k();
 uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap);
 uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays);
+bool dp4kS3Ready();
+bool dp4kS3NeedClocks(uint32_t &needDispKhz, uint32_t &needDppKhz);
+bool dp4kS3LiveClocks(uint32_t &liveDispKhz, uint32_t &liveDppKhz);
+uint32_t dp4kS3PreLightClocks(bool &restFloorsDone, bool &policyDone, char *pnote, size_t pnoteCap);
+void dp4kS3ResetWake();
+uint32_t dp4kS3ColdLight(char *note, size_t cap);
 // roadmap-4k160 D4: DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
 // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.

@@ -198,7 +198,17 @@ int main() {
         rec.result(n48dp4k::Act::Return60, 0u, settled);
         // Once Returned60, RoundHigh starts for id 3.
         CHECK(rec.decide(3u, 2u, t0ns, n48dp4k::LinkState::Returned60, 1u, settled) == n48dp4k::Act::RoundHigh);
+        // Transient not-ready refusals up to giveUp are cleared on S3 wake by resetWake().
+        for (uint32_t k = 0; k < 30u; ++k) rec.result(n48dp4k::Act::RoundHigh, 4u, settled + k * 1000ull);
+        CHECK(rec.dropped() && !rec.ended());
+        CHECK(rec.decide(3u, 2u, t0ns, n48dp4k::LinkState::Returned60, 1u, settled + 10000000000ull) == n48dp4k::Act::None);
+        rec.resetWake();
+        CHECK(!rec.dropped() && rec.refusals() == 0u);
+        CHECK(rec.decide(3u, 2u, t0ns, n48dp4k::LinkState::Returned60, 1u, settled) == n48dp4k::Act::RoundHigh);
+        // Hard fault (rc=3) latches dead and resetWake() must NOT clear it.
         rec.result(n48dp4k::Act::RoundHigh, 3u, settled);
+        CHECK(rec.ended());
+        rec.resetWake();
         CHECK(rec.ended());
         CHECK(rec.decide(6u, 3u, settled, n48dp4k::LinkState::Returned60, 1u, settled + n48mainrates::SettleNs) == n48dp4k::Act::None);
     }
