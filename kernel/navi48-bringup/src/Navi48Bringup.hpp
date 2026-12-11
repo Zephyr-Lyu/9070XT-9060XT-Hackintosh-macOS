@@ -274,6 +274,7 @@ private:
 	bool s3RunPspChain();
 	thread_call_t      s3WatchCall { nullptr };
 	bool               s3Vetoed { false };
+	uint64_t           s3IdleHold { 0 };   // kIOPMDriverAssertionPreventSystemIdleSleepBit when sleep is vetoed
 	void s3VetoSleep(const char *why);
 	void s3Teardown();
 	static void s3WatchFire(thread_call_param_t p0, thread_call_param_t p1);

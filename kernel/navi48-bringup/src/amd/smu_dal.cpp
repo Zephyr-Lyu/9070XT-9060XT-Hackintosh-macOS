@@ -260,7 +260,8 @@ bool dal_display_clock_refresh(DeviceContext&dev,uint32_t token,const DisplayClo
     static uint32_t refreshAdmission=0;uint32_t fresh=0;
     if(!__atomic_compare_exchange_n(&refreshAdmission,&fresh,1u,false,
                                    __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
-    n48dpmem::BootTables prior{};
+    static n48dpmem::BootTables prior{};
+    memset(&prior, 0, sizeof(prior));
     if(!smu_boot_dpm_prepare_transition(dev)||!smu_boot_dpm_copy(dev,&prior))return false;
     dp_observe_memory_preflight(dev,prior,
         RREG32(dev,kRegResp)==kRespOk&&RREG32(dev,kPpsmcResp)==kRespOk);

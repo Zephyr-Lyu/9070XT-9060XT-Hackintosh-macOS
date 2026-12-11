@@ -1396,8 +1396,8 @@ static void dead_reclaim_locked() {
         uint32_t nBos = 0;
         for (uint32_t h = 1; h < N48N_MAX_BOS; h++) if (s->boUsed[h]) nBos++;
         const uint32_t ptPages = s->ptPages;
+        s->deadReclaim = false;   // claim exclusive teardown before sess_free_parked may drop gCliLock in quarantine
         sess_free_parked(s, *gCtx->dev);
-        s->deadReclaim = false;
         gSlotState[i] = n48native::g2::kSlotFree;
         gDeadReclaims++;
         N1C_LOG("DEAD slot %u VMID %u RECLAIMED: its last seq %llu has retired (retired %llu%s); %u BOs and %u PT pages freed; reclaimed %llu this boot",
@@ -1536,37 +1536,45 @@ static inline uint32_t quar_cap() { return n48quar::kMaxEntWide; }   // the ring
 // What the quarantine could not vouch for (under gCliLock): released at once (narrow WindowServer), early by the cap, host imports (no canary
 // possible: the application owns the pages), GTT buffers held without a canary (shared or above the canary size), and WindowServer's held ones.
 static uint64_t gQuarBypassN, gQuarBypassBytes, gQuarEarlyBytes, gQuarHostN, gQuarHostBytes, gQuarNoCanaryN, gQuarNoCanaryBytes, gQuarWsN, gQuarWsBytes;
-static void quar_free(QuarEnt &e, uint64_t now, bool early) {
+static void quar_release_unlocked(const QuarEnt &e, bool &checked, uint64_t &bad, uint64_t &first, uint64_t &fw) {
+    checked = false; bad = 0; first = 0; fw = 0;
     if (e.canary != 0u && e.smCpu != nullptr) {
-        uint64_t first = 0;
-        const uint64_t bad = n48quar::canary_changed(e.smCpu, e.size, &first);
-        gQuarChecked++;
+        bad = n48quar::canary_changed(e.smCpu, e.size, &first); checked = true;
         if (bad != 0u) {
-            gQuarLate++;
-            if (gQuarLateLogs < n48quar::kLateLogMax) {
-                gQuarLateLogs++;
-                const volatile uint64_t *w = static_cast<const volatile uint64_t *>(e.smCpu);
-                const uint64_t fw = (first / 8u) < (e.size / 8u) ? w[first / 8u] : 0ull;
-                N1C_LOG("QUARANTINE: LATE WRITE into a GTT buffer that slot %u (session %u%s) had given back: %llu KiB, %llu word(s) changed, the first at offset %#llx (now %#llx, bus %#llx), seen %llu ms after the release (late write %llu)",
-                        e.slot, e.sid, e.ws ? ", WindowServer" : "", (unsigned long long)(e.size >> 10), (unsigned long long)bad, (unsigned long long)first, (unsigned long long)fw, (unsigned long long)(e.smBus + first),
-                        (unsigned long long)((now - e.t) / 1000000ull), (unsigned long long)gQuarLate);
-            }
+            const volatile uint64_t *w = static_cast<const volatile uint64_t *>(e.smCpu);
+            fw = (first / 8u) < (e.size / 8u) ? w[first / 8u] : 0ull;
         }
     }
     if (e.gtt != 0u) { amdgpu::SysMem m; m.md = e.smMd; m.cpu = e.smCpu; m.bus = e.smBus; m.size = e.smSize; sysmem_free(m); }
     else if (e.hmd != nullptr) { e.hmd->complete(); e.hmd->release(); }
     if (e.hpages != nullptr) IOFree(e.hpages, (vm_size_t)e.hpageCount * sizeof(uint64_t));
+}
+static void quar_pop_free(uint64_t now, bool early) {
+    QuarEnt e = gQuar[gQuarHead]; memset(&gQuar[gQuarHead], 0, sizeof(gQuar[gQuarHead]));
+    gQuarHead = n48quar::ring_at(gQuarHead, 1u, quar_cap()); gQuarN--;
     gQuarBytes = gQuarBytes >= e.size ? gQuarBytes - e.size : 0ull;
     if (early) { gQuarEarly++; gQuarEarlyBytes += e.size; }
-    memset(&e, 0, sizeof(e));
+    IOLockUnlock(gCliLock);
+    bool checked = false; uint64_t bad = 0, first = 0, fw = 0;
+    quar_release_unlocked(e, checked, bad, first, fw);
+    IOLockLock(gCliLock);
+    if (checked) {
+        gQuarChecked++;
+        if (bad != 0u) {
+            gQuarLate++;
+            if (gQuarLateLogs < n48quar::kLateLogMax) {
+                gQuarLateLogs++;
+                N1C_LOG("QUARANTINE: LATE WRITE into a GTT buffer that slot %u (session %u%s) had given back: %llu KiB, %llu word(s) changed, the first at offset %#llx (now %#llx, bus %#llx), seen %llu ms after the release (late write %llu)",
+                        e.slot, e.sid, e.ws ? ", WindowServer" : "", (unsigned long long)(e.size >> 10), (unsigned long long)bad, (unsigned long long)first, (unsigned long long)fw, (unsigned long long)(e.smBus + first),
+                        (unsigned long long)((now >= e.t ? now - e.t : 0ull) / 1000000ull), (unsigned long long)gQuarLate);
+            }
+        }
+    }
 }
 static void quar_drain() {
-    const uint64_t now = now_ns();
-    bool any = false;
-    const bool wide = quar_wide();
+    uint64_t now = now_ns(); bool any = false; const bool wide = quar_wide();
     while (gQuarN != 0u && n48quar::due(now, gQuar[gQuarHead].t, n48quar::hold_ns(wide))) {
-        quar_free(gQuar[gQuarHead], now, false);
-        gQuarHead = n48quar::ring_at(gQuarHead, 1u, quar_cap()); gQuarN--; any = true;
+        quar_pop_free(now, false); any = true; now = now_ns();
     }
     if (any && n48quar::due(now, gQuarLastLogNs, n48quar::kSummaryNs)) {
         gQuarLastLogNs = now;
@@ -1582,24 +1590,23 @@ static void quar_drain() {
 }
 static void quar_push(Session *s, Bo &b) {
     quar_drain();
-    const uint64_t now = now_ns();
     const bool wide = quar_wide();
-    while (!n48quar::room(gQuarN, gQuarBytes, b.size, n48quar::max_ent(wide), n48quar::max_bytes(wide))) {
-        quar_free(gQuar[gQuarHead], now, true);
-        gQuarHead = n48quar::ring_at(gQuarHead, 1u, quar_cap()); gQuarN--;
-    }
-    QuarEnt &e = gQuar[n48quar::ring_tail(gQuarHead, gQuarN, quar_cap())];
-    memset(&e, 0, sizeof(e));
-    e.size = b.size; e.t = now; e.slot = s->slot; e.sid = s->id; e.ws = s->ws ? 1u : 0u;
-    if (s->ws) { gQuarWsN++; gQuarWsBytes += b.size; }
+    QuarEnt e {}; e.size = b.size; e.slot = s->slot; e.sid = s->id; e.ws = s->ws ? 1u : 0u;
     e.hpages = b.hpages; e.hpageCount = b.hpageCount; b.hpages = nullptr; b.hpageCount = 0;
     if (b.kind == kBoGtt) {
-        e.gtt = 1u; e.smMd = b.sm.md; e.smCpu = b.sm.cpu; e.smBus = b.sm.bus; e.smSize = b.sm.size;
-        b.sm = amdgpu::SysMem{};
+        e.gtt = 1u; e.smMd = b.sm.md; e.smCpu = b.sm.cpu; e.smBus = b.sm.bus; e.smSize = b.sm.size; b.sm = amdgpu::SysMem{};
         const uint64_t n = e.size <= e.smSize ? e.size : e.smSize;
-        if (n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) { e.size = n; n48quar::canary_fill(e.smCpu, n); e.canary = 1u; }
-        else { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
+        if (n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) {
+            e.size = n; e.canary = 1u; IOLockUnlock(gCliLock); n48quar::canary_fill(e.smCpu, n); IOLockLock(gCliLock);
+        } else { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
     } else { e.hmd = b.hmd; b.hmd = nullptr; gQuarHostN++; gQuarHostBytes += e.size; }
+    uint64_t now = now_ns();
+    while (!n48quar::room(gQuarN, gQuarBytes, e.size, n48quar::max_ent(wide), n48quar::max_bytes(wide))) {
+        quar_pop_free(now, true); now = now_ns();
+    }
+    e.t = now;
+    if (e.ws) { gQuarWsN++; gQuarWsBytes += e.size; }
+    gQuar[n48quar::ring_tail(gQuarHead, gQuarN, quar_cap())] = e;
     gQuarN++; gQuarBytes += e.size; gQuarTotal++; gQuarTotalBytes += e.size;
 }
 // The ONE place a BO's system memory goes back after its GPU mappings are gone.
@@ -1622,7 +1629,7 @@ static inline void sys_release(Bo &b) { if (b.sysCounted != 0u) { gSysHeld = gSy
 // (shadow_put, from bo_release). The record also carries the IOSurface seed at which the shadow was last known equal to the surface's pages (seed / seedValid:
 // the Metal bundle sets it after an upload or a write-back completed, reads it before trusting the shadow). Everything under gCliLock.
 struct ShadowRec { uint32_t rid, refs, sid, w, h, bpr, pf, seed; uint8_t kind, seedValid; uint64_t alloc, size, created; VRAMAllocation a; };
-constexpr uint32_t kShadowMax = 64u;
+constexpr uint32_t kShadowMax = 256u;
 constexpr uint64_t kShadowMinBytes = 4ull << 20;      // smaller surfaces are not worth a shadow; 0.1.131: 4 MiB (was 16), for the 1080p display surfaces of WindowServer (Metal 272; the bundle still asks only from 16 MiB for everything else)
 constexpr uint64_t kShadowCapBytes = 4096ull << 20;   // all shadows together (outside every session budget). 0.0.987: 1 -> 4 GiB (Premiere Pro keeps 9 - 36 RGBA16F surfaces of 75 MB; with 1 GiB the later ones were refused and drawn over PCIe)
 static ShadowRec gShadow[kShadowMax];

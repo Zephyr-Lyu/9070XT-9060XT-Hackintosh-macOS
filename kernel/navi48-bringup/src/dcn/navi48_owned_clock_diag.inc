@@ -4,6 +4,9 @@ namespace n48dcn {
 static uint32_t gOwnedClockState=0;
 static Navi48OwnedClockReport gOwnedClockReport{};
 static n48refresh::Observation gOwnedClockObservation{};
+static amdgpu::DisplayClockCoverage gOwnedClockProof{};
+static n48refresh::Capture gOwnedClockReceipt{};
+static n48refresh::Report gOwnedClockRefreshReport{};
 int ownedClockDiagnostic(Navi48Bringup&owner,uint32_t op,uint64_t magic,Navi48OwnedClockReport*out){
     if(!out||op>1u||(op==1u?magic!=NAVI48_OWNED_CLOCK_MAGIC:magic!=0))return 1;
     *out={};out->version=NAVI48_OWNED_CLOCK_VERSION;out->size=sizeof(*out);
@@ -14,13 +17,13 @@ int ownedClockDiagnostic(Navi48Bringup&owner,uint32_t op,uint64_t magic,Navi48Ow
     uint32_t idle=0;
     if(!__atomic_compare_exchange_n(&gOwnedClockState,&idle,1u,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return 2;
     auto&r=gOwnedClockReport;auto&observed=gOwnedClockObservation;
-    r={};observed.reset();r.version=NAVI48_OWNED_CLOCK_VERSION;r.size=sizeof(r);
+    auto&proof=gOwnedClockProof;auto&receipt=gOwnedClockReceipt;auto&report=gOwnedClockRefreshReport;
+    r={};observed.reset();proof={};receipt.reset();report={};r.version=NAVI48_OWNED_CLOCK_VERSION;r.size=sizeof(r);
     r.status=kN48ClockRunning;r.attempted=1;r.budget_us=NAVI48_OWNED_CLOCK_BUDGET_US;
     const auto started=now_ns()/1000ull;
     {
         DisplayClockReservation lease(owner,SmuObservationAdmission{},started);
         r.stage=kN48ClockLease;bool ok=lease.acquire();
-        amdgpu::DisplayClockCoverage proof{};n48refresh::Capture receipt{};n48refresh::Report report{};
         if(ok){
             r.stage=kN48ClockProof;ok=lease.snapshot(proof);
             if(ok){

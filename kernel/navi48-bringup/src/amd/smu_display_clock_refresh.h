@@ -88,34 +88,34 @@ public:
     }
 };
 template<class Parts> class Transition {
-    Parts&p; Report r{}; View expected{}; Capture capture{};
+    Parts*p=nullptr; Report r{}; View expected{}; Capture capture{};
     Observation*observation=nullptr;n48dpmem::BootTables tables{};
     uint64_t serial=0,last=0,deadline=0; Mailbox previous[2]{};
     static uint32_t msgreg(Channel c){return c==Channel::Dal?n48dal::kRegMsg:n48dal::kPpsmcMsg;}
     static uint32_t argreg(Channel c){return c==Channel::Dal?n48dal::kRegArg:n48dal::kPpsmcArg;}
     static uint32_t respreg(Channel c){return c==Channel::Dal?n48dal::kRegResp:n48dal::kPpsmcResp;}
-    Mailbox read(Channel c){return {p.read(msgreg(c)),p.read(argreg(c)),p.read(respreg(c))};}
+    Mailbox read(Channel c){return {p->read(msgreg(c)),p->read(argreg(c)),p->read(respreg(c))};}
     bool fail(Fault f){
         r.failedAt=r.phase;r.phase=r.messages?Phase::Failed:Phase::Refused;r.fault=f;
         capture.reset();
         if(observation){observation->tables=tables;observation->copied=false;}
         // A request already sent cannot be undone. Retain exclusion, never
         // reset a mailbox, replay a command or retag the boot cache.
-        if(r.messages)p.retain_failure();
+        if(r.messages)p->retain_failure();
         return false;
     }
     bool guard(){
         View v{};
-        if(!p.view(v)||!same(expected,v)||v.notification!=expected.notification||
-           v.ack!=expected.ack||p.serial()!=serial)return fail(Fault::Context);
-        const auto now=p.now();
+        if(!p->view(v)||!same(expected,v)||v.notification!=expected.notification||
+           v.ack!=expected.ack||p->serial()!=serial)return fail(Fault::Context);
+        const auto now=p->now();
         if(now<last||now>=deadline)return fail(Fault::Deadline);
         last=now;return true;
     }
     bool request(Channel c,uint32_t message,uint32_t param,uint32_t&value){
         value=0;
         if(r.messages>=MaxMessages||!guard())return false;
-        if(!p.hardware_current())return fail(Fault::Context);
+        if(!p->hardware_current())return fail(Fault::Context);
         if(!guard())return false;
         const unsigned slot=c==Channel::Dal?0u:1u;
         if(!same(previous[0],read(Channel::Dal))||!same(previous[1],read(Channel::Ppsmc)))
@@ -125,13 +125,13 @@ template<class Parts> class Transition {
         Navi48OwnedClockMessage*entry=observation?&observation->trace[r.messages]:nullptr;
         const auto sentAt=last;
         if(entry)*entry={(uint32_t)c,message,param,0,0,0,1u,0};
-        p.note_traffic();++serial;++r.messages;
+        p->note_traffic();++serial;++r.messages;
         if(c==Channel::Dal)r.notificationSent=true;
-        p.write(respreg(c),0);p.write(argreg(c),param);p.write(msgreg(c),message);
+        p->write(respreg(c),0);p->write(argreg(c),param);p->write(msgreg(c),message);
         uint32_t response=0;
         for(;;){
-            response=p.read(respreg(c));
-            const auto now=p.now();
+            response=p->read(respreg(c));
+            const auto now=p->now();
             r.response=response;
             if(entry){entry->response=response;if(response)entry->flags|=2u;
                 const auto duration=now>=sentAt?now-sentAt:UINT64_MAX;
@@ -139,7 +139,7 @@ template<class Parts> class Transition {
             if(now<last||now>=deadline)return fail(Fault::Deadline);
             last=now;
             if(response)break;
-            p.sleep_ms();
+            p->sleep_ms();
         }
         r.response=response;
         // Completion belongs to this transaction only if both channels and
@@ -152,21 +152,27 @@ template<class Parts> class Transition {
             return fail(Fault::Provenance);
         if(entry)entry->flags|=4u;
         if(response!=1u)return fail(Fault::Rejected);
-        if(!p.hardware_current())return fail(Fault::Context);
+        if(!p->hardware_current())return fail(Fault::Context);
         if(!guard())return false;
         if(entry)entry->flags|=8u;
         previous[slot]=reply;value=reply.arg;return true;
     }
 public:
-    explicit Transition(Parts&parts,Observation*record=nullptr):p(parts),observation(record){}
+    Transition()=default;
+    explicit Transition(Parts&parts,Observation*record=nullptr):p(&parts),observation(record){}
+    void reset(Parts&parts,Observation*record=nullptr){
+        p=&parts;r={};expected={};capture.reset();observation=record;
+        __builtin_memset(&tables,0,sizeof(tables));
+        serial=0;last=0;deadline=0;previous[0]={};previous[1]={};
+    }
     const Report&report()const{return r;}
     const Capture&receipt()const{return capture;}
     bool run(){
-        if(r.phase!=Phase::Fresh)return false;
-        if(!p.view(expected)||!usable(expected)||!expected.qualified||
+        if(!p||r.phase!=Phase::Fresh)return false;
+        if(!p->view(expected)||!usable(expected)||!expected.qualified||
            expected.notification||expected.ack||expected.epoch>=UINT64_MAX-1u)
             return fail(Fault::Context);
-        serial=p.serial();last=p.now();
+        serial=p->serial();last=p->now();
         if(!serial||serial>UINT64_MAX-MaxMessages||last>UINT64_MAX-BudgetUs)
             return fail(Fault::Context);
         deadline=last+BudgetUs;
@@ -176,15 +182,15 @@ public:
         if(previous[0].resp!=1u||previous[1].resp!=1u)return fail(Fault::Mailbox);
         if(!guard())return false;
         r.phase=Phase::Notification;
-        if(!p.hardware_current())return fail(Fault::Context);
+        if(!p->hardware_current())return fail(Fault::Context);
         if(!guard())return false;
         // Invalidates the boot epoch BEFORE the notification, even if an
         // asynchronous cancellation prevents the subsequent firmware write.
-        if(!p.begin_notification(expected,n48dm::count(expected.active)))return fail(Fault::Observer);
+        if(!p->begin_notification(expected,n48dm::count(expected.active)))return fail(Fault::Observer);
         ++expected.epoch;expected.notification=true;expected.qualified=false;
         uint32_t value=0;
         if(!request(Channel::Dal,0x0eu,n48dm::count(expected.active),value))return false;
-        if(!p.acknowledge(expected))return fail(Fault::Observer);
+        if(!p->acknowledge(expected))return fail(Fault::Observer);
         expected.ack=true;r.notificationAck=true;
         if(!guard())return false;
         tables.epoch=expected.epoch;
@@ -205,9 +211,9 @@ public:
         tables.serial=serial;tables.capturedUs=last;
         if(!n48dpmem::valid_boot_tables(tables))return fail(Fault::Table);
         if(!guard())return false;
-        if(!p.hardware_current())return fail(Fault::Context);
+        if(!p->hardware_current())return fail(Fault::Context);
         if(!guard())return false;
-        if(!p.publish(expected,tables.serial))return fail(Fault::Observer);
+        if(!p->publish(expected,tables.serial))return fail(Fault::Observer);
         if(!guard())return false;
         capture.owner=expected;capture.tables=tables;capture.ready=true;
         if(observation)observation->tables=tables;
