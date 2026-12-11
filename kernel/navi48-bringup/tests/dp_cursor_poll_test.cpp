@@ -1,5 +1,6 @@
 // Host unit tests for high-refresh paired DP cursor polling, VRR submit unstall,
 // and live pixel clock CURSOR_DST_OFFSET scaling (fix/dp-cursor-high-hz-poll).
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -212,12 +213,189 @@ static void test_dcn41_cursor_dst_offset_and_vrr_lifecycle() {
 	nowUs += 2000ull;
 	CHECK(dcn41_dp_cursor_move(&hw, set1, 5u, nowUs));
 	CHECK(regs.seg2[0x680u] == 87u && regs.seg2[0x914u] == 45u);
+	regs.seg2[0x1b4du] = 109u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+}
+
+static void test_odm2_hotspot_placement() {
+	using namespace n48cursorpoll;
+	PipePlace pl[2]{};
+
+	// Invalid dimensions rejected.
+	CHECK(!place_odm2(0, 0, 0u, 64u, true, pl));
+	CHECK(!place_odm2(0, 0, 64u, 0u, true, pl));
+	CHECK(!place_odm2(0, 0, 129u, 64u, true, pl));
+	CHECK(!place_odm2(0, 0, 64u, 129u, true, pl));
+	CHECK(!place_odm2(0, 0, 64u, 64u, true, nullptr));
+
+	// Hidden cursor disables both pipes.
+	CHECK(place_odm2(500, 400, 64u, 64u, false, pl));
+	CHECK(!pl[0].visible && !pl[1].visible);
+
+	// Left-only (x < 1920 - w).
+	CHECK(place_odm2(500, 400, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 500u && pl[0].y == 400u && pl[0].hotX == 0u && pl[0].hotY == 0u);
+	CHECK(!pl[1].visible);
+
+	// Touching left of seam (x = 1856, w = 64 -> cols 1856..1919): Pipe 0 only.
+	CHECK(place_odm2(1856, 400, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 1856u && pl[0].hotX == 0u);
+	CHECK(!pl[1].visible);
+
+	// Straddling seam by 1 px into Pipe 3 (x = 1857, w = 64).
+	CHECK(place_odm2(1857, 400, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 1857u && pl[0].hotX == 0u);
+	CHECK(pl[1].visible && pl[1].x == 0u && pl[1].hotX == 63u && pl[1].y == 400u && pl[1].hotY == 0u);
+
+	// Straddling seam centered (x = 1888, y = 1048, w = 64).
+	CHECK(place_odm2(1888, 1048, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 1888u && pl[0].y == 1048u && pl[0].hotX == 0u && pl[0].hotY == 0u);
+	CHECK(pl[1].visible && pl[1].x == 0u && pl[1].y == 1048u && pl[1].hotX == 32u && pl[1].hotY == 0u);
+
+	// Straddling seam with 1 px left in Pipe 0 (x = 1919, w = 64).
+	CHECK(place_odm2(1919, 400, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 1919u && pl[0].hotX == 0u);
+	CHECK(pl[1].visible && pl[1].x == 0u && pl[1].hotX == 1u);
+
+	// Wholly in right half (x = 1920 and x = 2500).
+	CHECK(place_odm2(1920, 400, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible);
+	CHECK(pl[1].visible && pl[1].x == 0u && pl[1].y == 400u && pl[1].hotX == 0u && pl[1].hotY == 0u);
+
+	CHECK(place_odm2(2500, 400, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible);
+	CHECK(pl[1].visible && pl[1].x == 580u && pl[1].y == 400u && pl[1].hotX == 0u && pl[1].hotY == 0u);
+
+	// All 4 screen edges + off-screen bounds.
+	CHECK(place_odm2(-20, 100, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 0u && pl[0].hotX == 20u && !pl[1].visible);
+	CHECK(place_odm2(-63, 100, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 0u && pl[0].hotX == 63u && !pl[1].visible);
+	CHECK(place_odm2(-64, 100, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && !pl[1].visible);
+
+	CHECK(place_odm2(3820, 100, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && pl[1].visible && pl[1].x == 1900u && pl[1].hotX == 0u);
+	CHECK(place_odm2(3839, 100, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && pl[1].visible && pl[1].x == 1919u && pl[1].hotX == 0u);
+	CHECK(place_odm2(3840, 100, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && !pl[1].visible);
+
+	CHECK(place_odm2(1900, -10, 64u, 64u, true, pl));
+	CHECK(pl[0].visible && pl[0].x == 1900u && pl[0].y == 0u && pl[0].hotX == 0u && pl[0].hotY == 10u);
+	CHECK(pl[1].visible && pl[1].x == 0u && pl[1].y == 0u && pl[1].hotX == 20u && pl[1].hotY == 10u);
+	CHECK(place_odm2(1900, -64, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && !pl[1].visible);
+
+	CHECK(place_odm2(2500, 2130, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && pl[1].visible && pl[1].x == 580u && pl[1].y == 2130u && pl[1].hotY == 0u);
+	CHECK(place_odm2(2500, 2160, 64u, 64u, true, pl));
+	CHECK(!pl[0].visible && !pl[1].visible);
+
+	// Extreme signed int32 bounds must never overflow.
+	CHECK(place_odm2(INT32_MIN, INT32_MIN, 64u, 64u, true, pl) && !pl[0].visible && !pl[1].visible);
+	CHECK(place_odm2(INT32_MAX, INT32_MAX, 64u, 64u, true, pl) && !pl[0].visible && !pl[1].visible);
+
+	// can_move_only stays true whenever imageSequence & uncropped w x h match.
+	CHECK(can_move_only(0u, 7u, 64u, 64u, 7u, 64u, 64u));
+	CHECK(can_move_only(1u, 7u, 64u, 64u, 7u, 64u, 64u));
+	CHECK(!can_move_only(2u, 7u, 64u, 64u, 7u, 64u, 64u));
+	CHECK(!can_move_only(0u, 0u, 64u, 64u, 0u, 64u, 64u));
+	CHECK(!can_move_only(0u, 7u, 64u, 64u, 8u, 64u, 64u));
+	CHECK(!can_move_only(0u, 7u, 64u, 64u, 7u, 32u, 64u));
+	CHECK(!can_move_only(0u, 7u, 64u, 64u, 7u, 64u, 32u));
+}
+
+static void test_dcn41_hotspot_move_across_seam_and_edges() {
+	using namespace n48cursorpoll;
+	FakeRegs regs;
+	dcn41_dp_cursor hw{};
+	dcn41_dp_cursor_io io{ &regs, fake_read, fake_write, fake_guard, fake_delay };
+	const uint64_t mc[4] = {
+		0x8002000000ull, 0x8002010000ull,
+		0x8002020000ull, 0x8002030000ull,
+	};
+
+	CHECK(dcn41_dp_cursor_capture_disabled(&hw, &io, mc));
+	hw.pixel_khz = 1499400u;
+	uint64_t nowUs = 2000000ull;
+	CHECK(dcn41_dp_cursor_disable_old(&hw, nowUs));
+	regs.seg2[0x1b4du] = 102u;
+	nowUs += 12000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	auto make_images = [&](unsigned set, int32_t x, int32_t y, uint32_t w, uint32_t h, bool vis, dcn41_dp_cursor_image out[2]) {
+		PipePlace pl[2]{};
+		CHECK(place_odm2(x, y, w, h, vis, pl));
+		for (unsigned i = 0u; i < 2u; ++i)
+			out[i] = { mc[set * 2u + i], pl[i].x, pl[i].y, w, h, pl[i].visible, pl[i].hotX, pl[i].hotY };
+	};
+
+	// Initial submit in left half (64x64 uncropped on both pipes; Pipe 0 on, Pipe 3 off).
+	dcn41_dp_cursor_image img[2]{};
+	make_images(0u, 500, 400, 64u, 64u, true, img);
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_submit(&hw, 0u, img, 1u, nowUs));
+	CHECK((regs.seg2[0x679u] & 1u) == 1u && (regs.seg2[0xcf1u] & 1u) == 1u);
+	CHECK((regs.seg2[0x90du] & 1u) == 0u && (regs.seg2[0x1132u] & 1u) == 0u);
+	CHECK(regs.seg2[0x67eu] == 0u && regs.seg2[0x912u] == 0u);
+	regs.seg2[0x1b4du] = 104u;
+	nowUs += 12000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u && hw.active_set == 0u);
+
+	// Move across center seam + top edge (x = 1900, y = -10): stays moveOnly (position_only = true, 1 frame!).
+	make_images(0u, 1900, -10, 64u, 64u, true, img);
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, img, 2u, nowUs));
+	CHECK(hw.state == 4u && hw.position_only);
+	CHECK(regs.seg2[0x67du] == (1900u << 15));
+	CHECK(regs.seg2[0x67eu] == 10u);
+	CHECK(regs.seg2[0x911u] == 0u);
+	CHECK(regs.seg2[0x912u] == ((20u << 16) | 10u));
+	CHECK((regs.seg2[0x679u] & 1u) == 1u && (regs.seg2[0xcf1u] & 1u) == 1u);
+	CHECK((regs.seg2[0x90du] & 1u) == 1u && (regs.seg2[0x1132u] & 1u) == 1u);
+	regs.seg2[0x1b4du] = 105u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	// Move wholly into right half + bottom edge (x = 2500, y = 2130): Pipe 0 off, Pipe 3 on, hotspot cleared.
+	make_images(0u, 2500, 2130, 64u, 64u, true, img);
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, img, 3u, nowUs));
+	CHECK(hw.state == 4u && hw.position_only);
+	CHECK((regs.seg2[0x679u] & 1u) == 0u && (regs.seg2[0xcf1u] & 1u) == 0u);
+	CHECK((regs.seg2[0x90du] & 1u) == 1u && (regs.seg2[0x1132u] & 1u) == 1u);
+	CHECK(regs.seg2[0x911u] == ((580u << 15) | 2130u));
+	CHECK(regs.seg2[0x67eu] == 0u && regs.seg2[0x912u] == 0u);
+	regs.seg2[0x1b4du] = 106u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	// Move to right screen edge (x = 3820, y = 100): hardware right-clips (1900 + 64 > 1920 allowed!).
+	make_images(0u, 3820, 100, 64u, 64u, true, img);
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, img, 4u, nowUs));
+	CHECK(regs.seg2[0x911u] == ((1900u << 15) | 100u));
+	regs.seg2[0x1b4du] = 107u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	// Out-of-bounds hot_x / hot_y rejected before touching hardware.
+	dcn41_dp_cursor_image badImg[2] = { img[0], img[1] };
+	badImg[1].hot_x = 64u;
+	CHECK(!dcn41_dp_cursor_move(&hw, badImg, 5u, nowUs + 2000ull) && hw.state == 3u);
+	badImg[1].hot_x = 0u;
+	badImg[1].hot_y = 64u;
+	CHECK(!dcn41_dp_cursor_move(&hw, badImg, 5u, nowUs + 2000ull) && hw.state == 3u);
 }
 
 int main() {
 	test_adaptive_sleep_ms();
 	test_vrr_unstall_rules();
 	test_dcn41_cursor_dst_offset_and_vrr_lifecycle();
+	test_odm2_hotspot_placement();
+	test_dcn41_hotspot_move_across_seam_and_edges();
 	if (gFails) {
 		fprintf(stderr, "dp_cursor_poll_test: %d failure(s)\n", gFails);
 		return 1;

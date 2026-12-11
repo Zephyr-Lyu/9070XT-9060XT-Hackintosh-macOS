@@ -14,7 +14,7 @@ struct dcn41_dp_cursor_io {
  bool (*guard)(void *);
  void (*delay_us)(void *,uint32_t);
 };
-struct dcn41_dp_cursor_image {uint64_t mc;uint32_t x,y,width,height;bool visible;};
+struct dcn41_dp_cursor_image {uint64_t mc;uint32_t x,y,width,height;bool visible;uint32_t hot_x,hot_y;};
 struct dcn41_dp_cursor {
  struct dcn41_dp_cursor_io io;
  uint64_t mc[4],sequence,deadline_us,last_us;

@@ -49,4 +49,58 @@ static inline bool should_vrr_unstall(
 	return true;
 }
 
+// Per-pipe hardware cursor placement for ODM 2:1 3840x2160 (Pipe 0 = [0, 1920),
+// Pipe 3 = [1920, 3840), height = [0, 2160)). Uses DCN 4.01 hardware
+// CURSOR_HOT_SPOT (hotX in [23:16], hotY in [7:0]) and hardware right/bottom
+// viewport clipping so the uncropped w x h bitmap stays invariant across x = 1920
+// and all 4 screen edges (eliminating software-crop VRAM uploads during moves).
+struct PipePlace {
+	uint32_t x;
+	uint32_t y;
+	uint32_t hotX;
+	uint32_t hotY;
+	bool visible;
+};
+
+static inline bool place_odm2(int32_t x, int32_t y, uint32_t w, uint32_t h, bool want, PipePlace out[2]) {
+	if (!out || !w || !h || w > 128u || h > 128u) return false;
+	out[0] = PipePlace{ 0u, 0u, 0u, 0u, false };
+	out[1] = PipePlace{ 0u, 0u, 0u, 0u, false };
+	if (!want) return true;
+	for (unsigned i = 0u; i < 2u; ++i) {
+		const int64_t start = i ? 1920 : 0;
+		const int64_t lx = (int64_t)x - start;
+		const int64_t ly = (int64_t)y;
+		uint32_t px = 0u, py = 0u, hx = 0u, hy = 0u;
+		if (lx < 0) {
+			if (-lx >= (int64_t)w) continue;
+			hx = (uint32_t)(-lx);
+		} else {
+			if (lx >= 1920) continue;
+			px = (uint32_t)lx;
+		}
+		if (ly < 0) {
+			if (-ly >= (int64_t)h) continue;
+			hy = (uint32_t)(-ly);
+		} else {
+			if (ly >= 2160) continue;
+			py = (uint32_t)ly;
+		}
+		out[i] = PipePlace{ px, py, hx, hy, true };
+	}
+	return true;
+}
+
+static inline bool can_move_only(
+	unsigned activeSet,
+	uint64_t loadedImgSeq,
+	uint32_t loadedW,
+	uint32_t loadedH,
+	uint64_t frameImgSeq,
+	uint32_t frameW,
+	uint32_t frameH) {
+	return activeSet < 2u && loadedImgSeq != 0u && loadedImgSeq == frameImgSeq &&
+	       loadedW == frameW && loadedH == frameH;
+}
+
 } // namespace n48cursorpoll
