@@ -3,7 +3,14 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
-## Not released yet (in the source after 0.1.6)
+## 0.1.7 (2026-12-11)
+
+A security release: kernel 0.1.166, RDNA4FB 0.0.63, Metal 290, the application service and the installer changed; Navi48Accel
+0.0.25 and the AV1 / VP9 plug-in 0.2.2 are the files of 0.1.6. Nothing is faster. The package is 0.1.6 (the one with pull requests
+#8 and #9) with those components replaced; its files are byte for byte the files of the last trial package that ran on the test
+Mac, and both kernel extensions built from a fresh clone of the release commit are the same machine code. The package's own
+Update was not run. Adobe AMD Fix on the release page is 1.2 (the hardened `mklpatch.py` below; 1.1 holds the old one). The
+entries below are in the order the work was done; each says what was run with the build it describes.
 
 **Hardening after a review of the whole project** (kernel 0.1.162, RDNA4FB 0.0.63, Metal 287).
 Run on the test Mac (RX 9070 XT) as a trial package: installed with Update, one start-up, 160 Hz and 165 Hz, no new fault line in

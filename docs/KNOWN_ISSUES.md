@@ -226,6 +226,11 @@
   From kernel 0.1.165 the name alone is not enough: the program must also be a system program, signed by the team of an
   installed application, or run from an installed application's folder. A program that lives somewhere the service does not
   scan needs its place as well: `... apps2.py --allow "/path/to/Folder or App.app"` (and `--allow "Name"` for its name).
+  An application that is moved or renamed while it runs is refused until it is started again.
+- Card memory an application is told (from 0.1.7): the card's memory less the part kept for WindowServer. On a 16 GB card an
+  application's GPU list shows about 13.2 GB (seen in DaVinci Resolve; 15.9 GB before). It is the amount the application can
+  really take without stopping the desktop. The boot-arg `navi48-wsreserve=<MiB>` sets the part kept (1024 gives an application
+  about 1 GB more), `navi48-wsreserve=0` switches the rule off; neither value was run on the test Mac.
   From 0.1.4 the service gives the driver the previous boot's list as soon as it starts (`cached_list_applied` in
   `/var/log/navi48-apps.log`, 26 s after the start-up on the test Mac with 37 applications); before, an application opened in the
   first 2.5 minutes was declined and drew without the card (reported with Logic Pro: no playhead). An application opened in those

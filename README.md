@@ -17,7 +17,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 **Start here:** [Does my card work?](#cards-it-has-run-on) · [Install](#install) · [Going back / uninstall](#install) ·
 [Known issues](docs/KNOWN_ISSUES.md) · [What the install changes in macOS security](SECURITY.md)
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.6.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.7.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -29,6 +29,74 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
+## New in 0.1.7 (11 December 2026)
+
+A security release: nothing is faster, the driver is harder to misuse by another program on the same Mac. The kernel driver
+(0.1.166), RDNA4FB (0.0.63), the Metal driver (290), the application service and the installer changed. Full notes:
+[Changelog](CHANGELOG.md); what each point does and does not protect against: [SECURITY.md](SECURITY.md).
+
+- **Applications are admitted for what they are, not for their name.** The list of applications that may use the card was a list
+  of names, so a program built under the name "Chess" was let in. A listed name is now admitted only for a system program with
+  that file name, a program signed by the team of an installed application, or a program running from an installed application's
+  folder. **If an application stops drawing with the card after the update**, pin its place:
+  `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "/path/to/App.app"`
+  (off: `--ident off`, or the boot-arg `navi48-appident=0`).
+- **Card memory is kept for WindowServer.** An application could fill the card's memory and stop the desktop until a restart.
+  Applications now leave WindowServer a floor (about 1.9 GB on a 16 GB card); what they ask for past it continues in system
+  memory. **An application is therefore told less card memory than before**: on a 16 GB card DaVinci Resolve shows 13.2 GB
+  (15.9 GB before). Boot-arg `navi48-wsreserve=<MiB>` sets the floor, `0` switches the rule off.
+- **Windows of different applications are walled off on the card**, and smaller holes are closed: planted files in
+  `/private/tmp` and `/private/var/tmp`, broken shader files, EFI partitions the installer left mounted, an install that stopped
+  half way, Uninstall. **Adobe AMD Fix is 1.2** (its root service no longer follows links); if you use it, install it over 1.1.
+- **Updating:** RDNA4 Install -> Update, restart once. macOS asks once more to allow RDNA4FB: allow it before the restart.
+- Run on one RX 9070 XT (4K at 160 Hz + 1080p at 165 Hz) with trial packages holding these files: three start-ups with kernel
+  0.1.166 and no fault in the driver's log; every running application admitted; a program built as "Chess" refused; a test
+  application asking for 15 GB left WindowServer untouched; one sleep and wake; a 4K VP9 video decoded by the card with Photoshop
+  open. The trial found a fault in 0.1.165's memory rule (a video session refused and decoded in software); 0.1.166 fixes it, and
+  the case that triggers it was checked by the host test, not again on the card. Not run: this package's own Update, a 3D game,
+  a long session, the off switches, an Uninstall, an RX 9060 XT (on a card with a 256 MiB memory window a 4K video may fall back
+  to software decoding sooner than before).
+
+> **Türkçe - 0.1.7'de yeni:** bir güvenlik sürümü; hız aynı, sürücü aynı Mac'teki başka bir programın kötüye kullanmasına karşı
+> daha dayanıklı. Kernel sürücüsü (0.1.166), RDNA4FB (0.0.63), Metal sürücüsü (290), uygulama servisi ve kurucu değişti.
+> (1) **Uygulamalar adıyla değil, ne olduklarıyla kabul ediliyor:** kartı kullanabilen uygulamaların listesi bir isim listesiydi;
+> "Chess" adıyla derlenen bir program içeri alınıyordu. Artık listedeki bir isim yalnızca o dosya adını taşıyan bir sistem
+> programı, kurulu bir uygulamanın geliştirici ekibince imzalanmış bir program ya da kurulu bir uygulamanın klasöründen çalışan
+> bir program için kabul ediliyor. **Güncellemeden sonra bir uygulama kartla çizmeyi bırakırsa** yerini ekleyin:
+> `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "/yol/Uygulama.app"` (kapatmak için
+> `--ident off` ya da `navi48-appident=0` açılış argümanı). (2) **Kart belleğinin bir kısmı WindowServer'a ayrılıyor:** bir
+> uygulama kartın belleğini doldurup masaüstünü yeniden başlatana kadar durdurabiliyordu. Uygulamalar artık WindowServer'a bir
+> pay bırakıyor (16 GB kartta yaklaşık 1,9 GB); bunun üstündeki istekler sistem belleğinde sürüyor. **Bu yüzden uygulamalara
+> eskisinden az kart belleği bildiriliyor:** 16 GB kartta DaVinci Resolve 13,2 GB gösteriyor (önce 15,9 GB).
+> `navi48-wsreserve=<MiB>` payı ayarlar, `0` kuralı kapatır. (3) **Farklı uygulamaların pencereleri kartta birbirinden
+> ayrıldı** ve küçük açıklar kapatıldı (`/private/tmp` ve `/private/var/tmp` içine bırakılan dosyalar, bozuk shader dosyaları,
+> kurucunun bağlı bıraktığı EFI bölümleri, yarıda kalan kurulum, Uninstall). **Adobe AMD Fix artık 1.2**; kullanıyorsanız 1.1'in
+> üzerine kurun. Güncelleme: RDNA4 Install -> Update, bir kez yeniden başlatın; macOS RDNA4FB için bir kez daha izin ister,
+> yeniden başlatmadan önce izin verin. Bir RX 9070 XT'de (160 Hz'de 4K + 165 Hz'de 1080p), bu dosyaları taşıyan deneme
+> paketleriyle çalıştırıldı: kernel 0.1.166 ile üç açılış, sürücü kaydında hata yok; çalışan her uygulama kabul edildi; "Chess"
+> adıyla derlenen bir program reddedildi; 15 GB isteyen bir deneme uygulaması WindowServer'ı etkilemedi; bir uyku ve uyanma;
+> Photoshop açıkken kartın çözdüğü bir 4K VP9 video. Deneme, 0.1.165'in bellek kuralında bir hata buldu (bir video oturumu
+> reddedildi ve yazılımla çözüldü); 0.1.166 bunu düzeltiyor, hatayı tetikleyen durum kartta değil yerel testle doğrulandı.
+> Çalıştırılmayanlar: bu paketin kendi Update'i, bir 3D oyun, uzun bir oturum, kapatma anahtarları, Uninstall, RX 9060 XT
+> (256 MiB bellek pencereli bir kartta 4K video eskisinden erken yazılımla çözülebilir). Ayrıntılar:
+> [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
+>
+> **中文 - 0.1.7 新增：** 这是一个安全版本：速度没有变化，但驱动更难被同一台 Mac 上的其他程序滥用。内核驱动（0.1.166）、RDNA4FB（0.0.63）、Metal
+> 驱动（290）、应用服务和安装程序有变化。（1）**按程序的真实身份而不是名称放行：** 以前允许使用显卡的应用列表只是名称列表，一个以“Chess”命名编译的程序
+> 也会被放行。现在列表中的名称只对以下程序有效：文件名相同的系统程序、由已安装应用的开发者团队签名的程序，或从已安装应用的文件夹中运行的程序。
+> **如果更新后某个应用不再使用显卡绘制**，请固定它的位置：
+> `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "/路径/App.app"`（关闭：`--ident off`，或启动参数
+> `navi48-appident=0`）。（2）**为 WindowServer 保留显存：** 以前一个应用可以占满显存，使桌面在重启前无法继续工作。现在应用必须为 WindowServer
+> 留出一部分（16 GB 显卡约 1.9 GB）；超出的请求改用系统内存。**因此应用看到的显存比以前少：** 在 16 GB 显卡上 DaVinci Resolve 显示 13.2 GB（以前为
+> 15.9 GB）。启动参数 `navi48-wsreserve=<MiB>` 设置保留量，`0` 关闭该规则。（3）**不同应用的窗口在显卡上相互隔离**，并修复了一些较小的漏洞
+> （放在 `/private/tmp` 和 `/private/var/tmp` 中的文件、损坏的着色器文件、安装程序未卸载的 EFI 分区、中途停止的安装、Uninstall）。**Adobe AMD Fix
+> 现为 1.2**；如果您在使用，请覆盖安装 1.1。更新方法：RDNA4 Install -> Update，重启一次；macOS 会再次要求“允许”RDNA4FB，请在重启前允许。
+> 已在一块 RX 9070 XT（4K 160 Hz + 1080p 165 Hz）上用包含这些文件的试用包运行：使用内核 0.1.166 启动三次，驱动日志中没有错误；所有正在运行的应用都被放行；
+> 以“Chess”命名编译的程序被拒绝；一个请求 15 GB 的测试应用没有影响 WindowServer；一次睡眠唤醒；在 Photoshop 打开的情况下由显卡解码 4K VP9 视频。
+> 试用中发现 0.1.165 的显存规则有一个错误（一个视频会话被拒绝并改用软件解码）；0.1.166 已修复，触发该错误的情况由主机测试验证，没有再次在显卡上验证。
+> 未运行：本安装包自身的 Update、3D 游戏、长时间使用、关闭开关、Uninstall、RX 9060 XT（在显存窗口为 256 MiB 的显卡上，4K 视频可能比以前更早改用软件解码）。
+> 详见 [CHANGELOG.md](CHANGELOG.md) 和 [SECURITY.md](SECURITY.md)。
 
 ## New in 0.1.6 (11 December 2026)
 
@@ -167,7 +235,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.6 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.7 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 

@@ -86,6 +86,21 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.5" --version 0.1.6 --out /
   --swap Extensions/RDNA4FB.kext=framebuffer/rdna4fb/build/RDNA4FB.kext
 ```
 
+0.1.7 is 0.1.6 (the package with pull requests #8 and #9) with the kernel driver (0.1.166), the framebuffer driver (0.0.63), the
+Metal driver (290), four service files, the installer script (all six copies) and the Install app compiled from its source:
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.6" --version 0.1.7 --out /tmp/rel-0.1.7 \
+  --readfirst "READ FIRST 0.1.7.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap Extensions/RDNA4FB.kext=framebuffer/rdna4fb/build/RDNA4FB.kext \
+  --swap GPUBundles/Navi48Metal.bundle=<the 0.1.6 bundle with Contents/MacOS/Navi48Metal from metal/navi48metal/build.sh, version 290> \
+  --file navi48/apps/apps2.py=services/navi48/apps/apps2.py --file navi48/apps/allow.txt=services/navi48/apps/allow.txt \
+  --file navi48/gva/gva-boot.py=services/navi48/gva/gva-boot.py --file navi48/n48-bootlog.sh=services/navi48/n48-bootlog.sh \
+  --installer-file n48-install-root.sh=installer/n48-install-root.sh \
+  --applet "RDNA4 Install.app=installer/apps/install.applescript"
+```
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:
@@ -139,6 +154,13 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.5" --version 0.1.6 --out /
    | `Navi48Bringup.kext` 0.1.161 | `kernel/navi48-bringup` | the file in the DMG is the build that ran the start-up on the test Mac on 11 Dec 2026; a build from a clean copy of the commit is SAME CODE |
    | `RDNA4FB.kext` 0.0.62 | `framebuffer/rdna4fb` | the same: the file that ran that start-up, and SAME CODE as a build from a clean copy of the commit |
    | everything else | as in 0.1.5 | unchanged files |
+
+   | Binary in 0.1.7 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.166 | `kernel/navi48-bringup` | the file in the DMG is the build that ran the start-ups on the test Mac on 11 Dec 2026; a build from a fresh clone of the release commit is SAME CODE |
+   | `RDNA4FB.kext` 0.0.63 | `framebuffer/rdna4fb` | the same: the file that ran those start-ups, and SAME CODE as a build from a fresh clone |
+   | `Navi48Metal.bundle` executable 290 | `metal/navi48metal/build.sh` | the file that ran those start-ups; not compared with a second build |
+   | everything else | as in 0.1.6 | unchanged files |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
    `translator/` and are not compared yet.
