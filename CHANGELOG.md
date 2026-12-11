@@ -21,6 +21,18 @@ made it. **Checks:** the RDNA4FB host tests (12 files that no runner ran; one wa
 both kernel extensions; `make lint` fails when a kext's source changed since the last release but its version did not.
 What is still open is listed in [SECURITY.md](SECURITY.md).
 
+**Windows of different applications are walled off on the card** (kernel 0.1.164, Metal 289). The copy of a big window surface
+that the driver keeps in the card's memory was shared by the surface's number and size alone; a program with access to the card
+that guessed them could read or change another application's window pixels. Each copy now has a random token that only processes
+holding the surface can read, and the kernel shares the copy only with that token. Run on the test Mac as a trial package
+(one start-up, 160 Hz and 165 Hz, about a quarter of an hour): WindowServer attached more than 4,000 times to copies it or an
+application had made, no call failed, and the same held after one sleep and wake, a 4K video in a browser with the card's
+decoder, Chess and a document in Photoshop. `kernel/navi48-bringup/tests/live/run-shadowprobe.sh` is the attack on the card
+itself: a second process that knows a surface's number and size but was never given the surface is answered "none" for the
+call older kernels accepted, for the token flag without a token and for six wrong tokens, and macOS refuses it the surface;
+the same call with the right token attaches. It passed before and after the sleep. Not tried: a long session, a 3D game
+other than Chess, Premiere Pro.
+
 ## 0.1.6 (2026-12-11)
 
 **A smoother mouse pointer on the 4K monitor at high refresh rates, and an optional switch for other 4K DisplayPort monitors**

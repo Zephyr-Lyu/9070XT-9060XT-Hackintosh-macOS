@@ -85,8 +85,8 @@ enum {
     N48N_SEL_COUNT_1_12     = 27  /* ABI 1.12 (kext 0.0.662, M6 Stage 2): no new selector. Selectors 22..26 take in[0] = 1 (the monitor A, behind navi48-m6flip1=1 as well) or 2 (the monitor B); slot ids of instance 1 are 0x10 | k. SCANX_ACQUIRE: out[4] = the instance's geometry w | h << 16 | pitch_px << 32 when the caller asked for five output words (four still work). */
 };
 /* roadmap-4k160 0.0.963: shared VRAM shadows of big IOSurfaces (no ABI minor change: a kernel without them answers NotPrivileged / BadArgument). */
-#define N48N_SEL_SHADOW_BIND  48u   /* in: [0] fresh VRAM BO handle [1] IOSurface id [2] width | height << 32 [3] bytesPerRow [4] pixel format [5] alloc size [6] flags (1 may create, 2 test)   out: [0] 0 attached 1 created 2 none 3 refused [1] record [2] seed [3] seed valid */
-#define N48N_SEL_SHADOW_SEED  49u   /* in: [0] op (0 get 1 set 2 announce 3 invalidate) [1] BO handle [2] seed   out: [0] seed [1] valid [2] holders [3] record */
+#define N48N_SEL_SHADOW_BIND  48u   /* in: [0] fresh VRAM BO handle [1] IOSurface id [2] width | height << 32 [3] bytesPerRow [4] pixel format [5] alloc size [6] flags (1 may create, 2 test, 4 (kext 0.1.164) token: [3] |= token_lo << 32, [4] |= token_hi << 32, the token read on the IOSurface, 0 = none found; without flag 4 the answer is always 2)   out: [0] 0 attached 1 created 2 none 3 refused [1] record [2] seed [3] seed valid */
+#define N48N_SEL_SHADOW_SEED  49u   /* in: [0] op (0 get 1 set 2 announce 3 invalidate 4 token (0.1.164)) [1] BO handle [2] seed   out: [0] seed [1] valid [2] holders [3] record; op 2: [2] = 1 when selector 48 wants the token; op 4: [0] the record's token */
 #define N48N_SCANX_INSTANCE   2u
 #define N48N_SCANX_SLOT_TAG   0x20u
 #define N48N_SCANX_INSTANCE_MONA   1u        /* ABI 1.12: the monitor A (HUBP1 / OTG1); behind navi48-m6flip1=1 */

@@ -357,6 +357,7 @@ IOReturn IOAccelNavi48NativeClient::externalMethod(uint32_t selector, IOExternal
 	// ---- ABI 1.9: host-memory import (milestone #11 step 11c). The task is the one this client was opened with (the caller's own address space).
 	// ---- roadmap-4k160 0.0.963: the shared VRAM shadows of big IOSurfaces (this session's own BOs only) ----
 	case N48N_SEL_SHADOW_BIND:
+		// 0.1.164: still seven words (the shipped RADV library passes no other count); with flags bit 2 the upper halves of [3] and [4] carry the token.
 		if (!shape(7, 4, 0, 0)) return kIOReturnBadArgument;
 		return amdgpu::n1c_shadow_bind(r, si[0], si[1], si[2], si[3], si[4], si[5], si[6], so);
 	case N48N_SEL_SHADOW_SEED:

@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_shadowtoken.h"
 
 // ---------------------------------------------------------------------------------------------------------------
 // P4 import cache (n48_impcache.h decides, this block does the Vulkan / CF calls). ON by default since build 16 (F2); the kill file /private/tmp/n48m-noimpcache switches it OFF, latched ONCE at device creation;
@@ -198,10 +199,13 @@ void n48sh_latch(void) {
     const int kill = access(N48_SHADOW_KILL, F_OK) == 0;
     N48SH.on = N48SH.call && N48SH.boh && N48SH.memType >= 0 && !kill;
     uint64_t o[4] = {0}; int r = -1;
-    if (N48SH.on && N48SH.ws) { const uint64_t in[3] = { 2, 0, 0 }; r = n48sh_kcall(49u, in, 3, o); if (r) N48SH.on = 0; }   // WindowServer announces; a kernel without the selectors refuses
+    // WindowServer announces; a kernel without the selectors refuses. Metal 289: every process asks (op 2 changes nothing for an application): out[2] = 1 is a
+    // kernel that attaches a shadow only with its token (0.1.164). An older kernel leaves 0 and gets the 7-word call as before.
+    if (N48SH.on) { const uint64_t in[3] = { 2, 0, 0 }; r = n48sh_kcall(49u, in, 3, o); if (r == 0) N48SH.tok = o[2] == 1ull; else if (N48SH.ws) N48SH.on = 0; }
     N48LOG("Metal 132 shadows: %s (RADV call %s, bo handle %s, VRAM-only memory type %d, kill file %s%s%s)%s", N48SH.on ? "ON" : "OFF", N48SH.call ? "yes" : "NO", N48SH.boh ? "yes" : "NO",
            N48SH.memType, N48_SHADOW_KILL, kill ? " PRESENT" : " absent", N48SH.test ? ", TEST creation allowed" : "",
            N48SH.ws ? (r == 0 ? "; WindowServer announced (kernel answered)" : "; WindowServer announce REFUSED by the kernel (older kernel?): off") : "");
+    N48LOG("Metal 289 shadows: %s", N48SH.tok ? "a shadow is shared only with the token stored on its IOSurface (kernel 0.1.164 or later)" : "the kernel does not use tokens (before 0.1.164): shadows are found by surface number, as before");
 }
 static BOOL n48sh_killed(void) {
     const uint64_t now = n48_now();
@@ -276,7 +280,7 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     }
     pthread_mutex_lock(&N48SH.mu);
     for (n48sh_e *e = N48SH.list; e; e = e->next)
-        if (e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
+        if (!e->split && e->sid == sid && e->w == w && e->h == h && e->bpr == bpr && e->pf == pf && e->alloc == alloc) { e->refs++; if (disp) e->disp = 1; pthread_mutex_unlock(&N48SH.mu); return e; }
     pthread_mutex_unlock(&N48SH.mu);
     if (n48sh_killed() || (!disp && n48sh_opted_out(sid, alloc))) {   // A display surface is never opted out
         atomic_fetch_add(&N48SH.early, 1);
@@ -289,8 +293,16 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     if (vkAllocateMemory(N48R.dev, &ma, NULL, &mem) != VK_SUCCESS) { atomic_fetch_add(&N48SH.failed, 1); return NULL; }
     uint32_t bo = 0;
     if (N48SH.boh(N48R.dev, mem, &bo) != 0 || !bo) { vkFreeMemory(N48R.dev, mem, NULL); atomic_fetch_add(&N48SH.failed, 1); return NULL; }
-    const uint64_t in[7] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
-    uint64_t o[4]; const int r = n48sh_kcall(48u, in, 7, o);
+    // Metal 289: the token this process reads ON the surface is its proof that it holds the surface (0 = none there: the kernel creates a new record).
+    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
+    uint64_t in[N48SH_BIND_WORDS] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
+    if (N48SH.tok) { in[6] |= N48SH_FLAG_TOKEN; n48sh_pack_token(tok, &in[3], &in[4]); }
+    uint64_t o[4]; const int r = n48sh_kcall(48u, in, N48SH_BIND_WORDS, o);
+    if (r == 0 && o[0] == 1 && N48SH.tok) {   // created: fetch the new record's token and store it on the surface at once, so the next holder attaches to THIS record
+        const uint64_t tin[3] = { 4, bo, 0 }; uint64_t to[4];
+        tok = n48sh_kcall(49u, tin, 3, to) == 0 ? to[0] : 0ull;
+        n48sh_publish_token(s, tok);
+    }
     if (r != 0 || o[0] > 1) {
         vkFreeMemory(N48R.dev, mem, NULL);
         if (r == 0 && o[0] == 2) atomic_fetch_add(&N48SH.none, 1); else atomic_fetch_add(r ? &N48SH.failed : &N48SH.refused, 1);
@@ -306,7 +318,7 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     n48sh_e *e = calloc(1, sizeof *e);
     if (!e) { vkDestroyBuffer(N48R.dev, buf, NULL); vkFreeMemory(N48R.dev, mem, NULL); return NULL; }
     e->sid = sid; e->w = w; e->h = h; e->bpr = bpr; e->pf = pf; e->alloc = alloc; e->mem = mem; e->buf = buf; e->bo = bo; e->rid = (uint32_t)o[1];
-    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp;
+    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp; e->token = tok;
     if (disp) { const uint64_t k = atomic_fetch_add(&n48d272_made, 1) + 1; if (k <= 12 || k % 500 == 0) N48LOG("Metal 272: display surface %u %ux%u (%llu KiB) is drawn in VRAM (shadow %u, #%llu)", sid, w, h, (unsigned long long)(alloc >> 10), (unsigned)o[1], (unsigned long long)k); }
     pthread_mutex_lock(&N48SH.mu); e->next = N48SH.list; N48SH.list = e; pthread_mutex_unlock(&N48SH.mu);
     atomic_fetch_add(&N48SH.live, 1); atomic_fetch_add(o[0] == 1 ? &N48SH.created : &N48SH.attached, 1);
@@ -326,7 +338,10 @@ BOOL n48sh_current(n48sh_e *e, uint32_t *seedOut) {
     const uint64_t in[3] = { 0, e->bo, 0 }; uint64_t o[4];
     if (n48sh_kcall(49u, in, 3, o) != 0) return NO;
     e->knownSeed = (uint32_t)o[0]; e->knownValid = (int)o[1];
-    return o[1] && (uint32_t)o[0] == cur;
+    const BOOL ok = o[1] && (uint32_t)o[0] == cur;
+    // Metal 289, only on the slow path (an upload follows): if the surface now carries another token, this entry's record is not the one other holders share.
+    if (!ok && e->token && !e->split) { const uint64_t t = n48sh_surface_token(e->owner); if (t && t != e->token) { e->split = 1; static _Atomic int sl; if (atomic_fetch_add(&sl, 1) < 8) N48LOG("Metal 289 shadows: IOSurface %u carries another shadow's token: new textures of it bind again (shadow %u stays for the textures that have it)", e->sid, e->rid); } }
+    return ok;
 }
 void n48sh_set_seed(n48sh_e *e, uint32_t seed) {
     if (e->knownValid && e->knownSeed == seed) return;

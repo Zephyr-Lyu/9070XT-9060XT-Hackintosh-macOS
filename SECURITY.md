@@ -69,11 +69,16 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
 - **Applications are told apart by name, not by signature.** Which applications may use the card is a list of program
   names (`navi48-apps`). It keeps honest programs apart; it is not a wall. A program a local user renames to a listed name
   gets the same access to the card as that application.
-- **Windows of different applications are not walled off from each other on the card.** The kernel driver shares a
-  window's pixels with WindowServer by the window surface's number and size, without checking that the asking process may
-  open that surface. A program with access to the card (see the point above) that guesses those numbers can read or change
-  another application's window pixels through its own GPU work. Kernel memory is not reachable this way. Closing this
-  needs a change in the interface between the Metal bundle and the kernel driver; it is open.
+- **A window's pixels on the card are shared only with processes that hold the window's surface** (kernel 0.1.164 with
+  Metal 289; in the source after 0.1.6, not in a release yet). Up to 0.1.6 the kernel driver shared a window's pixels with
+  WindowServer by the window surface's number and size alone, and those numbers are small and reused: a program with
+  access to the card (see the point above) that guessed them could read or change another application's window pixels
+  through its own GPU work. Now every shared copy has a random 64-bit token that the kernel makes. The process that
+  created the copy stores the token on the surface itself, where only processes that were given the surface can read it
+  (macOS refuses to open a surface by number for a process that was not given it), and the kernel attaches a process to
+  a copy only with that token. What this does not change: a process that was really given a surface can read its pixels,
+  as it always could through macOS; and with a kernel driver and a Metal bundle of different releases (between an install
+  and the restart) the copies are found the old way or not used at all.
 - **A program with access to the card can use up shared card memory** (page tables are not counted against its limits and
   come back only at restart), which can leave WindowServer without memory until the Mac restarts. Open.
 - **Uninstall restores `config.plist` whole** from the copy made at install time. From the next release on it keeps the

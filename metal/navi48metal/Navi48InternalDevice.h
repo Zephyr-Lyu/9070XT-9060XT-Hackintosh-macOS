@@ -278,9 +278,12 @@ N48_SHARED uint64_t n48sh_minb(void);
 #define N48SH_IDLE_NS   2000000000ull
 typedef int (*n48sh_call_t)(VkDevice, uint32_t, const uint64_t *, uint32_t, const void *, size_t, uint64_t *, uint32_t *, void *, size_t *);
 typedef int (*n48sh_boh_t)(VkDevice, VkDeviceMemory, uint32_t *);
-typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Disp / dirty / wbNs
+typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; uint64_t token; int split; } n48sh_e;   // Disp / dirty / wbNs
 // ---- defined in Navi48CoreImport.m
-struct N48SH_s { int latched, on, test, ws, memType; n48sh_call_t call; n48sh_boh_t boh; pthread_mutex_t mu; n48sh_e *list; uint64_t killAt; int killed;
+// Metal 289: tok = the kernel wants a token for every bind (kernel 0.1.164, n48_shadowtoken.h); 0 = an older kernel, the 7-word call as before.
+// n48sh_e.token = the token of the record the entry is bound to; split = the surface now carries ANOTHER token (two processes created a record at
+// the same moment, or the surface was re-shadowed): new textures of the surface bind again instead of reusing this entry.
+struct N48SH_s { int latched, on, test, ws, memType, tok; n48sh_call_t call; n48sh_boh_t boh; pthread_mutex_t mu; n48sh_e *list; uint64_t killAt; int killed;
     _Atomic uint64_t early, created, attached, none, refused, failed, uploads, skips, reuploads, writebacks, partwb, bumps, invalid, live, wbUntracked, wbClear, wbNoEntry, wbDrawFull; };
 N48_SHARED extern struct N48SH_s N48SH;
 N48_SHARED void n48sh_latch(void);
