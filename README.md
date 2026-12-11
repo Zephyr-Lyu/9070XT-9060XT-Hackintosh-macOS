@@ -12,7 +12,7 @@
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.5.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.6.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -24,6 +24,42 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
+## New in 0.1.6 (11 December 2026)
+
+The kernel driver (0.1.161) and RDNA4FB (0.0.62) changed; both changes were written by [Zephyr-Lyu](https://github.com/Zephyr-Lyu).
+Full notes: [Changelog](CHANGELOG.md).
+
+- **A smoother mouse pointer on the 4K monitor at 120 / 144 / 160 Hz.** While the pointer moves the driver reads its position every
+  2 ms, writes a new pointer picture in one pass and lets the card cut the pointer in the middle of the screen, where the two halves
+  of the 4K picture meet.
+- **Optional, off by default: other 4K DisplayPort monitors at 120 Hz and more** (a monitor with DSC, RX 9070 / 9070 XT):
+  `sudo nvram navi48-dp4k=1` (or `=2` for 165 / 170 Hz), then restart. Run by its author on one monitor; **not run on the project's test
+  Mac**, whose monitor is the reference kind. No system sleep while it is active, and a failed start-up step can leave the screen
+  black until the switch is off: read [Known issues](docs/KNOWN_ISSUES.md) first.
+- **Updating:** RDNA4 Install -> Update, restart once. The kernel driver and RDNA4FB change; macOS may ask once more to allow
+  RDNA4FB.
+- Run on one RX 9070 XT with the switch not set: one start-up, 160 Hz and 165 Hz. Not tried: sleep and wake, the "Variable" modes, a
+  single monitor, an RX 9060 XT.
+
+> **Türkçe - 0.1.6'da yeni:** kernel sürücüsü (0.1.161) ve RDNA4FB (0.0.62) değişti; iki değişikliği de Zephyr-Lyu yazdı. (1) **4K
+> monitörde 120 / 144 / 160 Hz'de daha akıcı fare imleci:** imleç hareket ederken sürücü konumunu 2 ms'de bir okuyor, yeni imleç
+> resmini tek seferde yazıyor ve imleci ekranın ortasında kartın kendisine kestiriyor. (2) **İsteğe bağlı, varsayılan olarak kapalı:
+> başka 4K DisplayPort monitörlerde 120 Hz ve üstü** (DSC'li monitör, RX 9070 / 9070 XT): `sudo nvram navi48-dp4k=1` (165 / 170 Hz
+> için `=2`), ardından yeniden başlatın. Yazarı tek bir monitörde çalıştırdı; **projenin deneme Mac'inde çalıştırılmadı** (oradaki
+> monitör referans türünden). Etkinken sistem uykusu yok; açılıştaki bir adım başarısız olursa ekran, anahtar kapatılana kadar siyah
+> kalabilir: önce [Bilinen sorunlar](docs/KNOWN_ISSUES.md) sayfasını okuyun. Güncelleme: RDNA4 Install -> Update, bir kez yeniden
+> başlatın; macOS RDNA4FB için bir kez daha izin isteyebilir. Bir RX 9070 XT'de, anahtar ayarlı değilken bir açılış çalıştırıldı
+> (160 Hz ve 165 Hz); uyku ve uyanma, "Variable" kipleri, tek monitör ve RX 9060 XT denenmedi. Ayrıntılar:
+> [CHANGELOG.md](CHANGELOG.md).
+>
+> **中文 - 0.1.6 新增：** 内核驱动（0.1.161）和 RDNA4FB（0.0.62）有变化；两项改动均由 Zephyr-Lyu 编写。（1）**4K 显示器在 120 / 144 / 160 Hz
+> 下鼠标指针更流畅：** 指针移动时驱动每 2 ms 读取一次位置，一次写入新的指针图像，并由显卡在屏幕中线处裁剪指针。（2）**可选、默认关闭：其他 4K
+> DisplayPort 显示器的 120 Hz 及以上刷新率**（支持 DSC 的显示器，RX 9070 / 9070 XT）：`sudo nvram navi48-dp4k=1`（165 / 170 Hz 用 `=2`），然后重启。
+> 作者在一台显示器上运行过；**项目的测试机没有运行过**（测试机的显示器属于参考型号）。启用时不支持系统睡眠；如果开机时的某一步失败，屏幕可能一直黑屏，
+> 直到关闭该开关：请先阅读 [Known issues](docs/KNOWN_ISSUES.md)。更新方法：RDNA4 Install -> Update，重启一次；macOS 可能再次要求“允许”RDNA4FB。
+> 已在一块 RX 9070 XT 上、未设置该开关的情况下运行一次开机（160 Hz 和 165 Hz）；未测试睡眠唤醒、“Variable”模式、单显示器和 RX 9060 XT。
+> 详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## New in 0.1.5 (10 December 2026)
 
@@ -121,7 +157,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.5 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.6 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 

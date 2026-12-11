@@ -3,6 +3,49 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.1.6 (2026-12-11)
+
+**A smoother mouse pointer on the 4K monitor at high refresh rates, and an optional switch for other 4K DisplayPort monitors**
+(kernel 0.1.161, RDNA4FB 0.0.62; everything else is 0.1.5's). Both changes were written by
+[Zephyr-Lyu](https://github.com/Zephyr-Lyu) (pull requests [#7](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/pull/7)
+and [#6](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/pull/6)). **The pointer:** on the 4K monitor at 120 / 144 / 160
+Hz the pointer could move in visible steps. While it moves, the driver now reads its position every 2 ms (every 8 ms again once it
+has rested for 100 ms), places it with the pixel clock of the rate that is live, writes a new pointer picture in one pass, and lets
+the card cut the pointer where the two halves of the 4K picture meet in the middle of the screen. On the test Mac at 160 Hz the
+pointer moved without stutter. **Other 4K monitors (optional, off by default, RX 9070 / 9070 XT):** `sudo nvram navi48-dp4k=1`, then
+a restart, lists 120 Hz and more on a 4K DisplayPort monitor with DSC that is not of the reference kind; `=2` adds the rates that
+need a higher display clock (165 / 170 Hz). The driver reads the monitor's timings from its EDID, checks what the monitor says about
+DSC, and runs the rates through the engine the reference monitor uses. A monitor that the firmware starts below 4K is switched to 4K
+at 60 Hz during the start-up. Its author ran it on one monitor (a P275MV MAX, 4K at 170 Hz). **It has not run on the project's test
+Mac**: that Mac's monitor is the reference kind, where the switch does nothing. Limits: no system sleep while it is active; if the
+switch to 4K at the start-up fails, the screen can stay black at every start until the switch is off ("Reset NVRAM" in the OpenCore
+boot menu, or safe mode, which ignores the switch; then `sudo nvram -d navi48-dp4k`). Run on the test Mac (RX 9070 XT, the 4K main
+monitor and a 1080p 165 Hz second monitor, both on DisplayPort) with this package and the switch not set: installed with Update, one
+start-up, 160 Hz and 165 Hz, no fault in the driver's log. Not tried with it: sleep and wake, the "Variable" modes, 120 / 144 Hz, a
+single monitor, an RX 9060 XT. **Update:** RDNA4 Install -> Update, restart once. The kernel driver (the one in the EFI folder) and
+RDNA4FB change; macOS may ask once more to allow RDNA4FB (System Settings -> Privacy & Security): allow it before the restart.
+
+**Türkçe:** **4K monitörde yüksek yenileme hızlarında daha akıcı fare imleci ve başka 4K DisplayPort monitörler için isteğe bağlı
+bir anahtar** (kernel 0.1.161, RDNA4FB 0.0.62; gerisi 0.1.5 ile aynı). İki değişikliği de
+[Zephyr-Lyu](https://github.com/Zephyr-Lyu) yazdı (pull request
+[#7](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/pull/7) ve
+[#6](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/pull/6)). **İmleç:** 4K monitörde 120 / 144 / 160 Hz'de imleç gözle
+görülür adımlarla hareket edebiliyordu. Sürücü artık imleç hareket ederken konumunu 2 ms'de bir okuyor (imleç 100 ms durunca yine 8
+ms'de bir), imleci o an çalışan hızın piksel saatine göre yerleştiriyor, yeni imleç resmini tek seferde yazıyor ve 4K görüntünün iki
+yarısının ekranın ortasında birleştiği yerde imleci kartın kendisine kestiriyor. Deneme Mac'inde 160 Hz'de imleç takılmadan hareket
+etti. **Başka 4K monitörler (isteğe bağlı, varsayılan olarak kapalı, RX 9070 / 9070 XT):** `sudo nvram navi48-dp4k=1`, ardından
+yeniden başlatma; referans türünden olmayan, DSC'li bir 4K DisplayPort monitörde 120 Hz ve üstünü listeler. `=2`, daha yüksek ekran
+saati isteyen hızları da ekler (165 / 170 Hz). Sürücü monitörün zamanlamalarını EDID'inden okur, monitörün DSC için bildirdiklerini
+denetler ve hızları referans monitörün kullandığı motordan geçirir. Ürün yazılımının 4K'nın altında başlattığı bir monitör açılışta
+60 Hz'de 4K'ya geçirilir. Yazarı bunu tek bir monitörde çalıştırdı (P275MV MAX, 170 Hz'de 4K). **Projenin deneme Mac'inde
+çalıştırılmadı:** o Mac'in monitörü referans türünden, anahtar orada hiçbir şey yapmıyor. Sınırlar: etkinken sistem uykusu yok;
+açılıştaki 4K'ya geçiş başarısız olursa ekran, anahtar kapatılana kadar her açılışta siyah kalabilir (OpenCore açılış menüsünde
+"Reset NVRAM" ya da anahtarı yok sayan güvenli kip; ardından `sudo nvram -d navi48-dp4k`). Deneme Mac'inde (RX 9070 XT, 4K ana
+monitör ve 1080p 165 Hz ikinci monitör, ikisi de DisplayPort) bu paketle, anahtar ayarlı değilken: Update ile kuruldu, bir açılış,
+160 Hz ve 165 Hz, sürücü kaydında hata yok. Bu paketle denenmedi: uyku ve uyanma, "Variable" kipleri, 120 / 144 Hz, tek monitör, RX
+9060 XT. **Güncelleme:** RDNA4 Install -> Update, bir kez yeniden başlatın. Kernel sürücüsü (EFI klasöründeki) ve RDNA4FB değişiyor;
+macOS RDNA4FB için bir kez daha izin isteyebilir (Sistem Ayarları -> Gizlilik ve Güvenlik): yeniden başlatmadan önce izin verin.
+
 ## 0.1.5 (2026-12-10)
 
 **The desktop comes back after sleep again: a fault of 0.1.4 is fixed** (kernel 0.1.160; everything else is 0.1.4's). **If you

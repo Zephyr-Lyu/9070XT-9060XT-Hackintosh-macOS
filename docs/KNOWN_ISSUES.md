@@ -4,6 +4,15 @@
 
 ## Known issues
 
+- **0.1.6: `navi48-dp4k` (120 Hz and more on other 4K DisplayPort monitors) has not run on the project's test Mac.** It is off by
+  default. Its author ran it on one monitor (a P275MV MAX, 4K at 170 Hz); the test Mac's monitor is the reference kind, where the
+  switch does nothing. While it is active there is no system sleep (the display's own sleep works). When the monitor starts below
+  4K, the driver switches it to 4K at 60 Hz during the start-up, and if that step fails nothing puts the firmware's picture back:
+  the screen can stay black at every start until the switch is off. Way out: "Reset NVRAM" in the OpenCore boot menu, or safe mode
+  (it ignores the switch), then `sudo nvram -d navi48-dp4k`. The 165 / 170 Hz rates of `=2` use a display clock above the one every
+  other path uses and were run on one card.
+- **0.1.6: not run yet with this package** on the test Mac: sleep and wake, the "Variable" modes, 120 / 144 Hz. With the switch
+  above not set, one start-up was run (160 Hz and 165 Hz).
 - **0.1.4 only: no desktop after a wake from sleep.** With package 0.1.4 (kernel 0.1.159) the desktop did not come back after a
   wake on the test Mac (RX 9070 XT, two DisplayPort monitors) until a restart. Fixed in 0.1.5 (kernel 0.1.160): update. 0.1.3 and
   earlier do not have the fault. With 0.1.5 one sleep and wake was run on that Mac; a long sleep, more than one sleep in one boot,
