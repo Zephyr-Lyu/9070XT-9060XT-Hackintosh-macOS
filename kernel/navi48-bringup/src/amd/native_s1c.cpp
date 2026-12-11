@@ -1622,7 +1622,7 @@ static inline void sys_release(Bo &b) { if (b.sysCounted != 0u) { gSysHeld = gSy
 // (shadow_put, from bo_release). The record also carries the IOSurface seed at which the shadow was last known equal to the surface's pages (seed / seedValid:
 // the Metal bundle sets it after an upload or a write-back completed, reads it before trusting the shadow). Everything under gCliLock.
 struct ShadowRec { uint32_t rid, refs, sid, w, h, bpr, pf, seed; uint8_t kind, seedValid; uint64_t alloc, size, created; VRAMAllocation a; };
-constexpr uint32_t kShadowMax = 64u;
+constexpr uint32_t kShadowMax = 256u;
 constexpr uint64_t kShadowMinBytes = 4ull << 20;      // smaller surfaces are not worth a shadow; 0.1.131: 4 MiB (was 16), for the 1080p display surfaces of WindowServer (Metal 272; the bundle still asks only from 16 MiB for everything else)
 constexpr uint64_t kShadowCapBytes = 4096ull << 20;   // all shadows together (outside every session budget). 0.0.987: 1 -> 4 GiB (Premiere Pro keeps 9 - 36 RGBA16F surfaces of 75 MB; with 1 GiB the later ones were refused and drawn over PCIe)
 static ShadowRec gShadow[kShadowMax];
