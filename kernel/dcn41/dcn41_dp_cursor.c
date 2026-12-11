@@ -64,6 +64,10 @@ static bool stamp(struct dcn41_dp_cursor*s,uint64_t now){
  if(!now||now<s->last_us||now>UINT64_MAX-250000u)return bad(s,7);
  s->last_us=now;s->deadline_us=now+250000u;return true;
 }
+static uint32_t cursor_dst_offset(const struct dcn41_dp_cursor*s,uint32_t x){
+ const uint32_t clk=s->pixel_khz>DCN41_DP_TARGET_PIXEL_KHZ?s->pixel_khz:DCN41_DP_TARGET_PIXEL_KHZ;
+ return (uint32_t)((uint64_t)x*50000u/clk);
+}
 static bool capture_storage(struct dcn41_dp_cursor*s,const struct dcn41_dp_cursor_io*io,
  const uint64_t mc[4],uint64_t old_mc){
  uint32_t v=0;
@@ -188,7 +192,7 @@ bool dcn41_dp_cursor_submit(struct dcn41_dp_cursor*s,unsigned set,const struct d
      !update(s,base[i]+3,0x01ff01ffu,w<<16|h)||
      !update(s,base[i]+4,0x3fffffffu,p[i].x<<15|p[i].y)||
      !update(s,base[i]+5,0x00ff00ffu,0)||!update(s,base[i]+6,1,0)||
-     !update(s,base[i]+7,0x3fffu,(uint32_t)((uint64_t)p[i].x*50000u/DCN41_DP_TARGET_PIXEL_KHZ))||
+     !update(s,base[i]+7,0x3fffu,cursor_dst_offset(s,p[i].x))||
      !update(s,settings[i],0x3ffu,0x300u)||!update(s,mall[i],4,0)||
      !update(s,base[i],0x1f131715u,ctl)||!update(s,cm[i]+3,0xffffffffu,s->fp_gy)||
      !update(s,cm[i]+4,0xffffffffu,s->fp_rb)||!update(s,cm[i]+5,3,0)||
@@ -209,7 +213,7 @@ bool dcn41_dp_cursor_move(struct dcn41_dp_cursor*s,const struct dcn41_dp_cursor_
  if(!stamp(s,now)||!lock_group(s))return false;
  for(unsigned i=0;i<2;i++){
   if(!update(s,base[i]+4,0x3fffffffu,p[i].x<<15|p[i].y)||
-     !update(s,base[i]+7,0x3fffu,(uint32_t)((uint64_t)p[i].x*50000u/DCN41_DP_TARGET_PIXEL_KHZ)))return false;
+     !update(s,base[i]+7,0x3fffu,cursor_dst_offset(s,p[i].x)))return false;
   if(p[i].visible!=s->submitted[i].visible&&
      (!update(s,base[i],1,p[i].visible?1u:0u)||!update(s,cm[i],1,p[i].visible?1u:0u)))return false;
   s->submitted[i]=p[i];

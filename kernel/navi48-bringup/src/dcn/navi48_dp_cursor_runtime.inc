@@ -29,6 +29,7 @@ struct DpCursorRuntime {
  // afterwards the real frames get seqBias added so the hardware sequence keeps rising (dcn41_dp_cursor_submit/move need seq > last).
  uint64_t testUntilNs=0,testSeq=0,seqBias=0;uint32_t testRuns=0;
  uint64_t cmCheckNs=0;   // 0.1.135
+ uint64_t lastMoveNs=0,vrrUnstallSeq=0;uint32_t vrrUnstallFrame=0;
  // (second sleep of a boot) what the engine did, for the log only
  uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
@@ -126,6 +127,7 @@ struct DpCursorRuntime {
   if(ok){
    provider=nullptr;ref={};token={};storage={};bzero(&hw,sizeof(hw));bzero(&snapshot,sizeof(snapshot));
    generation=lease=0;source=n48cursor::SourceNone;loadedImageSequence=0;loadedClip[0]=loadedClip[1]=n48cursor::Clip{};
+   lastMoveNs=0;vrrUnstallSeq=0;vrrUnstallFrame=0;
    prepared=false;
   }
   IOLockUnlock(lock);return ok;
@@ -172,7 +174,14 @@ struct DpCursorRuntime {
     const uint64_t gap=us-hw.last_us;hw.deadline_us=us+250000u;
     if(++gCursorLateGrace<=16u)N48LOG("DP cursor: late look (%llu ms since the last one, state %u): the 250 ms latch window restarts instead of a fault (%u this boot)",
      (unsigned long long)(gap/1000u),hw.state,gCursorLateGrace);}
-   (void)dcn41_dp_cursor_poll(&hw,us);}
+   (void)dcn41_dp_cursor_poll(&hw,us);
+   const uint32_t vrrPipe=gDpView.on?1u:0u;
+   if(hw.state==4u&&!hw.position_only&&__atomic_load_n(&gVrrP[vrrPipe].on,__ATOMIC_ACQUIRE)){
+    uint32_t curFrame=0;
+    if(read(this,2u,0x1b4du,&curFrame)&&
+       n48cursorpoll::should_vrr_unstall(hw.state,hw.position_only,true,hw.frame,curFrame,hw.sequence,vrrUnstallSeq,vrrUnstallFrame)){
+     vrrUnstallSeq=hw.sequence;vrrUnstallFrame=curFrame&n48cursorpoll::kFrameMask;
+     vrr_frame(vrrPipe);}}}
   IOLockUnlock(gScan.lock);
   if(hw.state==5)return fault(2);if(hw.state!=3)return true;
   if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
@@ -202,11 +211,13 @@ struct DpCursorRuntime {
   if(!moveOnly&&!dpprod::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault(5);
   if(moveOnly)++moves;else ++submits;
   IOLockLock(gScan.lock);
+  hw.pixel_khz=dpPairPixelKhz();
+  const uint64_t nowNs=::now_ns();
   const bool ok=scan_pair_geometry_locked()&&(moveOnly?
-   dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,::now_ns()/1000u):
-   dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,::now_ns()/1000u));
+   dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,nowNs/1000u):
+   dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,nowNs/1000u));
   if(ok&&!moveOnly){loadedImageSequence=snapshot.frame.imageSequence;loadedClip[0]=clip[0];loadedClip[1]=clip[1];}
-  if(ok)vrr_frame_locked();   // A cursor change on a still desktop ends the stretched blank too
+  if(ok){lastMoveNs=nowNs;vrr_frame(gDpView.on?1u:0u);}   // A cursor change on a still desktop ends the stretched blank too
   IOLockUnlock(gScan.lock);return ok?true:fault(6);
  }
  bool activate(){
@@ -223,10 +234,11 @@ struct DpCursorRuntime {
   if(ok){testUntilNs=::now_ns()+ms*1000000ull;testSeq=0;++testRuns;}
   IOLockUnlock(lock);return ok;
  }
- bool tick(uint32_t gen){
-  if(!lock)return true;
+ bool tick(uint32_t gen,uint32_t*sleepMsOut=nullptr){
+  if(!lock){if(sleepMsOut)*sleepMsOut=n48cursorpoll::kIdleMs;return true;}
   IOLockLock(lock);bool ok=!failed;++ticks;
   if(ok&&active)ok=gen==generation?step():fault(7);
+  if(sleepMsOut)*sleepMsOut=n48cursorpoll::sleep_ms(true,active&&hw.state==4u,::now_ns(),lastMoveNs);
   IOLockUnlock(lock);return ok;
  }
  // Log only. The registers read are the cursor engine's own (HUBP0 / HUBP3 CURSOR0 0x679.. / 0x90d.., CM0 / CM3 cursor, OTG0 lock and
@@ -265,4 +277,4 @@ struct DpCursorRuntime {
 static DpCursorRuntime gDpCursor;
 }
 // Called outside gScan.lock; normal pending/no-change counts as healthy.
-static bool dpCursorPoll(uint32_t generation){return gDpCursor.tick(generation);}
+static bool dpCursorPoll(uint32_t generation,uint32_t*sleepMsOut){return gDpCursor.tick(generation,sleepMsOut);}

@@ -1,0 +1,227 @@
+// Host unit tests for high-refresh paired DP cursor polling, VRR submit unstall,
+// and live pixel clock CURSOR_DST_OFFSET scaling (fix/dp-cursor-high-hz-poll).
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "navi48_dp_cursor_poll_pure.h"
+#include "../../dcn41/dcn41_dp_cursor.h"
+#include "../../dcn41/dcn41_dp_target.h"
+
+static int gFails = 0;
+#define CHECK(cond) do { \
+	if (!(cond)) { \
+		fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+		++gFails; \
+	} \
+} while (0)
+
+struct FakeRegs {
+	uint32_t seg1[0x100]{};
+	uint32_t seg2[0x2000]{};
+	uint32_t writes = 0;
+
+	FakeRegs() {
+		seg1[0x70u] = 0x1186a0u;
+		seg1[0x7bu] = 0x120264u;
+		seg2[0x527u] = 0x1002u;
+		seg2[0x1b4du] = 100u;
+	}
+};
+
+static bool fake_guard(void *) { return true; }
+static void fake_delay(void *, uint32_t) {}
+
+static bool fake_read(void *ctx, uint32_t seg, uint32_t off, uint32_t *out) {
+	auto &r = *static_cast<FakeRegs *>(ctx);
+	if (seg == 1u && off < 0x100u) { *out = r.seg1[off]; return true; }
+	if (seg == 2u && off < 0x2000u) { *out = r.seg2[off]; return true; }
+	return false;
+}
+
+static bool fake_write(void *ctx, uint32_t seg, uint32_t off, uint32_t val) {
+	auto &r = *static_cast<FakeRegs *>(ctx);
+	if (seg != 2u || off >= 0x2000u) return false;
+	++r.writes;
+	if (off == 0x1b89u) {
+		// Mirror OTG_MASTER_UPDATE_LOCK REQUEST (bit 0) into STATUS (bit 8).
+		r.seg2[off] = (val & 1u) ? 0x101u : 0u;
+		return true;
+	}
+	r.seg2[off] = val;
+	return true;
+}
+
+static void test_adaptive_sleep_ms() {
+	using namespace n48cursorpoll;
+	const uint64_t t0 = 5000000000ull; // 5 s
+
+	// Non-private mode always sleeps 50 ms regardless of pending or recency.
+	CHECK(sleep_ms(false, false, t0, 0u) == 50u);
+	CHECK(sleep_ms(false, true, t0, t0) == 50u);
+
+	// Private mode, idle before any move -> 8 ms.
+	CHECK(sleep_ms(true, false, t0, 0u) == 8u);
+
+	// Private mode with pending hardware latch (hw.state == 4) -> 2 ms even if stale.
+	CHECK(sleep_ms(true, true, t0, 0u) == 2u);
+	CHECK(sleep_ms(true, true, t0 + 1000000000ull, t0) == 2u);
+
+	// Private mode within 100 ms of last move -> 2 ms.
+	CHECK(sleep_ms(true, false, t0, t0) == 2u);
+	CHECK(sleep_ms(true, false, t0 + 50000000ull, t0) == 2u);
+	CHECK(sleep_ms(true, false, t0 + kActiveWindowNs - 1ull, t0) == 2u);
+
+	// Private mode at/past 100 ms stationary -> backs off to 8 ms.
+	CHECK(sleep_ms(true, false, t0 + kActiveWindowNs, t0) == 8u);
+	CHECK(sleep_ms(true, false, t0 + 500000000ull, t0) == 8u);
+
+	// Defensive non-monotonic timestamp -> 8 ms.
+	CHECK(sleep_ms(true, false, t0 - 1ull, t0) == 8u);
+}
+
+static void test_vrr_unstall_rules() {
+	using namespace n48cursorpoll;
+
+	// Only active on hw.state == 4, !position_only, vrrOn, non-zero seq.
+	CHECK(!should_vrr_unstall(3u, false, true, 100u, 101u, 1u, 0u, 0u));
+	CHECK(!should_vrr_unstall(5u, false, true, 100u, 101u, 1u, 0u, 0u));
+	CHECK(!should_vrr_unstall(4u, true,  true, 100u, 101u, 1u, 0u, 0u));
+	CHECK(!should_vrr_unstall(4u, false, false, 100u, 101u, 1u, 0u, 0u));
+	CHECK(!should_vrr_unstall(4u, false, true, 100u, 101u, 0u, 0u, 0u));
+
+	// Frame 0 (same frame as submit, line 209 already fired) -> do not duplicate.
+	CHECK(!should_vrr_unstall(4u, false, true, 100u, 100u, 10u, 0u, 0u));
+
+	// Frame +1 -> fire once, then suppress repeat polls on the same frame.
+	CHECK(should_vrr_unstall(4u, false, true, 100u, 101u, 10u, 0u, 0u));
+	CHECK(!should_vrr_unstall(4u, false, true, 100u, 101u, 10u, 10u, 101u));
+
+	// Frame +2 if latch is still pending -> allowed once for the new frame.
+	CHECK(should_vrr_unstall(4u, false, true, 100u, 102u, 10u, 10u, 101u));
+	CHECK(!should_vrr_unstall(4u, false, true, 100u, 102u, 10u, 10u, 102u));
+
+	// New submit sequence at frame 102 -> delta 0 blocked, delta 1 fires.
+	CHECK(!should_vrr_unstall(4u, false, true, 102u, 102u, 11u, 10u, 102u));
+	CHECK(should_vrr_unstall(4u, false, true, 102u, 103u, 11u, 10u, 102u));
+
+	// 24-bit OTG frame counter wraparound (0xffffff -> 0x000000).
+	CHECK(should_vrr_unstall(4u, false, true, 0xffffffu, 0x000000u, 20u, 0u, 0u));
+	CHECK(!should_vrr_unstall(4u, false, true, 0xffffffu, 0x000000u, 20u, 20u, 0u));
+
+	// Upper bits outside 24-bit counter are masked cleanly.
+	CHECK(should_vrr_unstall(4u, false, true, 0x1000100u, 0x2000101u, 21u, 0u, 0u));
+
+	// Backwards frame counter (delta >= 0x800000) -> refused.
+	CHECK(!should_vrr_unstall(4u, false, true, 100u, 99u, 22u, 0u, 0u));
+}
+
+static void test_dcn41_cursor_dst_offset_and_vrr_lifecycle() {
+	FakeRegs regs;
+	dcn41_dp_cursor hw{};
+	dcn41_dp_cursor_io io{ &regs, fake_read, fake_write, fake_guard, fake_delay };
+	const uint64_t mc[4] = {
+		0x8001000000ull, 0x8001010000ull,
+		0x8001020000ull, 0x8001030000ull,
+	};
+
+	CHECK(dcn41_dp_cursor_capture_disabled(&hw, &io, mc));
+	CHECK(hw.state == 1u && hw.pixel_khz == 0u);
+
+	uint64_t nowUs = 1000000ull;
+	CHECK(dcn41_dp_cursor_disable_old(&hw, nowUs));
+	CHECK(hw.state == 2u);
+	regs.seg2[0x1b4du] = 102u;
+	nowUs += 12000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs));
+	CHECK(hw.state == 3u && hw.old_retired);
+
+	// 1. Default pixel_khz == 0 falls back to DCN41_DP_TARGET_PIXEL_KHZ (1097750 kHz).
+	const dcn41_dp_cursor_image set0[2] = {
+		{ mc[0], 1919u, 500u, 1u, 64u, true },
+		{ mc[1], 1000u, 500u, 64u, 64u, true },
+	};
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_submit(&hw, 0u, set0, 1u, nowUs));
+	CHECK(hw.state == 4u && !hw.position_only && hw.frame == 102u);
+	CHECK(regs.seg2[0x680u] == (uint32_t)((uint64_t)1919u * 50000u / DCN41_DP_TARGET_PIXEL_KHZ)); // 87
+	CHECK(regs.seg2[0x914u] == (uint32_t)((uint64_t)1000u * 50000u / DCN41_DP_TARGET_PIXEL_KHZ)); // 45
+	CHECK(regs.seg2[0x680u] == 87u && regs.seg2[0x914u] == 45u);
+
+	// 2. End-to-end VRR unstall across the 2-frame submit wait.
+	uint64_t unstallSeq = 0u;
+	uint32_t unstallFrame = 0u;
+	// Poll at delta == 0: still state 4, no unstall trigger.
+	nowUs += 2000ull;
+	CHECK(!dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 4u);
+	CHECK(!n48cursorpoll::should_vrr_unstall(
+		hw.state, hw.position_only, true, hw.frame, regs.seg2[0x1b4du], hw.sequence, unstallSeq, unstallFrame));
+
+	// Advance OTG0 by 1 frame (delta == 1): poll stays state 4, VRR unstall fires ONCE.
+	regs.seg2[0x1b4du] = 103u;
+	nowUs += 4000ull;
+	CHECK(!dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 4u);
+	CHECK(n48cursorpoll::should_vrr_unstall(
+		hw.state, hw.position_only, true, hw.frame, regs.seg2[0x1b4du], hw.sequence, unstallSeq, unstallFrame));
+	unstallSeq = hw.sequence;
+	unstallFrame = regs.seg2[0x1b4du] & n48cursorpoll::kFrameMask;
+	// Repeat 2 ms poll still in frame 103 -> suppressed.
+	nowUs += 2000ull;
+	CHECK(!dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 4u);
+	CHECK(!n48cursorpoll::should_vrr_unstall(
+		hw.state, hw.position_only, true, hw.frame, regs.seg2[0x1b4du], hw.sequence, unstallSeq, unstallFrame));
+
+	// Advance OTG0 to frame 104 (delta == 2): poll completes -> state 3 (idle).
+	regs.seg2[0x1b4du] = 104u;
+	nowUs += 4000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u && hw.active_set == 0u);
+
+	// 3. Live pixel clock at reference 4K@160 Hz (1404370 kHz) on cursor move.
+	hw.pixel_khz = 1404370u;
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, set0, 2u, nowUs));
+	CHECK(hw.state == 4u && hw.position_only);
+	CHECK(regs.seg2[0x680u] == 68u && regs.seg2[0x914u] == 35u);
+	// Move completes in 1 frame (delta == 1) and never triggers submit unstall.
+	regs.seg2[0x1b4du] = 105u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	// 4. Live pixel clock at 4K@170 Hz (1499400 kHz) on BOTH submit and move.
+	hw.pixel_khz = 1499400u;
+	const dcn41_dp_cursor_image set1[2] = {
+		{ mc[2], 1919u, 600u, 1u, 64u, true },
+		{ mc[3], 1000u, 600u, 64u, 64u, true },
+	};
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_submit(&hw, 1u, set1, 3u, nowUs));
+	CHECK(regs.seg2[0x680u] == 63u && regs.seg2[0x914u] == 33u);
+	regs.seg2[0x1b4du] = 107u;
+	nowUs += 12000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u && hw.active_set == 1u);
+
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, set1, 4u, nowUs));
+	CHECK(regs.seg2[0x680u] == 63u && regs.seg2[0x914u] == 33u);
+	regs.seg2[0x1b4du] = 108u;
+	nowUs += 6000ull;
+	CHECK(dcn41_dp_cursor_poll(&hw, nowUs) && hw.state == 3u);
+
+	// 5. Below-baseline pixel_khz clamps up to DCN41_DP_TARGET_PIXEL_KHZ (never late / div0).
+	hw.pixel_khz = 533250u;
+	nowUs += 2000ull;
+	CHECK(dcn41_dp_cursor_move(&hw, set1, 5u, nowUs));
+	CHECK(regs.seg2[0x680u] == 87u && regs.seg2[0x914u] == 45u);
+}
+
+int main() {
+	test_adaptive_sleep_ms();
+	test_vrr_unstall_rules();
+	test_dcn41_cursor_dst_offset_and_vrr_lifecycle();
+	if (gFails) {
+		fprintf(stderr, "dp_cursor_poll_test: %d failure(s)\n", gFails);
+		return 1;
+	}
+	printf("dp_cursor_poll_test: all checks passed\n");
+	return 0;
+}
