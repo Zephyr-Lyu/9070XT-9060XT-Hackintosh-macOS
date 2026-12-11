@@ -83,19 +83,22 @@ bool smu_display_clock_refresh_locked(const DeviceContext&dev,uint32_t token,
     if(!__atomic_compare_exchange_n(&gDisplayClockRefreshAttempted,&none,1u,false,
                                    __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
     if(observation){observation->epochBefore=initial.epoch;observation->serialBefore=parts.serial();}
-    n48refresh::Transition<DisplayClockParts> transition(parts,observation);
-    bool ok=transition.run();*report=transition.report();
+    // Single-flight guarded by gDisplayClockRefreshAttempted CAS above; keep large structs off the kernel stack.
+    static n48refresh::Transition<DisplayClockParts> gDisplayClockTransition{};
+    static n48dpmem::BootTables gDisplayClockTablesCopy{};
+    gDisplayClockTransition.reset(parts,observation);
+    bool ok=gDisplayClockTransition.run();*report=gDisplayClockTransition.report();
     // Export a non-authoritative diagnostic copy only while the SAME display
     // lease, DAL operation and shared SMU lock still own the receipt.
     if(ok&&observation){
-        n48refresh::View current{};n48dpmem::BootTables copy{};
+        n48refresh::View current{};memset(&gDisplayClockTablesCopy,0,sizeof(gDisplayClockTablesCopy));
         ok=lease.hardwareCurrent()&&parts.view(current)&&
-           transition.receipt().copy(current,parts.serial(),copy);
-        if(ok){observation->tables=copy;observation->copied=true;}
+           gDisplayClockTransition.receipt().copy(current,parts.serial(),gDisplayClockTablesCopy);
+        if(ok){observation->tables=gDisplayClockTablesCopy;observation->copied=true;}
         else{report->failedAt=report->phase;report->phase=n48refresh::Phase::Failed;
             report->fault=n48refresh::Fault::Context;report->published=false;parts.retain_failure();}
     }
     if(observation){observation->epochAfter=__atomic_load_n(&gBootDpmEpoch,__ATOMIC_ACQUIRE);
         observation->serialAfter=parts.serial();observation->quarantined=smu_query_probe_owned()||smu_early_dal_blocked();}
-    if(ok)*out=transition.receipt();return ok;
+    if(ok)*out=gDisplayClockTransition.receipt();return ok;
 }
