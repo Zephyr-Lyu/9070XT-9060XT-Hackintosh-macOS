@@ -852,12 +852,6 @@ void RDNA4FB::probeEDID() {
 			      t.interlaced ? " interlaced" : "");
 		}
 
-		char key[40];
-		snprintf(key, sizeof(key), "EDID,%s%u", bus, inst);
-		setProperty(key, edid, sizeof(edid));
-		snprintf(key, sizeof(key), "EDID,%s%u-Vendor", bus, inst);
-		setProperty(key, mfg);
-
 		// Choose the first valid base only once. An incomplete primary AUX
 		// cache must not silently substitute a later HDMI connector's EDID.
 		// Role swap (the kernel's NVRAM navi48-roleswap=1, stage 2): the kernel driver sized the console for the display it lights
@@ -973,6 +967,7 @@ void RDNA4FB::probeEDID() {
 				} else FBLOG("edid: role swap: the console could not be resized (rc 0x%x): the first choice stays", rc);
 			}
 		}
+		char key[40];
 		const bool fitsFb = t.hActive == fbWidth && t.vActive == fbHeight && fbWidth != 0;
 		const bool retake = cacheChosen && viaAux && fitsFb && !cacheFitsFb && !cacheRetaken;
 		if (retake) {
@@ -1005,6 +1000,12 @@ void RDNA4FB::probeEDID() {
 					edidLen = 256;
 			}
 		}
+		// Publish EDID,%s%u AFTER resize, Console,* update, EDID-Full, and DPCD reads finish so
+		// waking Navi48Bringup::nativeBoot() sees settled geometry and never races AUX hardware.
+		snprintf(key, sizeof(key), "EDID,%s%u", bus, inst);
+		setProperty(key, edid, sizeof(edid));
+		snprintf(key, sizeof(key), "EDID,%s%u-Vendor", bus, inst);
+		setProperty(key, mfg);
 	}
 	if (!any)
 		FBLOG("edid: no sink EDID read on any connector");
