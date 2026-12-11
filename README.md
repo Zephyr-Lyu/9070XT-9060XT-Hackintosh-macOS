@@ -41,7 +41,8 @@ Full notes: [Changelog](CHANGELOG.md).
   RDNA4FB.
 - Run on one RX 9070 XT with the switch not set: start-ups at 160 Hz and 165 Hz; the 4K monitor at 120 Hz and 144 Hz; two short sleeps
   in one start-up (15 to 20 seconds each, woken with the power button), the second with the 4K monitor at 144 Hz: both monitors came
-  back each time. Not tried: a long sleep, the "Variable" modes, a single monitor, an RX 9060 XT.
+  back each time. A "Variable" mode was tried too: it can be selected and the desktop stays up at 160 Hz, but variable refresh itself
+  did not start, because the monitor's own Adaptive-Sync option was off. Not tried: a long sleep, a single monitor, an RX 9060 XT.
 
 > **Türkçe - 0.1.6'da yeni:** kernel sürücüsü (0.1.161) ve RDNA4FB (0.0.62) değişti; iki değişikliği de Zephyr-Lyu yazdı. (1) **4K
 > monitörde 120 / 144 / 160 Hz'de daha akıcı fare imleci:** imleç hareket ederken sürücü konumunu 2 ms'de bir okuyor, yeni imleç
@@ -52,8 +53,9 @@ Full notes: [Changelog](CHANGELOG.md).
 > kalabilir: önce [Bilinen sorunlar](docs/KNOWN_ISSUES.md) sayfasını okuyun. Güncelleme: RDNA4 Install -> Update, bir kez yeniden
 > başlatın; macOS RDNA4FB için bir kez daha izin isteyebilir. Bir RX 9070 XT'de, anahtar ayarlı değilken bir açılış çalıştırıldı
 > (160 Hz ve 165 Hz); 4K monitör 120 Hz ve 144 Hz'de de çalıştırıldı; bir açılışta iki kısa uyku ve uyanma denendi (her biri 15-20 saniye, güç
-> düğmesiyle uyandırıldı; ikincisi 4K monitör 144 Hz'deyken) ve iki monitör her seferinde geri geldi. Uzun uyku, "Variable"
-> kipleri, tek monitör ve RX 9060 XT denenmedi. Ayrıntılar:
+> düğmesiyle uyandırıldı; ikincisi 4K monitör 144 Hz'deyken) ve iki monitör her seferinde geri geldi. Bir "Variable"
+> kipi de denendi: seçilebiliyor ve masaüstü 160 Hz'de ayakta kalıyor, ama değişken yenilemenin kendisi başlamadı, çünkü monitörün
+> kendi Adaptive-Sync seçeneği kapalıydı. Uzun uyku, tek monitör ve RX 9060 XT denenmedi. Ayrıntılar:
 > [CHANGELOG.md](CHANGELOG.md).
 >
 > **中文 - 0.1.6 新增：** 内核驱动（0.1.161）和 RDNA4FB（0.0.62）有变化；两项改动均由 Zephyr-Lyu 编写。（1）**4K 显示器在 120 / 144 / 160 Hz
@@ -61,7 +63,7 @@ Full notes: [Changelog](CHANGELOG.md).
 > DisplayPort 显示器的 120 Hz 及以上刷新率**（支持 DSC 的显示器，RX 9070 / 9070 XT）：`sudo nvram navi48-dp4k=1`（165 / 170 Hz 用 `=2`），然后重启。
 > 作者在一台显示器上运行过；**项目的测试机没有运行过**（测试机的显示器属于参考型号）。启用时不支持系统睡眠；如果开机时的某一步失败，屏幕可能一直黑屏，
 > 直到关闭该开关：请先阅读 [Known issues](docs/KNOWN_ISSUES.md)。更新方法：RDNA4 Install -> Update，重启一次；macOS 可能再次要求“允许”RDNA4FB。
-> 已在一块 RX 9070 XT 上、未设置该开关的情况下运行过开机（160 Hz 和 165 Hz）、4K 显示器 120 Hz 和 144 Hz，以及一次开机内两次短时间睡眠唤醒（每次 15 到 20 秒，用电源键唤醒；第二次时 4K 显示器为 144 Hz），两台显示器每次都恢复正常；未测试长时间睡眠、“Variable”模式、单显示器和 RX 9060 XT。
+> 已在一块 RX 9070 XT 上、未设置该开关的情况下运行过开机（160 Hz 和 165 Hz）、4K 显示器 120 Hz 和 144 Hz，以及一次开机内两次短时间睡眠唤醒（每次 15 到 20 秒，用电源键唤醒；第二次时 4K 显示器为 144 Hz），两台显示器每次都恢复正常；也测试了“Variable”模式：可以选择，桌面保持在 160 Hz，但可变刷新率本身没有启动，因为显示器自身的 Adaptive-Sync 选项处于关闭状态。未测试长时间睡眠、单显示器和 RX 9060 XT。
 > 详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## New in 0.1.5 (10 December 2026)

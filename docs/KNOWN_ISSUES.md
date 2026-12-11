@@ -11,8 +11,9 @@
   the screen can stay black at every start until the switch is off. Way out: "Reset NVRAM" in the OpenCore boot menu, or safe mode
   (it ignores the switch), then `sudo nvram -d navi48-dp4k`. The 165 / 170 Hz rates of `=2` use a display clock above the one every
   other path uses and were run on one card.
-- **0.1.6: not run yet with this package** on the test Mac: a long sleep, the "Variable" modes (one was selected and the desktop stayed up at
-  160 Hz, but variable refresh did not start: the monitor's own Adaptive-Sync option was off). With the switch above not set, these
+- **0.1.6: not run yet with this package** on the test Mac: a long sleep, and variable refresh itself (a "Variable" mode was tried: it can be
+  selected and the desktop stays up at 160 Hz, but variable refresh did not start, because the monitor's own Adaptive-Sync option
+  was off). With the switch above not set, these
   were run on 11 December 2026: start-ups (160 Hz and 165 Hz); the 4K monitor at 120 Hz and at 144 Hz, and back to 160 Hz; two
   short sleeps in one start-up (15 to 20 seconds asleep each, woken with the power button), the first at 160 Hz, the second at
   144 Hz. Both monitors came back each time, with no fault in the driver's log.
