@@ -454,15 +454,26 @@ static void n48s_complete_run_m124(int inst, int slot, VkResult r, uint64_t seq,
                     if(ended)N48LOG("scanout: DP frames resumed after %llu skipped frame(s) (%llu skipped in all, %llu streaks, longest %llu)",
                         (unsigned long long)ended,(unsigned long long)N48DL.total,(unsigned long long)N48DL.streaks,(unsigned long long)N48DL.longest);}
                 else if(rc==-EBUSY&&!N48S.dpPause.m.fault){sm->inflight[slot]=0;returnBusy=1;n48s_dp_return_wait_locked("present");}
-                else if(rc==-ETIME&&!N48S.dpPause.m.fault&&n48dl_skip(&N48DL,n48_now())){
-                    // (C2b) kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
-                    // retired only through an automatic recovery). Nothing was copied: the slot is free again, the output stays up.
+                else if(rc==-ETIME&&!N48S.dpPause.m.fault&&!f.fault){
+                    const uint64_t now_=n48_now();
                     sm->inflight[slot]=0;lateSkip=1;
-                    if(n48dl_log_now(&N48DL))N48LOG("scanout: DP frame skipped by the kernel (late GPU work or a recovery), slot %d after %llu us; streak %llu, %llu skipped in all",
-                        slot,(unsigned long long)dpfUs,(unsigned long long)N48DL.streak,(unsigned long long)N48DL.total);}
-                else {if(rc==-ETIME)N48LOG("scanout: DP frames skipped for %llu s without a present (%llu in this streak): giving up as before",
-                        (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)N48DL.streak);
-                    n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
+                    if(n48dl_skip(&N48DL,now_)){
+                        // (C2b) kext >= 0.0.810 skipped this frame (its GPU work was late behind another application's job, or
+                        // retired only through an automatic recovery). Nothing was copied: the slot is free again, the output stays up.
+                        if(n48dl_log_now(&N48DL))N48LOG("scanout: DP frame skipped by the kernel (late GPU work or a recovery), slot %d after %llu us; streak %llu, %llu skipped in all",
+                            slot,(unsigned long long)dpfUs,(unsigned long long)N48DL.streak,(unsigned long long)N48DL.total);
+                    }else{
+                        // Recoverable soft-reset + bounded backoff instead of permanently latching N48DP_F_GPU_UNKNOWN.
+                        const uint64_t prevStreak=N48DL.streak;
+                        const uint64_t backoffNs=n48dl_soft_reset(&N48DL,now_);
+                        sm->head=-1;sm->head_id=0;sm->carry_full=1;
+                        N48S.dpBackoffUntilNs=now_+backoffNs;
+                        n48s_dp_return_wait_locked("etime-backoff");
+                        N48LOG("scanout: DP frames skipped for %llu s (%llu in streak): soft-reset #%llu, backing off %llu ms before resuming",
+                            (unsigned long long)(N48DL_CAP_NS/1000000000ull),(unsigned long long)prevStreak,
+                            (unsigned long long)N48DL.resets,(unsigned long long)(backoffNs/1000000ull));
+                    }}
+                else {n48s_dp_fault_locked(N48DP_F_GPU_UNKNOWN);rc=rc?:-EIO;}
             }else rc=xinst?n48x_k_present(inst,sids[slot],o):N48S.fp(N48R.dev,sids[slot],o);
             if (!xinst && n48cbl_on()) n48s_lum_probe(slot, sid, seq);   // Metal 240 diagnostic: after the present call (the slot is the one now queued for the screen)
             n48cbl_present(tp0_, n48_now(), sid, seq, slot, rc);   // Stage 0b (no-op unless /private/tmp/n48m-cblog exists)

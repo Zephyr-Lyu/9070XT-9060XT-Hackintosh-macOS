@@ -437,7 +437,7 @@ BOOL n48s_dp_poll_locked(void) {
         // RESUMED with the same token is the kernel's completed return to the single surface. Leave the private
         // channel; observe() accepts RESUMED only from a paused, ACKed producer, and a resume starts a full copy.
         if (n48dp_token(&p->m,&out)&&out.phase==N48DP_RESUMED&&!out.fault&&out.flags==N48DP_CAP_PROTOCOL&&!out.reserved) {
-            N48S.dpFrameActive=0; N48S.dpReturnWait=0; p->paused=1;
+            N48S.dpFrameActive=0; N48S.dpReturnWait=0; N48S.dpBackoffUntilNs=0; p->paused=1;
             if (n48dp_producer_observe(p,&out,n48_now())) {
                 N48S.sm.head=-1; N48S.sm.head_id=0; N48S.sm.carry_full=1;
                 N48LOG("scanout: the kernel returned the display to the single surface; legacy presents resume with a full copy");
@@ -448,6 +448,9 @@ BOOL n48s_dp_poll_locked(void) {
         if (!n48dp_token(&p->m,&out)||out.phase!=N48DP_ACKED||out.fault||out.flags!=N48DP_CAP_PROTOCOL||out.reserved)
             n48s_dp_fault_locked(N48DP_F_PROTOCOL);
         else if (N48S.dpReturnWait) {
+            const uint64_t now_=n48_now();
+            if (N48S.dpBackoffUntilNs && now_ < N48S.dpBackoffUntilNs) return !p->paused && !p->m.fault;
+            N48S.dpBackoffUntilNs=0;
             struct n48dpf_request q=n48s_dp_frame_request_locked(0,0);struct n48dpf_reply f;
             if(n48s_dp_frame_call(N48DPF_STATUS,&q,&f)) n48s_dp_fault_locked(N48DP_F_PROTOCOL);
             else if(f.active){   // the private channel is live again: the refused frame is gone, repaint everything

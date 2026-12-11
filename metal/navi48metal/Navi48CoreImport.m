@@ -619,9 +619,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = N48R.opool,
         .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
     pthread_mutex_lock(&n48os_mu);
-    n48_qlock();
     r = vkAllocateCommandBuffers(N48R.dev, &ai, &c);
-    pthread_mutex_unlock(&N48R.qlock);
     if (r != VK_SUCCESS) { pthread_mutex_unlock(&n48os_mu); if (err) *err = n48_err(60, [NSString stringWithFormat:@"one-shot vkAllocateCommandBuffers = %d", r]); return NO; }
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     r = vkBeginCommandBuffer(c, &bi);
@@ -644,7 +642,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
             while (w == VK_TIMEOUT && slices++ < 30) w = vkWaitForFences(N48R.dev, 1, &ff, VK_TRUE, 2000000000ULL);
             if (w != VK_SUCCESS) N48LOG("Metal 151: an asynchronous upload ended with %d%s", w, w == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : "");
             vkDestroyFence(N48R.dev, ff, NULL);
-            pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+            pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &cc); pthread_mutex_unlock(&n48os_mu);
             (void)keep;   // the staging buffer and the texture were alive until here
             atomic_fetch_sub(&n48os_pending, 1);
         });
@@ -656,7 +654,7 @@ BOOL n48_oneshot_x(NSError **err, id keep, BOOL async, void (^rec)(VkCommandBuff
     }
     if (r != VK_SUCCESS) { if (err) *err = n48_err(61, [NSString stringWithFormat:@"one-shot submit/wait = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]); return NO; }
     vkDestroyFence(N48R.dev, f, NULL);
-    pthread_mutex_lock(&n48os_mu); n48_qlock(); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&N48R.qlock); pthread_mutex_unlock(&n48os_mu);
+    pthread_mutex_lock(&n48os_mu); vkFreeCommandBuffers(N48R.dev, N48R.opool, 1, &c); pthread_mutex_unlock(&n48os_mu);
     return YES;
 }
 BOOL n48_oneshot(NSError **err, void (^rec)(VkCommandBuffer cmd)) { return n48_oneshot_x(err, nil, NO, rec); }

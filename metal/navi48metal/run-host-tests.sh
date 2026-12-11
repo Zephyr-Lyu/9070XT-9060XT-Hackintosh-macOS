@@ -25,7 +25,7 @@ CFLAGS=(-O1 -Wall -Wextra -Werror -Wno-missing-field-initializers -pthread -D_GN
 OBJCFLAGS=(-fobjc-arc -Wall -Wextra -Werror -I. -framework Foundation)
 
 TESTS=(
-  test-cblog.c test-cienv.c test-crc.c test-dispflip.c test-down247.c test-drawcache.c
+  test-cblog.c test-cienv.c test-crc.c test-dispflip.c test-down247.c test-dplate.c test-drawcache.c
   test-dumpacl.c test-fresh250.c test-geom248.c test-geom249.c test-heapalloc.c
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
   test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-rootflag.c test-gate.c

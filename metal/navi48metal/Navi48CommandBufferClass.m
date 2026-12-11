@@ -593,7 +593,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
 - (N48Texture *)n48CuTex { return _cuTex; } - (uint64_t)n48CuSeq { return _cuSeq; } - (uint64_t)n48CuT0 { return _cuT0; }
 - (uint32_t)n48CuMask { return _cuMask; } - (uint32_t)n48CuTries { return _cuTries; } - (int)n48CuInst { return _cuInst; } - (N48CommandQueue *)n48CuQueue { return _nq; }
 // Metal 54 END catchup_impl
-- (BOOL)n48DispSeq {
+- (BOOL)n48DispAdmit {
     if (_dslot>=0 && _dinst==0 && _dpTicket) {
         pthread_mutex_lock(&N48S.mu);
         if (!n48dp_writer_attempt(&N48S.dpPause,(unsigned)_dslot,_dpTicket)) {
@@ -602,11 +602,15 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         _dpAttempted=YES;
         pthread_mutex_unlock(&N48S.mu);
     } // attempted BEFORE vkQueueSubmit: any failed submit is unknown, never "not submitted"
-
+    return YES;
+}
+- (void)n48DispTakeSeq {
     if (_dslot >= 0 || (_dcrc && _dtex)) _dseq = atomic_fetch_add(&N48S.seq, 1) + 1;
     // Metal 54 BEGIN catchup_seq: a catch-up keeps the place its dropped frame had in the frame order (stale / superseded rules then order it against later frames)
     if (_cuIs && _dslot >= 0) _dseq = _cuSeq;
     // Metal 54 END catchup_seq
+}
+- (void)n48DispPostSubmit {
     if (_dslot >= 0 && (_dsid || _dcid)) { pthread_mutex_lock(&N48S.mu); n48df_t *const dsm = n48x_desc((uint32_t)_dinst) ? &N48XI(_dinst).sm : &N48S.sm; if (_dsid) n48df_submit(dsm, _dslot, _dsid, _dseq); n48df_chain_submit(dsm, _dslot, _dcid, _dbid); pthread_mutex_unlock(&N48S.mu); }   // #12: only frames WITH a slot supersede earlier ones
     // This frame got no slot. A frame of the SAME surface still in flight (submitted before this one) shows the surface before this
     // command buffer's passes: it is superseded like under n48df_submit, and the finished surface is shown by a forced catch-up.
@@ -617,8 +621,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         _dropSid = 0; _dropTex = nil;
     }
     if (_dcrc && _dtex && [_dtex n48IOSRef]) n48s_crc_note(IOSurfaceGetID([_dtex n48IOSRef]), _dseq);   // CRC diagnostic: which surface this submission wrote
-    return YES;
-}   // call with the submit lock held, right before vkQueueSubmit
+}
 - (BOOL)n48Finish:(NSError **)err {
     if (_ended) return _encErr == nil;
     _ended = YES;

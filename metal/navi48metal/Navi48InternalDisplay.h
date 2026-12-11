@@ -41,6 +41,7 @@ struct N48S_s {
     n48bt_t busy_trace; // CPU-only observation of ordinary DP replies, under the same mu
     n48dp_producer dpPause; int dpFaultSent; int dpFrameCap,dpFrameActive; // negotiated only before the first copy plan
     int dpReturnWait; // The kernel paused the private frames (160 -> 60 return, or one refused present); see n48s_dp_return_wait_locked
+    uint64_t dpBackoffUntilNs; // Soft-reset backoff deadline after transient -ETIME streaks (under N48S.mu)
     n48s_query_t fq; n48s_acquire_t fa; n48s_register_t fg; n48s_present_t fp; n48s_status_t fs; n48s_release_t fr;
     uint32_t pw, ph, pitch; uint64_t slotBytes; int vtype;
     VkDeviceMemory mem[N48DF_MAX_SLOTS]; VkBuffer buf[N48DF_MAX_SLOTS]; uint32_t sid[N48DF_MAX_SLOTS];

@@ -115,7 +115,9 @@
 - (void)n48Ser243;   // Takes the fence serial at the first use
 - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb;
 - (BOOL)n48Finish:(NSError **)err;      // vkEndCommandBuffer
-- (BOOL)n48DispSeq;
+- (BOOL)n48DispAdmit;                // BEFORE n48_qlock: records DP writer attempt under N48S.mu (never nests N48R.qlock -> N48S.mu)
+- (void)n48DispTakeSeq;              // INSIDE n48_qlock: lock-free monotonic frame sequence assignment
+- (void)n48DispPostSubmit;           // AFTER n48_qlock: supersedes earlier frames / notes CRC under N48S.mu/N48CU.mu/N48C.mu
 - (void)n48DispDone:(VkResult)r;     // S5.2a: the appended copy ended (r) or never ran; presents on VK_SUCCESS only; idempotent
 // Metal 54 BEGIN catchup_api
 - (void)n48CatchUp:(N48Texture *)t inst:(int)inst seq:(uint64_t)seq t0:(uint64_t)t0 mask:(uint32_t)mask tries:(uint32_t)tries;
