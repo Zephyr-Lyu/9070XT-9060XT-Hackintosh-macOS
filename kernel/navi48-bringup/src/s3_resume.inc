@@ -147,19 +147,29 @@ void s3_owned_rewrite(void *ctx, uint64_t mc, uint64_t bytes, uint32_t kind) {
 }
 }
 
-// The other two drivers dropped their system-sleep veto in this boot on the strength of "Navi48,S3Resume". When this driver cannot
-// keep that promise (arming failed, or it never got that far) it vetoes the sleep itself: a power node of its own with the same flag.
+// The other two drivers dropped their system-sleep veto and idle-sleep assertion in this boot on the strength of "Navi48,S3Resume".
+// When this driver cannot keep that promise (arming failed, or it never got that far) it vetoes both system sleep and idle sleep itself.
 void Navi48Bringup::s3VetoSleep(const char *why) {
-	if (s3Vetoed) return;
-	static IOPMPowerState st[2] = {
-		{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-		{ 1, kIOPMPreventSystemSleep, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 },
-	};
-	PMinit();
-	if (pciDevice) pciDevice->joinPMtree(this);
-	if (registerPowerDriver(this, st, 2) == kIOReturnSuccess) { changePowerStateTo(1); s3Vetoed = true; }
+	if (s3Vetoed && s3IdleHold) return;
+	if (!s3Vetoed) {
+		static IOPMPowerState st[2] = {
+			{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+			{ 1, kIOPMPreventSystemSleep, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 },
+		};
+		PMinit();
+		if (pciDevice) pciDevice->joinPMtree(this);
+		if (registerPowerDriver(this, st, 2) == kIOReturnSuccess) { changePowerStateTo(1); s3Vetoed = true; }
+	}
+	if (!s3IdleHold) {
+		if (IOPMrootDomain *root = getPMRootDomain())
+			s3IdleHold = root->createPMAssertion(kIOPMDriverAssertionPreventSystemIdleSleepBit,
+			                                     kIOPMDriverAssertionLevelOn, this,
+			                                     "Navi48Bringup: S3 resume vetoed; prevent idle sleep");
+	}
 	setProperty("Navi48,S3ResumeState", why);
-	N48LOG("s3resume: %s: %s", why, s3Vetoed ? "this driver now vetoes the system sleep itself" : "the sleep veto could NOT be registered");
+	N48LOG("s3resume: %s: %s (idle sleep assertion %s)", why,
+	       s3Vetoed ? "this driver now vetoes the system sleep itself" : "the sleep veto could NOT be registered",
+	       s3IdleHold ? "held" : "NOT created");
 }
 void Navi48Bringup::s3WatchFire(thread_call_param_t p0, thread_call_param_t) {
 	auto *self = static_cast<Navi48Bringup *>(p0);
@@ -170,6 +180,10 @@ void Navi48Bringup::s3Teardown() {
 	if (s3SleepNotifier) { s3SleepNotifier->remove(); s3SleepNotifier = nullptr; }
 	if (s3PciNotifier) { s3PciNotifier->remove(); s3PciNotifier = nullptr; }
 	if (s3ResumeCall) { thread_call_cancel_wait(s3ResumeCall); thread_call_free(s3ResumeCall); s3ResumeCall = nullptr; }
+	if (s3IdleHold) {
+		if (IOPMrootDomain *root = getPMRootDomain()) root->releasePMAssertion(s3IdleHold);
+		s3IdleHold = 0;
+	}
 	if (s3Vetoed) { PMstop(); s3Vetoed = false; }
 }
 
