@@ -4,6 +4,19 @@
 //
 #include "Navi48Internal.h"
 
+static BOOL n48_layered202_on(void) {
+    static _Atomic int v = -1;
+    int x = atomic_load_explicit(&v, memory_order_relaxed);
+    if (x < 0) { x = access("/private/tmp/n48m-nolayered", F_OK) != 0 ? 1 : 0; atomic_store_explicit(&v, x, memory_order_relaxed); }
+    return x == 1;
+}
+static BOOL n48_zero284_on(void) {
+    static _Atomic int v = -1;
+    int x = atomic_load_explicit(&v, memory_order_relaxed);
+    if (x < 0) { x = access("/private/tmp/n48m-nozero284", F_OK) != 0 ? 1 : 0; atomic_store_explicit(&v, x, memory_order_relaxed); }
+    return x == 1;
+}
+
 @implementation N48RenderEncoder
 - (instancetype)initWithCommandBuffer:(id)cb descriptor:(MTLRenderPassDescriptor *)d {
     self = [super initWithCommandBuffer:cb];
@@ -21,7 +34,7 @@
     // Layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
     // 3D render target) and gets a framebuffer of that many layers, so [[render_target_array_index]] (BuiltIn Layer) picks the layer. Until Metal 201 every
     // draw went to the first layer. An attachment that cannot be attached so keeps the old single-layer view and the pass the old one-layer framebuffer.
-    const NSUInteger rtal202 = ([d respondsToSelector:@selector(renderTargetArrayLength)] && access("/private/tmp/n48m-nolayered", F_OK) != 0) ? d.renderTargetArrayLength : 0;
+    const NSUInteger rtal202 = ([d respondsToSelector:@selector(renderTargetArrayLength)] && n48_layered202_on()) ? d.renderTargetArrayLength : 0;
     BOOL layeredOK = rtal202 > 1 && rtal202 <= N48R.lim.maxFramebufferLayers;
     VkImageView one202[9];   // the single-layer view of each attachment (what Metal 201 attached), the fallback when the pass cannot be layered
     for (NSUInteger i = 0; i < 8; i++) {
@@ -179,10 +192,12 @@
         N48_ONCE("Metal 202: a layered pass (renderTargetArrayLength %lu) has an attachment that cannot be attached layered: draws go to the first layer, as before", (unsigned long)rtal202);
     }
     _fbLayers = layeredOK ? (uint32_t)rtal202 : 1;
-    VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = _rp1, .attachmentCount = na + _nd, .pAttachments = views, .width = _w, .height = _h, .layers = _fbLayers };
-    VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fb);
-    if (r != VK_SUCCESS) { N48LOG("render pass: vkCreateFramebuffer = %d", r); [_cb n48Fail:[NSString stringWithFormat:@"render pass: vkCreateFramebuffer = %d", r]]; goto fail; }
-    [_cb keepRenderPass:_rp1c ? VK_NULL_HANDLE : _rp1 framebuffer:_fb];
+    uint64_t fbUids[9];
+    for (uint32_t i = 0; i < na + _nd; i++) fbUids[i] = _tex[i] ? [_tex[i] uniqueIdentifier] : 0;
+    BOOL fbcached = NO; VkResult r = VK_SUCCESS;
+    _fb = n48_fb_get(_rp1, _rp1c, _w, _h, _fbLayers, na + _nd, views, fbUids, &fbcached, &r);
+    if (!_fb) { N48LOG("render pass: vkCreateFramebuffer = %d", r); [_cb n48Fail:[NSString stringWithFormat:@"render pass: vkCreateFramebuffer = %d", r]]; goto fail; }
+    if (!_rp1c || !fbcached) [_cb keepRenderPass:_rp1c ? VK_NULL_HANDLE : _rp1 framebuffer:fbcached ? VK_NULL_HANDLE : _fb];
     // Metal's default viewport = the attachment, y down; translated shaders do not flip clip Y (F6): the viewport is emitted with a negative height.
     _vp = (MTLViewport){ 0, 0, _w, _h, 0, 1 }; _sr = (MTLScissorRect){ 0, 0, _w, _h };
     N48LOGR("N48RenderEncoder %p: %u x %u, %u attachment(s); the Vulkan render pass begins at the first draw (or at endEncoding)", (__bridge void *)self, _w, _h, na);
@@ -302,13 +317,15 @@ N48_DNR(N48RenderEncoder)
         if (!rp) { [_cb n48Fail:@"cannot create the continuation / framebuffer-fetch render pass"]; return; }
         if (_fetch) {
             if (!_fbf) {   // the fetch framebuffer: same views, a fetch-shaped (input-attachment) render pass for compatibility
-                VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = _na + _nd, .pAttachments = _views, .width = _w, .height = _h, .layers = _fbLayers ? _fbLayers : 1 };
-                VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fbf);
-                if (r != VK_SUCCESS) { _fbf = VK_NULL_HANDLE; if (!rpc) vkDestroyRenderPass(N48R.dev, rp, NULL); [_cb n48Fail:[NSString stringWithFormat:@"vkCreateFramebuffer (fetch) = %d", r]]; return; }
-                [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:_fbf];
-            } else [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:VK_NULL_HANDLE];
+                uint64_t fbUids[9];
+                for (uint32_t i = 0; i < _na + _nd; i++) fbUids[i] = _tex[i] ? [_tex[i] uniqueIdentifier] : 0;
+                BOOL fbcached = NO; VkResult r = VK_SUCCESS;
+                _fbf = n48_fb_get(rp, rpc, _w, _h, _fbLayers ? _fbLayers : 1, _na + _nd, _views, fbUids, &fbcached, &r);
+                if (!_fbf) { if (!rpc) vkDestroyRenderPass(N48R.dev, rp, NULL); [_cb n48Fail:[NSString stringWithFormat:@"vkCreateFramebuffer (fetch) = %d", r]]; return; }
+                if (!rpc || !fbcached) [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:fbcached ? VK_NULL_HANDLE : _fbf];
+            } else if (!rpc) [_cb keepRenderPass:rp framebuffer:VK_NULL_HANDLE];
             fb = _fbf;
-        } else [_cb keepRenderPass:rpc ? VK_NULL_HANDLE : rp framebuffer:VK_NULL_HANDLE];
+        } else if (!rpc) [_cb keepRenderPass:rp framebuffer:VK_NULL_HANDLE];
     }
     for (uint32_t i = 0; i < _na; i++) { _curLay[i] = _fetch ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; [_tex[i] setLayout:_curLay[i]]; }
     if (_nd) { _curLay[_na] = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; [_tex[_na] setLayout:_curLay[_na]]; }
@@ -533,8 +550,15 @@ N48_ENCODER_NOOPS
         }
         if (sig.over) break;
     }
-    uint64_t set;
-    if (n48dc_stage_match_p(&_dc.st[idx], &sig, &set)) { _dc.setsReused++; return YES; }   // same slots, same layout: the set bound at this index is already right
+    uint64_t set; int alreadyBound = 0;
+    if (n48dc_stage_lookup_p(&_dc.st[idx], &sig, &set, &alreadyBound)) {
+        if (!alreadyBound) {
+            VkDescriptorSet s = (VkDescriptorSet)(uintptr_t)set;
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, 0, NULL);
+        }
+        _dc.setsReused++;
+        return YES;
+    }
     VkDescriptorSet s = [_cb n48AllocSet:dsl]; if (!s || ![_cb n48FillSet:s bindings:pb count:n state:st stage:nm]) { n48dc_stage_reset(&_dc.st[idx]); return NO; }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, [_pso layout], (uint32_t)idx, 1, &s, 0, NULL);
     n48dc_stage_store_p(&_dc.st[idx], &sig, (uint64_t)(uintptr_t)s); _dc.setsAllocated++;
@@ -570,7 +594,7 @@ N48_ENCODER_NOOPS
     for (uint32_t i = 0; i < nn; i++) if (need[i] != 31 && !_sv.buf[need[i]].b) {
         // LoL draws with a borrowed-layout pipeline (282/283) without binding that layout's buffers; failing the
         // whole command buffer lost every draw of the frame. For a borrowed layout: log what IS bound (first 40) and read zeros instead.
-        if ([_pso n48Borrowed284] && access("/private/tmp/n48m-nozero284", F_OK) != 0) {
+        if ([_pso n48Borrowed284] && n48_zero284_on()) {
             static _Atomic int told284; if (atomic_fetch_add(&told284, 1) < 40) {
                 char m[512]; int o = 0;
                 for (int q = 0; q < 31 && o < 480; q++) if (_sv.buf[q].b) o += snprintf(m + o, sizeof m - o, " %d:%lu+%lu", q, (unsigned long)[(id<MTLBuffer>)_sv.buf[q].b length], (unsigned long)_sv.buf[q].off);

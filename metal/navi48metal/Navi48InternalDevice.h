@@ -219,6 +219,10 @@ N48_SHARED void n48_mem_free(N48Mem *m);
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
 N48_SHARED void n48_fence_timeout(uint64_t s);
+N48_SHARED void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed);
+N48_SHARED VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h, uint32_t layers, uint32_t natt, const VkImageView *views, const uint64_t *uids, BOOL *cached, VkResult *errOut);
+N48_SHARED void n48_fb_evict_tex(uint64_t uid);
+N48_SHARED void n48_fb_drain(void);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);
@@ -279,7 +283,7 @@ N48_SHARED uint64_t n48sh_minb(void);
 #define N48SH_IDLE_NS   2000000000ull
 typedef int (*n48sh_call_t)(VkDevice, uint32_t, const uint64_t *, uint32_t, const void *, size_t, uint64_t *, uint32_t *, void *, size_t *);
 typedef int (*n48sh_boh_t)(VkDevice, VkDeviceMemory, uint32_t *);
-typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, knownSeed, ups; int knownValid, refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Disp / dirty / wbNs
+typedef struct n48sh_e { struct n48sh_e *next; uint32_t sid, w, h, bpr, pf, bo, rid, ups; _Atomic uint32_t knownSeed, holders; _Atomic int knownValid; _Atomic uint64_t checkNs; int refs, created; uint64_t alloc, relNs, relStamp; VkDeviceMemory mem; VkBuffer buf; IOSurfaceRef owner; int disp, dirty; uint64_t wbNs; } n48sh_e;   // Disp / dirty / wbNs
 // ---- defined in Navi48CoreImport.m
 struct N48SH_s { int latched, on, test, ws, memType; n48sh_call_t call; n48sh_boh_t boh; pthread_mutex_t mu; n48sh_e *list; uint64_t killAt; int killed;
     _Atomic uint64_t early, created, attached, none, refused, failed, uploads, skips, reuploads, writebacks, partwb, bumps, invalid, live, wbUntracked, wbClear, wbNoEntry, wbDrawFull; };
@@ -362,6 +366,8 @@ N48_SHARED void n48_uc_dec(void *s, void *c);
 // ---- defined in Navi48CoreImport.m
 N48_SHARED BOOL n48pw_writer_on(void);
 N48_SHARED void n48pw_add(IOSurfaceRef s, int d);
+N48_SHARED BOOL n48rw_active(void);
+N48_SHARED void n48rw_poll_tick(void);
 N48_SHARED uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs);
 // An application keeps at most N48BK_CAP_NS of its own work waiting on the GPU.
 // The GPU runs every process's submissions in turn, without a priority for WindowServer. A game that renders ahead (Rise of the Tomb Raider

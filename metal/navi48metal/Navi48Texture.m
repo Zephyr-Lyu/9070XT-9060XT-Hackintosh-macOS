@@ -51,11 +51,17 @@ N48Texture *n48icbpos_linear(id buf) {
 // stencil, multisample and compressed images are left alone (the first two are cleared by their pass; M59 initializes BC blocks by buffer copy
 // at creation, independently of this clear switch). Kill switch: /private/tmp/n48m-nofreshclear (read once per process).
 static _Atomic uint64_t n48_fresh_clears;
+static BOOL n48_nofreshclear_off(void) {
+    static _Atomic int v = -1;
+    int x = atomic_load_explicit(&v, memory_order_relaxed);
+    if (x < 0) { x = access("/private/tmp/n48m-nofreshclear", F_OK) == 0 ? 1 : 0; atomic_store_explicit(&v, x, memory_order_relaxed); }
+    return x == 1;
+}
 static BOOL n48_fresh_clear_ok(N48Texture *t) {
     static _Atomic int off = -1;
-    int o = atomic_load(&off);
+    int o = atomic_load_explicit(&off, memory_order_relaxed);
     if (o < 0) {
-        o = access("/private/tmp/n48m-nofreshclear", F_OK) == 0 || vkCmdClearColorImage == NULL; atomic_store(&off, o);
+        o = n48_nofreshclear_off() || vkCmdClearColorImage == NULL; atomic_store_explicit(&off, o, memory_order_relaxed);
         N48LOG("fresh-texture clear %s", o ? "OFF: /private/tmp/n48m-nofreshclear exists, or RADV does not expose vkCmdClearColorImage" : "ON: a texture that was never written reads as zeros");
     }
     if (o) return NO;
@@ -65,17 +71,17 @@ static BOOL n48_fresh_clear_ok(N48Texture *t) {
 }
 // The same rule for a depth / stencil attachment (its own memory, single sample, no heap alias; same kill switch).
 BOOL n48_fresh_ds_ok(N48Texture *t) {
-    if (access("/private/tmp/n48m-nofreshclear", F_OK) == 0) return NO;
+    if (n48_nofreshclear_off()) return NO;
     if ([[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]]) return NO;
     return [t n48OwnMemory] && [t n48IsDS] && [[t n48Base] n48Samples] <= 1;
 }
 // The first PASS of a never-written colour attachment, multisample included (n48_fresh.h). Switch: /private/tmp/n48m-nofreshmsaa.
 static int n48_fresh_why(N48Texture *t, int attachment) {
     static _Atomic int moff = -1;
-    int o = atomic_load(&moff);
-    if (o < 0) { o = access("/private/tmp/n48m-nofreshmsaa", F_OK) == 0; atomic_store(&moff, o); }
+    int o = atomic_load_explicit(&moff, memory_order_relaxed);
+    if (o < 0) { o = access("/private/tmp/n48m-nofreshmsaa", F_OK) == 0; atomic_store_explicit(&moff, o, memory_order_relaxed); }
     const VkFormat f = [t vkFormat];
-    return n48fr_why(access("/private/tmp/n48m-nofreshclear", F_OK) == 0, [[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]], [t n48OwnMemory], [t n48IsDS],
+    return n48fr_why(n48_nofreshclear_off(), [[(id)[t n48Base] heap] isKindOfClass:[N48MemoryHeap class]], [t n48OwnMemory], [t n48IsDS],
                      (unsigned)[[t n48Base] n48Samples], f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK, attachment, o);
 }
 BOOL n48_fresh_att_ok(N48Texture *t) { return n48_fresh_clear_ok(t) || n48_fresh_why(t, 1) == N48FR_OK; }

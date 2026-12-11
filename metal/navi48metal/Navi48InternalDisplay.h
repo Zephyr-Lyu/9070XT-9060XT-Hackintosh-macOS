@@ -42,6 +42,7 @@ struct N48S_s {
     n48dp_producer dpPause; int dpFaultSent; int dpFrameCap,dpFrameActive; // negotiated only before the first copy plan
     int dpReturnWait; // The kernel paused the private frames (160 -> 60 return, or one refused present); see n48s_dp_return_wait_locked
     uint64_t dpBackoffUntilNs; // Soft-reset backoff deadline after transient -ETIME streaks (under N48S.mu)
+    uint64_t dpPollLastNs;     // Last steady-active N48DP_POLL timestamp for coalescing redundant traps (under N48S.mu)
     n48s_query_t fq; n48s_acquire_t fa; n48s_register_t fg; n48s_present_t fp; n48s_status_t fs; n48s_release_t fr;
     uint32_t pw, ph, pitch; uint64_t slotBytes; int vtype;
     VkDeviceMemory mem[N48DF_MAX_SLOTS]; VkBuffer buf[N48DF_MAX_SLOTS]; uint32_t sid[N48DF_MAX_SLOTS];
@@ -87,6 +88,8 @@ N48_SHARED extern struct N48X_s N48X;
 N48_SHARED extern uint32_t n48_acc_port;
 N48_SHARED int n48s_sdr10_277(void);
 N48_SHARED int n48s_k10ok_277(void);
+N48_SHARED void n48s_k10_invalidate(void);
+N48_SHARED void n48s_fmt_reset(void);
 N48_SHARED void n48s_vivid278(void);
 N48_SHARED extern uint32_t n48_acc_port;
 N48_SHARED void n48s_dp_fault_locked(uint32_t why);
@@ -221,7 +224,7 @@ N48_SHARED void n48res230_wait(uint64_t s);
     - (int)responsibleProcess { return _respSet ? _respPid : (int)getpid(); } \
     - (void)setResponsibleProcess:(int)p { _respPid = p; _respSet = YES; } \
     - (NSUInteger)unfilteredResourceOptions { return [self resourceOptions]; } \
-    - (uint64_t)uniqueIdentifier { if (!_uid) _uid = atomic_fetch_add(&n48_uid_ctr, 1) + 1; return _uid; } \
+    - (uint64_t)uniqueIdentifier { uint64_t u_ = __atomic_load_n(&_uid, __ATOMIC_ACQUIRE); if (!u_) { uint64_t nu_ = atomic_fetch_add(&n48_uid_ctr, 1) + 1; if (__atomic_compare_exchange_n(&_uid, &u_, nu_, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) u_ = nu_; } return u_; } \
     - (uint64_t)gpuAddress { /* Metal 52: the Vulkan device address when this buffer was created for one (0 = fall through). */ { uint64_t a52_ = n48_m3_buffer_address(self); if (a52_) return n48_m4_status() == N48M4_ENABLED ? n48_m81_export_address(self,a52_) : a52_; } /* Metal 51: opt-in API argument addresses, with the exact old disabled fallback. */ if (n48_m4_status() == N48M4_ENABLED) return n48_m4_buffer_address(self); N48_ONCE("gpuAddress requested: no GPU virtual address is exported (argument buffers / pointers are not implemented); returning 0"); return 0; }
 // ---- defined in Navi48CoreDisplay.m
 struct N48H_s { _Atomic int on, ms; uint64_t held, held_sup, held_pres, hold_ns; };   // switch state (atomics); counters are written by the present queue under N48S.mu

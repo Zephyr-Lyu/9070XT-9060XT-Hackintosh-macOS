@@ -1,0 +1,66 @@
+// test-fbcache.c: host unit test of n48_fbcache.h (lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache).
+#include <stdio.h>
+#include "n48_fbcache.h"
+
+static int fails;
+#define CHECK(name, cond, ...) do { int ok_ = (cond); printf("%s %s: ", ok_ ? "ok  " : "FAIL", name); printf(__VA_ARGS__); printf("\n"); if (!ok_) fails++; } while (0)
+
+static n48fb_key mk(uint64_t rp, uint32_t w, uint32_t h, uint64_t view, uint64_t uid) {
+    n48fb_key k; memset(&k, 0, sizeof k);
+    k.rp = rp; k.w = w; k.h = h; k.layers = 1; k.natt = 1;
+    k.views[0] = view; k.uids[0] = uid;
+    return k;
+}
+
+int main(void) {
+    n48fb_cache c;
+    n48fb_init(&c, 1);
+    uint64_t ex = 0, out[32];
+
+    // 1. Hit, miss, and key field sensitivity
+    n48fb_key k1 = mk(0x10, 3840, 2160, 0x100, 1);
+    CHECK("empty miss", n48fb_find(&c, &k1) == 0 && c.misses == 1, "misses=%llu", (unsigned long long)c.misses);
+    CHECK("put adopts fb", n48fb_put(&c, &k1, 0xFB01, 5, &ex) == 1 && ex == 0 && c.n == 1, "n=%u", c.n);
+    CHECK("exact key hits", n48fb_find(&c, &k1) == 0xFB01 && c.hits == 1, "hits=%llu", (unsigned long long)c.hits);
+    CHECK("duplicate put returns existing", n48fb_put(&c, &k1, 0xFB99, 6, &ex) == 0 && ex == 0xFB01 && c.n == 1, "ex=%#llx", (unsigned long long)ex);
+    n48fb_key kdiff = k1; kdiff.w = 1920; CHECK("width differs -> miss", n48fb_find(&c, &kdiff) == 0, "miss");
+    kdiff = k1; kdiff.layers = 2;         CHECK("layers differs -> miss", n48fb_find(&c, &kdiff) == 0, "miss");
+    kdiff = k1; kdiff.views[0] = 0x101;   CHECK("view differs -> miss", n48fb_find(&c, &kdiff) == 0, "miss");
+    kdiff = k1; kdiff.uids[0] = 2;        CHECK("texUid differs -> miss (prevents handle-reuse aliasing)", n48fb_find(&c, &kdiff) == 0, "miss");
+
+    // 2. LRU eviction + fence-gated retirement
+    n48fb_destroy(&c); n48fb_init(&c, 1);
+    for (uint32_t i = 0; i < N48FB_CAP; i++) {
+        n48fb_key ki = mk(0x20, 100 + i, 100, 0x1000 + i, 100 + i);
+        n48fb_put(&c, &ki, 0xA000 + i, 10, &ex);
+    }
+    // Touch entry 0 so entry 1 is LRU
+    n48fb_key k0 = mk(0x20, 100, 100, 0x1000, 100);
+    CHECK("touch entry 0", n48fb_find(&c, &k0) == 0xA000, "hit");
+    n48fb_key kover = mk(0x20, 999, 100, 0x9999, 999);
+    CHECK("insert 65th evicts LRU (entry 1) to retire queue at stamp 42", n48fb_put(&c, &kover, 0xBEEF, 42, &ex) == 1 && c.evicts == 1 && c.nrt == 1, "nrt=%zu", c.nrt);
+    CHECK("entry 0 survived, entry 1 evicted", n48fb_find(&c, &k0) == 0xA000 && n48fb_find(&c, &(n48fb_key){ .rp=0x20, .w=101, .h=100, .layers=1, .natt=1, .views={0x1001}, .uids={101} }) == 0, "ok");
+    CHECK("retired fb NOT popped before fence clears", n48fb_pop_retired(&c, 41, out, 32) == 0 && c.nrt == 1, "nrt=%zu", c.nrt);
+    CHECK("retired fb popped once completed >= stamp", n48fb_pop_retired(&c, 42, out, 32) == 1 && out[0] == 0xA001 && c.nrt == 0, "out=%#llx", (unsigned long long)out[0]);
+
+    // 3. Eager texture eviction clears BOTH live and retired entries referencing uid
+    n48fb_destroy(&c); n48fb_init(&c, 1);
+    n48fb_key ka = mk(0x30, 800, 600, 0x200, 77);
+    n48fb_key kb = mk(0x31, 800, 600, 0x200, 77); kb.natt = 2; kb.views[1] = 0x201; kb.uids[1] = 88;
+    n48fb_put(&c, &ka, 0xC001, 10, &ex);
+    n48fb_put(&c, &kb, 0xC002, 10, &ex);
+    // Also force one entry referencing uid 77 into retire queue (not yet fence-cleared)
+    n48fb_retire_push(&c, 0xC003, 999, ka.uids, ka.natt);
+    uint32_t ne = n48fb_evict_tex(&c, 77, out, 32);
+    CHECK("tex eviction removes all 3 entries (2 live + 1 retired) referencing uid 77", ne == 3 && c.n == 0 && c.nrt == 0, "ne=%u n=%u nrt=%zu", ne, c.n, c.nrt);
+    CHECK("evicted keys miss afterwards", n48fb_find(&c, &ka) == 0 && n48fb_find(&c, &kb) == 0, "miss");
+    n48fb_destroy(&c);
+
+    // 4. OFF switch
+    n48fb_init(&c, 0);
+    CHECK("off: find/put/evict are no-ops", n48fb_find(&c, &k1) == 0 && n48fb_put(&c, &k1, 0x1, 0, &ex) == 0 && n48fb_evict_tex(&c, 1, out, 32) == 0, "off");
+    n48fb_destroy(&c);
+
+    printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
+    return fails != 0;
+}

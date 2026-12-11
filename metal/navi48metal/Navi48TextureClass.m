@@ -309,6 +309,7 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     N48_HEAP_DEALLOC
     if (_m3Published) n48_m3_heap_retire(_m3Published, 0);
     if (N48R.ok) {
+        if (_uid) n48_fb_evict_tex(_uid);   // destroy any cached VkFramebuffer referencing this texture's views BEFORE vkDestroyImageView
         if (_gl94BufferView) _gl94DestroyView(N48R.dev, _gl94BufferView, NULL);
         if (_m3StorageView) vkDestroyImageView(N48R.dev, _m3StorageView, NULL);
         for (NSNumber *lvv in _lvViews.allValues) vkDestroyImageView(N48R.dev, (VkImageView)(uintptr_t)lvv.unsignedLongLongValue, NULL);
@@ -760,7 +761,7 @@ N48_DNR(N48Texture)
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
         if (_hostBuf && [_hostBuf n48Twin]) [_hostBuf n48DidModify:NSMakeRange(_hoff + r.origin.y * _ibpr, r.size.height * _ibpr)];   // The rows reach the video-memory copy the next upload reads
-        if (_shadow) n48sh_invalidate(_shadow);                                        // The pages changed under the shadow
+        if (_shadow) { n48sh_invalidate(_shadow); if (_ios) n48sh_bump(_ios); }         // The pages changed under the shadow: bump seed so other processes' seed-cached readers miss immediately
         else if (_ios && n48sh_bump_size(_ios)) { n48sh_latch(); if (N48SH.on || n48b275_on()) n48sh_bump(_ios); }   // From 4 MiB      // ... and other processes' shadows of this surface must see it
         N48LOGR("replaceRegion: %lux%lu into the IOSurface memory", (unsigned long)r.size.width, (unsigned long)r.size.height); return;
     }

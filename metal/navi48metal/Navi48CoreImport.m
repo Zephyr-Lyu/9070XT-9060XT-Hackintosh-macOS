@@ -306,12 +306,13 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     n48sh_e *e = calloc(1, sizeof *e);
     if (!e) { vkDestroyBuffer(N48R.dev, buf, NULL); vkFreeMemory(N48R.dev, mem, NULL); return NULL; }
     e->sid = sid; e->w = w; e->h = h; e->bpr = bpr; e->pf = pf; e->alloc = alloc; e->mem = mem; e->buf = buf; e->bo = bo; e->rid = (uint32_t)o[1];
-    e->knownSeed = (uint32_t)o[2]; e->knownValid = (int)o[3]; e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp;
+    atomic_init(&e->knownSeed, (uint32_t)o[2]); atomic_init(&e->knownValid, (int)o[3]); atomic_init(&e->holders, o[0] == 1 ? 1u : 2u); atomic_init(&e->checkNs, o[3] ? n48_now() : 0ull);
+    e->created = o[0] == 1; e->refs = 1; e->owner = (IOSurfaceRef)CFRetain(s); e->disp = disp;
     if (disp) { const uint64_t k = atomic_fetch_add(&n48d272_made, 1) + 1; if (k <= 12 || k % 500 == 0) N48LOG("Metal 272: display surface %u %ux%u (%llu KiB) is drawn in VRAM (shadow %u, #%llu)", sid, w, h, (unsigned long long)(alloc >> 10), (unsigned)o[1], (unsigned long long)k); }
     pthread_mutex_lock(&N48SH.mu); e->next = N48SH.list; N48SH.list = e; pthread_mutex_unlock(&N48SH.mu);
     atomic_fetch_add(&N48SH.live, 1); atomic_fetch_add(o[0] == 1 ? &N48SH.created : &N48SH.attached, 1);
     static _Atomic int lg2; if (atomic_fetch_add(&lg2, 1) < 12) N48LOG("Metal 132 shadows: IOSurface %u %ux%u (%llu KiB): %s shadow %u (seed %u %s)", sid, w, h, (unsigned long long)(alloc >> 10),
-        o[0] == 1 ? "CREATED" : "ATTACHED to", e->rid, e->knownSeed, e->knownValid ? "valid" : "not valid yet");
+        o[0] == 1 ? "CREATED" : "ATTACHED to", e->rid, (unsigned)atomic_load(&e->knownSeed), atomic_load(&e->knownValid) ? "valid" : "not valid yet");
     return e;
 }
 void n48sh_put(n48sh_e *e) {
@@ -321,21 +322,44 @@ void n48sh_put(n48sh_e *e) {
     n48sh_drain(1);
 }
 // The kernel record's seed (op 0); YES = the shadow equals the surface's pages now.
+// Fast-path: when knownValid && knownSeed == IOSurfaceGetSeed(owner), skip selector-49 IOKit
+// unconditionally for WindowServer-exclusive display surfaces, for 250 ms when single-holder (o[2] <= 1),
+// and for 50 ms when multi-holder (o[2] > 1). Any CPU write or shadow invalidation bumps IOSurfaceGetSeed.
 BOOL n48sh_current(n48sh_e *e, uint32_t *seedOut) {
     const uint32_t cur = IOSurfaceGetSeed(e->owner); *seedOut = cur;
-    const uint64_t in[3] = { 0, e->bo, 0 }; uint64_t o[4];
+    const int kv = atomic_load_explicit(&e->knownValid, memory_order_acquire);
+    const uint32_t ks = atomic_load_explicit(&e->knownSeed, memory_order_relaxed);
+    const uint64_t now = n48_now();
+    if (kv && ks == cur) {
+        if (e->disp) return YES;
+        const uint32_t h = atomic_load_explicit(&e->holders, memory_order_relaxed);
+        const uint64_t last = atomic_load_explicit(&e->checkNs, memory_order_relaxed);
+        const uint64_t ttl = (h <= 1u) ? 250000000ull : 50000000ull;
+        if (last && now >= last && now - last < ttl) return YES;
+    }
+    const uint64_t in[3] = { 0, e->bo, 0 }; uint64_t o[4] = { 0, 0, 0, 0 };
     if (n48sh_kcall(49u, in, 3, o) != 0) return NO;
-    e->knownSeed = (uint32_t)o[0]; e->knownValid = (int)o[1];
+    atomic_store_explicit(&e->knownSeed, (uint32_t)o[0], memory_order_relaxed);
+    atomic_store_explicit(&e->holders, o[2] ? (uint32_t)o[2] : 2u, memory_order_relaxed);
+    atomic_store_explicit(&e->checkNs, now, memory_order_relaxed);
+    atomic_store_explicit(&e->knownValid, (int)o[1], memory_order_release);
     return o[1] && (uint32_t)o[0] == cur;
 }
 void n48sh_set_seed(n48sh_e *e, uint32_t seed) {
-    if (e->knownValid && e->knownSeed == seed) return;
-    const uint64_t in[3] = { 1, e->bo, seed }; uint64_t o[4];
-    if (n48sh_kcall(49u, in, 3, o) == 0) { e->knownSeed = seed; e->knownValid = 1; }
+    if (atomic_load_explicit(&e->knownValid, memory_order_acquire) && atomic_load_explicit(&e->knownSeed, memory_order_relaxed) == seed) return;
+    const uint64_t in[3] = { 1, e->bo, seed }; uint64_t o[4] = { 0, 0, 0, 0 };
+    if (n48sh_kcall(49u, in, 3, o) == 0) {
+        atomic_store_explicit(&e->knownSeed, seed, memory_order_relaxed);
+        atomic_store_explicit(&e->checkNs, n48_now(), memory_order_relaxed);
+        atomic_store_explicit(&e->knownValid, 1, memory_order_release);
+    }
 }
 void n48sh_invalidate(n48sh_e *e) {
-    const uint64_t in[3] = { 3, e->bo, 0 }; uint64_t o[4];
-    if (n48sh_kcall(49u, in, 3, o) == 0) e->knownValid = 0;
+    const uint64_t in[3] = { 3, e->bo, 0 }; uint64_t o[4] = { 0, 0, 0, 0 };
+    if (n48sh_kcall(49u, in, 3, o) == 0) {
+        atomic_store_explicit(&e->knownValid, 0, memory_order_release);
+        atomic_store_explicit(&e->checkNs, 0, memory_order_relaxed);
+    }
     atomic_fetch_add(&N48SH.invalid, 1);
 }
 void n48sh_tick(unsigned tick) {
@@ -448,17 +472,41 @@ void n48_led_touch(id t, int delta) {   // +1: a command buffer touched it for t
     if (delta > 0) n48l_touch(&N48LED.L, (uintptr_t)(__bridge void *)t); else n48l_untouch(&N48LED.L, (uintptr_t)(__bridge void *)t);
     pthread_mutex_unlock(&N48LED.mu);
 }
-// This process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
-static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
-static void n48_uco_add(void *s, int d) {
-    pthread_mutex_lock(&N48UCO.mu); int freeI = -1;
-    for (int i = 0; i < 64; i++) { if (N48UCO.e[i].s == s) { N48UCO.e[i].n += d; if (N48UCO.e[i].n <= 0) { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; } pthread_mutex_unlock(&N48UCO.mu); return; } if (freeI < 0 && !N48UCO.e[i].s) freeI = i; }
-    if (d > 0 && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = d; }
+// This process's own in-flight use counts per surface: coalesces overlapping command buffers so only
+// 0 -> 1 and 1 -> 0 transitions invoke kernel IOSurfaceIncrementUseCount / IOSurfaceDecrementUseCount.
+// Overflow beyond 256 simultaneous distinct surfaces falls back to direct kernel inc/dec without losing balance.
+#define N48UCO_CAP 256
+static struct { pthread_mutex_t mu; struct { void *s; int n; } e[N48UCO_CAP]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < N48UCO_CAP; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
+void n48_uc_inc(void *s, void *c) {
+    (void)c; CFRetain(s);
+    pthread_mutex_lock(&N48UCO.mu);
+    int freeI = -1, needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) { N48UCO.e[i].n++; needKernel = 0; break; }
+        if (freeI < 0 && !N48UCO.e[i].s) freeI = i;
+    }
+    if (needKernel && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = 1; }
+    if (needKernel) IOSurfaceIncrementUseCount((IOSurfaceRef)s);
     pthread_mutex_unlock(&N48UCO.mu);
+    atomic_fetch_add(&N48LED.ucTake, 1);
 }
-static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < 64; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
-void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); n48_uco_add(s, 1); atomic_fetch_add(&N48LED.ucTake, 1); }
-void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
+void n48_uc_dec(void *s, void *c) {
+    (void)c;
+    pthread_mutex_lock(&N48UCO.mu);
+    int needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) {
+            if (--N48UCO.e[i].n > 0) needKernel = 0;
+            else { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; }
+            break;
+        }
+    }
+    if (needKernel) IOSurfaceDecrementUseCount((IOSurfaceRef)s);
+    pthread_mutex_unlock(&N48UCO.mu);
+    CFRelease(s);
+    atomic_fetch_add(&N48LED.ucRelease, 1);
+}
 static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
 BOOL n48pw_writer_on(void) {
     int v = atomic_load(&N48PW.state);
@@ -475,7 +523,17 @@ void n48pw_add(IOSurfaceRef s, int d) {   // +1: a committed command buffer writ
     if (d > 0) { int64_t ts = (int64_t)n48_now(); CFNumberRef v = CFNumberCreate(NULL, kCFNumberSInt64Type, &ts); if (v) { IOSurfaceSetValue(s, N48PW_KEY, v); CFRelease(v); atomic_fetch_add(&N48PW.sets, 1); } }
     else if (n == 0) IOSurfaceRemoveValue(s, N48PW_KEY);
 }
-static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off; } N48RW;
+static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off, latched, on; } N48RW;
+void n48rw_poll_tick(void) {
+    const int on = access("/private/var/tmp/n48m-readwait", F_OK) == 0 ? 1 : 0;
+    atomic_store_explicit(&N48RW.on, on, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.off, on ? 0 : 1, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.latched, 1, memory_order_release);
+}
+BOOL n48rw_active(void) {
+    if (!atomic_load_explicit(&N48RW.latched, memory_order_acquire)) n48rw_poll_tick();
+    return atomic_load_explicit(&N48RW.on, memory_order_relaxed) == 1;
+}
 // WindowServer: returns the microseconds waited (the caller charges them to its command buffer's budget). leftUs: what the command buffer may still wait.
 uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
     if (!s || !leftUs) return 0;

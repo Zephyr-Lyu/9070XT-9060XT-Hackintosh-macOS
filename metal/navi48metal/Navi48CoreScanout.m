@@ -79,7 +79,11 @@ static void n48bt_store(uintptr_t a, BOOL hit) {
 }
 static BOOL n48s_bt_signal(BOOL logframes) {
     void *fr[64]; const int n = backtrace(fr, 64);
-    const BOOL cache = access("/private/tmp/n48m-nobtcache236", F_OK) != 0;
+    static _Atomic uint64_t next236; static _Atomic int val236 = 1;
+    { const uint64_t now_ = n48_now(); uint64_t nx_ = atomic_load_explicit(&next236, memory_order_relaxed);
+      if (now_ >= nx_ && atomic_compare_exchange_strong(&next236, &nx_, now_ + 1000000000ull))
+          atomic_store_explicit(&val236, access("/private/tmp/n48m-nobtcache236", F_OK) != 0 ? 1 : 0, memory_order_relaxed); }
+    const BOOL cache = atomic_load_explicit(&val236, memory_order_relaxed) != 0;
     BOOL hit = NO; char line[1600]; size_t o = 0; line[0] = 0;
     for (int i = 0; i < n; i++) {
         const uintptr_t a = (uintptr_t)fr[i];
@@ -337,6 +341,7 @@ static void n48x_recopy_locked(int inst) {
     N48LOG("scanout (instance %d, %s): re-copy of IOSurface %u (a tentative DP-planned frame turned out to be this display's): %s", inst, d->name, sid, shown ? "presented" : ok ? "copied but NOT shown (stale: a newer frame of this display was presented since)" : "FAILED (the next present of this display repaints the whole surface)");
 }
 static void n48s_tick(void) {   // 1 s keep-alive (a status call counts as activity: no 5 s idle restore); counters every 10 s
+    n48rw_poll_tick();
     (void)n48s_crc_on();   // keeps the 2 s file poll alive on an idle screen
     {   // P3 present hold switch (1 s tick): absent = off; present = on, H from the content (decimal 1..8 ms, else 3); a log line on every change
         int on = 0, ms = N48DF_HOLD_DEFAULT_MS; int fd = open(N48_HOLD_FILE, O_RDONLY);
@@ -352,6 +357,8 @@ static void n48s_tick(void) {   // 1 s keep-alive (a status call counts as activ
     { struct stat sb; int pa = stat(N48_PRESENTALL_FILE, &sb) == 0; if (pa != N48S.sm.presentall) { N48S.sm.presentall = pa; N48LOG("scanout: final-pass rule %s (" N48_PRESENTALL_FILE " %s)", pa ? "DISABLED: every display write is copied and presented" : "ENABLED: only GPUPass frames are presented", pa ? "exists" : "removed"); } }
     { struct stat sb; int dm = stat(N48_DAMAGE_FILE, &sb) == 0; if (dm != N48S.sm.damage) { N48S.sm.damage = dm; N48S.sm.head = -1; N48LOG("scanout: partial-update emulation %s (" N48_DAMAGE_FILE " %s)", dm ? "ENABLED: SkyLight composite passes count as frames; each frame = previous frame + its dirty rectangle" : "DISABLED: full-surface copies", dm ? "exists" : "removed"); } }
     if (N48S.sm.state == N48DF_ACTIVE && n48s_status_locked(&N48S.st)) {
+        static uint64_t lastWdr;
+        if (N48S.st.watchdog_restores != lastWdr) { lastWdr = N48S.st.watchdog_restores; n48s_fmt_reset(); n48s_k10_invalidate(); }
         uint64_t now = n48_now();
         if (now - N48S.tLog >= 10ull * 1000000000ull) { N48S.tLog = now; n48s_log_counters_locked(&N48S.st); n48pe_log_locked(); n48s_class_summary_locked(); n48s_dirty_summary_locked(); n48s_crc_summary();
             for (int xi = 1; xi <= 2; xi++) { n48xi_t *const X = &N48XI(xi); if (X->sm.state != N48DF_ACTIVE) continue;
@@ -400,7 +407,7 @@ BOOL n48s_acquire_locked(void) {
     uint64_t cmc = 0, fc = 0;
     int rc = N48S.fa(N48R.dev, &cmc, &fc);
     if (rc) { char m[64]; snprintf(m, sizeof m, "scanout_acquire rc %d", rc); n48s_off_locked(N48DF_R_ERROR, m); return NO; }
-    atomic_store(&n48s_fmt_fail, 0); for (unsigned k_ = 0; k_ < N48N_SCAN_MAX_SLOTS; k_++) atomic_store(&n48s_kfmt[k_], 0);   // A new acquisition: the kernel's notes start at ARGB8888
+    atomic_store(&n48s_fmt_fail, 0); n48s_fmt_reset(); n48s_k10_invalidate(); N48S.dpPollLastNs = 0;   // A new acquisition: the kernel's notes start at ARGB8888
     n48df_mark_acquired(&N48S.sm);
     int i = 0; char why[160] = "";
     for (; i < N48DF_MAX_SLOTS; i++) {

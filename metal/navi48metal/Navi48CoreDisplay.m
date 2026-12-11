@@ -72,7 +72,10 @@ _Atomic uint64_t n48s_head239_n;   // WindowServer command buffers begun with th
 int n48s_hdr_wanted(void) {
     static _Atomic uint64_t next; static _Atomic int val;
     uint64_t now = n48_now(), nx = atomic_load(&next);
-    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 300000000ull)) { char b[8] = ""; atomic_store(&val, n48s_fb_string(CFSTR("RDNA4,HDRWanted"), b, sizeof b) && !strcmp(b, "on")); }
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 300000000ull)) {
+        char b[8] = ""; const int nw = (n48s_fb_string(CFSTR("RDNA4,HDRWanted"), b, sizeof b) && !strcmp(b, "on")) ? 1 : 0;
+        if (atomic_exchange(&val, nw) != nw) n48s_k10_invalidate();
+    }
     return atomic_load(&val);
 }
 
@@ -197,16 +200,30 @@ int n48x_k_register(int inst, VkDeviceMemory mem, uint32_t pitch, uint32_t w, ui
 // before EVERY present (the kernel forgets its notes at each console restore, and one call per frame is noise); an 8-bit slot only when
 // the kernel was last told 10. A note that fails is never a present failure: the frame is presented as before (wrong colours at worst).
 _Atomic uint8_t n48s_kfmt[N48N_SCAN_MAX_SLOTS];
+static _Atomic uint64_t n48s_kfmt_ns[N48N_SCAN_MAX_SLOTS];
 _Atomic int n48s_fmt_fail;
+void n48s_fmt_reset(void) {
+    for (unsigned k_ = 0; k_ < N48N_SCAN_MAX_SLOTS; k_++) {
+        atomic_store_explicit(&n48s_kfmt[k_], 0, memory_order_relaxed);
+        atomic_store_explicit(&n48s_kfmt_ns[k_], 0, memory_order_relaxed);
+    }
+}
 void n48s_fmt_note(int slot, uint64_t sid) {
     if (slot < 0 || slot >= (int)N48N_SCAN_MAX_SLOTS || !N48X.call) return;
     const uint8_t f = atomic_load(&n48s_slotfmt[slot]) == 10 ? 10 : 8;
-    if (f == 8 && atomic_load(&n48s_kfmt[slot]) != 10) return;
+    const uint8_t prev = atomic_load(&n48s_kfmt[slot]);
+    if (f == 8 && prev != 10) return;
+    const uint64_t now = n48_now();
+    if (f == 10 && prev == 10) {
+        const uint64_t last = atomic_load_explicit(&n48s_kfmt_ns[slot], memory_order_relaxed);
+        if (last && now >= last && now - last < 1000000000ull) return;   // refresh 10-bit note at most once/s unless reset by acquire/pause/restore
+    }
     if (atomic_load(&n48s_fmt_fail) >= 8) return;   // a kernel without the note (<= 0.0.996): stop asking
     const uint64_t in[3] = { 0, sid, 0x100ull | (f == 10 ? 1ull : 0ull) }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
     const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
     if (rc == 0) {
         atomic_store(&n48s_fmt_fail, 0);
+        atomic_store_explicit(&n48s_kfmt_ns[slot], now, memory_order_relaxed);
         if (atomic_exchange(&n48s_kfmt[slot], f) != f) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) N48LOG("scanout: kernel noted DP slot %d as %s; it scans %llu bpc%s", slot, f == 10 ? "ARGB2101010" : "ARGB8888", (unsigned long long)o[0], o[2] ? " (10-bit latched OFF in the kernel for this boot)" : ""); }
     } else { const int k = atomic_fetch_add(&n48s_fmt_fail, 1); N48LOG("scanout: the kernel refused the format note for DP slot %d (%s) rc %d (%d of 8): the frame is presented anyway", slot, f == 10 ? "ARGB2101010" : "ARGB8888", rc, k + 1); }
 }
@@ -227,15 +244,24 @@ int n48s_sdr10_277(void) {
 static _Atomic int n48s_q277_fail;
 static _Atomic uint64_t n48s_q277_retry;
 static _Atomic int n48s_q277_last = -1;
+static _Atomic int n48s_q277_val = -1;
+static _Atomic uint64_t n48s_q277_until;
+void n48s_k10_invalidate(void) { atomic_store_explicit(&n48s_q277_until, 0, memory_order_release); }
 // 1: the kernel lets a 10-bit frame go to the DP plane now; 0: copy ARGB8888 (it said so); -1: no answer (an older kernel, not acquired).
-// No lock held (one call to the kernel).
+// Cached 100 ms when steady 10-bit OK, 20 ms while held, and invalidated on DP pause/return/resume/acquire/HDR transitions.
 int n48s_k10ok_277(void) {
     if (!N48X.call) return -1;
     const uint64_t now = n48_now();
+    const uint64_t until = atomic_load_explicit(&n48s_q277_until, memory_order_acquire);
+    if (until && now < until) {
+        const int cv = atomic_load_explicit(&n48s_q277_val, memory_order_relaxed);
+        if (cv >= 0) return cv;
+    }
     if (atomic_load(&n48s_q277_fail) >= 8 && now < atomic_load(&n48s_q277_retry)) return -1;   // 8 refusals in a row: ask again only every 10 s
     const uint64_t in[3] = { 0, 0, 0x200 }; uint64_t o[3] = { 0, 0, 0 }; uint32_t no = 3;
     const int rc = N48X.call(N48R.dev, N48N_SEL_SCANX_PRESENT, in, 3, NULL, 0, o, &no, NULL, NULL);
     if (rc || no != 3) {
+        atomic_store_explicit(&n48s_q277_until, 0, memory_order_release);
         const int k = atomic_fetch_add(&n48s_q277_fail, 1) + 1;
         if (k >= 8) atomic_store(&n48s_q277_retry, now + 10000000000ull);
         static _Atomic int fl; if (atomic_fetch_add(&fl, 1) < 8) N48LOG("Metal 277: the kernel did not answer the 10-bit question (rc %d, %u words; %d in a row): Metal 229's rule for this frame", rc, no, k);
@@ -243,6 +269,8 @@ int n48s_k10ok_277(void) {
     }
     atomic_store(&n48s_q277_fail, 0);
     const int ok = o[0] == 10 ? 1 : 0, code = ok ? 0 : (int)(o[2] & 7) + 8;
+    atomic_store_explicit(&n48s_q277_val, ok, memory_order_relaxed);
+    atomic_store_explicit(&n48s_q277_until, now + (ok ? 100000000ull : 20000000ull), memory_order_release);
     if (atomic_exchange(&n48s_q277_last, code) != code) { static _Atomic int cl; if (atomic_fetch_add(&cl, 1) < 32) N48LOG("Metal 277: 10-bit DP frames %s%s%s%s", ok ? "go to the plane as ARGB2101010" : "are copied as ARGB8888:", (!ok && (o[2] & 1)) ? " 10-bit latched off" : "", (!ok && (o[2] & 2)) ? " format hold (rate operation / boot transition)" : "", (!ok && (o[2] & 4)) ? " a rate operation is about to start" : ""); }
     return ok;
 }
@@ -424,20 +452,27 @@ void n48s_dp_fault_locked(uint32_t why) {
 void n48s_dp_return_wait_locked(const char *why) {
     if (!N48S.dpFrameActive || !N48S.dpPause.enabled || N48S.dpPause.m.fault) return;
     if (!N48S.dpReturnWait) N48LOG("scanout: private frames paused by the kernel (%s); waiting, no fault", why);
-    N48S.dpReturnWait=1; N48S.dpPause.paused=1;
+    N48S.dpReturnWait=1; N48S.dpPause.paused=1; N48S.dpPollLastNs=0;
+    n48s_k10_invalidate(); n48s_fmt_reset();
 }
 BOOL n48s_dp_poll_locked(void) {
     n48dp_producer *p=&N48S.dpPause;
     if (!p->enabled) return YES;
     if (p->m.fault) { n48s_dp_fault_locked(p->m.fault); return NO; }
+    const uint64_t now0=n48_now();
+    // In steady active private-frame operation, coalesce redundant per-frame polls within 50 ms.
+    // Any paused, return-wait, fault, or non-private-frame state always polls the kernel immediately.
+    if (N48S.dpFrameActive && !N48S.dpReturnWait && !p->paused && N48S.dpPollLastNs && now0 >= N48S.dpPollLastNs && now0 - N48S.dpPollLastNs < 50000000ull)
+        return YES;
     n48dp_msg out;
-    if (n48s_dp_call_locked(N48DP_POLL,&p->m,&out)) { n48s_dp_fault_locked(N48DP_F_PROTOCOL); return NO; }
+    if (n48s_dp_call_locked(N48DP_POLL,&p->m,&out)) { N48S.dpPollLastNs=0; n48s_dp_fault_locked(N48DP_F_PROTOCOL); return NO; }
     if (N48S.dpFrameActive) {
         // Kernel ACK remains sticky while the typed private-copy channel is live.
         // RESUMED with the same token is the kernel's completed return to the single surface. Leave the private
         // channel; observe() accepts RESUMED only from a paused, ACKed producer, and a resume starts a full copy.
         if (n48dp_token(&p->m,&out)&&out.phase==N48DP_RESUMED&&!out.fault&&out.flags==N48DP_CAP_PROTOCOL&&!out.reserved) {
-            N48S.dpFrameActive=0; N48S.dpReturnWait=0; N48S.dpBackoffUntilNs=0; p->paused=1;
+            N48S.dpFrameActive=0; N48S.dpReturnWait=0; N48S.dpBackoffUntilNs=0; N48S.dpPollLastNs=0; p->paused=1;
+            n48s_k10_invalidate(); n48s_fmt_reset();
             if (n48dp_producer_observe(p,&out,n48_now())) {
                 N48S.sm.head=-1; N48S.sm.head_id=0; N48S.sm.carry_full=1;
                 N48LOG("scanout: the kernel returned the display to the single surface; legacy presents resume with a full copy");
@@ -445,23 +480,27 @@ BOOL n48s_dp_poll_locked(void) {
             if (p->m.fault) n48s_dp_fault_locked(p->m.fault);
             return !p->paused && !p->m.fault;
         }
-        if (!n48dp_token(&p->m,&out)||out.phase!=N48DP_ACKED||out.fault||out.flags!=N48DP_CAP_PROTOCOL||out.reserved)
-            n48s_dp_fault_locked(N48DP_F_PROTOCOL);
-        else if (N48S.dpReturnWait) {
+        if (!n48dp_token(&p->m,&out)||out.phase!=N48DP_ACKED||out.fault||out.flags!=N48DP_CAP_PROTOCOL||out.reserved) {
+            N48S.dpPollLastNs=0; n48s_dp_fault_locked(N48DP_F_PROTOCOL);
+        } else if (N48S.dpReturnWait) {
             const uint64_t now_=n48_now();
             if (N48S.dpBackoffUntilNs && now_ < N48S.dpBackoffUntilNs) return !p->paused && !p->m.fault;
             N48S.dpBackoffUntilNs=0;
             struct n48dpf_request q=n48s_dp_frame_request_locked(0,0);struct n48dpf_reply f;
             if(n48s_dp_frame_call(N48DPF_STATUS,&q,&f)) n48s_dp_fault_locked(N48DP_F_PROTOCOL);
             else if(f.active){   // the private channel is live again: the refused frame is gone, repaint everything
-                N48S.dpReturnWait=0;p->paused=0;
+                N48S.dpReturnWait=0;p->paused=0;N48S.dpPollLastNs=now_;
                 N48S.sm.head=-1;N48S.sm.head_id=0;N48S.sm.carry_full=1;
+                n48s_k10_invalidate(); n48s_fmt_reset();
             }
+        } else {
+            N48S.dpPollLastNs=now0;
         }
         return !p->paused && !p->m.fault;
     }
     if (n48dp_producer_observe(p,&out,n48_now())) {
         N48S.sm.head=-1; N48S.sm.head_id=0; N48S.sm.carry_full=1; // resume starts a full copy
+        n48s_k10_invalidate(); n48s_fmt_reset();
     }
     n48dp_msg ack;
     if (n48dp_producer_ack(p,n48_now(),&ack)) {
@@ -473,8 +512,9 @@ BOOL n48s_dp_poll_locked(void) {
         struct n48dpf_request q=n48s_dp_frame_request_locked(0,0);struct n48dpf_reply f;
         if(n48s_dp_frame_call(N48DPF_STATUS,&q,&f)) n48s_dp_fault_locked(N48DP_F_PROTOCOL);
         else if(f.active){
-            N48S.dpFrameActive=1;p->paused=0;
+            N48S.dpFrameActive=1;p->paused=0;N48S.dpPollLastNs=n48_now();
             N48S.sm.head=-1;N48S.sm.head_id=0;N48S.sm.carry_full=1;
+            n48s_k10_invalidate(); n48s_fmt_reset();
         }
     }
     if (p->m.fault) n48s_dp_fault_locked(p->m.fault);
@@ -505,7 +545,11 @@ static void n48s_dp_control_tick(void) {
     if (N48S.dpControlTimer && N48S.dpPause.enabled &&
         !N48S.dpPause.m.fault && N48S.sm.state==N48DF_ACTIVE &&
         N48S.sm.acquired && !N48S.sm.released) {
-        (void)n48s_dp_poll_locked();
+        // Throttle steady-active background polls to 100 ms; keep 20 ms responsiveness during pause/return/handshake.
+        const BOOL steady = N48S.dpFrameActive && !N48S.dpReturnWait && !N48S.dpPause.paused;
+        const uint64_t now_ = n48_now();
+        if (!steady || !N48S.dpPollLastNs || now_ < N48S.dpPollLastNs || now_ - N48S.dpPollLastNs >= 100000000ull)
+            (void)n48s_dp_poll_locked();
     } else n48s_dp_control_stop_locked();
     pthread_mutex_unlock(&N48S.mu);
 }
