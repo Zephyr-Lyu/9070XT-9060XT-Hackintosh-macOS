@@ -13,9 +13,9 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-210 names: 17 settings, 22 named in the notes, 171 for development.
+211 names: 18 settings, 22 named in the notes, 171 for development.
 
-## Settings (17): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (18): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -24,6 +24,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-d2bars` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` |  |
 | `navi48-d2freeze` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scanx.inc` |  |
 | `navi48-dp2hidpi` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-dp4k` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp`, `kernel/navi48-bringup/src/amd/smu_dp_shared_clock.inc` (+1) |  |
 | `navi48-foreign-clk` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign-pref` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |

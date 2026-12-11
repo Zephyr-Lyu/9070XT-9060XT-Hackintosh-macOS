@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "dcn41_dp_profile60.h"
+#include "dcn41_dp_dyn_profile.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +30,9 @@ struct dcn41_dp_stream {
  /* 0 retains the legacy120 selection;160 selects the exact DisplayID target.
   * Bound at the first operation and immutable through training/PPS/video. */
  unsigned target_hz,bound_target_hz;
+ /* Optional dynamic stream target (MSA, VID_M/N, vid_n_interval, PPS) for non-reference 4K monitors.
+  * NULL keeps every static profile row byte-for-byte unchanged. */
+ const struct dcn41_dp_stream_target *custom_target;
 };
 /* Exact fixed-instance register set for the owner adapter (segment2 offsets). */
 bool dcn41_dp_stream_register(uint32_t offset,bool writing);

@@ -22,6 +22,35 @@ struct Caps {
     uint32_t rc_buffer_bytes;
     bool block_prediction;
 };
+inline Check parse_caps_for_rate(const uint8_t *dsc, size_t size, const uint8_t *fec,
+                                 size_t fec_size, Caps &out, uint32_t pixel_khz) {
+    out = Caps{};
+    // HBR3 x4 with FEC (25.2933 Gbps effective payload) at 16 bpp DSC -> max 1,580,831 kHz.
+    if (pixel_khz < 500000u || (uint64_t)pixel_khz * 16ull > 25293306ull) return Check::Geometry;
+    if (!dsc || size != 16 || !fec || fec_size != 1) return Check::MissingData;
+    if (!(dsc[0] & 1)) return Check::DscUnsupported;
+    const unsigned major = dsc[1] & 15, minor = dsc[1] >> 4;
+    if (major != 1 || minor < 2) return Check::Version;
+    if (!(*fec & 1)) return Check::FecUnsupported;
+    if (!(dsc[9] & 1) || !(dsc[10] & 6)) return Check::Format;
+    if (!(dsc[4] & 0x20)) return Check::SliceCount;
+    const unsigned width = unsigned(dsc[12]) * 320;
+    if (width < 480) return Check::SliceWidth;
+    const unsigned max_bpp_x16 = unsigned(dsc[7]) | ((unsigned(dsc[8]) & 3u) << 8);
+    if (max_bpp_x16 != 0u && max_bpp_x16 < 256u) return Check::BppIncrement;
+    const unsigned code = dsc[11] & 15;
+    const unsigned throughput = code == 0 ? 0 : code == 15 ? 170 : code == 1 ? 340 : 300 + code * 50;
+    if (throughput * 1000u * 8u < pixel_khz) return Check::Throughput;
+    const unsigned depth_code = dsc[5] & 15;
+    if (depth_code > 8) return Check::LineBuffer;
+    const unsigned increment = dsc[15] & 7;
+    if (increment > 4) return Check::BppIncrement;
+    if (dsc[2] > 3) return Check::RateControl;
+    out = {uint8_t(major), uint8_t(minor), uint8_t(depth_code == 8 ? 8 : depth_code + 9),
+           uint8_t(1u << increment), uint8_t(dsc[10] & 6), uint16_t(width), uint16_t(throughput),
+           (uint32_t(dsc[3]) + 1u) * (1024u << (2u * dsc[2])), bool(dsc[6] & 1)};
+    return Check::Ok;
+}
 inline Check parse_caps_for(const uint8_t *dsc, size_t size, const uint8_t *fec,
                         size_t fec_size, Caps &out,uint32_t pixel_khz) {
     out = Caps{};

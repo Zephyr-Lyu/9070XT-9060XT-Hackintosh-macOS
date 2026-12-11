@@ -44,6 +44,11 @@ static inline bool dcn41_dp_pipe1_row(uint32_t segment, uint32_t offset) {
 static inline bool dcn41_dp_skip_row(uint32_t segment, uint32_t offset) {
     return (dcn41_dp_no_secondary != 0u && dcn41_dp_secondary_row(segment, offset)) || (dcn41_dp_pipe1_secondary != 0u && dcn41_dp_pipe1_row(segment, offset));
 }
+/* Non-reference 4K60 boot raster totals (htotal - 1, vtotal - 1) for OTG0 precheck/preflight.
+ * Zero preserves the legacy 4000 x 2222 (0x0f9f / 0x08ad) defaults verbatim. */
+extern uint32_t dcn41_dp_boot_htotal_m1;
+extern uint32_t dcn41_dp_boot_vtotal_m1;
+void dcn41_dp_set_boot_timing(uint32_t htotal_m1, uint32_t vtotal_m1);
 #ifdef __cplusplus
 }
 #endif

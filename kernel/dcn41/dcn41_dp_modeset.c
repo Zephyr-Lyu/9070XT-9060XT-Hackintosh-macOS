@@ -1,5 +1,6 @@
 #include "dcn41_dp_modeset.h"
 #include "dcn41_dp_secondary.h"   /* 852 (H2) */
+#include "dcn41_dp_dyn_profile.h"
 #ifndef DCN41_DP_MODESET_PROFILE_HEADER
 #define DCN41_DP_MODESET_PROFILE_HEADER "dcn41_dp_modeset_profile.h"
 #endif
@@ -77,17 +78,32 @@ bool dcn41_dp_modeset_capture(struct dcn41_dp_modeset *s,struct dcn41_dp_modeset
  if(!guard(s))return false;
  out->valid=true;return true;
 }
+static uint32_t expected_check_value(const struct dcn41_dp_modeset *s,
+                                     const struct dcn41_dp_ms_check *words,
+                                     const struct dcn41_dp_ms_check *p) {
+ if(words==dcn41_dp_ms_checks&&p->segment==2u&&p->mask==0x00007fffu) {
+  if(p->offset==0x1b2au) {
+   if(s&&s->overlay&&s->overlay->boot_htotal_m1)return s->overlay->boot_htotal_m1;
+   if(dcn41_dp_boot_htotal_m1)return dcn41_dp_boot_htotal_m1;
+  } else if(p->offset==0x1b2fu) {
+   if(s&&s->overlay&&s->overlay->boot_vtotal_m1)return s->overlay->boot_vtotal_m1;
+   if(dcn41_dp_boot_vtotal_m1)return dcn41_dp_boot_vtotal_m1;
+  }
+ }
+ return p->value;
+}
 static bool check_words(struct dcn41_dp_modeset *s,const struct dcn41_dp_ms_check *words,unsigned count) {
  uint32_t observed;
  for(unsigned i=0;i<count;++i) {
   const struct dcn41_dp_ms_check *p=&words[i];s->step=i;
   if(dcn41_dp_skip_row(p->segment,p->offset))continue;   /* 852 (H2): no second display, see dcn41_dp_secondary.h */
+  const uint32_t exp=expected_check_value(s,words,p);
   /* Keep the precise register even when its read fails. */
   s->check_index=i;s->check_segment=p->segment;s->check_offset=p->offset;
-  s->check_mask=p->mask;s->check_expected=p->value;s->check_observed=UINT32_MAX;
+  s->check_mask=p->mask;s->check_expected=exp;s->check_observed=UINT32_MAX;
   if(!rd(s,p->segment,p->offset,&observed)) {s->reason=p->reason;return false;}
   s->check_observed=observed;
-  if((observed&p->mask)!=p->value) {
+  if((observed&p->mask)!=exp) {
    /* 827: see round_reuse. Preflight table only, exactly two rows. */
    if(s->round_reuse&&words==dcn41_dp_ms_checks&&
       ((p->segment==3u&&p->offset==0x4du&&p->mask==0x7u&&p->value==0x5u)||
@@ -104,9 +120,17 @@ static bool fmt_row(const struct dcn41_dp_ms_check *p) {
  return p->segment==2u&&(p->offset==0x5e5u||p->offset==0x6c1u||p->offset==0x79du||p->offset==0x879u||
                          p->offset==0xccfu||p->offset==0xe3au||p->offset==0xfa5u||p->offset==0x1110u);
 }
+static uint32_t precheck_expected(const struct dcn41_dp_ms_check *p) {
+ if(p->segment==2u&&p->mask==0x00007fffu) {
+  if(p->offset==0x1b2au&&dcn41_dp_boot_htotal_m1)return dcn41_dp_boot_htotal_m1;
+  if(p->offset==0x1b2fu&&dcn41_dp_boot_vtotal_m1)return dcn41_dp_boot_vtotal_m1;
+ }
+ return p->value;
+}
 static bool precheck_match(const struct dcn41_dp_ms_check *p,uint32_t v) {
- if((v&p->mask)==p->value)return true;
- return fmt_row(p)&&(p->mask&0x7fu)==0x7fu&&(p->value&0x7fu)==8u&&(v&0x7fu)==10u&&((v&p->mask&~0x7fu)==(p->value&~0x7fu));
+ const uint32_t exp=precheck_expected(p);
+ if((v&p->mask)==exp)return true;
+ return fmt_row(p)&&(p->mask&0x7fu)==0x7fu&&(exp&0x7fu)==8u&&(v&0x7fu)==10u&&((v&p->mask&~0x7fu)==(exp&~0x7fu));
 }
 static bool precheck_dynamic(const struct dcn41_dp_ms_check *p) {
  return p->segment==2u&&(p->offset==0x1b89u||p->offset==0x613u||p->offset==0x8a7u);
@@ -121,7 +145,7 @@ int dcn41_dp_modeset_precheck(void *ctx,bool (*read)(void *,unsigned,uint32_t,ui
   const bool ok=read(ctx,p->segment,p->offset,&v);
   if(!ok||!precheck_match(p,v)) {
    out->index=i;out->segment=p->segment;out->reason=p->reason;out->offset=p->offset;
-   out->mask=p->mask;out->expected=p->value;out->observed=ok?v:UINT32_MAX;
+   out->mask=p->mask;out->expected=precheck_expected(p);out->observed=ok?v:UINT32_MAX;
    return (int)i;
   }
  }
@@ -139,7 +163,7 @@ unsigned dcn41_dp_modeset_precheck_all(void *ctx,bool (*read)(void *,unsigned,ui
   const bool ok=read(ctx,p->segment,p->offset,&v);
   if(!ok||!precheck_match(p,v)) {
    if(failing<max){out[failing].index=i;out[failing].segment=p->segment;out[failing].reason=p->reason;out[failing].offset=p->offset;
-    out[failing].mask=p->mask;out[failing].expected=p->value;out[failing].observed=ok?v:UINT32_MAX;}
+    out[failing].mask=p->mask;out[failing].expected=precheck_expected(p);out[failing].observed=ok?v:UINT32_MAX;}
    ++failing;
   }
  }
@@ -208,6 +232,7 @@ bool dcn41_dp_modeset_run(struct dcn41_dp_modeset *s,enum dcn41_dp_modeset_stage
  uint32_t old,value,observed;
  if(!s||s->faulted||(s->qualifications&DCN41_DP_MS_Q_EXTERNAL)!=DCN41_DP_MS_Q_EXTERNAL||
   !s->io.read||!s->io.write||!s->io.wait_us||!s->io.now_us||!s->io.guard)return false;
+ if(s->overlay&&!dcn41_dp_dyn_valid(s->overlay))return false;
  /* Exact full-pitch native surface; arithmetic cannot overflow this48-bit range. */
  if(!s->surface_mc||(s->surface_mc&255u)||s->surface_mc>=(1ull<<48)||
   s->allocation_bytes<3840ull*2160ull*4ull||s->allocation_bytes>(1ull<<48)-s->surface_mc)return false;
@@ -229,6 +254,10 @@ bool dcn41_dp_modeset_run(struct dcn41_dp_modeset *s,enum dcn41_dp_modeset_stage
   s->step=i;
   if(p->kind==1) { if(!poll(s,p))return false;continue; }
   value=p->value;
+  if(p->kind==0&&s->overlay) {
+   uint32_t ov_val=0;
+   if(dcn41_dp_dyn_lookup(s->overlay,p->stage,p->segment,p->offset,p->mask,&ov_val))value=ov_val;
+  }
   if(p->kind==2)value=(uint32_t)(s->surface_mc>>32);
   else if(p->kind==3)value=(uint32_t)s->surface_mc;
   if(!rd(s,p->segment,p->offset,&old)||!wr(s,p->segment,p->offset,(old&~(p->mask|p->clear_mask))|(value&p->mask))||

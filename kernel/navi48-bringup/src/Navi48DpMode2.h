@@ -74,8 +74,9 @@ public:
    const bool forward=r.op==Publish160;
    // 835 (A3): the forward publish is measured at the pair rate it names: 160 or 120 Hz (measured() requires milliHz to
    // equal the rate checked, so nothing else passes). Live160 = "live at the high rate".
+   const uint32_t wantHz=forward?((r.milliHz+500u)/1000u):60u;
    if(state!=(forward?Initial60:Live160)||r.measuredAtNs<=lastMeasurement||
-      !measured(r,now,forward?(r.milliHz==120000u?120u:r.milliHz==144000u?144u:160u):60u))return false;
+      (forward&&(wantHz<100u||wantHz>240u))||!measured(r,now,wantHz))return false;
    lastMeasurement=r.measuredAtNs;state=forward?Live160:Returned60;publishedHz=r.milliHz;return true;
   }
   if(r.milliHz!=60000||r.windowUs||r.measuredAtNs||r.mainDelta||r.hdmiDelta)return false;

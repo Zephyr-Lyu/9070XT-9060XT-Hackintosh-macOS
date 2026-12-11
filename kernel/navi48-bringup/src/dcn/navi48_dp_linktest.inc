@@ -86,6 +86,10 @@ n48dplt::Live dplt_live(dcn41_dp_profile60 *profile) {
   uint32_t now = 0, flags = 0; hdmiTrial144State(&now, &flags); l.hdmiMode = flags ? 0u : now;
   if (dpOneDisplay()) { l.otg2H = n48dplt::kHdmiH; l.otg2V = n48dplt::kHdmiV; l.hdmiMode = n48dplt::kHdmiMode165; }   // 852 (H2): no second display, its rows are vacuous
   l.dig1DpSst = dplt_dig1();
+  if (dp4kActive()) {
+   l.expectedOtg0H = dp4kBootHtotal() - 1u; l.expectedOtg0V = dp4kBootVtotal() - 1u;
+   if (profile) { profile->expected_pixel_khz = dp4kBootPixKhz(); profile->expected_htotal = static_cast<uint16_t>(dp4kBootHtotal()); profile->expected_vtotal = static_cast<uint16_t>(dp4kBootVtotal()); }
+  }
   l.profile60Valid = dcn41_dp_profile60_capture(profile, nullptr, dplt_profile_read);
   if (IOLock *lk = gScan.lock) { IOLockLock(lk); l.scanAcquired = gScan.acquired && !gScan.restoring && !gScan.wantRestore; IOLockUnlock(lk); }
  }
@@ -298,6 +302,7 @@ struct DpLinkTest {
   uint8_t b[16]{},e[16]{},mst=0,power=0,lttpr[4]{};
   struct Read{uint32_t addr;uint8_t*p;unsigned n;} reads[]={{0,b,16},{0x2200,e,16},{0x111,&mst,1},{0x600,&power,1},{0xf0000,lttpr,4}};
   for(const auto&r:reads){
+   if(r.addr==0x2200&&dp4kActive()&&!(b[0x0e]&0x80u))continue;
    dcn41_aux1_state st{};
    const auto rc=dcn41_aux1_transfer(&io,&st,true,false,r.addr,r.p,r.n);
    if(rc!=DCN41_AUX_OK){
@@ -316,6 +321,20 @@ struct DpLinkTest {
   N48LOG("DP120 DPCD 0x2200: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
    e[0],e[1],e[2],e[3],e[4],e[5],e[6],e[7],e[8],e[9],e[10],e[11],e[12],e[13],e[14],e[15]);
   N48LOG("DP120 DPCD 0x111 %02x 0x600 %02x 0xf0000: %02x %02x %02x %02x",mst,power,lttpr[0],lttpr[1],lttpr[2],lttpr[3]);
+  if(dp4kActive()){
+   uint8_t dscCap[16]{},fecCap[1]{};
+   auto auxRd=[&](uint32_t addr,uint8_t*p,unsigned n){
+    dcn41_aux1_state st{};
+    const auto rc=dcn41_aux1_transfer(&io,&st,true,false,addr,p,n);
+    if(rc!=DCN41_AUX_OK&&st.engine_held){uint32_t arb=0;if(AuxProbe::rd(nullptr,0x16d0,&arb))(void)AuxProbe::wr(nullptr,0x16d0,(arb&~0x30000u)|0x20000u);}
+    return rc==DCN41_AUX_OK;
+   };
+   if(!auxRd(0x060,dscCap,16)||!auxRd(0x090,fecCap,1)){N48LOG("DP4K receiver refused before pause: DPCD DSC/FEC unreadable");return false;}
+   n48dplt::Waits w{};
+   const auto chk=n48dp4k::qualify_sink(b,(b[0x0e]&0x80u)?e:nullptr,dscCap,fecCap,mst,power,lttpr,dpPairPixelKhz(),w);
+   if(chk!=n48dp4k::RxCheck::Ok){N48LOG("DP4K receiver refused before pause: qualify_sink rc %u for %u kHz",(unsigned)chk,dpPairPixelKhz());return false;}
+   return true;
+  }
   const auto check=n48dpboot::receiver_check(b,e,mst,power,lttpr);
   if(check!=n48dpboot::RxOk){
    N48LOG("DP120 receiver refused before pause: check %u (1 base caps, 2 extended caps, 3 MST, 4 power, 5 LTTPR)",(unsigned)check);
@@ -483,7 +502,9 @@ struct DpLinkTest {
   if (sink != n48dplt::SinkOk) return refuse("sink",(uint32_t)sink);
   if (!dpcd(0x060, dsc, 16) || !dpcd(0x090, fec, 1)) return refuse("dpcd-dsc-fec",0);
   n48dp120::Caps caps{};
-  dscCheck = (uint32_t)n48dp120::parse_caps_for(dsc, 16, fec, 1, caps,targetHz==160?dpPairPixelKhz():1097750u);   // 835: the 120 pair has the legacy 120 pixel clock
+  dscCheck = (uint32_t)(dp4kActive()
+   ? n48dp120::parse_caps_for_rate(dsc, 16, fec, 1, caps, dpPairPixelKhz())
+   : n48dp120::parse_caps_for(dsc, 16, fec, 1, caps,targetHz==160?dpPairPixelKhz():1097750u));   // 835: the 120 pair has the legacy 120 pixel clock
   if (dscCheck != (uint32_t)n48dp120::Check::Ok) return refuse("dsc-caps",dscCheck);
   if (!gDpTransport.guard()) return refuse("transport-guard",0);
   return true;

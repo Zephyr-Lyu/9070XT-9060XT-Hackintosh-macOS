@@ -180,6 +180,12 @@ struct Dp160ClockConnection {
   // This bridge is ONLY for the already-proven0/3 primary+2 HDMI routing.
   // No logical DML index or segment address is accepted from a user client.
   b.plan={15,9,4,{705882,0,392470,705882}};b.dcnSegment1=gDcn.seg[1];
+  if(dp4kActive()){
+   b.plan.floorMhz=dp4kFloorFor(gDpPairHz);
+   const uint32_t needDpp=dp4kMinDppFor(gDpPairHz);
+   const uint32_t mainDpp=needDpp>705882u?needDpp:705882u;
+   b.plan.requiredKHz[0]=mainDpp;b.plan.requiredKHz[3]=mainDpp;
+  }
   if(dpOneDisplay()){b.plan.ownerMask=9;b.plan.hdmiMask=0;b.plan.requiredKHz[2]=0;b.plan.noSecondary=true;}   // 852 (H2): pipes 0 + 3 only
   // 861 (C3 M-D): with the second display on pipe 1 that pipe is an OWNER without a requirement of its own: the controller keeps the clock it has
   // (planDtos: an active pipe with requiredKHz 0 keeps base x phase / modulo; its DTO is re-planned for the raised reference and restored on return).

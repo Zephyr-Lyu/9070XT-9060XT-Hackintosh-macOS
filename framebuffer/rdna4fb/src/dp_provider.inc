@@ -54,7 +54,8 @@ bool RDNA4FB::dpCursorRestore(){
  const uint32_t x=f.x<0||f.x>=3840?0u:uint32_t(f.x),y=f.y<0||f.y>=2160?0u:uint32_t(f.y);
  dcn41_dp_cursor_image img{cursorMcAddr,x,y,f.width,f.height,on};
  dcn41_dp_cursor_io io{this,dpCursorRead,dpCursorWrite,dpCursorGuard,dpCursorDelay};
- if(!dcn41_dp_cursor_restore_single(&dpCursorReturn,&io,&img,dpOldColor,533250,dpProviderNow()/1000)){
+ const uint32_t curPixKhz=(mainList()&&mainRows[0].pixKhz)?mainRows[0].pixKhz:533250u;
+ if(!dcn41_dp_cursor_restore_single(&dpCursorReturn,&io,&img,dpOldColor,curPixKhz,dpProviderNow()/1000)){
   dpMode.fault();return false;
  }
  return true;
@@ -245,7 +246,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  dpModeProtocol=2;o={n48dpmode2::Version,sizeof(o),dpMode.milliHz(),dpMode.phase()};
  if(q.op==n48dpmode2::Publish160||q.op==n48dpmode2::Publish60){
   __atomic_store_n(&dpPublishedMilliHz,o.milliHz,__ATOMIC_RELEASE);
-  __atomic_store_n(&vblPeriodUS,o.milliHz==160000?6250u:o.milliHz==120000?8333u:o.milliHz==144000?6952u:16667u,__ATOMIC_RELEASE);   // The 120 Hz pair; 0.0.13: 144 (143.85 Hz)
+  __atomic_store_n(&vblPeriodUS,o.milliHz==160000?6250u:o.milliHz==120000?8333u:o.milliHz==144000?6952u:(o.milliHz?1000000000u/o.milliHz:16667u),__ATOMIC_RELEASE);   // The 120/144/160/dp4k pair rates
  }
  // Keep retained old/private allocations and sibling pinned through reboot.
  // ReleaseWriters opens admission only; it does not free a GPU allocation.

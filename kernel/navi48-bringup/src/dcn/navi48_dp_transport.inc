@@ -44,8 +44,14 @@ struct DpTransport {
   auto*conn=OSDynamicCast(OSString,fb->getProperty("AtomBIOS,Connectors"));
   auto*src=OSDynamicCast(OSString,fb->getProperty("AtomBIOS,AcquisitionSource"));
   if(!image||!rev||!cap||!cnt||!conn||!src)return false;
-  if(!n48dpboot::boardFacts(image->getCStringNoCopy(),image->getLength(),rev->unsigned64BitValue(),cap->unsigned64BitValue(),
-     cnt->unsigned64BitValue(),conn->getCStringNoCopy(),conn->getLength(),src->getCStringNoCopy(),src->getLength()))return false;
+  if(dp4kActive()){
+   if(amdgpu::card_profile_for_device(0x7550)!=&amdgpu::card())return false;
+   if(!image->getLength()||!rev->unsigned64BitValue()||!cnt->unsigned64BitValue()||!conn->getLength()||
+      !n48dpboot::cstrEqual(src->getCStringNoCopy(),src->getLength(),n48dpboot::kFactSource))return false;
+  }else{
+   if(!n48dpboot::boardFacts(image->getCStringNoCopy(),image->getLength(),rev->unsigned64BitValue(),cap->unsigned64BitValue(),
+      cnt->unsigned64BitValue(),conn->getCStringNoCopy(),conn->getLength(),src->getCStringNoCopy(),src->getLength()))return false;
+  }
   if(keep){conn->retain();*keep=conn;}
   return true;
  }
@@ -179,13 +185,15 @@ struct DpTransport {
   bootRom=OSDynamicCast(OSData,rom);bootEdid=OSDynamicCast(OSData,edid);
   if(rom&&!bootRom)rom->release();if(edid&&!bootEdid)edid->release();
   if(bootRom){
-   if(!n48dpboot::board((const uint8_t*)bootRom->getBytesNoCopy(),bootRom->getLength()))return false;
+   if(dp4kActive()){if(amdgpu::card_profile_for_device(0x7550)!=&amdgpu::card())return false;}
+   else if(!n48dpboot::board((const uint8_t*)bootRom->getBytesNoCopy(),bootRom->getLength()))return false;
    romIdentity=true;
   }else{
    // E13: no published image -> the exact parsed facts of the same ROM (see n48dpboot::boardFacts).
    romIdentity=false;if(!factsOf(bootFb,&bootFacts))return false;
   }
-  if(!bootEdid||!n48dpboot::sinkIdentity((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength()))return false;
+  if(!bootEdid||(dp4kActive()?!dp4kEdidMatch((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength())
+                              :!n48dpboot::sinkIdentity((const uint8_t*)bootEdid->getBytesNoCopy(),bootEdid->getLength())))return false;
   bootProofFailure=2;
   if(!localStable())return false;
   for(const auto&r:n48dpboot::initial)if(!rawRule(r))return false;
@@ -482,8 +490,15 @@ struct DpTransport {
   stop.phy=&phy;stop.link=&link;stop.ctx=this;stop.read=read;stop.write=write;stop.wait_us=delay;stop.guard=healthy;
   source.phy=&phy;source.link=&link;source.stop=&stop;source.ctx=this;source.read=read;source.write=write;source.guard=healthy;
   stream.io={this,read,write,nullptr,nullptr,delay,healthy};stream.target_hz=targetHz==160?dpPairStreamTarget():targetHz;   // 835 / 837: 1200 = the 120 pair target, 1440 = the 144 one
+  stream.custom_target=nullptr;
   pipeline.link=&link;pipeline.phy=&phy;pipeline.stream=&stream;pipeline.ctx=this;pipeline.guard=healthy;pipeline.wait_us=delay;
   modes.io={this,modeRead,modeWrite,delay,clock,modeGuard};
+  modes.overlay=nullptr;
+  if(dp4kActive()&&targetHz==160){
+   stream.custom_target=dp4kTargetFor(gDpPairHz);
+   modes.overlay=dp4kOverlayFor(gDpPairHz);
+   if(!stream.custom_target||!modes.overlay){cancelUnwritten();return false;}
+  }
   return guard();
  }
  bool qualifyReceiver(){
@@ -493,9 +508,20 @@ struct DpTransport {
   auto rd=[&](uint32_t a,uint8_t*p,unsigned n){return dcn41_aux1_transfer(&link.aux_io,&link.aux,true,false,a,p,n)==DCN41_AUX_OK&&guard();};
   // Native reads still write the AUX controller: failures retain the owner.
   // No firmware packet/source disable/sink-power write precedes this proof.
-  if(!rd(0,b,16)||!rd(0x2200,e,16)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||
-     !rd(0xf0000,lttpr,4)||!n48dpboot::receiver(b,e,mst,power,lttpr))return fail();
-  receiverQualified=true;crWaitUs=n48dpboot::crUs;eqWaitUs=n48dpboot::eqUs;
+  if(dp4kActive()){
+   uint8_t dsc[16]{},fec[1]{};
+   if(!rd(0,b,16))return fail();
+   const bool haveExt=(b[0x0e]&0x80u)!=0u;
+   if(haveExt&&!rd(0x2200,e,16))return fail();
+   if(!rd(0x060,dsc,16)||!rd(0x090,fec,1)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||!rd(0xf0000,lttpr,4))return fail();
+   n48dplt::Waits w{};
+   if(n48dp4k::qualify_sink(b,haveExt?e:nullptr,dsc,fec,mst,power,lttpr,dpPairPixelKhz(),w)!=n48dp4k::RxCheck::Ok)return fail();
+   receiverQualified=true;crWaitUs=w.cr_us;eqWaitUs=w.eq_us;
+  }else{
+   if(!rd(0,b,16)||!rd(0x2200,e,16)||!rd(0x111,&mst,1)||!rd(0x600,&power,1)||
+      !rd(0xf0000,lttpr,4)||!n48dpboot::receiver(b,e,mst,power,lttpr))return fail();
+   receiverQualified=true;crWaitUs=n48dpboot::crUs;eqWaitUs=n48dpboot::eqUs;
+  }
   phy.route_qualified=true;stop.qualified=true;source.qualified=true;bootProofFailure=0;
   return guard()||fail();
  }
@@ -601,7 +627,7 @@ struct DpTransport {
  bool runMode(dcn41_dp_modeset_stage stage){
   if(!guard()||executingMode||stage>=DCN41_DP_MS_STAGE_COUNT)return fail();
   // 835 (A3): the 120 pair profile has the same rows, masks and snapshot family as 160; only this forward executor carries its values.
-  executorStage=stage;executingMode=true;bool ok=(targetHz==160?(gDpPairHz==120u?dcn41_dp120p_modeset_run:gDpPairHz==144u?dcn41_dp144p_modeset_run:dcn41_dp160_modeset_run):dcn41_dp_modeset_run)(&modes,stage);executingMode=false;
+  executorStage=stage;executingMode=true;bool ok=(targetHz==160?(dp4kActive()?dcn41_dp160_modeset_run:gDpPairHz==120u?dcn41_dp120p_modeset_run:gDpPairHz==144u?dcn41_dp144p_modeset_run:dcn41_dp160_modeset_run):dcn41_dp_modeset_run)(&modes,stage);executingMode=false;
   return ok&&guard()?true:fail();
  }
  bool pairReady(){

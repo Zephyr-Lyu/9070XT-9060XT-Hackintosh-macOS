@@ -173,8 +173,8 @@ struct DpFramebufferOwner {
    reply.milliHz==q.milliHz&&(op==n48dpmode2::ReleaseWriters||healthy());
  }
  bool mode160Ready(){if(virt())return healthy();n48dpmode2::Reply r{};return mode2Request(n48dpmode2::Check,r)&&r.state==n48dpmode2::Initial60;}
- // 835: "live at the high rate": the provider's published rate is the pair rate that went live (160000 or 120000).
- bool mode160Live(){if(virt())return healthy();n48dpmode2::Reply r{};return mode2Request(n48dpmode2::Check,r,0,0,0,0,(gDpLiveHz==120u||gDpLiveHz==144u?gDpLiveHz*1000u:160000u))&&r.state==n48dpmode2::Live160;}
+ // 835: "live at the high rate": the provider's published rate is the pair rate that went live (160000 or 120000; dp4k: gDpLiveHz * 1000).
+ bool mode160Live(){if(virt())return healthy();n48dpmode2::Reply r{};return mode2Request(n48dpmode2::Check,r,0,0,0,0,(gDpLiveHz?gDpLiveHz*1000u:160000u))&&r.state==n48dpmode2::Live160;}
  bool cancelInitial60(bool retired,uint64_t stamp,uint64_t us,uint32_t main,uint32_t hdmi,uint64_t end){
   if(virt())return acquired;
   n48dpmode2::Reply r{};

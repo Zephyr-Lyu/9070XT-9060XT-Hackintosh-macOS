@@ -15,7 +15,7 @@ enum class Result:uint32_t {Fresh,Running,Refused,Failed,Complete,ThermalComplet
 struct Report {Result result=Result::Fresh;Phase phase=Phase::Idle,first=Phase::Idle;
  uint32_t stage=0;bool displayPossible=false,returnedDesktop=false;};
 inline bool rate(uint32_t before,uint32_t after,uint64_t us,uint32_t hz){
- if(us<1000000||us>1100000||(hz!=60&&hz!=120&&hz!=144&&hz!=160&&hz!=165))return false;   // 835: 120 = the 4K120 pair
+ if(us<1000000||us>1100000||!(hz==60||(hz>=100&&hz<=240)))return false;   // 835 / dp4k: 60 Hz rest or 100..240 Hz DSC pair
  const uint64_t frames=(after-before)&0xffffffu,want=us*hz;
  return frames*1000000+2000000>=want&&frames*1000000<=want+2000000;
 }

@@ -7,10 +7,10 @@ const uint32_t dcn41_dp_profile60_regs[DCN41_DP_P60_COUNT] = {
 };
 #define F(w,r,f) ((p->value[DCN41_DP_P60_##w]&r##__##f##_MASK)>>r##__##f##__SHIFT)
 uint8_t dcn41_dp_profile60_bw_code(uint32_t khz) { return khz==540000u?0x14:khz==810000u?0x1e:0; }
-static uint32_t rate(uint32_t m,uint32_t n) {
+static uint32_t rate(uint32_t pixel_khz,uint32_t m,uint32_t n) {
  static const uint32_t rates[2]={540000u,810000u};
- if(!m||!n)return 0;
- const uint64_t symbol=(uint64_t)DCN41_DP_P60_PIXEL_KHZ*n/m;
+ if(!pixel_khz||!m||!n)return 0;
+ const uint64_t symbol=(uint64_t)pixel_khz*n/m;
  for(unsigned i=0;i<2;i++) {
   const uint64_t r=rates[i],d=symbol>r?symbol-r:r-symbol;
   if(d*100u<=r)return rates[i];
@@ -31,10 +31,13 @@ bool dcn41_dp_profile60_check(struct dcn41_dp_profile60 *p) {
  if(!F(VID_TIMING,DP1_DP_VID_TIMING,DP_VID_M_N_GEN_EN))return false;
  if(F(LINK_FRAMING_CNTL,DP1_DP_LINK_FRAMING_CNTL,DP_IDLE_BS_INTERVAL)!=0x2000u||F(LINK_FRAMING_CNTL,DP1_DP_LINK_FRAMING_CNTL,DP_VBID_DISABLE)||
     !F(LINK_FRAMING_CNTL,DP1_DP_LINK_FRAMING_CNTL,DP_VID_ENHANCED_FRAME_MODE))return false;
- if(F(MSA_TIMING_PARAM1,DP1_DP_MSA_TIMING_PARAM1,DP_MSA_HTOTAL)!=4000u||F(MSA_TIMING_PARAM1,DP1_DP_MSA_TIMING_PARAM1,DP_MSA_VTOTAL)!=2222u||
+ const uint32_t exp_pix=p->expected_pixel_khz?p->expected_pixel_khz:(uint32_t)DCN41_DP_P60_PIXEL_KHZ;
+ const uint32_t exp_ht=p->expected_htotal?(uint32_t)p->expected_htotal:4000u;
+ const uint32_t exp_vt=p->expected_vtotal?(uint32_t)p->expected_vtotal:2222u;
+ if(F(MSA_TIMING_PARAM1,DP1_DP_MSA_TIMING_PARAM1,DP_MSA_HTOTAL)!=exp_ht||F(MSA_TIMING_PARAM1,DP1_DP_MSA_TIMING_PARAM1,DP_MSA_VTOTAL)!=exp_vt||
     F(MSA_TIMING_PARAM4,DP1_DP_MSA_TIMING_PARAM4,DP_MSA_HWIDTH)!=3840u||F(MSA_TIMING_PARAM4,DP1_DP_MSA_TIMING_PARAM4,DP_MSA_VHEIGHT)!=2160u)return false;
  if(!F(FIFO_CTRL0,DIG1_DIG_FIFO_CTRL0,DIG_FIFO_READ_START_LEVEL))return false;
- const uint32_t khz=rate(F(VID_M,DP1_DP_VID_M,DP_VID_M),F(VID_N,DP1_DP_VID_N,DP_VID_N));
+ const uint32_t khz=rate(exp_pix,F(VID_M,DP1_DP_VID_M,DP_VID_M),F(VID_N,DP1_DP_VID_N,DP_VID_N));
  if(!khz)return false;
  p->link_khz=khz;p->valid=true;return true;
 }

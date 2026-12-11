@@ -1,4 +1,5 @@
 #include "dcn41_dp_stream.h"
+#include "dcn41_dp_dyn_profile.h"
 #include "dcn41_dp_stream_profile.h"
 #include "dcn41_dp_target.h"
 #include "dcn41_dp160_stream_target.h"
@@ -58,7 +59,11 @@ static bool enter(struct dcn41_dp_stream*s){
  if(!s || s->faulted || !s->qualified || !s->io.read || !s->io.write ||
     !s->io.aux_read || !s->io.aux_write || !s->io.wait_us || !s->io.guard)return false;
  const unsigned hz=s->target_hz?s->target_hz:120u;
- if(hz!=120u && hz!=160u && hz!=1200u && hz!=1440u)return fail(s,14);
+ if(s->custom_target){
+  if(!s->custom_target->valid||hz<60u||hz>240u)return fail(s,14);
+ }else{
+  if(hz!=120u && hz!=160u && hz!=1200u && hz!=1440u)return fail(s,14);
+ }
  if(s->bound_target_hz && s->bound_target_hz!=hz)return fail(s,14);
  s->bound_target_hz=hz;return true;
 }
@@ -125,16 +130,22 @@ bool dcn41_dp_stream_attributes(struct dcn41_dp_stream*s){
  s->stage=30;
  if(!rd(s,regDIG1_DIG_FE_CNTL,&route))return false;
  if(route&M(DIG1_DIG_FE_CNTL,DIG_SOURCE_SELECT))return fail(s,11); /* OTG0 only */
+ const struct dcn41_dp_stream_target*c=s->custom_target;
+ const uint32_t msa_ht=c?c->msa_htotal:T(MSA_HTOTAL), msa_vt=c?c->msa_vtotal:T(MSA_VTOTAL);
+ const uint32_t msa_hs=c?c->msa_hstart:T(MSA_HSTART), msa_vs=c?c->msa_vstart:T(MSA_VSTART);
+ const uint32_t msa_hsw=c?c->msa_hsync:T(MSA_HSYNC), msa_hsp=c?c->msa_hsync_neg:T(MSA_HSYNC_NEG);
+ const uint32_t msa_vsw=c?c->msa_vsync:T(MSA_VSYNC), msa_vsp=c?c->msa_vsync_neg:T(MSA_VSYNC_NEG);
+ const uint32_t msa_hw=c?c->msa_hwidth:T(MSA_HWIDTH), msa_vh=c?c->msa_vheight:T(MSA_VHEIGHT);
  if(!update(s,regDP1_DP_PIXEL_FORMAT,
  M(DP1_DP_PIXEL_FORMAT,PIXEL_ENCODING_TYPE)|M(DP1_DP_PIXEL_FORMAT,UNCOMPRESSED_PIXEL_FORMAT)|M(DP1_DP_PIXEL_FORMAT,UNCOMPRESSED_COMPONENT_DEPTH)|M(DP1_DP_PIXEL_FORMAT,COMPRESSED_PIXEL_FORMAT),
  V(DP1_DP_PIXEL_FORMAT,PIXEL_ENCODING_TYPE,1)|V(DP1_DP_PIXEL_FORMAT,UNCOMPRESSED_COMPONENT_DEPTH,2))||
  !rd(s,regDP1_DP_MSA_MISC,&misc)||!wr(s,regDP1_DP_MSA_COLORIMETRY,V(DP1_DP_MSA_COLORIMETRY,DP_MSA_MISC0,0x40))||!wr(s,regDP1_DP_MSA_MISC,misc&~0xc0u)||
- !wr(s,regDP1_DP_MSA_TIMING_PARAM1,V(DP1_DP_MSA_TIMING_PARAM1,DP_MSA_HTOTAL,T(MSA_HTOTAL))|V(DP1_DP_MSA_TIMING_PARAM1,DP_MSA_VTOTAL,T(MSA_VTOTAL)))||
- !wr(s,regDP1_DP_MSA_TIMING_PARAM2,V(DP1_DP_MSA_TIMING_PARAM2,DP_MSA_HSTART,T(MSA_HSTART))|V(DP1_DP_MSA_TIMING_PARAM2,DP_MSA_VSTART,T(MSA_VSTART)))||
+ !wr(s,regDP1_DP_MSA_TIMING_PARAM1,V(DP1_DP_MSA_TIMING_PARAM1,DP_MSA_HTOTAL,msa_ht)|V(DP1_DP_MSA_TIMING_PARAM1,DP_MSA_VTOTAL,msa_vt))||
+ !wr(s,regDP1_DP_MSA_TIMING_PARAM2,V(DP1_DP_MSA_TIMING_PARAM2,DP_MSA_HSTART,msa_hs)|V(DP1_DP_MSA_TIMING_PARAM2,DP_MSA_VSTART,msa_vs))||
  /* enc1_stream_encoder_dp_set_stream_attribute: polarity bit set for a NEGATIVE sync (DisplayID 4K120 is -vsync). */
- !wr(s,regDP1_DP_MSA_TIMING_PARAM3,V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_HSYNCWIDTH,T(MSA_HSYNC))|V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_HSYNCPOLARITY,T(MSA_HSYNC_NEG))|
-  V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_VSYNCWIDTH,T(MSA_VSYNC))|V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_VSYNCPOLARITY,T(MSA_VSYNC_NEG)))||
- !wr(s,regDP1_DP_MSA_TIMING_PARAM4,V(DP1_DP_MSA_TIMING_PARAM4,DP_MSA_HWIDTH,T(MSA_HWIDTH))|V(DP1_DP_MSA_TIMING_PARAM4,DP_MSA_VHEIGHT,T(MSA_VHEIGHT)))||
+ !wr(s,regDP1_DP_MSA_TIMING_PARAM3,V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_HSYNCWIDTH,msa_hsw)|V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_HSYNCPOLARITY,msa_hsp)|
+  V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_VSYNCWIDTH,msa_vsw)|V(DP1_DP_MSA_TIMING_PARAM3,DP_MSA_VSYNCPOLARITY,msa_vsp))||
+ !wr(s,regDP1_DP_MSA_TIMING_PARAM4,V(DP1_DP_MSA_TIMING_PARAM4,DP_MSA_HWIDTH,msa_hw)|V(DP1_DP_MSA_TIMING_PARAM4,DP_MSA_VHEIGHT,msa_vh))||
  !U(DP1_DP_SEC_FRAMING4,DP_SST_SDP_SPLITTING,0))return false;
  s->attributes_ready=true;return true;
 }
@@ -158,7 +169,8 @@ bool dcn41_dp_stream_pps_enable(struct dcn41_dp_stream*s){
  for(i=0;i<4;i++){
   if(!P(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_OCCURED,0,50)||!U(VPG1_VPG_GENERIC_STATUS,VPG_GENERIC_CONFLICT_CLR,1)||
   !U(VPG1_VPG_GENERIC_PACKET_ACCESS_CTRL,VPG_GENERIC_DATA_INDEX,(11+i)*9)||!wr(s,regVPG1_VPG_GENERIC_PACKET_DATA,0x007f1000))return false;
-  for(j=0;j<32;j+=4){const unsigned char*b=(s->bound_target_hz==160u?dcn41_dp160_stream_pps:s->bound_target_hz==1200u?dcn41_dp120_stream_pps:s->bound_target_hz==1440u?dcn41_dp144_stream_pps:dcn41_dp_stream_pps)+i*32+j;
+  const unsigned char*pps=(s->custom_target&&s->custom_target->pps)?s->custom_target->pps:(s->custom_target?dcn41_dp160_stream_pps:s->bound_target_hz==160u?dcn41_dp160_stream_pps:s->bound_target_hz==1200u?dcn41_dp120_stream_pps:s->bound_target_hz==1440u?dcn41_dp144_stream_pps:dcn41_dp_stream_pps);
+  for(j=0;j<32;j+=4){const unsigned char*b=pps+i*32+j;
    word=(uint32_t)b[0]|((uint32_t)b[1]<<8)|((uint32_t)b[2]<<16)|((uint32_t)b[3]<<24);
    if(!wr(s,regVPG1_VPG_GENERIC_PACKET_DATA,word))return false;
   }
@@ -188,6 +200,8 @@ static bool unblank_at(struct dcn41_dp_stream*s,uint32_t n,uint32_t m,uint32_t i
 }
 bool dcn41_dp_stream_unblank(struct dcn41_dp_stream*s){
  if(!enter(s)||!s->pps_ready||s->enabled||s->dsc_off)return false;
+ if(s->custom_target)
+  return unblank_at(s,s->custom_target->vid_n,s->custom_target->vid_m,s->custom_target->vid_n_interval,7);
  return unblank_at(s,T(VID_N),T(VID_M),1,7);
 }
 /* ---- manual 4K60 return (dormant, no caller). Every field the 4K120 stream / PPS code above wrote goes back to the profile's 4K60 value

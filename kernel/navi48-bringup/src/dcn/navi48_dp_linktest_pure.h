@@ -45,6 +45,7 @@ struct Live {
     bool dig1DpSst, profile60Valid, scanAcquired, busy;
     bool hardwareQualified; // explicit integration evidence; never inferred from opt-in
     bool cursorReady; // provider reports boot hardware cursor ready; owned image capture still required
+    uint32_t expectedOtg0H = 0, expectedOtg0V = 0; // 0 = legacy reference 4K60 totals (kMainH / kMainV)
 };
 // HDMI 1080p165 = navi48_hdmi_mode_plans.h mode 4 (2080 x 1136): the timing the 4K120 SECONDARY_SYNC values were computed for
 // (dp-high-refresh/dfs621/4k120odm2-disp621.json secondary_timing). The main is the installed 4K60 (4000 x 2222).
@@ -57,7 +58,9 @@ inline Pre pre_check(const Live &l) {
     if (!l.display) return PreNoDisplay;
     if (!l.cursorReady) return PreCursorUnavailable;
     if (!l.dmub) return PreDmubOff;
-    if (l.otg0H != kMainH || l.otg0V != kMainV) return PreMainTiming;
+    const uint32_t wantH = l.expectedOtg0H ? l.expectedOtg0H : kMainH;
+    const uint32_t wantV = l.expectedOtg0V ? l.expectedOtg0V : kMainV;
+    if (l.otg0H != wantH || l.otg0V != wantV) return PreMainTiming;
 // DP51-BEGIN
     if (l.otg2H == 2199u && l.otg2V == 1124u && l.hdmiMode == 1u) return PreHdmiOwnTimingUnqualified;
 // DP51-END

@@ -433,6 +433,13 @@ bool mainRateBusy();
 // (HDR on a foreign main monitor) true = no rate change of the foreign main display runs and no sleep holds it. bpc = the depth its
 // DisplayPort stream runs at NOW (0 = not understood); onePipe = its rate list is ready (the firmware's mode scans on one pipe).
 bool mainHdrLook(uint32_t *bpc, bool *onePipe);
+// Generic 4K high-refresh DP 1.4 + DSC 1.2 + ODM 2:1 engine (behind boot-arg navi48-dp4k=1|2; default 0 = off).
+uint32_t dp4kLevel();
+bool dp4kActive();
+bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len);
+bool dp4kOtgActive4k();
+uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap);
+uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays);
 // roadmap-4k160 D4: DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
 // held (no DP transport, HDMI firmware send or dmubsend verb can run) and no DP operation active.

@@ -873,18 +873,26 @@ bool vbl_private_pair_clock(uint32_t hTot,uint32_t vTot,bool&held,uint64_t&pixel
     held=n48dpscan::blocks(gScan.dpHold);
     bool ok=true;
     if(held) {
-        ok=gScan.acquired&&gScan.dpPrivateTable&&gScan.dpPair.live&&
+        const bool pairLive=gScan.acquired&&gScan.dpPrivateTable&&gScan.dpPair.live&&
             !gScan.dpHold.faulted&&!gScan.wantRestore&&!gScan.restoreFailed&&
-            !__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE)&&
-            ((hTot==4400u&&vTot==2250u)||(dp_vbl_clock_fix()&&n48timingkeys::pair_phase(hTot,vTot)!=0u));   // roadmap-4k160 797: with the fix on, the 4K160 raster too
-        if(ok) {
+            !__atomic_load_n(&gScan.dpClosing,__ATOMIC_ACQUIRE);
+        if(pairLive&&dp4kActive()) {
             const uint32_t ctl=dcn_rreg(&gDcn,gDcn.seg[1]+0x80u);
             const uint32_t phase=dcn_rreg(&gDcn,gDcn.seg[1]+0x81u);
             const uint32_t modulo=dcn_rreg(&gDcn,gDcn.seg[1]+0x82u);
             const uint32_t div=dcn_rreg(&gDcn,gDcn.seg[1]+0x6fu);
-            ok=ctl!=UINT32_MAX&&div!=UINT32_MAX&&(ctl&0x1010u)==0x1010u&&
-                (div&0x1eu)==2u&&phase==n48timingkeys::pair_phase(hTot,vTot)&&modulo==720000000u;
-            if(ok)pixelHz=uint64_t((div>>1)&0xfu)*modulo+phase;
+            ok=dp4kMatchLiveRaster(hTot,vTot,ctl,div,phase,modulo,pixelHz);
+        } else {
+            ok=pairLive&&((hTot==4400u&&vTot==2250u)||(dp_vbl_clock_fix()&&n48timingkeys::pair_phase(hTot,vTot)!=0u));   // roadmap-4k160 797: with the fix on, the 4K160 raster too
+            if(ok) {
+                const uint32_t ctl=dcn_rreg(&gDcn,gDcn.seg[1]+0x80u);
+                const uint32_t phase=dcn_rreg(&gDcn,gDcn.seg[1]+0x81u);
+                const uint32_t modulo=dcn_rreg(&gDcn,gDcn.seg[1]+0x82u);
+                const uint32_t div=dcn_rreg(&gDcn,gDcn.seg[1]+0x6fu);
+                ok=ctl!=UINT32_MAX&&div!=UINT32_MAX&&(ctl&0x1010u)==0x1010u&&
+                    (div&0x1eu)==2u&&phase==n48timingkeys::pair_phase(hTot,vTot)&&modulo==720000000u;
+                if(ok)pixelHz=uint64_t((div>>1)&0xfu)*modulo+phase;
+            }
         }
     }
     IOLockUnlock(l);return ok;

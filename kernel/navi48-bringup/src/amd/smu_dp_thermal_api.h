@@ -19,6 +19,8 @@ bool dal_dp_fixed_policy_acquire(DeviceContext&,uint32_t,n48fixed::State*,uint64
 bool dal_dp_fixed_policy_held(const DeviceContext&,uint32_t);
 void dal_dp_fixed_policy_explain(const DeviceContext&,uint32_t);   // roadmap-4k160 E14: log only
 bool dal_dp_dcf750_armed();   // roadmap-4k160 E2: boot-arg navi48-dp160-dcf750=1 (CPU-only)
+bool dal_dp4k_tier2_armed();
+void dal_dp4k_set_tier2(bool on);  // generic 4K Tier 2: boot-arg navi48-dp4k=2 (CPU-only, off in safe boot)
 bool dal_dp_fixed_policy_sending();
 // roadmap-4k160 E8: retain the completed boot post-engine record (two TABLE5
 // exports) once; opt-in boot-arg navi48-dp160-bootthermal=<1..120 s>. CPU-only.

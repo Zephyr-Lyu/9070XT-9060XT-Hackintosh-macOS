@@ -810,6 +810,32 @@ void Navi48Bringup::nativeBoot() {
 			const uint32_t g = n48dcn::coldLightGoldenRetake();
 			N48LOG("roleswap: pipe 0 re-created, golden copies again (%u): continuing into the native activation (second display on connector %u)", g, gRoleSwapFrom);
 		}
+		if (gRoleSwapTo >= n48port::kDpConnectors && foreign && !mainHdmi && dp2 && !third && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
+			uint8_t *ped = (uint8_t *)IOMalloc(1024);
+			if (ped) {
+				uint32_t pn = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ped, 1024u);
+				if (pn >= 128u && ped[126] != 0u) {
+					char fk[48]; snprintf(fk, sizeof(fk), "%s-Full", amdgpu::dp_edid_key());
+					uint8_t *full = (uint8_t *)IOMalloc(1024);
+					if (full) {
+						uint32_t fn = 0;
+						for (unsigned i = 0; i < 10 && (fn = nb_framebuffer_edid(pci, fk, full, 1024u)) < 256u; ++i) IOSleep(100);
+						if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ped, 128) == 0) { memcpy(ped, full, fn); pn = fn; }
+						IOFree(full, 1024);
+					}
+				}
+				const bool consoleResized = nb_framebuffer_ready(pci, "RDNA4,ConsoleResized");
+				if (n48dcn::dp4kNeedsPromote(ped, pn)) {
+					static char pnote[520]; pnote[0] = 0;
+					const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
+					setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
+					N48LOG("native-boot: dp4k boot promote (dp2) rc %u after %llu ms: %s", prc, ms(), pnote);
+					if (prc != 0u && consoleResized) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
+					if (prc == 0u) mutated = true;
+				}
+				IOFree(ped, 1024);
+			}
+		}
 		if (gS3LightLevel != 0u) {      // 0.1.20, the late start with the cold light only
 			n48_coldlight_after_dal(this, 0u, d3r.stage);
 			if (gS3LightLevel <= 1u) {
@@ -944,6 +970,42 @@ void Navi48Bringup::nativeBoot() {
 		}
 	} else mutated = true;   // 850: with one display the first changing step is the Metal nub below; from here on a stop is a "failed", not a "skipped"
 
+	// Generic 4K DSC boot promote (navi48-dp4k=1|2): if GOP booted a non-reference 4K DSC monitor at a lower resolution
+	// (e.g. 1024x768), promote pipe 0 to native 4K60 on the same DP connector BEFORE foreignClockRun / Metal nub.
+	if (foreign && !mainHdmi && !hdmi && !third && !dp2 && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
+		uint8_t *ped = (uint8_t *)IOMalloc(1024);
+		if (ped) {
+			uint32_t pn = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ped, 1024u);
+			if (pn >= 128u && ped[126] != 0u) {
+				char fk[48]; snprintf(fk, sizeof(fk), "%s-Full", amdgpu::dp_edid_key());
+				uint8_t *full = (uint8_t *)IOMalloc(1024);
+				if (full) {
+					uint32_t fn = 0;
+					for (unsigned i = 0; i < 10 && (fn = nb_framebuffer_edid(pci, fk, full, 1024u)) < 256u; ++i) IOSleep(100);
+					if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ped, 128) == 0) { memcpy(ped, full, fn); pn = fn; }
+					IOFree(full, 1024);
+				}
+			}
+			(void)n48dcn::bind(this);
+			const bool consoleResized = nb_framebuffer_ready(pci, "RDNA4,ConsoleResized");
+			if (n48dcn::dp4kNeedsPromote(ped, pn)) {
+				static char pnote[520]; pnote[0] = 0;
+				const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
+				setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
+				N48LOG("native-boot: dp4k boot promote rc %u after %llu ms: %s", prc, ms(), pnote);
+				if (prc != 0u && consoleResized) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
+				if (prc == 0u) mutated = true;
+			}
+			IOFree(ped, 1024);
+		}
+	}
+	// Safety invariant: if RDNA4FB resized the boot console to 4K for dp4k (not role swap) but OTG0 was not promoted (e.g. unsupported
+	// multi-display layout or missing EDID), stop cleanly before starting Metal rather than scanning a mismatched 4K console on a <4K pipe.
+	if (foreign && !gRoleSwapConsole && n48dcn::dp4kLevel() >= 1u && pci && nb_framebuffer_ready(pci, "RDNA4,ConsoleResized")) {
+		(void)n48dcn::bind(this);
+		if (!n48dcn::dp4kOtgActive4k()) { fail("dp4k-promote-unpromoted", 99, 0, 0); return; }
+	}
+
 	// 880 (route J stage 2a, amd/n48_foreign_clock_pure.h): beside a foreign main display, the DISPCLK / DPPCLK floor of 720 MHz through the
 	// owned pre-desktop chain. Here: before the Metal nub and the restart window (the firmware stops answering clock messages after the
 	// native WindowServer start). Trial switch NVRAM navi48-foreign-clk=1. Whatever it ends in, the boot goes on (the displays keep their modes).
@@ -1047,8 +1109,15 @@ void Navi48Bringup::nativeBoot() {
 			       (n >= 128u && ed[126] != 0u && n < 256u) ? "; the extension was not published: only the base block's timings can be listed" : "");
 			n48dcn::mainRatesSetLower(nb_nvram_u32("navi48-mainnodepth") != 1u);      // Rates the link carries only at 8 bpc (NVRAM navi48-mainnodepth=1 = not listed)
 			(void)n48dcn::bind(this);   // The display layer first (with one monitor nothing had bound it here: null read = panic in 0.1.93)
-			const uint32_t mr = n48dcn::mainRatesInit(ed, n);
-			N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			uint32_t dp4kRc = 1u;
+			if (n48dcn::dp4kLevel() >= 1u && third == 0u && !dp2 && !hdmic) {
+				dp4kRc = n48dcn::dp4kInit(ed, n, hdmi ? 2u : 1u);
+				N48LOG("native-boot: dp4k (tier %u): %s (rc %u)", n48dcn::dp4kLevel(), dp4kRc == 0u ? "4K DSC modes offered" : "fallback to mainRatesInit", dp4kRc);
+			}
+			if (dp4kRc != 0u) {
+				const uint32_t mr = n48dcn::mainRatesInit(ed, n);
+				N48LOG("native-boot: main display rates (%s): %s (rc %u)", "default on", mr == 0u ? "the monitor's own modes are offered" : "not started", mr);
+			}
 			IOFree(ed, 1024);
 		}
 	}      // 879: not "off": the rate service then stands down (worker.py kernel_rates) instead of trying its own transition

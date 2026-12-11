@@ -35,6 +35,11 @@ void vrrLookMain() {
 		else if (bootPending || __atomic_load_n(&gDp160Operation, __ATOMIC_ACQUIRE) == 1u) why = "a rate transition runs or may start";
 		else if (!liveHz) why = "the link is not live at a high rate";
 		else if (liveHz * 1000u != mhz) why = "the link runs another rate than the Variable mode";
+	} else if (dp4kActive()) {
+		const bool bootPending = __atomic_load_n(&gDpBootArmed, __ATOMIC_ACQUIRE) && !gDpBootDone;
+		const uint32_t liveId = dp4kLiveRateId();
+		if (bootPending || __atomic_load_n(&gDp160Operation, __ATOMIC_ACQUIRE) == 1u) why = "a rate transition runs or may start";
+		else if (!__atomic_load_n(&gDpLiveHz, __ATOMIC_ACQUIRE) || s.rateId < 2u || s.rateId != liveId) why = "the link is not live at the Variable mode's rate";
 	} else {
 		if (!gMain.ready) why = "the foreign monitor's rates are not ready";
 		else if (s.rateId == 0u || gMain.rate != s.rateId) why = "OTG0 does not scan the Variable mode's row yet";
@@ -70,7 +75,7 @@ void vrrTick(thread_call_param_t, thread_call_param_t) {
 		// VRR bracket: the HDR look takes the display operation lock itself and decides "stable" from the foreign rate engine's state.
 		// Also when the DP-want tick was never armed for this boot (three displays: no rate round; the rates switched off): without it nobody
 		// looked at the main display's HDR wish at all (no packet on, none off). The link is the boot link there, which the look counts as stable.
-		if ((dpMainForeign() || !__atomic_load_n(&gDpWantArmed, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
+		if (((dpMainForeign() && !dp4kActive()) || !__atomic_load_n(&gDpWantArmed, __ATOMIC_ACQUIRE)) && !__atomic_load_n(&gDpWantS3Hold, __ATOMIC_ACQUIRE)) dpHdrTick(false);
 	}
 	if (__atomic_load_n(&gVrrClosing, __ATOMIC_ACQUIRE)) return;
 	uint64_t deadline = 0; clock_interval_to_deadline(500, kMillisecondScale, &deadline);
