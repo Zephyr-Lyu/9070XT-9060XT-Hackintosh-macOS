@@ -17,6 +17,7 @@
     }
     _dcOn = N48DO.on; if (_dcOn) n48dc_enc_init(&_dc);
     VkImageView views[9]; uint32_t na = 0; _dsi = n48_dsinfo_default();
+    VkImageLayout prevLay[9]; uint32_t nSaved = 0;
     // Layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
     // 3D render target) and gets a framebuffer of that many layers, so [[render_target_array_index]] (BuiltIn Layer) picks the layer. Until Metal 201 every
     // draw went to the first layer. An attachment that cannot be attached so keeps the old single-layer view and the pass the old one-layer framebuffer.
@@ -28,15 +29,15 @@
         if (_gl92Live && n48gl92_uint(ca,@"yInvert")) N48_ONCE("GL resolve yInvert needs an oriented blit; resolve remains unflipped");
         N48Texture *t = (N48Texture *)ca.texture;
         if (!t) continue;
-        if (![t isKindOfClass:[N48Texture class]]) { N48LOG("render pass: attachment %lu is not an N48Texture", (unsigned long)i); return nil; }
-        if ([t n48IsBC]) { [_cb n48Fail:@"BC render attachments are unsupported"]; return nil; }
+        if (![t isKindOfClass:[N48Texture class]]) { N48LOG("render pass: attachment %lu is not an N48Texture", (unsigned long)i); goto fail; }
+        if ([t n48IsBC]) { [_cb n48Fail:@"BC render attachments are unsupported"]; goto fail; }
         NSUInteger tsm = [t n48Samples];   // bundle 10: every attachment of a pass has the same sample count
-        if (_encSamples && tsm != _encSamples) { N48LOG("render pass: attachment %lu has %lu samples, the others %u; refused", (unsigned long)i, (unsigned long)tsm, _encSamples); return nil; }
+        if (_encSamples && tsm != _encSamples) { N48LOG("render pass: attachment %lu has %lu samples, the others %u; refused", (unsigned long)i, (unsigned long)tsm, _encSamples); goto fail; }
         _encSamples = (unsigned)tsm;
         // m11h9: a mip level of a 2D texture can be the attachment (the compositor renders into the base level of mipmapped textures and generates the rest)
         NSUInteger lvl = ca.level;
         const BOOL plane3d = [t n48Rt3D] && ca.depthPlane < MAX((NSUInteger)1, [t depth] >> lvl);   // A depth plane of a 3D render target
-        if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || (ca.depthPlane != 0 && !plane3d)) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); return nil; }
+        if (lvl >= [t mipmapLevelCount] || ca.slice >= [t n48SliceCount] || (ca.depthPlane != 0 && !plane3d)) { N48LOG("render pass: attachment %lu level %lu slice %lu depthPlane %lu outside the texture (%lu level(s)); refused", (unsigned long)i, (unsigned long)lvl, (unsigned long)ca.slice, (unsigned long)ca.depthPlane, (unsigned long)[t mipmapLevelCount]); goto fail; }
         if (na == 0) { _w = (uint32_t)MAX((NSUInteger)1, t.width >> lvl); _h = (uint32_t)MAX((NSUInteger)1, t.height >> lvl); }
         [_cb n48SHInRP:YES];   // A shadow attachment that loads its contents is written back by the rows its draws cover
         n48_ios_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // 11h.6: IOSurface contents are never discarded (only Clear skips the upload)
@@ -101,38 +102,39 @@
             n48_tex_to([_cb vk], t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             N48_ONCE("Metal 166: a clearing pass on a 3D or layered attachment: every depth plane / layer of the level is cleared (first: %lux%lux%lu pf %lu, %s)", (unsigned long)t.width, (unsigned long)t.height, (unsigned long)[t depth], (unsigned long)[t pixelFormat], layeredPass ? "layered pass" : "plain pass");
         }
+        prevLay[na] = [t layout]; nSaved = na + 1;
         [t setLayout:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL];
         [_cb n48Retain:t]; [_cb n48CanonNote:t];
         // bundle 10: store action / multisample resolve.  The attachment itself is always stored; a resolve texture receives vkCmdResolveImage at endEncoding (a pass may be split, so never inside it).
         _slvl[na] = (uint32_t)lvl; _sslice[na] = (uint32_t)ca.slice; _sact[na] = (NSUInteger)ca.storeAction; _rtex[na] = ca.resolveTexture; _rlvl[na] = (uint32_t)ca.resolveLevel; _rslice[na] = (uint32_t)ca.resolveSlice;
-        { n48sa_t sat; if (!n48sa_map((unsigned long)ca.storeAction, ca.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: attachment %lu: %s; refused", (unsigned long)i, sat.why); return nil; }
-          if (sat.resolve && ![self n48CheckResolve:na]) return nil; }
+        { n48sa_t sat; if (!n48sa_map((unsigned long)ca.storeAction, ca.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: attachment %lu: %s; refused", (unsigned long)i, sat.why); goto fail; }
+          if (sat.resolve && ![self n48CheckResolve:na]) goto fail; }
         na++;
     }
     if (d.depthAttachment.texture || d.stencilAttachment.texture) {   // bundle 10: the depth / stencil attachment (one Vulkan attachment: one texture, depth and/or stencil aspect)
         id dtI = d.depthAttachment.texture, stI = d.stencilAttachment.texture;
         MTLRenderPassDepthAttachmentDescriptor *da = d.depthAttachment; MTLRenderPassStencilAttachmentDescriptor *sa = d.stencilAttachment;
-        if (dtI && stI && dtI != stI) { N48LOG("render pass: separate depth and stencil textures are not supported (use one Depth32Float_Stencil8 texture); refused"); return nil; }
+        if (dtI && stI && dtI != stI) { N48LOG("render pass: separate depth and stencil textures are not supported (use one Depth32Float_Stencil8 texture); refused"); goto fail; }
         id ti = dtI ? dtI : stI;
-        if (![ti isKindOfClass:[N48Texture class]]) { N48LOG("render pass: the depth/stencil attachment is not an N48Texture"); return nil; }
+        if (![ti isKindOfClass:[N48Texture class]]) { N48LOG("render pass: the depth/stencil attachment is not an N48Texture"); goto fail; }
         N48Texture *dt = ti; unsigned asp = [dt n48Aspects];
-        if (![dt n48IsDS]) { N48LOG("render pass: the depth/stencil attachment texture has a colour pixel format; refused"); return nil; }
-        if ((dtI && !(asp & N48DP_ASP_DEPTH)) || (stI && !(asp & N48DP_ASP_STENCIL))) { N48LOG("render pass: the %s attachment texture (pixel format %lu) has no %s aspect; refused", dtI ? "depth" : "stencil", (unsigned long)dt.pixelFormat, dtI ? "depth" : "stencil"); return nil; }
-        if ([dt n48IsView] && asp != n48dp_view_aspect(asp) && ![dt n48AttViewLevel:(uint32_t)(dtI ? da.level : sa.level) layer:(uint32_t)(dtI ? da.slice : sa.slice)]) { N48LOG("render pass: a view of a combined depth/stencil texture: no attachment view with both aspects; refused"); return nil; }
-        if (dtI && stI && (da.level != sa.level || da.slice != sa.slice)) { N48LOG("render pass: the depth and stencil attachments name different levels / slices; refused"); return nil; }
+        if (![dt n48IsDS]) { N48LOG("render pass: the depth/stencil attachment texture has a colour pixel format; refused"); goto fail; }
+        if ((dtI && !(asp & N48DP_ASP_DEPTH)) || (stI && !(asp & N48DP_ASP_STENCIL))) { N48LOG("render pass: the %s attachment texture (pixel format %lu) has no %s aspect; refused", dtI ? "depth" : "stencil", (unsigned long)dt.pixelFormat, dtI ? "depth" : "stencil"); goto fail; }
+        if ([dt n48IsView] && asp != n48dp_view_aspect(asp) && ![dt n48AttViewLevel:(uint32_t)(dtI ? da.level : sa.level) layer:(uint32_t)(dtI ? da.slice : sa.slice)]) { N48LOG("render pass: a view of a combined depth/stencil texture: no attachment view with both aspects; refused"); goto fail; }
+        if (dtI && stI && (da.level != sa.level || da.slice != sa.slice)) { N48LOG("render pass: the depth and stencil attachments name different levels / slices; refused"); goto fail; }
         NSUInteger lvl = dtI ? da.level : sa.level, slc = dtI ? da.slice : sa.slice, dpl = dtI ? da.depthPlane : sa.depthPlane;
-        if (lvl >= [dt mipmapLevelCount] || slc >= [dt n48SliceCount] || dpl != 0) { N48LOG("render pass: the depth/stencil attachment level %lu slice %lu depthPlane %lu is outside the texture; refused", (unsigned long)lvl, (unsigned long)slc, (unsigned long)dpl); return nil; }
+        if (lvl >= [dt mipmapLevelCount] || slc >= [dt n48SliceCount] || dpl != 0) { N48LOG("render pass: the depth/stencil attachment level %lu slice %lu depthPlane %lu is outside the texture; refused", (unsigned long)lvl, (unsigned long)slc, (unsigned long)dpl); goto fail; }
         NSUInteger tsm = [dt n48Samples];
-        if (_encSamples && tsm != _encSamples) { N48LOG("render pass: the depth/stencil attachment has %lu samples, the colour attachments %u; refused", (unsigned long)tsm, _encSamples); return nil; }
+        if (_encSamples && tsm != _encSamples) { N48LOG("render pass: the depth/stencil attachment has %lu samples, the colour attachments %u; refused", (unsigned long)tsm, _encSamples); goto fail; }
         _encSamples = (unsigned)tsm;
         uint32_t dw = (uint32_t)MAX((NSUInteger)1, dt.width >> lvl), dh = (uint32_t)MAX((NSUInteger)1, dt.height >> lvl);
         if (na == 0) { _w = dw; _h = dh; }
-        else if (dw < _w || dh < _h) { N48LOG("render pass: the depth/stencil attachment (%ux%u) is smaller than the colour attachments (%ux%u); refused", dw, dh, _w, _h); return nil; }
+        else if (dw < _w || dh < _h) { N48LOG("render pass: the depth/stencil attachment (%ux%u) is smaller than the colour attachments (%ux%u); refused", dw, dh, _w, _h); goto fail; }
         { n48sa_t sat; const char *rw = NULL;
-          if (dtI && !n48sa_map((unsigned long)da.storeAction, da.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: depth attachment: %s; refused", sat.why); return nil; }
-          if (dtI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: depth attachment resolve: %s; refused", rw); return nil; }
-          if (stI && !n48sa_map((unsigned long)sa.storeAction, sa.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: stencil attachment: %s; refused", sat.why); return nil; }
-          if (stI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: stencil attachment resolve: %s; refused", rw); return nil; } }
+          if (dtI && !n48sa_map((unsigned long)da.storeAction, da.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: depth attachment: %s; refused", sat.why); goto fail; }
+          if (dtI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: depth attachment resolve: %s; refused", rw); goto fail; }
+          if (stI && !n48sa_map((unsigned long)sa.storeAction, sa.resolveTexture != nil, tsm > 1, &sat)) { N48LOG("render pass: stencil attachment: %s; refused", sat.why); goto fail; }
+          if (stI && sat.resolve) { (void)n48sa_target_ok(dw, dh, [dt vkFormat], asp, dw, dh, [dt vkFormat], 1, &rw); N48LOG("render pass: stencil attachment resolve: %s; refused", rw); goto fail; } }
         // A never-written depth / stencil texture of our own memory that this pass loads starts from zeros (n48_depth.h n48rp_ds_fresh)
         n48rp_ds2_t ops2; n48rp_ds_fresh(asp, dtI != nil, (unsigned)da.loadAction, stI != nil, (unsigned)sa.loadAction, [dt layout] == VK_IMAGE_LAYOUT_UNDEFINED, n48_fresh_ds_ok(dt), &ops2);
         const n48rp_ds_t ops = ops2.ops;
@@ -148,6 +150,7 @@
           one202[na] = [dt n48AttViewLevel:(uint32_t)lvl layer:(uint32_t)slc];
           views[na] = lv202 ? lv202 : one202[na]; }
         _views[na] = views[na]; _tex[na] = dt; _dsVkFmt = [dt vkFormat]; _nd = 1;
+        prevLay[na] = [dt layout]; nSaved = na + 1;
         [dt setLayout:VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL];
         [_cb n48Retain:dt]; [_cb n48CanonNote:dt];
         N48LOGR("render pass: depth/stencil attachment %p pixel format %lu (vk %d) aspects 0x%x level %lu slice %lu, %lu sample(s), depth load %u store %u, stencil load %u store %u", (__bridge void *)dt, (unsigned long)dt.pixelFormat, [dt vkFormat], asp,
@@ -167,10 +170,10 @@
             _n48spn = (uint32_t)spn;
         } else if (spn) N48LOG("Metal 257: %lu sample positions for a %u-sample pass ignored", (unsigned long)spn, _encSamples);
     }
-    if (!na && !_nd) { N48LOG("render pass: no colour or depth/stencil attachments"); return nil; }
+    if (!na && !_nd) { N48LOG("render pass: no colour or depth/stencil attachments"); goto fail; }
     _na = na;
     for (uint32_t i = 0; i < na + _nd; i++) _curLay[i] = _ads[i].initialLayout;
-    _rp1 = n48_mk_rp_c(_ads, na, _nd, NO, &_rp1c); if (!_rp1) return nil;
+    _rp1 = n48_mk_rp_c(_ads, na, _nd, NO, &_rp1c); if (!_rp1) { [_cb n48Fail:@"render pass: cannot create VkRenderPass"]; goto fail; }
     if (rtal202 > 1 && !layeredOK) {   // An attachment could not be attached layered: every view goes back to one layer (a framebuffer's views must all hold its layer count)
         for (uint32_t i = 0; i < na + _nd; i++) { views[i] = one202[i]; _views[i] = one202[i]; }
         N48_ONCE("Metal 202: a layered pass (renderTargetArrayLength %lu) has an attachment that cannot be attached layered: draws go to the first layer, as before", (unsigned long)rtal202);
@@ -178,7 +181,7 @@
     _fbLayers = layeredOK ? (uint32_t)rtal202 : 1;
     VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = _rp1, .attachmentCount = na + _nd, .pAttachments = views, .width = _w, .height = _h, .layers = _fbLayers };
     VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &_fb);
-    if (r != VK_SUCCESS) { N48LOG("render pass: vkCreateFramebuffer = %d", r); if (!_rp1c) vkDestroyRenderPass(N48R.dev, _rp1, NULL); return nil; }
+    if (r != VK_SUCCESS) { N48LOG("render pass: vkCreateFramebuffer = %d", r); [_cb n48Fail:[NSString stringWithFormat:@"render pass: vkCreateFramebuffer = %d", r]]; goto fail; }
     [_cb keepRenderPass:_rp1c ? VK_NULL_HANDLE : _rp1 framebuffer:_fb];
     // Metal's default viewport = the attachment, y down; translated shaders do not flip clip Y (F6): the viewport is emitted with a negative height.
     _vp = (MTLViewport){ 0, 0, _w, _h, 0, 1 }; _sr = (MTLScissorRect){ 0, 0, _w, _h };
@@ -188,11 +191,22 @@
     if (_gl92Live && n48gl92_line) n48gl92_line([_cb vk], 1.0f);
     _n48Made = YES;
     return self;
+fail:
+    for (uint32_t j = 0; j < nSaved; j++) if (_tex[j]) [_tex[j] setLayout:prevLay[j]];
+    if (_rp1 && !_rp1c) vkDestroyRenderPass(N48R.dev, _rp1, NULL);
+    _rp1 = VK_NULL_HANDLE; _fb = VK_NULL_HANDLE;
+    return nil;
 }
 // A refused render pass returns nil from the init above; ARC then releases the half-made encoder and -[_MTLCommandEncoder dealloc]
 // stops the process with "Command encoder released without endEncoding" (card probe m3view2 L5, 13 Nov). The base class is told that this encoder has
 // ended, so the application gets the nil it can test for. An encoder that WAS made and is released without endEncoding still asserts, as Metal does.
-- (void)dealloc { if (!_n48Made && !_ended) [super endEncoding]; }
+- (void)dealloc {
+    if (!_n48Made && !_ended) {
+        _ended = YES;
+        N48LOGR("N48RenderEncoder %p: cleaning up refused/failed render pass in dealloc", (__bridge void *)self);
+        [super endEncoding];
+    }
+}
 N48_DNR(N48RenderEncoder)
 // ---- build 18 (P2): occlusion queries (n48_occ.h has the model and the measured Metal semantics) ----
 // Called at the end of the encoder's init. A pass with a visibility result buffer gets N48OCC_MAXQ query indices from the command buffer's pool, reset HERE (a reset is illegal inside a render pass).

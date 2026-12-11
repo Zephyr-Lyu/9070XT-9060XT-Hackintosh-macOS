@@ -43,7 +43,7 @@ typedef struct {
     n48p_rel *rl; size_t nrl, crl;                                           // release queue
     uint64_t *hv, *hs; size_t hh, hn, hc;                                    // (d) handle FIFO
     // statistics
-    uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc;
+    uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc, timeoutCloses;
     uint64_t recMax, recCap, deferMax;   // The recycle / defer limits (N48P_REC_MAX / N48P_REC_CAP / N48P_DEFER_MAX unless the caller raises them)
 } n48p_pool;
 
@@ -63,6 +63,15 @@ static inline uint64_t n48p_submit(n48p_pool *p) {   // call under the same lock
 static inline void n48p_done(n48p_pool *p, uint64_t serial) {   // idempotent
     if (!p->on) return;
     for (size_t i = 0; i < p->npend; i++) if (p->pend[i] == serial) { memmove(&p->pend[i], &p->pend[i + 1], (p->npend - i - 1) * sizeof *p->pend); p->npend--; break; }
+    n48p_fence_recompute(p);
+}
+// Closes a timed-out or uncertain command buffer's serial so `completed` is never permanently pinned.
+// The caller MUST quarantine that command buffer's own GPU handles until its VkFence retires.
+static inline void n48p_timeout_close(n48p_pool *p, uint64_t serial) {
+    if (!p->on || !serial) return;
+    for (size_t i = 0; i < p->npend; i++) if (p->pend[i] == serial) {
+        memmove(&p->pend[i], &p->pend[i + 1], (p->npend - i - 1) * sizeof *p->pend); p->npend--; p->timeoutCloses++; break;
+    }
     n48p_fence_recompute(p);
 }
 
@@ -232,9 +241,9 @@ static inline int n48p_fmt(const n48p_pool *p, char *out, size_t cap) {
         seen[ns++] = k; unsigned n = 0; for (size_t q = 0; q < p->nsl; q++) n += p->sl[q]->key == k;
         int w = snprintf(sk + o, sizeof sk - o, "%s%u:%u", o ? "," : "", (unsigned)k, n); if (w < 0 || (size_t)w >= sizeof sk - o) break; o += (size_t)w;
     }
-    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu",
+    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu timeout_closes=%llu",
         sk, (unsigned long long)p->slabNew, (unsigned long long)p->slabRel, (unsigned long long)(p->subAlloc - p->subFree), (unsigned long long)p->recHit, (unsigned long long)p->recMiss,
         p->nrc, (unsigned long long)(p->recBytes >> 10), (unsigned long long)p->dpReuse, (unsigned long long)p->dpCreate, n48p_h_count(p), n48p_waiting(p), (unsigned long long)p->avoided,
-        (unsigned long long)p->submitted, (unsigned long long)p->completed);
+        (unsigned long long)p->submitted, (unsigned long long)p->completed, (unsigned long long)p->timeoutCloses);
 }
 #endif

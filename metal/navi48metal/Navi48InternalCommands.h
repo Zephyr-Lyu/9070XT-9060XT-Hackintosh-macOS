@@ -29,7 +29,7 @@
 @interface N48CommandBuffer : _MTLCommandBuffer {
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
-    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
+    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
@@ -74,6 +74,7 @@
 - (BOOL)n48LateSchedule;
 - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;
 - (void)n48PoolDone;
+- (void)n48PoolTimeout:(VkResult)r;
 - (void)n48AfterComplete:(VkResult)r;
 - (BOOL)n48DpUncertain:(VkResult)r;
 - (void)n48DpRetainUnknown:(VkResult)r;
@@ -133,8 +134,9 @@
 @end
 #define N48B_MAX 32
 #define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
-@interface N48FenceBox : NSObject { @public VkFence f; }
+@interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut; }
 @end
+N48_SHARED void n48_tq_drain(void);
 enum { N48B_FULL, N48B_OTHER, N48B_WAIT, N48B_TIMER, N48B_QUEUE };
 // ---- defined in Navi48CommandBuffer.m
 @interface N48CommandQueue (N48Shared)   // methods of the class that other parts call

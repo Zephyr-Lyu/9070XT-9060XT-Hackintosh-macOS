@@ -689,6 +689,7 @@ static void n48_pool_drain(void) {
     }
 }
 static void n48_pool_tick(void) {
+    n48_tq_drain();
     if (!N48P.on) return;
     pthread_mutex_lock(&N48P.mu); n48p_trim(&N48P.p, n48_now()); pthread_mutex_unlock(&N48P.mu);
     n48_pool_drain();
@@ -783,6 +784,7 @@ void n48_mem_free(N48Mem *m) {
 }
 uint64_t n48_fence_open(void) { pthread_mutex_lock(&N48P.mu); uint64_t s = n48p_submit(&N48P.p); pthread_mutex_unlock(&N48P.mu); return s; }
 void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_done(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;

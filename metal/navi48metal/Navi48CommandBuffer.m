@@ -62,7 +62,11 @@ static void n48cl221_spin(VkFence f) {
     while (vkGetFenceStatus(N48R.dev, f) == VK_NOT_READY && n48_now() < end) {}
 }
 @implementation N48FenceBox
-- (void)dealloc { if (N48R.ok && f) vkDestroyFence(N48R.dev, f, NULL); }
+- (void)dealloc {
+    if (N48R.ok && f) {
+        if (!timedOut || vkGetFenceStatus(N48R.dev, f) != VK_NOT_READY) vkDestroyFence(N48R.dev, f, NULL);
+    }
+}
 @end
 struct N48B_s N48B = { .mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER };
 static NSMutableArray *n48b_cbs;
@@ -109,6 +113,7 @@ void n48b_flush_locked(int why) {
             [cb n48DpRetainUnknown:VK_ERROR_UNKNOWN];
             [cb didScheduleWithStartTime:t0 endTime:t1 error:err];
             if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone];
+            else [cb n48PoolTimeout:VK_ERROR_UNKNOWN];
             [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents];
             [q commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err];
         }
@@ -134,6 +139,7 @@ void n48b_flush_locked(int why) {
             n48_heap_keep_uncertain(keep, wr);
             [keep n48DpRetainUnknown:wr];
             if (wr == VK_SUCCESS || (wr == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:wr])) [keep n48PoolDone];
+            else [keep n48PoolTimeout:wr];
             [keep n48CBFence:(int)wr]; [keep n48DispDone:wr]; [keep n48PdFire]; [keep n48SignalEvents];
             [q commandBufferDidComplete:keep startTime:t1 completionTime:n48_now() error:werr];
             [keep n48AfterComplete:wr];
@@ -276,7 +282,7 @@ N48_DNR(N48CommandQueue)
         const BOOL lateSched = ok && [cb n48LateSchedule];   // Reported after the fence instead (below)
         if (!lateSched) [cb didScheduleWithStartTime:t0 endTime:t1 error:ok ? nil : err];
         N48LOGR("didSchedule %s (ok=%d)", lateSched ? "deferred to the completion" : "sent", ok);
-        if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
+        if (!ok) { if (![cb n48DpUncertain:VK_ERROR_UNKNOWN]) [cb n48PoolDone]; else [cb n48PoolTimeout:VK_ERROR_UNKNOWN]; [cb n48CBDrop]; [cb n48DispDone:VK_ERROR_UNKNOWN]; [cb n48PdFire]; [cb n48SignalEvents]; [self commandBufferDidComplete:cb startTime:t0 completionTime:t1 error:err]; continue; }   // signal anyway: a waiting queue must not hang
         id keep = cb;
         // 10e test hook: N48M_TEST_TIMEOUT_MS=<ms> shrinks the FIRST fence wait of the process to one slice of <ms>. On timeout the
         // error is delivered as usual, but this block still waits the fence to completion before releasing `keep` (the command
@@ -312,7 +318,8 @@ N48_DNR(N48CommandQueue)
             n48ctr_keep_uncertain(keep,r); // M77: timestamps/resolver resources also require a completed fence
             n48_heap_keep_uncertain(keep, r); // M65: a timeout is not permission to free heap memory
             [keep n48DpRetainUnknown:r]; // before pool/events/completion handlers, without consuming the ticket
-            if (r == VK_SUCCESS || (r == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:r])) [keep n48PoolDone];   // P1: the GPU is finished with (or has lost) everything this command buffer touched; a 60 s TIMEOUT leaves the fence open so nothing newer is ever reused
+            if (r == VK_SUCCESS || (r == VK_ERROR_DEVICE_LOST && ![keep n48DpUncertain:r])) [keep n48PoolDone];
+            else [keep n48PoolTimeout:r];   // close pool serial so N48P.p.completed is never permanently frozen; quarantine only this CB's own GPU handles until its fence retires
             if (delivered) { [keep n48DispDone:r]; N48LOG("TEST_TIMEOUT: fence finally = %d after %d slice(s)", r, slices); return; }
             if (r != VK_SUCCESS)
                 werr = n48_err(54, [NSString stringWithFormat:@"vkWaitForFences = %d%s", r, r == VK_ERROR_DEVICE_LOST ? " (DEVICE_LOST)" : r == VK_TIMEOUT ? " (TIMEOUT: HUNG?)" : ""]);

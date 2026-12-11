@@ -405,17 +405,24 @@ static BOOL n48_gl_present_caller(void) {
     [self n48UCRelease]; n48uc_free(&_uc); n48ia_destroy(&_ia);   // build 16
     for (uint32_t j = 0; j < _noj; j++) free(_oj[j].o); free(_oj);   // build 18 (P2): bookkeeping of passes that never resolved
     if (N48R.ok) {
-        if (_pser && !_fence) n48_fence_close(_pser);   // P1: never submitted (a submitted one is closed by its completion block; a hung one stays open)
-        for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }   // P1: ON -> the pool goes to the fence-gated free list (cap 32)
-        if (_qpools.count) {   // build 18 (P2); Metal 130: kept for the next command buffer when the GPU is certainly finished with them (fence signalled, or never submitted)
-            BOOL idle_ = !_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS;
-            for (NSValue *v in _qpools) { VkQueryPool q_ = (VkQueryPool)v.pointerValue; if (!(idle_ && n48qp_give(q_))) vkDestroyQueryPool(N48R.dev, q_, NULL); }
+        if (_pser) {
+            uint64_t ps = _pser; _pser = 0;
+            if (!_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS) n48_fence_close(ps);
+            else n48_fence_timeout(ps);
         }
-        for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
-        for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
+        const BOOL liveFence = _timedOut && _fence != VK_NULL_HANDLE && vkGetFenceStatus(N48R.dev, _fence) == VK_NOT_READY;
+        if (!liveFence) {
+            for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(!_timedOut && N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }   // P1: ON -> the pool goes to the fence-gated free list
+            if (_qpools.count) {   // build 18 (P2); Metal 130: kept for the next command buffer when the GPU is certainly finished with them (fence signalled, or never submitted)
+                BOOL idle_ = !_timedOut && (!_fence || vkGetFenceStatus(N48R.dev, _fence) == VK_SUCCESS);
+                for (NSValue *v in _qpools) { VkQueryPool q_ = (VkQueryPool)v.pointerValue; if (!(idle_ && n48qp_give(q_))) vkDestroyQueryPool(N48R.dev, q_, NULL); }
+            }
+            for (NSValue *v in _fbs) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)v.pointerValue, NULL);
+            for (NSValue *v in _rps) vkDestroyRenderPass(N48R.dev, (VkRenderPass)v.pointerValue, NULL);
+        }
         if (_dslot >= 0) { int s = _dslot; _dslot = -1; n48s_complete(_dinst, s, VK_ERROR_UNKNOWN, 0, 0, NULL, 0, 0, _dpTicket, _dpAttempted ? N48DP_DONE_UNKNOWN : N48DP_DONE_NEVER_SUBMITTED); }   // never presented
-        if (_fence && !_fbox) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
-        if (_vk && _nq && !(n48b_on() && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
+        if (_fence && !_fbox && !liveFence) vkDestroyFence(N48R.dev, _fence, NULL);   // A batch's fence belongs to its N48FenceBox (destroyed with the last command buffer of the batch)
+        if (_vk && _nq && !liveFence && !(n48b_on() && !_timedOut && (_gpuDone || !_fence) && [_nq n48GiveCB:_vk])) { pthread_mutex_t *plk_ = n48b_on() ? [_nq n48PoolLock] : &N48R.qlock; pthread_mutex_lock(plk_); VkCommandBuffer c = _vk; vkFreeCommandBuffers(N48R.dev, [_nq pool], 1, &c); pthread_mutex_unlock(plk_); }   // Kept when the GPU is done with it (or it never went there)
     }
     // Metal 51 BEGIN dealloc_unlock: nil for every legacy queue; no old GPU behavior changes.
     [m4PoolLock unlock];
@@ -874,8 +881,70 @@ static BOOL n48_earlyfree_on(void) {
         }
     }
 }
+// Bounded quarantine for command buffers whose fence timed out or ended in uncertain GPU state.
+// Keeps their own GPU handles and retained resources alive until vkGetFenceStatus != VK_NOT_READY,
+// while n48_fence_timeout closes their pool serial so N48P.p.completed is never permanently frozen.
+#define N48TQ_MAX 32
+static struct {
+    pthread_mutex_t mu;
+    N48CommandBuffer * __strong q[N48TQ_MAX];
+    uint32_t n;
+    uint64_t total, drained, evicted;
+} gN48TQ = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static void n48_tq_add(N48CommandBuffer *cb) {
+    if (!cb) return;
+    N48CommandBuffer *evict = nil;
+    uint64_t tot = 0, ev = 0; uint32_t cur = 0;
+    pthread_mutex_lock(&gN48TQ.mu);
+    for (uint32_t i = 0; i < gN48TQ.n; i++) {
+        if (gN48TQ.q[i] == cb) { pthread_mutex_unlock(&gN48TQ.mu); return; }
+    }
+    if (gN48TQ.n >= N48TQ_MAX) {
+        evict = gN48TQ.q[0];
+        for (uint32_t i = 1; i < gN48TQ.n; i++) gN48TQ.q[i - 1] = gN48TQ.q[i];
+        gN48TQ.q[--gN48TQ.n] = nil;
+        gN48TQ.evicted++;
+    }
+    gN48TQ.q[gN48TQ.n++] = cb;
+    gN48TQ.total++;
+    tot = gN48TQ.total; ev = gN48TQ.evicted; cur = gN48TQ.n;
+    pthread_mutex_unlock(&gN48TQ.mu);
+    if (evict) N48LOG("timeout quarantine full (%u): evicting oldest cb %p (total=%llu evicted=%llu)", N48TQ_MAX, (__bridge void *)evict, (unsigned long long)tot, (unsigned long long)ev);
+    else if (tot <= 16 || (tot & 63u) == 0) N48LOG("timeout quarantine: held cb %p (live=%u total=%llu)", (__bridge void *)cb, cur, (unsigned long long)tot);
+    evict = nil;
+}
+
+void n48_tq_drain(void) {
+    if (!N48R.ok) return;
+    N48CommandBuffer *drop[N48TQ_MAX]; uint32_t nd = 0;
+    pthread_mutex_lock(&gN48TQ.mu);
+    uint32_t w = 0;
+    for (uint32_t i = 0; i < gN48TQ.n; i++) {
+        N48CommandBuffer *cb = gN48TQ.q[i];
+        VkFence f = [cb fence];
+        BOOL retired = (f != VK_NULL_HANDLE) && (vkGetFenceStatus(N48R.dev, f) != VK_NOT_READY);
+        if (retired) { drop[nd++] = cb; gN48TQ.q[i] = nil; gN48TQ.drained++; }
+        else { if (w != i) { gN48TQ.q[w] = cb; gN48TQ.q[i] = nil; } w++; }
+    }
+    gN48TQ.n = w;
+    pthread_mutex_unlock(&gN48TQ.mu);
+    for (uint32_t i = 0; i < nd; i++) drop[i] = nil;
+}
+
+- (void)n48PoolTimeout:(VkResult)r {
+    _timedOut = YES;
+    if (_fbox) ((N48FenceBox *)_fbox)->timedOut = YES;
+    [self n48UCRelease];
+    [self n48OccResolve];
+    if (_pser) { uint64_t ps = _pser; _pser = 0; n48_fence_timeout(ps); }
+    N48LOG("command buffer %p fence uncertain/timed out (vk=%d): closed pool serial, quarantining handles until fence retires", (__bridge void *)self, (int)r);
+    n48_tq_drain();
+    n48_tq_add(self);
+}
 - (void)n48PoolDone {
-    _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve]; if (_pser) n48_fence_close(_pser);
+    _gpuDone = YES; n48ctr_complete(self); [self n48UCRelease]; [self n48OccResolve];
+    if (_pser) { uint64_t ps = _pser; _pser = 0; n48_fence_close(ps); }
     if (N48R.ok && _pools.count && n48_earlyfree_on()) {   // Back to the free list now, not at -dealloc
         for (NSValue *v in _pools) { VkDescriptorPool dp_ = (VkDescriptorPool)v.pointerValue; if (!(N48P.on && n48_dp_give(dp_))) vkDestroyDescriptorPool(N48R.dev, dp_, NULL); }
         [_pools removeAllObjects]; _pool = VK_NULL_HANDLE;

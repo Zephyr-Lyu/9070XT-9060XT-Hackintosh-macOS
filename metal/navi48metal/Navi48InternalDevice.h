@@ -218,6 +218,7 @@ N48_SHARED VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map
 N48_SHARED void n48_mem_free(N48Mem *m);
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
+N48_SHARED void n48_fence_timeout(uint64_t s);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);

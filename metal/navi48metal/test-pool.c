@@ -215,9 +215,26 @@ int main(void) {
         n48p_destroy(&p);
     }
 
+    // ---- 1b. timeout close (never permanently pin completed) --------------------------------------------------------------------
+    {
+        n48p_init(&p, 1);
+        uint64_t tsid = fill_slab(&p, 11, 0, off);
+        uint64_t a = n48p_submit(&p), b = n48p_submit(&p), c = n48p_submit(&p);
+        n48p_free_sub(&p, tsid, off[2], 256 * KIB, 10);
+        n48p_h_push(&p, 0x555, 32);
+        n48p_done(&p, b); n48p_done(&p, c);
+        CHECK("timeout: pending serial 1 pins completed at 0", p.completed == 0 && n48p_h_pop(&p) == 0 && n48p_waiting(&p) == 1, "completed %llu waiting %zu", (unsigned long long)p.completed, n48p_waiting(&p));
+        n48p_timeout_close(&p, a);
+        CHECK("timeout: n48p_timeout_close unpins completed to submitted and increments counter", p.completed == 3 && p.timeoutCloses == 1 && p.npend == 0, "completed %llu timeoutCloses %llu", (unsigned long long)p.completed, (unsigned long long)p.timeoutCloses);
+        n48p_timeout_close(&p, a);
+        CHECK("timeout: n48p_timeout_close is idempotent", p.completed == 3 && p.timeoutCloses == 1, "timeoutCloses %llu", (unsigned long long)p.timeoutCloses);
+        CHECK("timeout: deferred sub-allocation and handle FIFO resume immediately", n48p_alloc(&p, 11, 256 * KIB, 256, 20, &r) == N48P_R_SUB && r.off == off[2] && n48p_h_pop(&p) == 0x555, "reused off %llu", (unsigned long long)r.off);
+        n48p_destroy(&p);
+    }
+
     // ---- stats line -----------------------------------------------------------------------------------------------------------
     n48p_init(&p, 1); fill_slab(&p, 7, 0, off); char line[512]; n48p_fmt(&p, line, sizeof line);
-    CHECK("stats: the T1 line names slabs per key, live sub-allocations, recycle, descriptor pools, deferred, avoided", strstr(line, "slabs(key:n)=[7:1]") && strstr(line, "live_sub=16") && strstr(line, "kernel_allocs_avoided="), "%s", line);
+    CHECK("stats: the T1 line names slabs per key, live sub-allocations, recycle, descriptor pools, deferred, avoided", strstr(line, "slabs(key:n)=[7:1]") && strstr(line, "live_sub=16") && strstr(line, "kernel_allocs_avoided=") && strstr(line, "timeout_closes="), "%s", line);
     n48p_destroy(&p);
     printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
     return fails != 0;
