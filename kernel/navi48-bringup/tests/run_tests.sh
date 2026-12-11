@@ -89,6 +89,7 @@ TESTS=(
   "tests/dp4k/dyn_profile_test.cpp|DP4K"
   "tests/dp4k/dp4k_pure_test.cpp|DISPLAY"
   "tests/dp4k/vrr_p275mv_test.cpp|"
+  "tests/dp4k/smu_tier2_policy_test.cpp|"
   "tests/dp4k/dp_mode2_test.cpp|"
 )
 

@@ -5,7 +5,7 @@ namespace n48sharedpolicy {
 // This is NOT thermal admission. The sender must also hold current board,
 // memory/clock ownership, complete boot capabilities and the thermal gate.
 inline uint32_t allow(uint32_t level,uint32_t msg,uint32_t param,uint32_t maxDisp,uint32_t maxDpp,
-                      bool currentTables,uint32_t firmware,uint32_t driverIf){
+                      bool currentTables,uint32_t firmware,uint32_t driverIf,bool tier2=false){
  using namespace n48dal;
  if(level!=1)return kRefLevel;
  if(!currentTables||!maxDisp||!maxDpp)return kRefNoMax;
@@ -14,6 +14,10 @@ inline uint32_t allow(uint32_t level,uint32_t msg,uint32_t param,uint32_t maxDis
  if(msg==kMsgReturnHardMinStatus)return param==0?kAllow:kRefParam;
  if(msg!=kMsgSetHardMinByFreq)return kRefMsg;
  const auto clock=param>>16,mhz=param&65535u;
- return (clock==kClkDispclk||clock==kClkDppclk)&&(mhz==600||mhz==720)?kAllow:kRefParam;
+ if(clock!=kClkDispclk&&clock!=kClkDppclk)return kRefParam;
+ if(mhz==600||mhz==720)return kAllow;
+ if(tier2&&mhz==750)return (maxDisp>=750&&maxDpp>=750)?kAllow:kRefAboveMax;
+ if(tier2&&mhz==782)return (maxDisp>=783&&maxDpp>=783)?kAllow:kRefAboveMax;
+ return kRefParam;
 }
 }

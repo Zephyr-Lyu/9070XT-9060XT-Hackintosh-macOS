@@ -44,6 +44,7 @@ struct Plan {
     bool dcf750 = false;   // E2 opt-in: DCF may read 750000 (PMFW rounding of the 720 floor)
     bool roundedDisplay = false; // accept only observed 720/750 MHz, separately per domain
     bool noSecondary = false;    // roadmap-4k160 852 (H2): no second display: hdmiMask must be 0 (otherwise exactly one HDMI pipe)
+    uint32_t floorMhz = 0;       // 0 = legacy 720 MHz; explicit Tier 2 opt-in: 750 or 782 MHz
 };
 struct Write { bool attempted = false, ack = false, complete = false; uint32_t rawReply = 0; };
 struct Io {
@@ -83,12 +84,17 @@ inline bool valid(const Io &i) {
     return i.guard && i.now && i.snapshot && i.floor && i.dto && i.measured60_165 && i.retainFault;
 }
 inline unsigned bits(uint32_t x) { unsigned n = 0; for (; x; x &= x - 1) ++n; return n; }
+inline uint32_t floorTargetKHz(uint32_t floorMhz) {
+    return floorMhz == 782u ? 782608u : floorMhz == 750u ? 750000u : 720000u;
+}
 inline bool valid(const Plan &p) {
+    if (p.floorMhz != 0u && p.floorMhz != 720u && p.floorMhz != 750u && p.floorMhz != 782u) return false;
+    const uint32_t maxReq = floorTargetKHz(p.floorMhz);
     if (!p.ownerMask || (p.ownerMask & ~15u) || bits(p.mainMask) != 2 || (p.noSecondary ? p.hdmiMask != 0u : bits(p.hdmiMask) != 1) ||
         (p.mainMask & p.hdmiMask) || ((p.mainMask | p.hdmiMask) & ~p.ownerMask)) return false;
     for (unsigned n = 0; n < Pipes; ++n) {
         const uint32_t bit = 1u << n, r = p.requiredKHz[n];
-        if (r && (!(p.ownerMask & bit) || r < 1000 || r > 720000)) return false;
+        if (r && (!(p.ownerMask & bit) || r < 1000 || r > maxReq)) return false;
         if ((p.mainMask & bit) && r < 705882) return false;
         if ((p.hdmiMask & bit) && r < 392470) return false;
     }
@@ -98,7 +104,18 @@ inline bool valid(const Plan &p) {
 // 620689 kHz (DID 29), exactly as it rounds 720 to 750 (DID 24). Either value is
 // an accepted "returned" floor; both are >= the boot 600000 kHz (DID 30).
 inline bool restKHz(uint32_t k){return k==600000||k==620689;}
-inline uint32_t gridDid(uint32_t k){return k==600000?30u:k==620689?29u:k==720000?25u:24u;}
+inline bool gridKHz(uint32_t k){return restKHz(k)||k==720000||k==750000||k==782608||k==818181;}
+inline uint32_t gridDid(uint32_t k){return k==600000?30u:k==620689?29u:k==720000?25u:k==750000?24u:k==782608?23u:k==818181?22u:0u;}
+inline bool floorActualOk(uint32_t mhz,uint32_t actual){
+    if(mhz==600u)return restKHz(actual);
+    if(mhz==720u)return actual==720000u||actual==750000u;
+    if(mhz==750u)return actual==750000u||actual==782608u;
+    if(mhz==782u)return actual==782608u||actual==818181u;
+    return false;
+}
+inline bool floorRoundedUp(uint32_t mhz,uint32_t actual){
+    return (mhz==720u&&actual==750000u)||(mhz==750u&&actual==782608u)||(mhz==782u&&actual==818181u);
+}
 // VCN50-BEGIN
 inline bool clocks(const Snapshot &s, uint32_t disp, uint32_t dpp, bool dcf750 = false, bool vcnWindow = false) {
 #if 0
@@ -110,7 +127,7 @@ inline bool clocks(const Snapshot &s, uint32_t disp, uint32_t dpp, bool dcf750 =
     const auto &c = s.clock;
     return c.ok && c.dentAgree && c.chgDone && c.vcoKhz == 4500000 &&
         c.dispKhz == disp && c.dppKhz == dpp &&
-        (restKHz(disp)||disp==720000||disp==750000) && (restKHz(dpp)||dpp==720000||dpp==750000) &&
+        gridKHz(disp) && gridKHz(dpp) &&
         c.dispDid == gridDid(disp) && c.dppDid == gridDid(dpp) &&
         s.dprefKHz == 720000 && s.dtbKHz == 720000 &&
 // VCN50-BEGIN
@@ -129,7 +146,7 @@ inline bool retainedClocks(const Snapshot&s,uint32_t disp,uint32_t dpp,uint32_t 
  const auto&c=s.clock;
  return c.ok&&c.dentAgree&&c.chgDone&&c.vcoKhz==4500000&&
   c.dispKhz==disp&&c.dppKhz==dpp&&
-  (restKHz(disp)||disp==720000||disp==750000)&&(restKHz(dpp)||dpp==720000||dpp==750000)&&
+  gridKHz(disp)&&gridKHz(dpp)&&
   c.dispDid==gridDid(disp)&&c.dppDid==gridDid(dpp)&&s.dprefKHz==720000&&s.dtbKHz==720000&&
   n48vcn56::khz(s.dcfKHz,steady,window);
 }
@@ -260,14 +277,14 @@ class Controller {
         const uint32_t nextDpp=domain==Domain::Dpp?actual:dppKHz;
         // The reply is kHz on this IF33 firmware. It must agree with BOTH
         // DFS/DENTIST reads; neither a response nor a target substitutes for it.
-        if((mhz==600?!restKHz(actual):(actual!=720000&&actual!=750000))||
+        if(!floorActualOk(mhz,actual)||
            w.rawReply!=actual||!restClocks(s,nextDisp,nextDpp,dcf750)||s.knownMask!=15||
            s.enabledMask!=expected.enabledMask)return fail(Fault::Snapshot);
         for(unsigned n=0;n<Pipes;n++)if(s.dto[n]!=expected.dto[n])return fail(Fault::Snapshot);
         dispKHz=nextDisp;dppKHz=nextDpp;prefixKnown=true;dentSeen(s);
         if(result.state==State::Raising){
             if(domain==Domain::Disp)result.raisedDispKHz=actual;else result.raisedDppKHz=actual;
-            if(actual==750000&&!activePlan.roundedDisplay)return fail(Fault::Snapshot,true);
+            if(floorRoundedUp(mhz,actual)&&!activePlan.roundedDisplay)return fail(Fault::Snapshot,true);
         }
         return true;
     }
@@ -306,8 +323,9 @@ class Controller {
         // Restore the original ratios while the reference is still high.
         // Lowering DPP first with the new smaller ratios could underclock HDMI.
         for(unsigned n=0;n<Pipes;n++)if(!setDto(n,saved.dto[n]))return false;
-        if(!rest(dppKHz)&&!setFloor(Domain::Dpp,600))return false;
-        if(!rest(dispKHz)&&!setFloor(Domain::Disp,600))return false;
+        const uint32_t restMhz=extFloor?720u:600u;
+        if(!rest(dppKHz)&&!setFloor(Domain::Dpp,restMhz))return false;
+        if(!rest(dispKHz)&&!setFloor(Domain::Disp,restMhz))return false;
         result.restDispKHz=dispKHz;result.restDppKHz=dppKHz;
         return rested();
     }
@@ -502,9 +520,12 @@ public:
         expected = saved;
         prefixKnown=true;
         targetEnabledMask = saved.enabledMask | plan.mainMask;
-        // validate all pipe ratios before writing; from external floors the reference is already there and can only stay or rise
-        if(!planDtos(extFloor?baseDppKHz:720000))return false;
-        if (!setFloor(Domain::Disp,720) || !setFloor(Domain::Dpp,720)) return false;
+        const uint32_t reqMhz=plan.floorMhz?plan.floorMhz:720u;
+        const uint32_t reqKHz=floorTargetKHz(reqMhz);
+        const uint32_t planRef=(extFloor&&baseDppKHz>reqKHz)?baseDppKHz:reqKHz;
+        // validate all pipe ratios before writing; from external floors the reference can stay or rise
+        if(!planDtos(planRef))return false;
+        if (!setFloor(Domain::Disp,reqMhz) || !setFloor(Domain::Dpp,reqMhz)) return false;
         if(!planDtos(dppKHz))return false; // use the measured DPP reference, not DISP
         for (unsigned n = 0; n < Pipes; ++n)
             if (!setDto(n, planned[n])) return false;

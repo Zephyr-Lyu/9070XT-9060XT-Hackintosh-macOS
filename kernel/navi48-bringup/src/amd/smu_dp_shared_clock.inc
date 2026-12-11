@@ -10,6 +10,9 @@ struct SharedClockAdapter {
     static bool basic(void *p, const n48shared::Lease &l) {
         auto &a = *static_cast<SharedClockAdapter *>(p);
         const auto &b = a.binding;
+        const uint32_t needFloor = b.plan.floorMhz >= 782u ? 783u :
+                                   b.plan.floorMhz >= 750u ? 750u :
+                                   (b.plan.roundedDisplay ? 750u : 720u);
         return a.dev && now_us()<a.deadline && l.token == b.lease.token && l.generation == b.lease.generation &&
             l.epoch == b.lease.epoch && l.epoch == gDpMemory.capabilityEpoch &&
             __atomic_load_n(&gDpClockOperation, __ATOMIC_ACQUIRE) == kDpClockWriter &&
@@ -17,8 +20,9 @@ struct SharedClockAdapter {
             __atomic_load_n(&gDpMemoryOwner, __ATOMIC_ACQUIRE) == l.token &&
             native_gate_ok() && dal_gated_level() == 1 && !gDal.latch.stopped &&
             dp_memory_held(l.token) && dp_clock_tables(l.token) &&
-            gDpMemory.disp.mhz[gDpMemory.disp.count-1] >= (b.plan.roundedDisplay?750u:720u) &&
-            gDpMemory.dpp.mhz[gDpMemory.dpp.count-1] >= (b.plan.roundedDisplay?750u:720u) &&
+            (!b.plan.floorMhz || b.plan.floorMhz == 720u || dal_dp4k_tier2_armed()) &&
+            gDpMemory.disp.mhz[gDpMemory.disp.count-1] >= needFloor &&
+            gDpMemory.dpp.mhz[gDpMemory.dpp.count-1] >= needFloor &&
             gDpMemory.u.count && gDpMemory.u.count <= n48dpmem::MaxLevels &&
             gDpMemory.u.mhz[gDpMemory.u.count-1] >= 1258;
     }
@@ -54,7 +58,8 @@ struct SharedClockAdapter {
     }
     static bool floor(void *p,n48shared::Domain domain,uint32_t mhz,uint64_t end,n48shared::Write *out) {
         auto &a = *static_cast<SharedClockAdapter *>(p); *out={};
-        if (!owns(p) || now_us()>=end || (mhz!=600 && mhz!=720)) return false;
+        const bool mhzOk = (mhz==600 || mhz==720) || (dal_dp4k_tier2_armed() && (mhz==750 || mhz==782));
+        if (!owns(p) || now_us()>=end || !mhzOk) return false;
         const auto clock = static_cast<uint32_t>(domain);
         if(clock!=kClkDispclk && clock!=kClkDppclk)return false;
         SmuSeq sequence; if(!sequence.held || !owns(p))return false;
@@ -111,6 +116,11 @@ static bool dp_shared_thermal_return(uint32_t token) {
         (gSharedClock.control.report().state==n48shared::State::Returning||
          gSharedClock.control.report().state==n48shared::State::Cancelling);
 }
+static bool dp_shared_thermal_return_param(uint32_t token,uint32_t param) {
+    const uint32_t mhz=param&65535u;
+    const uint32_t retMhz=gSharedClock.control.external_floor()?720u:600u;
+    return mhz==retMhz&&dp_shared_thermal_return(token);
+}
 static bool dp_shared_clock_applies(uint32_t token) {
     return gSharedClock.dev && token && token==gSharedClock.binding.lease.token &&
         gSharedClock.control.report().state==n48shared::State::Held;
@@ -144,6 +154,14 @@ static bool dp_shared_clock_verify_held() {
         return dp_clock_health_fault(n48dpclock::Readback);
     return dp_shared_read_guard(nullptr);
 }
+}
+static volatile uint32_t gDp4kTier2 = 0;
+void dal_dp4k_set_tier2(bool on) { __atomic_store_n(&gDp4kTier2, on ? 1u : 0u, __ATOMIC_RELEASE); }
+bool dal_dp4k_tier2_armed() {
+    if (__atomic_load_n(&gDp4kTier2, __ATOMIC_ACQUIRE) != 0u) return true;
+    uint32_t v=0, safe=0;
+    return !PE_parse_boot_argn("-x",&safe,sizeof(safe)) &&
+           PE_parse_boot_argn("navi48-dp4k",&v,sizeof(v)) && v==2u;
 }
 bool dal_dp_shared_clock_prepare(DeviceContext &dev,const DpSharedClockBinding &b,
                                  n48shared::Report *out,uint64_t end) {

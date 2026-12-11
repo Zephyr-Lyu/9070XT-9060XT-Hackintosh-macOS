@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-210 names: 17 settings, 22 named in the notes, 171 for development.
+211 names: 17 settings, 22 named in the notes, 172 for development.
 
 ## Settings (17): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -64,7 +64,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (171): no user document
+## Development (172): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -103,6 +103,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-dp2idle` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-dp2liveoff` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-dp2sizes` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-dp4k` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dp_shared_clock.inc` |  |
 | `navi48-dpvbl` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scan.inc` |  |
 | `navi48-early-dal` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/kernel_capture_adapter.inc`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` (+1) | installer/defaults |
 | `navi48-early-uclk` | boot-arg |  | `kernel/navi48-bringup/src/amd/kernel_capture_adapter.inc`, `kernel/navi48-bringup/src/amd/smu_early_uclk.inc` | installer/defaults |
