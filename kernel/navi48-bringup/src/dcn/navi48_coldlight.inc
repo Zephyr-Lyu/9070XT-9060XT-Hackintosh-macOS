@@ -32,6 +32,7 @@ Exec *gX;      // single flight: the late start runs once
 // no step takes a word from it but the global timer, the console surface and the idle pipes' words: the plan's own values (Linux's for
 // 3840x2160) everywhere else. And the plan for DIG2, which nothing recorded: the DIG1 plan through the connector exchange (p = 2).
 bool gPlanOnly = false;
+const dcn41_dp_promote60_overlay *gPromote60 = nullptr;   // dp4k same-connector 4K60 promote overlay
 Step *gDig2 = nullptr;
 const Step *planFor(uint32_t conn) {
     if (conn == 0u) return n48coldplan::kPipe0Dig0;
@@ -205,6 +206,22 @@ bool run(Exec &x, const Step *s, uint32_t from, uint32_t to, bool init, const ch
         if (reg && a >= gDcn.dev->rmmioSize / 4) { st.failStep = (int32_t)i; st.failOp = e.op; st.failReg = a; return false; }
         if (!alive(*x.c)) { st.failStep = (int32_t)i; st.failOp = '!'; return false; }
         st.run++;
+        if (gPromote60 && !init && reg) {
+            if (e.op == 'M' && e.arg < 4u) { W32(a, gPromote60->msa[e.arg]); st.writes++; continue; }
+            if (e.op == 'W' || e.op == 'K' || e.op == 'X' || e.op == 'Y' || e.op == 'U') {
+                const bool skipZeroVmm = (e.seg == 2u && (e.off == 0x1b30u || e.off == 0x1b31u) && e.value == 0u);
+                uint32_t pv = 0;
+                if (!skipZeroVmm && dcn41_dp_promote60_lookup(gPromote60, e.seg, e.off, e.mask, &pv)) {
+                    if (e.op == 'U' || e.op == 'Y') {
+                        const uint32_t cur = R32(a);
+                        if (cur == 0xffffffffu) { st.failStep = (int32_t)i; st.failOp = e.op; st.failReg = a; st.failGot = cur; return false; }
+                        W32(a, (cur & ~e.mask) | (pv & e.mask));
+                    } else W32(a, pv);
+                    st.writes++;
+                    continue;
+                }
+            }
+        }
         if (x.foreign && foreignStep(x, e, a)) continue;      // 0.1.152
         switch (e.op) {
         case '1': case '2': case '3': case 'O': break;
@@ -337,7 +354,7 @@ uint32_t coldLightRun(uint32_t level, char *note, size_t cap) {
     memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep); bzero(x, sizeof *x);
     c->r = rep; c->start = us_now(); c->deadline = c->start + 8000000ull; c->faulted = false;
     x->c = c; x->r = rr; x->conn = conn; x->st.failStep = -1; gX = x;
-    x->pixKhz = kPlanPixKhz; x->dpgDim = (3840u << 16) | 2160u;
+    x->pixKhz = gPromote60 ? gPromote60->pixel_khz : kPlanPixKhz; x->dpgDim = (3840u << 16) | 2160u;
     if (!gPlanOnly && dpMainForeign()) {      // The monitor's own boot mode (NVRAM navi48-s3foreign=1 armed this resume)
         Edid::DetailedTiming bt{}; uint32_t lk = 0, ln = 0;
         if (!mainS3BootTiming(bt, lk, ln)) { gX = nullptr; IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1); IODelete(x, Exec, 1); return say(6, "foreign main display without a boot timing from the rate engine: not lit"); }
@@ -637,4 +654,41 @@ uint32_t roleSwapLight(uint32_t from, uint32_t to, char *note, size_t cap) {
     gPlanOnly = false;
     if (crc) return say(20 + crc, "the cold light of the 4K on connector %u stopped (code %u): %s", to, crc, cnote);
     return say(0, "the 4K on connector %u is lit on pipe 0 (the firmware's display on connector %u is off): %s", to, from, cnote);
+}
+
+// Same-connector 4K60 promote for non-reference 4K DSC monitors whose GOP booted at a lower resolution (e.g. 1024x768).
+uint32_t promote4kLight(uint32_t conn, const dcn41_dp_promote60_overlay &ov60, char *note, size_t cap) {
+    using namespace dp2e; using namespace dp2e::cold;
+    if (note && cap) note[0] = 0;
+    auto say = [&](uint32_t rc, const char *fmt, ...) -> uint32_t {
+        if (note && cap) { va_list ap; va_start(ap, fmt); vsnprintf(note, cap, fmt, ap); va_end(ap); N48LOG("dp4k promote light: %s", note); }
+        return rc;
+    };
+    if (conn >= n48port::kDpConnectors || !ov60.valid) return say(1, "invalid connector %u or overlay", conn);
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE) || gDcn.seg[1] == 0u || gDcn.seg[2] == 0u)
+        return say(2, "the display layer is not armed");
+    const Regs ro = regs(conn);
+    const uint32_t otgA = A(2, 0x1b43u);
+    U32(A(2, ro.kVidStream), 1u, 0u);
+    uint32_t t = 0; for (; t < 50u && (R32(A(2, ro.kVidStream)) & 0x10000u); t++) IOSleep(1);
+    U32(A(2, ro.kFeEn), 1u, 0u);
+    Ctx *c = IONew(Ctx, 1); Navi48Dp2Report *rep = IONew(Navi48Dp2Report, 1);
+    if (!c || !rep) { if (c) IODelete(c, Ctx, 1); if (rep) IODelete(rep, Navi48Dp2Report, 1); return say(5, "out of memory"); }
+    memset((void *)c, 0, sizeof(*c)); bzero(rep, sizeof *rep);
+    c->r = rep; c->start = us_now(); c->deadline = c->start + 2000000ull; c->faulted = false;
+    dcn41_dmub_cmd cmd; dcn41_dmub_build_transmitter_control_raw(&cmd, (uint8_t)conn, 0, 0, 0, 0, (uint8_t)(conn + 1u), 0, 0x13, 0xf4, 0);
+    (void)send(*c, cmd, 241);
+    IODelete(c, Ctx, 1); IODelete(rep, Navi48Dp2Report, 1);
+    if (R32(A(2, ro.kBeEn)) & 1u) U32(A(2, ro.kBeEn), 1u, 0u);
+    U32(otgA, 1u, 0u);
+    for (t = 0; t < 100u && (R32(otgA) & 0x00010001u); t++) IOSleep(1);
+    if (R32(otgA) & 0x00010001u) return say(10, "OTG0 did not stop (0x%08x)", R32(otgA));
+    static char cnote[420]; cnote[0] = 0;
+    gPlanOnly = true;
+    gPromote60 = &ov60;
+    const uint32_t crc = coldLightRun(6u, cnote, sizeof cnote);
+    gPromote60 = nullptr;
+    gPlanOnly = false;
+    if (crc) return say(20u + crc, "coldLightRun failed on connector %u (rc %u): %s", conn, crc, cnote);
+    return say(0, "4K60 lit on connector %u (%ux%u @ %u kHz): %s", conn, (unsigned)ov60.htotal_m1 + 1u, (unsigned)ov60.vtotal_m1 + 1u, ov60.pixel_khz, cnote);
 }

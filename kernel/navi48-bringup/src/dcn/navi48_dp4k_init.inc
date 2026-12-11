@@ -123,6 +123,122 @@ bool dp4kOtgActive4k() {
     return dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) == DCN41_OK && en && aw == 3840u && ah == 2160u;
 }
 
+bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len) {
+    if (dp4kLevel() < 1u || !dpMainForeign() || !edid || len < 128u) return false;
+    if (amdgpu::card_profile_for_device(0x7550) != &amdgpu::card()) return false;
+    bool en = false; uint32_t aw = 0, ah = 0;
+    if (dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) != DCN41_OK || !en) return false;
+    if (aw == 3840u && ah == 2160u) return false;
+    Edid::DetailedTiming boot60{};
+    return n48dp4k::find_4k60_base(edid, len, boot60);
+}
+
+uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap) {
+    if (note && cap) note[0] = 0;
+    auto say = [&](uint32_t rc, const char *fmt, ...) -> uint32_t {
+        if (note && cap) {
+            va_list ap; va_start(ap, fmt); vsnprintf(note, cap, fmt, ap); va_end(ap);
+            N48LOG("dp4k promote: %s", note);
+        }
+        return rc;
+    };
+    if (dp4kLevel() < 1u) return say(1, "navi48-dp4k is off");
+    if (!dpMainForeign()) return say(2, "reference monitor active");
+    if (amdgpu::card_profile_for_device(0x7550) != &amdgpu::card()) return say(3, "not Navi 48");
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return say(4, "display layer not armed");
+    Edid::DetailedTiming boot60{};
+    if (!n48dp4k::find_4k60_base(edid, len, boot60)) return say(5, "no 4K60 base timing in EDID");
+    n48dplt::Waits waits{}; n48dp4k::RxCheck rxChk = n48dp4k::RxCheck::SinkCaps;
+    if (!dp4kProbeSink(1097750u, waits, &rxChk)) return say(6, "sink is not a DP 1.4 HBR3+FEC+DSC 8-slice receiver (rc %u)", (unsigned)rxChk);
+
+    // Ensure DAL DMUB is loaded and running before raising clocks / lighting 4K60.
+    if (dmubMode() != n48dmubmode::Dal) {
+        Navi48DmubPspReport d2{};
+        if (!navi48_dmub_psp_load(1u, NAVI48_DMUB_PSP_LOAD_MAGIC, &d2) || d2.rc != 0u)
+            return say(7, "DAL DMUB load failed (rc %u stage %u)", d2.rc, d2.stage);
+        Navi48DmubBootReport d3{};
+        if (!navi48_dmub_boot(1u, NAVI48_DMUB_BOOT_MAGIC, &d3) || d3.rc != 0u)
+            return say(8, "DAL DMUB boot failed (rc %u stage %u)", d3.rc, d3.stage);
+    }
+
+    // Query DML 2.1 minimum clocks for single-pipe 4K60 (8 bpc, HBR2 x4 matching dp2e::plan, 192 KiB DET).
+    n48dml_out *dmlOut = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
+    dcn41_dp_promote60_overlay *ov60 = (dcn41_dp_promote60_overlay *)IOMalloc(sizeof(dcn41_dp_promote60_overlay));
+    if (!dmlOut || !ov60) {
+        if (dmlOut) IOFree(dmlOut, sizeof(n48dml_out));
+        if (ov60) IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+        return say(10, "out of memory");
+    }
+    bzero(dmlOut, sizeof(*dmlOut)); bzero(ov60, sizeof(*ov60));
+    const n48dml_stream s0{ boot60.hActive, boot60.vActive, boot60.hTotal(), boot60.vTotal(),
+                            boot60.hSyncOffset, boot60.vSyncOffset, boot60.hSyncWidth, boot60.pixelClockKHz,
+                            1u, 0u, 0u, 8u, 2u };
+    const n48dml_clocks cMin{ 0u, { 0u, 0u }, { 192u, 0u } };
+    const n48dml_mem mem{ dp2e::dml_alloc, dp2e::dml_release };
+    const int minRc = n48dml_run(&s0, 1u, &cMin, &mem, dmlOut);
+    const uint32_t needDisp = (minRc == N48DML_OK && dmlOut->supported) ? dmlOut->dispclk_khz : 0u;
+    const uint32_t needDpp = (minRc == N48DML_OK && dmlOut->supported) ? dmlOut->stream[0].dppclk_khz : 0u;
+    if (!needDisp || !needDpp || needDisp > 750000u || needDpp > 750000u) {
+        IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+        return say(11, "DML min clocks unsupported for 4K60 %ux%u @ %u kHz (rc %d disp %u dpp %u)",
+                   boot60.hTotal(), boot60.vTotal(), boot60.pixelClockKHz, minRc, needDisp, needDpp);
+    }
+
+    // Ensure DISPCLK/DPPCLK meet DML min: try 600 MHz rest floor first (PMFW often rounds to 620.689 MHz);
+    // escalate to foreignClockRun (720 -> 750 MHz) if live clocks remain below DML min.
+    uint32_t liveDisp = 0u, liveDpp = 0u;
+    if (!dpForeignHold(nullptr, nullptr, nullptr)) {
+        char cnote[320]; cnote[0] = 0;
+        const uint32_t crc = roleSwapClocks(cnote, sizeof(cnote));
+        if (crc != 0u) {
+            IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+            return say(9, "600 MHz rest floor failed (rc %u): %s", crc, cnote);
+        }
+    }
+    (void)mainClocks(liveDisp, liveDpp);
+    if ((liveDisp < needDisp || liveDpp < needDpp) && !dpForeignHold(nullptr, nullptr, nullptr)) {
+        char fc[224]; fc[0] = 0;
+        const uint32_t frc = foreignClockRun(false, fc, sizeof(fc));
+        N48LOG("dp4k promote: escalating rest clocks (%u/%u < %u/%u kHz) via foreignClockRun rc %u: %s",
+               liveDisp, liveDpp, needDisp, needDpp, frc, fc);
+        if (frc != 0u) {
+            IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+            return say(9, "foreign clock 720 MHz escalation failed (rc %u): %s", frc, fc);
+        }
+        (void)mainClocks(liveDisp, liveDpp);
+    }
+    if (liveDisp < needDisp || liveDpp < needDpp) {
+        IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+        return say(9, "live clocks %u/%u kHz below 4K60 DML min %u/%u kHz", liveDisp, liveDpp, needDisp, needDpp);
+    }
+
+    bzero(dmlOut, sizeof(*dmlOut));
+    const n48dml_clocks clk{ liveDisp, { liveDpp, 0u }, { 192u, 0u } };
+    const dcn41_dp_dyn_timing dt = n48dp4k::to_dyn_timing(boot60);
+    const int dmlRc = n48dml_run(&s0, 1u, &clk, &mem, dmlOut);
+    const bool built = (dmlRc == N48DML_OK) && dcn41_dp_promote60_build(&dt, dmlOut, ov60);
+    IOFree(dmlOut, sizeof(n48dml_out));
+    if (!built) {
+        IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+        return say(11, "DML/overlay failed for 4K60 %ux%u @ %u kHz at %u/%u kHz (dml rc %d)",
+                   boot60.hTotal(), boot60.vTotal(), boot60.pixelClockKHz, liveDisp, liveDpp, dmlRc);
+    }
+
+    const uint32_t conn = dp2e::main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    dcn41_dp_set_boot_timing(boot60.hTotal() - 1u, boot60.vTotal() - 1u);
+    static char lnote[480]; lnote[0] = 0;
+    const uint32_t lrc = promote4kLight(conn, *ov60, lnote, sizeof(lnote));
+    IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+    if (lrc != 0u) {
+        dcn41_dp_set_boot_timing(0u, 0u);
+        return say(20u + lrc, "promote4kLight failed on connector %u (rc %u): %s", conn, lrc, lnote);
+    }
+    roleSwapRoundPrep();
+    const uint32_t g = coldLightGoldenRetake();
+    gDp4kPromoted = 1u;
+    return say(0, "promoted connector %u to 4K60 %ux%u @ %u kHz (golden %u): %s", conn, boot60.hTotal(), boot60.vTotal(), boot60.pixelClockKHz, g, lnote);
+}
+
 uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
     const uint32_t tier = dp4kLevel();
     if (tier == 0u || !dpMainForeign() || dp4kActive()) return 1u;

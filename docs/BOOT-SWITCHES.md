@@ -24,7 +24,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-d2bars` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` |  |
 | `navi48-d2freeze` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scanx.inc` |  |
 | `navi48-dp2hidpi` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-dp4k` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dp_shared_clock.inc`, `kernel/navi48-bringup/src/dcn/navi48_dp4k_state.inc` |  |
+| `navi48-dp4k` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp`, `kernel/navi48-bringup/src/amd/smu_dp_shared_clock.inc` (+1) |  |
 | `navi48-foreign-clk` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign-pref` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |

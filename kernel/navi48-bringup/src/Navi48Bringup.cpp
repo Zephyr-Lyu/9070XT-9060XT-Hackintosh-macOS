@@ -49,6 +49,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "Navi48NativeClient.hpp"   // (native S1c) the N48N user client
 #include "Navi48UserClient.hpp"
 #include "dcn/navi48_dcn.hpp"
+#include "dcn/navi48_dp4k_pure.h"
 #include "dcn/navi48_dp2_engine_rows_pure.h"   // option 4, stage 5: n48e2r::boot (the 4K as the second display)
 #include "dcn/navi48_hdmic_why.h"   // The HdmiC adoption (NVRAM navi48-n44hdmirates)
 // HDMI40-BEGIN
@@ -299,7 +300,9 @@ bool Navi48Bringup::mapVramAperture() {
 // The plan again, now that the console is located: judges the console against vramLimit and fixes bar0Limit (what buildDeviceContext hands the allocator as dev.vramLimit).
 bool Navi48Bringup::finishVramPlan() {
 	n48rebar::PlanIn pin = bar0Plan;
-	if (bootFbOff != ~0ULL) { pin.consoleOff = bootFbOff; pin.consoleLen = bootFbLen; }
+	const uint64_t effFbLen = n48dp4k::effective_console_len(bootFbOff, bootFbLen, n48dcn::dp4kLevel(),
+	                                                         amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(), bar0Size);
+	if (bootFbOff != ~0ULL) { pin.consoleOff = bootFbOff; pin.consoleLen = effFbLen; }
 	const n48rebar::PlanOut pl = n48rebar::plan_bar0(pin);
 	if (!pl.ok || pl.mapLen != bar0Size) {
 		N48LOG("vram: BAR0 plan with the console: REFUSED (%s; planned map %llu MiB, mapped %zu MiB)", n48rebar::reason_name(pl.reason), (unsigned long long)(pl.mapLen >> 20), bar0Size >> 20);
@@ -490,20 +493,43 @@ bool Navi48Bringup::captureBootFramebuffer() {
 	return true;
 }
 
+bool Navi48Bringup::refreshResizedConsole() {
+	IOPlatformExpert *platform = getPlatform();
+	PE_Video video {};
+	if (!platform || platform->getConsoleInfo(&video) != kIOReturnSuccess) return false;
+	const uint64_t phys = static_cast<uint64_t>(video.v_baseAddr) & ~0xFFFULL;
+	if (video.v_width != 3840u || video.v_height != 2160u || video.v_rowBytes != 3840u * 4u ||
+	    phys != bootFbPhys || !n48dp4k::promote_gate_ok(true, bootFbOff, vramBase)) {
+		N48LOG("vram: dp4k console refresh refused (PE_Video %lux%lu row %lu phys 0x%llx vs boot 0x%llx off 0x%llx vramBase 0x%llx)",
+		       video.v_width, video.v_height, video.v_rowBytes, phys, bootFbPhys, bootFbOff, vramBase);
+		return false;
+	}
+	bootFbLen = static_cast<uint64_t>(video.v_rowBytes) * video.v_height;
+	bootFbRow = static_cast<uint64_t>(video.v_rowBytes);
+	gN48ConsoleW = 3840u; gN48ConsoleH = 2160u;
+	setProperty("BootFB,Length", bootFbLen, 64);
+	N48LOG("vram: dp4k console geometry refreshed to 3840x2160 rowBytes %llu (%llu KiB, vramBase 0x%llx)",
+	       bootFbRow, bootFbLen >> 10, vramBase);
+	return true;
+}
+
 bool Navi48Bringup::chooseVramBase() {
+	const uint64_t effFbLen = n48dp4k::effective_console_len(bootFbOff, bootFbLen, n48dcn::dp4kLevel(),
+	                                                         amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(), bar0Size);
+	const uint64_t reserveLen = effFbLen > bootFbLen ? effFbLen + n48dp4k::kCursorBytes : bootFbLen;
 	uint64_t base;
 	if (bootFbOff != ~0ULL) {
 		// First choice: just above the console FB (1 MiB aligned). If that does
 		// not fit in the aperture (FB parked at the top), fall back to offset 0
 		// provided the whole span ends below the FB.
-		base = (bootFbOff + bootFbLen + kOneMiB - 1) & ~(kOneMiB - 1);
+		base = (bootFbOff + reserveLen + kOneMiB - 1) & ~(kOneMiB - 1);
 		if (base + kBringupSpan > bar0Size) {
 			if (kBringupSpan <= bootFbOff) {
 				N48LOG("vram: no room above the console FB; using vram+0 (FB starts at 0x%llx)", bootFbOff);
 				base = 0;
 			} else {
 				N48LOG("vram: console FB at vram+0x%llx (%llu KiB) leaves no %llu MiB window in a %zu MiB BAR0; refusing",
-				       bootFbOff, bootFbLen >> 10, kBringupSpan >> 20, bar0Size >> 20);
+				       bootFbOff, effFbLen >> 10, kBringupSpan >> 20, bar0Size >> 20);
 				return false;
 			}
 		}
@@ -516,13 +542,17 @@ bool Navi48Bringup::chooseVramBase() {
 		}
 	}
 	// Belt and braces: never overlap the console FB whatever the arithmetic said.
-	if (bootFbOff != ~0ULL && base < bootFbOff + bootFbLen && base + kBringupSpan > bootFbOff) {
+	if (bootFbOff != ~0ULL && base < bootFbOff + effFbLen && base + kBringupSpan > bootFbOff) {
 		N48LOG("vram: chosen base overlaps console FB; refusing");
 		return false;
 	}
 	vramBase = base;
+	if (effFbLen > bootFbLen)
+		N48LOG("vram: navi48-dp4k reserved 4K console footprint (%llu KiB vs boot %llu KiB) -> base 0x%llx",
+		       effFbLen >> 10, bootFbLen >> 10, vramBase);
 	N48LOG("vram: bring-up region vram+[0x%llx, 0x%llx) (%llu MiB in)", vramBase, vramBase + kBringupSpan, vramBase >> 20);
 	setProperty("Navi48,VramBaseOffset", vramBase, 64);
+	if (pciDevice) pciDevice->setProperty("Navi48,VramBaseOffset", vramBase, 64);
 	return true;
 }
 
@@ -582,8 +612,10 @@ bool Navi48Bringup::apertureCheckWindow() {
 		setProperty("Navi48,ApertureCheck", "mismatch");
 		return false;
 	}
-	if (!n48rebar::layout_ok(bootFbOff == ~0ULL ? n48rebar::kNoConsole : bootFbOff, bootFbLen, vramBase, pt, vramBase + n48rebar::kVisAllocOffset, bar0Limit)) {
-		N48LOG("vram: aperture check: vramBase %#llx, a check point or the visible pool overlaps the console [%#llx, +%#llx) or its 64 KiB cursor; refusing before any write", (unsigned long long)vramBase, (unsigned long long)bootFbOff, (unsigned long long)bootFbLen);
+	const uint64_t effFbLen = n48dp4k::effective_console_len(bootFbOff, bootFbLen, n48dcn::dp4kLevel(),
+	                                                         amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(), bar0Size);
+	if (!n48rebar::layout_ok(bootFbOff == ~0ULL ? n48rebar::kNoConsole : bootFbOff, effFbLen, vramBase, pt, vramBase + n48rebar::kVisAllocOffset, bar0Limit)) {
+		N48LOG("vram: aperture check: vramBase %#llx, a check point or the visible pool overlaps the console [%#llx, +%#llx) or its 64 KiB cursor; refusing before any write", (unsigned long long)vramBase, (unsigned long long)bootFbOff, (unsigned long long)effFbLen);
 		setProperty("Navi48,ApertureCheck", "mismatch");
 		return false;
 	}

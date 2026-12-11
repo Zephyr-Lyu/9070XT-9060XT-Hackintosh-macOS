@@ -437,7 +437,9 @@ bool mainHdrLook(uint32_t *bpc, bool *onePipe);
 uint32_t dp4kLevel();
 bool dp4kActive();
 bool dp4kPromoted();
+bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len);
 bool dp4kOtgActive4k();
+uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap);
 uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays);
 // roadmap-4k160 D4: DMUB firmware mode (dcn/navi48_dmub_mode.h). D2 sets Replaced right before the PSP
 // load; D3 sets Dal (with the inbox1 it programmed) only after QUERY_FEATURE_CAPS completed. Exclusive = gDmBusy
