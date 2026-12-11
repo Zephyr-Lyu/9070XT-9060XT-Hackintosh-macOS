@@ -64,6 +64,7 @@ TESTS=(
   "tests/vcn_hint_test.cpp|"
   "tests/vcn_hint_transport_test.cpp|"
   "tests/vcn_idle_test.cpp|"
+  "tests/vcn_recover_test.cpp|"
   "tests/ws_hifirst_test.cpp|"
   "tests/shadow_token_test.cpp|"
   "tests/appident_test.cpp|"

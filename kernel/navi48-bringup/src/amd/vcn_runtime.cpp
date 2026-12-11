@@ -280,6 +280,7 @@ static void idleTick(thread_call_param_t,thread_call_param_t) {
   }else if(service&&context&&state.powered&&!state.quarantined){
    if(n48vcn48::yieldStop(*context)){
     run(*service,*context,disc,discBytes,Op::Down,nullptr);
+    if(!state.powered)serviceDrain();
     AMDGPU_LOG("vcnrt","yield: VCN powered %s after the display-change request",state.powered?"STILL UP (down refused)":"down");
    }else AMDGPU_LOG("vcnrt","yield: the ring could not be stopped now (PSP busy or uncertain); %s",n48vcn48::faulted()?"quarantine path":"retrying");
    if(state.powered&&!state.quarantined){armTimerRetry();leave();return;}
@@ -295,6 +296,7 @@ static void idleTick(thread_call_param_t,thread_call_param_t) {
 #endif
 // VCN48-END
   run(*service,*context,disc,discBytes,Op::IdleDown,nullptr);
+  if(!state.powered)serviceDrain();
   // No firmware retries: a busy shared lock may be tried for at most one
   // second; a sent/failed request already quarantined the state machine.
   if(idleOverdue(state,nowUs())){   // kIdleUs + kIdleLateUs (was the literal 11 s beside a 10 s idle time)
