@@ -17,8 +17,8 @@ that stops half way puts `config.plist` back by itself and says so (before, the 
 half-installed driver stayed in the boot config); the copy of `config.plist` is made before anything else; a kext is swapped on
 the EFI only after its new copy is complete; Uninstall keeps the `config.plist` you had beside the restored one; a package without
 its file list, or with an application the list does not name, is refused. **Services:** the encoder key file counts only when root
-made it. **Checks:** the RDNA4FB host tests (12 files that no runner ran; one was out of date) now run with `make test`;
-`make lint` fails when a kext's source changed since the last release but its version did not.
+made it. **Checks:** the RDNA4FB host tests (12 files that no runner ran; one was out of date) now run with `make test`; CI builds
+both kernel extensions; `make lint` fails when a kext's source changed since the last release but its version did not.
 What is still open is listed in [SECURITY.md](SECURITY.md).
 
 ## 0.1.6 (2026-12-11)
