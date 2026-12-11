@@ -110,6 +110,7 @@
         // Metal 52 END fs_set
         fsp = n48_spv_set(fsd, 1);   // fragment descriptors live in set 1 (binding-model comment above)
         rv = calloc(1, sizeof *rv); rf = calloc(1, sizeof *rf);
+        if (!rv || !rf) { free(rv); free(rf); if (err) *err = n48_err(51, @"no memory for the SPIR-V reflection"); return nil; }
         BOOL bad = NO;
         if (n48s_parse(vsd.bytes, vsd.length / 4, &mv, why, sizeof why) || !mv.has_ep || mv.ep_model != 0 || n48s_reflect(&mv, 0, rv)) {
             if (err) *err = n48_err(51, [NSString stringWithFormat:@"vertex SPIR-V reflection: %s", why[0] ? why : rv->why[0] ? rv->why : "no/wrong entry point"]); bad = YES; }
@@ -744,9 +745,9 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
         if (err) *err = n48_err(62, [NSString stringWithFormat:@"compute function '%@': spvcache has no .meta.json with kernel_dispatch/local_size (run add-air.py)", fname]); return nil; }
     id kd = meta[@"kernel_dispatch"];
     if ([kd isEqual:@"Workgroups"]) _mode = 0;
-    else if ([kd isKindOfClass:[NSDictionary class]] && kd[@"ThreadsDynamic"]) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
+    else if ([kd isKindOfClass:[NSDictionary class]] && [kd[@"ThreadsDynamic"] isKindOfClass:[NSDictionary class]] && (kd[@"ThreadsDynamic"][@"offset"] == nil || [kd[@"ThreadsDynamic"][@"offset"] isKindOfClass:[NSNumber class]])) { _mode = 1; _pcOff = (uint32_t)[kd[@"ThreadsDynamic"][@"offset"] unsignedIntValue]; }
     else { if (err) *err = n48_err(63, [NSString stringWithFormat:@"compute function '%@': kernel_dispatch %@ not supported (ThreadsFixed)", fname, kd]); return nil; }
-    for (int i = 0; i < 3; i++) _local[i] = (uint32_t)[meta[@"local_size"][i] unsignedIntValue];
+    for (int i = 0; i < 3; i++) { id ls_ = meta[@"local_size"][i]; _local[i] = [ls_ isKindOfClass:[NSNumber class]] ? (uint32_t)[ls_ unsignedIntValue] : 1u; }
     if ([meta[@"bindings"] isKindOfClass:[NSArray class]]) {   // Argument order (see n48_icb_impl.inc: positional kernel buffers of a compute ICB)
         BOOL ok212 = YES, ok213 = YES; uint32_t n212 = 0, t212 = 0, wr213 = 0;
         for (NSDictionary *b_ in meta[@"bindings"]) {
@@ -767,6 +768,7 @@ int n48_plan(const uint32_t threads[3], const uint32_t nom[3], N48Region *out) {
         _sinMask |= 1u << a_; _sinKind[a_] = ([tn hasPrefix:@"uint"] || [tn hasPrefix:@"ushort"] || [tn hasPrefix:@"uchar"]) ? 'u' : ([tn hasPrefix:@"int"] || [tn hasPrefix:@"short"] || [tn hasPrefix:@"char"]) ? 'i' : 'f';
     }
     N48sRefl *r = calloc(1, sizeof *r); N48sMod m = {0}; char why[256] = "";
+    if (!r) { if (err) *err = n48_err(64, @"no memory for the SPIR-V reflection"); return nil; }
     if (n48s_parse(spv.bytes, spv.length / 4, &m, why, sizeof why) || !m.has_ep || m.ep_model != 5 || n48s_reflect(&m, 2, r)) {
         if (err) *err = n48_err(64, [NSString stringWithFormat:@"kernel SPIR-V reflection: %s", why[0] ? why : r->why[0] ? r->why : "no/wrong entry point"]); n48s_free(&m); free(r); return nil; }
     strlcpy(_ep, m.ep_name, sizeof _ep); n48s_free(&m);

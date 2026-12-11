@@ -49,6 +49,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"   // written for one source file: not every part uses every function of it
 #include "n48_spvrefl.h"
+#import "n48_metacheck.h"
 #pragma clang diagnostic pop
 #include "n48_rootflag.h" // recording switches count only when root made the file
 #include "n48_tess_impl.inc" // M67 declarations

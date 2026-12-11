@@ -42,6 +42,7 @@ test-installer:
 test-services:
 	python3 -B services/tests/apps2_test.py
 	bash services/tests/vulkan_game_test.sh
+	python3 -B tools/adobe-amd/test_mklpatch.py
 	python3 -B services/navi48/desktop/test_native_state.py services/navi48/desktop
 
 test-translator:

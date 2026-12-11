@@ -46,6 +46,9 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.1" --version 0.1.2 --out /
 It copies the base, swaps the components (each must carry a valid signature), rewrites `SHA256SUMS`, signs
 `RDNA4 Install.app` ad hoc, verifies every bundle of the project and writes the DMG plus `SHA256SUMS-<version>.txt`.
 Run on the 0.1.1 release with the three components above, it reproduces the published 0.1.2 release folder file for file.
+The installer's own scripts and its applets come from the base release too. `--installer-file n48-install-root.sh=installer/n48-install-root.sh`
+puts this repository's script in, and `--applet "RDNA4 Install.app=installer/apps/install.applescript"` compiles an applet again
+from its source (`osacompile`); without them a fix in those files reaches no package.
 0.1.3 is 0.1.2 with the kernel driver and the Metal bundle built from this repository and the installer script of `main`:
 
 ```bash

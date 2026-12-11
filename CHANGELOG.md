@@ -33,6 +33,31 @@ call older kernels accepted, for the token flag without a token and for six wron
 the same call with the right token attaches. It passed before and after the sleep. Not tried: a long session, a 3D game
 other than Chess, Premiere Pro.
 
+**Four smaller holes closed** (Metal 290; kernel unchanged). Run on the test Mac as a trial package: installed with Update, where
+the disk service's log shows the three EFI partitions mounted and each one unmounted again (the two without OpenCore at once, the
+chosen one when the update ended); then one start-up with Metal 290: 160 Hz and 165 Hz, 244 pipelines built from the shader
+cache with no meta refused and no reflection error, no failed call. Not run: the Adobe service (not installed on that Mac), an
+Uninstall, a planted link or a broken shader file outside the host tests, sleep, games and video with this build.
+**Adobe AMD Fix:** its service runs as root inside `/Applications/Adobe*`, folders an ordinary user can write. It used to copy,
+sign, re-own and swap files by path, so a link put in the right place at the right moment could make root change the owner of,
+or write into, another file. Every step now goes through a folder and a file that were opened without following a link and
+checked (regular file, one name, sane size); the copy is patched and signed in a folder only root can enter; owner and mode go
+on through the open file. A library behind a link is left alone and named in the log. **Uninstall:** games switched by RDNA4
+Vulkan Games were put back by a root process that took the game's path from a note in the user's folder; a note naming another
+application would have had that application replaced. The restore now runs with the rights of the note's owner; a note that is
+a link, belongs to root, or holds `..` is left alone. **Installer:** to find OpenCore the installer mounts every EFI partition and
+left them mounted; a mounted EFI has no file owners, so any program could change what the Mac starts from. EFIs the installer
+mounted are unmounted again: the ones not chosen when the plan is shown, the chosen one when install, update or uninstall ends,
+and on Cancel. An EFI that was mounted before is left as it was. **Metal:** the code that reads a translated shader's SPIR-V and
+its `.meta.json` trusted both. A cut-short instruction was read past the end of the module (confirmed with the address
+sanitizer on the old code), an id outside the table indexed outside it, a type containing itself never ended, and a string
+where the reader expected a dictionary raised an exception in the process (WindowServer included). Both are now checked before
+use; `test-spvrefl.c` (97 checks, 30,000 random modules under the sanitizers) and `test-metacheck.m` (47 checks) hold that, and
+the 410 real meta files in this Mac's shader cache all still pass. Not covered: the readers of the ray-tracing, visible
+function table and Metal 4 extras, which take their meta straight from the translator in the same process.
+`installer/build-release.sh --applet` compiles an installer app again from its source (until now a change in
+`installer/apps/*.applescript` never reached a package: the apps were copied from the previous release).
+
 ## 0.1.6 (2026-12-11)
 
 **A smoother mouse pointer on the 4K monitor at high refresh rates, and an optional switch for other 4K DisplayPort monitors**

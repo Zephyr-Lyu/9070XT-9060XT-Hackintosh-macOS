@@ -337,7 +337,9 @@ static NSDictionary *n48_meta_for(NSString *sha) {
     for (NSString *dir in n48_spv_dirs()) { d = n48x_dir_read(dir, sha, ".meta.json"); if (d.length) break; }   // A directory or the memory-only store
     if (!d.length) return nil;
     id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-    return [j isKindOfClass:[NSDictionary class]] ? j : nil;
+    NSString *why = nil; NSDictionary *m = n48_meta_checked(j, &why);   // n48_metacheck.h: the file is data; its readers index into it
+    if (!m) { static _Atomic int said; if (atomic_fetch_add(&said, 1) < 8) N48LOG("shader meta %s.meta.json is not used: %s", sha.UTF8String, why.UTF8String); }
+    return m;
 }
 static int n48_idx(id s, const char *const *tbl) {
     if (![s isKindOfClass:[NSString class]]) return -1;
@@ -366,7 +368,8 @@ static BOOL n48_static_cfg(NSDictionary *ss, N48SampCfg *c, NSError **err) {
     if (mf < 0 || gf < 0 || mp < 0 || a1 < 0 || a2 < 0 || a3 < 0 || cf < 0 || bc < 0) {
         if (err) *err = n48_err(73, [NSString stringWithFormat:@"static sampler state not understood: %@", ss]); return NO; }
     *c = (N48SampCfg){ .minF = mf, .magF = gf, .mipF = mp, .as = a1, .at = a2, .ar = a3, .border = bc,
-        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"] && n48px196_unnorm(), .lodMin = [ss[@"lod_min_clamp"] floatValue], .lodMax = [ss[@"lod_max_clamp"] floatValue] };
+        .cmp = cf == 8 ? 0 : cf == 0 ? 0 : cf, .unnorm = [ss[@"coordinates"] isEqual:@"Pixel"] && n48px196_unnorm(),
+        .lodMin = [ss[@"lod_min_clamp"] isKindOfClass:[NSNumber class]] ? [ss[@"lod_min_clamp"] floatValue] : 0.0f, .lodMax = [ss[@"lod_max_clamp"] isKindOfClass:[NSNumber class]] ? [ss[@"lod_max_clamp"] floatValue] : 0.0f };
     // JSON compare index -> MTLCompareFunction: Less 1, Equal 2, LessEqual 3, Greater 4, NotEqual 5, GreaterEqual 6, Always 7 (== table index for 1..7)
     return YES;
 }
@@ -677,9 +680,11 @@ BOOL n48_stage_dsl(const N48sRefl *r, int set, id dev, VkShaderStageFlags stage,
         }
     }
     if (n48_m3_status() == N48M3_ENABLED && !n48eb_parse(meta, pb, nb, err)) { free(bnd); free(pb); return NO; }
-    if (meta) for (NSDictionary *bd in meta[@"bindings"]) {
-        if (![bd[@"kind"] isEqual:@"StaticSampler"] || ![bd[@"static_sampler"] isKindOfClass:[NSDictionary class]]) continue;
-        uint32_t bn = (uint32_t)[bd[@"descriptor"][@"binding"] unsignedIntValue];
+    if (meta && [meta[@"bindings"] isKindOfClass:[NSArray class]]) for (NSDictionary *bd in meta[@"bindings"]) {   // every class is checked here too: a meta can come from more than one place
+        if (![bd isKindOfClass:[NSDictionary class]] || ![bd[@"kind"] isEqual:@"StaticSampler"] || ![bd[@"static_sampler"] isKindOfClass:[NSDictionary class]]) continue;
+        id bdd = bd[@"descriptor"]; uint64_t bn64 = 0;
+        if (![bdd isKindOfClass:[NSDictionary class]] || !n48eb_uint(bdd[@"binding"], &bn64) || bn64 > 0xffffffffull) continue;
+        uint32_t bn = (uint32_t)bn64;
         for (uint32_t i = 0; i < nb; i++) if (pb[i].binding == bn && pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLER) {
             N48SampCfg c; NSError *e = nil; memset(&c, 0, sizeof c);
             if (!n48_static_cfg(bd[@"static_sampler"], &c, &e)) { free(bnd); free(pb); if (err) *err = e; return NO; }

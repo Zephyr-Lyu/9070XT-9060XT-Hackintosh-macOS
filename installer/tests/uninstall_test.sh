@@ -223,4 +223,59 @@ rm "$actual_mount/EFI/OC/Kexts/Navi48Bringup.kext.rdna4-old-test"
 if run_uninstall; then fail "missing restore source was reported as success"; fi
 assert_blocked
 
+# A Vulkan game note that is a symbolic link, or that names a path with "..", is not acted on (the restore tool is never pointed
+# at a path the note's owner did not plainly write), and the restore runs with the note owner's rights, never as root.
+fixture vulkan_tricks "$AUDIT/vulkan_tricks/efi" "$AUDIT/vulkan_tricks/efi"
+mkdir -p "$root/usr/local/navi48/vulkan"
+cp "$ROOT/services/navi48/vulkan/rdna4-vk-game.sh" "$root/usr/local/navi48/vulkan/"
+victim="$root/Applications/Victim.app"
+bk="$root/Users/tester/Applications/RDNA4 Vulkan/Original apps (backup)"
+mkdir -p "$victim/Contents/MacOS" "$victim/Contents/Resources" "$bk/Victim.app/Contents/MacOS" "$AUDIT/vulkan_tricks/elsewhere"
+printf 'radv\n' > "$victim/Contents/Resources/rdna4-vulkan.txt"; printf 'victim\n' > "$victim/Contents/MacOS/game"
+printf 'planted\n' > "$bk/Victim.app/Contents/MacOS/game"
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string game" "$victim/Contents/Info.plist" >/dev/null
+/usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string game" "$bk/Victim.app/Contents/Info.plist" >/dev/null
+printf '%s\n' "/Applications/Victim.app" > "$AUDIT/vulkan_tricks/elsewhere/real.path"
+ln -s "$AUDIT/vulkan_tricks/elsewhere/real.path" "$bk/Victim.path"                       # the note is a symbolic link
+printf '%s\n' "/Users/tester/../../Applications/Victim.app" > "$bk/Dots.path"            # ".." in the noted path
+run_uninstall
+expect_eq "$(cat "$victim/Contents/MacOS/game")" 'victim' 'a symbolic-link or ".." note made the uninstall replace an application'
+expect_file "$victim/Contents/Resources/rdna4-vulkan.txt"
+TESTS=$((TESTS + 1))
+grep -q 'as_user "$owner" /usr/bin/env RDNA4_VK_OUT=' "$SCRIPT" || fail "the game restore is not run as the note's owner"
+grep -q '/usr/bin/sudo -n -H -u "#$au_uid" -- "$@"' "$SCRIPT" || fail "as_user does not drop to the given user"
+if grep -q 'if RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore' "$SCRIPT"; then fail "the game restore still runs with the uninstall's own rights"; fi
+TESTS=$((TESTS + 1))
+
+# EFI partitions the installer mounted itself are unmounted again: all of them when install / update / uninstall ends, all but
+# the chosen one when a plan is shown, and all on "release-efi". A list that is a symbolic link is not used.
+fixture efi_release "$AUDIT/efi_release/efi" "$AUDIT/efi_release/efi"
+rec="$root/private/var/run/rdna4-efi-mounted"; mkdir -p "$root/private/var/run" "$AUDIT/efi_release/efi2"
+efi_cmd() {
+  N48_ROOT="$root" N48_FAKE=1 N48_EFI="$actual_mount" N48_EFI_DEVICE=fake-disk9s1 N48_EFI2="$AUDIT/efi_release/efi2" N48_EFI2_DEVICE=fake-disk9s2 \
+    /bin/sh "$SCRIPT" "$@" > "$case_dir/efi-out" 2>&1
+}
+printf 'fake-disk9s1\nfake-disk9s2\nnot a device; rm -rf /\n' > "$rec"
+efi_cmd release-efi || fail "release-efi failed"
+expect_eq "$(grep -c '(fake) diskutil unmount fake-disk9s[12]$' "$case_dir/efi-out")" 2 'release-efi did not unmount both noted EFIs'
+if grep -q 'not a device' "$case_dir/efi-out"; then fail "release-efi acted on a line that is not a device name"; fi
+expect_absent "$rec"
+printf 'fake-disk9s1\nfake-disk9s2\n' > "$rec"
+efi_cmd plan "$actual_mount" "$AUDIT/efi_release/no-release" || true       # the plan itself fails (no release folder): the EFIs are still sorted out
+expect_eq "$(cat "$rec")" 'fake-disk9s1' 'after a plan only the chosen EFI stays noted'
+if grep -q 'diskutil unmount' "$case_dir/efi-out"; then fail "a plan printed unmount lines into the text the user is shown"; fi
+printf 'fake-disk9s1\nfake-disk9s2\n' > "$rec"
+N48_TEST_EFI="$actual_mount"; N48_TEST_EFI2="$AUDIT/efi_release/efi2"
+run_uninstall
+unset N48_TEST_EFI N48_TEST_EFI2
+expect_eq "$(grep -c '(fake) diskutil unmount fake-disk9s[12]$' "$case_dir/output")" 2 'uninstall did not unmount the EFIs the installer had mounted'
+expect_absent "$rec"
+printf 'fake-disk9s1\n' > "$AUDIT/efi_release/planted"; ln -s "$AUDIT/efi_release/planted" "$rec"
+efi_cmd release-efi || fail "release-efi failed on a linked list"
+if grep -q 'diskutil unmount' "$case_dir/efi-out"; then fail "a list that is a symbolic link was used"; fi
+rm -f "$rec"
+grep -q '( set -e; "$@" )' "$SCRIPT" || fail "with_efi_release must run the command in a plain subshell with its own set -e"
+if grep -q 'if ( "$@" )' "$SCRIPT"; then fail "with_efi_release runs the command inside a condition (set -e would be ignored)"; fi
+TESTS=$((TESTS + 1))
+
 echo "uninstall tests: $TESTS passed"

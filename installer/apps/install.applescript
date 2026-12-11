@@ -1,6 +1,29 @@
 -- RDNA4 Install: the one-click installer. Everything privileged runs in n48-install-root.sh through macOS's own password dialog
 -- (asked once: the authorization is reused for the later calls in this same run).
+-- The EFI search (find-efi) mounts EFI partitions to look into them. A mounted EFI has no file owners: every program can change
+-- what the Mac starts from. Install and update unmount them when they end; every other way out of this run (Cancel in a dialog,
+-- an error, "nothing to update") ends in releaseEfi below.
+property efiSearched : false
 on run
+	set efiSearched to false
+	try
+		my mainFlow()
+	on error errText number errNum
+		my releaseEfi()
+		if errNum is not -128 then error errText number errNum
+		return
+	end try
+	my releaseEfi()
+end run
+on releaseEfi()
+	if not efiSearched then return
+	set efiSearched to false
+	try
+		set q to quoted form of ((POSIX path of (path to me)) & "Contents/Resources/Installer/")
+		do shell script "/bin/sh " & q & "n48-install-root.sh release-efi" with prompt "RDNA4 Install wants to unmount the EFI partition it mounted." with administrator privileges
+	end try
+end releaseEfi
+on mainFlow()
 	set res to (POSIX path of (path to me)) & "Contents/Resources/Installer/"
 	set q to quoted form of res
 	-- 1. preflight (no password)
@@ -23,6 +46,7 @@ on run
 		-- the EFI, as for an install (asks only if there are several); the one whose driver kext is running now comes first and is preselected
 		try
 			set found to do shell script "/bin/sh " & q & "n48-install-root.sh find-efi" with prompt "RDNA4 Install wants to update the driver." with administrator privileges
+			set efiSearched to true
 			set drv to do shell script "/bin/sh " & q & "n48-install-root.sh driver-efi" with administrator privileges
 		on error
 			return
@@ -64,7 +88,9 @@ on run
 		if b is not "Update" then return
 		try
 			set out to do shell script "/bin/sh " & q & "n48-install-root.sh update " & quoted form of mountPoint & " " & q & " 2>&1" with administrator privileges
+			set efiSearched to false -- the update unmounted them itself
 		on error errText
+			set efiSearched to false -- a stopped update unmounts them too
 			display dialog "The update stopped:" & return & return & errText & return & return & "The file named in the message was put back; parts replaced before it are listed above it. Run RDNA4 Install again, or RDNA4 Uninstall." with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
 			return
 		end try
@@ -87,6 +113,7 @@ on run
 	-- 3. find the OpenCore EFI (asks only if there are several)
 	try
 		set found to do shell script "/bin/sh " & q & "n48-install-root.sh find-efi" with administrator privileges with prompt "RDNA4 Install wants to install the driver."
+		set efiSearched to true
 	on error
 		return
 	end try
@@ -117,7 +144,9 @@ on run
 	-- 5. install (same authorization)
 	try
 		set out to do shell script "/bin/sh " & q & "n48-install-root.sh install " & quoted form of mountPoint & " " & q & " 2>&1" with administrator privileges
+		set efiSearched to false -- the install unmounted them itself
 	on error errText
+		set efiSearched to false -- a stopped install unmounts them too
 		display dialog "The installation did not finish. What was put back and what to do next is in the last lines:" & return & return & errText with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
 		return
 	end try
@@ -126,4 +155,4 @@ on run
 	do shell script "open 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension'"
 	set r to button returned of (display dialog "Restart the Mac after you have clicked Allow." & return & return & "Normal at the first start: parts of the screen (the login screen, the window of an app you open for the first time) can look PINK for a few seconds. The driver prepares each of macOS's drawing programs once; the pink goes away by itself and should not come back. If it stays longer than a minute, run RDNA4 Report and send the zip." with title "RDNA4 Install" buttons {"Later", "Restart"} default button "Restart")
 	if r is "Restart" then tell application "System Events" to restart
-end run
+end mainFlow

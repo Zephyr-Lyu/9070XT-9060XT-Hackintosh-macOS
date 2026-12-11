@@ -13,6 +13,11 @@ offsets: it finds the function in every `libmkl*.dylib` of every Adobe app throu
 x86_64). The patched copy is ad-hoc signed and swapped in atomically (a running app is not disturbed); the original is kept in
 `/Library/Application Support/RDNA4/adobe-amd/backup` and put back on uninstall.
 
+The service is root and works inside folders an ordinary user can write, so it never follows a symbolic link and never acts on a
+path twice: the library's folder is opened link-free, the library must be a regular file with one name, the copy is patched and
+signed in a folder only root can enter, and owner and mode are set through the open file. A library behind a link (for example an
+Adobe folder moved to another disk and linked back) is left alone and named in the log. `python3 -B test_mklpatch.py` is the test.
+
 A root service (`com.rdna4.adobe-mkl`) runs it at boot, every 5 minutes and whenever `/Applications` changes, so new Adobe apps and
 Adobe updates are patched without you doing anything. Unchanged files are skipped (a run takes well under a second); files written in
 the last 2 minutes are left for the next run, while an updater may still be writing them.

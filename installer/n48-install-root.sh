@@ -2,6 +2,7 @@
 # n48-install-root.sh - the privileged part of "RDNA4 Install" / "RDNA4 Uninstall". Run by the GUI through macOS's administrator dialog.
 #
 #   n48-install-root.sh find-efi            list EFI partitions that hold OpenCore (one per line: <device>\t<mount point>)
+#   n48-install-root.sh release-efi         unmount the EFI partitions find-efi mounted (install / update / uninstall do it themselves)
 #   n48-install-root.sh plan <efi-mount> <release-dir>      what install would change, in plain words; changes nothing
 #   n48-install-root.sh install <efi-mount> <release-dir>
 #   n48-install-root.sh update-plan <efi-mount> <release-dir>   what an update of an installed driver would change; changes nothing (rc7f)
@@ -51,11 +52,67 @@ find_efi() {
     return 0
   fi
   for dev in $(diskutil list | awk '/EFI/ {print $NF}' | grep '^disk'); do
-    mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}')
-    if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; mp=$(diskutil info "$dev" | awk -F': *' '/Mount Point/ {print $2}'); fi
-    [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ] && printf '%s\t%s\n' "$dev" "$mp"
+    mp=$(efi_mount_of "$dev"); ours=0
+    if [ -z "$mp" ]; then diskutil mount "$dev" >/dev/null 2>&1 || continue; ours=1; mp=$(efi_mount_of "$dev"); fi
+    if [ -n "$mp" ] && [ -f "$mp/EFI/OC/config.plist" ] && [ -f "$mp/EFI/OC/OpenCore.efi" ]; then
+      printf '%s\t%s\n' "$dev" "$mp"
+      [ "$ours" = 1 ] && efi_note_mounted "$dev"
+    elif [ "$ours" = 1 ]; then diskutil unmount "$dev" >/dev/null 2>&1 || true   # not an OpenCore EFI: back to how it was, at once
+    fi
   done
   return 0
+}
+
+# A mounted EFI partition is a FAT volume: it has no owners, so every program of the logged-in user can change the files the Mac
+# starts from. The search above has to mount the EFIs to look into them; what it mounted is written down (device names, in a file
+# only root writes, gone at a restart) and unmounted again: the EFIs that were not chosen as soon as the plan is shown, the chosen
+# one when install / update / uninstall ends (or by "release-efi" when the user cancels). An EFI that was mounted before the search
+# is never unmounted here. stdout stays clean: find-efi's output is read by the installer app line by line.
+EFI_REC="$R/private/var/run/rdna4-efi-mounted"
+efi_mount_of() {   # $1 device -> its mount point ("" = not mounted)
+  if [ "${N48_FAKE:-0}" = 1 ]; then
+    if [ "$1" = "${N48_EFI_DEVICE:-fake}" ]; then printf '%s\n' "${N48_EFI:-}"; elif [ "$1" = "${N48_EFI2_DEVICE:-fake}" ]; then printf '%s\n' "${N48_EFI2:-}"; fi
+    return 0
+  fi
+  diskutil info "$1" 2>/dev/null | awk -F': *' '/Mount Point/ {print $2}'
+}
+efi_rec_ok() {   # the list is a plain file that root wrote (fake mode: this user)
+  [ -f "$EFI_REC" ] && [ ! -L "$EFI_REC" ] || return 1
+  [ "${N48_FAKE:-0}" = 1 ] || [ "$(stat -f %u "$EFI_REC")" = 0 ]
+}
+efi_note_mounted() {
+  mkdir -p "$(dirname "$EFI_REC")"
+  if [ -e "$EFI_REC" ] || [ -L "$EFI_REC" ]; then efi_rec_ok || rm -f "$EFI_REC"; fi
+  ( umask 077; printf '%s\n' "$1" >> "$EFI_REC" )
+}
+efi_release() {   # $1 = a mount point to keep mounted ("" = none), $2 = quiet ("" = say what happened)
+  efi_rec_ok || return 0
+  rel_keep=${1:-}; rel_quiet=${2:-}; rel_left=
+  for dev in $(sort -u "$EFI_REC"); do
+    case "$dev" in disk[0-9]*s[0-9]*|fake-disk[0-9]*s[0-9]*) ;; *) continue ;; esac
+    rel_mp=$(efi_mount_of "$dev")
+    [ -n "$rel_mp" ] || continue                                   # unmounted by someone else already
+    if [ -n "$rel_keep" ] && [ "$rel_mp" = "$rel_keep" ]; then rel_left="$rel_left $dev"; continue; fi
+    if [ "${N48_FAKE:-0}" = 1 ]; then rel_ok=1; [ -n "$rel_quiet" ] || log "(fake) diskutil unmount $dev"
+    elif diskutil unmount "$dev" >/dev/null 2>&1; then rel_ok=1; else rel_ok=0; fi
+    [ -n "$rel_quiet" ] && continue
+    if [ "$rel_ok" = 1 ]; then log "the EFI partition $dev is unmounted again (this installer had mounted it)"
+    else log "note: the EFI partition $dev is in use and stays mounted until you eject it or restart"; fi
+  done
+  rm -f "$EFI_REC"
+  for dev in $rel_left; do efi_note_mounted "$dev"; done
+  return 0
+}
+with_efi_release() {   # $1 = mount to keep ("" = none), $2 = quiet flag, rest = the command: run it, then release whatever happened
+  wr_keep=$1; wr_quiet=$2; shift 2
+  # NOT "if ( ... )" and not "( ... ) || ...": inside a condition the shell ignores "set -e", and the command would run on after
+  # a failed step. A plain subshell with its own "set -e" stops at the first failure exactly as before.
+  set +e
+  ( set -e; "$@" )
+  wr_rc=$?
+  set -e
+  efi_release "$wr_keep" "$wr_quiet"
+  return "$wr_rc"
 }
 
 receipt_value() { awk -F'\t' -v key="$1" '$1==key {print $2; exit}' "$RECEIPT"; }
@@ -327,16 +384,32 @@ settings_restore() {   # $1 = the card kind of this install
 # rc6c: games switched by RDNA4 Vulkan Games (rdna4-vk-game.sh replace) point at /usr/local/navi48/vulkan; once that is gone they would
 # not start. Uninstall puts every user's original .app back from ~/Applications/RDNA4 Vulkan/Original apps (backup) (the tool's own
 # "restore": only the game's .app moves; data, saves untouched). Separate copies made with "make" are left; they stop working.
+as_user() {   # $1 = numeric user id, rest = a command: run it with that user's rights (tests and fake mode: as the caller, who is not root)
+  au_uid=$1; shift
+  if [ "$(id -u)" != 0 ]; then "$@"; return $?; fi
+  [ "$au_uid" != 0 ] || return 1
+  /usr/bin/sudo -n -H -u "#$au_uid" -- "$@"
+}
 vulkan_games_restore() {
   tool="$R/usr/local/navi48/vulkan/rdna4-vk-game.sh"
   [ -f "$tool" ] || return 0
   for pf in "$R"/Users/*/"Applications/RDNA4 Vulkan/Original apps (backup)"/*.path; do
-    [ -f "$pf" ] || continue
-    out_root=$(dirname "$(dirname "$pf")"); game=$(cat "$pf")
+    [ -f "$pf" ] && [ ! -L "$pf" ] || continue
+    # The note and the path in it were written by a user, in that user's folder: the restore runs AS THAT USER, never as root
+    # (as root, a note naming another application would have made this uninstall replace that application). A note that root
+    # owns is not one the tool wrote; a symbolic link on the way is not followed.
+    bk_dir=$(dirname "$pf"); out_root=$(dirname "$bk_dir")
+    if [ -L "$bk_dir" ] || [ -L "$out_root" ] || [ -L "$(dirname "$out_root")" ] || [ -L "$(dirname "$(dirname "$out_root")")" ]; then
+      log "WARNING: $pf is behind a symbolic link: left alone"; continue
+    fi
+    owner=$(stat -f %u "$pf")
+    if [ "$owner" = 0 ]; then log "WARNING: $pf belongs to root: left alone (put the game back with Steam's Verify integrity of game files)"; continue; fi
+    game=$(head -n 1 "$pf")
     case "$game" in /*.app) ;; *) continue ;; esac
+    case "$game" in */../*|*/./*) continue ;; esac
     [ -n "$R" ] && case "$game" in "$R"/*) ;; *) game="$R$game" ;; esac   # fake root (tests)
     if [ -f "$game/Contents/Resources/rdna4-vulkan.txt" ]; then
-      if RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore "$game" >/dev/null 2>&1; then log "Vulkan game put back to its original: $game"
+      if as_user "$owner" /usr/bin/env RDNA4_VK_OUT="$out_root" /bin/bash "$tool" restore "$game" >/dev/null 2>&1; then log "Vulkan game put back to its original: $game"
       else log "WARNING: could not put back the original of $game (Steam: Verify integrity of game files brings it back)"; fi
     fi
   done
@@ -1228,13 +1301,14 @@ do_uninstall() {
 
 case "${1:-}" in
   find-efi) find_efi ;;
-  plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; do_plan "$2" "$3" ;;
-  install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; do_install "$2" "$3" ;;
-  update-plan) [ $# -eq 3 ] || die "usage: update-plan <efi-mount> <release-dir>"; do_update_plan "$2" "$3" ;;
-  update) [ $# -eq 3 ] || die "usage: update <efi-mount> <release-dir>"; do_update "$2" "$3" ;;
+  release-efi) efi_release "" "" ;;                                                  # the user cancelled after find-efi / a plan
+  plan) [ $# -eq 3 ] || die "usage: plan <efi-mount> <release-dir>"; with_efi_release "$2" quiet do_plan "$2" "$3" ;;
+  install) [ $# -eq 3 ] || die "usage: install <efi-mount> <release-dir>"; with_efi_release "" "" do_install "$2" "$3" ;;
+  update-plan) [ $# -eq 3 ] || die "usage: update-plan <efi-mount> <release-dir>"; with_efi_release "$2" quiet do_update_plan "$2" "$3" ;;
+  update) [ $# -eq 3 ] || die "usage: update <efi-mount> <release-dir>"; with_efi_release "" "" do_update "$2" "$3" ;;
   driver-efi) driver_efis ;;
   installed) do_installed ;;
-  uninstall) do_uninstall ;;
+  uninstall) with_efi_release "" "" do_uninstall ;;
   settings-save) settings_save ;;                                                    # the two halves of "choices survive an update", for the tests
   settings-restore) [ $# -eq 2 ] || die "usage: settings-restore <card>"; RECEIPT=${N48_TEST_RECEIPT:-$RECEIPT}; settings_restore "$2" ;;
   system-video) [ $# -eq 2 ] || die "usage: system-video <release-dir>"; do_system_video "$2" ;;
@@ -1243,5 +1317,5 @@ case "${1:-}" in
             [ -f "$2/EFI/OC/Kexts/Navi48Bringup.kext/Contents/Info.plist" ] || die "no Navi48Bringup.kext in $2/EFI/OC/Kexts"
             [ -d "$R/usr/local/navi48/desktop" ] || die "/usr/local/navi48/desktop is missing: copy the services first"
             gen_desktop_manifest "$2/EFI/OC/Kexts" ;;
-  *) die "usage: find-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | update-plan <efi-mount> <release-dir> | update <efi-mount> <release-dir> | driver-efi | installed | uninstall | manifest <efi-mount> | system-video <release-dir> | system-video-remove" ;;
+  *) die "usage: find-efi | release-efi | plan <efi-mount> <release-dir> | install <efi-mount> <release-dir> | update-plan <efi-mount> <release-dir> | update <efi-mount> <release-dir> | driver-efi | installed | uninstall | manifest <efi-mount> | system-video <release-dir> | system-video-remove" ;;
 esac

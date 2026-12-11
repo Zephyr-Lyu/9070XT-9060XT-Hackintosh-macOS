@@ -30,7 +30,7 @@ TESTS=(
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
   test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-rootflag.c test-gate.c
   test-census.m test-intfmt.c test-ioalias.c test-ledger.c
-  test-m6route.c test-m6x.c test-occ.c test-shadowtoken.c test-switchfile.c test-xlate.c test-xlate-linked.c
+  test-m6route.c test-m6x.c test-metacheck.m test-occ.c test-shadowtoken.c test-spvrefl.c test-switchfile.c test-xlate.c test-xlate-linked.c
 )
 
 # Tests whose expectations predate later bundle builds go here until they are updated
@@ -51,6 +51,7 @@ run_one() {
   exe="$OUT/$name"; log="$OUT/$name.log"
   [ "$name" = test-xlate ] && extra=(-DN48X_TESTHOOKS)
   [ "$name" = test-shadowtoken ] && extra=(-framework IOSurface -framework CoreFoundation)
+  [ "$name" = test-spvrefl ] && extra=(-g -fsanitize=address,undefined -fno-sanitize-recover=undefined)   # a read outside the module must stop the test
   case "$t" in
     *.m) clang "${OBJCFLAGS[@]}" -o "$exe" "$t" > "$log" 2>&1 ;;
     *)   cc "${CFLAGS[@]}" ${extra[@]+"${extra[@]}"} -o "$exe" "$t" > "$log" 2>&1 ;;

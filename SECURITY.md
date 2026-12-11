@@ -89,3 +89,8 @@ What the review of December 2026 fixed (in the source, in the release after 0.1.
 could stop WindowServer's picture; a planted pipeline-cache or shader-cache file in `/private/var/tmp` was loaded by
 WindowServer; one request from an application could hold the kernel driver's lock for a very long time; an install that
 stopped half way left `config.plist` pointing at a half-installed driver while the dialog said nothing had changed.
+Later in the same month, also in the source only: the Adobe AMD Fix service (root, working in folders a user can write) no
+longer follows links or acts on a path twice; Uninstall puts switched Vulkan games back with the rights of the user who
+switched them instead of root's; the installer unmounts the EFI partitions it mounted to find OpenCore (a mounted EFI can be
+changed by any program); the Metal bundle checks a translated shader's SPIR-V and its `.meta.json` before reading them.
+Not covered by that last one: the meta of the ray-tracing, visible-function-table and Metal 4 extras.
