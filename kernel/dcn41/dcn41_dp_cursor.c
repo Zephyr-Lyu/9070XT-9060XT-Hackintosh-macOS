@@ -232,7 +232,7 @@ bool dcn41_dp_cursor_restore_single(struct dcn41_dp_cursor_single*s,
  /* The single-pipe source profile is the archived 4K60 pixel clock, not the
   * 120/160 target. Original CM expansion/alpha/inversion bits are retained. */
  if(!p->mc||(p->mc&8191u)||p->mc>(1ull<<48)-65536u||!p->width||p->width>128||
-    !p->height||p->height>128||p->x>=3840||p->y>=2160||pixel_khz!=533250u||
+    !p->height||p->height>128||p->x>=3840||p->y>=2160||pixel_khz<500000u||pixel_khz>650000u||
     (color&~0xffu)||(color&0x70u)!=0x20u)return false;
  s->hw.io=*io;s->image=*p;s->hw.cm_control=color&0xfeu;
  if(!stamp(&s->hw,now)||!io->guard(io->ctx)||

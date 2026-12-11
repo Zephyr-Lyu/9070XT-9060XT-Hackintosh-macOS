@@ -2,6 +2,7 @@
 #define DCN41_DP_MODESET_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "dcn41_dp_dyn_profile.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -61,6 +62,9 @@ struct dcn41_dp_modeset {
   * the previous round of this same transaction used pipe 3. round_tolerated counts them. Nothing else changes. */
  bool round_reuse;
  unsigned round_tolerated;
+ /* Optional dynamic timing/DTO/DLG/watermark overlay for non-reference 4K monitors.
+  * NULL keeps every static profile row byte-for-byte unchanged. */
+ const struct dcn41_dp_dyn_overlay *overlay;
 };
 /* Before STOP: caller has stopped DIG1 video/PHY. Before UNBLANK: caller has
  * trained the source, enabled FEC/DSC/PPS/video and armed the paired scanout

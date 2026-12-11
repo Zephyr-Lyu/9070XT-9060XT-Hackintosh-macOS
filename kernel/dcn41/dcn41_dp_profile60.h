@@ -27,6 +27,9 @@ extern const uint32_t dcn41_dp_profile60_regs[DCN41_DP_P60_COUNT];   /* segment2
 struct dcn41_dp_profile60 {
  bool valid;              /* set only by dcn41_dp_profile60_check */
  uint32_t link_khz;       /* 540000 or 810000, derived from M / N */
+ uint32_t expected_pixel_khz; /* 0 defaults to DCN41_DP_P60_PIXEL_KHZ (533250) */
+ uint16_t expected_htotal;    /* 0 defaults to 4000 */
+ uint16_t expected_vtotal;    /* 0 defaults to 2222 */
  uint32_t value[DCN41_DP_P60_COUNT];
 };
 /* Pure. Sets valid / link_khz on success; on refusal valid = false, link_khz = 0. */
