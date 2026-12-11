@@ -101,12 +101,31 @@ static BOOL n48x_sandboxed(void) {
 }
 // One cache file's content, from a directory or from the memory-only store ("mem:<key>": the bytes are never freed, so no copy).
 static BOOL n48x_dir_is_mem(NSString *dir) { return [dir hasPrefix:@N48XM_PREFIX]; }
+// The side directory /private/var/tmp/n48m-spv is filled by the translate daemon (user `nobody`), but /private/var/tmp is open
+// to every local user: whoever makes the directory first owns it, and the daemon then refuses it while this bundle went on
+// reading it, in WindowServer too. Files are taken from it only while it is a real directory owned by root or by the daemon's
+// user and not writable by group or others. Looked at again every 2 s, so a directory the daemon makes later is picked up.
+// The root-only test directory (N48M_TEST_SIDE_DIR) is not checked.
+static NSString *n48_side_dir(void);
+static BOOL n48_side_dir_trusted(NSString *dir) {
+    static _Atomic uint64_t next; static _Atomic int ok = 0, told = 0;
+    const char *t = getenv("N48M_TEST_SIDE_DIR"); if (n48_allow() && t && *t) return YES;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 2000000000ull)) {
+        struct stat st; const int rc = lstat(dir.fileSystemRepresentation, &st);
+        const int good = rc == 0 && S_ISDIR(st.st_mode) && (st.st_uid == 0u || st.st_uid == N48G_DAEMON_UID) && (st.st_mode & 022) == 0;
+        if (rc == 0 && !good && !atomic_exchange(&told, 1)) N48LOG("spvcache: the side directory %s is not root's or the translate daemon's own (owner %u, mode %o): nothing is read from it", dir.UTF8String, (unsigned)st.st_uid, (unsigned)(st.st_mode & 07777));
+        atomic_store(&ok, good);
+    }
+    return atomic_load(&ok) != 0;
+}
 static NSData *n48x_dir_read(NSString *dir, NSString *sha, const char *ext) {
     if (n48x_dir_is_mem(dir)) {
         char nm[N48XM_NAME_MAX]; const void *p = NULL; size_t l = 0;
         if (!n48xm_name(nm, sizeof nm, sha.UTF8String, ext) || !n48xm_get(n48xm_shared(), nm, &p, &l) || !l) return nil;
         return [NSData dataWithBytesNoCopy:(void *)p length:l freeWhenDone:NO];
     }
+    if ([dir isEqualToString:n48_side_dir()] && !n48_side_dir_trusted(dir)) return nil;
     return [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:[sha stringByAppendingString:@(ext)]]];
 }
 // A hit in the user cache refreshes the file's modification time once per sha per process (the trim is least-recently-used).

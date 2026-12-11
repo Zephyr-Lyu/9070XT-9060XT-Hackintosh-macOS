@@ -46,5 +46,18 @@ int main() {
     uint64_t leaf = 0; (void)pt_walk(root, 0x800000000ull - 0x100000 + 599 * 4096ull, m, &leaf); T(leaf == pte);
     (void)pt_walk(root, 0x800000000ull - 0x100000 + 600 * 4096ull, m, &leaf);
     pt_unmap(root, 0x800000000ull - 0x100000, 600, m); (void)pt_walk(root, 0x800000000ull - 0x100000, m, &leaf); T(leaf == 0);
+    // pt_unmap over a huge, mostly empty range (what a CLEAR may name): it must skip missing tables whole and still clear every
+    // leaf that exists, wherever it sits in the range
+    { struct Counted : Mem { uint64_t reads = 0; uint64_t rd(uint64_t pa, uint32_t i) { reads++; return Mem::rd(pa, i); } } c;
+      const uint64_t r2 = c.alloc_page(); const uint64_t first = 0x10000ull, all = ((1ull << 47) - first) / 4096ull;
+      pt_unmap(r2, first, all, c); T(c.reads <= 256);                          // empty root: one read per 512 GiB slot
+      const uint64_t far[3] = { first, 0x7654321F000ull, (1ull << 47) - 4096ull };   // first page, an unaligned middle, last page
+      for (uint64_t a : far) T(pt_fill(r2, a, 1, pte, c) == kOk);
+      c.reads = 0; pt_unmap(r2, first, all, c); T(c.reads < 8192);
+      for (uint64_t a : far) { leaf = 1; (void)pt_walk(r2, a, c, &leaf); T(leaf == 0); }
+      // a clear that starts and ends inside one table touches only its own leaves
+      T(pt_fill(r2, 0x200000ull, 512, pte, c) == kOk); pt_unmap(r2, 0x200000ull + 4096ull, 510, c);
+      (void)pt_walk(r2, 0x200000ull, c, &leaf); T(leaf == pte); (void)pt_walk(r2, 0x200000ull + 511 * 4096ull, c, &leaf); T(leaf == pte);
+      (void)pt_walk(r2, 0x200000ull + 4096ull, c, &leaf); T(leaf == 0); (void)pt_walk(r2, 0x200000ull + 510 * 4096ull, c, &leaf); T(leaf == 0); }
     printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails); return fails != 0;
 }

@@ -28,8 +28,8 @@ CXX_SRCS := src/Navi48Bringup.cpp src/Navi48BringupSdma.cpp src/Navi48BringupSca
 # time into src/fw/ (gitignored) by tools/embed-firmware.py: symbol fw_<blob>[] + fw_<blob>_size.
 FW_BINS  := $(wildcard firmware/*.bin)
 FW_SRCS  := $(patsubst firmware/%.bin,src/fw/fw_%.c,$(FW_BINS))
-# REQUIRED blobs: AMD firmware from linux-firmware, NOT in this repository (see BUILDING.md and
-# tools/fetch-firmware.sh). The kext cannot link without them, so fail early with a clear message.
+# REQUIRED blobs: AMD firmware from linux-firmware, kept in firmware/ of this repository (licences beside them).
+# The kext cannot link without them, so fail early with a clear message.
 FW_REQUIRED := gc_12_0_1_imu gc_12_0_1_me gc_12_0_1_mec gc_12_0_1_pfp gc_12_0_1_rlc gc_12_0_1_uni_mes \
                psp_14_0_3_sos psp_14_0_3_ta sdma_7_0_1 smu_14_0_3
 FW_MISSING  := $(filter-out $(patsubst firmware/%.bin,%,$(FW_BINS)),$(FW_REQUIRED))
@@ -140,7 +140,7 @@ $(OBJS): | check-firmware
 check-firmware:
 	@if [ -n "$(FW_MISSING)" ]; then \
 	  echo "error: missing required firmware in firmware/: $(addsuffix .bin,$(FW_MISSING))"; \
-	  echo "       copy them from a linux-firmware checkout: tools/fetch-firmware.sh <path> (see BUILDING.md)"; exit 1; fi
+	  echo "       they are tracked files: restore them with git checkout -- firmware/ (see docs/BUILDING.md)"; exit 1; fi
 .PHONY: check-firmware
 
 # Header dependency tracking (-MMD): a struct change in a shared header (e.g. DeviceContext
@@ -225,5 +225,6 @@ $(KEXT): $(OBJS) Info.plist tools/check-owned-clock-stack.py
 
 clean:
 	rm -rf $(BUILD)
-	rm -f src/fw/fw_*.c
+	# only the arrays the build generates (the .gitignore list); fw_shader_*.c, fw_shadercache.c and fw_vcn_5_0_0.c are tracked sources
+	rm -f src/fw/fw_gc_*.c src/fw/fw_psp_*.c src/fw/fw_sdma_*.c src/fw/fw_smu_*.c src/fw/fw_dcn_*.c
 .PHONY: all clean

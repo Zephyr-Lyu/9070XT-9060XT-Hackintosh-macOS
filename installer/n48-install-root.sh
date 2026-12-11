@@ -401,15 +401,20 @@ verify_payload() {   # $1 release dir: every file listed in SHA256SUMS must matc
     [ -f "$rel/SHA256SUMS" ] && [ -f "$rel/SHA256SUMS.sig" ] || die "this release is not signed: refusing (official builds always are)"
     openssl dgst -sha256 -verify "$HERE/release-key.pub" -signature "$rel/SHA256SUMS.sig" "$rel/SHA256SUMS" >/dev/null 2>&1 || die "the release signature does not match the project key: refusing"
   elif [ -f "$rel/SHA256SUMS" ]; then log "development build: file list checked, no release signature"
-  else log "development build: no file list"; return 0; fi
+  elif [ "${N48_FAKE:-0}" = 1 ] && [ "${N48_FAKE_REQUIRE_LIST:-0}" != 1 ] || [ "${N48_DEV_NO_LIST:-0}" = 1 ]; then log "development build: no file list"; return 0
+  # A release without its file list was installed unchecked ("development build: no file list"). Every published release has one
+  # (build-release.sh writes it), so its absence means the folder is incomplete or was altered: refuse. A developer who runs the
+  # installer from a source tree sets N48_DEV_NO_LIST=1; the fake-mode tests run without a list unless N48_FAKE_REQUIRE_LIST=1.
+  else die "this release has no file list (SHA256SUMS), so its files cannot be checked: refusing. Download the release again"; fi
   ( cd "$rel" && while IFS= read -r line; do
       h=${line%%  *}; f=${line#*  }
       [ "$(openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}')" = "$h" ] || { echo "rdna4: ERROR: $f does not match the release file list" >&2; exit 1; }
     done < SHA256SUMS ) || die "the release files were changed after it was built: refusing"
   # the install copies by pattern (Extensions/*.kext, LaunchDaemons/*.plist, ...): a payload file the list does not name would be
   # installed unchecked, so it is refused too (Finder's .DS_Store aside). Every release up to rc7l lists its whole payload.
+  # The three applications are copied by pattern too ("$REL"/apps/*.app), so the apps folder is held to the same rule.
   if [ -d "$rel/payload" ]; then
-    extra=$(cd "$rel" && find payload \( -type f -o -type l \) ! -name .DS_Store | awk 'FILENAME == "SHA256SUMS" { listed[substr($0, index($0, "  ") + 2)] = 1; next } !($0 in listed)' SHA256SUMS - | head -5)
+    extra=$(cd "$rel" && find payload $([ -d apps ] && echo apps) \( -type f -o -type l \) ! -name .DS_Store | awk 'FILENAME == "SHA256SUMS" { listed[substr($0, index($0, "  ") + 2)] = 1; next } !($0 in listed)' SHA256SUMS - | head -5)
     [ -z "$extra" ] || die "the release has files its file list does not name ($(printf '%s' "$extra" | tr '\n' ' ')): refusing"
   fi
   log "release files verified"
@@ -495,12 +500,41 @@ do_plan() {
     echo "Not changed: SIP, AMFI (stays on), your other kexts, the other parts of config.plist (except the lines above)."
   fi
 }
+# An install that stops half way must not leave OpenCore's config.plist pointing at a driver whose services, NVRAM defaults and
+# boot guard are not there yet. Until do_install has written "done ok", leaving the script puts config.plist back from the copy
+# made at the start and says so (the dialog shows these lines). Files already copied stay listed in the receipt for RDNA4 Uninstall.
+INSTALL_STAGE=; INSTALL_BAK=
+efi_kext_put() {   # $1 = kext name: the whole new copy lands beside the old one first, so a copy that fails (EFI full) never leaves a partial kext under the name config.plist lists
+  rm -rf "$K/$1.rdna4-new"
+  cp -R "$P/EFI-Kexts/$1" "$K/$1.rdna4-new" || { rm -rf "$K/$1.rdna4-new"; die "$1 could not be copied to the EFI partition (is it full?)"; }
+  if [ -e "$K/$1" ]; then mv "$K/$1" "$K/$1.rdna4-old-$stamp"; note efi-moved-aside "$K/$1.rdna4-old-$stamp"; fi
+  mv "$K/$1.rdna4-new" "$K/$1"; note efi-file "$K/$1"
+}
+install_guard() {
+  rc=$?
+  [ -z "${work:-}" ] || rm -rf "$work"
+  if [ "$INSTALL_STAGE" = started ]; then
+    if [ -f "$INSTALL_BAK" ] && cmp -s "$INSTALL_BAK" "$CFG"; then
+      echo "rdna4: the installation did not finish. config.plist was not changed yet." >&2
+    elif [ -f "$INSTALL_BAK" ] && cp -p "$INSTALL_BAK" "$CFG.rdna4-restore" && mv -f "$CFG.rdna4-restore" "$CFG"; then
+      echo "rdna4: the installation did not finish. config.plist was put back as it was before, so the next start does not load a half-installed driver." >&2
+    else
+      echo "rdna4: the installation did not finish AND config.plist could not be put back. Before you restart, copy $INSTALL_BAK over $CFG by hand." >&2
+    fi
+    echo "rdna4: files that were already copied are listed in the receipt: run RDNA4 Uninstall to remove them, then install again." >&2
+  fi
+  exit "$rc"
+}
 do_install() {
   preconditions "$1" "$2"
   # SIP guards /Library/GPUBundles (rootless.conf: KernelExtensionManagement). Stop here, before anything is changed.
   mkdir -p "$R/Library/GPUBundles" 2>/dev/null || true
   if ( : > "$R/Library/GPUBundles/.rdna4-probe" ) 2>/dev/null; then rm -f "$R/Library/GPUBundles/.rdna4-probe"
   else die "System Integrity Protection guards /Library/GPUBundles, so the driver cannot be installed yet. In EFI/OC/config.plist set NVRAM -> Add -> $GUID -> csr-active-config to 03000000, add csr-active-config under NVRAM -> Delete -> $GUID, restart and run RDNA4 Install again: nothing changed"; fi
+  # The copy of config.plist comes first: without it there is no way back, so nothing else is written (no receipt either) if it fails.
+  stamp=$(date +%Y%m%d-%H%M%S)
+  cp -p "$CFG" "$CFG.rdna4-backup-$stamp" 2>/dev/null || { rm -f "$CFG.rdna4-backup-$stamp" 2>/dev/null || true; die "config.plist could not be copied to $CFG.rdna4-backup-$stamp (is the EFI partition full or read-only?): nothing changed"; }
+  INSTALL_BAK="$CFG.rdna4-backup-$stamp"; INSTALL_STAGE=started; trap install_guard EXIT
   mkdir -p "$STATE"; chmod 755 "$STATE"; : > "$RECEIPT"; chmod 644 "$RECEIPT"
   note date "$(date '+%Y-%m-%d %H:%M:%S')"; note card "$card"; note efi "$EFI"
   efi_device=$(disk_info "$EFI" DeviceIdentifier || true)
@@ -508,14 +542,12 @@ do_install() {
   [ -n "$efi_device" ] && note efi-device "$efi_device"
   [ -n "$efi_uuid" ] && note efi-uuid "$efi_uuid"
   efi_pu=$(disk_info "$EFI" DiskUUID || true); [ -n "$efi_pu" ] && note efi-partuuid "$efi_pu"   # rc7f
-  stamp=$(date +%Y%m%d-%H%M%S)
-  cp -p "$CFG" "$CFG.rdna4-backup-$stamp"; note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
+  note config-backup "$CFG.rdna4-backup-$stamp"; log "config.plist backed up"
   note config-backup-sha256 "$(sha_of "$CFG.rdna4-backup-$stamp")"
   K="$EFI/EFI/OC/Kexts"
   # 1. EFI kexts: ours always; Lilu / AMFIAnchor only if the EFI has none
   for k in Navi48Bringup.kext; do
-    [ -e "$K/$k" ] && mv "$K/$k" "$K/$k.rdna4-old-$stamp" && note efi-moved-aside "$K/$k.rdna4-old-$stamp"
-    cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"
+    efi_kext_put "$k"
   done
   for k in Lilu.kext AMFIAnchor.kext; do
     if [ ! -e "$K/$k" ]; then
@@ -525,8 +557,7 @@ do_install() {
       have=$($PB -c "Print :CFBundleVersion" "$K/$k/Contents/Info.plist" 2>/dev/null || echo 0)
       want=$($PB -c "Print :CFBundleVersion" "$P/EFI-Kexts/$k/Contents/Info.plist" 2>/dev/null || echo 0)
       if [ "$have" != "$want" ] && [ "$(printf '%s\n%s\n' "$have" "$want" | sort -V | head -1)" = "$have" ]; then
-        mv "$K/$k" "$K/$k.rdna4-old-$stamp"; note efi-moved-aside "$K/$k.rdna4-old-$stamp"
-        cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "replaced $k $have with $want (the EFI's copy was too old)"
+        efi_kext_put "$k"; log "replaced $k $have with $want (the EFI's copy was too old)"
       fi
     fi
   done
@@ -544,7 +575,7 @@ do_install() {
     fi
   fi
   [ -e "$K/Navi48LocalAnchor.kext" ] || { "$SIGN" anchor "$K/Navi48LocalAnchor.kext"; note efi-file "$K/Navi48LocalAnchor.kext"; }
-  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  work=$(mktemp -d)   # removed by install_guard (the EXIT trap set above)
   gpub_links_undo   # links left behind by an earlier install: the real folders go back first (copy_tree must never follow a link)
   for b in Navi48Metal Navi48VADriver; do
     "$SIGN" sign "$P/GPUBundles/$b.bundle" "$work/$b.bundle"
@@ -645,6 +676,7 @@ N48LINKS
   # 7. Safari's GPU path (rc7l): at once; never stops the install (Safari then draws in software, the guard tries again at every start)
   safari_gpu install || log "Safari GPU path: not made now (see above); Safari draws in software until it is"
   note done ok
+  INSTALL_STAGE=done
   log "installed for $card; restart to start the driver"
 }
 
@@ -1147,6 +1179,14 @@ do_uninstall() {
   restore="$CFG.rdna4-restoring.$$"
   cp -p "$BAK" "$restore" || die "cannot stage the pre-install config: nothing was removed"
   plutil -lint -s "$restore" >/dev/null 2>&1 || { rm -f "$restore"; die "the staged config is invalid: nothing was removed"; }
+  # The pre-install copy replaces config.plist whole. Everything the user changed in it since the install (an OpenCore update,
+  # another kext, a boot-arg) would be gone without a trace, so the current file is kept beside it first. Not kept when the two
+  # are the same file already. A copy that fails (EFI full) is said aloud and does not stop the uninstall.
+  if ! cmp -s "$BAK" "$CFG"; then
+    kept="$CFG.rdna4-before-uninstall-$(date +%Y%m%d-%H%M%S)"
+    if cp -p "$CFG" "$kept" 2>/dev/null; then log "your current config.plist was kept as $kept (changes you made after the install are in it)"
+    else rm -f "$kept" 2>/dev/null || true; log "WARNING: the current config.plist could not be copied before it is replaced (is the EFI partition full?)"; fi
+  fi
   mv -f "$restore" "$CFG" || { rm -f "$restore"; die "cannot replace config.plist: nothing was removed"; }
   plutil -lint -s "$CFG" >/dev/null 2>&1 || die "config.plist is invalid after restore; files were kept"
   sync

@@ -49,13 +49,18 @@ def boot_time():
 ENC_SWITCH = '/private/var/tmp/n48va-enc-keys'
 def enc():
     """Encoder development (Bringup 0.0.956 or later): the encoder registry keys are published only on request. The switch file
-    (a user may create it; the daemon also runs when it appears or changes) is either empty = encdev.plist next to this script,
+    (made by root: sudo touch; the daemon also runs when it appears or changes) is either empty = encdev.plist next to this script,
     or itself a small property list; only the three encoder keys pass, rewritten into a root-owned file for the tool."""
     import plistlib, stat
     try: st = os.lstat(ENC_SWITCH)
     except OSError: return
     if not stat.S_ISREG(st.st_mode) or st.st_size > 16384:
         log(dict(status='enc_keys_refused', why='not a small regular file')); return
+    # /private/var/tmp is open to every local user, and what this file names is published into the kernel driver's registry by a
+    # root tool (encoder capabilities, the accelerator's name, the VCN power hint). Only a file root made counts, the rule the
+    # Metal bundle's recording switches follow (n48_rootflag.h): sudo touch / sudo cp.
+    if st.st_uid != 0:
+        log(dict(status='enc_keys_refused', why='the switch file was not made by root (owner uid %d): use sudo' % st.st_uid)); return
     if kernel() < (0, 0, 956):
         log(dict(status='enc_keys_skipped', kernel='.'.join(map(str, kernel())))); return
     try:

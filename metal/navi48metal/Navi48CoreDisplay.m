@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 
 struct N48H_s N48H;   // switch state (atomics); counters are written by the present queue under N48S.mu
 // The format of what the DP's slot k holds (8 = ARGB8888, 10 = ARGB2101010), written when the copy into it is recorded and read
@@ -270,7 +271,7 @@ void n48s_vivid278(void) {
     int v[2] = { 0, 0 }; struct stat st;
     if (stat("/private/tmp/n48m-nohdrvivid278", &st) == 0) v[0] = v[1] = 100;
     else {
-        char b[32] = ""; const int fd = open("/Users/Shared/RDNA4/hdr-vivid", O_RDONLY);
+        char b[32] = ""; const int fd = n48_switch_open("/Users/Shared/RDNA4/hdr-vivid");
         if (fd >= 0) { const ssize_t n = read(fd, b, sizeof b - 1); if (n > 0) b[n] = 0; close(fd); if (sscanf(b, "%d %d", &v[0], &v[1]) < 1) v[0] = v[1] = 0; }
     }
     for (int w = 0; w < 2; ++w) {

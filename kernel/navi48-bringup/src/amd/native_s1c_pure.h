@@ -305,17 +305,22 @@ inline uint32_t pt_fill(uint64_t rootPa, uint64_t va, uint64_t pages, uint64_t p
     return kOk;
 }
 // Clear `pages` leaves at `va` (a missing table is skipped: nothing was ever mapped there).
+// A missing table is skipped WHOLE: the walk moves on to the end of the span that table would cover (512 GiB / 1 GiB / 2 MiB), not
+// by one 2 MiB step. A CLEAR may name any range inside one half of the address space (gemva_check), and the caller holds the
+// client lock: stepping an empty 128 TiB range 2 MiB at a time was 2^26 turns with a register read each.
 template <class M>
 inline void pt_unmap(uint64_t rootPa, uint64_t va, uint64_t pages, M &m) {
     for (uint64_t p = 0; p < pages;) {
         const uint64_t v = va + p * kPage;
         uint64_t tbl = rootPa; bool ok = true;
+        uint64_t span = 512ull;                                   // pages the missing (or the leaf) table covers
         const uint32_t idx[3] = { idx_pdb2(v), idx_pdb1(v), idx_pdb0(v) };
         for (uint32_t lvl = 0; lvl < 3 && ok; lvl++) {
             const uint64_t e = m.rd(tbl, idx[lvl]);
-            if (!entry_valid(e)) ok = false; else tbl = entry_pa(e);
+            if (!entry_valid(e)) { ok = false; span = 1ull << (27u - 9u * lvl); } else tbl = entry_pa(e);
         }
-        const uint64_t run = 512ull - idx_ptb(v) < pages - p ? 512ull - idx_ptb(v) : pages - p;
+        const uint64_t left = span - ((va_strip(v) >> 12) & (span - 1ull));   // pages to the end of that span, from v
+        const uint64_t run = left < pages - p ? left : pages - p;
         if (ok) { for (uint64_t k = 0; k < run; k++) pt_wr_leaf(m, tbl, idx_ptb(v) + (uint32_t)k, 0ull, 0); pt_sync(m, 0); }   // 0.0.952
         p += run;
     }

@@ -118,7 +118,7 @@ on run
 	try
 		set out to do shell script "/bin/sh " & q & "n48-install-root.sh install " & quoted form of mountPoint & " " & q & " 2>&1" with administrator privileges
 	on error errText
-		display dialog "The installation failed; nothing was changed:" & return & return & errText with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
+		display dialog "The installation did not finish. What was put back and what to do next is in the last lines:" & return & return & errText with title "RDNA4 Install" buttons {"Close"} default button 1 with icon stop
 		return
 	end try
 	-- 6. the one step macOS keeps for the user: allow the framebuffer kext, then restart

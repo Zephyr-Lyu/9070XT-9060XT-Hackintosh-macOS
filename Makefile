@@ -11,14 +11,17 @@
 SHELL := /bin/bash
 TMP   := $(or $(TMPDIR),/tmp)/rdna4-check
 
-.PHONY: test test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services \
+.PHONY: test test-kernel test-framebuffer test-xlat12 test-metal test-accel test-va test-installer test-services \
         test-translator lint check
 
-test: test-kernel test-xlat12 test-metal test-accel test-va test-installer test-services
+test: test-kernel test-framebuffer test-xlat12 test-metal test-accel test-va test-installer test-services
 	@echo "all host tests passed"
 
 test-kernel:
 	kernel/navi48-bringup/tests/run_tests.sh
+
+test-framebuffer:
+	framebuffer/rdna4fb/tests/run_tests.sh
 
 test-xlat12:
 	$(MAKE) -C kernel/xlat12 test BUILD=$(TMP)/xlat12
@@ -61,6 +64,7 @@ lint:
 	python3 tools/dev/list-boot-switches.py --check || fail=1; \
 	python3 tools/dev/check-source-size.py --check || fail=1; \
 	python3 tools/dev/check-metal-state.py || fail=1; \
+	python3 tools/release/check-versions.py || fail=1; \
 	[ $$fail = 0 ] && echo "lint passed"
 
 check: lint test test-translator

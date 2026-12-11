@@ -3,6 +3,7 @@
 #
 #   installer/build-release.sh --base "<previous release folder>" --version 0.1.3 --out <dir> \
 #       [--swap <payload path>=<built component>]... [--file <payload path>=<file>]...
+#       [--installer-file <name>=<file>]...
 #
 #   --base     the unpacked folder of the previous release DMG ("RDNA4 0.1.2": Install / Report / Uninstall apps,
 #              READ FIRST.txt, README.txt, LICENSES, Tools)
@@ -10,6 +11,9 @@
 #              --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext
 #              The component must carry a valid code signature (ad-hoc is fine); its CFBundleVersion is printed.
 #   --file     replace a single payload file, e.g. --file navi48/desktop/startup.py=services/navi48/desktop/startup.py
+#   --installer-file  replace one of the installer's own scripts beside the payload, e.g.
+#              --installer-file n48-install-root.sh=installer/n48-install-root.sh
+#              (without this a fix in the installer script never reached a release: the scripts came from the base release)
 #   --readfirst  a new READ FIRST.txt for the DMG (default: keep the base release's)
 #   --out      where the new release folder, the DMG and SHA256SUMS-<version>.txt go (must not exist yet)
 #
@@ -25,7 +29,7 @@
 set -euo pipefail
 die() { echo "build-release: $*" >&2; exit 1; }
 
-BASE= VER= OUT= READFIRST=; SWAPS=(); FILES=()
+BASE= VER= OUT= READFIRST=; SWAPS=(); FILES=(); IFILES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE=${2:?}; shift 2 ;;
@@ -33,6 +37,7 @@ while [ $# -gt 0 ]; do
     --out) OUT=${2:?}; shift 2 ;;
     --swap) SWAPS+=("${2:?}"); shift 2 ;;
     --file) FILES+=("${2:?}"); shift 2 ;;
+    --installer-file) IFILES+=("${2:?}"); shift 2 ;;
     --readfirst) READFIRST=${2:?}; shift 2 ;;
     *) die "unknown argument: $1 (see the comment at the top)" ;;
   esac
@@ -67,6 +72,15 @@ for s in ${FILES[@]+"${FILES[@]}"}; do
   mode=$(stat -f %Lp "$I/payload/$rel")
   cp "$src" "$I/payload/$rel"; chmod "$mode" "$I/payload/$rel"
   echo "replaced $rel ($(/usr/bin/shasum -a 256 "$I/payload/$rel" | cut -c1-12))"
+done
+for s in ${IFILES[@]+"${IFILES[@]}"}; do
+  rel=${s%%=*}; src=${s#*=}
+  [ -f "$src" ] || die "--installer-file $rel: $src is not a file"
+  case "$rel" in */*|.*) die "--installer-file $rel: only a file directly in the installer folder" ;; esac
+  [ -f "$I/$rel" ] || die "--installer-file $rel: the base installer has no such file"
+  mode=$(stat -f %Lp "$I/$rel")
+  cp "$src" "$I/$rel"; chmod "$mode" "$I/$rel"
+  echo "replaced installer file $rel ($(/usr/bin/shasum -a 256 "$I/$rel" | cut -c1-12))"
 done
 
 if [ -n "$READFIRST" ]; then [ -f "$READFIRST" ] || die "--readfirst: $READFIRST not found"; cp "$READFIRST" "$DST/READ FIRST.txt"; fi

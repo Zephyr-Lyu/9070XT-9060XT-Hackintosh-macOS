@@ -84,6 +84,11 @@ assert_success_restore() {
   expect_eq "$(cat "$cfg")" '<plist><dict><key>before-install</key><true/></dict></plist>' \
     'pre-install config was not restored'
   expect_absent "$root/usr/local/navi48"
+  # the config the user had at the moment of the uninstall is kept beside the restored one, exactly once
+  kept=$(ls "$actual_mount/EFI/OC/" | grep -c '^config\.plist\.rdna4-before-uninstall-' || true)
+  expect_eq "$kept" 1 'the current config was not kept before the restore'
+  expect_eq "$(cat "$actual_mount/EFI/OC/"config.plist.rdna4-before-uninstall-*)" '<plist><dict><key>current-config</key><true/></dict></plist>' \
+    'the kept copy is not the config the user had'
   TESTS=$((TESTS + 1))
 }
 
@@ -93,6 +98,7 @@ assert_blocked() {
   expect_eq "$(cat "$cfg")" '<plist><dict><key>current-config</key><true/></dict></plist>' \
     'current config changed after a failed uninstall'
   expect_file "$root/usr/local/navi48/service"
+  [ -z "$(ls "$actual_mount/EFI/OC/" | grep '^config\.plist\.rdna4-before-uninstall-' || true)" ] || fail 'a refused uninstall left a config copy behind'
   TESTS=$((TESTS + 1))
 }
 
@@ -110,9 +116,11 @@ assert_added_driver_removed() {
 # The normal path must keep working.
 fixture normal "$AUDIT/normal/efi" "$AUDIT/normal/efi"
 run_uninstall
-mv "$root/Library/Application Support/RDNA4/receipt.txt.uninstalled-$(date +%Y%m%d-%H%M%S)" \
-  "$root/Library/Application Support/RDNA4/receipt.txt.uninstalled-test" 2>/dev/null ||
-  fail "normal uninstall did not archive its receipt"
+# The archive's name carries the second the uninstall ran in: find it, do not guess it (a guess made here was a second late
+# whenever the clock ticked in between, and the test failed for no reason).
+archived=$(ls "$root/Library/Application Support/RDNA4/" | grep '^receipt\.txt\.uninstalled-[0-9]' || true)
+[ "$(printf '%s\n' "$archived" | grep -c .)" = 1 ] || fail "normal uninstall did not archive its receipt exactly once"
+mv "$root/Library/Application Support/RDNA4/$archived" "$root/Library/Application Support/RDNA4/receipt.txt.uninstalled-test"
 assert_success_restore
 
 # rc6c: a Vulkan game switched by RDNA4 Vulkan Games gets its original .app back before /usr/local/navi48 goes.

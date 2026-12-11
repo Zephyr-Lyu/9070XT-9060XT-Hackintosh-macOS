@@ -26,7 +26,8 @@ ls -t "$D"/n48-log-*.txt 2>/dev/null | tail -n +9 | while IFS= read -r old; do r
 i=0
 while [ "$i" -lt 200 ]; do                  # the first minutes of this start: later lines, and requests made meanwhile
   sleep 1; i=$((i + 1))
-  if [ -e "$REQ" ]; then save; rm -f "$REQ"; continue; fi
+  # only a plain file is a request: a folder put there by any user could not be removed by rm -f and made this loop save the log every second
+  if [ -f "$REQ" ] && [ ! -L "$REQ" ]; then save; rm -f "$REQ"; continue; fi
   case "$i" in 20|60|120|200) save ;; esac
 done
 exit 0

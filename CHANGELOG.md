@@ -3,6 +3,24 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## Not released yet (in the source after 0.1.6)
+
+**Hardening after a review of the whole project** (kernel 0.1.162, RDNA4FB 0.0.63, Metal 287).
+Run on the test Mac (RX 9070 XT) as a trial package: installed with Update, one start-up, 160 Hz and 165 Hz, no new fault line in
+the driver's log, no shader drawn as a fallback. The planted files and the half-way install themselves were exercised only by the
+host tests, not on the card; sleep, games and video were not run with this build. **Display:** a FIFO or link planted at a switch-file path (`/private/tmp/n48m-crc`,
+`n48m-hold`, `/Users/Shared/RDNA4/hdr-vivid`) made WindowServer wait for ever and stopped the picture; these files are now opened
+without waiting and only when they are regular files. WindowServer's pipeline cache and the shared shader cache in
+`/private/var/tmp` are used only when they belong to the right user. **Kernel:** a "clear this range" request over an empty range
+could hold the driver's lock for tens of millions of steps; missing page tables are now skipped whole. **Installer:** an install
+that stops half way puts `config.plist` back by itself and says so (before, the dialog said nothing had changed while the
+half-installed driver stayed in the boot config); the copy of `config.plist` is made before anything else; a kext is swapped on
+the EFI only after its new copy is complete; Uninstall keeps the `config.plist` you had beside the restored one; a package without
+its file list, or with an application the list does not name, is refused. **Services:** the encoder key file counts only when root
+made it. **Checks:** the RDNA4FB host tests (12 files that no runner ran; one was out of date) now run with `make test`;
+`make lint` fails when a kext's source changed since the last release but its version did not.
+What is still open is listed in [SECURITY.md](SECURITY.md).
+
 ## 0.1.6 (2026-12-11)
 
 **A smoother mouse pointer on the 4K monitor at high refresh rates, and an optional switch for other 4K DisplayPort monitors**

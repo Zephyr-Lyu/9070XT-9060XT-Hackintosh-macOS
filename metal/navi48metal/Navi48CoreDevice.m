@@ -109,22 +109,29 @@ static void n48_pc_open(const VkPhysicalDeviceProperties *pp) {
     if (!n48g_pcache_path(N48PC.path, sizeof N48PC.path, pcls, envdir, vtw, ucd, getprogname())) { N48LOG("T2 pipeline cache: no cache directory for this process (user cache dir unavailable), running without"); return; }
     N48PC.save = (n48g_pcache_save(pcls, (n48_allow() && getenv("N48M_PCACHE_SAVE")) ? 1 : 0) && !pcReadOnly) ? YES : NO;   // (B3) no repeated failing saves   // WindowServer and an application write (its own file); a root tool only with N48M_PCACHE_SAVE: its file would block WindowServer's rename in the sticky dir
     char marker[sizeof N48PC.path + 16]; snprintf(marker, sizeof marker, "%s.loading", N48PC.path);
-    if (access(marker, F_OK) == 0) { unlink(N48PC.path); unlink(marker); N48LOG("T2 pipeline cache: a previous load never finished (%s present): cache file discarded", marker); }
+    // The WindowServer file lives in /private/var/tmp, where any local user can create files. Only a file this process's own
+    // user (or root) made counts, for the marker and for the cache itself: a marker planted by somebody else made WindowServer
+    // delete its cache, and a planted cache file with a copied header was handed to RADV as compiled pipelines.
+    struct stat mst;
+    if (lstat(marker, &mst) == 0) {
+        if (S_ISREG(mst.st_mode) && (mst.st_uid == geteuid() || mst.st_uid == 0)) { unlink(N48PC.path); unlink(marker); N48LOG("T2 pipeline cache: a previous load never finished (%s present): cache file discarded", marker); }
+        else N48LOG("T2 pipeline cache: %s is not this user's own file (owner %u): ignored", marker, (unsigned)mst.st_uid);
+    }
     void *buf = NULL; size_t flen = 0; const void *payload = NULL; size_t plen = 0; int c = -1;
-    int fd = open(N48PC.path, O_RDONLY);
+    int fd = open(N48PC.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
-        if (fstat(fd, &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= N48PC_MAX_PAYLOAD + sizeof(n48pc_hdr) && (buf = malloc((size_t)st.st_size))) {
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_uid == geteuid() || st.st_uid == 0) && (st.st_mode & 022) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= N48PC_MAX_PAYLOAD + sizeof(n48pc_hdr) && (buf = malloc((size_t)st.st_size))) {
             size_t got = 0; while (got < (size_t)st.st_size) { ssize_t n = read(fd, (char *)buf + got, (size_t)st.st_size - got); if (n <= 0) break; got += (size_t)n; }
             flen = got;
         }
         close(fd);
         if (buf) { c = n48pc_check(buf, flen, N48PC.key, N48PC.uuid, N48PC.vendor, N48PC.device, &payload, &plen);
                    if (c) { N48LOG("T2 pipeline cache: %s ignored: %s", N48PC.path, n48pc_why(c)); payload = NULL; plen = 0; } }
-        else N48LOG("T2 pipeline cache: %s unreadable/empty/oversized, ignored", N48PC.path);
+        else N48LOG("T2 pipeline cache: %s unreadable/empty/oversized, or not this user's own regular file, ignored", N48PC.path);
     } else N48LOG("T2 pipeline cache: no file %s yet (cold start; saving %s)", N48PC.path, N48PC.save ? "ON" : "OFF in this process");
     VkPipelineCacheCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = plen, .pInitialData = payload };
-    int mk = -1; if (payload) mk = open(marker, O_WRONLY | O_CREAT, 0644);
+    int mk = -1; if (payload) mk = open(marker, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     uint64_t t0 = n48_now();
     VkResult r = vkCreatePipelineCache(N48R.dev, &ci, NULL, &N48R.pc);
     uint64_t dt = n48_now() - t0;
@@ -153,7 +160,8 @@ static void n48_pc_save(const char *why) {
             if (h == N48PC.lastHash) { free(buf); pthread_mutex_unlock(&N48PC.mu); return; }   // nothing new in the cache
             n48pc_hdr hd; n48pc_fill(&hd, N48PC.key, N48PC.uuid, N48PC.vendor, N48PC.device, buf + sizeof hd, sz); memcpy(buf, &hd, sizeof hd);
             char tmp[sizeof N48PC.path + 24]; snprintf(tmp, sizeof tmp, "%s.tmp.%d", N48PC.path, (int)getpid());
-            int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644); BOOL ok = NO; int en = 0;
+            (void)unlink(tmp);   // our own leftover of an earlier process with this pid; somebody else's file stays and the open below fails
+            int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); BOOL ok = NO; int en = 0;
             if (fd >= 0) {
                 size_t put = 0, tot = sizeof hd + sz; while (put < tot) { ssize_t n = write(fd, buf + put, tot - put); if (n <= 0) break; put += (size_t)n; }
                 ok = put == tot && fsync(fd) == 0; en = errno; close(fd);

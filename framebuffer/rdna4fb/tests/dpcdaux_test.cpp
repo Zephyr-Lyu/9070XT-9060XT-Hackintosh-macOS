@@ -12,7 +12,7 @@ struct Call { uint8_t action; uint32_t address; uint8_t size; };
 struct Fake {
     std::array<uint8_t,128> edid{};
     std::array<uint8_t,16> rx{},extended{},dsc{};
-    uint8_t fec=1,offset=0;
+    uint8_t fec=1,dprx=0x08,offset=0;
     unsigned delays=0;
     std::vector<Call> calls;
     // -99 selects normal operation, all other values are AUX reply codes.
@@ -45,6 +45,7 @@ struct Fake {
             else if(address==ExtendedReceiverAddress && size==16)source=f.extended.data();
             else if(address==DscAddress && size==16)source=f.dsc.data();
             else if(address==FecAddress && size==1)source=&f.fec;
+            else if(address==DprxFeatureAddress && size==1)source=&f.dprx;
             assert(source);std::copy(source,source+size,reply);*actual=size;return 0;
         }
         // The final identity check uses the existing E-DDC readBlock path.
@@ -132,8 +133,17 @@ int main() {
     test("extended flag requires the raw extended block before DSC",[]{
         Fake f(true);Snapshot s{};uint32_t failed;
         assert(collect(f.io(),f.edid.data(),s,failed)==Status::Ok && s.complete && s.hasExtended);
-        assert(f.calls.size()==14 && f.calls[1].address==0x2200 && f.calls[2].address==0x60);
+        assert(f.calls.size()==15 && f.calls[1].address==0x2200 && f.calls[2].address==0x60);
+        assert(f.calls[4].address==DprxFeatureAddress && s.hasDprx && s.dprxFeatures==0x08);
         assert(std::equal(std::begin(s.extendedReceiver),std::end(s.extendedReceiver),f.extended.begin()));
+    });
+    test("the optional DPRX feature byte is read only with the extended flag and its failure is not a failed snapshot",[]{
+        Fake plain;Snapshot s{};uint32_t failed;
+        assert(collect(plain.io(),plain.edid.data(),s,failed)==Status::Ok && !s.hasDprx && !s.dprxFeatures);
+        assert(std::none_of(plain.calls.begin(),plain.calls.end(),[](const Call &c){return c.address==DprxFeatureAddress;}));
+        Fake f(true);s=Snapshot{};
+        f.fault=[](const Call &c,uint8_t*,uint8_t*){return c.action==0x90 && c.address==DprxFeatureAddress?1:-99;};
+        assert(collect(f.io(),f.edid.data(),s,failed)==Status::Ok && s.complete && s.hasExtended && !s.hasDprx && !s.dprxFeatures);
     });
     test("any mandatory or advertised block failure clears previous snapshot",[]{
         for(uint32_t address:{0u,0x2200u,0x60u,0x90u}) {Fake f(true);Snapshot s=poisoned();uint32_t failed=99;
@@ -173,7 +183,7 @@ int main() {
         Fake f(true);Snapshot s{};uint32_t failed;assert(collect(f.io(),f.edid.data(),s,failed)==Status::Ok);
         for(const auto &c:f.calls) {
             assert(c.action!=0x80);
-            if(c.action==0x90)assert(c.address==0 || c.address==0x2200 || c.address==0x60 || c.address==0x90);
+            if(c.action==0x90)assert(c.address==0 || c.address==0x2200 || c.address==0x60 || c.address==0x90 || c.address==DprxFeatureAddress);
             else assert(c.address==0x50);
         }
     });

@@ -14,12 +14,15 @@
 An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC:
 kernel driver, display, Metal, video decode and encode, with a one-click installer.
 
+**Start here:** [Does my card work?](#cards-it-has-run-on) · [Install](#install) · [Going back / uninstall](#install) ·
+[Known issues](docs/KNOWN_ISSUES.md) · [What the install changes in macOS security](SECURITY.md)
+
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.6.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
 >
-> **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest) sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun. **macOS 27.2 (Golden Gate):** RX 9070 / 9070 XT için aynı 0.1.2 sürücüsü ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27). RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
+> **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest) sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun. **macOS 27.2 (Golden Gate):** RX 9070 / 9070 XT için sürücü (paket 0.1.4, bu deponun 0.1.3 kaynağından) ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27). RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
 > Kurulum ve ilk açılış: [docs/INSTALL.md](docs/INSTALL.md) · Ayarlar (HDR, 10 bit, fanlar): [docs/SETTINGS.md](docs/SETTINGS.md) · Bilinen sorunlar: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · Sürüm notları: [CHANGELOG.md](CHANGELOG.md)
 >
 > **中文：** 安装与首次启动见 [docs/INSTALL.md](docs/INSTALL.md)；HDR、10 位桌面、色彩、旋转、风扇及各开关的设置方法见 [docs/SETTINGS.md](docs/SETTINGS.md)（含中文）。
@@ -139,11 +142,11 @@ Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known i
 | [Contributing](CONTRIBUTING.md) | reporting a problem, testing a new card, sending a change |
 | [Security](SECURITY.md) | what the install changes in macOS security, reporting a vulnerability |
 
-## What works (proven on an RX 9070 XT, macOS 26.7.2)
+## What works (proven on an RX 9070 XT, macOS 26.7.2 and 26.7.3)
 
 | Area | State |
 |---|---|
-| Desktop | WindowServer on the card (Metal), AMFI and SIP left on (each Mac signs its own Metal bundle) |
+| Desktop | WindowServer on the card (Metal). AMFI stays on (each Mac signs its own Metal bundle). SIP is reduced by two bits, `csr-active-config` = `03000000`: [what that opens](SECURITY.md) |
 | Displays | DisplayPort 4K at 160 Hz + a second monitor at 165 Hz, whichever of the two is the main display (0.1.4); modes and rates from the monitor's EDID; HDMI 2.0 up to 165 Hz |
 | Hot-plug | second monitor plugged / unplugged / moved while running, also while a video plays; optional (0.1.4, off by default): the 4K main monitor moved to another DisplayPort output while running, see [Settings guide](docs/SETTINGS.md) |
 | Metal | Metal 3 for apps (Metal 4 layer for applications), OpenGL through Apple's GL-on-Metal renderer |
@@ -178,6 +181,15 @@ What is open on these boards (sleep in the XFX RX 9070 XT report, single dark fr
 Download the DMG from [Releases](../../releases/latest), read `READ FIRST.txt` in it, **back up your EFI folder to a USB stick**,
 open **RDNA4 Install** and follow the steps. Everything the installer changes, the manual way and what to expect on the
 first boot: [docs/INSTALL.md](docs/INSTALL.md).
+
+**Going back.** While macOS starts: **Applications -> RDNA4 -> RDNA4 Uninstall** removes the driver and puts your OpenCore
+`config.plist` back as it was before the install. If the Mac does not reach the desktop: choose
+**"RDNA4: Remove the driver (restore the pre-install config)"** in the OpenCore boot menu (the installer adds this entry), or
+start from the USB stick with your EFI copy. By hand: [Manual uninstall](installer/README-INSTALL.md#manual-uninstall).
+
+> **Türkçe (geri dönüş):** macOS açılıyorsa **Applications -> RDNA4 -> RDNA4 Uninstall** sürücüyü kaldırır ve OpenCore
+> `config.plist` dosyanızı kurulumdan önceki haline getirir. Masaüstü gelmiyorsa OpenCore açılış menüsünde
+> **"RDNA4: Remove the driver (restore the pre-install config)"** girdisini seçin ya da EFI yedeğinizin olduğu USB'den açın.
 
 ### Special thanks / 特别感谢
 - **Roigo**: thank you for testing and for your help.

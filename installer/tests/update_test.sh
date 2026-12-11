@@ -215,4 +215,58 @@ LOADED=another-kext; upd update-plan "$efi" "$rel" || fail "plan refused"; expec
 LOADED=; upd update-plan "$efi" "$rel" || fail "plan refused"; expect_nogrep "NOT the one" "$case_dir/upd"
 ok
 
+# ---------- 10. an install that stops half way puts config.plist back by itself; Uninstall then clears the rest and Install works ----------
+fixture halfway; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+cfg_before=$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')
+# the services' Python does not run: do_install stops AFTER config.plist was edited
+mkdir -p "$P/python/bin" "$P/python/lib/pkgconfig" "$P/python/share/man/man1"; printf '#!/bin/sh\nexit 1\n' > "$P/python/bin/python3.12"; chmod +x "$P/python/bin/python3.12"
+run install "$efi" "$rel" && fail "an install with a broken Python went through"
+expect_grep "the bundled Python does not run" "$case_dir/out"
+expect_grep "config.plist was put back as it was before" "$case_dir/out"
+expect_grep "run RDNA4 Uninstall" "$case_dir/out"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist is the pre-install one again"
+expect_nogrep "^done	ok" "$root/$receipt"
+expect_absent "$efi/EFI/OC/config.plist.rdna4-restore"
+run uninstall || fail "uninstall after a half install"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist unchanged by the uninstall"
+expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"; expect_absent "$root/$receipt"
+rm -rf "$P/python"
+run install "$efi" "$rel" || fail "install after the clean-up failed"
+expect_grep "^done	ok" "$root/$receipt"
+ok
+
+# ---------- 11. a stop BEFORE config.plist is edited says so and leaves it alone ----------
+fixture early; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+cfg_before=$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')
+: > "$P/GPUBundles/Navi48Metal.bundle/Contents/SIGN-FAIL"
+run install "$efi" "$rel" && fail "an install with a bundle that cannot be signed went through"
+expect_grep "config.plist was not changed yet" "$case_dir/out"
+expect_eq "$(openssl dgst -sha256 "$efi/EFI/OC/config.plist" | awk '{print $NF}')" "$cfg_before" "config.plist untouched"
+ok
+
+# ---------- 12. config.plist cannot be copied (EFI read-only or full): nothing is written, no receipt, Install can be run again ----------
+if [ "$(id -u)" != 0 ]; then
+  fixture nocopy; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+  chmod 555 "$efi/EFI/OC"
+  run install "$efi" "$rel" && { chmod 755 "$efi/EFI/OC"; fail "an install without a config copy went through"; }
+  chmod 755 "$efi/EFI/OC"
+  expect_grep "nothing changed" "$case_dir/out"
+  expect_absent "$root/$receipt"; expect_absent "$efi/EFI/OC/Kexts/Navi48Bringup.kext"
+  run install "$efi" "$rel" || fail "install after the EFI became writable failed"
+  expect_grep "^done	ok" "$root/$receipt"
+  ok
+fi
+
+# ---------- 13. a kext copy to the EFI that fails leaves the old kext whole under its name ----------
+fixture kextcopy; AUTH=enabled; nv="$case_dir/nvram"; mkdir -p "$nv"
+bundle "$efi/EFI/OC/Kexts/Lilu.kext" Lilu 1.6.0 old-lilu
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"
+  run install "$efi" "$rel" && { chmod 644 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"; fail "an install with an unreadable Lilu went through"; }
+  chmod 644 "$P/EFI-Kexts/Lilu.kext/Contents/MacOS/Lilu"
+  expect_eq "$(cat "$efi/EFI/OC/Kexts/Lilu.kext/Contents/MacOS/Lilu")" old-lilu "the EFI's own Lilu is still whole"
+  expect_absent "$efi/EFI/OC/Kexts/Lilu.kext.rdna4-new"
+  ok
+fi
+
 echo "update test: $TESTS cases passed"

@@ -3,6 +3,7 @@
 //  Part of the Navi48Metal bundle; shared declarations: Navi48Internal.h.
 //
 #include "Navi48Internal.h"
+#include "n48_switchfile.h"
 
 // The DP private-copy path's EARLY slot plan and bounded PLAN WAIT (rules, reasons and the measured numbers: n48_early.h; host test tests/test-m125-early.c).
 // OFF unless a switch file exists: N48PE_FILE_TRIAL (/private/tmp: gone at every boot, so a boot always starts on the old rule) or N48PE_FILE_KEEP (/private/var/tmp);
@@ -16,7 +17,7 @@ static void n48pe_mode_locked(uint64_t now) {
     n48pe_mode_t m = { 0, 0 }; const char *src = "none";
     static const char *const files[2] = { N48PE_FILE_TRIAL, N48PE_FILE_KEEP };
     for (int i = 0; i < 2; i++) {      // the trial file wins; a file that cannot be read or parsed is OFF
-        int fd = open(files[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK); if (fd < 0) continue;
+        int fd = n48_switch_open(files[i]); if (fd < 0) continue;
         char b[16]; ssize_t n = read(fd, b, sizeof b); close(fd);
         m = n48pe_parse(b, n > 0 ? (int)n : 0); src = files[i]; break;
     }
@@ -141,7 +142,7 @@ BOOL n48s_crc_on(void) {
     if (!n48_is_ws()) return NO;
     uint64_t now = n48_now(), nx = atomic_load(&N48C.next);
     if (now >= nx && atomic_compare_exchange_strong(&N48C.next, &nx, now + 2000000000ull)) {
-        int fd = open(N48_CRC_FILE, O_RDONLY | O_CLOEXEC), was = atomic_load(&N48C.on);
+        int fd = n48_switch_open(N48_CRC_FILE), was = atomic_load(&N48C.on);
         if (fd >= 0) {
             char b[48] = { 0 }; ssize_t n = read(fd, b, sizeof b - 1); close(fd); long v = n > 0 ? atol(b) : 0;
             atomic_store(&N48C.noslot, n > 0 && strstr(b, "noslot") != NULL);

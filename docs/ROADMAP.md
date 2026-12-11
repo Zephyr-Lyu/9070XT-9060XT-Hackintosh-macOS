@@ -1,5 +1,9 @@
 # Roadmap
 
+> **Historical (written 25 - 26 November 2026, kernel 0.1.9).** Much of what is listed as open here has since shipped (system
+> sleep, AV1 hardware decode, three displays). For the present state read the [README](../README.md), the
+> [Changelog](../CHANGELOG.md) and [Known issues](KNOWN_ISSUES.md); this page is kept as the record of how the work was planned.
+
 Open work, newest decision first. Each item says what exists today, what "done" means and what is known about the way there.
 
 ## Status, 25 Nov 2026 (kernel 0.1.9, RDNA4FB 0.0.34, Navi48Accel 0.0.17, Navi48Metal 227, Navi48VADriver 0.5.11)

@@ -55,7 +55,32 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   right-click -> Open.
 - Third-party parts (Lilu, AMFIAnchor, OpenShell, rcodesign, Python, SPIR-V Tools) are copied unmodified from their
   releases; see [THIRD-PARTY.md](THIRD-PARTY.md).
-- Switch files in `/private/tmp` that turn one feature back to its older behaviour (`n48m-no...`) can be made by any local
-  user: at worst they make the driver slower or bring back an old fault. The diagnostic switches that record what apps draw
+- Switch files in `/private/tmp` and `/private/var/tmp` can be made by any local user. Most turn one feature back to its
+  older behaviour (`n48m-no...`): they make the driver slower or bring back an old fault. A few do more, and a local user can
+  use them against the other users of the same Mac: `n48m-off` makes the Metal driver decline in every process started
+  afterwards (WindowServer too, at its next start), and `n48m-metal4`, `n48m-early`, `n48m-crc` and `n48m-hold` turn test
+  code on. On a Mac with only accounts you trust this does not matter; on a shared Mac it is a way to disturb the display. The diagnostic switches that record what apps draw
   or log their work (frame dump, pixel probe, pass timing, command-buffer log, shader dumps) count only when root made the
   file (`sudo touch ...`), and their output folders are private to the process's user.
+- **Releases are not signed.** The installer checks every file against the `SHA256SUMS` inside the same download, which
+  catches a damaged download but not one that was altered together with its list. The check that counts is the SHA-256 on
+  the release page against the DMG you downloaded. From the next release on the installer refuses a package without a file
+  list and files (applications included) the list does not name.
+- **Applications are told apart by name, not by signature.** Which applications may use the card is a list of program
+  names (`navi48-apps`). It keeps honest programs apart; it is not a wall. A program a local user renames to a listed name
+  gets the same access to the card as that application.
+- **Windows of different applications are not walled off from each other on the card.** The kernel driver shares a
+  window's pixels with WindowServer by the window surface's number and size, without checking that the asking process may
+  open that surface. A program with access to the card (see the point above) that guesses those numbers can read or change
+  another application's window pixels through its own GPU work. Kernel memory is not reachable this way. Closing this
+  needs a change in the interface between the Metal bundle and the kernel driver; it is open.
+- **A program with access to the card can use up shared card memory** (page tables are not counted against its limits and
+  come back only at restart), which can leave WindowServer without memory until the Mac restarts. Open.
+- **Uninstall restores `config.plist` whole** from the copy made at install time. From the next release on it keeps the
+  file you had at that moment beside it (`config.plist.rdna4-before-uninstall-<date>`), so OpenCore changes you made after
+  the install are not lost.
+
+What the review of December 2026 fixed (in the source, in the release after 0.1.6): a file planted at a switch-file path
+could stop WindowServer's picture; a planted pipeline-cache or shader-cache file in `/private/var/tmp` was loaded by
+WindowServer; one request from an application could hold the kernel driver's lock for a very long time; an install that
+stopped half way left `config.plist` pointing at a half-installed driver while the dialog said nothing had changed.

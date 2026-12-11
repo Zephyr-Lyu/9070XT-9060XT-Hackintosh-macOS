@@ -1,24 +1,24 @@
-# Installing the RDNA4 driver (RX 9070 / RX 9070 XT, RX 9060 XT in progress)
-
-> DRAFT for the first public release. Values marked *(draft)* are still under review.
+# Installing the RDNA4 driver (RX 9070 / RX 9070 XT; RX 9060 XT experimental)
 
 ## Before you start
 
 | You need | |
 |---|---|
 | A PC that boots macOS with **OpenCore** 1.0.x | OpenCore `Misc -> Security -> Vault` must be `Optional` |
-| **macOS 26 Tahoe** | built and tested on 26.7.2; other 26.x builds untested |
-| An **AMD Radeon RX 9070 / 9070 XT** (Navi 48, PCI `1002:7550`) | RX 9060 XT (`1002:7590`): the driver only identifies it for now |
+| **macOS 26 Tahoe** | built and tested on 26.7.2 and 26.7.3; other 26.x builds untested |
+| An **AMD Radeon RX 9070 / 9070 XT** (Navi 48, PCI `1002:7550`) | RX 9060 XT (`1002:7590`): experimental; desktop, Metal and two monitors ran on testers' cards, open points in [Known issues](../docs/KNOWN_ISSUES.md) |
 | ~2 GB free disk space | |
 | A **copy of your working EFI folder on a USB stick** | always, before any driver change |
 
-Not needed: turning SIP off, `amfi=0x80`, Terminal. AMFI stays **on**.
+Not needed: `amfi=0x80`, Terminal. AMFI stays **on**. SIP is **not** left whole: the install needs `csr-active-config` =
+`03000000` in OpenCore (two SIP bits off: untrusted kexts and the guarded `/Library` folders; what that opens is in
+[SECURITY.md](../SECURITY.md)). If your config has another value the installer stops, says what to set, and changes nothing.
 
 Do not run two RDNA4 drivers at once (e.g. RX4Darwin's `AMDRadeonRDNA4.kext`, WhateverGreen GPU patches): disable them first.
 
 ## Easy way (recommended)
 
-1. Download `RDNA4-Driver-<version>.zip` from Releases and check its SHA-256 against the value on the release page.
+1. Download `RDNA4-macOS-<version>.dmg` from Releases, check its SHA-256 against the value on the release page, and open it.
 2. Open **RDNA4 Install**. The first time, right-click it and choose **Open** (the app is not signed with an Apple Developer ID).
 3. Read the list of changes it shows, click **Install**, and type your password into macOS's own dialog.
 4. In **System Settings -> Privacy & Security**, click **Allow** once for the driver's framebuffer extension (macOS insists on this one step).
@@ -32,10 +32,13 @@ The installer:
 - adds an OpenCore boot-menu entry **"RDNA4: Remove the driver (restore the pre-install config)"** that puts your OpenCore settings back if the Mac does not start;
 - puts three small apps into **Applications -> RDNA4**:
   - **RDNA4 Settings**: fan settings (Automatic / Quiet / Cool / fans always on);
-  - **RDNA4 Report**: a report file for bug reports (no serial numbers, user names or other logs);
+  - **RDNA4 Report**: a report file for bug reports. It holds the driver's and its services' logs, the last kernel panic and
+    WindowServer crash reports, and the names of the applications the GPU list found on this Mac. It holds no serial numbers,
+    no hardware UUID and not your EFI config. Nothing is sent anywhere: you attach the file yourself, so look into it first;
   - **RDNA4 Uninstall**: uninstall, puts everything back as it was.
 
-**Updating** is RDNA4 Uninstall, then the new version's RDNA4 Install. Your application lists and your choices in RDNA4 Settings
+**Updating** from a release before rc7f is RDNA4 Uninstall, then the new version's RDNA4 Install (from rc7f on, see
+"Updating to a newer release" below: one run, one restart). Your application lists and your choices in RDNA4 Settings
 (the fan choice; on an RX 9060 XT also the test step, with its graphics-clock and hardware-video switches) are kept by the uninstall
 and put back by the install on the same kind of card. An uninstall made by a version before rc6y does not keep the Settings choices:
 pick them once more after that update.
