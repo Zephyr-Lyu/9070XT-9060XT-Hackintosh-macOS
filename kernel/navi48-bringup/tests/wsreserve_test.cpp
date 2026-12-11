@@ -82,12 +82,17 @@ int main() {
         const int ws = c.open(true);                                                        // WindowServer arrives late: its floor is there
         CHECK(ws >= 0); for (int i = 0; i < 6; i++) CHECK(c.bo(ws, 128 * kMiB, false) == 0);
     }
-    {   // the visible pool behind a 256 MiB BAR: applications leave WindowServer 28 MiB of it, buffers and page tables alike
+    {   // 0.1.166 (card, 11 Dec 2026): a 968 MiB visible pool that is 80 MiB free in ordinary use. A video session whose visible part is 46 MiB
+        // is placed (0.1.165 kept 121 MiB and refused it; the video was decoded in software); the last 30 MiB are still not an application's.
+        const uint64_t keep = vis_keep(968 * kMiB, 2 * G);
+        CHECK(keep == 968 * kMiB / 32 && vis_ok(true, false, 80 * kMiB, 46 * kMiB, keep) && !vis_ok(true, false, 80 * kMiB, 51 * kMiB, keep) && vis_ok(true, true, 0, kMiB, keep));
+    }
+    {   // the visible pool behind a 256 MiB BAR: applications leave WindowServer the last 8 MiB of it, buffers and page tables alike
         Card c(224 * kMiB, 8 * G - 224 * kMiB);
         const int app = c.open(false), ws = c.open(true);
         while (c.bo(app, kMiB, true) == 0) {}
-        CHECK(c.visFree >= 28 * kMiB && c.visFree < 29 * kMiB + 2 * Card::kBlock);
-        CHECK(!c.pt_block(app) || c.visFree >= 28 * kMiB);                                  // a new page-table block is held to the same line
+        CHECK(c.visFree >= 8 * kMiB && c.visFree < 9 * kMiB + 2 * Card::kBlock);
+        CHECK(!c.pt_block(app) || c.visFree >= 8 * kMiB);                                  // a new page-table block is held to the same line
         CHECK(c.bo(ws, 8 * kMiB, true) == 0 && c.pt_block(ws));                              // WindowServer still gets both
     }
     {   // page tables: 63 sessions at 64 MiB each could take the whole visible pool for the rest of the boot; together they now stop at the cap

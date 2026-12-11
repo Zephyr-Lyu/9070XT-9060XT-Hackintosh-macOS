@@ -58,7 +58,7 @@ function table and Metal 4 extras, which take their meta straight from the trans
 `installer/build-release.sh --applet` compiles an installer app again from its source (until now a change in
 `installer/apps/*.applescript` never reached a package: the apps were copied from the previous release).
 
-**Applications are admitted for what they are, and cannot take WindowServer's memory** (kernel 0.1.165; the allow-list
+**Applications are admitted for what they are, and cannot take WindowServer's memory** (kernel 0.1.165 and 0.1.166; the allow-list
 service `apps2.py`). **Identity:** the list of applications that may use the card was a list of names, so a program built
 under the name "Chess" was let in. A listed name is now admitted only for a program of the system volume with that file name,
 a program signed by the developer team of an installed application, or a program running from the folder of an installed
@@ -73,9 +73,16 @@ one start-up, 160 Hz and 165 Hz, the check armed half a minute after the start w
 the video decoder and encoder, Chess); a test program built as "Chess" refused with the log line that names the reason; a test
 application asking for 15 GiB got 13 GiB of VRAM and 2 GiB of system memory while WindowServer opened a new window without a
 refused or failed call, and the kernel took everything back when it quit
-(`kernel/navi48-bringup/tests/live/vramfill.c`); one sleep and wake. Not run: 4K video and Adobe with this kernel, a 3D game,
+(`kernel/navi48-bringup/tests/live/vramfill.c`); one sleep and wake; a 4K video in a browser decoded by the card; Photoshop
+opened. Not run: a 3D game,
 `--ident off` and `strict`, a program opened before the check is armed, a Mac with AMFI off, and a card with a small memory
 window (RX 9060 XT with a 256 MiB BAR), where a 4K video session may now be refused and decoded in software sooner than before.
+**Kernel 0.1.166** loosens one figure of the memory rule after that trial: 0.1.165 kept an eighth of the CPU-visible pool (121 MiB of
+968) back from applications, but on the test Mac that pool runs at 80 to 120 MiB free in ordinary use, so with a browser, Photoshop
+and a 4K video open one video session was refused and decoded in software, and two small buffers went to system memory. The keep
+is now the last 1/32 of the pool (30 MiB there), and a refused video session's log line names the rule that refused it. Run as
+a trial package after one restart: Photoshop and a 4K VP9 video together, the video decoded by the card (2873 frames, 0 errors), no
+refusal by the rule. The pool was 578 MiB free in that run, so the low-pool case itself was shown by the host test, not on the card.
 **If an application you use stops drawing with the card** after this update (a listed program run from a place the discovery does
 not scan), `/var/log/navi48-apps.log` and the driver's log name it; pin its place with `--allow /path`. What this does and does
 not protect against is in [SECURITY.md](SECURITY.md).

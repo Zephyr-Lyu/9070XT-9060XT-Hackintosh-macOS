@@ -15,7 +15,7 @@
 //       A request that fails here continues in system memory like any other refused VRAM request (native_c4c_pure.h); one that
 //       cannot (VRAM_CONTIGUOUS, DISCARDABLE) gets NoMemory, which RADV reports as out of device memory.
 //    2. The CPU-visible pool: a visible buffer, or a new page-table block, of a non-WindowServer session is cut from the pool
-//       only if vis_keep() stays free in it afterwards (WindowServer's own page tables come from there).
+//       only if vis_keep() stays free in it afterwards (WindowServer's own page tables come from there; 1/32 of the pool).
 //    3. Page tables: all non-WindowServer sessions together hold at most pt_group_cap() of page-table blocks, reused ones
 //       included. That is also the bound on what a boot can lose to the reserve that never returns.
 //  WindowServer's session is never refused by these rules; its own ceiling (navi48-wsvram) is unchanged. With the sessions
@@ -55,8 +55,14 @@ constexpr bool vram_ok(bool multi, bool isWs, uint64_t poolFree, uint64_t add, u
 }
 
 // ---- the CPU-visible pool -------------------------------------------------------------------------------------------------------
-// An eighth of the visible pool, 16..128 MiB (a 224 MiB pool behind a 256 MiB BAR: 28 MiB; a 16 GiB pool: 128 MiB).
-constexpr uint64_t vis_keep(uint64_t visTotal, uint64_t floor) { return floor == 0ull ? 0ull : clamp(visTotal / 8ull, 16ull * kMiB, 128ull * kMiB); }
+// The LAST part of the visible pool: 1/32 of it, 8..32 MiB (a 224 MiB pool behind a 256 MiB BAR: 8 MiB; a 968 MiB pool: 30 MiB;
+// a 16 GiB pool: 32 MiB). 32 MiB are 2048 page-table blocks, room for WindowServer to map tens of GiB more.
+// 0.1.166: this was an eighth of the pool (968 MiB pool: 121 MiB) in 0.1.165. On the test Mac the visible pool runs at 80-120 MiB
+// free in ordinary use (two displays, a browser, Photoshop, a 4K video): the frame pool and WindowServer hold most of it. So the
+// rule fired without anyone attacking: a video session was refused (card, 11 Dec 2026 12:00: "asked 47856 KiB" with 12 GiB of
+// VRAM free) and decoded in software, and applications' small visible buffers went to system memory. The keep is not
+// WindowServer's share of the pool (it has taken that already); it is the remainder an application may not take.
+constexpr uint64_t vis_keep(uint64_t visTotal, uint64_t floor) { return floor == 0ull ? 0ull : clamp(visTotal / 32ull, 8ull * kMiB, 32ull * kMiB); }
 // Rule 2.
 constexpr bool vis_ok(bool multi, bool isWs, uint64_t visFree, uint64_t add, uint64_t keep) {
     return !multi || isWs || keep == 0ull || (visFree >= add && visFree - add >= keep);
@@ -84,7 +90,9 @@ static_assert(floor_bytes(false, 0u, 16ull << 30) == (2ull << 30) && floor_bytes
               "navi48-wsreserve: 0 = off, 128..8192 MiB (at most half the card), anything else the default");
 static_assert(need_free(2ull << 30, 0ull) == (2ull << 30) && need_free(2ull << 30, 1ull << 30) == (1ull << 30) && need_free(2ull << 30, 1800ull * kMiB) == 512ull * kMiB &&
               need_free(2ull << 30, 8ull << 30) == 512ull * kMiB && need_free(0ull, 0ull) == 0ull, "what WindowServer has not taken of its floor, never less than the headroom");
-static_assert(vis_keep(224ull * kMiB, 1ull) == 28ull * kMiB && vis_keep(968ull * kMiB, 1ull) == 121ull * kMiB && vis_keep(16ull << 30, 1ull) == 128ull * kMiB && vis_keep(64ull * kMiB, 1ull) == 16ull * kMiB && vis_keep(16ull << 30, 0ull) == 0ull, "the visible pool's keep");
+static_assert(vis_keep(224ull * kMiB, 1ull) == 8ull * kMiB && vis_keep(968ull * kMiB, 1ull) == 968ull * kMiB / 32ull && vis_keep(16ull << 30, 1ull) == 32ull * kMiB && vis_keep(64ull * kMiB, 1ull) == 8ull * kMiB && vis_keep(16ull << 30, 0ull) == 0ull, "the visible pool's keep");
+static_assert(vis_ok(true, false, 80ull * kMiB, 46ull * kMiB, vis_keep(968ull * kMiB, 1ull)) && !vis_ok(true, false, 80ull * kMiB, 46ull * kMiB, 121ull * kMiB) && !vis_ok(true, false, 40ull * kMiB, 16ull * kMiB, vis_keep(968ull * kMiB, 1ull)),
+              "0.1.166: a video session's visible part fits a pool that is 80 MiB free (0.1.165 refused it); the last 30 MiB stay");
 static_assert(pt_group_cap(224ull * kMiB, 1ull) == 56ull * kMiB && pt_group_cap(968ull * kMiB, 1ull) == 242ull * kMiB && pt_group_cap(16ull << 30, 1ull) == 256ull * kMiB && pt_group_cap(16ull << 30, 0ull) == ~0ull, "the page-table cap of all applications");
 
 }  // namespace reserve

@@ -38,13 +38,14 @@ static inline uint64_t reserve_need_free() { return n48native::reserve::need_fre
 
 // Refusals are counted per rule and logged bounded (the first 8, then every 1024th: n48native::g4::wsvram_log). `quiet`: the request
 // continues in system memory, which the caller's spill accounting reports; it is still counted here.
-enum ReserveRule : uint32_t { kRsvVram, kRsvVis, kRsvPtGroup, kRsvPtVis, kRsvVideo, kRsvCount };
+enum ReserveRule : uint32_t { kRsvVram, kRsvVis, kRsvPtGroup, kRsvPtVis, kRsvVideo, kRsvVideoVis, kRsvCount };
 static uint64_t gReserveRefusals[kRsvCount];   // under gCliLock
 static __attribute__((noinline)) void reserve_refused(ReserveRule k, const Session *s, uint64_t have, uint64_t need, uint64_t asked) {
     const uint64_t n = gReserveRefusals[k]++;
     if (!n48native::g4::wsvram_log(n)) return;
     static const char *const kWhat[kRsvCount] = { "VRAM kept free for WindowServer", "the CPU-visible pool's part kept for WindowServer", "the page-table cap of all applications together",
-        "the CPU-visible pool's part kept for WindowServer (a new page-table block)", "VRAM kept free for WindowServer (a video session)" };
+        "the CPU-visible pool's part kept for WindowServer (a new page-table block)", "VRAM kept free for WindowServer (a video session)",
+        "the CPU-visible pool's part kept for WindowServer (a video session)" };
     N1C_LOG("memory kept for WindowServer: %s: slot %u (%s) asked %llu KiB; %s %llu KiB, %s %llu KiB; refusal %llu of this kind (boot-arg navi48-wsreserve)",
             kWhat[k], s ? s->slot : 99u, s == nullptr ? "video" : __atomic_load_n(&s->app, __ATOMIC_RELAXED) ? "app" : "other", (unsigned long long)(asked >> 10),
             k == kRsvPtGroup ? "held" : "free", (unsigned long long)(have >> 10), k == kRsvPtGroup ? "cap" : "must stay free", (unsigned long long)(need >> 10), (unsigned long long)n + 1ull);
@@ -81,7 +82,9 @@ static bool reserve_video_ok(uint64_t total, uint64_t vis) {
     if (!multi) return true;
     const uint64_t free_ = reserve_pool_free(), need = reserve_need_free();
     const uint64_t vfree = gCtx->gmc.vram_alloc.bytes_free(), keep = n48native::reserve::vis_keep(gCtx->gmc.vram_alloc.size(), wsreserve_floor());
-    if (n48native::reserve::vram_ok(multi, false, free_, total, wsreserve_floor(), reserve_ws_held()) && n48native::reserve::vis_ok(multi, false, vfree, vis, keep)) return true;
-    reserve_refused(kRsvVideo, nullptr, free_, need, total);
+    const bool vramOk = n48native::reserve::vram_ok(multi, false, free_, total, wsreserve_floor(), reserve_ws_held());
+    if (vramOk && n48native::reserve::vis_ok(multi, false, vfree, vis, keep)) return true;
+    // 0.1.166: the line names the rule that refused (0.1.165 always printed the VRAM figures, also when the visible pool was the reason)
+    if (vramOk) reserve_refused(kRsvVideoVis, nullptr, vfree, keep, vis); else reserve_refused(kRsvVideo, nullptr, free_, need, total);
     return false;
 }

@@ -95,7 +95,7 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
 - **Card memory kept for WindowServer** (kernel 0.1.165, same state). An application could fill the card's memory, and
   its page tables, which never return to the pool before a restart, had no limit across applications; WindowServer's
   next buffer was then refused until the Mac restarted. Now applications must leave WindowServer a floor (an eighth of
-  the card, 512 MiB to 2 GiB) and a part of the CPU-visible pool, and all applications together hold at most a quarter
+  the card, 512 MiB to 2 GiB) and the last 1/32 of the CPU-visible pool, and all applications together hold at most a quarter
   of that pool as page tables. A request past the floor continues in system memory. Still open: an application can
   fill ITS share and leave other applications short (only WindowServer's part is protected), and the system memory a
   session may take instead (6 GiB) is the old limit. The figures are computed, tried on one 16 GB card, not tuned.
