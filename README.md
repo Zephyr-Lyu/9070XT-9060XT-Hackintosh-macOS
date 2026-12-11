@@ -6,6 +6,8 @@
 > **USDT (TRC20 / Tron): `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`**
 >
 > **Send USDT on the TRC20 (Tron) network only; funds sent on another network can be lost.**
+>
+> **YouTube:** my channel, [LinuxLifeX](https://www.youtube.com/@LinuxLifeX) · **Türkçe:** YouTube kanalım: [LinuxLifeX](https://www.youtube.com/@LinuxLifeX)
 
 # RDNA4 driver for macOS (AMD Radeon RX 9070 / 9070 XT / RX 9060 XT)
 
