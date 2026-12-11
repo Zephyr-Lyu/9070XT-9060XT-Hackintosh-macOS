@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "dcn/navi48_dp4k_pure.h"
+#include "amd/n48_portswap_pure.h"
 #include "../../../framebuffer/rdna4fb/src/dp4k_promote.hpp"
 
 static int fails = 0;
@@ -200,6 +201,50 @@ int main() {
         rec.result(n48dp4k::Act::RoundHigh, 3u, settled);
         CHECK(rec.ended());
         CHECK(rec.decide(6u, 3u, settled, n48dp4k::LinkState::Returned60, 1u, settled + n48mainrates::SettleNs) == n48dp4k::Act::None);
+    }
+
+    // 6. Pin RDNA4FB DP connector register offsets directly against Navi48Bringup's n48port table,
+    //    and test VRAM-base / consoleResized promote gates (real-silicon regression checks).
+    {
+        for (uint32_t i = 0; i < 3u; ++i) {
+            CHECK(rdna4dp4k::kBeEnCntl[i] == n48port::kDigBeEn0 + n48port::kEncStride * i);
+            CHECK(rdna4dp4k::kHpdStatus[i] == n48port::kHpdStatus0 + 8u * i);
+        }
+        CHECK(rdna4dp4k::kBeEnCntl[0] == 0x20bdu && rdna4dp4k::kBeEnCntl[1] == 0x21e1u && rdna4dp4k::kBeEnCntl[2] == 0x2305u);
+        CHECK(rdna4dp4k::kHpdStatus[0] == 0x175au && rdna4dp4k::kHpdStatus[1] == 0x1762u && rdna4dp4k::kHpdStatus[2] == 0x176au);
+
+        // boot_connector_lit on all 3 DP instances + refusal cases
+        CHECK(rdna4dp4k::boot_connector_lit(2u, 0x00000001u, 0x00000112u));
+        CHECK(!rdna4dp4k::boot_connector_lit(2u, 0x00000000u, 0x00000112u));
+        CHECK(!rdna4dp4k::boot_connector_lit(2u, 0x00000001u, 0x00000000u));
+        CHECK(!rdna4dp4k::boot_connector_lit(2u, 0xffffffffu, 0x00000112u));
+        CHECK(!rdna4dp4k::boot_connector_lit(3u, 0x00000001u, 0x00000112u));
+
+        // RDNA4FB vram_base_safe (4K console 0x01FA4000 + 64 KiB cursor 0x10000 = 0x01FB4000, BAR0 >= 512 MiB)
+        const uint64_t bar16G = 16ull << 30, bar256M = 256ull << 20;
+        CHECK(!rdna4dp4k::vram_base_safe(0ull, bar256M, false, 0ull));            // 256 MiB BAR0 refused
+        CHECK(rdna4dp4k::vram_base_safe(0ull, bar16G, false, 0ull));              // RDNA4FB started first
+        CHECK(!rdna4dp4k::vram_base_safe(0ull, bar16G, true, 0x00F00000ull));     // old 15 MiB base refused (would corrupt PSP/GART)
+        CHECK(!rdna4dp4k::vram_base_safe(0ull, bar16G, true, 0x01FB3FFFull));     // 1 byte shy of cursor end refused
+        CHECK(rdna4dp4k::vram_base_safe(0ull, bar16G, true, 0x01FB4000ull));      // exact boundary accepted
+        CHECK(rdna4dp4k::vram_base_safe(0ull, bar16G, true, 0x02000000ull));      // 32 MiB reserved base accepted
+
+        // Navi48Bringup effective_console_len (reserves 4K footprint when dp4k>=1 on Navi 48 with BAR0>=512 MiB)
+        const uint64_t gop1440 = 2560ull * 1440ull * 4ull; // 0x00E10000
+        CHECK(n48dp4k::effective_console_len(0ull, gop1440, 1u, true, bar16G) == n48dp4k::kConsole4kBytes);
+        CHECK(n48dp4k::effective_console_len(0ull, gop1440, 2u, true, bar16G) == n48dp4k::kConsole4kBytes);
+        CHECK(n48dp4k::effective_console_len(0ull, gop1440, 0u, true, bar16G) == gop1440);  // dp4k off
+        CHECK(n48dp4k::effective_console_len(0ull, gop1440, 1u, false, bar16G) == gop1440); // Navi 44
+        CHECK(n48dp4k::effective_console_len(0ull, gop1440, 1u, true, bar256M) == gop1440); // BAR0 < 512 MiB
+        CHECK(n48dp4k::effective_console_len(~0ull, gop1440, 1u, true, bar16G) == gop1440); // console outside BAR0
+
+        // Navi48Bringup promote_gate_ok: requires BOTH RDNA4,ConsoleResized AND vramBase >= bootFbOff + 4K + 64 KiB
+        CHECK(!n48dp4k::promote_gate_ok(false, 0ull, 0x02000000ull)); // RDNA4FB did not resize -> skip promote (no 3x wrap!)
+        CHECK(!n48dp4k::promote_gate_ok(true,  0ull, 0x00F00000ull)); // vramBase inside 4K console -> skip promote (no VRAM stripes!)
+        CHECK(!n48dp4k::promote_gate_ok(true,  0ull, 0x01FB3FFFull)); // vramBase inside 64 KiB cursor -> skip promote
+        CHECK(!n48dp4k::promote_gate_ok(true,  ~0ull, 0x02000000ull));
+        CHECK(n48dp4k::promote_gate_ok(true,   0ull, 0x01FB4000ull)); // exact safe boundary
+        CHECK(n48dp4k::promote_gate_ok(true,   0ull, 0x02000000ull)); // 32 MiB reserved base
     }
 
     std::printf("dp4k_pure_test: %s\n", fails ? "FAILED" : "ok");

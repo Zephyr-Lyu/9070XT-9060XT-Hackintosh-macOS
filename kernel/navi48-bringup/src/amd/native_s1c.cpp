@@ -3097,7 +3097,7 @@ static void dp_reserve_fill_locked() {
     // A FOREIGN main display has no rate engines, so no 60 -> 160 transaction ever takes these three 4K-sized frames (95 MiB).
     // On a card whose visible pool is 224 MiB (BAR0 256 MiB: RX 9060 XT tester, 28 Nov 2026) they left 112 MiB, the second display's
     // slot reserve was "NOT taken", the bundle's acquire failed closed and WindowServer ran out: garbage on the HDMI monitor.
-    if (n48dcn::dpMainForeign() && !(n48dcn::dp4kActive() && gCtx->dev->bar0Size >= 512ull * 1024ull * 1024ull)) { dp_pool_stats_log("boot reserve skipped: foreign main display, no rate rounds"); return; }
+    if (n48dcn::dpMainForeign() && !((n48dcn::dp4kActive() || (n48dcn::dp4kLevel() >= 1u && n48dcn::dp4kOtgActive4k())) && gCtx->dev->bar0Size >= 512ull * 1024ull * 1024ull)) { dp_pool_stats_log("boot reserve skipped: foreign main display, no rate rounds"); return; }
     for (unsigned i = 0; i < 3u; ++i) {
         VRAMAllocation a {};
         if (!gCtx->gmc.vram_alloc.alloc(kDpReserveBytes, 65536u, &a)) break;

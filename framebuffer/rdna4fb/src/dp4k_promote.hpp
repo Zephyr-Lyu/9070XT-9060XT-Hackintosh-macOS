@@ -9,9 +9,23 @@
 // Keeping this logic outside framebuffer.cpp preserves its line ceiling and enables host testing.
 namespace rdna4dp4k {
 
-// DCN 4.1.0 segment 2 register offsets for DP connectors 0..2 (matching Navi48Bringup's n48port).
-constexpr uint32_t kBeEnCntl[3] = { 0x20d6u, 0x21e1u, 0x22ecu };
+// DCN 4.1.0 segment 2 register offsets for DP connectors 0..2 (matching Navi48Bringup's n48port:
+// kDigBeEn0 = 0x20bd, stride kEncStride = 0x124; kHpdStatus0 = 0x175a, stride 8).
+constexpr uint32_t kBeEnCntl[3] = { 0x20bdu, 0x21e1u, 0x2305u };
 constexpr uint32_t kHpdStatus[3] = { 0x175au, 0x1762u, 0x176au };
+static_assert(kBeEnCntl[0] == 0x20bdu && kBeEnCntl[1] - kBeEnCntl[0] == 0x124u && kBeEnCntl[2] - kBeEnCntl[1] == 0x124u, "DCN 4.1.0 DIG BE enable stride");
+static_assert(kHpdStatus[0] == 0x175au && kHpdStatus[1] - kHpdStatus[0] == 8u && kHpdStatus[2] - kHpdStatus[1] == 8u, "DCN 4.1.0 HPD status stride");
+
+constexpr uint64_t kConsole4kBytes = 3840ull * 2160ull * 4ull;
+constexpr uint64_t kCursorBytes = 64ull * 1024ull;
+constexpr uint64_t kMinBar0Bytes = 512ull * 1024ull * 1024ull;
+
+constexpr bool vram_base_safe(uint64_t fbOff, uint64_t bar0Len, bool haveVramBase, uint64_t vramBase) {
+	if (bar0Len < kMinBar0Bytes || fbOff > bar0Len) return false;
+	const uint64_t need = kConsole4kBytes + kCursorBytes;
+	if (need > bar0Len - fbOff) return false;
+	return !haveVramBase || vramBase >= fbOff + need;
+}
 
 inline bool boot_connector_lit(uint8_t inst, uint32_t beEn, uint32_t hpdStatus) {
 	if (inst >= 3u) return false;

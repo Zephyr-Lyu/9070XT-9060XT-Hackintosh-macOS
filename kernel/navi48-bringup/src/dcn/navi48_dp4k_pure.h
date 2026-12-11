@@ -24,6 +24,25 @@ constexpr uint32_t kTier1MaxClockKhz   = 720000u;  // proven 720 MHz SMU floor (
 constexpr uint32_t kTier1MaxPixelKhz   = 1439999u; // strictly < 2 * 720 MHz so DPDTO0_INT <= 1
 constexpr uint32_t kTier2MaxClockKhz   = 783000u;  // DID 23 = 782.608 MHz (explicit 750 / 782 MHz SMU floor)
 constexpr uint32_t kMaxModes           = n48mainrates::kMaxRows;
+constexpr uint64_t kConsole4kBytes     = 3840ull * 2160ull * 4ull;
+constexpr uint64_t kCursorBytes        = 64ull * 1024ull;
+constexpr uint64_t kMinBar0Bytes       = 512ull * 1024ull * 1024ull;
+
+// Reserve 4K console footprint in chooseVramBase / finishVramPlan / apertureCheckWindow when
+// Navi48Bringup starts before RDNA4FB while GOP's PE_Video is still < 4K. Zero hazard on any monitor.
+constexpr uint64_t effective_console_len(uint64_t bootFbOff, uint64_t bootFbLen, uint32_t dp4kTier, bool isNavi48, uint64_t bar0Size) {
+    if (bootFbOff != ~0ull && dp4kTier >= 1u && isNavi48 && bar0Size >= kMinBar0Bytes && bootFbLen < kConsole4kBytes)
+        return kConsole4kBytes;
+    return bootFbLen;
+}
+
+// Both console resize (RDNA4,ConsoleResized) AND clear VRAM base above 4K console + 64 KiB cursor
+// must hold before promoting OTG0 to 3840x2160, preventing pitch wrap and PSP/GART VRAM scanout.
+constexpr bool promote_gate_ok(bool consoleResized, uint64_t bootFbOff, uint64_t vramBase) {
+    if (!consoleResized || bootFbOff == ~0ull) return false;
+    const uint64_t need = kConsole4kBytes + kCursorBytes;
+    return bootFbOff <= ~0ull - need && vramBase >= bootFbOff + need;
+}
 
 inline uint32_t level(bool argPresent, uint32_t argValue, bool safeBoot) {
     if (safeBoot || !argPresent) return 0u;

@@ -826,12 +826,21 @@ void Navi48Bringup::nativeBoot() {
 				}
 				const bool consoleResized = nb_framebuffer_ready(pci, "RDNA4,ConsoleResized");
 				if (n48dcn::dp4kNeedsPromote(ped, pn)) {
-					static char pnote[520]; pnote[0] = 0;
-					const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
-					setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
-					N48LOG("native-boot: dp4k boot promote (dp2) rc %u after %llu ms: %s", prc, ms(), pnote);
-					if (prc != 0u && consoleResized) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
-					if (prc == 0u) mutated = true;
+					const bool gateOk = n48dp4k::promote_gate_ok(consoleResized, bootFbOff, vramBase) && refreshResizedConsole();
+					if (!gateOk) {
+						char snote[180];
+						snprintf(snote, sizeof(snote), "skipped (dp2): consoleResized=%u bootFbOff=0x%llx vramBase=0x%llx (keeping firmware raster)",
+						         (unsigned)consoleResized, (unsigned long long)bootFbOff, (unsigned long long)vramBase);
+						setProperty("Navi48,Dp4kPromote", snote);
+						N48LOG("native-boot: dp4k boot promote %s", snote);
+					} else {
+						static char pnote[520]; pnote[0] = 0;
+						const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
+						setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
+						N48LOG("native-boot: dp4k boot promote (dp2) rc %u after %llu ms: %s", prc, ms(), pnote);
+						if (prc != 0u) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
+						mutated = true;
+					}
 				}
 				IOFree(ped, 1024);
 			}
@@ -989,12 +998,21 @@ void Navi48Bringup::nativeBoot() {
 			(void)n48dcn::bind(this);
 			const bool consoleResized = nb_framebuffer_ready(pci, "RDNA4,ConsoleResized");
 			if (n48dcn::dp4kNeedsPromote(ped, pn)) {
-				static char pnote[520]; pnote[0] = 0;
-				const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
-				setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
-				N48LOG("native-boot: dp4k boot promote rc %u after %llu ms: %s", prc, ms(), pnote);
-				if (prc != 0u && consoleResized) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
-				if (prc == 0u) mutated = true;
+				const bool gateOk = n48dp4k::promote_gate_ok(consoleResized, bootFbOff, vramBase) && refreshResizedConsole();
+				if (!gateOk) {
+					char snote[180];
+					snprintf(snote, sizeof(snote), "skipped: consoleResized=%u bootFbOff=0x%llx vramBase=0x%llx (keeping firmware raster)",
+					         (unsigned)consoleResized, (unsigned long long)bootFbOff, (unsigned long long)vramBase);
+					setProperty("Navi48,Dp4kPromote", snote);
+					N48LOG("native-boot: dp4k boot promote %s", snote);
+				} else {
+					static char pnote[520]; pnote[0] = 0;
+					const uint32_t prc = n48dcn::dp4kBootPromote(ped, pn, pnote, sizeof(pnote));
+					setProperty("Navi48,Dp4kPromote", pnote[0] ? pnote : "failed");
+					N48LOG("native-boot: dp4k boot promote rc %u after %llu ms: %s", prc, ms(), pnote);
+					if (prc != 0u) { IOFree(ped, 1024); fail("dp4k-promote", prc, 0, 0); return; }
+					mutated = true;
+				}
 			}
 			IOFree(ped, 1024);
 		}

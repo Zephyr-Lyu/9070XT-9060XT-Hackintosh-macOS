@@ -174,6 +174,7 @@ private:
 	void unmapVramAperture();
 	uint32_t bar0Read32(uint64_t vramOffset) const;
 	bool captureBootFramebuffer();      // where the UEFI/GOP console lives in VRAM
+	bool refreshResizedConsole();       // refresh cached console geometry after RDNA4FB 4K resize
 	bool chooseVramBase();              // pick vramBase clear of it
 	void writeCombineSetup();   // PAT entry 6 = WC on every CPU (amd/n48_wc.inc), with a store timing before and after
 	bool writeCombineOn = false;

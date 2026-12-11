@@ -866,12 +866,6 @@ void RDNA4FB::probeEDID() {
 			      t.interlaced ? " interlaced" : "");
 		}
 
-		char key[40];
-		snprintf(key, sizeof(key), "EDID,%s%u", bus, inst);
-		setProperty(key, edid, sizeof(edid));
-		snprintf(key, sizeof(key), "EDID,%s%u-Vendor", bus, inst);
-		setProperty(key, mfg);
-
 		// Choose the first valid base only once. An incomplete primary AUX
 		// cache must not silently substitute a later HDMI connector's EDID.
 		// Role swap (the kernel's NVRAM navi48-roleswap=1, stage 2): the kernel driver sized the console for the display it lights
@@ -880,21 +874,42 @@ void RDNA4FB::probeEDID() {
 		const bool is4k = t.hActive == 3840u && t.vActive == 2160u;
 		const bool roleSwapResize = swapArmed && cacheChosen && viaAux && is4k && !cacheRetaken && cacheFitsFb && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u);
 		bool dp4kPromoteResize = false;
-		if (!roleSwapResize && dp4kArmed && viaAux && is4k && !cacheRetaken && inst < 3u && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u) &&
-		    rdna4dp4k::boot_connector_lit(inst, regReadDmu(2, rdna4dp4k::kBeEnCntl[inst]), regReadDmu(2, rdna4dp4k::kHpdStatus[inst]))) {
-			IODeviceMemory *bar0 = pciDevice ? pciDevice->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0) : nullptr;
-			IOByteCount segLen = 0;
-			const uint64_t bar0Base = bar0 ? static_cast<uint64_t>(bar0->getPhysicalSegment(0, &segLen, 0)) : 0ull;
-			const uint64_t bar0Len = bar0 ? static_cast<uint64_t>(bar0->getLength()) : 0ull;
-			const uint64_t need = 3840ull * 2160ull * 4ull;
-			const bool fitsBar0 = bar0 && bar0Base != 0ull && fbPhysBase >= bar0Base && (fbPhysBase - bar0Base) <= bar0Len &&
-			                      need <= bar0Len - (fbPhysBase - bar0Base);
-			if (fitsBar0) {
-				struct Dp4kCtx { RDNA4FB *o; uint8_t i; } ctx { this, inst };
-				EdidAux::Transport io { &ctx, [](void *p, uint8_t a, uint32_t ad, const uint8_t *d, uint8_t sz, uint8_t *r, uint8_t cap, uint8_t *act) -> int {
-					auto *c = static_cast<Dp4kCtx *>(p); return c->o->auxTransaction(c->i, a, ad, d, sz, r, cap, act); }, [](void *, unsigned us) { IODelay(us); } };
-				dp4kPromoteResize = rdna4dp4k::probe_dpcd_4k_dsc(io, edid);
+		if (!roleSwapResize && dp4kArmed && viaAux && is4k && !cacheRetaken && inst < 3u && fbDepth == 32u && (fbWidth != 3840u || fbHeight != 2160u)) {
+			const uint32_t beEn = regReadDmu(2, rdna4dp4k::kBeEnCntl[inst]);
+			const uint32_t hpd = regReadDmu(2, rdna4dp4k::kHpdStatus[inst]);
+			const bool lit = rdna4dp4k::boot_connector_lit(inst, beEn, hpd);
+			bool fitsBar0 = false, vramOk = false, dpcdOk = false;
+			if (lit) {
+				IODeviceMemory *bar0 = pciDevice ? pciDevice->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0) : nullptr;
+				IOByteCount segLen = 0;
+				const uint64_t bar0Base = bar0 ? static_cast<uint64_t>(bar0->getPhysicalSegment(0, &segLen, 0)) : 0ull;
+				const uint64_t bar0Len = bar0 ? static_cast<uint64_t>(bar0->getLength()) : 0ull;
+				fitsBar0 = bar0 && bar0Base != 0ull && fbPhysBase >= bar0Base && rdna4dp4k::vram_base_safe(fbPhysBase - bar0Base, bar0Len, false, 0ull);
+				if (fitsBar0) {
+					bool haveVb = false; uint64_t vb = 0ull;
+					if (OSNumber *vbNum = pciDevice ? OSDynamicCast(OSNumber, pciDevice->getProperty("Navi48,VramBaseOffset")) : nullptr) {
+						haveVb = true; vb = vbNum->unsigned64BitValue();
+					} else if (OSIterator *it = pciDevice ? pciDevice->getChildIterator(gIOServicePlane) : nullptr) {
+						while (OSObject *o = it->getNextObject()) {
+							if (IOService *s = OSDynamicCast(IOService, o)) if (s->metaCast("Navi48Bringup")) {
+								if (OSNumber *vbNum2 = OSDynamicCast(OSNumber, s->getProperty("Navi48,VramBaseOffset"))) { haveVb = true; vb = vbNum2->unsigned64BitValue(); }
+								break;
+							}
+						}
+						it->release();
+					}
+					vramOk = rdna4dp4k::vram_base_safe(fbPhysBase - bar0Base, bar0Len, haveVb, vb);
+					if (vramOk) {
+						struct Dp4kCtx { RDNA4FB *o; uint8_t i; } ctx { this, inst };
+						EdidAux::Transport io { &ctx, [](void *p, uint8_t a, uint32_t ad, const uint8_t *d, uint8_t sz, uint8_t *r, uint8_t cap, uint8_t *act) -> int {
+							auto *c = static_cast<Dp4kCtx *>(p); return c->o->auxTransaction(c->i, a, ad, d, sz, r, cap, act); }, [](void *, unsigned us) { IODelay(us); } };
+						dpcdOk = rdna4dp4k::probe_dpcd_4k_dsc(io, edid);
+						dp4kPromoteResize = dpcdOk;
+					}
+				}
 			}
+			FBLOG("edid: dp4k: AUX%u beEn=0x%x hpd=0x%x lit=%u fitsBar0=%u vramOk=%u dpcdOk=%u -> resize=%u",
+			      (unsigned)inst, beEn, hpd, (unsigned)lit, (unsigned)fitsBar0, (unsigned)vramOk, (unsigned)dpcdOk, (unsigned)dp4kPromoteResize);
 		}
 		if (roleSwapResize || dp4kPromoteResize) {
 			// The console becomes 3840 x 2160 at the same base before macOS or the kernel driver use its size: the 4K scans it on pipe 0.
@@ -1000,11 +1015,16 @@ void RDNA4FB::probeEDID() {
 					FBLOG("edid: role swap: the console %ux%u is now 3840x2160 (stride 15360) at the same base", (unsigned)fbWidth, (unsigned)fbHeight);
 					fbWidth = 3840u; fbHeight = 2160u; fbRowBytes = 3840u * 4u; fbLength = static_cast<uint64_t>(fbRowBytes) * fbHeight;
 					if (roleSwapResize || (dp4kPromoteResize && cacheChosen)) cacheFitsFb = false;      // the first choice (the firmware's / unlit display) no longer fits the console
+					setProperty("Console,Width", static_cast<uint64_t>(fbWidth), 32);
+					setProperty("Console,Height", static_cast<uint64_t>(fbHeight), 32);
+					setProperty("Console,RowBytes", static_cast<uint64_t>(fbRowBytes), 32);
+					setProperty("Console,Length", fbLength, 64);
 					const uint32_t one = 1u;
 					setProperty("RDNA4,ConsoleResized", const_cast<uint32_t *>(&one), sizeof(one));
 				} else FBLOG("edid: role swap: the console could not be resized (rc 0x%x): the first choice stays", rc);
 			}
 		}
+		char key[40];
 		const bool fitsFb = t.hActive == fbWidth && t.vActive == fbHeight && fbWidth != 0;
 		const bool retake = cacheChosen && viaAux && fitsFb && !cacheFitsFb && !cacheRetaken;
 		if (retake) {
@@ -1037,6 +1057,12 @@ void RDNA4FB::probeEDID() {
 					edidLen = 256;
 			}
 		}
+		// Publish EDID,%s%u AFTER resize, Console,* update, EDID-Full, and DPCD reads finish so
+		// waking Navi48Bringup::nativeBoot() sees settled geometry and never races AUX hardware.
+		snprintf(key, sizeof(key), "EDID,%s%u", bus, inst);
+		setProperty(key, edid, sizeof(edid));
+		snprintf(key, sizeof(key), "EDID,%s%u-Vendor", bus, inst);
+		setProperty(key, mfg);
 	}
 	if (!any)
 		FBLOG("edid: no sink EDID read on any connector");

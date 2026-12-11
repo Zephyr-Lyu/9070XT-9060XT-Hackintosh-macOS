@@ -118,6 +118,7 @@ static void dp4kOnLive(uint32_t hz) {
 }  // namespace
 
 bool dp4kOtgActive4k() {
+    if (!gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return false;
     bool en = false; uint32_t aw = 0, ah = 0;
     return dcn41_otg_get_active_size(&gLr.d, 0u, &en, &aw, &ah) == DCN41_OK && en && aw == 3840u && ah == 2160u;
 }
