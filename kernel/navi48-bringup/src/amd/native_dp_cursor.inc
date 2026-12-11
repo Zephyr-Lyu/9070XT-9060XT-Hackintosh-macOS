@@ -46,9 +46,17 @@ bool n1c_dp_cursor_upload(const N1cRef&ref,const n48dp_msg&owner,const N1cDpCurs
  // The reservation and provider are retained for this boot. Release BOTH
  // native locks during the bounded CPU copy so HDMI submits remain admitted.
  // The caller's private cursor lock proves this is the inactive generation.
- for(unsigned i=0;i<32768u;i++)WBAR0_32(*dev,off+(uint64_t)i*4u,image[i]);
- sysmem_wmb();amdgpu_hdp_flush(*dev);
- for(unsigned i=0;i<32768u;i++)if(RBAR0_32(*dev,off+(uint64_t)i*4u)!=image[i]){ok=false;break;}
+ // Burst-write through WC BAR0 with a single trailing fence + HDP flush and
+ // spot-check 8 sentinels across both 64 KiB pipe slots (avoids 32,768
+ // per-dword sfences + 32,768 uncached PCIe BAR0 reads = ~25-45 ms stall).
+ static constexpr unsigned kCheckIdx[8]={0u,1u,8192u,16383u,16384u,16385u,24576u,32767u};
+ if(!dev->bar0||gN48NoHwAccess){
+  ok=false;
+ }else{
+  bar0_memcpy_to_vram(*dev,off,image,131072u);
+  sysmem_wmb();amdgpu_hdp_flush(*dev);
+  for(unsigned idx:kCheckIdx)if(RBAR0_32(*dev,off+(uint64_t)idx*4u)!=image[idx]){ok=false;break;}
+ }
  s=sess_lock(ref,true);
  if(!s){IOLockLock(gCliLock);gDpCursorStorage.faulted=true;gDpCursorStorage.uploading=false;IOLockUnlock(gCliLock);return false;}
  IOLockLock(gCliLock);

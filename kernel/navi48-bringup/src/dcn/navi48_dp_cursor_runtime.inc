@@ -23,12 +23,13 @@ struct DpCursorRuntime {
  n48cursor::Snapshot snapshot{};
  uint32_t pixels[n48cursor::Pixels*2]{};
  uint32_t generation=0,lease=0,source=n48cursor::SourceNone;
- uint64_t loadedImageSequence=0;n48cursor::Clip loadedClip[2]{};
+ uint64_t loadedImageSequence=0;uint32_t loadedWidth=0,loadedHeight=0;
  bool prepared=false,active=false,failed=false;
  // Test square (selector 36). While testUntilNs is ahead the pulled frame is replaced by a 64x64 square across the x1920 seam;
  // afterwards the real frames get seqBias added so the hardware sequence keeps rising (dcn41_dp_cursor_submit/move need seq > last).
  uint64_t testUntilNs=0,testSeq=0,seqBias=0;uint32_t testRuns=0;
  uint64_t cmCheckNs=0;   // 0.1.135
+ uint64_t lastMoveNs=0,vrrUnstallSeq=0;uint32_t vrrUnstallFrame=0;
  // (second sleep of a boot) what the engine did, for the log only
  uint64_t ticks=0,steps=0,moves=0,submits=0,pullFails=0;uint32_t faults=0,faultWhy=0,faultState=0,faultError=0;
  static bool guard(void*v){
@@ -125,7 +126,8 @@ struct DpCursorRuntime {
   const bool ok=prepared&&provider&&!active&&!failed&&hw.state==7&&hw.old_retired;
   if(ok){
    provider=nullptr;ref={};token={};storage={};bzero(&hw,sizeof(hw));bzero(&snapshot,sizeof(snapshot));
-   generation=lease=0;source=n48cursor::SourceNone;loadedImageSequence=0;loadedClip[0]=loadedClip[1]=n48cursor::Clip{};
+   generation=lease=0;source=n48cursor::SourceNone;loadedImageSequence=0;loadedWidth=loadedHeight=0;
+   lastMoveNs=0;vrrUnstallSeq=0;vrrUnstallFrame=0;
    prepared=false;
   }
   IOLockUnlock(lock);return ok;
@@ -172,7 +174,14 @@ struct DpCursorRuntime {
     const uint64_t gap=us-hw.last_us;hw.deadline_us=us+250000u;
     if(++gCursorLateGrace<=16u)N48LOG("DP cursor: late look (%llu ms since the last one, state %u): the 250 ms latch window restarts instead of a fault (%u this boot)",
      (unsigned long long)(gap/1000u),hw.state,gCursorLateGrace);}
-   (void)dcn41_dp_cursor_poll(&hw,us);}
+   (void)dcn41_dp_cursor_poll(&hw,us);
+   const uint32_t vrrPipe=gDpView.on?1u:0u;
+   if(hw.state==4u&&!hw.position_only&&__atomic_load_n(&gVrrP[vrrPipe].on,__ATOMIC_ACQUIRE)){
+    uint32_t curFrame=0;
+    if(read(this,2u,0x1b4du,&curFrame)&&
+       n48cursorpoll::should_vrr_unstall(hw.state,hw.position_only,true,hw.frame,curFrame,hw.sequence,vrrUnstallSeq,vrrUnstallFrame)){
+     vrrUnstallSeq=hw.sequence;vrrUnstallFrame=curFrame&n48cursorpoll::kFrameMask;
+     vrr_frame(vrrPipe);}}}
   IOLockUnlock(gScan.lock);
   if(hw.state==5)return fault(2);if(hw.state!=3)return true;
   if(!pull()||snapshot.ownership!=n48cursor::PrivateHardware){++pullFails;return fault(3);}
@@ -183,30 +192,36 @@ struct DpCursorRuntime {
     for(unsigned j=0;j<n48cursor::Pixels;j++)f.pixels[j]=0;
     for(unsigned y=0;y<64u;y++)for(unsigned x=0;x<64u;x++)f.pixels[y*n48cursor::Side+x]=(x<4u||x>=60u||y<4u||y>=60u)?0xffffffffu:0xffff0000u;
     f.width=64;f.height=64;f.x=1888;f.y=1048;f.visible=1;f.valid=1;f.sequence=testSeq;f.imageSequence=testSeq;
-   }else{testUntilNs=0;testSeq=0;seqBias=hw.sequence;loadedImageSequence=0;}
+   }else{testUntilNs=0;testSeq=0;seqBias=hw.sequence;loadedImageSequence=0;loadedWidth=loadedHeight=0;}
   }
   if(!testUntilNs&&seqBias){snapshot.frame.sequence+=seqBias;if(snapshot.frame.imageSequence)snapshot.frame.imageSequence+=seqBias;}
   if(snapshot.frame.sequence==hw.sequence)return true;
-  n48cursor::Clip clip[2]{};if(!n48cursor::split(snapshot.frame,clip))return fault(4);
-  bool moveOnly=hw.active_set<2u&&loadedImageSequence==snapshot.frame.imageSequence;
-  for(unsigned i=0;i<2;i++)moveOnly=moveOnly&&clip[i].sourceX==loadedClip[i].sourceX&&
-   clip[i].sourceY==loadedClip[i].sourceY&&clip[i].width==loadedClip[i].width&&clip[i].height==loadedClip[i].height;
+  const auto&f=snapshot.frame;
+  if(!f.valid||!f.sequence||!f.imageSequence||f.imageSequence>f.sequence||
+     !f.width||!f.height||f.width>n48cursor::Side||f.height>n48cursor::Side||f.visible>1u)return fault(4);
+  n48cursorpoll::PipePlace pl[2]{};
+  if(!n48cursorpoll::place_odm2(f.x,f.y,f.width,f.height,f.visible!=0u,pl))return fault(4);
+  const bool moveOnly=n48cursorpoll::can_move_only(hw.active_set,loadedImageSequence,loadedWidth,loadedHeight,
+   f.imageSequence,f.width,f.height);
   const unsigned set=moveOnly?hw.active_set:(hw.active_set==0u?1u:0u);dcn41_dp_cursor_image image[2]{};
-  for(unsigned i=0;i<2;i++){
-   uint32_t*dst=pixels+i*n48cursor::Pixels;const auto&c=clip[i];
-   if(!moveOnly){for(unsigned j=0;j<n48cursor::Pixels;j++)dst[j]=0;
-    for(unsigned y=0;y<c.height;y++)for(unsigned x=0;x<c.width;x++)
-     dst[y*n48cursor::Side+x]=snapshot.frame.pixels[(y+c.sourceY)*n48cursor::Side+x+c.sourceX];}
-   image[i]={storage.range.mc+(uint64_t)(set*2u+i)*65536u,c.x,c.y,c.visible?c.width:1u,c.visible?c.height:1u,c.visible};
+  if(!moveOnly){
+   for(unsigned j=0;j<n48cursor::Pixels;j++)pixels[j]=0;
+   for(unsigned y=0;y<f.height;y++)for(unsigned x=0;x<f.width;x++)
+    pixels[y*n48cursor::Side+x]=f.pixels[y*n48cursor::Side+x];
+   memcpy(pixels+n48cursor::Pixels,pixels,n48cursor::Pixels*sizeof(uint32_t));
   }
+  for(unsigned i=0;i<2;i++)
+   image[i]={storage.range.mc+(uint64_t)(set*2u+i)*65536u,pl[i].x,pl[i].y,f.width,f.height,pl[i].visible,pl[i].hotX,pl[i].hotY};
   if(!moveOnly&&!dpprod::n1c_dp_cursor_upload(ref,token,storage,set,pixels))return fault(5);
   if(moveOnly)++moves;else ++submits;
   IOLockLock(gScan.lock);
+  hw.pixel_khz=dpPairPixelKhz();
+  const uint64_t nowNs=::now_ns();
   const bool ok=scan_pair_geometry_locked()&&(moveOnly?
-   dcn41_dp_cursor_move(&hw,image,snapshot.frame.sequence,::now_ns()/1000u):
-   dcn41_dp_cursor_submit(&hw,set,image,snapshot.frame.sequence,::now_ns()/1000u));
-  if(ok&&!moveOnly){loadedImageSequence=snapshot.frame.imageSequence;loadedClip[0]=clip[0];loadedClip[1]=clip[1];}
-  if(ok)vrr_frame_locked();   // A cursor change on a still desktop ends the stretched blank too
+   dcn41_dp_cursor_move(&hw,image,f.sequence,nowNs/1000u):
+   dcn41_dp_cursor_submit(&hw,set,image,f.sequence,nowNs/1000u));
+  if(ok&&!moveOnly){loadedImageSequence=f.imageSequence;loadedWidth=f.width;loadedHeight=f.height;}
+  if(ok){lastMoveNs=nowNs;vrr_frame(gDpView.on?1u:0u);}   // A cursor change on a still desktop ends the stretched blank too
   IOLockUnlock(gScan.lock);return ok?true:fault(6);
  }
  bool activate(){
@@ -223,10 +238,11 @@ struct DpCursorRuntime {
   if(ok){testUntilNs=::now_ns()+ms*1000000ull;testSeq=0;++testRuns;}
   IOLockUnlock(lock);return ok;
  }
- bool tick(uint32_t gen){
-  if(!lock)return true;
+ bool tick(uint32_t gen,uint32_t*sleepMsOut=nullptr){
+  if(!lock){if(sleepMsOut)*sleepMsOut=n48cursorpoll::kIdleMs;return true;}
   IOLockLock(lock);bool ok=!failed;++ticks;
   if(ok&&active)ok=gen==generation?step():fault(7);
+  if(sleepMsOut)*sleepMsOut=n48cursorpoll::sleep_ms(true,active&&hw.state==4u,::now_ns(),lastMoveNs);
   IOLockUnlock(lock);return ok;
  }
  // Log only. The registers read are the cursor engine's own (HUBP0 / HUBP3 CURSOR0 0x679.. / 0x90d.., CM0 / CM3 cursor, OTG0 lock and
@@ -265,4 +281,4 @@ struct DpCursorRuntime {
 static DpCursorRuntime gDpCursor;
 }
 // Called outside gScan.lock; normal pending/no-change counts as healthy.
-static bool dpCursorPoll(uint32_t generation){return gDpCursor.tick(generation);}
+static bool dpCursorPoll(uint32_t generation,uint32_t*sleepMsOut){return gDpCursor.tick(generation,sleepMsOut);}

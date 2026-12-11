@@ -317,7 +317,7 @@ static uint32_t scan_restore(const char *why, bool force, uint32_t expectGen, ui
 // The watchdog thread: started by Acquire, one per acquisition. IRQ-INDEPENDENT: it polls the plane itself every 50 ms (which also keeps the
 // Status counters honest when no interrupt arrives), restores after 5 s without a scanout call, and performs the restores the IRQ handler
 // requests. It ends when its acquisition ends. (The pattern is the kext's other pollers: kernel_thread_start, IOSleep, fall off the end.)
-static bool dpCursorPoll(uint32_t generation); // paired cursor consumer; runs without gScan.lock
+static bool dpCursorPoll(uint32_t generation, uint32_t *sleepMsOut); // paired cursor consumer; runs without gScan.lock
 // (S3 resume) the scan watchdogs stand still from the sleep notice to the end of the resume. Their polls read registers that are
 // fenced or reset meanwhile (a live pair would be declared faulted: sticky), and their 5 s idle rule would hand the display back to the
 // console while the sessions wait at the door. scanS3Hold(false) stamps every activity clock before the polls run again.
@@ -356,8 +356,12 @@ static void scan_watchdog_loop(uint32_t myGen) {
 			// Cursor-only moves must reach both halves on an otherwise static
 			// desktop. The consumer owns its lock and takes gScan only for the
 			// short, common OTG latch sequence shared with paired plane flips.
-			sleepMs=movingPrivate?8u:50u;
-			if(movingPrivate&&!dpCursorPoll(myGen))break;
+			if(movingPrivate){
+				sleepMs=n48cursorpoll::kIdleMs;
+				if(!dpCursorPoll(myGen,&sleepMs))break;
+			}else{
+				sleepMs=n48cursorpoll::kNonPrivateMs;
+			}
 			continue;
 		}
 		if (gScan.restoring) { IOLockUnlock(l); continue; }

@@ -80,6 +80,7 @@
 #include "navi48_dp_scan_return.h"
 #include "../Navi48FbWriters.h"
 #include "../Navi48DpCursor.h"
+#include "navi48_dp_cursor_poll_pure.h"
 #include "../Navi48DpMode.h"
 #include "../Navi48DpMode2.h"
 #include "../Navi48DpWant.h"         // (A1b) the mode macOS selected -> return / round

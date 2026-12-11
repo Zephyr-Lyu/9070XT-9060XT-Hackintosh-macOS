@@ -31,6 +31,7 @@ CXXFLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -pthre
 
 # Display tests link the planner (navi48_rx4_sources.cpp) and AMD's display model (../dml).
 DISPLAY=(src/dcn/navi48_rx4_sources.cpp "$OUT/libdml.a")
+DCN_CUR=("$OUT/dcn41_dp_cursor.o")
 
 # test file | extra sources
 TESTS=(
@@ -83,6 +84,7 @@ TESTS=(
   "tests/hp2/hdmi_boot_slot_test.cpp|DISPLAY"
   "tests/hp3/hdmi_rate_test.cpp|DISPLAY"
   "tests/hp3/idle_base_test.cpp|DISPLAY"
+  "tests/dp_cursor_poll_test.cpp|DCN_CUR"
 )
 
 # Tests whose expectations predate later driver releases go here until they are updated
@@ -108,11 +110,17 @@ build_dml() {
   ar rcs "$OUT/libdml.a" "$OUT"/dml/*.o
 }
 
+build_dcn41_cursor() {
+  clang -std=c11 -O1 -Wall -Wextra -I../dcn41 \
+    -c ../dcn41/dcn41_dp_cursor.c -o "$OUT/dcn41_dp_cursor.o"
+}
+
 pass=0; fail=0; failed=()
 run_one() {   # $1 = "test|extra"
   local t=${1%%|*} extra=${1#*|} name exe log
   local srcs=()
   if [ "$extra" = DISPLAY ]; then srcs=("${DISPLAY[@]}")
+  elif [ "$extra" = DCN_CUR ]; then srcs=("${DCN_CUR[@]}")
   elif [ -n "$extra" ]; then read -r -a srcs <<< "$extra"; fi
   name=$(echo "${t#tests/}" | tr / _); name=${name%.cpp}
   exe="$OUT/$name"; log="$OUT/$name.log"
@@ -132,17 +140,23 @@ run_one() {   # $1 = "test|extra"
 }
 
 if [ -n "$ONLY" ]; then
-  sel=(); need_dml=0
+  sel=(); need_dml=0; need_dcn_cur=0
   for e in "${TESTS[@]}" ${STALE[@]+"${STALE[@]}"}; do
-    case "${e%%|*}" in *"$ONLY"*) sel+=("$e"); [ "${e#*|}" = DISPLAY ] && need_dml=1 ;; esac
+    case "${e%%|*}" in *"$ONLY"*)
+      sel+=("$e")
+      [ "${e#*|}" = DISPLAY ] && need_dml=1
+      [ "${e#*|}" = DCN_CUR ] && need_dcn_cur=1
+    ;; esac
   done
   [ ${#sel[@]} -gt 0 ] || { echo "no test path contains '$ONLY'" >&2; exit 2; }
   if [ "$need_dml" = 1 ]; then build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }; fi
+  if [ "$need_dcn_cur" = 1 ]; then build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }; fi
   for e in "${sel[@]}"; do run_one "$e"; done
   echo "kernel host tests: $pass passed, $fail failed"
   [ "$fail" = 0 ]; exit
 fi
 build_dml || { echo "could not build ../dml for the display tests" >&2; exit 1; }
+build_dcn41_cursor || { echo "could not build ../dcn41/dcn41_dp_cursor.c" >&2; exit 1; }
 # The generated pipe-exchange table must match the plans it was made from.
 if python3 tools/gen-pipeswap.py --check; then printf 'pass        %s\n' "tools/gen-pipeswap.py --check"; pass=$((pass + 1))
 else printf 'FAIL        %s\n' "tools/gen-pipeswap.py --check"; fail=$((fail + 1)); failed+=("gen-pipeswap"); fi

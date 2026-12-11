@@ -14,11 +14,11 @@ struct dcn41_dp_cursor_io {
  bool (*guard)(void *);
  void (*delay_us)(void *,uint32_t);
 };
-struct dcn41_dp_cursor_image {uint64_t mc;uint32_t x,y,width,height;bool visible;};
+struct dcn41_dp_cursor_image {uint64_t mc;uint32_t x,y,width,height;bool visible;uint32_t hot_x,hot_y;};
 struct dcn41_dp_cursor {
  struct dcn41_dp_cursor_io io;
  uint64_t mc[4],sequence,deadline_us,last_us;
- uint32_t cm_control,fp_gy,fp_rb,frame,active_set,pending_set;
+ uint32_t cm_control,fp_gy,fp_rb,frame,active_set,pending_set,pixel_khz; /* pixel_khz 0 = fallback DCN41_DP_TARGET_PIXEL_KHZ */
  unsigned state,first_error; /* 0 empty,1 captured,2 old-disable pending,3 idle,4 image pending,5 fault,6 private-disable pending,7 retired */
  bool mutation_attempted,old_retired,position_only,captured_disabled;
  struct dcn41_dp_cursor_image submitted[2];
