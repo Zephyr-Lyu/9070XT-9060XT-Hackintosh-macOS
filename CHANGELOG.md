@@ -21,8 +21,9 @@ Mac**: that Mac's monitor is the reference kind, where the switch does nothing. 
 switch to 4K at the start-up fails, the screen can stay black at every start until the switch is off ("Reset NVRAM" in the OpenCore
 boot menu, or safe mode, which ignores the switch; then `sudo nvram -d navi48-dp4k`). Run on the test Mac (RX 9070 XT, the 4K main
 monitor and a 1080p 165 Hz second monitor, both on DisplayPort) with this package and the switch not set: installed with Update, one
-start-up, 160 Hz and 165 Hz, no fault in the driver's log. Not tried with it: sleep and wake, the "Variable" modes, 120 / 144 Hz, a
-single monitor, an RX 9060 XT. **Update:** RDNA4 Install -> Update, restart once. The kernel driver (the one in the EFI folder) and
+start-up, 160 Hz and 165 Hz, no fault in the driver's log. Added after the release, same day: one short sleep and wake (about 20
+seconds, woken with the power button), both monitors back at 160 Hz and 165 Hz, no fault in the log. Not tried with it: a long sleep,
+more than one sleep in one start-up, the "Variable" modes, 120 / 144 Hz, a single monitor, an RX 9060 XT. **Update:** RDNA4 Install -> Update, restart once. The kernel driver (the one in the EFI folder) and
 RDNA4FB change; macOS may ask once more to allow RDNA4FB (System Settings -> Privacy & Security): allow it before the restart.
 
 **Türkçe:** **4K monitörde yüksek yenileme hızlarında daha akıcı fare imleci ve başka 4K DisplayPort monitörler için isteğe bağlı
@@ -42,8 +43,9 @@ denetler ve hızları referans monitörün kullandığı motordan geçirir. Ür�
 açılıştaki 4K'ya geçiş başarısız olursa ekran, anahtar kapatılana kadar her açılışta siyah kalabilir (OpenCore açılış menüsünde
 "Reset NVRAM" ya da anahtarı yok sayan güvenli kip; ardından `sudo nvram -d navi48-dp4k`). Deneme Mac'inde (RX 9070 XT, 4K ana
 monitör ve 1080p 165 Hz ikinci monitör, ikisi de DisplayPort) bu paketle, anahtar ayarlı değilken: Update ile kuruldu, bir açılış,
-160 Hz ve 165 Hz, sürücü kaydında hata yok. Bu paketle denenmedi: uyku ve uyanma, "Variable" kipleri, 120 / 144 Hz, tek monitör, RX
-9060 XT. **Güncelleme:** RDNA4 Install -> Update, bir kez yeniden başlatın. Kernel sürücüsü (EFI klasöründeki) ve RDNA4FB değişiyor;
+160 Hz ve 165 Hz, sürücü kaydında hata yok. Yayından sonra, aynı gün eklendi: bir kısa uyku ve uyanma (yaklaşık 20 saniye, güç
+düğmesiyle uyandırıldı), iki monitör de 160 Hz ve 165 Hz ile geri geldi, kayıtta hata yok. Bu paketle denenmedi: uzun uyku, bir
+açılışta birden fazla uyku, "Variable" kipleri, 120 / 144 Hz, tek monitör, RX 9060 XT. **Güncelleme:** RDNA4 Install -> Update, bir kez yeniden başlatın. Kernel sürücüsü (EFI klasöründeki) ve RDNA4FB değişiyor;
 macOS RDNA4FB için bir kez daha izin isteyebilir (Sistem Ayarları -> Gizlilik ve Güvenlik): yeniden başlatmadan önce izin verin.
 
 ## 0.1.5 (2026-12-10)
