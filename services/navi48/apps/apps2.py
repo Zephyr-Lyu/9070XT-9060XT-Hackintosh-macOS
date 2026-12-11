@@ -13,6 +13,7 @@ Changes: the boot-args string of EFI/OC/config.plist, and one userland service. 
   --rollback      write the original config back and remove the service
   --allow NAME    add an application (its executable's name) to the list; applied now if the arguments are active
   --deny NAME     remove it, and keep the automatic discovery from adding it again
+  --ident on|off|strict   the identity check of applications (apps10; default on)
   --auto on|off   automatic discovery: every application installed in the folders of roots.txt (default /Applications,
                   ~/Applications, ~/Downloads, ~/Desktop, Steam's games, other volumes' top level) is added by itself, at boot and about a second after being installed
   --status        read-only report
@@ -48,7 +49,17 @@ day without anyone noticing):
     closed and logged, and the list is applied as usual; a disabled.json left by an older version is lifted at the next boot
     (status "re_enabled" in the log). A WindowServer that changes right after the desktop was confirmed still costs THIS boot's list only.
     The boot guard and the kernel's strike table are what protect a boot from a bad application, not this service.
-  - roots: + /Volumes/*/Applications (App Store applications installed on another disk)"""
+  - roots: + /Volumes/*/Applications (App Store applications installed on another disk)
+apps10 (11 Dec 2026, kernel 0.1.165; SECURITY.md: "applications are told apart by name, not by signature" - a test program built under
+the name "Chess" was admitted):
+  - the kernel now also checks WHICH program opens (kernel/navi48-bringup/src/amd/native_appident_pure.h), against identity pins this
+    service sends: the signature's team of every discovered application that has one, the bundle folder of one that has none (ad-hoc
+    signed or unsigned), a path line of allow.txt, and - only for a name YOU added to allow.txt that is found nowhere - the name alone.
+    Programs of the sealed system volume need no pin. The pins go straight to the driver (accel action 104, operations 5..7: ctypes on
+    IOKit; n48appallow does not know them); an older driver answers BadArgument and nothing changes.
+  - --ident on|off|strict: off = the kernel is disarmed and told nothing (0.1.164's behaviour: the name decides); strict = no name-only
+    pins and no path pins from the automatic discovery (only signed applications, system programs and allow.txt path lines)
+  - --allow /absolute/path (an .app, a folder or one executable) adds a path line to allow.txt: that place is pinned"""
 from pathlib import Path
 import hashlib, json, os, plistlib, re, select, signal, stat, struct, subprocess, sys, tempfile, time
 
@@ -183,18 +194,23 @@ def helper_bundles(folder, list_dir, depth, budget):
             yield from helper_bundles(path, list_dir, depth - 1, budget)
 
 
-def bundle_names(app, read_info, list_dir):
-    """Executable names of one .app: its own, then its GPU-capable helpers (nested .app / .xpc bundles, at most 5 levels down)."""
+def bundle_names(app, read_info, list_dir, where=None):
+    """Executable names of one .app: its own, then its GPU-capable helpers (nested .app / .xpc bundles, at most 5 levels down).
+    apps10: `where` (a dict) receives name -> the bundle that executable belongs to."""
     names = []
     main = read_info(app)
     if main and valid_name(main):
         names.append(main)
+        if where is not None:
+            where[main] = app
     budget = [200]                                         # folder listings per application: a bound, not a tuning knob
     for sub in HELPER_DIRS:
         for inner in helper_bundles(app + '/' + sub, list_dir, 5, budget):
             n = read_info(inner)
             if n and valid_name(n) and gpu_helper(n) and n not in names:
                 names.append(n)
+                if where is not None:
+                    where[n] = inner
     return names
 
 
@@ -273,8 +289,9 @@ def tool_uses_gpu(path, app, links):
     return False
 
 
-def bundle_tools(app, main, list_dir, is_file, uses_gpu):
-    """apps6: names of bare executables inside one .app that use the GPU or the video engines (see tool_uses_gpu), at most TOOLS_PER_APP."""
+def bundle_tools(app, main, list_dir, is_file, uses_gpu, where=None):
+    """apps6: names of bare executables inside one .app that use the GPU or the video engines (see tool_uses_gpu), at most TOOLS_PER_APP.
+    apps10: `where` (a dict) receives name -> the tool's path."""
     out = []; budget = TOOL_LIST_BUDGET
     for sub, depth in TOOL_DIRS:
         stack = [(app + '/' + sub, depth)]
@@ -293,6 +310,8 @@ def bundle_tools(app, main, list_dir, is_file, uses_gpu):
                     continue
                 if entry not in out and entry != main and uses_gpu(path):
                     out.append(entry)
+                    if where is not None:
+                        where[entry] = path
                     if len(out) >= TOOLS_PER_APP:
                         return out
     return out
@@ -329,6 +348,282 @@ def parse_names(text):
         if line and not line.startswith('#') and valid_name(line) and line not in out:
             out.append(line)
     return out
+
+
+# ---------------------------------------------------------------- apps10: identity pins (kernel 0.1.165, native_appident_pure.h)
+IDENT_DOMAIN = b'navi48-appident-1\0'
+IDENT_MASK = (1 << 60) - 1
+IDENT_OP_LO, IDENT_OP_ADD, IDENT_OP_CTL = 5, 6, 7
+IDENT_BEGIN, IDENT_COMMIT, IDENT_DISARM, IDENT_STAT = 1, 2, 3, 4
+IDENT_ARMED, IDENT_SWITCH_ON, IDENT_CAN_PATH, IDENT_CAN_TEAM = 0x1, 0x100, 0x200, 0x400
+IDENT_MODES = ('on', 'off', 'strict')
+TEAM_RE = r'[A-Za-z0-9]{1,32}'
+# The names the shipped allow.txt seeds the list with (a test keeps the two in step). They are macOS's own programs, which the
+# kernel admits from the system volume by itself, and applications that are found where they are installed: none of them is ever
+# pinned by name alone. A name that is NOT here is one the user added by hand; found nowhere, it keeps working by its name.
+SEED_NAMES = frozenset(('Chess', 'Maps', 'Photo Booth', 'Preview', 'QuickTime Player', 'System Information', 'system_profiler', 'Terminal',
+                        'VTDecoderXPCService', 'VTEncoderXPCService', 'Geekbench 7', 'geekbench7', 'geekbench_avx2', 'geekbench_aarch64',
+                        'heaven_x64.macos', 'browser_x64.macos', 'PhoneCam', 'com.apple.WebKit.GPU', 'WallpaperAerialsExtension'))
+SYSTEM_SPOTS = ('/System/Applications/%s.app', '/System/Applications/Utilities/%s.app', '/System/Library/CoreServices/%s.app',
+                '/System/Library/CoreServices/Applications/%s.app', '/usr/bin/%s', '/usr/sbin/%s', '/usr/libexec/%s', '/bin/%s', '/sbin/%s')
+
+
+def ident_key(kind, text):
+    """One pin: 120 bits of SHA-256 over (kind, text) as two 60-bit words (lo, hi), the kernel's key_of. kind 'T' a team identifier,
+    'P' a path (an executable or a folder above it), 'N' the first 16 bytes of an executable name."""
+    raw = text if isinstance(text, bytes) else os.fsencode(text)
+    d = hashlib.sha256(IDENT_DOMAIN + kind.encode() + raw[:1024]).digest()
+    lo = int.from_bytes(d[:8], 'little') & IDENT_MASK; hi = int.from_bytes(d[8:16], 'little') & IDENT_MASK
+    return (1, 0) if not (lo or hi) else (lo, hi)
+
+
+DATA_UNDER_SYSTEM = ('/usr/local/', '/usr/libexec/cups/', '/usr/share/snmp/', '/System/Library/Caches/', '/System/Library/Assets/',
+                     '/System/Library/AssetsV2/', '/System/Library/PreinstalledAssets/', '/System/Library/PreinstalledAssetsV2/',
+                     '/System/Library/Speech/', '/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/')
+
+
+def system_path(path):
+    """The kernel's system_path: the sealed system volume and the system cryptexes, without the folders below /System and /usr that
+    are firmlinks into the data volume. A program there needs no pin."""
+    if path.startswith('/System/Volumes/'):
+        return path.startswith('/System/Volumes/Preboot/Cryptexes/')
+    if path.startswith(DATA_UNDER_SYSTEM):
+        return False
+    return path.startswith(('/System/', '/usr/', '/bin/', '/sbin/'))
+
+
+def pin_path(path):
+    """A path as the kernel pins it: the data volume's long form (/System/Volumes/Data/...) is the short one, no trailing slash."""
+    pre = '/System/Volumes/Data'
+    if path.startswith(pre + '/'):
+        path = path[len(pre):]
+    return path.rstrip('/') or '/'
+
+
+def macho_team(read_at):
+    """The team identifier an executable's code signature NAMES (LC_CODE_SIGNATURE -> CodeDirectory teamOffset), or None: unsigned, ad-hoc
+    signed, not Mach-O. Nothing is verified here and nothing needs to be: the kernel admits by team only a process whose signature it
+    holds valid itself, so a file that merely claims a team gets nothing from the pin. Fat files: the x86_64 slice, else the first."""
+    h = read_at(0, 4096)
+    if len(h) < 32:
+        return None
+    off = 0; magic = struct.unpack_from('>I', h)[0]
+    if magic in (0xcafebabe, 0xcafebabf):
+        n = struct.unpack_from('>I', h, 4)[0]; size = 20 if magic == 0xcafebabe else 32
+        if not 0 < n <= 16 or 8 + n * size > len(h):
+            return None
+        slices = [struct.unpack_from('>iiI' if size == 20 else '>iiQ', h, 8 + i * size) for i in range(n)]
+        off = next((x[2] for x in slices if x[0] == 0x01000007), slices[0][2])
+        h = read_at(off, 32)
+        if len(h) < 32:
+            return None
+    if struct.unpack_from('<I', h)[0] != 0xfeedfacf:
+        return None
+    ncmds, sizeofcmds = struct.unpack_from('<II', h, 16)
+    if ncmds > 4096 or sizeofcmds > (1 << 20):
+        return None
+    lc = read_at(off + 32, sizeofcmds); p = 0; sig = None
+    for _ in range(ncmds):
+        if p + 16 > len(lc):
+            break
+        cmd, size = struct.unpack_from('<II', lc, p)
+        if size < 8:
+            break
+        if cmd == 0x1d:                                       # LC_CODE_SIGNATURE: dataoff, datasize
+            sig = struct.unpack_from('<II', lc, p + 8)
+        p += size
+    if not sig or not 0 < sig[1] <= (256 << 20):
+        return None
+    blob = read_at(off + sig[0], min(sig[1], 1 << 16))        # the index and the head of the CodeDirectory (its strings come before its hashes)
+    if len(blob) < 12:
+        return None
+    m, _, count = struct.unpack_from('>III', blob)
+    if m != 0xfade0cc0 or count > 64 or 12 + 8 * count > len(blob):
+        return None
+    for i in range(count):
+        typ, o = struct.unpack_from('>II', blob, 12 + 8 * i)
+        if typ != 0:                                          # slot 0: the CodeDirectory
+            continue
+        if o + 52 > len(blob):
+            return None
+        m, _, version = struct.unpack_from('>III', blob, o)
+        if m != 0xfade0c02 or version < 0x20200:
+            return None
+        team_off = struct.unpack_from('>I', blob, o + 48)[0]
+        if not team_off or o + team_off >= len(blob):
+            return None
+        end = blob.find(b'\0', o + team_off, o + team_off + 64)
+        team = blob[o + team_off:end].decode('ascii', 'replace') if end > 0 else ''
+        return team if re.fullmatch(TEAM_RE, team) else None
+    return None
+
+
+def parse_paths(text):
+    """allow.txt lines that are absolute paths (apps10): places pinned by hand. Names and comments are parse_names' business."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('/') and len(line) > 1 and not re.search(r'[\x00-\x1f\x7f]', line) and line not in out:
+            out.append(line)
+    return out
+
+
+def pins_for(apps, manual, paths, system_has, mode='on', can_team=True, seed=SEED_NAMES, covered=()):
+    """The identity pins for the kernel, and a report of what they rest on. Pure.
+    apps: one (path, names, team, extra) per discovered bundle - its folder as the kernel reports it, its discovered executable names,
+    the team its main executable's signature names (None: ad-hoc signed or unsigned) and [(path, team)] of its discovered helpers / tools.
+    manual: the hand-kept names; paths: the hand-kept path lines; system_has(name): a program of that name is on the system volume.
+      - a bundle with a team: the TEAM is pinned (a copy with another signature, or none, is not that team; the bundle's place is NOT
+        pinned, so changed code in it is refused as well). A discovered helper / tool inside it that names another team, or none: that
+        team, or that helper's own place.
+      - a bundle without a team: its folder is pinned (the old identity for everything inside it). `strict`: not pinned at all.
+      - a path line: pinned, in every mode.
+      - a hand-kept name outside the seed that no bundle has, the system volume has not and no path line holds (`covered`: the
+        names found at the path lines): pinned by name. `strict`: not pinned.
+    Without the kernel's team function (can_team False) every bundle is pinned by its folder.
+    Returns (pins, report): pins = [(kind, text)] without duplicates, teams first, then hand-kept paths, folders, names."""
+    teams, folders, by_name, placed = [], [], [], set()
+    report = dict(team=[], path=[], name_only=[], left_out=[])
+
+    def add(lst, kind, text):
+        if (kind, text) not in lst:
+            lst.append((kind, text))
+    for path, names, team, extra in apps:
+        if not names:
+            continue
+        placed.update(key16(n) for n in names)
+        if system_path(path):
+            continue                                       # the kernel admits the system volume by itself
+        if team and can_team:
+            add(teams, 'T', team); report['team'].append(names[0])
+            for xpath, xteam in extra:
+                if xteam and xteam != team:
+                    add(teams, 'T', xteam)
+                elif not xteam and mode != 'strict' and not system_path(xpath):
+                    add(folders, 'P', pin_path(xpath))
+        elif mode != 'strict':
+            add(folders, 'P', pin_path(path)); report['path'].append(names[0])
+        else:
+            report['left_out'].append(names[0])
+    hand = []
+    for p in paths:
+        add(hand, 'P', pin_path(p))
+    placed.update(key16(n) for n in covered)
+    for n in manual:
+        if key16(n) in placed or n in seed or system_has(n):
+            continue
+        if mode != 'strict':
+            add(by_name, 'N', n.encode('utf-8')[:KEY_CHARS]); report['name_only'].append(n)
+        else:
+            report['left_out'].append(n)
+    return teams + hand + folders + by_name, report
+
+
+def ident_arg(op, payload):
+    return (op << 60) | (payload & IDENT_MASK)
+
+
+def ident_ctl(sub, value=0):
+    return ident_arg(IDENT_OP_CTL, (value << 8) | sub)
+
+
+def ident_keys(pins):
+    """[(kind, text)] -> [(lo, hi)] in the same order, without duplicates."""
+    keys = []
+    for kind, text in pins:
+        k = ident_key(kind, text)
+        if k not in keys:
+            keys.append(k)
+    return keys
+
+
+def ident_push(call, keys):
+    """Fill the kernel's spare table with `keys` ([(lo, hi)]) and commit it: the kernel swaps the tables in one step, so an open sees the
+    old pins or the new ones, and a fill that breaks off changes nothing. call(arg) -> (kr, o): one accel-104 call, kr the IOReturn and
+    o the 13 result words (o[0] code, o[1] live pins, o[3] table size, o[4] flags). Returns a dict (state: 'armed', or why not)."""
+    kr, o = call(ident_ctl(IDENT_STAT))
+    if kr == 0xe00002c2:                                       # BadArgument: 0.1.164 and older (or the application role is off)
+        return dict(state='no_identity_check_in_this_driver')
+    if kr != 0:
+        return dict(state='failed', step='stat', kr='%#x' % kr)
+    if not o[4] & IDENT_SWITCH_ON:
+        return dict(state='switched_off_by_boot_argument')
+    if not o[4] & IDENT_CAN_PATH:
+        return dict(state='kernel_cannot_tell_paths')
+    cut = max(0, len(keys) - int(o[3]))
+    if cut:
+        keys = keys[:int(o[3])]                                # the order is the priority: teams and hand-kept paths first
+    kr, o = call(ident_ctl(IDENT_BEGIN))
+    if kr != 0:
+        return dict(state='failed', step='begin', kr='%#x' % kr)
+    for i, (lo, hi) in enumerate(keys):
+        kr, o = call(ident_arg(IDENT_OP_LO, lo))
+        if kr == 0:
+            kr, o = call(ident_arg(IDENT_OP_ADD, hi))
+        if kr != 0:
+            return dict(state='failed', step='add', kr='%#x' % kr, sent=i)
+    kr, o = call(ident_ctl(IDENT_COMMIT, len(keys)))
+    if kr != 0:
+        return dict(state='failed', step='commit', kr='%#x' % kr)
+    return dict(state='armed', pins=len(keys), **(dict(did_not_fit=cut) if cut else {}))
+
+
+def ident_sync(host, early=False):
+    """Bring the kernel's identity pins in step with what is installed now. Returns a dict to log when something changed or failed, else
+    None. Never raises: whatever goes wrong here, the name list works as before (an unarmed kernel decides by the name).
+    early: at the start of a boot the pins of the last boot are sent along with the fresh ones (a volume that mounts late keeps its
+    applications' pins until the regular pass replaces the table with exactly what is installed)."""
+    try:
+        mode = host.ident_mode()
+        last = getattr(host, '_ident_last', None)
+        opened = False
+        try:
+            if mode == 'off':
+                if last == 'off':
+                    return None
+                call = host.ident_open(); opened = True
+                kr, o = call(ident_ctl(IDENT_STAT))
+                if kr == 0 and o[4] & IDENT_ARMED:
+                    call(ident_ctl(IDENT_DISARM))
+                host._ident_last = 'off'
+                return dict(status='identity', state='off', note='applications are told apart by name only (apps2.py --ident on)')
+            apps, manual, paths = host.ident_catalog(), host.names(), host.ident_paths()
+
+            covered = host.ident_path_names(paths, manual) if hasattr(host, 'ident_path_names') else ()
+
+            def build():
+                want, rep = pins_for(apps, manual, paths, host.system_has, mode, getattr(host, '_ident_can_team', True), covered=covered)
+                ks = ident_keys(want)
+                return ks + ([k for k in host.ident_cached() if k not in ks] if early else []), rep
+            keys, report = build()
+            if last == (mode, frozenset(keys)):
+                return None
+            call = host.ident_open(); opened = True
+            kr, o = call(ident_ctl(IDENT_STAT))
+            if kr == 0 and bool(o[4] & IDENT_CAN_TEAM) != getattr(host, '_ident_can_team', True):
+                host._ident_can_team = bool(o[4] & IDENT_CAN_TEAM)   # a kernel without the team function: every bundle by its folder
+                keys, report = build()
+            r = ident_push(call, keys)
+            if r.get('state') == 'failed':                     # tried again at the next pass; the same failure is logged once
+                if getattr(host, '_ident_error', None) == repr(r):
+                    return None
+                host._ident_error = repr(r)
+                return dict(status='identity', mode=mode, early=early, **r)
+            host._ident_last = (mode, frozenset(keys))         # also a driver without the check: asked once per change, not at every pass
+            if r.get('state') == 'armed' and not early:
+                host.ident_save(keys)
+            host._ident_error = None
+            return dict(status='identity', mode=mode, early=early, by_team=len(report['team']), by_folder=len(report['path']),
+                        name_only=report['name_only'], left_out=report['left_out'], hand_paths=len(paths), **r)
+        finally:
+            if opened:
+                host.ident_close()
+    except Exception as e:
+        err = repr(e)[:200]
+        if getattr(host, '_ident_error', None) == err:
+            return None                                        # the same failure is logged once, not at every pass
+        host._ident_error = err
+        return dict(status='identity', state='error', error=err)
 
 
 # ---------------------------------------------------------------- config.plist on the EFI partition
@@ -396,7 +691,22 @@ def rollback(host, plan, before, after):
     return dict(r, status='rolled_back', service_removed=True, note='the arguments of the running boot stay until the next restart')
 
 
+def edit_path(host, path, add):
+    """apps10: --allow / --deny with an absolute path: a place pinned by hand (an .app, a folder, one executable). The kernel still asks
+    for the executable's name to be on the list; --allow NAME adds that."""
+    require(not re.search(r'[\x00-\x1f\x7f]', path) and len(path) > 1 and path == path.strip(), 'not a usable path')
+    have = parse_paths(host.allow_file.read_text()) if os.path.lexists(host.allow_file) else []
+    want = ([path] + have if path not in have else have) if add else [p for p in have if p != path]
+    require(not add or os.path.lexists(path), 'nothing is there: ' + path)
+    if want != have:
+        host.save_names(host.names(), want)
+    return dict(status='path pinned' if add else 'path no longer pinned', path=path, paths=want, list_changed=want != have,
+                note='applied by the running service at its next pass (about 10 seconds), or at the next boot')
+
+
 def edit(host, plan, name, add):
+    if name.startswith('/'):
+        return edit_path(host, name, add)
     require(valid_name(name), 'not a usable application name')
     names = host.names()
     changed = (name not in names) if add else (name in names)
@@ -491,6 +801,10 @@ def run(host, plan, before, after):
         t0 = host.time()
         early = early_apply(host)
         host.note(dict(status='cached_list_applied', count=len(early), seconds=round(host.time() - t0, 1)))
+        if early and hasattr(host, 'ident_open'):  # apps10: the identity pins follow at once (the driver answers: the names just went in)
+            note = ident_sync(host, early=True)
+            if note:
+                host.note(note)
     host.begin()
     health = host.wait_health()                    # 'ok' | 'none' (no Metal desktop this boot, or a clean shutdown) | 'bad'
     if health == 'bad':
@@ -518,8 +832,9 @@ def run(host, plan, before, after):
     for attempt in range(3):
         results = {n: host.kernel_list('add', n) for n in names}
         if all(listed(r) for r in results.values()):
+            ident = ident_sync(host) if hasattr(host, 'ident_open') else None   # apps10: exactly what is installed now (replaces the early table)
             return out(status='allow_list_applied', count=len(names), names=list(names), left_out=left, attempts=attempt + 1,
-                        kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX)
+                        kernel_max=host.kernel_max() if hasattr(host, 'kernel_max') else KERNEL_MAX, **(dict(identity=ident) if ident else {}))
         host.pause(20)
     # apps7: the names stay in priority order (a dict keeps it; nb/applist.py takes the early list from this line too, so a failed boot
     # no longer leaves the early list of an older one in place for good)
@@ -577,6 +892,8 @@ class Host:
     exclude_file = BASE / 'exclude.txt'
     roots_file = BASE / 'roots.txt'
     auto_off = BASE / 'auto.off'
+    ident_off = BASE / 'ident.off'           # apps10: --ident off
+    ident_strict = BASE / 'ident.strict'     # apps10: --ident strict
 
     def __init__(self):
         self.term = False
@@ -880,9 +1197,20 @@ class Host:
     def discover(self):
         import glob
 
+        def ropen(path):
+            """A user's file read by this root service: opened without waiting (a FIFO planted in a bundle would otherwise stop the
+            service for good) and read only when it is a regular file."""
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError('not a regular file')
+                return os.fdopen(fd, 'rb')
+            except BaseException:
+                os.close(fd); raise
+
         def read_info(bundle):
             try:
-                with open(bundle + '/Contents/Info.plist', 'rb') as f:
+                with ropen(bundle + '/Contents/Info.plist') as f:
                     v = plistlib.load(f).get('CFBundleExecutable')
                 return v if isinstance(v, str) else None
             except Exception:
@@ -904,14 +1232,23 @@ class Host:
 
         def links(path):
             try:
-                with open(path, 'rb') as f:
+                with ropen(path) as f:
                     def read_at(off, n):
                         f.seek(off); return f.read(n)
                     return macho_links(read_at)
             except (OSError, struct.error, ValueError, OverflowError):
                 return None
+        def team_of(path):
+            try:
+                with ropen(path) as f:
+                    def read_at(off, n):
+                        f.seek(off); return f.read(n)
+                    return macho_team(read_at)
+            except (OSError, struct.error, ValueError, OverflowError):
+                return None
         cache = self.__dict__.setdefault('_bundles', {})
         now = time.time()
+        catalog = []
 
         def entry(app):
             """(names, tools) of one bundle; re-read when it changed, and at every scan while it is young (apps6: a copy lands in pieces and
@@ -923,11 +1260,134 @@ class Host:
             stamp = (a.st_mtime, c.st_mtime, a.st_ctime, c.st_ctime)
             young = now - max(a.st_ctime, c.st_ctime) < SETTLE_S
             if young or cache.get(app, (None,))[0] != stamp:
-                names = bundle_names(app, read_info, list_dir)
-                tools = bundle_tools(app, names[0], list_dir, is_file, lambda p: tool_uses_gpu(p, app, links)) if names else []
-                cache[app] = (stamp, names, tools)
+                where = {}
+                names = bundle_names(app, read_info, list_dir, where)
+                tools = bundle_tools(app, names[0], list_dir, is_file, lambda p: tool_uses_gpu(p, app, links), where) if names else []
+                # apps10: what the identity pins need of this bundle - its folder as the kernel reports it, the team its main executable's
+                # signature names, and each discovered helper / tool with its own (a helper's place is its bundle, a tool's its file).
+                ident = None
+                if names:
+                    extra = [(self.canon(where[n]), team_of(where[n] + '/Contents/MacOS/' + n if n in names else where[n]))
+                             for n in names[1:] + tools if n in where]
+                    ident = (self.canon(app), names + tools, team_of(app + '/Contents/MacOS/' + names[0]), extra)
+                cache[app] = (stamp, names, tools, ident)
+            if cache[app][3] is not None and cache[app][3] not in catalog:
+                catalog.append(cache[app][3])
             return cache[app][1], cache[app][2]
-        return discover(self.roots(), glob.glob, read_info, list_dir, lambda app: entry(app)[0], lambda app: entry(app)[1])
+        found = discover(self.roots(), glob.glob, read_info, list_dir, lambda app: entry(app)[0], lambda app: entry(app)[1])
+        self._catalog, self._catalog_at = catalog, time.time()
+        return found
+
+    # --- apps10: the identity pins (kernel 0.1.165)
+    def canon(self, path):
+        """The path the KERNEL reports for this file or folder (fcntl F_GETPATH: symbolic links resolved, the volume's own spelling), which
+        is what a pin has to be made from. A path that cannot be opened stays as it is."""
+        try:
+            import fcntl
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)   # never waits (a FIFO); nothing is read from it
+            try:
+                return os.fsdecode(fcntl.fcntl(fd, 50, bytes(1024)).split(b'\0')[0]) or path   # F_GETPATH
+            finally:
+                os.close(fd)
+        except OSError:
+            return path
+
+    def ident_catalog(self):
+        """One (path, names, team, extra) per discovered bundle (pins_for). The scan of the pass that just ran is used; none when the
+        automatic discovery is off (then only path lines and hand-kept names are pinned, and the system volume needs none)."""
+        if not self.auto():
+            return []
+        if time.time() - getattr(self, '_catalog_at', 0) > 5:
+            self.discover()
+        return list(self._catalog)
+
+    def ident_mode(self):
+        return 'off' if os.path.lexists(self.ident_off) else 'strict' if os.path.lexists(self.ident_strict) else 'on'
+
+    def set_ident(self, mode):
+        for f, m in ((self.ident_off, 'off'), (self.ident_strict, 'strict')):
+            if mode == m and not os.path.lexists(f):
+                self._put(('identity check: %s\n' % m).encode(), f, 0o644)
+            if mode != m and os.path.lexists(f):
+                os.unlink(f)
+
+    def ident_paths(self):
+        if not os.path.lexists(self.allow_file):
+            return []
+        return [self.canon(p) for p in parse_paths(self.allow_file.read_text())]
+
+    def ident_path_names(self, paths, manual):
+        """The hand-kept names that the path lines hold: such a name is admitted from its place, not by its name alone. A path to an
+        .app: its executable (Info.plist); to a file: that file's name; to a folder: a name found as a file in it or in its bin folder."""
+        out = set()
+        for p in paths:
+            try:
+                if p.endswith('.app') and os.path.isdir(p):
+                    with open(p + '/Contents/Info.plist', 'rb') as f:
+                        n = plistlib.load(f).get('CFBundleExecutable')
+                    if isinstance(n, str):
+                        out.add(n)
+                elif os.path.isdir(p):
+                    out.update(n for n in manual if os.path.isfile(p + '/' + n) or os.path.isfile(p + '/bin/' + n))
+                elif os.path.isfile(p):
+                    out.add(os.path.basename(p))
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                pass
+        return out
+
+    def system_has(self, name):
+        return valid_name(name) and any(os.path.lexists(spot % name) for spot in SYSTEM_SPOTS)
+
+    def ident_cached(self):
+        """The pins of the last regular pass (root-only state folder), for the early arming of the next boot. [] when unreadable."""
+        try:
+            f = self.state / 'ident-pins.json'
+            s_ = os.lstat(f)
+            if not stat.S_ISREG(s_.st_mode) or s_.st_uid != 0 or s_.st_mode & 0o022:
+                return []
+            return [(int(lo), int(hi)) for lo, hi in json.loads(f.read_text())][:4096]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def ident_save(self, keys):
+        try:
+            if os.path.isdir(self.state):
+                self._put(json.dumps([list(k) for k in keys]).encode(), self.state / 'ident-pins.json', 0o600)
+        except OSError:
+            pass
+
+    def ident_open(self):
+        """A connection to the driver's root-only user client. Returns call(arg) -> (kr, o): accel action 104 with `arg`, o = the 13 result
+        words. n48appallow knows the four name operations only, so the pins are sent from here (IOKit through ctypes, no helper binary)."""
+        import ctypes
+        k = ctypes.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
+        k.IOServiceMatching.restype = ctypes.c_void_p; k.IOServiceMatching.argtypes = [ctypes.c_char_p]
+        k.IOServiceGetMatchingService.restype = ctypes.c_uint32; k.IOServiceGetMatchingService.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        k.IOServiceOpen.restype = ctypes.c_int32
+        k.IOServiceOpen.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        k.IOConnectCallScalarMethod.restype = ctypes.c_int32
+        k.IOConnectCallScalarMethod.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint64), ctypes.c_uint32,
+                                                ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint32)]
+        k.IOObjectRelease.argtypes = [ctypes.c_uint32]; k.IOServiceClose.argtypes = [ctypes.c_uint32]
+        task = ctypes.c_uint32.in_dll(ctypes.CDLL('/usr/lib/libSystem.B.dylib'), 'mach_task_self_').value
+        service = k.IOServiceGetMatchingService(0, k.IOServiceMatching(b'Navi48Bringup'))   # the matching dictionary is consumed
+        require(service != 0, 'the driver is not there')
+        conn = ctypes.c_uint32(0)
+        kr = k.IOServiceOpen(service, task, 0, ctypes.byref(conn))                          # type 0: the root-only client
+        k.IOObjectRelease(service)
+        require(kr == 0 and conn.value != 0, 'the driver refused the connection: %#x' % (kr & 0xffffffff))
+        self._ident_conn = (k, conn.value)
+
+        def call(arg):
+            inp = (ctypes.c_uint64 * 2)(104, arg); out = (ctypes.c_uint64 * 16)(); n = ctypes.c_uint32(16)
+            r = k.IOConnectCallScalarMethod(conn.value, 13, inp, 2, out, ctypes.byref(n))   # selector 13: the accel verbs; 3 + 13 words back
+            return r & 0xffffffff, [int(v) for v in out[3:16]]
+        return call
+
+    def ident_close(self):
+        c = self.__dict__.pop('_ident_conn', None)
+        if c:
+            c[0].IOServiceClose(c[1])
 
     def watch_folders(self):
         """apps6: folders whose entries are watched: every root folder that exists, and for a pattern ending in '/*' its parent (a new
@@ -974,8 +1434,13 @@ class Host:
                 return True
         return False
 
-    def save_names(self, names):
+    def save_names(self, names, paths=None):
         text = '# apps2: applications that may use Metal (executable name, one per line). Edit with apps2.py --allow / --deny.\n'
+        if paths is None:                                  # apps10: the path lines stay (they are not names: parse_names skips them)
+            paths = parse_paths(self.allow_file.read_text()) if os.path.lexists(self.allow_file) else []
+        if paths:
+            text += ''.join(n + '\n' for n in names) + '# places pinned by hand (apps10): an application, a folder or one executable\n'
+            names = paths
         self._put((text + ''.join(n + '\n' for n in names)).encode(), self.allow_file, 0o644)
 
     def kernel_max(self):
@@ -1060,6 +1525,27 @@ def load(root):
     return plan, before, after
 
 
+def ident_status(host):
+    """apps10, read-only: the mode, what the pins would rest on, and what the kernel says (armed, pins, opens by verdict this boot)."""
+    out = dict(mode=host.ident_mode(), hand_paths=host.ident_paths())
+    try:
+        _, rep = pins_for(host.ident_catalog(), host.names(), out['hand_paths'], host.system_has, out['mode'] if out['mode'] != 'off' else 'on',
+                          covered=host.ident_path_names(out['hand_paths'], host.names()))
+        out.update(by_team=len(rep['team']), by_folder=rep['path'], name_only=rep['name_only'], left_out=rep['left_out'])
+        call = host.ident_open()
+        try:
+            kr, o = call(ident_ctl(IDENT_STAT))
+        finally:
+            host.ident_close()
+        out['kernel'] = dict(kr='%#x' % kr) if kr != 0 else dict(
+            armed=bool(o[4] & IDENT_ARMED), switch_on=bool(o[4] & IDENT_SWITCH_ON), can_tell_path=bool(o[4] & IDENT_CAN_PATH),
+            can_tell_team=bool(o[4] & IDENT_CAN_TEAM), pins=o[1], table_size=o[3], commits=o[6],
+            opens=dict(system=o[7], team=o[8], path=o[9], name_only=o[10], refused=o[11]), sessions_taken_away=o[12])
+    except Exception as e:
+        out['kernel'] = dict(error=repr(e)[:200])
+    return out
+
+
 def status(host):
     marks = host._marks()
     out = dict(service_files={n: os.path.lexists(BASE / n) for n in INSTALLED}, daemon=os.path.lexists(DAEMONS / PLIST),
@@ -1069,7 +1555,7 @@ def status(host):
                kernel_max=host.kernel_max(),
                kernel_bootargs_have_apps='navi48-apps=1' in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split(),
                kernel_bootargs_userq=[w for w in host.command(['/usr/sbin/sysctl', '-n', 'kern.bootargs']).split() if w.startswith('navi48-userq=')],
-               trial_guards_armed=host.trial_armed())
+               trial_guards_armed=host.trial_armed(), identity=ident_status(host))
     for n in ('disabled.json', 'last-revert.json'):
         if n in marks:
             out[n] = json.loads((host.state / n).read_text())
@@ -1094,9 +1580,10 @@ def raise_nofile(want=NOFILE_WANT):
 def main():
     require(os.geteuid() == 0, 'root required')
     a = sys.argv[1:]
-    require(a and a[0] in ('--apply', '--rollback', '--allow', '--deny', '--auto', '--status', '--run') and
-            len(a) == (2 if a[0] in ('--allow', '--deny', '--auto') else 1) and (a[0] != '--auto' or a[1] in ('on', 'off')),
-            'usage: apps2.py --apply|--rollback|--allow NAME|--deny NAME|--auto on|off|--status|--run')
+    require(a and a[0] in ('--apply', '--rollback', '--allow', '--deny', '--auto', '--ident', '--status', '--run') and
+            len(a) == (2 if a[0] in ('--allow', '--deny', '--auto', '--ident') else 1) and (a[0] != '--auto' or a[1] in ('on', 'off')) and
+            (a[0] != '--ident' or a[1] in IDENT_MODES),
+            'usage: apps2.py --apply|--rollback|--allow NAME|--deny NAME|--auto on|off|--ident on|off|strict|--status|--run')
     mode = a[0]; host = Host()
     if mode == '--status':
         print(json.dumps(status(host), indent=1)); return
@@ -1111,6 +1598,10 @@ def main():
         host.set_auto(a[1] == 'on')
         r = dict(status='automatic discovery ' + a[1], goes_to_kernel=wanted(host)[0], left_out=wanted(host)[1],
                  note='effective at the next boot, or at once for new names while the service is running')
+    elif mode == '--ident':
+        require(host.installed(), 'apps2 is not installed')
+        host.set_ident(a[1])
+        r = dict(status='identity check ' + a[1], note='applied by the running service at its next pass (about 10 seconds), or at the next boot')
     elif mode == '--run':
         raise_nofile()
         plan = dict(plan, disk_wait_s=90)
@@ -1156,6 +1647,9 @@ def serve(host, known, emit, clock=time.time):
             added = watch_once(host, known)
             if added:
                 emit(dict(status='added_later', names=added))
+            note = ident_sync(host) if hasattr(host, 'ident_open') else None   # apps10: the pins follow what is installed (the scan above is reused)
+            if note:
+                emit(note)
         except Exception as e:
             emit(dict(status='scan_failed', error=repr(e)[:200]))
 

@@ -78,6 +78,7 @@
 #include "../dcn/navi48_dp160_rounds.h"   // (D1b-2) the round re-arm rules (pure)
 #include "native_c4c_pure.h"  // (C4c-1) a refused VRAM request of an application spills into system memory
 #include "native_g4_pure.h"   // (G4) the APP role, the allow-list, the budget report, the close-path mapping rule (boot-arg navi48-apps=1, default OFF)
+#include "native_reserve_pure.h"   // 0.1.165: card memory that applications cannot take from WindowServer (boot-arg navi48-wsreserve)
 #include <pexpert/pexpert.h>  // PE_parse_boot_argn (navi48-g1)
 
 #define N1C_LOG(fmt, ...) AMDGPU_LOG("native-s1c", fmt, ##__VA_ARGS__)
@@ -840,6 +841,8 @@ static bool stall_handle(uint64_t em, uint64_t re) {
     return det;
 }
 
+#include "native_s1c_reserve.inc"   // 0.1.165: what applications must leave WindowServer (VRAM, the visible pool, page tables)
+
 // ---- the page tables ------------------------------------------------------------------------------------------------------------
 struct PtMem {
     Session *s;   // The session whose tree (and page-table cap) this is
@@ -858,6 +861,7 @@ struct PtMem {
     uint64_t alloc_page() {
         if (s->pagesInBlk >= 4u) {
             if (s->nblk >= kArenaBlocks || would_exceed((uint64_t)s->nblk * kArenaBlockBytes, kArenaBlockBytes, kPtCap)) return 0ull;
+            if (!reserve_pt_ok(s, gPtFreeN == 0)) return 0ull;   // 0.1.165: all applications' page tables together have a cap, and a new block leaves WindowServer its part of the visible pool
             uint32_t idx;
             if (gPtFreeN > 0) idx = gPtFree[--gPtFreeN];
             else {
@@ -1792,8 +1796,11 @@ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
     o->seq_emitted = em; o->seq_retired = retired_now(em);
     if (uq_queue_space(s)) { o->seq_emitted = uq_emitted(s); o->seq_retired = uq_retired(s); }   // (C5 / K2) a queue session's own seqnos (949: also while its queue is parked)
     {   // 0.0.640 (G4), ABI 1.10: the session's VRAM budget (reserved[3..7]); all zero for a WindowServer session and with the switch OFF. The two loads are a diagnostic, not under gCliLock.
-        const uint64_t poolFree = o->vram_vis_free + o->vram_hi_free;
-        n48native::g4::budget_pack(n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree, appvram_pct()), o->reserved);
+        // 0.1.165: what is kept for WindowServer is not offered to an application (the available figure), and its cap is at most the card less the floor.
+        const uint64_t poolFree = n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free());
+        n48native::g4::BudgetReport br = n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree, appvram_pct());
+        br.cap = n48native::reserve::report_cap(br.cap, vram_total(), wsreserve_floor());
+        n48native::g4::budget_pack(br, o->reserved);
     }
     o->va_low_first = kVaFirst; o->va_low_last = 0x00007FFFFFFFFFFFull;
     o->va_high_first = 0xFFFF800000000000ull; o->va_high_last = 0xFFFFFFFFFFFFFFFFull;
@@ -1882,6 +1889,8 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                         (unsigned long long)(s->vramBytes >> 20), (unsigned long long)(n48native::g2::session_vram_cap(vram_total(), appvram_pct()) >> 20), (unsigned long long)(p.size >> 10));
                 why = n48native::c4c::kWhyOwnShare; break;
             }
+            // 0.1.165: and whatever the shares allow, the pools keep WindowServer's floor and headroom free (native_reserve_pure.h rule 1).
+            if (!reserve_vram_ok(s, p.size)) { why = n48native::c4c::kWhyWsReserve; break; }
             VRAMAllocation a {};
             // 0.0.641 (G4 review), apps ON: a non-WindowServer session's NO_CPU_ACCESS BO goes to the hi pool FIRST (the visible pool is WindowServer's), and a CPU-visible placement of such a
             // session must fit under the shared cap (appvis_cap(), default 64 MiB) or the request fails like any other out-of-memory. Everything else is as 0.0.640.
@@ -1894,6 +1903,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                             (unsigned long long)(gVisOthers >> 10), (unsigned long long)(appvis_cap() >> 20), (unsigned long long)(p.size >> 10));
                     why = n48native::c4c::kWhyAppVis; break;
                 }
+                if (!reserve_vis_ok(s, p.size, false)) { why = n48native::c4c::kWhyWsReserve; break; }   // 0.1.165 (rule 2): the visible pool keeps WindowServer's part
                 got = gCtx->gmc.vram_alloc.alloc(p.size, p.align, &a);
                 if (got) {
                     const uint64_t off = a.gpu_va - gCtx->gmc.vram_start;

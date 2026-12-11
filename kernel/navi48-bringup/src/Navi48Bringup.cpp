@@ -65,6 +65,8 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "amd/native_g5_pure.h"        // (GPU-apps G5 Stage 1) sessstat page 5 (boot-arg navi48-g5=1)
 #include "amd/native_g2_pure.h"        // (GPU-apps G2) sessstat (verb 103, boot-arg navi48-multisession=1)
 #include "amd/native_g4_pure.h"        // (GPU-apps G4) appallow (verb 104, boot-args navi48-apps=1 + navi48-multisession=1)
+#include "amd/native_appident.h"       // 0.1.165: appallow operations 5..7, the identity pins
+#include "amd/native_appident_pure.h"
 #include "dcn/navi48_fbname.hpp"
 #include <IOKit/IOLib.h>
 #include "amd/amdgpu_smu.h"

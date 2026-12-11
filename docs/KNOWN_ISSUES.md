@@ -223,6 +223,9 @@
   draws without the GPU (white windows, very slow UI) can be added by its process name (as in Activity Monitor):
   `sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "UAD Console"`
   (`--deny "Name"` removes one, `--status` shows what reached the driver and what was left out).
+  From kernel 0.1.165 the name alone is not enough: the program must also be a system program, signed by the team of an
+  installed application, or run from an installed application's folder. A program that lives somewhere the service does not
+  scan needs its place as well: `... apps2.py --allow "/path/to/Folder or App.app"` (and `--allow "Name"` for its name).
   From 0.1.4 the service gives the driver the previous boot's list as soon as it starts (`cached_list_applied` in
   `/var/log/navi48-apps.log`, 26 s after the start-up on the test Mac with 37 applications); before, an application opened in the
   first 2.5 minutes was declined and drew without the card (reported with Logic Pro: no playhead). An application opened in those

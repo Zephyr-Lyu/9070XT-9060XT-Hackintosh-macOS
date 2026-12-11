@@ -373,6 +373,315 @@ class Early(unittest.TestCase):
             self.assertEqual(applist_sync.wanted(log, apps, os.path.join(SERVICES, 'nb'), 'no driver')[0], '')
 
 
+# ---- apps10 (kernel 0.1.165): the identity pins -----------------------------------------------------------------------------
+def macho(team=None, ident=b'com.example.app', fat=False, version=0x20400, sig=True):
+    """A minimal 64-bit Mach-O executable with (or without) an embedded code signature whose CodeDirectory names `team`."""
+    import struct
+    cd_head = 88
+    strings = ident + b'\0' + ((team.encode() + b'\0') if team else b'')
+    cd = bytearray(struct.pack('>IIIIIIIIIBBBBI', 0xfade0c02, cd_head + len(strings), version, 0 if team else 2, cd_head + len(strings), cd_head, 0, 0, 0, 32, 2, 0, 12, 0))
+    cd += struct.pack('>I', 0)                                                          # scatterOffset (44)
+    cd += struct.pack('>I', cd_head + len(ident) + 1 if team else 0)                    # teamOffset (48)
+    cd += bytes(cd_head - len(cd)) + strings
+    blob = struct.pack('>III', 0xfade0cc0, 12 + 16 + len(cd) + 8, 2) + struct.pack('>II', 2, 28 + len(cd)) + struct.pack('>II', 0, 28) + bytes(cd) + struct.pack('>II', 0xfade0c01, 8)
+    lcs = struct.pack('<II', 0x19, 72) + bytes(64)                                      # one segment command
+    if sig:
+        lcs += struct.pack('<IIII', 0x1d, 16, 32 + len(lcs) + 16, len(blob))
+    thin = struct.pack('<IiiIIIII', 0xfeedfacf, 0x01000007, 3, 2, 2 if sig else 1, len(lcs), 0, 0) + lcs + (blob if sig else b'')
+    if not fat:
+        return thin
+    arm = struct.pack('<IiiIIIII', 0xfeedfacf, 0x0100000c, 0, 2, 0, 0, 0, 0)
+    return struct.pack('>IIiiIIIiiIII', 0xcafebabe, 2, 0x0100000c, 0, 4096, len(arm), 12, 0x01000007, 3, 8192, len(thin), 12) + bytes(4096 - 48) + arm + bytes(4096 - len(arm)) + thin
+
+
+def reader(raw):
+    return lambda off, n: raw[off:off + n]
+
+
+class KernelModel:
+    """The kernel's verb (native_appident_pure.h verb), re-told in Python: what ident_push's calls do to the two tables."""
+    def __init__(self, switch=True, can_path=True, can_team=True, size=4096, old=False, fail_at=None):
+        self.switch, self.can_path, self.can_team, self.size, self.old, self.fail_at = switch, can_path, can_team, size, old, fail_at
+        self.tab, self.live, self.armed, self.filling, self.lo, self.commits, self.calls, self.opens, self.closes = [[], []], 0, False, False, None, 0, [], 0, 0
+
+    def call(self, arg):
+        self.calls.append(arg)
+        if self.old:
+            return 0xe00002c2, [0] * 13                                               # 0.1.164 and older: BadArgument
+        if self.fail_at is not None and len(self.calls) > self.fail_at:
+            return 0xe00002bc, [0] * 13
+        op, pay = arg >> 60, arg & apps2.IDENT_MASK; sub, val = pay & 0xff, pay >> 8
+        fill = self.tab[self.live ^ 1]; code = 0
+        if op == 7 and sub == 4: pass
+        elif not self.switch: code = 1
+        elif op == 5:
+            if not self.filling: code = 6
+            else: self.lo = pay
+        elif op == 6:
+            if not self.filling or self.lo is None: code = 6
+            else:
+                k = (self.lo, pay); self.lo = None
+                if k in fill: code = 4
+                elif len(fill) >= self.size: code = 3
+                else: fill.append(k)
+        elif sub == 1: fill.clear(); self.filling = True; self.lo = None
+        elif sub == 2:
+            if not self.can_path: code = 7
+            elif not self.filling or self.lo is not None or len(fill) != val: code = 6
+            else: self.live ^= 1; self.armed = True; self.filling = False; self.commits += 1
+        else: self.armed = False; self.filling = False; self.lo = None
+        o = [0] * 13
+        o[0], o[1], o[2], o[3] = code, len(self.tab[self.live]), op, self.size
+        o[4] = (1 if self.armed else 0) | (2 if self.filling else 0) | (0x100 if self.switch else 0) | (0x200 if self.can_path else 0) | (0x400 if self.can_team else 0)
+        o[5], o[6] = len(self.tab[self.live ^ 1]), self.commits
+        kr = {0: 0, 4: 0, 3: 0xe00002db, 1: 0xe00002e2, 6: 0xe00002d8, 7: 0xe00002c7}.get(code, 0xe00002c2)
+        return kr, o
+
+    def live_pins(self):
+        return set(self.tab[self.live]) if self.armed else None
+
+
+class IdentHost:
+    """What ident_sync needs of a host, with the kernel modelled."""
+    def __init__(self, apps, manual=(), paths=(), mode='on', kernel=None, cached=(), system=()):
+        self.apps, self.manual, self.paths, self.mode, self.k, self.cached, self.system = list(apps), list(manual), list(paths), mode, kernel or KernelModel(), list(cached), set(system)
+        self.saved = None
+    def ident_mode(self): return self.mode
+    def ident_catalog(self): return list(self.apps)
+    def names(self): return list(self.manual)
+    def ident_paths(self): return list(self.paths)
+    def system_has(self, n): return n in self.system
+    def ident_cached(self): return list(self.cached)
+    def ident_save(self, keys): self.saved = list(keys)
+    def ident_open(self): self.k.opens += 1; return self.k.call
+    def ident_close(self): self.k.closes += 1
+
+
+CHROME = ('/Applications/Google Chrome.app', ['Google Chrome', 'Google Chrome Helper (GPU)'], 'EQHXZ8M8AV',
+          [('/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper (GPU).app', 'EQHXZ8M8AV')])
+RYZEN = ('/Applications/RyzenStatus.app', ['RyzenStatus'], None, [])
+SAFARI = ('/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app', ['Safari'], None, [])
+
+
+class Identity(unittest.TestCase):
+    def test_key_is_the_kernels(self):
+        # the same numbers kernel/navi48-bringup/tests/appident_test.cpp pins for native_appident_pure.h key_of
+        self.assertEqual(apps2.ident_key('T', 'EQHXZ8M8AV'), (0xd2b3797cbd225ca, 0x2ac411c599f0222))
+        self.assertEqual(apps2.ident_key('P', '/Applications/RyzenStatus.app'), (0x812affe5cfd4cda, 0x503b2cb875c5910))
+        self.assertEqual(apps2.ident_key('N', 'heaven_x64.macos'), (0xca464c4ae169b88, 0x1ea81d45bd59fca))
+        self.assertEqual(apps2.ident_key('P', '/a'), (0x6567fac2bd0e91a, 0xf85a15d8c31a74f))
+        self.assertNotEqual(apps2.ident_key('T', 'X'), apps2.ident_key('P', 'X'))
+        self.assertEqual(apps2.ident_key('N', b'heaven_x64.macos'), apps2.ident_key('N', 'heaven_x64.macos'))
+        self.assertEqual(apps2.ident_arg(apps2.IDENT_OP_LO, 5) >> 60, 5)
+        self.assertEqual(apps2.ident_ctl(apps2.IDENT_COMMIT, 3), (7 << 60) | (3 << 8) | 2)
+
+    def test_paths_as_the_kernel_sees_them(self):
+        for p in ('/System/Applications/Chess.app', '/usr/sbin/system_profiler', '/bin/sleep', '/sbin/ping',
+                  '/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/x'):
+            self.assertTrue(apps2.system_path(p), p)
+        for p in ('/System/Volumes/Data/Applications/Chess.app', '/System/Volumes/Data/System/Applications/Chess.app', '/System/Volumes/Preboot/x',
+                  '/usr/local/bin/Chess', '/Applications/Chess.app', '/Users/x/System/Chess', '/Systemx/Chess', '/usr', '',
+                  '/System/Library/Caches/Chess', '/System/Library/AssetsV2/x/Chess', '/usr/libexec/cups/backend/Chess', '/System/Library/Speech/Chess'):
+            self.assertFalse(apps2.system_path(p), p)
+        with open(os.path.join(SERVICES, '..', '..', 'kernel', 'navi48-bringup', 'src', 'amd', 'native_appident_pure.h')) as f:
+            pure = f.read()
+        for d in apps2.DATA_UNDER_SYSTEM:                                                             # the kernel's list, name for name
+            self.assertIn('"%s"' % d, pure)
+        self.assertEqual(pure.count('"/', pure.index('static const char *const data[]'), pure.index('for (const char *d : data)')), len(apps2.DATA_UNDER_SYSTEM))
+        if os.path.exists('/usr/share/firmlinks'):                                                    # and this Mac's firmlinks below /System and /usr
+            with open('/usr/share/firmlinks') as f:
+                for line in f:
+                    link = line.split('\t')[0].strip()
+                    if link.startswith(('/System/', '/usr/')):
+                        self.assertIn(link + '/', apps2.DATA_UNDER_SYSTEM)
+        self.assertEqual(apps2.pin_path('/System/Volumes/Data/Users/x/'), '/Users/x')
+        self.assertEqual(apps2.pin_path('/System/Volumes/Database/x'), '/System/Volumes/Database/x')
+        self.assertEqual(apps2.pin_path('/Applications/A.app'), '/Applications/A.app')
+
+    def test_team_read_from_the_signature(self):
+        self.assertEqual(apps2.macho_team(reader(macho('EQHXZ8M8AV'))), 'EQHXZ8M8AV')
+        self.assertEqual(apps2.macho_team(reader(macho('EQHXZ8M8AV', fat=True))), 'EQHXZ8M8AV')       # the x86_64 slice of a fat file
+        self.assertIsNone(apps2.macho_team(reader(macho(None))))                                      # ad-hoc: no team
+        self.assertIsNone(apps2.macho_team(reader(macho('EQHXZ8M8AV', sig=False))))                   # unsigned
+        self.assertIsNone(apps2.macho_team(reader(macho('EQHXZ8M8AV', version=0x20100))))             # a CodeDirectory too old to carry one
+        self.assertIsNone(apps2.macho_team(reader(macho('../../etc'))))                               # not a team identifier
+        self.assertIsNone(apps2.macho_team(reader(b'#!/bin/sh\necho hello\n' + bytes(64))))
+        self.assertIsNone(apps2.macho_team(reader(b'')))
+        raw = macho('EQHXZ8M8AV')
+        for cut in range(0, len(raw), 7):                                                             # a file that ends anywhere: None or the team, never an exception
+            try:
+                self.assertIn(apps2.macho_team(reader(raw[:cut])), (None, 'EQHXZ8M8AV'))
+            except (__import__('struct').error, ValueError):
+                pass                                                                                  # the host's reader treats these as "not Mach-O" (team_of)
+
+    def test_pins(self):
+        none = lambda n: False
+        pins, rep = apps2.pins_for([CHROME, RYZEN, SAFARI], ['Chess', 'UAD Console', 'RyzenStatus'], [], none)
+        self.assertEqual(pins, [('T', 'EQHXZ8M8AV'), ('P', '/Applications/RyzenStatus.app'), ('N', b'UAD Console')])
+        self.assertEqual((rep['team'], rep['path'], rep['name_only'], rep['left_out']), (['Google Chrome'], ['RyzenStatus'], ['UAD Console'], []))
+        # the reported case: "Chess" (a seed name, macOS's own) is NEVER pinned by name - only the system volume's Chess is admitted
+        self.assertNotIn(('N', b'Chess'), pins)
+        for seed in apps2.SEED_NAMES:
+            self.assertEqual(apps2.pins_for([], [seed], [], none)[0], [], seed)
+        # a signed bundle's place is not pinned (changed code in it has no valid signature and no other way in)
+        self.assertNotIn(('P', '/Applications/Google Chrome.app'), pins)
+        # a name the user added: by name only while it is found nowhere; not once a bundle has it or the system volume has it
+        self.assertEqual(apps2.pins_for([], ['UAD Console'], [], none)[0], [('N', b'UAD Console')])
+        self.assertEqual(apps2.pins_for([('/Applications/UAD Console.app', ['UAD Console'], None, [])], ['UAD Console'], [], none)[0], [('P', '/Applications/UAD Console.app')])
+        self.assertEqual(apps2.pins_for([], ['Font Book'], [], lambda n: n == 'Font Book')[0], [])
+        self.assertEqual(apps2.pins_for([], ['A name longer than sixteen'], [], none)[0], [('N', b'A name longer th')])   # the kernel sees 16 bytes of a name
+        # ... nor once a path line holds it: then it is admitted from that place
+        self.assertEqual(apps2.pins_for([], ['UAD Console'], ['/opt/uad'], none, covered={'UAD Console'})[0], [('P', '/opt/uad')])
+        # strict: signed applications, system programs and path lines only
+        pins, rep = apps2.pins_for([CHROME, RYZEN, SAFARI], ['UAD Console'], ['/Applications/RyzenStatus.app'], none, 'strict')
+        self.assertEqual(pins, [('T', 'EQHXZ8M8AV'), ('P', '/Applications/RyzenStatus.app')])          # RyzenStatus only through its path line
+        self.assertEqual(rep['left_out'], ['RyzenStatus', 'UAD Console'])
+        self.assertEqual(apps2.pins_for([RYZEN], [], [], none, 'strict')[0], [])
+        # a path line is pinned in every mode, in the data volume's short form
+        self.assertEqual(apps2.pins_for([], [], ['/System/Volumes/Data/Users/x/Games/Heaven/'], none)[0], [('P', '/Users/x/Games/Heaven')])
+        # helpers and tools inside a signed bundle: another team is pinned too, an unsigned one by its own place (not in strict)
+        mixed = ('/Applications/Mixed.app', ['Mixed', 'ffmpeg', 'Other Helper (GPU)'], 'AAAAAAAAAA',
+                 [('/Applications/Mixed.app/Contents/Frameworks/ffmpeg', None), ('/Applications/Mixed.app/Contents/Frameworks/Other Helper (GPU).app', 'BBBBBBBBBB')])
+        self.assertEqual(apps2.pins_for([mixed], [], [], none)[0], [('T', 'AAAAAAAAAA'), ('T', 'BBBBBBBBBB'), ('P', '/Applications/Mixed.app/Contents/Frameworks/ffmpeg')])
+        self.assertEqual(apps2.pins_for([mixed], [], [], none, 'strict')[0], [('T', 'AAAAAAAAAA'), ('T', 'BBBBBBBBBB')])
+        # a kernel that cannot tell teams: every bundle by its folder
+        self.assertEqual(apps2.pins_for([CHROME, RYZEN], [], [], none, 'on', False)[0], [('P', '/Applications/Google Chrome.app'), ('P', '/Applications/RyzenStatus.app')])
+        # the system volume needs no pin; a bundle without a readable executable name contributes nothing
+        self.assertEqual(apps2.pins_for([SAFARI, ('/Applications/Broken.app', [], None, [])], [], [], none)[0], [])
+        # two bundles of one team: one pin
+        self.assertEqual(apps2.pins_for([CHROME, ('/Applications/Google Drive.app', ['Google Drive'], 'EQHXZ8M8AV', [])], [], [], none)[0], [('T', 'EQHXZ8M8AV')])
+
+    def test_seed_is_the_shipped_list(self):
+        with open(os.path.join(SERVICES, 'apps', 'allow.txt')) as f:
+            self.assertEqual(set(apps2.parse_names(f.read())), set(apps2.SEED_NAMES))
+
+    def test_push_fills_then_commits(self):
+        k = KernelModel()
+        keys = apps2.ident_keys([('T', 'EQHXZ8M8AV'), ('P', '/Applications/RyzenStatus.app'), ('T', 'EQHXZ8M8AV')])
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(apps2.ident_push(k.call, keys), dict(state='armed', pins=2))
+        self.assertEqual(k.live_pins(), set(keys))
+        self.assertEqual([a >> 60 for a in k.calls], [7, 7, 5, 6, 5, 6, 7])                           # STAT, BEGIN, (LO, ADD) x 2, COMMIT
+        self.assertEqual(k.calls[-1], apps2.ident_ctl(apps2.IDENT_COMMIT, 2))
+        # a second table replaces the first in one step; while it is being filled the first one stays live
+        seen = []
+        orig = k.call
+        def spy(arg):
+            seen.append(set(k.tab[k.live])); return orig(arg)
+        self.assertEqual(apps2.ident_push(spy, apps2.ident_keys([('P', '/x')]))['state'], 'armed')
+        self.assertTrue(all(s == set(keys) for s in seen))
+        self.assertEqual(k.live_pins(), {apps2.ident_key('P', '/x')})
+        # an empty table is a table (nothing but the system volume is admitted)
+        self.assertEqual(apps2.ident_push(k.call, []), dict(state='armed', pins=0)); self.assertEqual(k.live_pins(), set())
+
+    def test_push_leaves_other_kernels_alone(self):
+        keys = apps2.ident_keys([('P', '/x')])
+        k = KernelModel(old=True)                                                                     # 0.1.164: BadArgument to the first question, nothing else is sent
+        self.assertEqual(apps2.ident_push(k.call, keys)['state'], 'no_identity_check_in_this_driver'); self.assertEqual(len(k.calls), 1)
+        k = KernelModel(switch=False)                                                                 # boot-arg navi48-appident=0
+        self.assertEqual(apps2.ident_push(k.call, keys)['state'], 'switched_off_by_boot_argument'); self.assertEqual(len(k.calls), 1); self.assertIsNone(k.live_pins())
+        k = KernelModel(can_path=False)
+        self.assertEqual(apps2.ident_push(k.call, keys)['state'], 'kernel_cannot_tell_paths'); self.assertIsNone(k.live_pins())
+        k = KernelModel(size=2)                                                                       # more pins than the table: the head (teams, hand-kept paths) goes in
+        many = apps2.ident_keys([('T', 'A'), ('P', '/hand'), ('P', '/b'), ('N', b'c')])
+        self.assertEqual(apps2.ident_push(k.call, many), dict(state='armed', pins=2, did_not_fit=2)); self.assertEqual(k.live_pins(), set(many[:2]))
+
+    def test_push_that_breaks_off_changes_nothing(self):
+        k = KernelModel(); first = apps2.ident_keys([('P', '/first')])
+        apps2.ident_push(k.call, first)
+        k.fail_at = len(k.calls) + 4                                                                  # the driver stops answering in the middle of the next fill
+        r = apps2.ident_push(k.call, apps2.ident_keys([('P', '/a'), ('P', '/b'), ('P', '/c')]))
+        self.assertEqual((r['state'], r['step']), ('failed', 'add'))
+        self.assertEqual(k.live_pins(), set(first))                                                   # the live table is the first one, whole
+
+    def test_sync(self):
+        h = IdentHost([CHROME, RYZEN], ['UAD Console'])
+        r = apps2.ident_sync(h)
+        self.assertEqual((r['state'], r['pins'], r['by_team'], r['by_folder'], r['name_only']), ('armed', 3, 1, 1, ['UAD Console']))
+        self.assertEqual(h.k.live_pins(), {apps2.ident_key('T', 'EQHXZ8M8AV'), apps2.ident_key('P', '/Applications/RyzenStatus.app'), apps2.ident_key('N', b'UAD Console')})
+        self.assertEqual(set(h.saved), h.k.live_pins()); self.assertEqual(h.k.opens, h.k.closes)
+        n = len(h.k.calls)
+        self.assertIsNone(apps2.ident_sync(h)); self.assertEqual(len(h.k.calls), n)                    # nothing changed: the kernel is not even asked
+        h.apps.append(('/Applications/New.app', ['New'], None, []))                                  # an application is installed
+        self.assertEqual(apps2.ident_sync(h)['pins'], 4); self.assertIn(apps2.ident_key('P', '/Applications/New.app'), h.k.live_pins())
+        h.apps.remove(RYZEN)                                                                          # one is removed: its pin goes with the next table
+        apps2.ident_sync(h); self.assertNotIn(apps2.ident_key('P', '/Applications/RyzenStatus.app'), h.k.live_pins())
+        h.mode = 'strict'; r = apps2.ident_sync(h)
+        self.assertEqual(h.k.live_pins(), {apps2.ident_key('T', 'EQHXZ8M8AV')}); self.assertEqual(r['left_out'], ['New', 'UAD Console'])
+        h.mode = 'off'; r = apps2.ident_sync(h)                                                       # --ident off: disarmed, then left alone
+        self.assertEqual(r['state'], 'off'); self.assertIsNone(h.k.live_pins()); self.assertIsNone(apps2.ident_sync(h))
+        h.mode = 'on'; self.assertEqual(apps2.ident_sync(h)['state'], 'armed'); self.assertIsNotNone(h.k.live_pins())
+        self.assertEqual(h.k.opens, h.k.closes)
+
+    def test_sync_early_keeps_the_last_boots_pins(self):
+        old = apps2.ident_key('P', '/Volumes/Games/Late.app')                                         # a volume that is not mounted yet at the start of the boot
+        h = IdentHost([CHROME], cached=[old])
+        r = apps2.ident_sync(h, early=True)
+        self.assertEqual((r['state'], r['early']), ('armed', True)); self.assertEqual(h.k.live_pins(), {apps2.ident_key('T', 'EQHXZ8M8AV'), old})
+        self.assertIsNone(h.saved)                                                                    # an early table is never what the next boot starts from
+        r = apps2.ident_sync(h)                                                                       # the regular pass: exactly what is installed
+        self.assertEqual(h.k.live_pins(), {apps2.ident_key('T', 'EQHXZ8M8AV')}); self.assertEqual(h.saved, [apps2.ident_key('T', 'EQHXZ8M8AV')])
+
+    def test_sync_never_raises_and_says_a_failure_once(self):
+        h = IdentHost([CHROME], kernel=KernelModel(old=True))
+        self.assertEqual(apps2.ident_sync(h)['state'], 'no_identity_check_in_this_driver')
+        self.assertIsNone(apps2.ident_sync(h))                                                        # an older driver is asked once, not at every pass
+        h = IdentHost([CHROME], kernel=KernelModel(fail_at=2))
+        self.assertEqual(apps2.ident_sync(h)['step'], 'begin'); self.assertEqual(apps2.ident_sync(h)['step'], 'stat')   # two different failures: each said once
+        self.assertIsNone(apps2.ident_sync(h)); self.assertIsNone(apps2.ident_sync(h)); self.assertIsNone(h.k.live_pins())
+        h.k.fail_at = None
+        self.assertEqual(apps2.ident_sync(h)['state'], 'armed')                                       # and tried again until it works
+        class Broken(IdentHost):
+            def ident_open(self): raise OSError('no driver')
+        h = Broken([CHROME])
+        self.assertEqual(apps2.ident_sync(h)['state'], 'error'); self.assertIsNone(apps2.ident_sync(h))
+        h = IdentHost([CHROME], kernel=KernelModel(can_team=False))                                   # a kernel without the team function gets folders
+        self.assertEqual(apps2.ident_sync(h)['state'], 'armed'); self.assertEqual(h.k.live_pins(), {apps2.ident_key('P', '/Applications/Google Chrome.app')})
+
+    def test_run_and_watch_work_without_identity(self):
+        # a host that knows nothing of identity (an older test double, a partial install): the name list is applied exactly as before
+        h = FakeHost(['Chess'], ['Discord'])
+        self.assertEqual(apps2.watch_once(h, set()), ['Chess', 'Discord'])
+        self.assertFalse(hasattr(h, 'ident_open'))
+
+    def test_path_lines(self):
+        text = '# c\nChess\n/Applications/My Game.app\n  /Users/x/Games/Heaven  \n/\nUAD Console\n/Applications/My Game.app\n'
+        self.assertEqual(apps2.parse_paths(text), ['/Applications/My Game.app', '/Users/x/Games/Heaven'])
+        self.assertEqual(apps2.parse_names(text), ['Chess', 'UAD Console'])                          # a path is never a name (and the installer's merge keeps both kinds of line)
+        with tempfile.TemporaryDirectory() as d:
+            class H(apps2.Host):
+                allow_file = apps2.Path(d) / 'allow.txt'
+                def _put(self, raw, dst, mode):
+                    with open(dst, 'wb') as f: f.write(raw)
+                def canon(self, p): return p
+            h = H()
+            with open(h.allow_file, 'w') as f: f.write(text)
+            h.save_names(['New Name'] + h.names())                                                   # what --allow NAME does: the path lines stay
+            self.assertEqual(h.names(), ['New Name', 'Chess', 'UAD Console'])
+            self.assertEqual(h.ident_paths(), ['/Applications/My Game.app', '/Users/x/Games/Heaven'])
+            os.mkdir(os.path.join(d, 'bin')); open(os.path.join(d, 'bin', 'UAD Console'), 'w').close(); open(os.path.join(d, 'tool'), 'w').close()
+            self.assertEqual(h.ident_path_names([d, os.path.join(d, 'tool'), os.path.join(d, 'gone')], ['UAD Console', 'Chess']), {'UAD Console', 'tool'})
+            r = apps2.edit(h, {}, d, True)                                                           # --allow /absolute/path
+            self.assertEqual(r['paths'][0], d); self.assertEqual(h.names(), ['New Name', 'Chess', 'UAD Console'])
+            r = apps2.edit(h, {}, d, False)
+            self.assertNotIn(d, h.ident_paths())
+            with self.assertRaises(Exception):
+                apps2.edit(h, {}, os.path.join(d, 'not-there'), True)                                # nothing is there: not pinned
+
+    def test_kernel_model_matches_the_words(self):
+        # the argument words ident_push sends are the kernel's (native_appident_pure.h: operation in bits 60..63, control = sub | value << 8)
+        self.assertEqual((apps2.IDENT_OP_LO, apps2.IDENT_OP_ADD, apps2.IDENT_OP_CTL), (5, 6, 7))
+        self.assertEqual((apps2.IDENT_BEGIN, apps2.IDENT_COMMIT, apps2.IDENT_DISARM, apps2.IDENT_STAT), (1, 2, 3, 4))
+        self.assertEqual((apps2.IDENT_ARMED, apps2.IDENT_SWITCH_ON, apps2.IDENT_CAN_PATH, apps2.IDENT_CAN_TEAM), (1, 0x100, 0x200, 0x400))
+        with open(os.path.join(SERVICES, '..', '..', 'kernel', 'navi48-bringup', 'src', 'amd', 'native_appident_pure.h')) as f:
+            pure = f.read()
+        for text in ('constexpr uint64_t kOpLo = 5ull;', 'constexpr uint64_t kOpAdd = 6ull;', 'constexpr uint64_t kOpCtl = 7ull;',
+                     'enum Ctl : uint64_t { kCtlBegin = 1ull, kCtlCommit = 2ull, kCtlDisarm = 3ull, kCtlStat = 4ull };',
+                     'enum Flag : uint64_t { kFlagArmed = 1ull, kFlagFilling = 2ull, kFlagSwitchOn = 0x100ull, kFlagCanPath = 0x200ull, kFlagCanTeam = 0x400ull };',
+                     'static const char dom[] = "navi48" "-appident-1";', "enum Kind : uint8_t { kKindTeam = 'T', kKindPath = 'P', kKindName = 'N' };"):
+            self.assertIn(text, pure)
+
+
 class ShippedFiles(unittest.TestCase):
     def test_shipped_allow_list_parses(self):
         with open(os.path.join(SERVICES, 'apps', 'allow.txt')) as f:

@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-211 names: 18 settings, 22 named in the notes, 171 for development.
+213 names: 18 settings, 22 named in the notes, 173 for development.
 
 ## Settings (18): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -65,13 +65,14 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (171): no user document
+## Development (173): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
 | `navi48-accel-experiment` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/apple/Navi48AccelPeer.cpp` |  |
 | `navi48-accel-gate` | boot-arg | 0 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/Navi48BringupAccelExperiment.inc` (+1) | installer/defaults |
 | `navi48-agdc` | boot-arg |  | `kernel/navi48-bringup/src/apple/DisplayPipeGuard.cpp` |  |
+| `navi48-appident` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_appident.cpp` |  |
 | `navi48-applist` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | services/navi48 |
 | `navi48-appvis` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-appvram` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` | metal/navi48metal |
@@ -207,6 +208,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-vmfrag-test` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-wc` | boot-arg |  | `kernel/navi48-bringup/src/amd/n48_wc.inc` |  |
 | `navi48-wspoke` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
+| `navi48-wsreserve` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
 | `navi48-wsvram` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` | metal/navi48metal |
 | `navi48-zero-rpm` | NVRAM |  | `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` |  |
 | `navi48-zero-rpm-off` | boot-arg |  | `kernel/navi48-bringup/src/amd/kernel_smu_zero_rpm_probe.inc` | installer/defaults |

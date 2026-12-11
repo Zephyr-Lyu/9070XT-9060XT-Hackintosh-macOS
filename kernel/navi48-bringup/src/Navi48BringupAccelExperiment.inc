@@ -119,6 +119,16 @@ IOReturn Navi48Bringup::accelExperiment(uint32_t action, uint64_t *outInstalled,
 	// data. Like G1 / G2, dispatched before the native-boot refusal as its own exemption (n48native::g4::native_exempt); with the role disabled (the default) 104 is BadArgument here
 	// and in the user client, as before 0.0.640. o[0] is the code (n48native::g4::AllowCode).
 	if (n48native::g4::is_g4_action(action)) {
+		// 0.1.165: operations 5..7 of the same action are the identity pins (amd/native_appident_pure.h). A fill is two calls per pin, so
+		// nothing is logged per call here; a commit and a disarm log themselves. With the application role off: BadArgument, like the others.
+		if (amdgpu::n1c_ident_is_verb(argScalar)) {
+			if (!n48native::g4::action_admitted(amdgpu::n1c_apps_enabled(), action)) return kIOReturnBadArgument;
+			uint64_t v[n48native::ident::kOutN] = { 0 };
+			const IOReturn kr = amdgpu::n1c_ident_verb(argScalar, v);
+			if (outExtra)
+				for (unsigned i = 0; i < n48native::ident::kOutN && i < kAccelExtraScalars; i++) outExtra[i] = v[i];
+			return kr;
+		}
 		if (!n48native::g4::native_exempt(amdgpu::n1c_apps_enabled(), action, argScalar)) return kIOReturnBadArgument;
 		uint64_t v[n48native::g4::kOutN] = { 0 };
 		const IOReturn kr = amdgpu::n1c_app_verb(argScalar, v);

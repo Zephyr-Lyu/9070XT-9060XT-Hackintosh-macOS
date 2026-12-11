@@ -25,6 +25,8 @@
 #include <kern/task.h>         // current_task (selector 21: only a thread of the owning task may import)
 #include <sys/proc.h>          // (G4) proc_name / proc_selfpid - the opener's executable name for the APP allow-list
 #include "amd/native_g4_pure.h"   // kLogPerSec, ws_already_open (g2) via g4
+#include "amd/native_appident.h"        // 0.1.165: which program the opener is, beyond its name
+#include "amd/native_appident_pure.h"
 #include "Navi48AppKey.h"      // (G4) n48a_comm_key (shared with tools/pc/navi48test.c)
 
 #define NCLOG(fmt, ...) AMDGPU_LOG("native-s1c", fmt, ##__VA_ARGS__)
@@ -94,14 +96,32 @@ bool IOAccelNavi48NativeClient::initWithTask(task_t owningTask, void *securityID
 		// macOS's own video services are admitted by name even when the allow-list service has not filled the table (a boot without a
 		// confirmed Metal desktop: RX 9060 XT tester with two DisplayPort monitors, 28 Nov 2026 - every browser video fell back to the CPU with
 		// VTDecompressionSessionCreate -12907 because "VTDecoderXPCServ" was refused). p_comm is cut at 16 characters.
-		if (!onAllow && !struckOut && (strncmp(comm, "VTDecoderXPCServ", 16) == 0 || strncmp(comm, "VTEncoderXPCServ", 16) == 0)) {
+		// 0.1.165: the built-in names are the SYSTEM's video services, so only the system volume's own copy is admitted by them (a program
+		// copied or built under one of these names is not; n1c_ident_builtin_ok is true when the kernel cannot tell where the caller runs from).
+		if (!onAllow && !struckOut && (strncmp(comm, "VTDecoderXPCServ", 16) == 0 || strncmp(comm, "VTEncoderXPCServ", 16) == 0) && amdgpu::n1c_ident_builtin_ok(comm)) {
 			onAllow = true;
 			static volatile UInt32 gVtBuiltinLogged = 0;
 			if (gVtBuiltinLogged < 4u && OSIncrementAtomic((volatile SInt32 *)&gVtBuiltinLogged) < 4) NCLOG("app open: \"%s\" admitted by the built-in video service list (0.1.72)", comm);
 		}
 		appKey = n48a_comm_key(comm);
+		// 0.1.165: the name is listed; is this the program the list means? (amd/native_appident_pure.h. Not armed: kUnarmed, the name decides as in
+		// 0.1.164 and the session is checked once when the table is armed.) An application opens for ITSELF: a client made for another task is
+		// refused, so that "the calling process" below and in externalMethod is always the one that was checked. A refusal is no strike.
+		bool identRefused = false;
+		if (onAllow) {
+			memcpy(appComm, comm, sizeof appComm);
+			identVerdict = owningTask == current_task() ? amdgpu::n1c_ident_check(comm, false) : (uint32_t)n48native::ident::kRefused;
+			identPending = identVerdict == n48native::ident::kUnarmed;
+			if (!n48native::ident::admitted(identVerdict)) { onAllow = false; identRefused = true; }
+		}
 		static volatile UInt32 gAppOpenLogged = 0;   // the first 64 lines: every Metal-enumerating process probes the bundle's gate once, so a refusal must not flood the log
-		if (gAppOpenLogged < 64u && OSIncrementAtomic((volatile SInt32 *)&gAppOpenLogged) < 64) NCLOG("app open: uid %u process \"%s\" key %#llx: %s", uid, comm, (unsigned long long)n48a_comm_key(comm), onAllow ? "on the allow-list" : struckOut ? "REFUSED: 3 strikes (automatic recoveries blamed on this name this boot)" : "NOT on the allow-list (add it with: navi48test accel appallow add <name>)");
+		if (gAppOpenLogged < 64u && OSIncrementAtomic((volatile SInt32 *)&gAppOpenLogged) < 64) NCLOG("app open: uid %u process \"%s\" key %#llx: %s", uid, comm, (unsigned long long)n48a_comm_key(comm), onAllow ? "on the allow-list" : identRefused ? "REFUSED: the name is on the allow-list, this program is not the one the list means" : struckOut ? "REFUSED: 3 strikes (automatic recoveries blamed on this name this boot)" : "NOT on the allow-list (add it with: navi48test accel appallow add <name>)");
+		// 0.1.165: an identity refusal names itself beyond the first 64 lines too (the first 8, then every 1024th), and an admission says what it rests on.
+		static uint64_t gIdentRefusedLogged = 0;
+		if (identRefused && n48native::g4::wsvram_log(__atomic_fetch_add(&gIdentRefusedLogged, 1ull, __ATOMIC_RELAXED)))
+			NCLOG("app open REFUSED: \"%s\" (uid %u) is a listed name, but this program is not signed by a pinned team and does not run from a pinned place or the system volume%s", comm, uid, owningTask == current_task() ? "" : " (it opened for another task)");
+		static volatile UInt32 gIdentAdmitLogged = 0;
+		if (onAllow && identVerdict != n48native::ident::kUnarmed && gIdentAdmitLogged < 64u && OSIncrementAtomic((volatile SInt32 *)&gIdentAdmitLogged) < 64) NCLOG("app open: \"%s\" identity: %s", comm, n48native::ident::verdict_text(identVerdict));
 	}
 	const n48native::policy::OpenDecision d = n48native::policy::app_refine(
 	    n48native::policy::open_decision(admin, uid, n48native::policy::latch_is_on(gMetalWsLatch),
@@ -122,7 +142,15 @@ bool IOAccelNavi48NativeClient::initWithTask(task_t owningTask, void *securityID
 	wsSession = d.reason == n48native::policy::kReasonWindowServer;   // (G2) THIS client's session is WindowServer's (the close-disarm rule keys on it)
 	appSession = d.reason == n48native::policy::kReasonApp;           // (G4) THIS client is an allow-listed user application (never ReadRegs / scanout; the 25 % VRAM budget)
 	task = owningTask;
+	// 0.1.165: an APP client compares the calling task with `task` at every call. The reference keeps that comparison honest after the opener
+	// died while another task still holds the connection (the address could otherwise belong to a new task).
+	if (appSession && owningTask != nullptr) { task_reference(owningTask); taskHeld = true; }
 	return true;
+}
+
+void IOAccelNavi48NativeClient::free() {
+	if (taskHeld && task != nullptr) { task_deallocate(task); taskHeld = false; }
+	super::free();
 }
 
 bool IOAccelNavi48NativeClient::start(IOService *provider) {
@@ -148,6 +176,7 @@ IOReturn IOAccelNavi48NativeClient::clientMemoryForType(UInt32 type, IOOptionBit
 	if (!memory) return kIOReturnBadArgument;
 	*memory = nullptr;
 	if (!opened) return kIOReturnNotReady;
+	if (appSession && (identRevoked || current_task() != task)) return kIOReturnNotPermitted;   // 0.1.165: the opener's task only, and not after the identity check took the session away
 	return amdgpu::n1c_memory_for_handle(amdgpu::N1cRef{ sessSlot, sessId }, (uint32_t)type, options, memory);
 }
 
@@ -156,6 +185,30 @@ IOReturn IOAccelNavi48NativeClient::externalMethod(uint32_t selector, IOExternal
                                             OSObject *target, void *reference) {
 	(void)dispatch; (void)target; (void)reference;
 	if (!args || !opened) return kIOReturnNotReady;
+	// 0.1.165 (amd/native_appident_pure.h): an APP session belongs to the process that opened it. Only that task may call (a connection
+	// handed to another process is of no use there), a session admitted by name before the identity table was armed is checked once now that
+	// it is, and a session admitted by its signature's team ends when the signature stops being valid. WindowServer and root never come here.
+	if (appSession) {
+		if (current_task() != task) {
+			static volatile UInt32 gForeignTaskLogged = 0;
+			if (gForeignTaskLogged < 16u && OSIncrementAtomic((volatile SInt32 *)&gForeignTaskLogged) < 16) NCLOG("selector %u refused: the APP session of \"%s\" was called by a task that did not open it", selector, appComm);
+			return kIOReturnNotPermitted;
+		}
+		if (identRevoked) return kIOReturnNotPermitted;
+		if (n48native::ident::late_check_due(identPending, amdgpu::n1c_ident_armed())) {
+			const uint32_t v = amdgpu::n1c_ident_check(appComm, true);
+			if (!n48native::ident::admitted(v)) {
+				identRevoked = true;
+				amdgpu::n1c_ident_note_revoked(appComm, "it was admitted by name before the identity table was armed and is not the program the list means");
+				return kIOReturnNotPermitted;
+			}
+			if (v != n48native::ident::kUnarmed) { identVerdict = v; identPending = false; }
+		} else if (n48native::ident::sig_recheck_due(identVerdict) && !amdgpu::n1c_ident_sig_ok()) {
+			identRevoked = true;
+			amdgpu::n1c_ident_note_revoked(appComm, "it was admitted by its signature's team and the signature is no longer valid");
+			return kIOReturnNotPermitted;
+		}
+	}
 	// (S3 resume) the session door. While the system sleeps and the driver brings the card back, a call waits here.
 	struct S3Door { bool in; explicit S3Door(uint32_t id) : in(amdgpu::n1c_s3_enter(id)) {} ~S3Door() { if (in) amdgpu::n1c_s3_leave(); } } door(sessId);
 	if (!door.in) return kIOReturnNotReady;

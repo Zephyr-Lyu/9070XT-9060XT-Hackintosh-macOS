@@ -37,6 +37,7 @@ public:
 	bool     start(IOService *provider) override;   // Accepts only the provider the route names (n48native::policy::start_provider_ok)
 	void     stop(IOService *provider) override;
 	IOReturn clientClose() override;
+	void     free() override;   // 0.1.165: gives back the reference an APP client holds on its task
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *dispatch, OSObject *target,
 	                        void *reference) override;
 	// memoryType = the BO handle (contract 3.4).
@@ -52,6 +53,12 @@ private:
 	bool           wsSession { false };     // (G2) admitted by the uid-88 (WindowServer) rule (policy reason kReasonWindowServer): THIS client's session is WindowServer's
 	bool           appSession { false };    // (G4) admitted by the allow-list rule (policy reason kReasonApp): an ordinary user application, limited to n48native::policy::selector_allowed_for_app
 	uint64_t       appKey { 0 };            // The opener's executable-name key (Navi48AppKey.h) when admitted as an APP; the strike count's key
+	// 0.1.165 (amd/native_appident_pure.h), APP clients only. The client is used by the task that opened it and no other: every identity question is asked about the CALLING process.
+	char           appComm[17] { 0 };       // The opener's executable name (16 characters), for the late check and the log
+	uint32_t       identVerdict { 0 };      // n48native::ident::Verdict of the open (0 = admitted by name before the table was armed)
+	bool           identPending { false };  // Admitted by name before the table was armed: checked once at the first call after the arming
+	bool           identRevoked { false };  // The late check, or the signature going invalid, took the session away: every further call is refused
+	bool           taskHeld { false };      // `task` carries a reference of ours (released in free)
 	uint32_t       sessSlot { 0 };          // (G2) this client's session (amdgpu::N1cRef): slot 0..3 = VMID 8..11 ...
 	uint32_t       sessId { 0 };            // ... and the id of its open (0 = none). Every engine call carries both; a stale pair is refused.
 };

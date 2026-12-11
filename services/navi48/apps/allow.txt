@@ -1,5 +1,8 @@
 # apps2: applications that may use Metal on the card (executable name, one per line). The automatic discovery adds the apps you
 # install (anything that links Metal / VideoToolbox / OpenGL); this list only seeds it with macOS's own apps.
+# Since kernel 0.1.165 a name alone is not enough: the program must also be macOS's own, be signed by the team of an application
+# found on this Mac, or run from the place where one was found. For an application the discovery does not find, add a line with its
+# absolute path (apps2.py --allow /path/to/Game.app) as well as its name. A name of this shipped list is never admitted by name alone.
 Chess
 Maps
 Photo Booth

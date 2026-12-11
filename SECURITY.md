@@ -66,9 +66,22 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   catches a damaged download but not one that was altered together with its list. The check that counts is the SHA-256 on
   the release page against the DMG you downloaded. From the next release on the installer refuses a package without a file
   list and files (applications included) the list does not name.
-- **Applications are told apart by name, not by signature.** Which applications may use the card is a list of program
-  names (`navi48-apps`). It keeps honest programs apart; it is not a wall. A program a local user renames to a listed name
-  gets the same access to the card as that application.
+- **Which program an application is** (kernel 0.1.165, in the source after 0.1.6, not in a release yet). Up to 0.1.164
+  the list of applications that may use the card was a list of program names: a program built or copied under a listed
+  name ("Chess") was admitted. Now a listed name is admitted only when the process is (a) a program of the sealed system
+  volume whose file has that name, (b) signed, with a signature the kernel holds valid, by a developer team that one of
+  the installed applications carries, or (c) running from the folder of an installed application that has no team
+  (ad-hoc signed or unsigned). The kernel asks macOS itself about the calling process; nothing the process says counts.
+  What this does NOT do, so do not read it as "only trusted code reaches the card":
+  the automatic discovery admits every application put into `/Applications`, `~/Applications`, `~/Downloads`, the Desktop
+  or a mounted volume within seconds, so a program that can write there can admit itself (`apps2.py --auto off` and
+  `--ident strict` narrow this, at the price of adding applications by hand); a folder pin is only as strong as the
+  folder's permissions; code loaded INTO an admitted process (scripts, plug-ins, injected libraries) is not checked; a
+  team pin admits every validly signed program of that team under any listed name; a name you added by hand that is
+  found nowhere still works by its name alone (`apps2.py --status` lists these); before the allow-list service has armed
+  the check in a boot (about half a minute) the name decides, and a session opened then is checked at its first call
+  afterwards. Not measured: a Mac with AMFI switched off. Off switches: boot-arg `navi48-appident=0`, or
+  `apps2.py --ident off`.
 - **A window's pixels on the card are shared only with processes that hold the window's surface** (kernel 0.1.164 with
   Metal 289; in the source after 0.1.6, not in a release yet). Up to 0.1.6 the kernel driver shared a window's pixels with
   WindowServer by the window surface's number and size alone, and those numbers are small and reused: a program with
@@ -79,8 +92,14 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   a copy only with that token. What this does not change: a process that was really given a surface can read its pixels,
   as it always could through macOS; and with a kernel driver and a Metal bundle of different releases (between an install
   and the restart) the copies are found the old way or not used at all.
-- **A program with access to the card can use up shared card memory** (page tables are not counted against its limits and
-  come back only at restart), which can leave WindowServer without memory until the Mac restarts. Open.
+- **Card memory kept for WindowServer** (kernel 0.1.165, same state). An application could fill the card's memory, and
+  its page tables, which never return to the pool before a restart, had no limit across applications; WindowServer's
+  next buffer was then refused until the Mac restarted. Now applications must leave WindowServer a floor (an eighth of
+  the card, 512 MiB to 2 GiB) and a part of the CPU-visible pool, and all applications together hold at most a quarter
+  of that pool as page tables. A request past the floor continues in system memory. Still open: an application can
+  fill ITS share and leave other applications short (only WindowServer's part is protected), and the system memory a
+  session may take instead (6 GiB) is the old limit. The figures are computed, tried on one 16 GB card, not tuned.
+  Off switch: boot-arg `navi48-wsreserve=0`.
 - **Uninstall restores `config.plist` whole** from the copy made at install time. From the next release on it keeps the
   file you had at that moment beside it (`config.plist.rdna4-before-uninstall-<date>`), so OpenCore changes you made after
   the install are not lost.

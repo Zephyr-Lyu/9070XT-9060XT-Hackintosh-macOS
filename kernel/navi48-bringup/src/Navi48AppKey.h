@@ -7,6 +7,11 @@
  * for the code-signing team id (csproc_get_teamid is KERNEL_PRIVATE). So the allow-list is a CONTAINMENT list for honest programs (default-deny: an unknown program never gets a GPU
  * session), NOT a security boundary: any local user can copy a binary to a file with an allowed name. The key is a 60-bit FNV-1a of those (up to) 16 characters, so a whole entry fits
  * in one accel scalar together with the 4-bit operation; the kext also logs the name behind every refusal so root can see what to add.
+ *
+ * 0.1.165: the paragraph above describes the NAME list, which is still the first filter. "No KPI" was true of the public sets only: the kernel exports cs_valid, csproc_get_teamid and
+ * proc_getexecutablevnode in com.apple.kpi.private, and the boot loader that links this kext resolves them (amd/native_appident.cpp imports them weak and says how that was measured).
+ * Once the allow-list service has armed the identity table, a listed name is admitted only for a program of the system volume, one signed by a pinned team, or one running from a
+ * pinned place (amd/native_appident_pure.h; operations 5..7 of action 104 are defined there, not here: this header stays what n48appallow and navi48test were built from).
  */
 #ifndef NAVI48_APP_KEY_H
 #define NAVI48_APP_KEY_H

@@ -58,6 +58,28 @@ function table and Metal 4 extras, which take their meta straight from the trans
 `installer/build-release.sh --applet` compiles an installer app again from its source (until now a change in
 `installer/apps/*.applescript` never reached a package: the apps were copied from the previous release).
 
+**Applications are admitted for what they are, and cannot take WindowServer's memory** (kernel 0.1.165; the allow-list
+service `apps2.py`). **Identity:** the list of applications that may use the card was a list of names, so a program built
+under the name "Chess" was let in. A listed name is now admitted only for a program of the system volume with that file name,
+a program signed by the developer team of an installed application, or a program running from the folder of an installed
+application without a team; the service sends these "pins" to the kernel by itself and keeps them in step with what is
+installed. New: `apps2.py --ident on|off|strict`, `apps2.py --allow /path/to/App.app` (a place pinned by hand, for a program the
+discovery does not find), boot-arg `navi48-appident=0`. An application session can now be used only by the process that opened
+it. **Memory:** applications leave WindowServer a floor of card memory (16 GB card: about 2 GiB, 8 GB: 1 GiB) and a part of the
+CPU-visible pool; all applications' page tables together have a cap; a request past the floor continues in system memory.
+Boot-arg `navi48-wsreserve=<MiB>` sets the floor, `0` switches it off. Run on the test Mac (RX 9070 XT) as a trial package:
+one start-up, 160 Hz and 165 Hz, the check armed half a minute after the start with 20 pins, every running application admitted
+(by team: Edge, Claude, KeePassXC, WireGuard; by folder: two unsigned applications; as system programs: Safari's GPU process,
+the video decoder and encoder, Chess); a test program built as "Chess" refused with the log line that names the reason; a test
+application asking for 15 GiB got 13 GiB of VRAM and 2 GiB of system memory while WindowServer opened a new window without a
+refused or failed call, and the kernel took everything back when it quit
+(`kernel/navi48-bringup/tests/live/vramfill.c`); one sleep and wake. Not run: 4K video and Adobe with this kernel, a 3D game,
+`--ident off` and `strict`, a program opened before the check is armed, a Mac with AMFI off, and a card with a small memory
+window (RX 9060 XT with a 256 MiB BAR), where a 4K video session may now be refused and decoded in software sooner than before.
+**If an application you use stops drawing with the card** after this update (a listed program run from a place the discovery does
+not scan), `/var/log/navi48-apps.log` and the driver's log name it; pin its place with `--allow /path`. What this does and does
+not protect against is in [SECURITY.md](SECURITY.md).
+
 ## 0.1.6 (2026-12-11)
 
 **A smoother mouse pointer on the 4K monitor at high refresh rates, and an optional switch for other 4K DisplayPort monitors**
