@@ -16,6 +16,7 @@ static unsigned long checks, fails;
 // gives a block back to the pool. There is no "reserved bytes" counter anywhere: that is the point.
 struct Card {
     uint64_t visTotal, hiTotal, visFree, hiFree, floor;
+    uint64_t keep = 0;   // rule 4's kept part (0.1.167). 0 in the cases about rules 1-3 (written for 0.1.165 / 0.1.166); set by the rule 4 cases.
     struct Sess { bool open, ws; uint64_t vram; uint32_t nblk; std::vector<std::pair<uint64_t, bool>> bos; };   // bos: (bytes, in the visible pool)
     std::vector<Sess> s; uint32_t ptFree = 0;   // blocks on the reuse list
     static constexpr uint64_t kBlock = 16384ull, kSessPtCap = 64ull * kMiB;
@@ -27,6 +28,7 @@ struct Card {
     int bo(int i, uint64_t bytes, bool visible) {
         Sess &x = s[i];
         if (!vram_ok(true, x.ws, visFree + hiFree, bytes, floor, wsHeld())) return 1;
+        if (!share_ok(true, x.ws, visFree + hiFree, bytes, need_free(floor, wsHeld()), x.vram, keep)) return 3;   // rule 4, asked after rule 1 like the driver
         if (!visible && hiFree >= bytes) hiFree -= bytes;   // a device-only buffer comes from the hi pool while that has room, like the driver's
         else { if (!vis_ok(true, x.ws, visFree, bytes, vis_keep(visTotal, floor))) return 1; if (visFree < bytes) return 2; visFree -= bytes; visible = true; }
         x.vram += bytes; x.bos.push_back({ bytes, visible }); return 0;
@@ -122,6 +124,60 @@ int main() {
         while (c.bo(app, kMiB, true) == 0) {}
         CHECK(c.visFree < kMiB);
     }
+    {   // 0.1.167, rule 4 on the test Mac's card (16304 MiB, 968 MiB visible): one application fills what applications may take
+        Card c(968 * kMiB, 16304 * kMiB - 968 * kMiB);
+        c.keep = app_keep_bytes(false, 0, 16304 * kMiB, c.floor);
+        CHECK(c.keep == 16304 * kMiB / 64 && c.keep > 254 * kMiB && c.keep < 255 * kMiB);
+        const int ws = c.open(true), hog = c.open(false);
+        for (int i = 0; i < 2; i++) CHECK(c.bo(ws, 256 * kMiB, false) == 0);                 // WindowServer holds 512 MiB, as in ordinary use
+        int r = 0, placed = 0; while ((r = c.bo(hog, 64 * kMiB, false)) == 0) placed++;
+        const uint64_t need = need_free(c.floor, c.wsHeld()), appFree = c.visFree + c.hiFree - need;
+        CHECK(r == 3 && appFree >= c.keep && appFree < c.keep + 64 * kMiB);                   // it is stopped by rule 4, with the kept part still free for others
+        CHECK(c.s[hog].vram > 13 * G / 1 - 1 * G && c.s[hog].vram >= (16304 - 512 - 1526 - 255 - 64) * kMiB);   // and still holds about 13.5 GiB
+        // a newcomer finds VRAM: up to the kept part in all, although the hog was refused the very same bytes
+        const int late = c.open(false);
+        CHECK(late >= 0 && c.bo(late, 48 * kMiB, false) == 0 && c.bo(late, 128 * kMiB, false) == 0);   // e.g. a video session's arenas, then its surfaces
+        CHECK(c.bo(hog, 64 * kMiB, false) == 3 && c.bo(hog, 4 * kMiB, false) == 3);           // the hog still cannot
+        CHECK(c.bo(late, 128 * kMiB, false) == 3);                                           // the newcomer's part is keep in ALL (176 + 128 > 254), and nothing is free above it
+        CHECK(c.bo(late, 64 * kMiB, false) == 0 && c.s[late].vram == 240 * kMiB);
+        // WindowServer is not held by rule 4 and its floor was never touched
+        CHECK(c.bo(ws, 256 * kMiB, false) == 0 && c.visFree + c.hiFree >= need_free(c.floor, c.wsHeld()));
+        // when the hog frees, everybody gets VRAM again, and the hog itself may grow back to the same line
+        for (int i = 0; i < 16; i++) c.free_last(hog);                                       // 1 GiB back
+        CHECK(c.bo(late, 256 * kMiB, false) == 0);                                           // now above the kept part: allowed although it holds more than keep
+        int again = 0; while (c.bo(hog, 64 * kMiB, false) == 0) again++;
+        CHECK(again >= 6 && again <= 12 && c.visFree + c.hiFree - need_free(c.floor, c.wsHeld()) >= c.keep - 64 * kMiB);
+    }
+    {   // rule 4 is a courtesy, not a wall (written down in native_reserve_pure.h): many small sessions each get the small-holder's part,
+        // until rule 1 stops them all; WindowServer's floor holds whatever they do
+        Card c(968 * kMiB, 16304 * kMiB - 968 * kMiB);
+        c.keep = app_keep_bytes(false, 0, 16304 * kMiB, c.floor);
+        const int ws = c.open(true); (void)ws;
+        std::vector<int> apps; for (int i = 0; i < 62; i++) apps.push_back(c.open(false));
+        int rounds = 0; bool any = true;
+        while (any && rounds < 4096) { any = false; for (int a : apps) if (a >= 0 && c.bo(a, 2 * kMiB, false) == 0) any = true; rounds++; }   // small requests: each session reaches its part
+        CHECK(c.visFree + c.hiFree >= need_free(c.floor, c.wsHeld()) && c.visFree + c.hiFree < need_free(c.floor, c.wsHeld()) + 2 * kMiB);    // 62 x 254 MiB is more than applications may take: the part is gone
+        uint64_t most = 0; for (int a : apps) if (a >= 0 && c.s[a].vram > most) most = c.s[a].vram;
+        CHECK(most <= c.keep + 2 * kMiB || most <= 14266 * kMiB / 62 + c.keep);                 // and no single one of them holds much more than its part
+    }
+    {   // navi48-appkeep=0, and navi48-wsreserve=0: rule 4 is off; a set value is used; a video session (holds nothing) fits the part
+        CHECK(app_keep_bytes(true, 0, 16304 * kMiB, 2 * G) == 0 && app_keep_bytes(false, 0, 16304 * kMiB, 0) == 0 && app_keep_bytes(true, 512, 16304 * kMiB, 2 * G) == 512 * kMiB);
+        Card c(968 * kMiB, 16304 * kMiB - 968 * kMiB);   // keep stays 0
+        const int hog = c.open(false); int r = 0; while ((r = c.bo(hog, 64 * kMiB, false)) == 0) {}
+        CHECK(r == 1 && c.visFree + c.hiFree < c.floor + 64 * kMiB);                           // stopped by rule 1 only, as in 0.1.166
+        const uint64_t keep = app_keep_default(16304 * kMiB);
+        CHECK(share_ok(true, false, 2 * G + 100 * kMiB, 48 * kMiB, 2 * G, 0, keep) && !share_ok(true, false, 2 * G + 100 * kMiB, 48 * kMiB, 2 * G, 9 * G, keep));
+        CHECK(!share_ok(true, false, 2 * G + 100 * kMiB, 300 * kMiB, 2 * G, 0, keep));         // more than the part, with nothing above it: not even a newcomer
+        CHECK(share_ok(true, false, 4 * G, 300 * kMiB, 2 * G, 0, keep));                       // with room above it: anyone
+    }
+    // what an application is told under rule 4: the test Mac's card shows 13290 MiB as the most one application holds (0.1.166: 13545)
+    {
+        const uint64_t total = 15480 * kMiB, floor = floor_default(16304 * kMiB), keep = app_keep_default(16304 * kMiB);
+        CHECK(floor == 2038 * kMiB && report_cap(total, 16304 * kMiB, floor) == 14266 * kMiB);
+        CHECK(report_cap_share(13545 * kMiB, keep) == 13545 * kMiB - keep && (13545 * kMiB - keep) >> 20 == 13290);
+        CHECK(report_free_share(report_free(3 * G, 2 * G), 9 * G, keep) == G - keep && report_free_share(report_free(3 * G, 2 * G), 0, keep) == G - keep &&
+              report_free_share(report_free(2 * G + 100 * kMiB, 2 * G), 0, keep) == 100 * kMiB && report_free_share(report_free(2 * G + 100 * kMiB, 2 * G), 9 * G, keep) == 0);
+    }
     // one session (the sessions switch off): no rule applies; WindowServer: never refused
     CHECK(vram_ok(false, false, 0, 1, 2 * G, 0) && vis_ok(false, false, 0, 1, 28 * kMiB) && pt_group_ok(false, false, ~0ull, 1, 0));
     CHECK(vram_ok(true, true, 0, 1, 2 * G, 0) && vis_ok(true, true, 0, 1, 28 * kMiB) && pt_group_ok(true, true, ~0ull, 1, 0));
@@ -147,7 +203,14 @@ int main() {
     CHECK(vis != std::string::npos && visAlloc != std::string::npos && firstAlloc < vis && vis < visAlloc);                                                     // rule 2 right before the visible pool is asked
     const size_t ap = s.find("uint64_t alloc_page() {"), pt = s.find("if (!reserve_pt_ok(s, gPtFreeN == 0)) return 0ull;", ap), take = s.find("if (gPtFreeN > 0) idx = gPtFree[--gPtFreeN];", ap);
     CHECK(ap != std::string::npos && pt != std::string::npos && take != std::string::npos && pt < take);                                                         // rule 3 before a block is taken, reused or new
-    CHECK(s.find("n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free())") != std::string::npos && s.find("br.cap = n48native::reserve::report_cap(br.cap, vram_total(), wsreserve_floor());") != std::string::npos);
+    CHECK(s.find("n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free())") != std::string::npos && s.find("br.cap = n48native::reserve::report_cap_share(n48native::reserve::report_cap(br.cap, vram_total(), wsreserve_floor()), appKeep);") != std::string::npos);
+    // 0.1.167, rule 4: asked right after rule 1 and before any pool; a refusal continues in system memory; a video session is asked too; the report leaves the part out
+    const size_t r4 = s.find("if (!reserve_share_ok(s, p.size)) { why = n48native::c4c::kWhyAppKeep; break; }", bc);
+    CHECK(r4 != std::string::npos && r1 < r4 && r4 < firstAlloc);
+    CHECK(part.find("n48native::reserve::share_ok(multi, false, free_, add, need, s != nullptr ? s->vramBytes : 0ull, keep)") != std::string::npos &&
+          part.find("return reserve_share_ok(nullptr, total);") != std::string::npos && part.find("PE_parse_boot_argn(\"navi48-appkeep\"") != std::string::npos);
+    CHECK(s.find("n48native::reserve::report_free_share(n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free()), s->vramBytes, appKeep)") != std::string::npos);
+    CHECK(spill_ok(true, false, n48native::c4c::kWhyAppKeep, 0) && n48native::c4c::kWhyAppKeep == 7u && std::string(n48native::c4c::why_name(n48native::c4c::kWhyAppKeep)) == "the VRAM kept for the applications that hold little");
     const size_t va = v.find("n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){"), vr = v.find("if(!reserve_video_ok(total,total-sizes[3]-sizes[4])){IOLockUnlock(gCliLock);return Code::Resources;}", va),
                  vl = v.find("for(unsigned i=0;i<6&&ok;++i){", va);
     CHECK(va != std::string::npos && vr != std::string::npos && vl != std::string::npos && vr < vl);                                                             // a video session's arenas too, before the first one is placed
@@ -158,7 +221,7 @@ int main() {
     CHECK(part.find("if (x != nullptr && x->open && x->ws) held += x->vramBytes;") != std::string::npos && part.find("if (x != nullptr && !x->ws) blocks += x->nblk;") != std::string::npos);
     // the only state of the part: the latched floor and the refusal counts (nothing that a free would have to undo)
     size_t statics = 0; for (size_t at = part.find("\nstatic "); at != std::string::npos; at = part.find("\nstatic ", at + 1)) { const std::string line = part.substr(at + 1, part.find('\n', at + 1) - at - 1); if (line.find('(') == std::string::npos || line.find("gReserveRefusals") != std::string::npos || line.find("gWsReserveLatch") != std::string::npos) statics++; }
-    CHECK(statics == 2 && part.find("static volatile UInt32 gWsReserveLatch; static uint64_t gWsReserveFloor;") != std::string::npos && part.find("static uint64_t gReserveRefusals[kRsvCount];") != std::string::npos);
+    CHECK(statics == 3 && part.find("static volatile UInt32 gAppKeepLatch; static uint64_t gAppKeep;") != std::string::npos && part.find("static volatile UInt32 gWsReserveLatch; static uint64_t gWsReserveFloor;") != std::string::npos && part.find("static uint64_t gReserveRefusals[kRsvCount];") != std::string::npos);
     CHECK(part.find("PE_parse_boot_argn(\"navi48-wsreserve\"") != std::string::npos && part.find("n48native::g4::wsvram_log(n)") != std::string::npos);
     // the blocks of a closing session still go to the reuse list only (what the cap bounds), and the per-session cap is as it was
     CHECK(s.find("for (uint32_t i = 0; i < s->nblk; i++) gPtFree[gPtFreeN++] = s->blk[i];\n    s->nblk = 0;") != std::string::npos);

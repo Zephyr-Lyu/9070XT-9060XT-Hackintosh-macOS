@@ -56,10 +56,13 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
 - Third-party parts (Lilu, AMFIAnchor, OpenShell, rcodesign, Python, SPIR-V Tools) are copied unmodified from their
   releases; see [THIRD-PARTY.md](THIRD-PARTY.md).
 - Switch files in `/private/tmp` and `/private/var/tmp` can be made by any local user. Most turn one feature back to its
-  older behaviour (`n48m-no...`): they make the driver slower or bring back an old fault. A few do more, and a local user can
-  use them against the other users of the same Mac: `n48m-off` makes the Metal driver decline in every process started
-  afterwards (WindowServer too, at its next start), and `n48m-metal4`, `n48m-early`, `n48m-crc` and `n48m-hold` turn test
-  code on. On a Mac with only accounts you trust this does not matter; on a shared Mac it is a way to disturb the display. The diagnostic switches that record what apps draw
+  older behaviour (`n48m-no...`): they make the driver slower or bring back an old fault; on a shared Mac that is a way to
+  disturb the display. The few that did more count only when root made the file (Metal 291, not released yet; up to 0.1.7
+  any local user could make them): `n48m-off`, which makes the Metal driver decline in every process started afterwards
+  (WindowServer too, at its next start; now `sudo touch /private/tmp/n48m-off`), and `n48m-metal4`, `n48m-metal4-family`,
+  `n48m-early`, `n48m-crc` and `n48m-hold`, which turn test code on. Still open here: a file a user plants at
+  `/private/tmp/n48m-off` before the root update service wants to make its own stops that service's run (the service refuses a
+  file that is not root's; nothing is switched off by it). The diagnostic switches that record what apps draw
   or log their work (frame dump, pixel probe, pass timing, command-buffer log, shader dumps) count only when root made the
   file (`sudo touch ...`), and their output folders are private to the process's user.
 - **Releases are not signed.** The installer checks every file against the `SHA256SUMS` inside the same download, which
@@ -96,10 +99,15 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   its page tables, which never return to the pool before a restart, had no limit across applications; WindowServer's
   next buffer was then refused until the Mac restarted. Now applications must leave WindowServer a floor (an eighth of
   the card, 512 MiB to 2 GiB) and the last 1/32 of the CPU-visible pool, and all applications together hold at most a quarter
-  of that pool as page tables. A request past the floor continues in system memory. Still open: an application can
-  fill ITS share and leave other applications short (only WindowServer's part is protected), and the system memory a
-  session may take instead (6 GiB) is the old limit. The figures are computed, tried on one 16 GB card, not tuned.
+  of that pool as page tables. A request past the floor continues in system memory. The figures are computed, tried on one 16 GB card, not tuned.
   Off switch: boot-arg `navi48-wsreserve=0`.
+  Kernel 0.1.167 (not released yet) adds two things. Between applications: the last 1/64 of the card (64..256 MiB) stays for
+  sessions that hold less than that, so one application that fills the card leaves a newly started one, or a video session,
+  some VRAM (`navi48-appkeep=0` switches it off). It is a courtesy, not a wall: a program that opens many sessions gets that
+  part once per session, and what an application holds is never taken back from it. And the system memory a refused request
+  continues in (wired memory) follows the RAM: 3/16 of it for one application and 5/16 for all, at most the 6 and 10 GiB
+  that were fixed before (`navi48-sysscale=0` brings those back). Still open: within those limits a program can make the
+  Mac slow by wiring memory, as any program can by using memory.
 - **Uninstall restores `config.plist` whole** from the copy made at install time. From 0.1.7 on it keeps the
   file you had at that moment beside it (`config.plist.rdna4-before-uninstall-<date>`), so OpenCore changes you made after
   the install are not lost.
@@ -112,4 +120,5 @@ Later in the same month, also in the source only: the Adobe AMD Fix service (roo
 longer follows links or acts on a path twice; Uninstall puts switched Vulkan games back with the rights of the user who
 switched them instead of root's; the installer unmounts the EFI partitions it mounted to find OpenCore (a mounted EFI can be
 changed by any program); the Metal bundle checks a translated shader's SPIR-V and its `.meta.json` before reading them.
-Not covered by that last one: the meta of the ray-tracing, visible-function-table and Metal 4 extras.
+Metal 291 (not released yet) covers the meta of the ray-tracing, visible-function-table and Metal 4 extras too, and a meta the
+translator returns in the process; not the package of a tessellation or mesh translation, which never comes from a file.

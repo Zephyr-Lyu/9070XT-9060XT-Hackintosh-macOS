@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-213 names: 18 settings, 23 named in the notes, 172 for development.
+215 names: 18 settings, 24 named in the notes, 173 for development.
 
 ## Settings (18): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -38,10 +38,11 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-hdr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Named in the notes (23): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
+## Named in the notes (24): [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [INSTALL.md](INSTALL.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
+| `navi48-appkeep` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c_reserve.inc` |  |
 | `navi48-apps` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/native_s1c.cpp` | installer, installer/defaults, mesa/new-files, metal/navi48metal, services/LaunchDaemons, services/navi48 |
 | `navi48-boost` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, tools/rdna4-control |
 | `navi48-d2cur` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
@@ -66,7 +67,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (172): no user document
+## Development (173): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -197,6 +198,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-srbm-test` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-stage` | boot-arg | 17 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults, services/navi48 |
 | `navi48-surfalign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | services/navi48 |
+| `navi48-sysscale` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-test-defer` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-uqwide` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-usbquiesce` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |

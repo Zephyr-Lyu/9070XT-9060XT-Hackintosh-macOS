@@ -12,6 +12,12 @@
 //   "$A/Contents/MacOS/N48VramFill" /Library/GPUBundles/Navi48Metal.bundle/Contents/Resources/libvulkan_radeon.dylib 15 75
 //   rm -rf "$A" afterwards (the service takes the pin away at its next pass)
 // Run on an RX 9070 XT (16 GB) on 11 Dec 2026: 52 pieces in VRAM, 8 in system memory, no refusal for WindowServer.
+// Kernel 0.1.167 (rule 4, the part kept for sessions that hold little): start it once as above and, while it holds, a second time
+// with small pieces: `... N48VramFill <lib> 1 10 32`. Expected: the first is stopped one part earlier (log: "memory kept for small
+// applications"), the second gets VRAM for its first pieces (up to the kept part in all) and system memory for the rest.
+// Run on 11 Dec 2026 (0.1.167, kept part 241 MiB): first 11520 MiB VRAM + 3840 MiB system memory; second 96 MiB VRAM + 928 MiB
+// system memory (WindowServer had taken most of the part meanwhile). The kernel logs the first 8 refusals of each kind only:
+// read the "client closed" lines for what each session held.
 #include <vulkan/vulkan.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -30,7 +36,7 @@ static void budget(const char *when) {
 }
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc < 4) { printf("usage: %s <libvulkan_radeon.dylib> <limit GiB> <hold seconds>\n", argv[0]); return 2; }
+    if (argc < 4) { printf("usage: %s <libvulkan_radeon.dylib> <limit GiB> <hold seconds> [piece MiB, default 256]\n", argv[0]); return 2; }
     const unsigned long long limit = strtoull(argv[2], NULL, 10) << 30; const unsigned hold = (unsigned)atoi(argv[3]);
     if (limit > (24ull << 30)) { printf("limit too large\n"); return 2; }
     void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL); if (!h) { printf("dlopen: %s\n", dlerror()); return 1; }
@@ -55,13 +61,15 @@ int main(int argc, char **argv) {
     if (r) { printf("device %d\n", r); return 1; }
     am = (PFN_vkAllocateMemory)((PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr"))(dev, "vkAllocateMemory");
     budget("before");
-    unsigned long long got = 0; const unsigned long long step = 256ull << 20; unsigned k = 0;
+    unsigned long long got = 0; const unsigned long long piece = argc > 4 ? strtoull(argv[4], NULL, 10) : 256ull; unsigned k = 0;
+    if (piece < 1ull || piece > 1024ull) { printf("piece size out of range 1..1024 MiB\n"); return 2; }
+    const unsigned long long step = piece << 20;
     while (got + step <= limit) {
         VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = step, .memoryTypeIndex = mt }; VkDeviceMemory m;
         r = am(dev, &ma, NULL, &m);
         if (r != VK_SUCCESS) { printf("request %u (after %llu MiB) failed: %d\n", k + 1, got >> 20, r); break; }
         got += step; k++;
-        if (k % 8 == 0) { char w[48]; snprintf(w, sizeof w, "holding %llu MiB", got >> 20); budget(w); }
+        if (k % 8 == 0 || step < (256ull << 20)) { char w[48]; snprintf(w, sizeof w, "holding %llu MiB", got >> 20); budget(w); }
     }
     char w[64]; snprintf(w, sizeof w, "FULL: holding %llu MiB in %u pieces", got >> 20, k); budget(w);
     for (unsigned s = 0; s < hold; s += 5) { sleep(5); }

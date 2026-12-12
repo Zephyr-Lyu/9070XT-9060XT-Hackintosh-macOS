@@ -131,7 +131,7 @@ static id n48v_dynamic_resolve(id pipeline,id dev,id fn,id preload,unsigned stag
     N48MeshJob j={.request=req.bytes,.length=req.length};pthread_t thread;pthread_attr_t attr;pthread_attr_init(&attr);int rc=pthread_attr_setstacksize(&attr,8u*1024u*1024u);if(!rc)rc=pthread_create(&thread,&attr,n48v_worker,&j);pthread_attr_destroy(&attr);
     if(rc)return n48d76_error(error,@"Metal 255: dynamic translator worker failed");pthread_join(thread,NULL);
     NSData *blob=nil;NSDictionary *meta=nil;
-    if(!j.rc){blob=[NSData dataWithBytes:j.blob length:j.blobLen];meta=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:j.meta length:j.metaLen] options:0 error:error];}
+    if(!j.rc){blob=[NSData dataWithBytes:j.blob length:j.blobLen];meta=n48_meta_from_translator(j.meta,j.metaLen,error);}
     n48v_xlib.freep(j.blob,j.blobLen);n48v_xlib.freep(j.meta,j.metaLen);
     if(j.rc){N48LOG("Metal 255: link of '%s' failed: %s",[[fn name] UTF8String],j.why);return n48d76_error(error,[NSString stringWithFormat:@"Metal 255: %s",j.why]);}
     if(!blob || !meta)return nil;

@@ -79,7 +79,7 @@ N48ComputePipelineState *n48_m104_tg_pipeline(N48ComputePipelineState *base,cons
         pthread_t worker;int rc=pthread_create(&worker,&attr,n48_m104_tg_worker,&job);pthread_attr_destroy(&attr);
         if(rc)M104_TG_BAD(@"M104 threadgroup worker creation failed");pthread_join(worker,NULL);
         NSData *spv=job.rc?nil:[NSData dataWithBytes:job.blob length:job.blobLen];
-        NSDictionary *meta=job.rc?nil:[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:job.meta length:job.metaLen] options:0 error:error];
+        NSDictionary *meta=job.rc?nil:n48_meta_from_translator(job.meta,job.metaLen,error);
         n48_m104_tg_lib.freep(job.blob,job.blobLen);n48_m104_tg_lib.freep(job.meta,job.metaLen);
         if(job.rc)M104_TG_BAD([NSString stringWithUTF8String:job.why]);
         if(!meta || !meta[@"m104_workgroup_bytes"] || [meta[@"m104_workgroup_bytes"] unsignedLongLongValue]>N48R.lim.maxComputeSharedMemorySize)M104_TG_BAD(@"M104 missing/invalid workgroup footprint");

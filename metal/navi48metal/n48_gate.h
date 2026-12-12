@@ -46,9 +46,20 @@ static inline int n48g_kill_state(int statRc, int err) {
     if (statRc == 0) return N48G_KILL_PRESENT;
     return (err == ENOENT || err == ENOTDIR) ? N48G_KILL_ABSENT : N48G_KILL_UNREADABLE;
 }
+// From Metal 291: the kill file counts only when ROOT owns it and it is a regular file (never a link). /private/tmp is writable by
+// every local user, so until 290 any user of the Mac could switch the driver off for all the others (their next WindowServer and
+// every application started afterwards). The root services that make this file (services/navi48/desktop) always made it as root.
+// A file of another owner is FOREIGN: it is left where it is, declines nobody and is logged once. An lstat that fails keeps its
+// meaning (absent, or unreadable = fail closed outside WindowServer).
+#define N48G_KILL_FOREIGN    3
+static inline int n48g_kill_state_owned(int lstatRc, int err, int isReg, int isLnk, uint32_t ownerUid) {
+    if (lstatRc != 0) return n48g_kill_state(lstatRc, err);
+    return (isReg && !isLnk && ownerUid == 0u) ? N48G_KILL_PRESENT : N48G_KILL_FOREIGN;
+}
 // ignored: the root test bypass (N48M_TEST_IGNORE_KILL) applied to a PRESENT file. WindowServer: only a present file declines (today). Everyone else: anything but a clean "absent" declines.
 static inline int n48g_kill_declines(int isWs, int state, int ignored) {
     if (state == N48G_KILL_PRESENT) return !ignored;
+    if (state == N48G_KILL_FOREIGN) return 0;
     return isWs ? 0 : (state != N48G_KILL_ABSENT);
 }
 

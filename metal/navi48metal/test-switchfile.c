@@ -28,6 +28,16 @@ int main(void) {
     fd = n48_switch_open(reg);  T(fd >= 0);
     if (fd >= 0) { T(read(fd, b, sizeof b - 1) == 3 && !strcmp(b, "110")); T((fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0); close(fd); }
 
+    // the root-only variant: a file this user made does not count (unless the test itself runs as root); root's own file does
+    alarm(5); fd = n48_switch_open_root(fifo); T(fd == -1); if (fd >= 0) close(fd); alarm(0);
+    fd = n48_switch_open_root(lnk);  T(fd == -1); if (fd >= 0) close(fd);
+    fd = n48_switch_open_root(gone); T(fd == -1);
+    fd = n48_switch_open_root(reg);  T(getuid() == 0 ? fd >= 0 : fd == -1); if (fd >= 0) close(fd);
+    fd = n48_switch_open_root("/private/etc/hosts"); T(fd >= 0); if (fd >= 0) close(fd);
+    char rl[256]; snprintf(rl, sizeof rl, "%s/rootlink", dir); T(symlink("/private/etc/hosts", rl) == 0);
+    fd = n48_switch_open_root(rl);   T(fd == -1); if (fd >= 0) close(fd);   // a user's link to a root file is not root's file
+    unlink(rl);
+
     unlink(lnk); unlink(fifo); unlink(reg); rmdir(sub); rmdir(dir);
     printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;

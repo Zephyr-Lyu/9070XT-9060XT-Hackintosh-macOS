@@ -340,7 +340,7 @@ static void n48x_recopy_locked(int inst) {
 static void n48s_tick(void) {   // 1 s keep-alive (a status call counts as activity: no 5 s idle restore); counters every 10 s
     (void)n48s_crc_on();   // keeps the 2 s file poll alive on an idle screen
     {   // P3 present hold switch (1 s tick): absent = off; present = on, H from the content (decimal 1..8 ms, else 3); a log line on every change
-        int on = 0, ms = N48DF_HOLD_DEFAULT_MS; int fd = n48_switch_open(N48_HOLD_FILE);
+        int on = 0, ms = N48DF_HOLD_DEFAULT_MS; int fd = n48_switch_open_root(N48_HOLD_FILE);   // root-made file only
         if (fd >= 0) { char b[32]; ssize_t n = read(fd, b, sizeof b); close(fd); on = 1; ms = n48df_hold_parse(b, n > 0 ? (int)n : 0); }
         int pon = atomic_load(&N48H.on), pms = atomic_load(&N48H.ms);
         if (on != pon || (on && ms != pms)) {

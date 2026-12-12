@@ -711,7 +711,7 @@ NSData *n48_rt_spv(id fn,const char *role,NSError **error,NSString **name,NSDict
     NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"ll":ll,@"entry":[fn name],@"stage":[NSString stringWithUTF8String:role],@"functions":deps,@"samples":@(n48_tl_rsc)} options:0 error:error];if(!request)return nil;
     N48MeshJob j={.request=request.bytes,.length=request.length};pthread_t thread;pthread_attr_t attr;pthread_attr_init(&attr);int rc=pthread_attr_setstacksize(&attr,8u*1024u*1024u);if(!rc)rc=pthread_create(&thread,&attr,n48_rt_worker,&j);pthread_attr_destroy(&attr);if(rc)RT_PIPE_FAIL(@"Metal 72: translator worker creation failed");pthread_join(thread,NULL);
     NSData *spv=nil;NSMutableDictionary *m=nil;
-    if(!j.rc){spv=[NSData dataWithBytes:j.blob length:j.blobLen];m=[[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:j.meta length:j.metaLen] options:0 error:error] mutableCopy];}
+    if(!j.rc){spv=[NSData dataWithBytes:j.blob length:j.blobLen];m=n48_meta_from_translator(j.meta,j.metaLen,error);}
     else if(error)*error=n48_err(72,[NSString stringWithUTF8String:j.why]);
     n48rt_xlib.freep(j.blob,j.blobLen);n48rt_xlib.freep(j.meta,j.metaLen);
     if(!m || !spv)return nil;NSMutableDictionary *contract=[m[@"rt72"] mutableCopy];contract[@"function_shas"]=shas;m[@"rt72"]=contract;

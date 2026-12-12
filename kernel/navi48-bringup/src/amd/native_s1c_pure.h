@@ -49,6 +49,22 @@ constexpr uint64_t kGttMaxBo     = 2048ull << 20;
 // WindowServer's frame stood still. Every GTT BO is built from scattered pages (the 808 path, the same as a host import).
 constexpr uint64_t kGttContigMax = 0ull;
 constexpr uint64_t gtt_cap(bool isWs) { return isWs ? kGttCap : kGttCapApp; }
+// 0.1.167: the application's cap follows the machine's RAM. 6 GiB was chosen on a 32 GiB machine; this memory is WIRED (it
+// cannot be paged out), so on a 16 GiB Mac one application could wire more than a third of the RAM. Now 3/16 of the RAM,
+// at least 1 GiB and at most the 6 GiB above: 32 GiB and more -> 6 GiB (nothing changes there), 24 -> 4.5, 16 -> 3, 8 -> 1.5.
+// ram == 0: the size is not known (or the scaling is switched off with boot-arg navi48-sysscale=0) -> the fixed 6 GiB.
+// One buffer is at most the cap (it could never be granted otherwise): gtt_max_bo_ram is what QueryInfo reports.
+constexpr uint64_t kGttCapAppMin = 1024ull << 20;
+constexpr uint64_t gtt_cap_app_ram(uint64_t ram) {
+    return ram == 0ull ? kGttCapApp : (ram / 16ull * 3ull < kGttCapAppMin ? kGttCapAppMin : ram / 16ull * 3ull > kGttCapApp ? kGttCapApp : ram / 16ull * 3ull);
+}
+constexpr uint64_t gtt_cap_ram(bool isWs, uint64_t ram) { return isWs ? kGttCap : gtt_cap_app_ram(ram); }
+constexpr uint64_t gtt_max_bo_ram(bool isWs, uint64_t ram) { return (!isWs && gtt_cap_app_ram(ram) < kGttMaxBo) ? gtt_cap_app_ram(ram) : kGttMaxBo; }
+static_assert(gtt_cap_app_ram(32ull << 30) == kGttCapApp && gtt_cap_app_ram(64ull << 30) == kGttCapApp && gtt_cap_app_ram(0ull) == kGttCapApp && gtt_cap_app_ram(16ull << 30) == (3ull << 30) &&
+              gtt_cap_app_ram(24ull << 30) == 4608ull << 20 && gtt_cap_app_ram(8ull << 30) == 1536ull << 20 && gtt_cap_app_ram(4ull << 30) == kGttCapAppMin,
+              "0.1.167: one application's system memory follows the RAM (3/16, 1..6 GiB); 32 GiB and more, and an unknown size, keep 6 GiB");
+static_assert(gtt_cap_ram(true, 8ull << 30) == kGttCap && gtt_cap_ram(false, 16ull << 30) == (3ull << 30) && gtt_max_bo_ram(false, 32ull << 30) == kGttMaxBo && gtt_max_bo_ram(false, 8ull << 30) == 1536ull << 20 &&
+              gtt_max_bo_ram(true, 8ull << 30) == kGttMaxBo, "WindowServer's cap does not move; one buffer is never larger than the session's cap");
 static_assert(kGttContigMax <= kGttMaxBo && kGttMaxBo <= kGttCapApp && kGttCap <= kGttCapApp, "GTT limits are ordered");
 constexpr uint64_t kPtCap      = 64ull << 20;       // page-table bytes per client (0.1.127: was 32 MiB; 4 GiB more GTT in 4 KiB pages needs 8 MiB more leaves)
 constexpr uint32_t kMaxMaps    = 16384u;   // Was 4096, raised with N48N_MAX_BOS; scans stop at the session's high-water mark (Session::mapsHi)

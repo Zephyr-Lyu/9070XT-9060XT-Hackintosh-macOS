@@ -47,6 +47,14 @@ int main(void) {
         CHECK(strstr(src, "n48rf_stat(\"/private/tmp/n48m-passtime-ws\"") != NULL);
         CHECK(strstr(src, "n48rf_on(N48_CBLOG_FLAG)") != NULL);
         CHECK(strstr(src, "n48rf_on(\"/private/tmp/n48m-xdump\")") != NULL);
+        // Metal 291: the switches that turn test code on, and the kill file, count only as root's own file
+        CHECK(strstr(src, "n48_switch_open_root(files[i])") != NULL);          // n48m-early (both places)
+        CHECK(strstr(src, "n48_switch_open_root(N48_CRC_FILE)") != NULL);
+        CHECK(strstr(src, "n48_switch_open_root(N48_HOLD_FILE)") != NULL);
+        CHECK(strstr(src, "n48_switch_open(N48_CRC_FILE)") == NULL && strstr(src, "n48_switch_open(N48_HOLD_FILE)") == NULL);
+        CHECK(strstr(src, "n48rf_on(\"/private/tmp/n48m-metal4\")") != NULL);
+        CHECK(strstr(src, "access(\"/private/tmp/n48m-metal4\"") == NULL);     // neither read nor made by whoever loads the bundle
+        CHECK(strstr(src, "n48_m4_keep") == NULL);
         CHECK(strstr(src, "n48m-frames\", 0777") == NULL);
         CHECK(strstr(src, "(void)mkdir(dir, 0777)") == NULL);
         free(src);

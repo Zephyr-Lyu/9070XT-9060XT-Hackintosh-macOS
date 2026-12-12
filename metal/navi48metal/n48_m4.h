@@ -20,7 +20,7 @@ static inline const char *n48m4_status_reason(enum n48m4_status status) {
     switch (status) {
         case N48M4_ENABLED: return "enabled";
         case N48M4_WINDOWSERVER: return "Metal 4 is excluded in WindowServer";
-        case N48M4_DISABLED: return "Metal 4 is disabled (/private/tmp/n48m-metal4 absent or inaccessible)";
+        case N48M4_DISABLED: return "Metal 4 is disabled (no root-owned switch: /private/tmp/n48m-metal4 or /Library/GPUBundles/Navi48Metal.metal4-on)";
         case N48M4_OLD_OS: return "Metal 4 requires macOS 26 or later";
         default: return "invalid Metal 4 gate state";
     }

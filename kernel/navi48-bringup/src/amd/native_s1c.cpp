@@ -1756,6 +1756,29 @@ IOReturn n1c_hello(const N1cRef &ref, uint64_t clientAbi, uint64_t flags, uint64
     return rc;
 }
 
+// 0.1.167: the Mac's RAM, which the two system-memory limits of applications follow (native_s1c_pure.h gtt_cap_app_ram,
+// native_g2_pure.h sys_global_cap_ram). Read once from the boot information (boot_args.PhysicalMemorySize through PE_state, the
+// source AppleHardwareHook's RAM bound already uses; no kernel symbol outside the KPIs). 0 = not known, or boot-arg
+// navi48-sysscale=0: the fixed limits of 0.1.166 (6 GiB one application, 10 GiB all).
+static volatile UInt32 gSysRamLatch; static uint64_t gSysRam;
+static uint64_t sys_ram() {
+    if (__atomic_load_n(&gSysRamLatch, __ATOMIC_ACQUIRE) == 0u) {
+        uint32_t v = 1;
+        const bool off = PE_parse_boot_argn("navi48-sysscale", &v, sizeof(v)) && v == 0u;
+        const boot_args *ba = reinterpret_cast<const boot_args *>(PE_state.bootArgs);
+        uint64_t ram = ba != nullptr ? ba->PhysicalMemorySize : 0ull;
+        if (ram < (1ull << 30) || ram > (4096ull << 30)) ram = 0ull;          // not a believable size: unknown
+        gSysRam = off ? 0ull : ram;
+        __atomic_store_n(&gSysRamLatch, 1u, __ATOMIC_RELEASE);
+        N1C_LOG("system memory for the card: this Mac has %llu MiB of RAM (%s): one application may hold %llu MiB, all applications together %llu MiB",
+                (unsigned long long)(ram >> 20), off ? "boot-arg navi48-sysscale=0: the fixed limits" : ram == 0ull ? "size not known: the fixed limits" : "the limits follow it",
+                (unsigned long long)(gtt_cap_app_ram(gSysRam) >> 20), (unsigned long long)(n48native::g2::sys_global_cap_ram(gSysRam) >> 20));
+    }
+    return gSysRam;
+}
+static inline uint64_t gtt_cap_now(const Session *s) { return gtt_cap_ram(s->ws, sys_ram()); }
+static inline uint64_t sys_cap_now() { return n48native::g2::sys_global_cap_ram(sys_ram()); }
+
 // What ONE application may hold of the VRAM pools, in percent (n48native::g2::appvram_pct), latched from boot-arg navi48-appvram on
 // first use (same pattern as wsvram_cap). Default 100: no cap below the pools themselves, as on Linux.
 static volatile UInt32 gAppVramLatch; static uint32_t gAppVramPct = n48native::g2::kAppVramDefaultPct;
@@ -1789,7 +1812,7 @@ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
     o->vram_vis_total = c.gmc.vram_alloc.size(); o->vram_vis_free = c.gmc.vram_alloc.bytes_free();
     o->vram_hi_total = c.gmc.vram_alloc_hi.is_inited() ? c.gmc.vram_alloc_hi.size() : 0;
     o->vram_hi_free = c.gmc.vram_alloc_hi.is_inited() ? c.gmc.vram_alloc_hi.bytes_free() : 0;
-    o->gtt_cap = gtt_cap(s->ws); o->gtt_used = s->gttUsed; o->gtt_max_bo = kGttMaxBo;   // 818: the session's own GTT cap
+    o->gtt_cap = gtt_cap_now(s); o->gtt_used = s->gttUsed; o->gtt_max_bo = gtt_max_bo_ram(s->ws, sys_ram());   // 818: the session's own GTT cap
     o->pt_cap = kPtCap; o->pt_used = (uint64_t)s->nblk * kArenaBlockBytes;
     o->reserved[0] = (uint32_t)(gWc & 0xFFFFFFFFu); o->reserved[1] = (uint32_t)(gWc >> 32);   // the native write counter (a diagnostic; the contract leaves reserved[] unused)
     o->reserved[2] = N48N_ABI_MINOR;                                                          // ABI 1.1: the minor
@@ -1797,9 +1820,11 @@ IOReturn n1c_query_info(const N1cRef &ref, n48n_info *o) {
     if (uq_queue_space(s)) { o->seq_emitted = uq_emitted(s); o->seq_retired = uq_retired(s); }   // (C5 / K2) a queue session's own seqnos (949: also while its queue is parked)
     {   // 0.0.640 (G4), ABI 1.10: the session's VRAM budget (reserved[3..7]); all zero for a WindowServer session and with the switch OFF. The two loads are a diagnostic, not under gCliLock.
         // 0.1.165: what is kept for WindowServer is not offered to an application (the available figure), and its cap is at most the card less the floor.
-        const uint64_t poolFree = n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free());
+        // 0.1.167 (rule 4): nor the part kept for the sessions that hold little, unless this session is one of them.
+        const uint64_t appKeep = (multi_on() && !s->ws) ? appkeep_bytes() : 0ull;
+        const uint64_t poolFree = n48native::reserve::report_free_share(n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free()), s->vramBytes, appKeep);
         n48native::g4::BudgetReport br = n48native::g4::budget_report(multi_on(), s->ws, __atomic_load_n(&s->app, __ATOMIC_ACQUIRE), __atomic_load_n(&gVramOthers, __ATOMIC_RELAXED), s->vramBytes, vram_total(), poolFree, appvram_pct());
-        br.cap = n48native::reserve::report_cap(br.cap, vram_total(), wsreserve_floor());
+        br.cap = n48native::reserve::report_cap_share(n48native::reserve::report_cap(br.cap, vram_total(), wsreserve_floor()), appKeep);
         n48native::g4::budget_pack(br, o->reserved);
     }
     o->va_low_first = kVaFirst; o->va_low_last = 0x00007FFFFFFFFFFFull;
@@ -1891,6 +1916,8 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
             }
             // 0.1.165: and whatever the shares allow, the pools keep WindowServer's floor and headroom free (native_reserve_pure.h rule 1).
             if (!reserve_vram_ok(s, p.size)) { why = n48native::c4c::kWhyWsReserve; break; }
+            // 0.1.167 (rule 4): and the last part of what applications may take stays for the sessions that hold little.
+            if (!reserve_share_ok(s, p.size)) { why = n48native::c4c::kWhyAppKeep; break; }
             VRAMAllocation a {};
             // 0.0.641 (G4 review), apps ON: a non-WindowServer session's NO_CPU_ACCESS BO goes to the hi pool FIRST (the visible pool is WindowServer's), and a CPU-visible placement of such a
             // session must fit under the shared cap (appvis_cap(), default 64 MiB) or the request fails like any other out-of-memory. Everything else is as 0.0.640.
@@ -1931,11 +1958,11 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
         if (why != n48native::c4c::kWhyNone && !n48native::c4c::spill_ok(multi, s->ws, why, in->domain_flags)) { rc = kIOReturnNoMemory; break; }
         if (p.kind != kPlaceVis || why != n48native::c4c::kWhyNone) {   // a GTT request, or (823) a VRAM request that spills
             if (p.size > kGttMaxBo) { mem_refusal_log(kRefGttBo, s, s->gttUsed, kGttMaxBo, p.size); rc = kIOReturnNoMemory; break; }
-            if (would_exceed(s->gttUsed, p.size, gtt_cap(s->ws))) { mem_refusal_log(kRefGttCap, s, s->gttUsed, gtt_cap(s->ws), p.size); rc = kIOReturnNoMemory; break; }
-            if (!n48native::g2::sys_budget_ok(multi, s->ws, gSysHeld, p.size)) {   // (R4) GTT + imports of all sessions <= 6 GiB (WindowServer: per-session caps only)
+            if (would_exceed(s->gttUsed, p.size, gtt_cap_now(s))) { mem_refusal_log(kRefGttCap, s, s->gttUsed, gtt_cap_now(s), p.size); rc = kIOReturnNoMemory; break; }
+            if (!n48native::g2::sys_budget_ok_cap(multi, s->ws, gSysHeld, p.size, sys_cap_now())) {   // (R4) GTT + imports of all sessions <= 6 GiB (WindowServer: per-session caps only)
                 if (n48native::g4::wsvram_log(gSysBudgetRefusals++))   // 823: bounded (a spilling application can ask many times)
                   N1C_LOG("BoCreate refused (NoMemory): slot %u: GTT + host imports of all sessions would pass the global %llu MiB (%llu MiB held, %llu KiB asked)", s->slot,
-                        (unsigned long long)(n48native::g2::kSysGlobalCap >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(p.size >> 10));
+                        (unsigned long long)(sys_cap_now() >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(p.size >> 10));
                 rc = kIOReturnNoMemory; break;
             }
             SysMem sm {};
@@ -1961,7 +1988,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
             if (!gotMem) {
                 s->gttUsed -= p.size;
                 if (multi) gSysHeld -= p.size;
-                mem_refusal_log(kRefSysmem, s, s->gttUsed, gtt_cap(s->ws), p.size); rc = kIOReturnNoMemory; break;
+                mem_refusal_log(kRefSysmem, s, s->gttUsed, gtt_cap_now(s), p.size); rc = kIOReturnNoMemory; break;
             }
             if (!contig) {
                 b.hpages = pl; b.hpageCount = (uint32_t)np;
@@ -1978,7 +2005,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                 if (n48native::g4::wsvram_log(gSpillCount++))
                     N1C_LOG("BoCreate: slot %u: a VRAM request of %llu KiB could not be granted (%s) -> built in SYSTEM memory (spill %llu, %llu MiB spilled so far; the session now holds %llu of %llu MiB GTT)",
                             s->slot, (unsigned long long)(p.size >> 10), n48native::c4c::why_name(why), (unsigned long long)gSpillCount, (unsigned long long)(gSpillBytes >> 20),
-                            (unsigned long long)(s->gttUsed >> 20), (unsigned long long)(gtt_cap(s->ws) >> 20));
+                            (unsigned long long)(s->gttUsed >> 20), (unsigned long long)(gtt_cap_now(s) >> 20));
             }
         }
         if (b.kind != kBoGtt) s->vramBytes += p.size;
@@ -2186,9 +2213,9 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
         const ImportChk c = import_check(hostVa, size, flags, gpuVa, s->importedBytes);   // authoritative: the total as of now
         if (c.rc == kNoMemory) N1C_LOG("import refused: per-client cap of %llu MiB reached under the lock (%llu MiB held, %llu KiB asked)", (unsigned long long)(kImportCap >> 20), (unsigned long long)(s->importedBytes >> 20), (unsigned long long)(size >> 10));
         if (c.rc != kOk) { rc = (IOReturn)c.rc; break; }
-        if (!n48native::g2::sys_budget_ok(multi_on(), s->ws, gSysHeld, size)) {   // (R4) under gCliLock, before anything is mapped
+        if (!n48native::g2::sys_budget_ok_cap(multi_on(), s->ws, gSysHeld, size, sys_cap_now())) {   // (R4) under gCliLock, before anything is mapped
             N1C_LOG("import refused (NoMemory): slot %u: GTT + host imports of all sessions would pass the global %llu MiB (%llu MiB held, %llu KiB asked)", s->slot,
-                    (unsigned long long)(n48native::g2::kSysGlobalCap >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(size >> 10));
+                    (unsigned long long)(sys_cap_now() >> 20), (unsigned long long)(gSysHeld >> 20), (unsigned long long)(size >> 10));
             rc = kIOReturnNoMemory; break;
         }
         const uint32_t h = lowest_free(s->boUsed, 1, N48N_MAX_BOS - 1);

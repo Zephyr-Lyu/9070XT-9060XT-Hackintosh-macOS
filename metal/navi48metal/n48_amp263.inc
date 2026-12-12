@@ -40,7 +40,7 @@ N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *base, uint32_
             if (rc) AMP_BAD(@"translator worker creation failed");
             pthread_join(worker, NULL);
             NSData *spv = job.rc ? nil : [NSData dataWithBytes:job.blob length:job.blobLen];
-            NSDictionary *meta = job.rc ? nil : [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:job.meta length:job.metaLen] options:0 error:error];
+            NSDictionary *meta = job.rc ? nil : n48_meta_from_translator(job.meta, job.metaLen, error);
             n48amp263_lib.freep(job.blob, job.blobLen); n48amp263_lib.freep(job.meta, job.metaLen);
             if (job.rc) AMP_BAD([NSString stringWithUTF8String:job.why]);
             if (!meta) return nil;

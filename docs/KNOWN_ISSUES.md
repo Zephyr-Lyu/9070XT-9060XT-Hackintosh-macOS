@@ -231,6 +231,10 @@
   application's GPU list shows about 13.2 GB (seen in DaVinci Resolve; 15.9 GB before). It is the amount the application can
   really take without stopping the desktop. The boot-arg `navi48-wsreserve=<MiB>` sets the part kept (1024 gives an application
   about 1 GB more), `navi48-wsreserve=0` switches the rule off; neither value was run on the test Mac.
+  After 0.1.7 (kernel 0.1.167, not released yet) the figure is about 13.0 GB: another 241 MiB stay for applications that hold
+  little (`navi48-appkeep=0` gives them back to the largest one).
+- Switching the driver off by hand (after 0.1.7, Metal 291): `sudo touch /private/tmp/n48m-off`. A file made without `sudo`
+  is ignored. The same holds for `n48m-metal4`, `n48m-metal4-family`, `n48m-early`, `n48m-crc` and `n48m-hold`.
   From 0.1.4 the service gives the driver the previous boot's list as soon as it starts (`cached_list_applied` in
   `/var/log/navi48-apps.log`, 26 s after the start-up on the test Mac with 37 applications); before, an application opened in the
   first 2.5 minutes was declined and drew without the card (reported with Logic Pro: no playhead). An application opened in those

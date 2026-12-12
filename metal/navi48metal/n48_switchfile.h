@@ -16,3 +16,14 @@ static inline int n48_switch_open(const char *path) {
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return -1; }
     return fd;
 }
+
+// The same, for a switch that turns TEST code on in WindowServer or makes it do more work (n48m-early, n48m-crc, n48m-hold):
+// it counts only when ROOT owns the file (`sudo touch`, `sudo sh -c 'echo 1 > ...'`). Another user of the same Mac could
+// otherwise change how every user's picture is presented. A file of any other owner reads as "the file is not there".
+static inline int n48_switch_open_root(const char *path) {
+    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0) { close(fd); return -1; }
+    return fd;
+}

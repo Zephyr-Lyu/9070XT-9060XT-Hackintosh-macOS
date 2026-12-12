@@ -9,7 +9,7 @@
 // tool that opts in with N48M_ALLOW=1, or (GPU-apps G4, kext 0.0.640) a process the KERNEL admits as an allow-listed application (decided by a
 // successful N48N open + QueryInfo, never by name; n48_gate.h) may get a device. All test hooks are honoured only with N48M_ALLOW=1 as root.
 // Outside WindowServer the safety gates below FAIL CLOSED (a gate that cannot be read declines): see n48_gate.h.
-//   /private/tmp/n48m-off              exists -> decline (L1 kill file); outside WindowServer also when the stat is denied (anything but ENOENT / ENOTDIR)
+//   /private/tmp/n48m-off              a regular file OWNED BY ROOT (Metal 291; `sudo touch`) -> decline (L1 kill file); outside WindowServer also when the lstat is denied (anything but ENOENT / ENOTDIR)
 //   /private/tmp/n48m-starts           one epoch-seconds line per WindowServer init; >= 3 within 300 s -> decline (L2)
 //   nub property "Navi48,Ready" = 0    -> decline (L3); WindowServer: absent (old kexts) -> proceed; elsewhere it must be present and 1
 //   nub property "Navi48,AutoDisarmed" = 1 -> decline (#12); absent -> ignored (the kext does not publish it today)

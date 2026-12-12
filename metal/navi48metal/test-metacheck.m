@@ -18,6 +18,18 @@ static void readers(NSDictionary *meta) {   // the readers' own expressions (Nav
     if ([meta[@"local_size"] isKindOfClass:[NSArray class]] && [meta[@"local_size"] count] == 3) for (int i = 0; i < 3; i++) (void)[meta[@"local_size"][i] unsignedIntValue];
     (void)meta[@"rt72"][@"function_shas"];
 }
+static void extra_readers(NSDictionary *meta) {   // the readers' own expressions: n48_rt_impl.inc, n48_vft_impl.inc, n48_m4tg104.inc
+    NSDictionary *c = meta[@"rt72"];
+    (void)[c[@"signature"] unsignedIntegerValue]; (void)[c[@"as_binding"] unsignedIntValue]; (void)[c[@"tables"] count];
+    (void)[c[@"function_shas"][@"f"] isEqual:@"sha"];
+    for (NSDictionary *d in c[@"functions"]) if ([d[@"name"] isEqual:@"f"]) (void)[d[@"id"] unsignedLongLongValue];
+    for (NSNumber *tb in c[@"tables"]) (void)tb.unsignedIntValue;
+    for (NSNumber *slot in c[@"buffers"]) (void)slot.unsignedIntValue;
+    (void)[meta[@"visible_table_version"] intValue];
+    for (NSUInteger i = 0; i < [meta[@"visible_candidates"] count]; i++) { NSDictionary *vc = meta[@"visible_candidates"][i]; (void)[vc[@"id"] unsignedIntegerValue]; (void)[vc[@"symbol"] isEqual:@"s"]; }
+    for (NSDictionary *t in meta[@"visible_tables"]) (void)[t[@"metal_index"] unsignedIntegerValue];
+    (void)[meta[@"m104_workgroup_bytes"] unsignedLongLongValue];
+}
 int main(int argc, char **argv) { @autoreleasepool {
     NSString *why = nil;
     if (argc > 1 && strcmp(argv[1], ".") != 0) {   // a cache folder: every meta in it must pass
@@ -64,6 +76,43 @@ int main(int argc, char **argv) { @autoreleasepool {
         why = nil; NSDictionary *r = n48_meta_checked(J(h), &why);
         CHECK(r == nil && why.length, "refused: %s", h.UTF8String);
     }
+    // ---- Metal 291: the ray-tracing contract, the visible function tables, the Metal 4 threadgroup extra ----
+    NSString *goodx = @"{\"rt72\":{\"signature\":3,\"as_binding\":4,\"tables\":[5,6],\"buffers\":[7],\"functions\":[{\"name\":\"f\",\"id\":9,\"sha\":\"ab\",\"more\":[1]},{\"name\":null}],\"function_shas\":{\"f\":\"ab\"},\"other\":{\"x\":1}},"
+        "\"visible_table_version\":1,\"visible_candidates\":[{\"id\":1,\"symbol\":\"s\"}],\"visible_tables\":[{\"metal_index\":2}],\"m104_workgroup_bytes\":4096}";
+    m = n48_meta_checked(J(goodx), &why);
+    CHECK(m != nil && why == nil, "a well-formed extras meta is accepted (%s)", why.UTF8String);
+    CHECK([m[@"rt72"][@"tables"] count] == 2 && [m[@"rt72"][@"functions"][0][@"id"] unsignedLongLongValue] == 9 && m[@"rt72"][@"functions"][1][@"name"] == nil && [m[@"visible_candidates"][0][@"symbol"] isEqual:@"s"] &&
+          [m[@"visible_tables"][0][@"metal_index"] unsignedIntValue] == 2 && [m[@"m104_workgroup_bytes"] unsignedLongLongValue] == 4096 && [m[@"rt72"][@"other"][@"x"] intValue] == 1, "its values are kept, null reads as absent");
+    @try { extra_readers(m); extra_readers(n48_meta_checked(J(@"{\"rt72\":{}}"), &why)); extra_readers(n48_meta_checked(J(@"{}"), &why)); checks++; } @catch (NSException *e) { fails++; printf("FAIL: an extras reader raised on an accepted meta: %s\n", e.reason.UTF8String); }
+    NSArray *hostilex = @[
+        @"{\"rt72\":{\"signature\":\"3\"}}", @"{\"rt72\":{\"as_binding\":[4]}}", @"{\"rt72\":{\"tables\":\"x\"}}", @"{\"rt72\":{\"tables\":{\"0\":5}}}", @"{\"rt72\":{\"tables\":[\"5\"]}}",
+        @"{\"rt72\":{\"tables\":7}}", @"{\"rt72\":{\"buffers\":[{}]}}", @"{\"rt72\":{\"buffers\":\"b\"}}", @"{\"rt72\":{\"functions\":\"f\"}}", @"{\"rt72\":{\"functions\":[\"f\"]}}",
+        @"{\"rt72\":{\"functions\":[{\"name\":5}]}}", @"{\"rt72\":{\"functions\":[{\"id\":\"9\"}]}}", @"{\"rt72\":{\"functions\":{\"f\":1}}}", @"{\"rt72\":{\"function_shas\":[\"ab\"]}}",
+        @"{\"rt72\":{\"function_shas\":{\"f\":5}}}", @"{\"rt72\":{\"function_shas\":\"ab\"}}",
+        @"{\"visible_table_version\":\"1\"}", @"{\"visible_candidates\":5}", @"{\"visible_candidates\":\"abc\"}", @"{\"visible_candidates\":[5]}", @"{\"visible_candidates\":[{\"id\":\"1\"}]}",
+        @"{\"visible_candidates\":[{\"symbol\":7}]}", @"{\"visible_tables\":{\"metal_index\":1}}", @"{\"visible_tables\":[\"t\"]}", @"{\"visible_tables\":[{\"metal_index\":\"2\"}]}",
+        @"{\"m104_workgroup_bytes\":\"4096\"}", @"{\"m104_workgroup_bytes\":[4096]}" ];
+    for (NSString *h in hostilex) {
+        why = nil; NSDictionary *r = n48_meta_checked(J(h), &why);
+        CHECK(r == nil && why.length, "refused: %s", h.UTF8String);
+    }
+    { BOOL raised = NO; @try { extra_readers(J(@"{\"rt72\":{\"tables\":7}}")); } @catch (NSException *e) { raised = YES; }
+      CHECK(raised, "the unchecked extras readers do raise on a number where an array is read (the test is not vacuous)"); }
+    { NSMutableArray *big = [NSMutableArray array]; for (int i = 0; i < 4097; i++) [big addObject:@1];
+      CHECK(n48_meta_checked(@{ @"rt72": @{ @"tables": big } }, &why) == nil, "4097 tables are refused"); }
+    // a meta the translator hands back in the process goes through the same check
+    { NSError *e = nil; const char *g = "{\"visible_table_version\":1,\"visible_candidates\":[{\"id\":1,\"symbol\":\"s\"}]}", *b = "{\"visible_candidates\":5}", *nj = "not json";
+      NSMutableDictionary *ok = n48_meta_from_translator(g, strlen(g), &e);
+      CHECK(ok != nil && [ok isKindOfClass:[NSMutableDictionary class]] && [ok[@"visible_candidates"] count] == 1, "a good in-process meta is accepted and mutable");
+      e = nil; CHECK(n48_meta_from_translator(b, strlen(b), &e) == nil && e != nil, "a bad in-process meta is refused with an error");
+      e = nil; CHECK(n48_meta_from_translator(nj, strlen(nj), &e) == nil && e != nil, "bytes that are not JSON are refused with an error");
+      CHECK(n48_meta_from_translator(NULL, 0, NULL) == nil, "no bytes: nil"); }
+    // wiring: no translator job's meta reaches a reader unchecked (the tessellation and mesh PACKAGES are a different format: see the note in n48_metacheck.h)
+    { const char *files[] = { "n48_vft_impl.inc", "n48_rt76_dynamic.inc", "n48_rt_impl.inc", "n48_m4tg104.inc", "n48_m4views105.inc", "n48_amp263.inc" };
+      for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+          NSString *src = [NSString stringWithContentsOfFile:@(files[i]) encoding:NSUTF8StringEncoding error:NULL];
+          CHECK(src.length && [src containsString:@"n48_meta_from_translator("] && ![src containsString:@"JSONObjectWithData:[NSData dataWithBytes:j.meta"] && ![src containsString:@"JSONObjectWithData:[NSData dataWithBytes:job.meta"], "%s reads the translator's meta through the check", files[i]);
+      } }
     { NSMutableArray *rows = [NSMutableArray array]; for (int i = 0; i < 4097; i++) [rows addObject:@{}];
       CHECK(n48_meta_checked(@{ @"bindings": rows }, &why) == nil, "4097 bindings are refused"); }
     // every hostile meta, had it reached the readers unchecked, is the crash this header exists for: show it for one of them

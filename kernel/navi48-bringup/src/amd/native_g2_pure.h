@@ -198,6 +198,21 @@ static_assert(session_budget_ok(false, false, ~0ull >> 1, 1ull, 0ull, 25u) && vr
 // machine has 32 GiB. The per-client caps (kGttCap 512 MiB, kImportCap 4 GiB) are unchanged.
 constexpr uint64_t kSysGlobalCap = 10ull << 30;
 constexpr bool sys_budget_ok(bool multi, bool isWs, uint64_t allHeld, uint64_t add) { return !multi || isWs || !s1c::would_exceed(allHeld, add, kSysGlobalCap); }
+// 0.1.167: the cap of all sessions follows the RAM like one application's (native_s1c_pure.h gtt_cap_app_ram): 5/16 of it, at
+// least 2 GiB and at most the 10 GiB above. 32 GiB and more -> 10 GiB (unchanged), 24 -> 7.5, 16 -> 5, 8 -> 2.5. ram == 0
+// (unknown, or boot-arg navi48-sysscale=0) -> the fixed 10 GiB.
+constexpr uint64_t kSysGlobalCapMin = 2ull << 30;
+constexpr uint64_t sys_global_cap_ram(uint64_t ram) {
+    return ram == 0ull ? kSysGlobalCap : (ram / 16ull * 5ull < kSysGlobalCapMin ? kSysGlobalCapMin : ram / 16ull * 5ull > kSysGlobalCap ? kSysGlobalCap : ram / 16ull * 5ull);
+}
+constexpr bool sys_budget_ok_cap(bool multi, bool isWs, uint64_t allHeld, uint64_t add, uint64_t cap) { return !multi || isWs || !s1c::would_exceed(allHeld, add, cap); }
+static_assert(sys_global_cap_ram(32ull << 30) == kSysGlobalCap && sys_global_cap_ram(128ull << 30) == kSysGlobalCap && sys_global_cap_ram(0ull) == kSysGlobalCap && sys_global_cap_ram(16ull << 30) == (5ull << 30) &&
+              sys_global_cap_ram(24ull << 30) == 7680ull << 20 && sys_global_cap_ram(8ull << 30) == 2560ull << 20 && sys_global_cap_ram(4ull << 30) == kSysGlobalCapMin,
+              "0.1.167: the system memory of all sessions follows the RAM (5/16, 2..10 GiB); 32 GiB and more, and an unknown size, keep 10 GiB");
+static_assert(sys_budget_ok_cap(true, false, 4ull << 30, 1ull << 30, 5ull << 30) && !sys_budget_ok_cap(true, false, 4ull << 30, (1ull << 30) + 1ull, 5ull << 30) && sys_budget_ok_cap(true, true, 9ull << 30, 4ull << 30, 5ull << 30) &&
+              sys_budget_ok_cap(false, false, 9ull << 30, 4ull << 30, 5ull << 30), "the scaled cap refuses what goes past it; never WindowServer, never with one session");
+static_assert(s1c::gtt_cap_app_ram(16ull << 30) < sys_global_cap_ram(16ull << 30) && s1c::gtt_cap_app_ram(8ull << 30) < sys_global_cap_ram(8ull << 30) && s1c::gtt_cap_app_ram(4ull << 30) < sys_global_cap_ram(4ull << 30),
+              "one application's cap stays below the cap of all of them at every size");
 
 // ---- 0.0.629 (G2 review fix R6): a CPU mapping must not outlive BoFree -----------------------------------------------------------------------------------------
 // A visible-VRAM BO's CPU mapping is made from its ONE descriptor (Bo::vmd); every live user mapping (IOMemoryMap) holds a reference on it, the BO record holds

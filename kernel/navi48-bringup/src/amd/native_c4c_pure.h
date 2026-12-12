@@ -31,12 +31,14 @@ enum Why : uint32_t {
     kWhyOwnShare = 3u,    // this session is at its own share
     kWhyAppVis = 4u,      // the applications' cap on the CPU-visible pool
     kWhyPools = 5u,       // no room in the visible pool nor in the hi pool
-    kWhyWsReserve = 6u    // 0.1.165: the pools have room, but only what is kept free for WindowServer (native_reserve_pure.h)
+    kWhyWsReserve = 6u,   // 0.1.165: the pools have room, but only what is kept free for WindowServer (native_reserve_pure.h)
+    kWhyAppKeep = 7u      // 0.1.167: the pools have room, but only the part kept for the applications that hold little (rule 4)
 };
 constexpr const char *why_name(uint32_t w) {
     return w == kWhyGroup ? "the applications' VRAM share is used up" : w == kWhyOwnShare ? "the session's own VRAM share is used up" :
            w == kWhyAppVis ? "the applications' visible-VRAM cap" : w == kWhyPools ? "both VRAM pools are full" :
-           w == kWhyWsCeiling ? "WindowServer's VRAM ceiling" : w == kWhyWsReserve ? "the VRAM kept free for WindowServer" : "none";
+           w == kWhyWsCeiling ? "WindowServer's VRAM ceiling" : w == kWhyWsReserve ? "the VRAM kept free for WindowServer" :
+           w == kWhyAppKeep ? "the VRAM kept for the applications that hold little" : "none";
 }
 constexpr uint64_t kNoSpillFlags = (uint64_t)N48N_GEM_VRAM_CONTIGUOUS | (uint64_t)N48N_GEM_DISCARDABLE;
 // May this session's VRAM requests spill at all? (Known before the placement is tried: it decides whether a refusal is logged as
@@ -52,7 +54,7 @@ constexpr bool ws_spill_ok(bool multi, bool isWs, uint32_t why, uint64_t gemFlag
 }
 constexpr bool spill_ok(bool multi, bool isWs, uint32_t why, uint64_t gemFlags) {
     return ws_spill_ok(multi, isWs, why, gemFlags) ||
-           (can_spill(multi, isWs, gemFlags) && (why == (uint32_t)kWhyGroup || why == (uint32_t)kWhyOwnShare || why == (uint32_t)kWhyAppVis || why == (uint32_t)kWhyPools || why == (uint32_t)kWhyWsReserve));
+           (can_spill(multi, isWs, gemFlags) && (why == (uint32_t)kWhyGroup || why == (uint32_t)kWhyOwnShare || why == (uint32_t)kWhyAppVis || why == (uint32_t)kWhyPools || why == (uint32_t)kWhyWsReserve || why == (uint32_t)kWhyAppKeep));
 }
 static_assert(spill_ok(true, false, kWhyGroup, 0) && spill_ok(true, false, kWhyOwnShare, N48N_GEM_NO_CPU_ACCESS) && spill_ok(true, false, kWhyAppVis, 0) &&
               spill_ok(true, false, kWhyPools, N48N_GEM_VRAM_CLEARED), "an application's refused VRAM request spills");
@@ -62,6 +64,8 @@ static_assert(spill_ok(true, true, kWhyPools, 0) && !spill_ok(true, true, kWhyWs
 static_assert(spill_ok(true, false, kWhyWsReserve, 0) && spill_ok(true, false, kWhyWsReserve, N48N_GEM_NO_CPU_ACCESS) && !spill_ok(true, false, kWhyWsReserve, N48N_GEM_VRAM_CONTIGUOUS) &&
               !spill_ok(true, false, kWhyWsReserve, N48N_GEM_DISCARDABLE) && !spill_ok(true, true, kWhyWsReserve, 0) && !spill_ok(false, false, kWhyWsReserve, 0),
               "0.1.165: an application's request that would take what is kept for WindowServer continues in system memory; one that cannot is refused; WindowServer never meets this limit");
+static_assert(spill_ok(true, false, kWhyAppKeep, 0) && !spill_ok(true, false, kWhyAppKeep, N48N_GEM_VRAM_CONTIGUOUS) && !spill_ok(true, true, kWhyAppKeep, 0) && !spill_ok(false, false, kWhyAppKeep, 0),
+              "0.1.167: a request that would take the part kept for small holders continues in system memory, like the reserve's");
 static_assert(!spill_ok(true, false, kWhyGroup, N48N_GEM_VRAM_CONTIGUOUS) && !spill_ok(true, false, kWhyPools, N48N_GEM_DISCARDABLE), "contiguous / discardable requests keep their refusal");
 
 }  // namespace c4c

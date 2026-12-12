@@ -62,11 +62,6 @@ __attribute__((constructor)) static void n48_quirk_sysprof(void) {
     if (nul < 0) return;
     (void)dup2(nul, STDERR_FILENO); close(nul);
 }
-// (the user: "Metal 4'ü kalıcı yap") the KEPT Metal 4 layer switch. The layer's own switch is the file
-// /private/tmp/n48m-metal4, read by a line that is a recorded source hunk of the older tests (it stays as it is) and gone at every
-// restart. When the root-owned file /Library/GPUBundles/Navi48Metal.metal4-on exists, the first process that loads this bundle and
-// may write to /private/tmp puts the switch file back: at boot that is WindowServer (which itself never uses the layer), long before
-// any application starts; sandboxed processes just find it there. Remove the kept file (root) to stop this.
 // (the user: "kullanıcılar bunla uğraşmasın") Euro Truck Simulator 2 / American Truck Simulator choose their renderer
 // from the cvar r_device in config.cfg ("" = the game's default, OpenGL; "vk" = Vulkan through the bundled MoltenVK). On this driver the
 // Vulkan path is the fast one (ETS2: OpenGL 8-10 FPS, Vulkan 40-50), but it needed the Steam launch option -rdevice vk. The game reads
@@ -113,13 +108,6 @@ __attribute__((constructor)) static void n48_truck_vk(void) {
     const char *home = getenv("HOME"); if (!home || !*home) return;
     snprintf(n48tv_path, sizeof n48tv_path, "%s/Library/Application Support/%s/config.cfg", home, dir);
     atexit(n48tv_atexit);
-}
-__attribute__((constructor)) static void n48_m4_keep(void) {
-    struct stat ks;
-    if (lstat("/Library/GPUBundles/Navi48Metal.metal4-on", &ks) != 0 || ks.st_uid != 0) return;
-    if (access("/private/tmp/n48m-metal4", F_OK) == 0) return;
-    const int fd = open("/private/tmp/n48m-metal4", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
-    if (fd >= 0) close(fd);
 }
 void n48_log(const char *fmt, ...) {
     // The texture-creation line (its call site sits inside a recorded source hunk of the older tests, so the limit is
@@ -349,9 +337,11 @@ const char *n48_admit(uint32_t port) {
     // (G4 review HIGH 2) root and daemons (euid < 501) that are neither WindowServer nor an N48M_ALLOW tool are declined BY CLASS, first of all, exactly as in 0.0.632: no kernel open for them.
     if (n48g_declined_by_class(cls, (uint32_t)geteuid())) return N48G_DECLINE_BY_CLASS_TEXT;
     // The kill file. Outside WindowServer a stat that fails for any reason but "no such file" (a sandbox answers EPERM) declines: fail CLOSED (n48_gate.h).
-    struct stat st;
-    const int srcRc = stat(N48_KILL_FILE, &st), srcErr = errno;
-    const int ks = n48g_kill_state(srcRc, srcErr);
+    // Metal 291: only ROOT's own regular file counts (n48_gate.h); a file another user planted is left alone and declines nobody.
+    struct stat st; memset(&st, 0, sizeof st);
+    const int srcRc = lstat(N48_KILL_FILE, &st), srcErr = errno;
+    const int ks = n48g_kill_state_owned(srcRc, srcErr, S_ISREG(st.st_mode), S_ISLNK(st.st_mode), (uint32_t)st.st_uid);
+    if (ks == N48G_KILL_FOREIGN) N48LOG("admit: " N48_KILL_FILE " is not root's own regular file (owner %u, mode %o): ignored. To switch the driver off: sudo touch " N48_KILL_FILE, (unsigned)st.st_uid, (unsigned)(st.st_mode & 07777));
     int killIgnored = 0;
     if (ks == N48G_KILL_PRESENT) {
         // S5.2b root test path: ignored ONLY by a non-WindowServer root process with N48M_ALLOW=1 and N48M_TEST_IGNORE_KILL=1 (WindowServer never is).

@@ -26,7 +26,7 @@ static N48RenderPipelineState *n48_m105_views_pipeline(N48RenderPipelineState *b
             NSData *request=[NSJSONSerialization dataWithJSONObject:@{@"version":@1,@"ll":ll,@"entry":fn.name,@"stage":stage?@"fragment":@"vertex",@"layers":@[@(values[0]),@(values[2])],@"viewports":@[@(values[1]),@(values[3])],@"samples":@(descriptor.rasterSampleCount)} options:0 error:error];if(!request)return nil;
             N48M105ViewsJob job={.request=request.bytes,.length=request.length};pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,N48X_WORKER_STACK);
             pthread_t worker;int rc=pthread_create(&worker,&attr,n48_m105_views_worker,&job);pthread_attr_destroy(&attr);if(rc)M105_VIEWS_BAD(@"M105 multiview worker creation failed");pthread_join(worker,NULL);
-            NSData *spv=job.rc?nil:[NSData dataWithBytes:job.blob length:job.blobLen];NSDictionary *meta=job.rc?nil:[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:job.meta length:job.metaLen] options:0 error:error];
+            NSData *spv=job.rc?nil:[NSData dataWithBytes:job.blob length:job.blobLen];NSDictionary *meta=job.rc?nil:n48_meta_from_translator(job.meta,job.metaLen,error);
             n48_m105_views_lib.freep(job.blob,job.blobLen);n48_m105_views_lib.freep(job.meta,job.metaLen);if(job.rc)M105_VIEWS_BAD([NSString stringWithUTF8String:job.why]);if(!meta)return nil;
             id f=n48_mesh_function(fn.device,fn.name,spv,@{@"offset":@0,@"length":@(spv.length),@"meta":meta},stage?MTLFunctionTypeFragment:MTLFunctionTypeVertex);
             if(!f)M105_VIEWS_BAD(@"M105 invalid multiview shader package");if(stage)specialized.fragmentFunction=f;else specialized.vertexFunction=f;

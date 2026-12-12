@@ -53,6 +53,12 @@ int main(int argc, char **argv) {
         CHECK("G2: a PRESENT kill file with the root test bypass does not decline", !n48g_kill_declines(ws, N48G_KILL_PRESENT, 1));
         CHECK("G2: an ABSENT kill file declines nobody", !n48g_kill_declines(ws, N48G_KILL_ABSENT, 0));
     }
+    // Metal 291: only root's own regular file is the kill file
+    CHECK("G2b: root's regular file -> PRESENT", n48g_kill_state_owned(0, 0, 1, 0, 0u) == N48G_KILL_PRESENT);
+    CHECK("G2b: a user's file, a link, a directory, a link owned by root -> FOREIGN", n48g_kill_state_owned(0, 0, 1, 0, 501u) == N48G_KILL_FOREIGN && n48g_kill_state_owned(0, 0, 0, 1, 501u) == N48G_KILL_FOREIGN &&
+          n48g_kill_state_owned(0, 0, 0, 0, 0u) == N48G_KILL_FOREIGN && n48g_kill_state_owned(0, 0, 0, 1, 0u) == N48G_KILL_FOREIGN && n48g_kill_state_owned(0, 0, 1, 0, 88u) == N48G_KILL_FOREIGN);
+    CHECK("G2b: a failed lstat keeps its meaning", n48g_kill_state_owned(-1, ENOENT, 0, 0, 0u) == N48G_KILL_ABSENT && n48g_kill_state_owned(-1, EPERM, 1, 0, 0u) == N48G_KILL_UNREADABLE);
+    CHECK("G2b: a FOREIGN file declines nobody, with or without the bypass", !n48g_kill_declines(1, N48G_KILL_FOREIGN, 0) && !n48g_kill_declines(0, N48G_KILL_FOREIGN, 0) && !n48g_kill_declines(0, N48G_KILL_FOREIGN, 1));
     CHECK("G2: UNREADABLE does NOT decline WindowServer (today's rule, bit for bit)", !n48g_kill_declines(1, N48G_KILL_UNREADABLE, 0));
     CHECK("G2: UNREADABLE declines every other process (fail CLOSED)", n48g_kill_declines(0, N48G_KILL_UNREADABLE, 0));
     CHECK("G2: the bypass does not excuse an UNREADABLE file", n48g_kill_declines(0, N48G_KILL_UNREADABLE, 1));
@@ -121,7 +127,8 @@ int main(int argc, char **argv) {
             CHECK("G8: the probe runs only for class OTHER, a refusal returns before the admitted flag, and the flag is set after the probe", whyc && before(cls, probe) && before(probe, whyc) && before(whyc, flag));
             CHECK("G8: the admitted flag is stored in exactly one place", strstr(m, "atomic_store(&n48_app_admitted, 1)") == strstr(adm, "atomic_store(&n48_app_admitted, 1)") && !strstr(strstr(m, "atomic_store(&n48_app_admitted, 1)") + 10, "atomic_store(&n48_app_admitted, 1)"));
             CHECK("G8: the old name-based refusal text is only reachable through the by-class decline (0.0.641: euid < 501)", !has(adm, adm_end, "process is not WindowServer and N48M_ALLOW=1 (as root) is not set") && has(adm, adm_end, "return N48G_DECLINE_BY_CLASS_TEXT;"));
-            CHECK("G8: the plain stat()==0 test is gone (the kill file is read through n48g_kill_state)", !has(adm, adm_end, "if (stat(N48_KILL_FILE, &st) == 0)") && has(adm, adm_end, "n48g_kill_state(srcRc, srcErr)"));
+            CHECK("G8: the plain stat()==0 test is gone (the kill file is read through n48g_kill_state)", !has(adm, adm_end, "if (stat(N48_KILL_FILE, &st) == 0)") && has(adm, adm_end, "n48g_kill_state_owned(srcRc, srcErr, S_ISREG(st.st_mode), S_ISLNK(st.st_mode), (uint32_t)st.st_uid)"));
+            CHECK("G8: the kill file is read with lstat (a link is never followed) and never with stat", has(adm, adm_end, "lstat(N48_KILL_FILE, &st)") && !has(adm, adm_end, " stat(N48_KILL_FILE"));
             CHECK("G8: the Ready test is the gate function, not a bare == 0", !has(adm, adm_end, "n48_nub_ready(port) == 0") && !has(adm, adm_end, "n48_nub_autodisarmed(port) == 1"));
         }
         const char *probe = fn_start(m, "static const char *n48_app_probe(uint32_t port) {");
@@ -166,7 +173,7 @@ int main(int argc, char **argv) {
         const char *adm = fn_start(m2, "const char *n48_admit(uint32_t port) {");
         const char *adm_end = adm ? strstr(adm, "\nBOOL n48_headless(void)") : NULL;
         if (adm && adm_end) {
-            const char *dec = strstr(adm, "if (n48g_declined_by_class(cls, (uint32_t)geteuid())) return N48G_DECLINE_BY_CLASS_TEXT;"), *stt = strstr(adm, "stat(N48_KILL_FILE, &st)"), *pr = strstr(adm, "n48_app_probe(port)"), *gate = strstr(adm, "if (cls == N48G_CLASS_OTHER) {");
+            const char *dec = strstr(adm, "if (n48g_declined_by_class(cls, (uint32_t)geteuid())) return N48G_DECLINE_BY_CLASS_TEXT;"), *stt = strstr(adm, "lstat(N48_KILL_FILE, &st)"), *pr = strstr(adm, "n48_app_probe(port)"), *gate = strstr(adm, "if (cls == N48G_CLASS_OTHER) {");
             CHECK("G9: n48_admit declines by class FIRST: before the kill file, before any nub read, before the probe", dec && stt && pr && gate && before(dec, stt) && before(dec, pr) && before(dec, gate));
             CHECK("G9: the euid used is geteuid(), not getuid()", dec && !has(adm, adm_end, "getuid()"));
         }

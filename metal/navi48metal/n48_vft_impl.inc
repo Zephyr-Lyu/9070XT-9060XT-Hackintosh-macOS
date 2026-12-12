@@ -112,7 +112,7 @@ static id n48v_function(id p,id dev,id fn,id linked,id preload,unsigned stage,NS
     N48MeshJob j={.request=req.bytes,.length=req.length};pthread_t thread;pthread_attr_t attr;pthread_attr_init(&attr);int rc=pthread_attr_setstacksize(&attr,8u*1024u*1024u);if(!rc)rc=pthread_create(&thread,&attr,n48v_worker,&j);pthread_attr_destroy(&attr);
     if(rc)N48V_REFUSE(@"Metal 71: translator worker creation failed");pthread_join(thread,NULL);
     NSData *blob=nil;NSDictionary *meta=nil;
-    if(!j.rc){blob=[NSData dataWithBytes:j.blob length:j.blobLen];meta=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:j.meta length:j.metaLen] options:0 error:error];}
+    if(!j.rc){blob=[NSData dataWithBytes:j.blob length:j.blobLen];meta=n48_meta_from_translator(j.meta,j.metaLen,error);}
     n48v_xlib.freep(j.blob,j.blobLen);n48v_xlib.freep(j.meta,j.metaLen);
     if(j.rc)N48V_REFUSE([NSString stringWithUTF8String:j.why]);
     if([meta[@"visible_table_version"] intValue]!=1 || [meta[@"visible_candidates"] count]!=unique.count)N48V_REFUSE(@"Metal 71: invalid translator table contract");

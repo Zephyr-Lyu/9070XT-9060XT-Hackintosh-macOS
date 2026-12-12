@@ -12,7 +12,9 @@ enum n48m4_status n48_m4_status(void) {
         BOOL available = NO;
         if (@available(macOS 26.0, *)) available = YES;
         struct stat ms; const int defOff=lstat(N48M4D_DEFAULT_OFF_PATH,&ms)==0 && ms.st_uid==0;
-        const int enabled=n48m4d_enabled(defOff,access("/private/tmp/n48m-metal4",F_OK)==0,
+        struct stat ks; const int keptOn=lstat(N48M4D_KEEP_ON_PATH,&ks)==0 && S_ISREG(ks.st_mode) && ks.st_uid==0;
+        // Metal 291: the /private/tmp switch counts only as root's own file; the kept switch beside the bundle is read directly.
+        const int enabled=n48m4d_enabled(defOff,n48m4d_switch(n48rf_on("/private/tmp/n48m-metal4"),keptOn),
             access(N48M4D_KILL_PATH,F_OK)==0,n48_m3_app_listed_in(N48M4D_OFF_LIST_PATH),n48_is_ws(),n48_m3_status()==N48M3_ENABLED);
         status = n48m4_policy(enabled, n48_is_ws(), available);
     });

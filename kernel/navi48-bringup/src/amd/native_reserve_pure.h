@@ -18,6 +18,12 @@
 //       only if vis_keep() stays free in it afterwards (WindowServer's own page tables come from there; 1/32 of the pool).
 //    3. Page tables: all non-WindowServer sessions together hold at most pt_group_cap() of page-table blocks, reused ones
 //       included. That is also the bound on what a boot can lose to the reserve that never returns.
+//    4. (0.1.167) Between applications: the LAST app_keep() of what applications may take in VRAM is left to the sessions that
+//       hold little. A session that already holds more than app_keep() is placed in VRAM only while that much stays free
+//       beyond rule 1; a session that holds less may take up to app_keep() in all, whatever is free. So one application that
+//       fills the card no longer leaves a newly started one (or a video session) without any VRAM. A request refused here
+//       continues in system memory like the others. It is a courtesy between applications, not a wall: a program that opens
+//       many sessions gets the small-holder's part once per session.
 //  WindowServer's session is never refused by these rules; its own ceiling (navi48-wsvram) is unchanged. With the sessions
 //  switch off (one session) nothing here applies.
 //
@@ -77,6 +83,35 @@ constexpr bool pt_group_ok(bool multi, bool isWs, uint64_t othersPt, uint64_t ad
     return !multi || isWs || (othersPt <= cap && cap - othersPt >= add);
 }
 
+// ---- rule 4: the part kept for the applications that hold little (0.1.167) -----------------------------------------------------
+// Default: 1/64 of the card's VRAM, 64..256 MiB (of the VRAM the driver manages: 241 MiB on a 16 GB card's 15480 MiB). boot-arg navi48-appkeep=<MiB>:
+// 0 switches the rule off; 16..4096 sets it (at most a quarter of the card); anything else is the default. With
+// navi48-wsreserve=0 (no floor) the rule is off too: that switch promises 0.1.164's behaviour.
+// Why so little: a request that cannot be placed in VRAM continues in system memory, so an application that finds the card
+// full still runs. What cannot continue there is a video session's arenas (about 50 MiB for 4K) and the few buffers that must
+// be contiguous VRAM; the keep is sized for those, not for a second application's whole working set. The price: the largest
+// application is told, and gets, that much less VRAM (16 GiB card: 13291 MiB instead of 13545 MiB).
+constexpr uint32_t kAppKeepMinMiB = 16u, kAppKeepMaxMiB = 4096u;
+constexpr uint64_t app_keep_default(uint64_t vramTotal) { return clamp(vramTotal / 64ull, 64ull * kMiB, 256ull * kMiB); }
+constexpr uint64_t app_keep_bytes(bool present, uint32_t mib, uint64_t vramTotal, uint64_t floor) {
+    return (floor == 0ull || (present && mib == 0u)) ? 0ull :
+           (present && mib >= kAppKeepMinMiB && mib <= kAppKeepMaxMiB) ? ((uint64_t)mib * kMiB > vramTotal / 4ull ? vramTotal / 4ull : (uint64_t)mib * kMiB) : app_keep_default(vramTotal);
+}
+// Rule 4. poolFree and need as in rule 1 (the caller has passed rule 1: poolFree - add >= need). sessHeld = the session's VRAM.
+constexpr bool share_ok(bool multi, bool isWs, uint64_t poolFree, uint64_t add, uint64_t need, uint64_t sessHeld, uint64_t keep) {
+    return !multi || isWs || keep == 0ull ||
+           (sessHeld <= keep && add <= keep - sessHeld) ||                                         // a small holder, within its part
+           (poolFree >= add && poolFree - add >= need && poolFree - add - need >= keep);           // anyone, while the part stays free
+}
+// What a session is told is free for it (after rule 1's `need` was taken off): everything above the kept part, or what is left
+// of its own small-holder's part, whichever is more; and the most one application can hold.
+constexpr uint64_t report_free_share(uint64_t appFree, uint64_t sessHeld, uint64_t keep) {
+    return keep == 0ull ? appFree :
+           ((appFree > keep ? appFree - keep : 0ull) > ((sessHeld < keep ? keep - sessHeld : 0ull) < appFree ? (sessHeld < keep ? keep - sessHeld : 0ull) : appFree))
+               ? (appFree > keep ? appFree - keep : 0ull) : ((sessHeld < keep ? keep - sessHeld : 0ull) < appFree ? (sessHeld < keep ? keep - sessHeld : 0ull) : appFree);
+}
+constexpr uint64_t report_cap_share(uint64_t cap, uint64_t keep) { return (keep != 0ull && cap > 2ull * keep) ? cap - keep : cap; }
+
 // ---- what QueryInfo tells an application (native_g4_pure.h budget_report; the Metal bundle shows `cap` as recommendedMaxWorkingSetSize) -----
 constexpr uint64_t report_free(uint64_t poolFree, uint64_t need) { return poolFree > need ? poolFree - need : 0ull; }
 constexpr uint64_t report_cap(uint64_t cap, uint64_t vramTotal, uint64_t floor) {
@@ -94,6 +129,22 @@ static_assert(vis_keep(224ull * kMiB, 1ull) == 8ull * kMiB && vis_keep(968ull * 
 static_assert(vis_ok(true, false, 80ull * kMiB, 46ull * kMiB, vis_keep(968ull * kMiB, 1ull)) && !vis_ok(true, false, 80ull * kMiB, 46ull * kMiB, 121ull * kMiB) && !vis_ok(true, false, 40ull * kMiB, 16ull * kMiB, vis_keep(968ull * kMiB, 1ull)),
               "0.1.166: a video session's visible part fits a pool that is 80 MiB free (0.1.165 refused it); the last 30 MiB stay");
 static_assert(pt_group_cap(224ull * kMiB, 1ull) == 56ull * kMiB && pt_group_cap(968ull * kMiB, 1ull) == 242ull * kMiB && pt_group_cap(16ull << 30, 1ull) == 256ull * kMiB && pt_group_cap(16ull << 30, 0ull) == ~0ull, "the page-table cap of all applications");
+static_assert(app_keep_default(16304ull * kMiB) == 16304ull * kMiB / 64ull && app_keep_default(16ull << 30) == 256ull * kMiB && app_keep_default(8ull << 30) == 128ull * kMiB &&
+              app_keep_default(2ull << 30) == 64ull * kMiB && app_keep_default(64ull << 30) == 256ull * kMiB, "the kept part: 1/64 of the card, 64..256 MiB");
+static_assert(app_keep_bytes(false, 0u, 16ull << 30, 2ull << 30) == 256ull * kMiB && app_keep_bytes(true, 0u, 16ull << 30, 2ull << 30) == 0ull && app_keep_bytes(false, 0u, 16ull << 30, 0ull) == 0ull &&
+              app_keep_bytes(true, 1024u, 16ull << 30, 2ull << 30) == (1ull << 30) && app_keep_bytes(true, 15u, 16ull << 30, 2ull << 30) == 256ull * kMiB && app_keep_bytes(true, 4097u, 16ull << 30, 2ull << 30) == 256ull * kMiB &&
+              app_keep_bytes(true, 4096u, 8ull << 30, 1ull << 30) == (2ull << 30), "navi48-appkeep: 0 = off, 16..4096 MiB (at most a quarter of the card), anything else the default; off with the floor");
+static_assert(share_ok(true, false, 4096ull * kMiB, 100ull * kMiB, 512ull * kMiB, 9000ull * kMiB, 256ull * kMiB) &&      // a large holder, plenty free
+              !share_ok(true, false, 800ull * kMiB, 100ull * kMiB, 512ull * kMiB, 9000ull * kMiB, 256ull * kMiB) &&      // a large holder would cut into the kept part
+              share_ok(true, false, 800ull * kMiB, 100ull * kMiB, 512ull * kMiB, 0ull, 256ull * kMiB) &&                 // a newcomer takes from it
+              share_ok(true, false, 800ull * kMiB, 56ull * kMiB, 512ull * kMiB, 200ull * kMiB, 256ull * kMiB) &&         // up to the part in all
+              !share_ok(true, false, 800ull * kMiB, 57ull * kMiB, 512ull * kMiB, 200ull * kMiB, 256ull * kMiB) &&        // and not past it
+              share_ok(true, true, 0ull, 1ull << 30, 512ull * kMiB, 9000ull * kMiB, 256ull * kMiB) && share_ok(false, false, 0ull, 1ull << 30, 0ull, 9000ull * kMiB, 256ull * kMiB) &&
+              share_ok(true, false, 800ull * kMiB, 100ull * kMiB, 512ull * kMiB, 9000ull * kMiB, 0ull), "rule 4: the last part of the applications' VRAM is for the sessions that hold little; never WindowServer, never with one session, never when off");
+static_assert(report_free_share(1000ull * kMiB, 9000ull * kMiB, 256ull * kMiB) == 744ull * kMiB && report_free_share(100ull * kMiB, 9000ull * kMiB, 256ull * kMiB) == 0ull &&
+              report_free_share(100ull * kMiB, 0ull, 256ull * kMiB) == 100ull * kMiB && report_free_share(1000ull * kMiB, 200ull * kMiB, 256ull * kMiB) == 744ull * kMiB &&
+              report_free_share(300ull * kMiB, 100ull * kMiB, 256ull * kMiB) == 156ull * kMiB && report_free_share(1000ull * kMiB, 0ull, 0ull) == 1000ull * kMiB, "what a session is told is free under rule 4");
+static_assert(report_cap_share(13545ull * kMiB, 254ull * kMiB) == 13291ull * kMiB && report_cap_share(13545ull * kMiB, 0ull) == 13545ull * kMiB && report_cap_share(400ull * kMiB, 256ull * kMiB) == 400ull * kMiB, "the most one application can hold under rule 4");
 
 }  // namespace reserve
 }  // namespace n48native
