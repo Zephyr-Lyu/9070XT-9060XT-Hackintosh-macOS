@@ -318,7 +318,8 @@ N48_DNR(N48RenderEncoder)
         if (_fetch) {
             if (!_fbf) {   // the fetch framebuffer: same views, a fetch-shaped (input-attachment) render pass for compatibility
                 uint64_t fbUids[9];
-                for (uint32_t i = 0; i < _na + _nd; i++) fbUids[i] = _tex[i] ? [_tex[i] uniqueIdentifier] : 0;
+                // uid 0 = not cached: the cache keys a framebuffer by its textures and drops it when they die, which is only right for the textures' own views
+                for (uint32_t i = 0; i < _na + _nd; i++) fbUids[i] = (_tex[i] && !_fbNoCache) ? [_tex[i] uniqueIdentifier] : 0;
                 BOOL fbcached = NO; VkResult r = VK_SUCCESS;
                 _fbf = n48_fb_get(rp, rpc, _w, _h, _fbLayers ? _fbLayers : 1, _na + _nd, _views, fbUids, &fbcached, &r);
                 if (!_fbf) { if (!rpc) vkDestroyRenderPass(N48R.dev, rp, NULL); [_cb n48Fail:[NSString stringWithFormat:@"vkCreateFramebuffer (fetch) = %d", r]]; return; }

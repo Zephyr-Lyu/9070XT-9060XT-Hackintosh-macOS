@@ -1,6 +1,7 @@
 // test-fbcache.c: host unit test of n48_fbcache.h (lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache).
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int fail_realloc;
 static void *test_realloc(void *p, size_t sz) {
@@ -18,6 +19,15 @@ static n48fb_key mk(uint64_t rp, uint32_t w, uint32_t h, uint64_t view, uint64_t
     k.rp = rp; k.w = w; k.h = h; k.layers = 1; k.natt = 1;
     k.views[0] = view; k.uids[0] = uid;
     return k;
+}
+
+static char *fb_slurp(const char *path) {
+    FILE *f = fopen(path, "rb"); if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    const long n = ftell(f); if (n < 0) { fclose(f); return NULL; }
+    rewind(f);
+    char *b = malloc((size_t)n + 1); if (!b) { fclose(f); return NULL; }
+    const size_t got = fread(b, 1, (size_t)n, f); fclose(f); b[got] = 0; return b;
 }
 
 int main(void) {
@@ -93,6 +103,22 @@ int main(void) {
     n48fb_init(&c, 0);
     CHECK("off: find/put/evict are no-ops", n48fb_find(&c, &k1) == 0 && n48fb_put(&c, &k1, 0x1, 0, &ex) == 0 && n48fb_evict_tex(&c, 1, out, 32) == 0, "off");
     n48fb_destroy(&c);
+
+    // 6. Wiring: a Metal 4 layered pass replaces the encoder's views with ones it frees with the command buffer. Those must never be
+    //    cached under the textures' uids (the cache would keep a framebuffer whose views are gone for as long as the textures live).
+    {
+        char *enc = fb_slurp("Navi48RenderEncoder.m"), *m105 = fb_slurp("n48_m4map105_encoder.inc"), *hdr = fb_slurp("Navi48InternalCommands.h");
+        CHECK("wiring: the sources are readable", enc && m105 && hdr, "run from metal/navi48metal");
+        if (enc && m105 && hdr) {
+            CHECK("wiring: the encoder has the no-cache flag", strstr(hdr, "BOOL _fbNoCache;") != NULL, "Navi48InternalCommands.h");
+            CHECK("wiring: the M105 layered views set it", strstr(m105, "memcpy(_views,owner->views,_na*sizeof(VkImageView));_fbNoCache=YES;") != NULL, "n48_m4map105_encoder.inc");
+            CHECK("wiring: the fetch framebuffer is not cached for those views",
+                  strstr(enc, "fbUids[i] = (_tex[i] && !_fbNoCache) ? [_tex[i] uniqueIdentifier] : 0;") != NULL, "Navi48RenderEncoder.m");
+            int views = 0; for (const char *q = m105; (q = strstr(q, "memcpy(_views")) != NULL; q++) views++;
+            CHECK("wiring: no other copy of foreign views in the M105 encoder", views == 1, "%d", views);
+        }
+        free(enc); free(m105); free(hdr);
+    }
 
     printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
     return fails != 0;

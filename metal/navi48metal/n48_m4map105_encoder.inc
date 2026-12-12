@@ -8,7 +8,7 @@
     VkFramebufferCreateInfo ci={.sType=VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,.renderPass=_rp1,.attachmentCount=_na,.pAttachments=owner->views,.width=_w,.height=_h,.layers=(uint32_t)descriptor.renderTargetArrayLength};VkFramebuffer fb=VK_NULL_HANDLE;
     if(vkCreateFramebuffer(N48R.dev,&ci,NULL,&fb)!=VK_SUCCESS){[_cb n48Fail:@"M105 layered framebuffer allocation failed"];[self endEncoding];return nil;}
     NSMutableArray *textures=[NSMutableArray array];for(uint32_t i=0;i<_na;i++)[textures addObject:_tex[i]];owner->textures=textures;
-    memcpy(_views,owner->views,_na*sizeof(VkImageView));_fb=fb;[_cb n48Retain:owner];[_cb keepRenderPass:VK_NULL_HANDLE framebuffer:fb];return self;
+    memcpy(_views,owner->views,_na*sizeof(VkImageView));_fbNoCache=YES;_fb=fb;[_cb n48Retain:owner];[_cb keepRenderPass:VK_NULL_HANDLE framebuffer:fb];return self;
 }
 - (void)n48M105Views:(uint32_t)mask {
     if(_viewMask105==mask)return;if(_inPass)[self n48EndPass];_viewMask105=mask;_pass105=VK_NULL_HANDLE;

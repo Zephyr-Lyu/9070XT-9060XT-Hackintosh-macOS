@@ -239,6 +239,7 @@ N48_SHARED N48RenderPipelineState *n48amp263_pipeline(N48RenderPipelineState *ba
     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
+    BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder
     uint32_t _fbLayers;   // The framebuffer's layer count (renderTargetArrayLength when every attachment could be attached layered, else 1 as before)
     uint64_t _n48sp; uint32_t _n48spn;   // The pass's programmable sample positions (0 = the standard ones)
     NSUInteger _amp263n; BOOL _amp263in; uint32_t _amp263layer[8], _amp263vp[8]; MTLViewport _amp263vps[16]; MTLScissorRect _amp263srs[16]; NSUInteger _amp263nvp, _amp263nsr;   // Amplification count + view mappings, all viewports / scissors
