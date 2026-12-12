@@ -17,7 +17,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 **Start here:** [Does my card work?](#cards-it-has-run-on) · [Install](#install) · [Going back / uninstall](#install) ·
 [Known issues](docs/KNOWN_ISSUES.md) · [What the install changes in macOS security](SECURITY.md)
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.8.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.9.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -29,6 +29,42 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
+## New in 0.1.9 (12 December 2026)
+
+The kernel driver (0.1.169) and RDNA4FB (0.0.64) changed, pull request #13 by [Zephyr-Lyu](https://github.com/Zephyr-Lyu);
+everything else is the file of 0.1.8. Full notes: [Changelog](CHANGELOG.md).
+
+- **Clean power off and restart:** each DisplayPort stream is blanked at a frame boundary and its link turned off before the card
+  shuts down (4K DSC / HDR monitors showed two flashes of garbage). `navi48-offblank=0` = off.
+- **USB at Shut Down on every board:** every USB 3 controller (AMD, Intel, add-in cards) is stopped with its wake signal off at
+  power off, for boards that power straight back on. A USB keyboard can then no longer switch the PC on. `navi48-usbquiesce=0` = off.
+- **Display sleep** blanks the output the main monitor is on, also at 120 Hz and more.
+- **Video engine** recovers after a failed job instead of staying off until the next restart; small sleep fixes.
+- **Updating:** RDNA4 Install -> Update, restart once. RDNA4FB changed: macOS may ask you to allow it again (Privacy & Security).
+- Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort, `navi48-s3=2`) with the trial package holding these files, installed by Update: a restart, start-ups with no new fault in the driver's log, hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right), WebGL 2 right, one sleep and wake (the card back after 11 s; the display was blanked on the right output going in), one Shut Down and a new start with no new fault. The author ran a 4K 170 Hz HDR DSC monitor and an Intel Z890 board. Not run: a 4K DSC / HDR monitor and an Intel board on the test Mac, the video recovery path, an RX 9060 XT.
+
+> **Türkçe - 0.1.9'da yeni:** kernel sürücüsü (0.1.169) ve RDNA4FB (0.0.64) değişti, Zephyr-Lyu'nun #13 çekme isteği. (1) **Temiz
+> kapanma ve yeniden başlatma:** kart kapanmadan önce her DisplayPort görüntüsü bir kare sınırında karartılıyor ve bağlantı
+> kapatılıyor (4K DSC / HDR monitörlerde iki kısa bozuk görüntü vardı); `navi48-offblank=0` = kapalı. (2) **Her anakartta
+> kapatmada USB:** tüm USB 3 denetleyicileri (AMD, Intel, ek kartlar) kapatmada durduruluyor ve uyandırma sinyalleri kapatılıyor;
+> kapattıktan sonra kendiliğinden açılan kartlar için. USB klavye bilgisayarı artık açamaz. `navi48-usbquiesce=0` = kapalı.
+> (3) **Ekran uykusu** ana monitörün bağlı olduğu çıkışı karartıyor, 120 Hz ve üstünde de. (4) **Video motoru** bir hatadan sonra
+> yeniden başlatmaya kadar kapalı kalmak yerine toparlanıyor; küçük uyku düzeltmeleri. Güncelleme: RDNA4 Install -> Update, bir
+> kez yeniden başlatın; RDNA4FB değiştiği için macOS yeniden izin isteyebilir (Gizlilik ve Güvenlik). Test Mac'inde (RX 9070 XT,
+> AMD B840, DisplayPort'ta 4K 160 Hz + 1080p 165 Hz) çalıştırıldı: yeniden başlatma, yeni hata satırı olmayan açılışlar, donanımla
+> H.264 / HEVC kodlama ve çözme (her kare doğru), WebGL 2, bir uyku ve uyanma (kart 11 saniyede geri geldi), bir Kapat ve yeni hata
+> olmadan yeniden açılış. Denenmedi: test Mac'inde 4K DSC / HDR monitör ve Intel anakart, video kurtarma
+> yolu, RX 9060 XT.
+>
+> **中文 - 0.1.9 新增：** 内核驱动（0.1.169）和 RDNA4FB（0.0.64）有变化，Zephyr-Lyu 的 #13。（1）**干净的关机和重启：**
+> 显卡关闭前，每个 DisplayPort 画面在帧边界处消隐并关闭链路（4K DSC / HDR 显示器以前会闪两下花屏）；`navi48-offblank=0` = 关闭。
+> （2）**所有主板关机时停止 USB：** 关机时停止所有 USB 3 控制器（AMD、Intel、扩展卡）并关闭唤醒信号，解决关机后自动开机的主板；
+> 之后 USB 键盘不能再开机。`navi48-usbquiesce=0` = 关闭。（3）**显示器睡眠** 会消隐主显示器所在的输出口，120 Hz 及以上也可以。
+> （4）**视频引擎** 出错后会恢复，而不是一直关闭到重启；睡眠的小修复。更新方法：RDNA4 Install -> Update，重启一次；RDNA4FB 有变化，
+> macOS 可能会再次要求允许（隐私与安全性）。已在测试 Mac（RX 9070 XT，AMD B840，DisplayPort 4K 160 Hz + 1080p 165 Hz）上运行：
+> 重启、启动无新错误、硬件 H.264 / HEVC 编码和解码（每一帧都正确）、WebGL 2、一次睡眠唤醒（显卡 11 秒后恢复）、一次关机和重新开机
+> （没有新错误）。未运行：测试 Mac 上的 4K DSC / HDR 显示器和 Intel 主板、视频恢复路径、RX 9060 XT。
 
 ## New in 0.1.8 (12 December 2026)
 
@@ -290,7 +326,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.8 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.9 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 

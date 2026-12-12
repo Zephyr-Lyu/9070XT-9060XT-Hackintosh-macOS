@@ -3,6 +3,34 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 0.1.9 (2026-12-12)
+
+Kernel 0.1.169 and RDNA4FB 0.0.64 changed, pull request #13 by Zephyr-Lyu; Metal 293 and everything else are the files of 0.1.8
+(as replaced on 12 Dec 2026). The package is 0.1.8 with those two components replaced; its files are byte for byte those of the
+trial package that ran on the test Mac, and both drivers built from a clean copy of the release commit are the same machine code.
+
+- **Power off and restart blank the displays cleanly (kernel 0.1.169).** Before the card is shut down, each DisplayPort stream is
+  blanked at a frame boundary, its DSC / HDR packets are switched off while the monitor still listens, and the link is turned off
+  (as Linux does); until now the pattern generator painted black over a live stream, and 4K DSC / HDR monitors showed two short
+  flashes of garbage before going dark. When WindowServer closes, its last frames are cleared too. A setup the new sequence does
+  not cover keeps the old black. Boot-arg `navi48-offblank=0` turns the new sequence off.
+- **USB at Shut Down, on every board (kernel 0.1.169).** The stop of the USB controllers at power off (since 0.0.990: the four
+  AMD AM5 controllers only) now covers every USB 3 (xHCI) controller: AMD, Intel chipset and Thunderbolt, add-in cards, up to 8.
+  It waits up to 0.6 s for macOS to put them to sleep, wakes a sleeping one for 10 ms to clear its port wake bits, stops it and
+  switches its wake signal off. For boards that power straight back on after Shut Down. On such a board a USB keyboard can no
+  longer switch the PC on from Shut Down. Boot-arg `navi48-usbquiesce=0` = off.
+- **Display sleep blanks the right output (RDNA4FB 0.0.64).** The display sleep blanked the first DisplayPort output's stream
+  only; it now finds the output the main monitor is on. At 120 Hz and more it is no longer refused while the kernel driver holds
+  the link: the stream is blanked without touching the monitor's own power state.
+- **Video engine and sleep, sturdier (kernel 0.1.169).** After a failed video job whose engine stop is proven, the engine is
+  recovered (at most 8 times per start-up) instead of switched off until the next restart; the other open video sessions end.
+  The resume after a wake can no longer run twice; with `navi48-dp4k` the faster rates are not retried while the card draws
+  more than its limit right after a wake, and HDR keeps working when such a retry ends at 60 Hz.
+
+Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort, `navi48-s3=2`) with the trial package holding these files, installed by Update: a restart, start-ups with no new fault in the driver's log, hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right), WebGL 2 right, one sleep and wake (the card back after 11 s; the display was blanked on the right output going in), one Shut Down and a new start with no new fault. The author ran a 4K 170 Hz HDR DSC monitor and an Intel Z890 board.
+Not run on the test Mac: a 4K DSC / HDR monitor, an Intel board, a video engine failure (the recovery path), the display's own
+idle sleep, a dark wake, an RX 9060 XT.
+
 ## 0.1.8 (2026-12-12)
 
 Kernel 0.1.168 and Metal 292 changed; RDNA4FB 0.0.63, the application service, Navi48Accel 0.0.25 and the AV1 / VP9 plug-in 0.2.2

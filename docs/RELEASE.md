@@ -110,6 +110,15 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.7" --version 0.1.8 --out /
   --swap GPUBundles/Navi48Metal.bundle=<the 0.1.7 bundle with Contents/MacOS/Navi48Metal from metal/navi48metal/build.sh, version 293>
 ```
 
+0.1.9 is 0.1.8 (as replaced on 12 Dec 2026, Metal 293) with the kernel driver (0.1.169) and RDNA4FB (0.0.64):
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.8" --version 0.1.9 --out /tmp/rel-0.1.9 \
+  --readfirst "READ FIRST 0.1.9.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap Extensions/RDNA4FB.kext=framebuffer/rdna4fb/build/RDNA4FB.kext
+```
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:
