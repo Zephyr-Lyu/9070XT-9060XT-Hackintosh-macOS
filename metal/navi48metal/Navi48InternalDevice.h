@@ -218,6 +218,10 @@ N48_SHARED VkResult n48_mem_alloc(uint32_t mt, VkMemoryRequirements mr, BOOL map
 N48_SHARED void n48_mem_free(N48Mem *m);
 N48_SHARED uint64_t n48_fence_open(void);
 N48_SHARED void n48_fence_close(uint64_t s);
+N48_SHARED void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed);
+N48_SHARED VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h, uint32_t layers, uint32_t natt, const VkImageView *views, const uint64_t *uids, BOOL *cached, VkResult *errOut);
+N48_SHARED void n48_fb_evict_tex(uint64_t uid);
+N48_SHARED void n48_fb_drain(void);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);
@@ -364,6 +368,8 @@ N48_SHARED void n48_uc_dec(void *s, void *c);
 // ---- defined in Navi48CoreImport.m
 N48_SHARED BOOL n48pw_writer_on(void);
 N48_SHARED void n48pw_add(IOSurfaceRef s, int d);
+N48_SHARED BOOL n48rw_active(void);
+N48_SHARED void n48rw_poll_tick(void);
 N48_SHARED uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs);
 // An application keeps at most N48BK_CAP_NS of its own work waiting on the GPU.
 // The GPU runs every process's submissions in turn, without a priority for WindowServer. A game that renders ahead (Rise of the Tomb Raider

@@ -309,6 +309,8 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     N48_HEAP_DEALLOC
     if (_m3Published) n48_m3_heap_retire(_m3Published, 0);
     if (N48R.ok) {
+        const uint64_t uid_ = __atomic_load_n(&_uid, __ATOMIC_ACQUIRE);
+        if (uid_) n48_fb_evict_tex(uid_);   // destroy any cached VkFramebuffer referencing this texture's views BEFORE vkDestroyImageView
         if (_gl94BufferView) _gl94DestroyView(N48R.dev, _gl94BufferView, NULL);
         if (_m3StorageView) vkDestroyImageView(N48R.dev, _m3StorageView, NULL);
         for (NSNumber *lvv in _lvViews.allValues) vkDestroyImageView(N48R.dev, (VkImageView)(uintptr_t)lvv.unsignedLongLongValue, NULL);

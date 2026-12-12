@@ -463,17 +463,41 @@ void n48_led_touch(id t, int delta) {   // +1: a command buffer touched it for t
     if (delta > 0) n48l_touch(&N48LED.L, (uintptr_t)(__bridge void *)t); else n48l_untouch(&N48LED.L, (uintptr_t)(__bridge void *)t);
     pthread_mutex_unlock(&N48LED.mu);
 }
-// This process's own in-flight use counts per surface (a table of the surfaces currently held; 64 is far above what a process holds at once).
-static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
-static void n48_uco_add(void *s, int d) {
-    pthread_mutex_lock(&N48UCO.mu); int freeI = -1;
-    for (int i = 0; i < 64; i++) { if (N48UCO.e[i].s == s) { N48UCO.e[i].n += d; if (N48UCO.e[i].n <= 0) { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; } pthread_mutex_unlock(&N48UCO.mu); return; } if (freeI < 0 && !N48UCO.e[i].s) freeI = i; }
-    if (d > 0 && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = d; }
+// This process's own in-flight use counts per surface: coalesces overlapping command buffers so only
+// 0 -> 1 and 1 -> 0 transitions invoke kernel IOSurfaceIncrementUseCount / IOSurfaceDecrementUseCount.
+// Overflow beyond 256 simultaneous distinct surfaces falls back to direct kernel inc/dec without losing balance.
+#define N48UCO_CAP 256
+static struct { pthread_mutex_t mu; struct { void *s; int n; } e[N48UCO_CAP]; } N48UCO = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < N48UCO_CAP; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
+void n48_uc_inc(void *s, void *c) {
+    (void)c; CFRetain(s);
+    pthread_mutex_lock(&N48UCO.mu);
+    int freeI = -1, needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) { N48UCO.e[i].n++; needKernel = 0; break; }
+        if (freeI < 0 && !N48UCO.e[i].s) freeI = i;
+    }
+    if (needKernel && freeI >= 0) { N48UCO.e[freeI].s = s; N48UCO.e[freeI].n = 1; }
+    if (needKernel) IOSurfaceIncrementUseCount((IOSurfaceRef)s);
     pthread_mutex_unlock(&N48UCO.mu);
+    atomic_fetch_add(&N48LED.ucTake, 1);
 }
-static int n48_uco_get(void *s) { int n = 0; pthread_mutex_lock(&N48UCO.mu); for (int i = 0; i < 64; i++) if (N48UCO.e[i].s == s) { n = N48UCO.e[i].n; break; } pthread_mutex_unlock(&N48UCO.mu); return n; }
-void n48_uc_inc(void *s, void *c) { (void)c; CFRetain(s); IOSurfaceIncrementUseCount((IOSurfaceRef)s); n48_uco_add(s, 1); atomic_fetch_add(&N48LED.ucTake, 1); }
-void n48_uc_dec(void *s, void *c) { (void)c; n48_uco_add(s, -1); IOSurfaceDecrementUseCount((IOSurfaceRef)s); CFRelease(s); atomic_fetch_add(&N48LED.ucRelease, 1); }
+void n48_uc_dec(void *s, void *c) {
+    (void)c;
+    pthread_mutex_lock(&N48UCO.mu);
+    int needKernel = 1;
+    for (int i = 0; i < N48UCO_CAP; i++) {
+        if (N48UCO.e[i].s == s) {
+            if (--N48UCO.e[i].n > 0) needKernel = 0;
+            else { N48UCO.e[i].s = NULL; N48UCO.e[i].n = 0; }
+            break;
+        }
+    }
+    if (needKernel) IOSurfaceDecrementUseCount((IOSurfaceRef)s);
+    pthread_mutex_unlock(&N48UCO.mu);
+    CFRelease(s);
+    atomic_fetch_add(&N48LED.ucRelease, 1);
+}
 static struct { pthread_mutex_t mu; struct { void *s; int n; } e[64]; _Atomic int state; _Atomic uint64_t sets; } N48PW = { .mu = PTHREAD_MUTEX_INITIALIZER };
 BOOL n48pw_writer_on(void) {
     int v = atomic_load(&N48PW.state);
@@ -490,7 +514,17 @@ void n48pw_add(IOSurfaceRef s, int d) {   // +1: a committed command buffer writ
     if (d > 0) { int64_t ts = (int64_t)n48_now(); CFNumberRef v = CFNumberCreate(NULL, kCFNumberSInt64Type, &ts); if (v) { IOSurfaceSetValue(s, N48PW_KEY, v); CFRelease(v); atomic_fetch_add(&N48PW.sets, 1); } }
     else if (n == 0) IOSurfaceRemoveValue(s, N48PW_KEY);
 }
-static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off; } N48RW;
+static struct { _Atomic uint64_t next, waits, ranOut, stale, waitedUs, checks; _Atomic int off, latched, on; } N48RW;
+void n48rw_poll_tick(void) {
+    const int on = access("/private/var/tmp/n48m-readwait", F_OK) == 0 ? 1 : 0;
+    atomic_store_explicit(&N48RW.on, on, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.off, on ? 0 : 1, memory_order_relaxed);
+    atomic_store_explicit(&N48RW.latched, 1, memory_order_release);
+}
+BOOL n48rw_active(void) {
+    if (!atomic_load_explicit(&N48RW.latched, memory_order_acquire)) n48rw_poll_tick();
+    return atomic_load_explicit(&N48RW.on, memory_order_relaxed) == 1;
+}
 // WindowServer: returns the microseconds waited (the caller charges them to its command buffer's budget). leftUs: what the command buffer may still wait.
 uint32_t n48rw_wait(IOSurfaceRef s, uint32_t leftUs) {
     if (!s || !leftUs) return 0;

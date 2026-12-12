@@ -697,6 +697,8 @@ static void n48_pool_drain(void) {
     }
 }
 static void n48_pool_tick(void) {
+    n48rw_poll_tick();
+    n48_fb_drain();
     if (!N48P.on) return;
     pthread_mutex_lock(&N48P.mu); n48p_trim(&N48P.p, n48_now()); pthread_mutex_unlock(&N48P.mu);
     n48_pool_drain();
@@ -789,8 +791,96 @@ void n48_mem_free(N48Mem *m) {
     n48_pool_drain();
     memset(m, 0, sizeof *m);
 }
-uint64_t n48_fence_open(void) { pthread_mutex_lock(&N48P.mu); uint64_t s = n48p_submit(&N48P.p); pthread_mutex_unlock(&N48P.mu); return s; }
+static _Atomic uint64_t n48p_sub_hi;
+uint64_t n48_fence_open(void) {
+    pthread_mutex_lock(&N48P.mu);
+    uint64_t s = n48p_submit(&N48P.p);
+    atomic_store_explicit(&n48p_sub_hi, s, memory_order_release);
+    pthread_mutex_unlock(&N48P.mu);
+    return s;
+}
 void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_done(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed) {
+    pthread_mutex_lock(&N48P.mu);
+    if (submitted) *submitted = N48P.p.submitted;
+    if (completed) *completed = N48P.p.completed;
+    pthread_mutex_unlock(&N48P.mu);
+}
+// Lifetime-safe, fence-gated 64-entry VkFramebuffer LRU cache (n48_fbcache.h). Leaf mutex N48FB.mu;
+// never nests N48P.mu or Vulkan calls. Kill file /private/tmp/n48m-nofbcache (latched once).
+static struct { pthread_mutex_t mu; n48fb_cache c; int latched; } N48FB = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static void n48_fb_latch_locked(void) {
+    if (N48FB.latched) return;
+    N48FB.latched = 1;
+    const int on = N48P.on && N48DO.on && access("/private/tmp/n48m-nofbcache", F_OK) != 0;
+    n48fb_init(&N48FB.c, on);
+}
+void n48_fb_drain(void) {
+    if (!N48R.ok) return;
+    uint64_t comp = 0; n48_pool_fence_snap(NULL, &comp);
+    uint64_t out[32];
+    for (;;) {
+        pthread_mutex_lock(&N48FB.mu);
+        uint32_t n = N48FB.latched ? n48fb_pop_retired(&N48FB.c, comp, out, 32) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (!n) break;
+        for (uint32_t i = 0; i < n; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)out[i], NULL);
+    }
+}
+void n48_fb_evict_tex(uint64_t uid) {
+    if (!uid || !N48R.ok) return;
+    uint64_t out[32];
+    for (;;) {
+        pthread_mutex_lock(&N48FB.mu);
+        uint32_t n = N48FB.latched ? n48fb_evict_tex(&N48FB.c, uid, out, 32) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (!n) break;
+        for (uint32_t i = 0; i < n; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)out[i], NULL);
+    }
+}
+VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h, uint32_t layers, uint32_t natt, const VkImageView *views, const uint64_t *uids, BOOL *cached, VkResult *errOut) {
+    if (cached) *cached = NO;
+    if (errOut) *errOut = VK_SUCCESS;
+    n48fb_key k;
+    BOOL tryCache = rpCached && natt > 0 && natt <= N48FB_MAX_ATT;
+    if (tryCache) {
+        memset(&k, 0, sizeof k);
+        k.rp = (uint64_t)(uintptr_t)rp; k.w = w; k.h = h; k.layers = layers; k.natt = natt;
+        for (uint32_t i = 0; i < natt; i++) {
+            k.views[i] = (uint64_t)(uintptr_t)views[i];
+            k.uids[i] = uids[i];
+            if (!uids[i]) tryCache = NO;
+        }
+    }
+    if (tryCache) {
+        pthread_mutex_lock(&N48FB.mu);
+        n48_fb_latch_locked();
+        const int on = N48FB.c.on;
+        const uint64_t hit = on ? n48fb_find(&N48FB.c, &k) : 0;
+        pthread_mutex_unlock(&N48FB.mu);
+        if (hit) { if (cached) *cached = YES; return (VkFramebuffer)(uintptr_t)hit; }
+        if (!on) tryCache = NO;
+    }
+    VkFramebufferCreateInfo fbc = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = natt, .pAttachments = views, .width = w, .height = h, .layers = layers };
+    VkFramebuffer fb = VK_NULL_HANDLE;
+    VkResult r = vkCreateFramebuffer(N48R.dev, &fbc, NULL, &fb);
+    if (r != VK_SUCCESS) { if (errOut) *errOut = r; return VK_NULL_HANDLE; }
+    if (!tryCache) return fb;
+    uint64_t comp = 0; n48_pool_fence_snap(NULL, &comp);
+    uint64_t existing = 0, drain[16]; uint32_t nd = 0;
+    pthread_mutex_lock(&N48FB.mu);
+    const uint64_t sub = atomic_load_explicit(&n48p_sub_hi, memory_order_acquire);
+    const int adopted = n48fb_put(&N48FB.c, &k, (uint64_t)(uintptr_t)fb, sub, &existing);
+    if (N48FB.c.nrt) nd = n48fb_pop_retired(&N48FB.c, comp, drain, 16);
+    pthread_mutex_unlock(&N48FB.mu);
+    for (uint32_t i = 0; i < nd; i++) vkDestroyFramebuffer(N48R.dev, (VkFramebuffer)(uintptr_t)drain[i], NULL);
+    if (!adopted) {
+        if (existing) { vkDestroyFramebuffer(N48R.dev, fb, NULL); if (cached) *cached = YES; return (VkFramebuffer)(uintptr_t)existing; }
+        return fb;
+    }
+    if (cached) *cached = YES;
+    return fb;
+}
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;

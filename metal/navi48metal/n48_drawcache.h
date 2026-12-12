@@ -6,20 +6,55 @@
 //  (C) RENDER-PASS CACHE (device-wide): key = every field of every attachment description + attachment count + fetch shape; handles are never removed.
 #ifndef N48_DRAWCACHE_H
 #define N48_DRAWCACHE_H
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#define N48DC_MAXW 256   // longest cacheable signature (words); a longer one is never cached (always a fresh set)
+#define N48DC_MAXW      256   // longest cacheable signature (words); a longer one is never cached (always a fresh set)
+#define N48DC_RING      16u   // per-stage LRU ring of recently allocated VkDescriptorSets in this encoder
+#define N48DC_RING_MAXW 32u   // max signature words stored in a ring slot (covers typical compositing/UI shaders)
 
 typedef struct { uint32_t n; int over; uint64_t w[N48DC_MAXW]; } n48dc_sig;
 static inline void n48dc_sig_begin(n48dc_sig *s, uint64_t layout, uint64_t dsl) { s->n = 0; s->over = 0; s->w[s->n++] = layout; s->w[s->n++] = dsl; }
 static inline void n48dc_sig_push(n48dc_sig *s, uint64_t v) { if (s->n >= N48DC_MAXW) { s->over = 1; return; } s->w[s->n++] = v; }
 
+static inline uint64_t n48dc_hash_words(const uint64_t *w, uint32_t n) {
+    uint64_t h = 14695981039346656037ull;
+    for (uint32_t i = 0; i < n; i++) { h ^= w[i]; h *= 1099511628211ull; }
+    return h;
+}
+
+typedef struct { uint64_t hash, set, use; uint32_t n; uint64_t w[N48DC_RING_MAXW]; } n48dc_rent;
+
 // Two signature buffers per stage; the next signature is built in the spare one and becomes the current one by an index flip
 // (n48dc_stage_store copied up to 2 KiB per new set: Euro Truck Simulator 2's fragment sets carry many texture slots, ~5 % of its render thread).
-typedef struct { int valid; uint32_t n; uint64_t wb[2][N48DC_MAXW]; int cur; uint64_t set; } n48dc_stage;
+// Plus a 16-entry hashed LRU ring persisting across layout/pass resets within the same encoder so alternating pipelines/textures rebind an existing VkDescriptorSet without allocating/updating a new one.
+typedef struct {
+    int valid; uint32_t n; int cur; uint64_t set;
+    uint32_t ringN; uint64_t ringClk;
+    uint64_t wb[2][N48DC_MAXW];
+    n48dc_rent ring[N48DC_RING];
+} n48dc_stage;
 static inline void n48dc_stage_reset(n48dc_stage *t) { t->valid = 0; t->n = 0; t->set = 0; }
-// YES when the stage holds a set built from exactly this signature (then *set is that set).
+static inline void n48dc_stage_ring_put(n48dc_stage *t, const uint64_t *w, uint32_t n, uint64_t set) {
+    if (!set || !n || n > N48DC_RING_MAXW) return;
+    const uint64_t h = n48dc_hash_words(w, n);
+    uint32_t slot = t->ringN;
+    for (uint32_t i = 0; i < t->ringN; i++) {
+        if (t->ring[i].hash == h && t->ring[i].n == n && memcmp(t->ring[i].w, w, (size_t)n * sizeof w[0]) == 0) {
+            t->ring[i].set = set; t->ring[i].use = ++t->ringClk; return;
+        }
+    }
+    if (slot < N48DC_RING) {
+        t->ringN++;
+    } else {
+        slot = 0;
+        for (uint32_t i = 1; i < N48DC_RING; i++) if (t->ring[i].use < t->ring[slot].use) slot = i;
+    }
+    t->ring[slot].hash = h; t->ring[slot].set = set; t->ring[slot].use = ++t->ringClk; t->ring[slot].n = n;
+    memcpy(t->ring[slot].w, w, (size_t)n * sizeof w[0]);
+}
+// YES when the stage holds a set currently bound for exactly this signature (then *set is that set).
 static inline int n48dc_stage_match(const n48dc_stage *t, const n48dc_sig *s, uint64_t *set) {
     if (s->over || !t->valid || t->n != s->n || memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
     *set = t->set; return 1;
@@ -27,6 +62,7 @@ static inline int n48dc_stage_match(const n48dc_stage *t, const n48dc_sig *s, ui
 static inline void n48dc_stage_store(n48dc_stage *t, const n48dc_sig *s, uint64_t set) {
     if (s->over) { n48dc_stage_reset(t); return; }
     t->valid = 1; t->n = s->n; memcpy(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]); t->set = set;
+    n48dc_stage_ring_put(t, s->w, s->n, set);
 }
 // In-place variant: the signature lives in the stage's spare buffer.
 typedef struct { uint32_t n; int over; uint64_t *w; } n48dc_psig;
@@ -36,14 +72,33 @@ static inline int n48dc_stage_match_p(const n48dc_stage *t, const n48dc_psig *s,
     if (s->over || !t->valid || t->n != s->n || memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) != 0) return 0;
     *set = t->set; return 1;
 }
+// Full lookup: checks the currently bound set first (*alreadyBound = 1, skip alloc/fill/bind), then the 16-entry LRU ring
+// (*alreadyBound = 0, skip alloc/fill, caller rebinds *set and the stage promotes it to currently bound).
+static inline int n48dc_stage_lookup_p(n48dc_stage *t, const n48dc_psig *s, uint64_t *set, int *alreadyBound) {
+    if (s->over) return 0;
+    if (t->valid && t->n == s->n && memcmp(t->wb[t->cur], s->w, (size_t)s->n * sizeof s->w[0]) == 0) {
+        *set = t->set; *alreadyBound = 1; return 1;
+    }
+    if (t->ringN && s->n <= N48DC_RING_MAXW && s->w == t->wb[t->cur ^ 1]) {
+        const uint64_t h = n48dc_hash_words(s->w, s->n);
+        for (uint32_t i = 0; i < t->ringN; i++) {
+            if (t->ring[i].hash == h && t->ring[i].n == s->n && memcmp(t->ring[i].w, s->w, (size_t)s->n * sizeof s->w[0]) == 0) {
+                t->ring[i].use = ++t->ringClk;
+                t->cur ^= 1; t->valid = 1; t->n = s->n; t->set = t->ring[i].set;
+                *set = t->set; *alreadyBound = 0; return 1;
+            }
+        }
+    }
+    return 0;
+}
 static inline void n48dc_stage_store_p(n48dc_stage *t, const n48dc_psig *s, uint64_t set) {
     if (s->over || s->w != t->wb[t->cur ^ 1]) { n48dc_stage_reset(t); return; }
     t->cur ^= 1; t->valid = 1; t->n = s->n; t->set = set;
+    n48dc_stage_ring_put(t, t->wb[t->cur], s->n, set);
 }
 
 typedef struct {
     uint64_t layout;                 // pipeline layout the cached sets were bound with
-    n48dc_stage st[2];               // 0 = vertex set (index 0), 1 = fragment set (index 1)
     uint64_t lastPipe;               // last VkPipeline bound in the current render pass (0 = none)
     int pcValid; uint32_t pcTopo, pcCull, pcFront; const void *pcPso; uint64_t pcPipe;   // last pipelineForTopology answer
     uint64_t draws, setsReused, setsAllocated, pipesSkipped, pipesBound, pcHits;
@@ -54,8 +109,12 @@ typedef struct {
     uint32_t vbValid; uint64_t vb[32], vo[32];  // bit i: slot i holds vb[i] at vo[i]
     int ibValid; uint64_t ib, io; uint32_t it;
     uint64_t dynSkipped, vbSkipped, ibSkipped;
+    n48dc_stage st[2];               // 0 = vertex set (index 0), 1 = fragment set (index 1); placed last so init avoids zeroing large wb/ring buffers
 } n48dc_enc;
-static inline void n48dc_enc_init(n48dc_enc *e) { memset(e, 0, sizeof *e); }
+static inline void n48dc_enc_init(n48dc_enc *e) {
+    memset(e, 0, offsetof(n48dc_enc, st));
+    for (int i = 0; i < 2; i++) { e->st[i].valid = 0; e->st[i].n = 0; e->st[i].cur = 0; e->st[i].set = 0; e->st[i].ringN = 0; e->st[i].ringClk = 0; }
+}
 // Encoder start, new render pass, any barrier / meta operation: forget what is bound.
 static inline void n48dc_enc_reset_bound(n48dc_enc *e) { e->lastPipe = 0; e->layout = 0; n48dc_stage_reset(&e->st[0]); n48dc_stage_reset(&e->st[1]);
     e->dynValid = 0; e->dsValid = 0; e->biasValid = 0; e->vbValid = 0; e->ibValid = 0; }

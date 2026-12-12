@@ -56,6 +56,7 @@ N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
     // Metal 52 END buffer_ivar
 }
 - (void)n48MarkBusy230:(uint64_t)s;
+- (uint64_t)uniqueIdentifier;
 // Metal 52 BEGIN buffer_api: step B. The Vulkan device address of the whole buffer, or 0.
 - (uint64_t)n48M3Address;
 // Metal 52 END buffer_api
@@ -165,6 +166,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
     BOOL _led;   // build 16 (P5 Step 0): entered in the live-import ledger (removed in -dealloc)
 }
 - (void)n48MarkBusy230:(uint64_t)s;
+- (uint64_t)uniqueIdentifier;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d error:(NSError **)err;
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)s plane:(NSUInteger)plane error:(NSError **)err;
