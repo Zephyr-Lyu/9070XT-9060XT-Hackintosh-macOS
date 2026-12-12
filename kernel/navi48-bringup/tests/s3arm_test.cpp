@@ -5,6 +5,8 @@
 #include <cstring>
 #include <initializer_list>
 #include "n48_s3_arm_pure.h"
+#include "source_text.h"
+#include <string>
 using namespace n48s3arm;
 static int checks = 0, failed = 0;
 static void expect(bool ok, const char *what) { checks++; if (!ok) { failed++; std::printf("FAIL: %s\n", what); } }
@@ -44,6 +46,28 @@ int main() {
     expect(!should_schedule_on_cap_change(false, false, 0xfu, GFX), "not yet powered on: waits for HasPoweredOn");
     expect(!should_schedule_on_cap_change(true, false, 0x9u, GFX), "stays dark wake (0x9): does not schedule");
     expect(!should_schedule_on_cap_change(true, false, 0x0u, GFX), "dark wake -> sleep (0x0): does not schedule");
+    // Maintainer fix to #11 (12 Dec 2026): the deferral is the dp4k path's only; every other armed boot schedules on power on as before
+    expect(schedule_on_power_on(false, true, 0x9u, CPU, GFX), "not dp4k-armed: a dark wake still schedules the resume on power on (as before)");
+    expect(schedule_on_power_on(false, false, 0u, CPU, GFX) && schedule_on_power_on(false, true, 0xfu, CPU, GFX), "not dp4k-armed: always schedules");
+    expect(!schedule_on_power_on(true, true, 0x9u, CPU, GFX) && schedule_on_power_on(true, true, 0xfu, CPU, GFX), "dp4k-armed: the deferral as #11 wrote it");
+    // WillNotSleep: before the wake a called-off sleep reopens the fence; after it the card is resumed, never reopened
+    expect(will_not_sleep(1u, false) == NotSleep::Reopen, "phase 1, no wake yet: the sleep was called off after the save: reopen");
+    expect(will_not_sleep(1u, true) == NotSleep::Resume, "phase 1 after HasPoweredOn (dark wake, re-sleep vetoed): resume, do not reopen");
+    for (uint32_t ph : { 0u, 2u, 3u, 9u }) for (int on = 0; on < 2; on++) expect(will_not_sleep(ph, on != 0) == NotSleep::Nothing, "other phases: nothing");
+    {   // wiring
+        const std::string s = n48test::read_file("src/s3_resume.inc");
+        expect(!s.empty(), "s3_resume.inc is readable (run from kernel/navi48-bringup)");
+        const size_t wns = s.find("case kIOMessageSystemWillNotSleep: {"), ns = s.find("n48s3arm::will_not_sleep(self->s3Phase, __atomic_load_n(&self->s3PoweredOn, __ATOMIC_ACQUIRE) != 0u)", wns),
+                     res = s.find("if (ns == n48s3arm::NotSleep::Resume) {", wns), clr = s.find("__atomic_store_n(&self->s3PoweredOn, 0u, __ATOMIC_RELEASE);", wns),
+                     reo = s.find("if (ns == n48s3arm::NotSleep::Reopen) {", wns), hpo = s.find("case kIOMessageSystemHasPoweredOn:", wns);
+        expect(wns != std::string::npos && ns < res && res < clr && clr < reo && reo < hpo, "WillNotSleep reads the wake flag before clearing it, resumes before it may reopen");
+        expect(s.find("n48s3arm::schedule_on_power_on(gS3DarkDefer, capsSeen, capsNow,") != std::string::npos, "HasPoweredOn defers only when dp4k-armed");
+        const size_t arm = s.find("void Navi48Bringup::s3ResumeArm() {"), dk = s.find("gS3DarkDefer = true;", arm), rsv = s.find("if (!s3_save_reserve(used))", arm),
+                     dfr = s.find("if (gS3DarkDefer) amdgpu::smu_boot_dpm_set_s3_defer(true);", arm);
+        expect(arm != std::string::npos && dk != std::string::npos && rsv < dfr && dfr != std::string::npos, "the boot-DPM deferral is set only when dp4k-armed, after the last veto");
+        size_t n = 0; for (size_t at = s.find("smu_boot_dpm_set_s3_defer(true)"); at != std::string::npos; at = s.find("smu_boot_dpm_set_s3_defer(true)", at + 1)) n++;
+        expect(n == 1u, "one place sets the boot-DPM deferral");
+    }
     std::printf("s3arm: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

@@ -49,4 +49,18 @@ constexpr bool should_schedule_on_power_on(bool capsSeen, uint32_t capsNow, uint
 constexpr bool should_schedule_on_cap_change(bool poweredOn, bool alreadyQueued, uint32_t toCaps, uint32_t gfxBit) {
     return poweredOn && !alreadyQueued && (toCaps & gfxBit) != 0u;
 }
+// The dark-wake deferral (and the deferred boot-DPM invalidation that goes with it) belongs to the 4K DP DSC path armed via NVRAM
+// navi48-s3dp4k=1. Every other armed boot (navi48-s3=1/2 on the reference monitor, navi48-s3foreign=1) resumes as it did before:
+// 1 s after HasPoweredOn, dark wake or not. darkDefer = this boot was armed through the dp4k branch.
+constexpr bool schedule_on_power_on(bool darkDefer, bool capsSeen, uint32_t capsNow, uint32_t cpuBit, uint32_t gfxBit) {
+    return !darkDefer || should_schedule_on_power_on(capsSeen, capsNow, cpuBit, gfxBit);
+}
+// kIOMessageSystemWillNotSleep in phase 1 (saved, registers fenced). Before HasPoweredOn it is a sleep called off after the save: the
+// card never slept, open the fence again. AFTER HasPoweredOn the card went through S3 and nobody brought it back yet (the resume is
+// deferred through a dark wake, or its 1 s timer has not fired): a re-sleep that was called off must not open the fence on that
+// card. The resume is scheduled instead (what a wake without the deferral does).
+enum class NotSleep : uint32_t { Nothing = 0u, Reopen = 1u, Resume = 2u };
+constexpr NotSleep will_not_sleep(uint32_t phase, bool poweredOn) {
+    return phase != 1u ? NotSleep::Nothing : poweredOn ? NotSleep::Resume : NotSleep::Reopen;
+}
 }   // namespace n48s3arm

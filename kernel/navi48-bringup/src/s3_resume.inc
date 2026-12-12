@@ -188,6 +188,9 @@ void Navi48Bringup::s3Teardown() {
 	if (s3Vetoed) { PMstop(); s3Vetoed = false; }
 }
 
+// Armed through the 4K DP DSC branch (NVRAM navi48-s3dp4k=1): only then the GPU resume waits out a dark wake and the boot-DPM cache is
+// invalidated in s3Save (amd/n48_s3_arm_pure.h schedule_on_power_on). Set once, at arming.
+static bool gS3DarkDefer;
 void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Resume || s3SleepNotifier) return;
 	if (n48_roleswap_active()) { s3VetoSleep("NOT armed: role swap boot (the resume would relight the firmware's layout)"); return; }
@@ -204,6 +207,7 @@ void Navi48Bringup::s3ResumeArm() {
 			return;
 		}
 		N48LOG("s3resume: generic 4K DP DSC mode (navi48-dp4k): armed via NVRAM navi48-s3dp4k=1");
+		gS3DarkDefer = true;
 	} else {
 		// The resume lights the reference monitor's mode only (amd/n48_s3_arm_pure.h). On any other main display: no resume, the sleep is vetoed.
 		// A foreign DisplayPort main display in its own boot mode, opt-in (NVRAM navi48-s3foreign=1) and only when its rate engine runs.
@@ -230,7 +234,6 @@ void Navi48Bringup::s3ResumeArm() {
 	if (!gS3Runs || !s3ResumeCall) { s3VetoSleep("NOT armed: no memory / thread call"); return; }
 	s3SleepNotifier = registerPrioritySleepWakeInterest(s3SleepNotice, this, nullptr);
 	if (!s3SleepNotifier) { s3VetoSleep("NOT armed: no sleep notifier"); return; }
-	amdgpu::smu_boot_dpm_set_s3_defer(true);
 	s3PciNotifier = pciDevice->registerInterest(gIOGeneralInterest, s3SleepNotice, this, nullptr);
 	{   // The host copy reserved now (used video memory + 25 %, pageable: no RAM is taken before it is written); if this fails, veto now
 		uint64_t used = ctx.dev->vramBase + 0x900000ull + ctx.gmc.vram_alloc.bytes_used() + ctx.gmc.vram_alloc_hi.bytes_used();
@@ -238,6 +241,7 @@ void Navi48Bringup::s3ResumeArm() {
 		if (!s3_save_reserve(used)) { s3VetoSleep("NOT armed: no host memory for the sleep copy"); return; }
 		N48LOG("s3resume: host copy reserved: %u pieces of 32 MiB (%llu MiB used in video memory now)", gS3SavePieces, (unsigned long long)((used * 4u / 5u) >> 20));
 	}
+	if (gS3DarkDefer) amdgpu::smu_boot_dpm_set_s3_defer(true);   // after the last veto: a refused arm leaves the boot-DPM notice as it was
 	s3Phase = 0;
 	setProperty("Navi48,S3ResumeState", "armed: a system sleep is allowed in this boot; the driver saves video memory and brings the card back itself");
 	N48LOG("s3resume: ARMED: copy window %llu MiB at GART %#llx; ReBAR at boot: %s, %u entries (BAR0 control %#x); BAR0 %#x:%08x BAR2 %#x:%08x",
@@ -298,10 +302,20 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			amdgpu::smu_boot_dpm_s3_sleep_invalidate(kIOMessageSystemWillSleep);
 		}
 		break;
-	case kIOMessageSystemWillNotSleep:
+	case kIOMessageSystemWillNotSleep: {
+		const n48s3arm::NotSleep ns = n48s3arm::will_not_sleep(self->s3Phase, __atomic_load_n(&self->s3PoweredOn, __ATOMIC_ACQUIRE) != 0u);
+		if (ns == n48s3arm::NotSleep::Resume) {   // the card went through S3 and is still fenced: never open the fence on it, resume it
+			uint32_t expected = 0u;
+			if (self->s3ResumeCall && __atomic_compare_exchange_n(&self->s3ResumeQueued, &expected, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+				uint64_t deadline = 0; clock_interval_to_deadline(1000, kMillisecondScale, &deadline);
+				thread_call_enter_delayed(self->s3ResumeCall, deadline);
+			}
+			N48LOG("s3resume: a re-sleep after the wake was called off before the card was resumed: the resume runs now (in 1 s), the fence stays shut until then");
+			break;
+		}
 		__atomic_store_n(&self->s3PoweredOn, 0u, __ATOMIC_RELEASE);
 		__atomic_store_n(&self->s3ResumeQueued, 0u, __ATOMIC_RELEASE);
-		if (self->s3Phase == 1u) {      // a sleep called off after the save: nothing was lost, open the fence again
+		if (ns == n48s3arm::NotSleep::Reopen) {      // a sleep called off after the save: nothing was lost, open the fence again
 			amdgpu::gN48NoHwAccess = 0u;
 			if (self->intSource) self->intSource->enable();
 			if (gBringup.dev) amdgpu::idle_poke_start(*gBringup.dev, gBringup.mes);
@@ -317,12 +331,13 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 			N48LOG("s3resume: the sleep was called off: fence opened, interrupts and the idle poke back");
 		}
 		break;
+	}
 	case kIOMessageSystemHasPoweredOn:
 		if (self->s3Phase == 1u && self->s3ResumeCall) {
 			__atomic_store_n(&self->s3PoweredOn, 1u, __ATOMIC_RELEASE);
 			const bool capsSeen = __atomic_load_n(&self->s3CapsSeen, __ATOMIC_ACQUIRE) != 0u;
 			const uint32_t capsNow = __atomic_load_n(&self->s3CapsNow, __ATOMIC_ACQUIRE);
-			if (n48s3arm::should_schedule_on_power_on(capsSeen, capsNow, kIOPMSystemCapabilityCPU, kIOPMSystemCapabilityGraphics)) {
+			if (n48s3arm::schedule_on_power_on(gS3DarkDefer, capsSeen, capsNow, kIOPMSystemCapabilityCPU, kIOPMSystemCapabilityGraphics)) {
 				uint32_t expected = 0u;
 				if (__atomic_compare_exchange_n(&self->s3ResumeQueued, &expected, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
 					uint64_t deadline = 0; clock_interval_to_deadline(1000, kMillisecondScale, &deadline);
