@@ -161,12 +161,17 @@ struct Dp160Trial : DpLinkTest {
   N48LOG("DP160 round adopt: owner %u pins %u policy %u clock-free %u scan %u fresh %u; lease %u generation %u",
    (unsigned)owner,(unsigned)pins,(unsigned)floors,(unsigned)clockFree,(unsigned)scan,(unsigned)fresh,lease,gen);
   if(!(now_us()<end&&!abort()&&owner&&pins&&floors&&clockFree&&scan&&fresh))return false;
-  const bool first=sample(false,end);
-  const bool apart=first&&separate_samples(end);
-  const bool second=apart&&sample(true,end);
-  N48LOG("DP160 round adopt: thermal permit renewed %u (baseline %u separated %u qualified %u; samples %u reason %u stopped %u; edge %u hotspot %u memory %u C; valid until %llu us, now %llu)",
+  bool first=false,apart=false,second=false;
+  for(unsigned tries=0;tries<4u&&now_us()<end&&!abort();++tries){
+   if(tries){amdgpu::smu_s3_dp_thermal_reset();thermal={};IOSleep(300);}
+   first=sample(false,end);
+   apart=first&&separate_samples(end);
+   second=apart&&sample(true,end);
+   if(second||!thermal.stopped||thermal.reason!=n48thermal::Reason::Power)break;
+  }
+  N48LOG("DP160 round adopt: thermal permit renewed %u (baseline %u separated %u qualified %u; samples %u reason %u stopped %u; edge %u hotspot %u memory %u C; %u W; valid until %llu us, now %llu)",
    (unsigned)second,(unsigned)first,(unsigned)apart,(unsigned)second,thermal.samples,(unsigned)thermal.reason,(unsigned)thermal.stopped,
-   (unsigned)thermal.last.edgeC,(unsigned)thermal.last.hotspotC,(unsigned)thermal.last.memoryC,(unsigned long long)thermal.validUntil,(unsigned long long)now_us());
+   (unsigned)thermal.last.edgeC,(unsigned)thermal.last.hotspotC,(unsigned)thermal.last.memoryC,(unsigned)thermal.last.socketW,(unsigned long long)thermal.validUntil,(unsigned long long)now_us());
   return second&&now_us()<end&&!abort()&&amdgpu::dal_dp_memory_held_ready(lease)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,lease);
  }
  // Preflight of a round: the first round's checks, except that the lease is already the presentation-only owner, so the gate is
@@ -885,6 +890,22 @@ uint32_t dp160TrialRate(uint32_t op,uint64_t magic,uint32_t hz,Navi48Dp160TrialR
     facts,dry,failing,foreign,(unsigned)provider,layers,gDp160ReturnHardware.transport.ring.wptr,gDp160ReturnHardware.transport.ring.capacity,
     gDp160ReturnHardware.transport.completedReturnMissing());
    return 0;
+  }
+  // Pre-check thermal/power BEFORE rearm_after_return(): right after S3 wake, app/WindowServer redraws can
+  // briefly push socket power > 150 W (reason 8). Returning rc 4 here mutates nothing and lets the reconciler
+  // retry cleanly once power settles, instead of entering run_round() and permanently ending rounds with rc 3.
+  if(gDcn.dev){
+   amdgpu::smu_s3_dp_thermal_reset();
+   n48thermal::State preTh{};
+   const uint64_t preEnd=t.now_us()+1000000ull;
+   (void)amdgpu::dal_dp_thermal_observe(*gDcn.dev,t.lease,&preTh,preEnd);
+   amdgpu::smu_s3_dp_thermal_reset();
+   if(preTh.stopped){
+    out->rc=4;out->modeStep=60u+static_cast<uint32_t>(preTh.reason);
+    N48LOG("DP160 round not ready (nothing changed): thermal pre-check reason %u (%u W, edge %u hot %u mem %u C)",
+     (unsigned)preTh.reason,(unsigned)preTh.last.socketW,(unsigned)preTh.last.edgeC,(unsigned)preTh.last.hotspotC,(unsigned)preTh.last.memoryC);
+    return 0;
+   }
   }
   __atomic_store_n(&gDp160Operation,1u,__ATOMIC_RELEASE);
   uint32_t rearm=0;bool ok=false;

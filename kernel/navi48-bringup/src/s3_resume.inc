@@ -360,8 +360,13 @@ IOReturn Navi48Bringup::s3SleepNotice(void *target, void *, UInt32 message, IOSe
 void Navi48Bringup::s3ResumeFire(thread_call_param_t p0, thread_call_param_t) {
 	auto *self = static_cast<Navi48Bringup *>(p0);
 	if (!self) return;
+	UInt32 expected = 1u;
+	if (!__atomic_compare_exchange_n(&self->s3Phase, &expected, 2u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		__atomic_store_n(&self->s3ResumeQueued, 0u, __ATOMIC_RELEASE);
+		return;
+	}
 	__atomic_store_n(&self->s3ResumeQueued, 0u, __ATOMIC_RELEASE);
-	if (self->s3Phase == 1u) self->s3Resume();
+	self->s3Resume();
 }
 
 bool Navi48Bringup::s3Save() {
