@@ -264,6 +264,10 @@ public:
         if (dead) return;
         redo = true; notReady = 0; gaveUp = false; nextAt = 0;
     }
+    void resetWake() {
+        if (dead) return;
+        notReady = 0; gaveUp = false; nextAt = 0;
+    }
     Act decide(uint32_t wantId, uint32_t changes, uint64_t changedAtNs,
                LinkState link, uint32_t liveId, uint64_t now) {
         if (dead || wantId == 0u || wantId > kMaxModes) return Act::None;

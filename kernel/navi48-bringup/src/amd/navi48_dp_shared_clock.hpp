@@ -352,13 +352,17 @@ public:
         return true;
     }
     // (S3 resume) after a system sleep PMFW starts again and the rest clocks are whatever it gave then (0.1.59: the round's
-    // raise refused its first snapshot against the pre-sleep base). Only from Restored (the return before the sleep completed), only to
-    // a known rest clock; the next rearm_after_restored then starts the raise from exactly these. The VCN57 DCF record follows the
-    // DCF policy acquired again after the resume.
+    // raise refused its first snapshot against the pre-sleep base). Accepts Restored (return before sleep completed) or Fresh
+    // (sleep before the first round), and any rest clock valid for this boot (600/620.689 MHz, or 720/750 MHz when external
+    // floors are active). The VCN57 DCF record follows the DCF policy acquired again after the resume.
     bool s3_rebase(const Snapshot &now) {
-        if (result.state != State::Restored || result.first != Fault::None || !now.clock.ok ||
-            !restKHz(now.clock.dispKhz) || !restKHz(now.clock.dppKhz)) return false;
-        result.restDispKHz = now.clock.dispKhz; result.restDppKHz = now.clock.dppKhz;
+        if ((result.state != State::Restored && result.state != State::Fresh) || result.first != Fault::None ||
+            !now.clock.ok || !rest(now.clock.dispKhz) || !rest(now.clock.dppKhz)) return false;
+        if (result.state == State::Restored) {
+            result.restDispKHz = now.clock.dispKhz; result.restDppKHz = now.clock.dppKhz;
+        } else {
+            baseDispKHz = now.clock.dispKhz; baseDppKHz = now.clock.dppKhz;
+        }
         dispKHz = now.clock.dispKhz; dppKHz = now.clock.dppKhz;
         s3ColdDentist = !now.clock.dentAgree && now.clock.chgDone;
         coldDispW = now.dentist & 0x7Fu; coldDppW = (now.dentist >> 24) & 0x7Fu;

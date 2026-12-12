@@ -133,6 +133,48 @@ bool dp4kNeedsPromote(const uint8_t *edid, uint32_t len) {
     return n48dp4k::find_4k60_base(edid, len, boot60);
 }
 
+// Query DML 2.1 minimum DISPCLK/DPPCLK for single-pipe 4K60 (8 bpc, HBR2 x4 matching dp2e::plan, 192 KiB DET).
+static bool dp4kQueryMinClocks(const Edid::DetailedTiming &boot60, uint32_t &needDisp, uint32_t &needDpp, int *rcOut = nullptr) {
+    needDisp = 0u; needDpp = 0u;
+    n48dml_out *dmlOut = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
+    if (!dmlOut) { if (rcOut) *rcOut = -1; return false; }
+    bzero(dmlOut, sizeof(*dmlOut));
+    const n48dml_stream s0{ boot60.hActive, boot60.vActive, boot60.hTotal(), boot60.vTotal(),
+                            boot60.hSyncOffset, boot60.vSyncOffset, boot60.hSyncWidth, boot60.pixelClockKHz,
+                            1u, 0u, 0u, 8u, 2u };
+    const n48dml_clocks cMin{ 0u, { 0u, 0u }, { 192u, 0u } };
+    const n48dml_mem mem{ dp2e::dml_alloc, dp2e::dml_release };
+    const int rc = n48dml_run(&s0, 1u, &cMin, &mem, dmlOut);
+    if (rcOut) *rcOut = rc;
+    if (rc == N48DML_OK && dmlOut->supported) {
+        needDisp = dmlOut->dispclk_khz;
+        needDpp = dmlOut->stream[0].dppclk_khz;
+    }
+    IOFree(dmlOut, sizeof(n48dml_out));
+    return needDisp != 0u && needDpp != 0u && needDisp <= 750000u && needDpp <= 750000u;
+}
+
+// Build single-pipe 4K60 cold-light overlay against explicit live DISPCLK/DPPCLK (heap-allocated n48dml_out).
+static bool dp4kBuildPromote60(const Edid::DetailedTiming &boot60, uint32_t liveDisp, uint32_t liveDpp,
+                               dcn41_dp_promote60_overlay *ovOut, int *rcOut = nullptr) {
+    if (!ovOut || !liveDisp || !liveDpp) { if (rcOut) *rcOut = -1; return false; }
+    n48dml_out *dmlOut = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
+    if (!dmlOut) { if (rcOut) *rcOut = -1; return false; }
+    bzero(dmlOut, sizeof(*dmlOut));
+    bzero(ovOut, sizeof(*ovOut));
+    const n48dml_stream s0{ boot60.hActive, boot60.vActive, boot60.hTotal(), boot60.vTotal(),
+                            boot60.hSyncOffset, boot60.vSyncOffset, boot60.hSyncWidth, boot60.pixelClockKHz,
+                            1u, 0u, 0u, 8u, 2u };
+    const n48dml_clocks clk{ liveDisp, { liveDpp, 0u }, { 192u, 0u } };
+    const n48dml_mem mem{ dp2e::dml_alloc, dp2e::dml_release };
+    const dcn41_dp_dyn_timing dt = n48dp4k::to_dyn_timing(boot60);
+    const int dmlRc = n48dml_run(&s0, 1u, &clk, &mem, dmlOut);
+    if (rcOut) *rcOut = dmlRc;
+    const bool ok = (dmlRc == N48DML_OK) && dcn41_dp_promote60_build(&dt, dmlOut, ovOut);
+    IOFree(dmlOut, sizeof(n48dml_out));
+    return ok;
+}
+
 uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t cap) {
     if (note && cap) note[0] = 0;
     auto say = [&](uint32_t rc, const char *fmt, ...) -> uint32_t {
@@ -162,24 +204,13 @@ uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t c
     }
 
     // Query DML 2.1 minimum clocks for single-pipe 4K60 (8 bpc, HBR2 x4 matching dp2e::plan, 192 KiB DET).
-    n48dml_out *dmlOut = (n48dml_out *)IOMalloc(sizeof(n48dml_out));
     dcn41_dp_promote60_overlay *ov60 = (dcn41_dp_promote60_overlay *)IOMalloc(sizeof(dcn41_dp_promote60_overlay));
-    if (!dmlOut || !ov60) {
-        if (dmlOut) IOFree(dmlOut, sizeof(n48dml_out));
-        if (ov60) IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
-        return say(10, "out of memory");
-    }
-    bzero(dmlOut, sizeof(*dmlOut)); bzero(ov60, sizeof(*ov60));
-    const n48dml_stream s0{ boot60.hActive, boot60.vActive, boot60.hTotal(), boot60.vTotal(),
-                            boot60.hSyncOffset, boot60.vSyncOffset, boot60.hSyncWidth, boot60.pixelClockKHz,
-                            1u, 0u, 0u, 8u, 2u };
-    const n48dml_clocks cMin{ 0u, { 0u, 0u }, { 192u, 0u } };
-    const n48dml_mem mem{ dp2e::dml_alloc, dp2e::dml_release };
-    const int minRc = n48dml_run(&s0, 1u, &cMin, &mem, dmlOut);
-    const uint32_t needDisp = (minRc == N48DML_OK && dmlOut->supported) ? dmlOut->dispclk_khz : 0u;
-    const uint32_t needDpp = (minRc == N48DML_OK && dmlOut->supported) ? dmlOut->stream[0].dppclk_khz : 0u;
-    if (!needDisp || !needDpp || needDisp > 750000u || needDpp > 750000u) {
-        IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+    if (!ov60) return say(10, "out of memory");
+    bzero(ov60, sizeof(*ov60));
+    uint32_t needDisp = 0u, needDpp = 0u;
+    int minRc = 0;
+    if (!dp4kQueryMinClocks(boot60, needDisp, needDpp, &minRc)) {
+        IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
         return say(11, "DML min clocks unsupported for 4K60 %ux%u @ %u kHz (rc %d disp %u dpp %u)",
                    boot60.hTotal(), boot60.vTotal(), boot60.pixelClockKHz, minRc, needDisp, needDpp);
     }
@@ -191,7 +222,7 @@ uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t c
         char cnote[320]; cnote[0] = 0;
         const uint32_t crc = roleSwapClocks(cnote, sizeof(cnote));
         if (crc != 0u) {
-            IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+            IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
             return say(9, "600 MHz rest floor failed (rc %u): %s", crc, cnote);
         }
     }
@@ -202,22 +233,18 @@ uint32_t dp4kBootPromote(const uint8_t *edid, uint32_t len, char *note, size_t c
         N48LOG("dp4k promote: escalating rest clocks (%u/%u < %u/%u kHz) via foreignClockRun rc %u: %s",
                liveDisp, liveDpp, needDisp, needDpp, frc, fc);
         if (frc != 0u) {
-            IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+            IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
             return say(9, "foreign clock 720 MHz escalation failed (rc %u): %s", frc, fc);
         }
         (void)mainClocks(liveDisp, liveDpp);
     }
     if (liveDisp < needDisp || liveDpp < needDpp) {
-        IOFree(dmlOut, sizeof(n48dml_out)); IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
+        IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
         return say(9, "live clocks %u/%u kHz below 4K60 DML min %u/%u kHz", liveDisp, liveDpp, needDisp, needDpp);
     }
 
-    bzero(dmlOut, sizeof(*dmlOut));
-    const n48dml_clocks clk{ liveDisp, { liveDpp, 0u }, { 192u, 0u } };
-    const dcn41_dp_dyn_timing dt = n48dp4k::to_dyn_timing(boot60);
-    const int dmlRc = n48dml_run(&s0, 1u, &clk, &mem, dmlOut);
-    const bool built = (dmlRc == N48DML_OK) && dcn41_dp_promote60_build(&dt, dmlOut, ov60);
-    IOFree(dmlOut, sizeof(n48dml_out));
+    int dmlRc = 0;
+    const bool built = dp4kBuildPromote60(boot60, liveDisp, liveDpp, ov60, &dmlRc);
     if (!built) {
         IOFree(ov60, sizeof(dcn41_dp_promote60_overlay));
         return say(11, "DML/overlay failed for 4K60 %ux%u @ %u kHz at %u/%u kHz (dml rc %d)",
@@ -381,6 +408,16 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
 
     dcn41_dp_set_boot_timing(boot60.hTotal() - 1u, boot60.vTotal() - 1u);
     {
+        uint32_t liveDisp = 0u, liveDpp = 0u;
+        const bool minOk = dp4kQueryMinClocks(boot60, st->bootNeedDispKhz, st->bootNeedDppKhz);
+        (void)mainClocks(liveDisp, liveDpp);
+        const uint32_t buildDisp = (liveDisp >= st->bootNeedDispKhz) ? liveDisp : st->bootNeedDispKhz;
+        const uint32_t buildDpp = (liveDpp >= st->bootNeedDppKhz) ? liveDpp : st->bootNeedDppKhz;
+        const bool ovOk = minOk && dp4kBuildPromote60(boot60, buildDisp, buildDpp, &st->promote60);
+        N48LOG("dp4k: S3 4K60 overlay %s (min clocks %u/%u kHz, live %u/%u kHz)",
+               ovOk ? "ready" : "unavailable", st->bootNeedDispKhz, st->bootNeedDppKhz, liveDisp, liveDpp);
+    }
+    {
         char rb[200]; rb[0] = 0;
         const bool extHold = dpForeignHold(nullptr, nullptr, nullptr);
         const bool ok = extHold
@@ -404,4 +441,77 @@ uint32_t dp4kInit(const uint8_t *edid, uint32_t len, uint32_t displays) {
 
     dpWantBootArm(displays);
     return 0u;
+}
+
+bool dp4kS3Ready() {
+    if (!dp4kActive() || !gDcn.dev || !__atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE)) return false;
+    if (amdgpu::gPortsIrregular) return false;
+    if (!gDp4k->promote60.valid || !gDp4k->bootNeedDispKhz || !gDp4k->bootNeedDppKhz) return false;
+    if (!(n48bootcap::gStore.colValid & (1u << n48bootcap::ColArm))) return false;
+    const uint32_t conn = dp2e::main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    return conn < n48port::kDpConnectors;
+}
+
+bool dp4kS3NeedClocks(uint32_t &needDispKhz, uint32_t &needDppKhz) {
+    if (!dp4kActive() || !gDp4k->bootNeedDispKhz || !gDp4k->bootNeedDppKhz) return false;
+    needDispKhz = gDp4k->bootNeedDispKhz;
+    needDppKhz = gDp4k->bootNeedDppKhz;
+    return true;
+}
+
+bool dp4kS3LiveClocks(uint32_t &liveDispKhz, uint32_t &liveDppKhz) {
+    return dp4kActive() && mainClocks(liveDispKhz, liveDppKhz);
+}
+
+uint32_t dp4kS3PreLightClocks(bool &restFloorsDone, bool &policyDone, char *pnote, size_t pnoteCap) {
+    restFloorsDone = false;
+    policyDone = false;
+    if (pnote && pnoteCap) pnote[0] = 0;
+    if (!dp4kActive() || !gDcn.dev) return 1u;
+    amdgpu::smu_s3_dp_policy_reset();
+    amdgpu::smu_s3_dp_thermal_reset();
+    {
+        char fn[420]; fn[0] = 0;
+        const uint32_t frc = amdgpu::dal_dp_s3_rest_floors(*gDcn.dev, fn, sizeof(fn));
+        N48LOG("s3resume: dp4k pre-light rest floors (rc %u): %s", frc, fn);
+        restFloorsDone = (frc == 0u);
+    }
+    uint32_t needDisp = 0u, needDpp = 0u, liveDisp = 0u, liveDpp = 0u;
+    if (dp4kS3NeedClocks(needDisp, needDpp) && dp4kS3LiveClocks(liveDisp, liveDpp) &&
+        (liveDisp < needDisp || liveDpp < needDpp)) {
+        N48LOG("s3resume: dp4k pre-light clocks %u/%u < 4K60 DML min %u/%u kHz: running policy + external floors early",
+               liveDisp, liveDpp, needDisp, needDpp);
+        const uint32_t prc = s3PolicyReacquire(pnote, pnoteCap, restFloorsDone);
+        policyDone = (prc == 0u);
+        return prc;
+    }
+    return 0u;
+}
+
+void dp4kS3ResetWake() {
+    if (!dp4kActive()) return;
+    gDp4k->reconciler.resetWake();
+}
+
+uint32_t dp4kS3ColdLight(char *note, size_t cap) {
+    if (note && cap) note[0] = 0;
+    if (!dp4kActive() || !gDp4k->promote60.valid) {
+        if (note && cap) snprintf(note, cap, "dp4k S3 cold light unavailable");
+        return 1u;
+    }
+    const uint32_t conn = dp2e::main_real(amdgpu::gPortSwap.on != 0u, amdgpu::gPortSwap.port);
+    uint32_t liveDisp = 0u, liveDpp = 0u;
+    const bool haveClocks = mainClocks(liveDisp, liveDpp);
+    dcn41_dp_promote60_overlay *liveOv = (dcn41_dp_promote60_overlay *)IOMalloc(sizeof(dcn41_dp_promote60_overlay));
+    bool rebuilt = false;
+    if (liveOv && haveClocks && liveDisp >= gDp4k->bootNeedDispKhz && liveDpp >= gDp4k->bootNeedDppKhz)
+        rebuilt = dp4kBuildPromote60(gDp4k->boot60, liveDisp, liveDpp, liveOv);
+    const dcn41_dp_promote60_overlay &useOv = rebuilt ? *liveOv : gDp4k->promote60;
+    N48LOG("s3resume: dp4k cold light on connector %u: using %s 4K60 overlay (live clocks %u/%u kHz, min %u/%u kHz)",
+           conn, rebuilt ? "rebuilt live-clock" : "cached boot", liveDisp, liveDpp,
+           gDp4k->bootNeedDispKhz, gDp4k->bootNeedDppKhz);
+    dcn41_dp_set_boot_timing(gDp4k->boot60.hTotal() - 1u, gDp4k->boot60.vTotal() - 1u);
+    const uint32_t crc = coldLightDp4kWake(conn, useOv, note, cap);
+    if (liveOv) IOFree(liveOv, sizeof(dcn41_dp_promote60_overlay));
+    return crc;
 }

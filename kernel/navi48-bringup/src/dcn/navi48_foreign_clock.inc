@@ -61,6 +61,10 @@ static bool dpForeignHold(uint32_t*token,n48dpmem::State*memory,n48fixed::State*
  if(token)*token=gFclkIO.token;if(memory)*memory=gFclkIO.memory;if(policy)*policy=gFclkIO.policy;
  return true;
 }
+static void dpForeignHoldRefresh(const n48dpmem::State&memory,const n48fixed::State&policy){
+ if(gFclkSeq.receipt().result!=n48fclk::Result::Held||!gFclkIO.token)return;
+ gFclkIO.memory=memory;gFclkIO.policy=policy;
+}
 // Once per boot, from the native boot only (before the Metal nub and the restart window), only beside a foreign main display.
 // 0 = held; 1 = not run (not foreign / already ran / another DP operation); 3 = refused or failed (the receipt says where).
 uint32_t foreignClockRun(bool second,char*text,uint32_t cap){

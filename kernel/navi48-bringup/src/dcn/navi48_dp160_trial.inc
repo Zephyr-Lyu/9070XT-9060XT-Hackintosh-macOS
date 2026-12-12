@@ -294,17 +294,37 @@ uint32_t gS3PgCfg[10],gS3PgSt[10],gS3Proof[8];bool gS3RoundHave=false;
 // qualify the memory hold, acquire it, two thermal samples MinSeparationUs apart, pin the DCF policy. The lease of round 1 stays the
 // owner token. Every step goes through the existing owned senders; a refusal leaves the round refused as before (60 Hz).
 static uint32_t gS3DmFlagWas;   // The flag the return transport kept before the sleep (given back at the end of the resume)
-uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
+uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
  if(note&&cap)note[0]=0;
- auto&t=gDp160Trial;const uint32_t token=t.lease;
- if(!token||!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;}
+ auto&t=gDp160Trial;
+ uint32_t foreignToken=0u;
+ const bool haveForeign=dpForeignHold(&foreignToken,nullptr,nullptr);
+ const uint32_t token=t.lease?t.lease:foreignToken;
+ if(!gDcn.dev||!gDcn.armed){if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;}
+ if(!token){
+  if(dp4kActive()){
+   if(!restFloorsDone){
+    amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
+    char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
+    N48LOG("s3resume: round policy (dp4k Boot60): rest floors (rc %u): %s",frc,fn);
+    if(frc!=0u){if(note)snprintf(note,cap,"dp4k Boot60 rest floors failed (rc %u)",frc);return 2u;}
+   }
+   char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,0u,cn,sizeof(cn),gDcn.seg[1]);
+   N48LOG("s3resume: round policy (dp4k Boot60): shared clock %s: %s",rb?"rebased":"NOT rebased",cn);
+   if(note)snprintf(note,cap,"dp4k Boot60: no lease yet, shared clock %s",rb?"rebased":"NOT rebased");
+   return rb?0u:2u;
+  }
+  if(note)snprintf(note,cap,"no lease (%u) or no device",token);return 1u;
+ }
  amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
  // The rest floors of DISPCLK / DPPCLK to the new PMFW start (no DP owner exists here), then the shared clock controller is
  // rebased on what PMFW gave for them (600000 or 620689) and the DENTIST fields agree again.
- {char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
+ if(!restFloorsDone){
+  char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
   N48LOG("s3resume: round policy: rest floors: %s",fn);
-  char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn));
-  N48LOG("s3resume: round policy: shared clock %s after the floors (floors rc %u): %s",rb?"rebased":"NOT rebased",frc,cn);}
+  char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn),gDcn.seg[1]);
+  N48LOG("s3resume: round policy: shared clock %s after the floors (floors rc %u): %s",rb?"rebased":"NOT rebased",frc,cn);
+ }
  const uint64_t t0=::now_ns()/1000ull,end=t0+20000000ull;
  n48dpmem::State mem{};n48thermal::State th{};n48fixed::State pol{};
  const bool q=amdgpu::dal_dp_memory_qualify(*gDcn.dev,token,&mem,end)&&amdgpu::dal_dp_memory_ready(token);
@@ -330,20 +350,30 @@ uint32_t s3PolicyReacquireImpl(char*note,size_t cap){
  }
  const bool p=t2&&amdgpu::dal_dp_fixed_policy_acquire(*gDcn.dev,token,&pol,end)&&amdgpu::dal_dp_fixed_policy_held(*gDcn.dev,token);
  if(!p)amdgpu::dal_dp_fixed_policy_explain(*gDcn.dev,token);
- // The DCF policy just pinned DCFCLK (750 MHz): the controller's VCN57 DCF record must follow it. The rebase before the policy
- // recorded the DCF of that moment (720 MHz) when a video had run before the sleep (VCN57 record set), and every round was refused by the
- // pre-check ("verdict 1 DCF record 720000", manual sleep run 28 Nov 10:24). Same rebase again, read only + the record.
- if(p){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn));
+ bool extOk=true;
+ const bool wantExt=p&&(amdgpu::dal_dp_shared_clock_external_floor()||haveForeign);
+ if(wantExt){
+  char efn[420];efn[0]=0;
+  const uint32_t efrc=amdgpu::dal_dp_s3_external_floors(*gDcn.dev,token,end,efn,sizeof(efn));
+  extOk=(efrc==0u);
+  N48LOG("s3resume: round policy: external 720 MHz floors %s (rc %u): %s",extOk?"HELD":"FAILED",efrc,efn);
+ }
+ const bool ok=p&&extOk;
+ if(ok&&haveForeign)dpForeignHoldRefresh(mem,pol);
+ // The DCF policy just pinned DCFCLK (750 MHz) and any external 720 MHz floors are now live: rebase the shared clock controller
+ // (both Restored and Fresh states) and update the VCN57 DCF record.
+ if(ok){char cn[600];const bool rb=amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,token,cn,sizeof(cn),gDcn.seg[1]);
   N48LOG("s3resume: round policy: shared clock %s after the DCF policy: %s",rb?"rebased":"NOT rebased",cn);}
  // The round's adopt step starts its own thermal permit with a NEW baseline (sample 1 = Baseline, then sample 2). Our two
  // samples are less than MaxSeparationUs old when the round comes right after the resume, so its first sample became the third one
  // (qualified, not Baseline) and the round stopped before the mark. Forget our samples; the DCF policy and the memory hold stay.
  amdgpu::smu_s3_dp_thermal_reset();
- if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u); %llu ms",
-  p?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
+ if(note)snprintf(note,cap,"%s: token %u; memory qualify %u acquire %u (phase %u first %u), thermal samples %u qualified %u reason %u after %u tries, DCF pinned %u (phase %u)%s; %llu ms",
+  ok?"policy HELD again":"policy NOT held",token,(unsigned)q,(unsigned)a,(unsigned)mem.phase,(unsigned)mem.first,th.samples,(unsigned)th.qualified,(unsigned)th.reason,tries,(unsigned)p,(unsigned)pol.phase,
+  wantExt?(extOk?", ext 720 MHz ok":", ext 720 MHz FAILED"):"",
   (unsigned long long)((::now_ns()/1000ull-t0)/1000ull));
  N48LOG("s3resume: round policy: %s",note?note:"");
- return p?0u:2u;
+ return ok?0u:2u;
 }
 void s3RoundCaptureImpl(){
  if(!gDcn.dev||!gDcn.armed)return;
@@ -375,6 +405,7 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
   N48LOG("s3resume: round: boot-proof seg2+0x%x %08x -> %08x (reads %08x)",kS3Proof[i],cur,gS3Proof[i],dcn_rreg(&gDcn,a));
  }
  const auto&t=gDp160Trial;const unsigned words=dcn41_dp160_modeset_snapshot_count();
+ bool dp4kBootPrep=false;
  if(t.snapshot.valid&&t.snapshot.count==words){
   for(unsigned i=0;i<words;i++){
    uint32_t seg=0,o=0,mask=0;
@@ -388,10 +419,21 @@ uint32_t s3RoundPrepImpl(char*note,size_t cap){
    dcn_wreg(&gDcn,a,want);snW++;
    if(snW<=48u)N48LOG("s3resume: round: saved word %u seg%u+0x%x %08x -> %08x (mask %08x, reads %08x)",i,seg,o,cur,want,mask,dcn_rreg(&gDcn,a));
   }
- }else snBad=0xffffu;
+ }else{
+  snBad=0xffffu;
+  dp4kBootPrep=dp4kActive();
+ }
  gDcn.tag=savedTag;
+ if(dp4kBootPrep){
+  roleSwapRoundPrep();
+  const uint32_t g=coldLightGoldenRetake();
+  N48LOG("s3resume: round: dp4k Boot60 wake preflight applied (golden 0x%x)",g);
+ }
  {char cn[200];(void)s3DcnRestoreCursor0(cn,sizeof(cn));}
- {char cn[400];const bool rb=gDp160Trial.lease&&amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,gDp160Trial.lease,cn,sizeof(cn));
+ {uint32_t ft=0u;(void)dpForeignHold(&ft,nullptr,nullptr);
+  const uint32_t tok=t.lease?t.lease:ft;
+  char cn[400];cn[0]=0;
+  const bool rb=(tok||dp4kActive())&&amdgpu::dal_dp_shared_clock_s3_rebase(*gDcn.dev,tok,cn,sizeof(cn),gDcn.seg[1]);
   N48LOG("s3resume: round: shared clock %s: %s",rb?"rebased":"NOT rebased",cn);}   // 0.1.60   // 0.1.59: RDNA4FB's round Begin checks the legacy cursor registers
  // Before the sleep the completed return transport kept the firmware-command flag (its "completed return idle" state, which the
  // next round's re-arm needs and then releases). The resume took the flag over for its own firmware load; give it back now, when the

@@ -61,6 +61,21 @@ int main() {
             for (uint32_t flags = WILL; flags <= DID; flags++)
                 expect(ign(flags, from, to) == (((from & CPU) != 0u) && ((to & CPU) != 0u)), "exhaustive: CPU kept on both sides");
 
+    // S3 sleep deferral: only CanSleep / WillSleep are deferred to s3Save(), and only when S3 resume is armed.
+    constexpr uint32_t CAN_SLEEP = 0xe0000270u, WILL_SLEEP = 0xe0000280u, WILL_NOT_SLEEP = 0xe0000290u,
+                       WILL_POWER_ON = 0xe0000320u, HAS_POWERED_ON = 0xe0000300u, CAP_CHANGE = 0xe0000340u,
+                       POWER_OFF = 0xe0000250u, RESTART = 0xe0000310u;
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(false, CAN_SLEEP, CAN_SLEEP, WILL_SLEEP), "S3 unarmed: CanSleep not deferred");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(false, WILL_SLEEP, CAN_SLEEP, WILL_SLEEP), "S3 unarmed: WillSleep not deferred");
+    expect(n48dpmem::sleep_notice_deferred_to_s3(true, CAN_SLEEP, CAN_SLEEP, WILL_SLEEP), "S3 armed: CanSleep deferred");
+    expect(n48dpmem::sleep_notice_deferred_to_s3(true, WILL_SLEEP, CAN_SLEEP, WILL_SLEEP), "S3 armed: WillSleep deferred");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, WILL_NOT_SLEEP, CAN_SLEEP, WILL_SLEEP), "S3 armed: WillNotSleep still invalidates");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, WILL_POWER_ON, CAN_SLEEP, WILL_SLEEP), "S3 armed: WillPowerOn still invalidates");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, HAS_POWERED_ON, CAN_SLEEP, WILL_SLEEP), "S3 armed: HasPoweredOn still invalidates");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, CAP_CHANGE, CAN_SLEEP, WILL_SLEEP), "S3 armed: CapChange (e.g. 9->0) still invalidates");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, POWER_OFF, CAN_SLEEP, WILL_SLEEP), "S3 armed: PowerOff still invalidates");
+    expect(!n48dpmem::sleep_notice_deferred_to_s3(true, RESTART, CAN_SLEEP, WILL_SLEEP), "S3 armed: Restart still invalidates");
+
     std::printf("capnotice_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

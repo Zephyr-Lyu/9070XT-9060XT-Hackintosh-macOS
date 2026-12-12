@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-215 names: 18 settings, 24 named in the notes, 173 for development.
+216 names: 18 settings, 24 named in the notes, 174 for development.
 
 ## Settings (18): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -67,7 +67,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (173): no user document
+## Development (174): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -178,6 +178,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-ppsmc-uclk-probe` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults |
 | `navi48-psp` | boot-arg | 1 | `kernel/navi48-bringup/src/Navi48Bringup.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults |
 | `navi48-row120` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scan.inc` | mesa/new-files |
+| `navi48-s3dp4k` | NVRAM |  | `kernel/navi48-bringup/src/s3_resume.inc` |  |
 | `navi48-s3light` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-s3log` | NVRAM |  | `kernel/navi48-bringup/src/s3_witness.inc` |  |
 | `navi48-s3probe` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |

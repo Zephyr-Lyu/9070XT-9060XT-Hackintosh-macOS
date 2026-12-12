@@ -109,6 +109,8 @@ bool smu_boot_dpm_current(const DeviceContext &, uint64_t epoch);
 bool smu_boot_dpm_current_held(const DeviceContext &, uint64_t epoch);
 // REVIEW 934-END
 void smu_boot_dpm_invalidate();
+void smu_boot_dpm_set_s3_defer(bool defer);
+void smu_boot_dpm_s3_sleep_invalidate(uint32_t message);
 void smu_boot_dpm_before_dal(uint32_t message, uint32_t param);
 uint64_t smu_traffic_serial();
 // PPSMC request of the DP owner (identity or UCLK floor; DISPCLK uses DAL).

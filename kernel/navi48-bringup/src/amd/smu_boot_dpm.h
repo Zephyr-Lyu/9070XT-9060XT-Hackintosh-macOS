@@ -80,4 +80,14 @@ inline bool capability_notice_ignorable(uint32_t flags,uint32_t from,uint32_t to
  if(flags==0u&&from==0u)return true;
  return (from&cpu)!=0u&&!(from&~known);
 }
+// When S3 resume is armed, s3Save() runs dpS3Return60() during kIOMessageSystemWillSleep
+// before closing the session door. On foreign / navi48-dp4k boots, foreignClockRun() registers
+// gBootDpmPowerNotifier before s3ResumeArm() registers s3SleepNotifier, so PMRD invokes the
+// boot-DPM power notice first. Invalidating gBootDpmPowerChanged / gBootDpmEpoch there faults
+// dal_dp_clock_held() and breaks dpS3Return60() (rc 4). Defer WillSleep / CanSleep invalidation
+// to s3Save() while S3 resume is armed; every other power transition still invalidates immediately.
+inline bool sleep_notice_deferred_to_s3(bool s3Armed,uint32_t message,
+                                        uint32_t canSleepMsg,uint32_t willSleepMsg){
+ return s3Armed&&(message==canSleepMsg||message==willSleepMsg);
+}
 } // namespace n48dpmem

@@ -280,6 +280,11 @@ private:
 	static void s3WatchFire(thread_call_param_t p0, thread_call_param_t p1);
 	static IOReturn s3SleepNotice(void *target, void *refCon, UInt32 message, IOService *provider, void *argument, vm_size_t argSize);
 	static void s3ResumeFire(thread_call_param_t p0, thread_call_param_t p1);
+	// DarkWake capability tracking (kept last so nothing before them moves).
+	volatile UInt32    s3CapsNow { 0 };
+	volatile UInt32    s3CapsSeen { 0 };
+	volatile UInt32    s3PoweredOn { 0 };
+	volatile UInt32    s3ResumeQueued { 0 };
 };
 
 

@@ -541,7 +541,10 @@ void dpWantBootArm(uint32_t displays){
 // dpS3Return60: before the video memory is saved, a live high-rate pair goes back to the firmware's 60 Hz layout through the ordinary
 // return (op 7): after the sleep the cold light re-creates exactly that layout, so the engines' "returned 60" state stays true.
 // 0 = returned or nothing to return; the note says which. A refusal or a failure does not stop the sleep.
-void dpWantS3Hold(bool on){__atomic_store_n(&gDpWantS3Hold,on?1u:0u,__ATOMIC_RELEASE);N48LOG("DP want: %s for the system sleep",on?"HELD":"released");}
+void dpWantS3Hold(bool on){
+ if(!on&&!gDpBootDone){gDpBootGood=0;gDpBootTicks=0;}
+ __atomic_store_n(&gDpWantS3Hold,on?1u:0u,__ATOMIC_RELEASE);N48LOG("DP want: %s for the system sleep",on?"HELD":"released");
+}
 uint32_t dpS3Return60(char*note,size_t cap){
  const uint64_t t0=::now_ns();
  const bool dp4k=dp4kActive();
@@ -552,11 +555,12 @@ uint32_t dpS3Return60(char*note,size_t cap){
  char lb0[24],lb1[24];
  const char*nameBefore=dp4k?dp4kLinkName(stBefore,hzBefore,lb0,sizeof(lb0)):dpWantLinkName(link);
  const bool live=dp4k?(stBefore==n48dp4k::LinkState::LiveHigh):(link==n48dpwant::Link::Live160||link==n48dpwant::Link::Live120||link==n48dpwant::Link::Live144);
+ // Always suspend Pipe 0 HDR/VRR and Pipe 1 HDR/VRR before sleep, even when already at 60 Hz (Boot60/Returned60).
+ dpHdrSuspend("the system sleep");vrrSuspendPipe(1u,"the system sleep");
  if(!live){
   const bool safeRest=dp4k?(stBefore==n48dp4k::LinkState::Boot60||stBefore==n48dp4k::LinkState::Returned60):(link==n48dpwant::Link::Boot60||link==n48dpwant::Link::Returned60);
   if(note)snprintf(note,cap,"link \"%s\": nothing to return",nameBefore);N48LOG("s3resume: before the sleep: link \"%s\", no return needed",nameBefore);
   return safeRest?0u:900u;}
- dpHdrSuspend("the system sleep");vrrSuspendPipe(1u,"the system sleep");   // The second display's range too
  {static char wnote[260];(void)coldSinkWake(wnote,sizeof wnote);}   // The monitor out of D3 first (macOS put the displays to sleep before the sleep notice)
  gDpHpdGraceHits=gDpHpdGraceMisses=gDpHpdGraceMaxUs=0;__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);   // 0.1.43
  uint32_t rc=2u;Navi48Dp160TrialReport out{};
