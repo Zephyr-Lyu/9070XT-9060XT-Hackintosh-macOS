@@ -5,8 +5,26 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Not released yet
 
-In the source only: kernel 0.1.167 and Metal 291. Four limits that 0.1.7's security notes listed as open. Host tests hold all
-of it; what was run on the card (an RX 9070 XT, 32 GB of RAM, a trial package on 11 Dec 2026) is written at each entry.
+In the source only: kernel 0.1.168 and Metal 292. Four limits that 0.1.7's security notes listed as open, and pull requests
+#11 and #12 by Zephyr-Lyu with a follow-up fix each. Host tests hold all of it; what was run on the card (an RX 9070 XT, 32 GB
+of RAM, trial packages on 11 and 12 Dec 2026) is written at each entry.
+
+- **Sleep with the generic 4K DP DSC mode (kernel 0.1.168, pull request #11).** With `navi48-dp4k` the sleep was refused; it
+  can now be turned on with NVRAM `navi48-s3dp4k=1` (opt-in, off by default). With that switch the card's resume waits while
+  macOS wakes only in the dark (Power Nap) and runs when the display comes on. The clock rebase after the wake also takes the
+  external display's floors. Follow-up fix: the dark-wake wait is for `navi48-s3dp4k` only; every other sleeping setup
+  (`navi48-s3=1/2`, `navi48-s3foreign=1`) resumes the card 1 s after the wake, as in 0.1.7. And a new sleep that is called off
+  after such a wake now resumes the card instead of opening it unresumed (that could leave a black screen).
+  Unchanged for everybody who sleeps: HDR and variable refresh are turned off for a moment before every sleep and come back
+  after it. On the card (`navi48-s3=2`, the reference monitor, no `navi48-dp4k`): one sleep, the card back after 11 s, both
+  displays and the picture right. A 4K DP DSC monitor, a dark wake and a called-off sleep were not run.
+- **Metal caches (Metal 292, pull request #12).** Framebuffers, render passes and descriptor sets are kept and reused instead
+  of made again for every pass; kill files `n48m-nofbcache`, `n48m-nolayered`, `n48m-nozero284`, `n48m-nofreshclear` are now
+  read once per process (`n48m-nobtcache236` once a second). A render pass or framebuffer that cannot be made now fails its
+  command buffer. Follow-up fix: the framebuffer of a Metal 4 layered pass whose shader reads the attachment is never cached
+  (its views are freed with the command buffer); today that combination is refused before it gets there, so the fix guards
+  the day the refusal goes. On the card: a Metal 4 test program ran a layered pass and an attachment-reading pass 5000 times
+  each, every pixel right; the two together were refused as expected. Speed was not measured.
 
 - **Switch files (Metal 291).** `/private/tmp` is writable by every local user, and five files there did more than turn a
   feature back: `n48m-off` made the Metal driver decline in every process started afterwards, and `n48m-metal4`,
