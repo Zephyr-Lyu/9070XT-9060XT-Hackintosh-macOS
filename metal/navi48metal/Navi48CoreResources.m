@@ -157,7 +157,7 @@ BOOL n48res230_done(uint64_t s) {
 }
 void n48res230_wait(uint64_t s) {
     if (n48res230_done(s)) return;
-    n48b_flush(5);
+    n48b_flush(N48B_WAIT);   // Was 5: one past the end of n48b_why[5], so each such flush added 1 to n48b_q (Dubler2 crash)
     const uint64_t t0 = n48_now();
     while (!n48res230_done(s)) {
         if (n48_now() - t0 > 2000000000ull) { N48_ONCE("Metal 230: -waitUntilComplete gave up after 2 s (the command buffer never completed)"); return; }

@@ -10,7 +10,16 @@ are the files of 0.1.7. Four limits that 0.1.7's security notes listed as open, 
 a follow-up fix each. The package is 0.1.7 with those two components replaced; its files are byte for byte those of the trial
 package that ran on the test Mac (an RX 9070 XT, 32 GB of RAM, 12 Dec 2026), and both drivers built from a clean copy of the
 release commit are the same machine code. The package's own Update was not run. What was run on the card is written at each
-entry.
+entry. **Replaced the same day (12 Dec 2026) by a package with Metal 293**: the OpenGL fix below; nothing else in it changed.
+
+- **OpenGL applications that crashed when they copied a frame (Metal 293).** Dubler2 crashed at launch
+  (`doesNotRecognizeSelector:` in `n48b_flush_locked`). The wait OpenGL uses before it reads a frame back counted itself in a
+  five-slot counter as slot 5, one past the end; the word after that counter is the queue the batch goes to, so each such
+  wait moved that pointer by one byte and the next batch was sent to garbage. Present since the first release; the switch
+  `n48m-nobatch` hid it because it turns that path off. The wait now counts as a wait, and no count can go past the
+  counter again. On the card: a test program that draws and copies the frame into a texture 3000 times with batching on,
+  every pixel right; WebGL 1 and 2 right. A tester (RX 9070 XT) ran Dubler2 2.7.2 with Logic Pro for 1.5 minutes with
+  batching on: no crash, clean exit.
 
 - **Sleep with the generic 4K DP DSC mode (kernel 0.1.168, pull request #11).** With `navi48-dp4k` the sleep was refused; it
   can now be turned on with NVRAM `navi48-s3dp4k=1` (opt-in, off by default). With that switch the card's resume waits while

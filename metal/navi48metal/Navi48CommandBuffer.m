@@ -80,6 +80,7 @@ BOOL n48b_on(void) {
 void n48b_flush_locked(int why) {
     const NSUInteger n = n48b_cbs.count;
     if (!n) return;
+    if ((unsigned)why >= sizeof n48b_why / sizeof n48b_why[0]) why = N48B_OTHER;   // Never count past the array: the word after it is n48b_q
     atomic_fetch_add(&n48b_why[why], 1);
     NSArray *cbs = [n48b_cbs copy]; [n48b_cbs removeAllObjects];
     N48CommandQueue *q = n48b_q; n48b_q = nil;
