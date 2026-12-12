@@ -3,11 +3,14 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
-## Not released yet
+## 0.1.8 (2026-12-12)
 
-In the source only: kernel 0.1.168 and Metal 292. Four limits that 0.1.7's security notes listed as open, and pull requests
-#11 and #12 by Zephyr-Lyu with a follow-up fix each. Host tests hold all of it; what was run on the card (an RX 9070 XT, 32 GB
-of RAM, trial packages on 11 and 12 Dec 2026) is written at each entry.
+Kernel 0.1.168 and Metal 292 changed; RDNA4FB 0.0.63, the application service, Navi48Accel 0.0.25 and the AV1 / VP9 plug-in 0.2.2
+are the files of 0.1.7. Four limits that 0.1.7's security notes listed as open, and pull requests #11 and #12 by Zephyr-Lyu with
+a follow-up fix each. The package is 0.1.7 with those two components replaced; its files are byte for byte those of the trial
+package that ran on the test Mac (an RX 9070 XT, 32 GB of RAM, 12 Dec 2026), and both drivers built from a clean copy of the
+release commit are the same machine code. The package's own Update was not run. What was run on the card is written at each
+entry.
 
 - **Sleep with the generic 4K DP DSC mode (kernel 0.1.168, pull request #11).** With `navi48-dp4k` the sleep was refused; it
   can now be turned on with NVRAM `navi48-s3dp4k=1` (opt-in, off by default). With that switch the card's resume waits while
@@ -26,7 +29,7 @@ of RAM, trial packages on 11 and 12 Dec 2026) is written at each entry.
   the day the refusal goes. On the card: a Metal 4 test program ran a layered pass and an attachment-reading pass 5000 times
   each, every pixel right; the two together were refused as expected. Speed was not measured.
 
-- **Switch files (Metal 291).** `/private/tmp` is writable by every local user, and five files there did more than turn a
+- **Switch files (Metal 291, in 0.1.8).** `/private/tmp` is writable by every local user, and five files there did more than turn a
   feature back: `n48m-off` made the Metal driver decline in every process started afterwards, and `n48m-metal4`,
   `n48m-metal4-family`, `n48m-early` (also in `/private/var/tmp`), `n48m-crc` and `n48m-hold` turned test code on. Another user of
   the same Mac could use them against everybody. They now count only as a regular file **owned by root** (`sudo touch
@@ -37,12 +40,12 @@ of RAM, trial packages on 11 and 12 Dec 2026) is written at each entry.
   On the card: a `/private/tmp/n48m-off` made without `sudo` was logged as ignored by a process that loaded the bundle (that
   process was not an admitted application, so it shows the rule, not a drawing application going on); a root-made file was
   not tried with 291.
-- **Shader meta (Metal 291).** The fields the ray-tracing code, the visible function tables and the Metal 4 threadgroup extra
+- **Shader meta (Metal 291, in 0.1.8).** The fields the ray-tracing code, the visible function tables and the Metal 4 threadgroup extra
   read from a shader's meta are checked like the others (`n48_metacheck.h`: a string where an array is read no longer raises in
   the process), and a meta the translator returns in the process goes through the same check as one read from a cache file.
   `test-metacheck.m` 89 checks; the 2,300 meta files in this Mac's caches all still pass. Not this format and not checked: the
   package a tessellation or mesh translation returns in the process.
-- **Between applications (kernel 0.1.167).** One application could take everything applications may take in VRAM; the next
+- **Between applications (kernel 0.1.167, in 0.1.8).** One application could take everything applications may take in VRAM; the next
   one found none (its buffers continued in system memory; a video session was refused and decoded in software). The last part
   (1/64 of the VRAM the driver manages, 64..256 MiB; 241 MiB on the 16 GB test card) now stays for sessions that hold less
   than that. The largest application is told, and gets, that much less: a 16 GB card should show about 13.0 GB (13.2 GB in
@@ -53,7 +56,7 @@ of RAM, trial packages on 11 and 12 Dec 2026) is written at each entry.
   WindowServer, which no rule holds back, took most of it while the card was full. And the cost showed: a browser helper that
   held 2.2 GB was refused four 56 MiB buffers (they went to system memory) that 0.1.166 would still have placed in VRAM. The
   desktop stayed up; no fault lines beyond the usual.
-- **System memory follows the RAM (kernel 0.1.167).** A VRAM request that cannot be granted continues in system memory, which
+- **System memory follows the RAM (kernel 0.1.167, in 0.1.8).** A VRAM request that cannot be granted continues in system memory, which
   is wired. The limits were fixed numbers chosen on a 32 GB machine: 6 GiB one application, 10 GiB all. They are now 3/16 and
   5/16 of the RAM, never above those numbers: 32 GB and more as before, 16 GB -> 3 and 5 GiB, 8 GB -> 1.5 and 2.5 GiB. The
   RAM size comes from the boot information; if it cannot be read, or with boot-arg `navi48-sysscale=0`, the fixed numbers apply.

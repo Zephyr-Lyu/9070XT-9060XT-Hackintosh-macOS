@@ -101,6 +101,15 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.6" --version 0.1.7 --out /
   --applet "RDNA4 Install.app=installer/apps/install.applescript"
 ```
 
+0.1.8 is 0.1.7 with the kernel driver (0.1.168) and the Metal driver (292):
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.7" --version 0.1.8 --out /tmp/rel-0.1.8 \
+  --readfirst "READ FIRST 0.1.8.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap GPUBundles/Navi48Metal.bundle=<the 0.1.7 bundle with Contents/MacOS/Navi48Metal from metal/navi48metal/build.sh, version 292>
+```
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:
@@ -161,6 +170,12 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.6" --version 0.1.7 --out /
    | `RDNA4FB.kext` 0.0.63 | `framebuffer/rdna4fb` | the same: the file that ran those start-ups, and SAME CODE as a build from a fresh clone |
    | `Navi48Metal.bundle` executable 290 | `metal/navi48metal/build.sh` | the file that ran those start-ups; not compared with a second build |
    | everything else | as in 0.1.6 | unchanged files |
+
+   | Binary in 0.1.8 | Built from this repository | Result |
+   |---|---|---|
+   | `Navi48Bringup.kext` 0.1.168 | `kernel/navi48-bringup` | the file in the DMG is the build that ran the trial on the test Mac on 12 Dec 2026 (start-ups, a sleep and wake); a build from a clean copy of the release commit is SAME CODE |
+   | `Navi48Metal.bundle` executable 292 | `metal/navi48metal/build.sh` | the file that ran that trial; a build from a clean copy of the release commit is SAME CODE |
+   | everything else | as in 0.1.7 | unchanged files |
 
    The Metal bundle also carries Mesa's RADV and the shader translator as libraries; those are built from `mesa/` and
    `translator/` and are not compared yet.

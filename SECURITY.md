@@ -57,7 +57,7 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   releases; see [THIRD-PARTY.md](THIRD-PARTY.md).
 - Switch files in `/private/tmp` and `/private/var/tmp` can be made by any local user. Most turn one feature back to its
   older behaviour (`n48m-no...`): they make the driver slower or bring back an old fault; on a shared Mac that is a way to
-  disturb the display. The few that did more count only when root made the file (Metal 291, not released yet; up to 0.1.7
+  disturb the display. The few that did more count only when root made the file (Metal 291, from release 0.1.8; up to 0.1.7
   any local user could make them): `n48m-off`, which makes the Metal driver decline in every process started afterwards
   (WindowServer too, at its next start; now `sudo touch /private/tmp/n48m-off`), and `n48m-metal4`, `n48m-metal4-family`,
   `n48m-early`, `n48m-crc` and `n48m-hold`, which turn test code on. Still open here: a file a user plants at
@@ -101,7 +101,7 @@ checked](docs/RELEASE.md). The installer refuses to run if any payload file does
   the card, 512 MiB to 2 GiB) and the last 1/32 of the CPU-visible pool, and all applications together hold at most a quarter
   of that pool as page tables. A request past the floor continues in system memory. The figures are computed, tried on one 16 GB card, not tuned.
   Off switch: boot-arg `navi48-wsreserve=0`.
-  Kernel 0.1.167 (not released yet) adds two things. Between applications: the last 1/64 of the card (64..256 MiB) stays for
+  Kernel 0.1.167 (from release 0.1.8) adds two things. Between applications: the last 1/64 of the card (64..256 MiB) stays for
   sessions that hold less than that, so one application that fills the card leaves a newly started one, or a video session,
   some VRAM (`navi48-appkeep=0` switches it off). It is a courtesy, not a wall: a program that opens many sessions gets that
   part once per session, and what an application holds is never taken back from it. And the system memory a refused request
@@ -120,5 +120,5 @@ Later in the same month, also in the source only: the Adobe AMD Fix service (roo
 longer follows links or acts on a path twice; Uninstall puts switched Vulkan games back with the rights of the user who
 switched them instead of root's; the installer unmounts the EFI partitions it mounted to find OpenCore (a mounted EFI can be
 changed by any program); the Metal bundle checks a translated shader's SPIR-V and its `.meta.json` before reading them.
-Metal 291 (not released yet) covers the meta of the ray-tracing, visible-function-table and Metal 4 extras too, and a meta the
+Metal 291 (from release 0.1.8) covers the meta of the ray-tracing, visible-function-table and Metal 4 extras too, and a meta the
 translator returns in the process; not the package of a tessellation or mesh translation, which never comes from a file.

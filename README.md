@@ -17,7 +17,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 **Start here:** [Does my card work?](#cards-it-has-run-on) · [Install](#install) · [Going back / uninstall](#install) ·
 [Known issues](docs/KNOWN_ISSUES.md) · [What the install changes in macOS security](SECURITY.md)
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.7.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.8.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -29,6 +29,56 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
+
+## New in 0.1.8 (12 December 2026)
+
+The kernel driver (0.1.168) and the Metal driver (292) changed; everything else is the file of 0.1.7. Full notes:
+[Changelog](CHANGELOG.md).
+
+- **Applications share card memory more fairly.** One application could take all the card memory applications may take, and the
+  next one found none. The last 1/64 (241 MB on a 16 GB card) now stays for applications that hold less; the largest one is told
+  that much less (about 13.0 GB on a 16 GB card, 13.2 GB in 0.1.7). Boot-arg `navi48-appkeep=<MiB>`, `0` = off.
+- **System memory follows the RAM.** What the card borrows from system memory is now 3/16 (one application) and 5/16 (all) of
+  the RAM, never more than before; no change with 32 GB or more. Boot-arg `navi48-sysscale=0` = the old numbers.
+- **Switch files must be root's.** `n48m-off` and the test switches in `/private/tmp` count only when made with `sudo`; shader
+  details for ray tracing, function tables and Metal 4 are checked more strictly.
+- **Optional sleep with the 4K DSC mode** (`navi48-dp4k`), by [Zephyr-Lyu](https://github.com/Zephyr-Lyu) (#11):
+  `sudo nvram navi48-s3dp4k=1`, restart. Off by default; **not run on the project's test Mac**. For everybody who sleeps, HDR
+  and variable refresh go off for a moment before the sleep and come back after the wake.
+- **The Metal driver reuses what it builds for each drawing pass** (#12, Zephyr-Lyu). If drawing goes wrong:
+  `sudo touch /private/tmp/n48m-nofbcache`, reopen the application, and report it.
+- **Updating:** RDNA4 Install -> Update, restart once (RDNA4FB is unchanged: no new Allow).
+- Run on one RX 9070 XT, 32 GB RAM (4K at 160 Hz + 1080p at 165 Hz, `navi48-s3=2`) with the trial package holding these files:
+  start-ups with no new fault; a test program asking for 15 GB stopped with the kept part free; a non-root `n48m-off` ignored;
+  one sleep and wake (the card back after 11 s); a Metal 4 test program, 5000 layered and 5000 attachment-reading passes, every
+  pixel right; an hour of ordinary use with Photoshop, Premiere Pro and a browser (WebGL 1 and 2 drew right): no new fault line, no panic, no frame refused. Not run: this package's own Update, the 4K DSC sleep switch, a dark wake, a 3D game, a Mac with less
+  than 32 GB, an RX 9060 XT.
+
+> **Türkçe - 0.1.8'de yeni:** kernel sürücüsü (0.1.168) ve Metal sürücüsü (292) değişti. (1) **Uygulamalar kart belleğini daha
+> adil paylaşıyor:** son 1/64 (16 GB kartta 241 MB) az bellek kullanan uygulamalara kalıyor; en büyük uygulamaya o kadar az
+> bildiriliyor (16 GB kartta yaklaşık 13,0 GB). `navi48-appkeep=<MiB>`, `0` = kapalı. (2) **Sistem belleği RAM'e göre:** tek
+> uygulama RAM'in 3/16'sı, hepsi 5/16'sı, hiçbir zaman eskisinden fazla değil; 32 GB ve üstünde değişiklik yok.
+> `navi48-sysscale=0` = eski sayılar. (3) **Anahtar dosyaları root'un olmalı:** `/private/tmp` içindeki `n48m-off` ve deneme
+> anahtarları yalnızca `sudo` ile yapılınca sayılıyor; ışın izleme, fonksiyon tabloları ve Metal 4 shader bilgileri daha sıkı
+> denetleniyor. (4) **4K DSC modunda isteğe bağlı uyku** (#11, Zephyr-Lyu): `sudo nvram navi48-s3dp4k=1`, yeniden başlatın;
+> varsayılan kapalı, test Mac'inde denenmedi. Uykudan hemen önce HDR ve değişken yenileme bir an kapanır, uyanınca geri gelir.
+> (5) **Metal her çizimde yaptığını yeniden kullanıyor** (#12, Zephyr-Lyu); çizim bozulursa
+> `sudo touch /private/tmp/n48m-nofbcache`, uygulamayı yeniden açın ve bildirin. Güncelleme: RDNA4 Install -> Update, bir kez
+> yeniden başlatın (RDNA4FB aynı, yeni izin yok). Bir RX 9070 XT'de (32 GB RAM) deneme paketiyle çalıştırıldı: açılışlarda yeni
+> hata yok; 15 GB isteyen deneme programı korunan pay boşken durduruldu; `sudo`suz `n48m-off` yok sayıldı; bir uyku-uyanma
+> (kart 11 saniyede geri geldi); Metal 4 deneme programı 5000'er çizimde her pikseli doğru çizdi; Photoshop, Premiere Pro ve tarayıcıyla bir saatlik normal kullanım (WebGL 1 ve 2 doğru çizdi): yeni hata satırı yok, çökme yok, reddedilen kare yok. Çalıştırılmayanlar:
+> bu paketin kendi Update'i, 4K DSC uyku anahtarı, yarı uyanma, 3D oyun, 32 GB'tan az RAM, RX 9060 XT.
+>
+> **中文 - 0.1.8 新增：** 内核驱动（0.1.168）和 Metal 驱动（292）有变化。（1）**应用之间更公平地分配显存：** 最后 1/64（16 GB
+> 显卡上为 241 MB）留给占用较少的应用；最大的应用看到的显存相应减少（16 GB 显卡约 13.0 GB）。`navi48-appkeep=<MiB>`，`0` = 关闭。
+> （2）**系统内存随内存大小调整：** 单个应用为内存的 3/16，全部为 5/16，不会超过以前；32 GB 及以上没有变化。`navi48-sysscale=0` = 旧数值。
+> （3）**开关文件必须由 root 创建：** `/private/tmp` 中的 `n48m-off` 和测试开关只有用 `sudo` 创建时才生效；更严格地检查光线追踪、函数表和
+> Metal 4 的着色器信息。（4）**4K DSC 模式下可选的睡眠**（#11，Zephyr-Lyu）：`sudo nvram navi48-s3dp4k=1`，然后重启；默认关闭，未在测试
+> Mac 上运行。睡眠前 HDR 和可变刷新率会短暂关闭，唤醒后恢复。（5）**Metal 复用每次绘制所建的对象**（#12，Zephyr-Lyu）；如果绘制出错：
+> `sudo touch /private/tmp/n48m-nofbcache`，重新打开应用并报告。更新方法：RDNA4 Install -> Update，重启一次（RDNA4FB 未变，无需再次允许）。
+> 已在一块 RX 9070 XT（32 GB 内存）上用试用包运行：启动时没有新错误；请求 15 GB 的测试程序在保留部分仍空闲时被停止；未用 `sudo` 创建的
+> `n48m-off` 被忽略；一次睡眠唤醒（显卡 11 秒后恢复）；Metal 4 测试程序各 5000 次绘制，每个像素都正确；使用 Photoshop、Premiere Pro 和浏览器正常使用一小时（WebGL 1 和 2 绘制正确）：没有新的错误记录，没有崩溃，没有被拒绝的帧。未运行：本安装包自身的 Update、
+> 4K DSC 睡眠开关、暗唤醒、3D 游戏、少于 32 GB 内存的 Mac、RX 9060 XT。
 
 ## New in 0.1.7 (11 December 2026)
 
@@ -235,7 +285,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.7 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.8 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 
