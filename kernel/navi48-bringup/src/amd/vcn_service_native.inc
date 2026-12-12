@@ -33,7 +33,7 @@ struct SurfEntry{uint64_t owner;uint32_t handle;task_t task;uint64_t va,bytes;IO
 };
 constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfCacheBytes=1024ull<<20,kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
 static SurfEntry gSurf[kSurfCache]={};
-static uint64_t gSurfBytes=0,gSurfHits=0,gSurfKept=0,gSurfStale=0,gSurfDropped=0,gSurfCondemnedN=0;
+static uint64_t gSurfBytes=0,gSurfHits=0,gSurfKept=0,gSurfStale=0,gSurfDropped=0,gSurfCondemnedN=0,gSurfCondemnedBytes=0;
 static thread_call_t gSurfCall=nullptr;static uint32_t gSurfArmed=0,gSurfStopping=0;
 static void cnt(uint64_t&c){__atomic_fetch_add(&c,1ull,__ATOMIC_RELAXED);}
 // Review 0.1.1 M1: release is not tied to the owner's lock any more. Whoever releases an entry first CLAIMS it (owner key -> kSurfClaimed,
@@ -48,13 +48,24 @@ static void surfFree(SurfEntry&e){   // the caller won the claim and inUse was 0
  __atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);   // inUse is not touched: a counter (re-review M1)
  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
 }
+// Abandon a condemned entry after winning its claim (inUse == 0): keep e.md prepared/retained
+// for DMA safety, but free the unused page-list array and reclaim gSurfBytes and the cache slot.
+static void surfAbandonCondemned(SurfEntry&e){
+ if(e.pages)IOFree(e.pages,size_t(e.n)*sizeof(uint64_t));
+ __atomic_fetch_add(&gSurfCondemnedBytes,e.bytes,__ATOMIC_RELAXED);
+ __atomic_fetch_sub(&gSurfBytes,e.bytes,__ATOMIC_ACQ_REL);
+ e.md=nullptr;e.pages=nullptr;e.n=0;e.va=0;e.bytes=0;e.handle=0;e.task=nullptr;__atomic_store_n(&e.used,0ull,__ATOMIC_RELAXED);
+ e.gartMc=0;e.gartFirst=0;e.gartGran=0;__atomic_store_n(&e.retire,0u,__ATOMIC_RELAXED);
+ __atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);
+ __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
+}
 static bool surfTryRelease(SurfEntry&e,uint64_t key){
  if(!key||key>=kSurfClaimed)return false;
  uint64_t exp=key;
  if(!__atomic_compare_exchange_n(&e.owner,&exp,kSurfClaimed,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST))return false;
  // re-review L1: inUse first, then condemned (a decode condemns before it lets go of inUse, so inUse 0 here means its mark is visible)
  if(__atomic_load_n(&e.inUse,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,key,__ATOMIC_RELEASE);return false;}                   // a decode has it
- if(__atomic_load_n(&e.condemned,__ATOMIC_SEQ_CST)){__atomic_store_n(&e.owner,kSurfCondemned,__ATOMIC_RELEASE);return false;}   // wired for ever
+ if(__atomic_load_n(&e.condemned,__ATOMIC_SEQ_CST)){surfAbandonCondemned(e);return false;}   // descriptor stays wired for DMA safety; slot reclaimed
  // A mapped surface is unwired only after its GART range points elsewhere, which is the service context's work: the entry
  // stays claimed (nobody matches or reuses it), marked for surfaceRetire, and the service timer is asked to run.
  if(e.gartMc){__atomic_store_n(&e.retire,1u,__ATOMIC_SEQ_CST);surfaceWake();return true;}
@@ -64,13 +75,21 @@ static uint64_t gSurfRetired=0;
 // Service context (one at a time). An entry with retire set is claimed by its releaser and used by nobody.
 void surfaceRetire(amdgpu::BringupContext&ctx,bool powered){
  for(auto&e:gSurf){
-  if(!__atomic_load_n(&e.retire,__ATOMIC_SEQ_CST)||__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)!=kSurfClaimed)continue;
+  if(__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)!=kSurfClaimed)continue;
   const uint32_t tries=__atomic_load_n(&e.retire,__ATOMIC_SEQ_CST);
-  if(surfaceUnmap(ctx,e.gartFirst,e.gartGran,powered)){cnt(gSurfRetired);surfFree(e);}
-  else if(tries<6u)__atomic_store_n(&e.retire,tries+1u,__ATOMIC_SEQ_CST);   // review 0.1.2: asked again at the next ticks (the cache timer wakes the service)
-  else{   // the decoder's translations could not be withdrawn in six attempts: the pages stay wired and the range taken, for ever
-   __atomic_store_n(&e.retire,0u,__ATOMIC_SEQ_CST);__atomic_store_n(&e.condemned,1u,__ATOMIC_SEQ_CST);__atomic_store_n(&e.owner,kSurfCondemned,__ATOMIC_RELEASE);cnt(gSurfCondemnedN);
-   N1C_LOG("vcn: surface cache: a surface's GART range could not be unmapped (no TLB acknowledgement): its %u pages stay wired (%llu such entries)",e.n,(unsigned long long)gSurfCondemnedN);
+  if(surf_retire_step(tries,powered)!=SurfRetireStep::UnmapNow)continue;
+  if(surfaceUnmap(ctx,e.gartFirst,e.gartGran,powered)){cnt(gSurfRetired);surfFree(e);continue;}
+  const auto action=surf_retire_on_fail(tries,powered);
+  if(action==SurfRetireFail::Retry)__atomic_store_n(&e.retire,tries+1u,__ATOMIC_SEQ_CST);
+  else if(action==SurfRetireFail::DeferPowerDown){
+   __atomic_store_n(&e.retire,kSurfRetireDeferPowerDown,__ATOMIC_SEQ_CST);
+   static uint32_t saidDefer=0;
+   if(saidDefer++<8)N1C_LOG("vcn: surface cache: GART unmap missed %u TLB acks while powered; deferring %u pages until VCN powers down",kSurfRetireMaxActiveTries,e.n);
+  }else{
+   cnt(gSurfCondemnedN);
+   N1C_LOG("vcn: surface cache: GART range could not be unmapped while powered down: %u pages stay wired (%llu condemned, %llu MiB)",
+    e.n,(unsigned long long)gSurfCondemnedN,(unsigned long long)((__atomic_load_n(&gSurfCondemnedBytes,__ATOMIC_RELAXED)+e.bytes)>>20));
+   surfAbandonCondemned(e);
   }
  }
 }
@@ -93,7 +112,11 @@ static bool surfSweepAll(uint64_t now){
  bool left=false;
  for(auto&e:gSurf){
   const uint64_t o=__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE);
-  if(o==kSurfClaimed&&__atomic_load_n(&e.retire,__ATOMIC_ACQUIRE)){left=true;surfaceWake();continue;}   // Still waiting to be unmapped
+  if(o==kSurfClaimed){
+   const uint32_t r=__atomic_load_n(&e.retire,__ATOMIC_ACQUIRE);
+   if(surf_needs_wake(r)){left=true;surfaceWake();}
+   continue;
+  }
   if(!o||o>=kSurfClaimed)continue;
   const uint64_t u=__atomic_load_n(&e.used,__ATOMIC_ACQUIRE);
   if(!__atomic_load_n(&e.inUse,__ATOMIC_ACQUIRE)&&now>u&&now-u>kSurfIdleNs&&surfTryRelease(e,o)){cnt(gSurfDropped);continue;}
@@ -233,12 +256,14 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
   const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
   if(n48vcn50::requested()){if(tr.input)tr.input->pinLeak=true;if(tr.output)tr.output->pinLeak=true;wired.leak=true;if(cached)surfCondemn(cached);}   // Nor the surface pages
   if(so.unsafe){wired.leak=true;if(cached)surfCondemn(cached);}   // review 999 #1: the decoder may still reach them: they stay wired for ever
+  else if(so.retire&&cached){SurfEntry*ret=cached;cached=nullptr;surfDone(ret);(void)surfTryRelease(*ret,surfOwner);}
   if(op==N48V_DESTROY)surfaceDrop(surfOwner,uint32_t(handle));   // 0.1.1
   return rc;
  }
 // VCN50-END
  const auto rc=request(owner,*gCtx,owner.vcnRuntimeDiscovery(),n48::kDiscTmrSize,(uint64_t(ref.slot)<<32)|ref.id,op,in,handle,t,*out);
  if(so.unsafe){wired.leak=true;if(cached)surfCondemn(cached);}   // review 999 #1 (re-review: a refusal before job() never pointed the window: the pages are released)
+ else if(so.retire&&cached){SurfEntry*ret=cached;cached=nullptr;surfDone(ret);(void)surfTryRelease(*ret,surfOwner);}
  if(op==N48V_DESTROY)surfaceDrop(surfOwner,uint32_t(handle));   // The session's cached surfaces go with it
  if((wired.leak||(cached&&so.unsafe))&&so.pages){static uint32_t said=0;if(said++<8)N1C_LOG("vcn: surface output: a decode did not end cleanly: the caller's %u surface pages stay wired (never reused)",so.n);}
  return rc;

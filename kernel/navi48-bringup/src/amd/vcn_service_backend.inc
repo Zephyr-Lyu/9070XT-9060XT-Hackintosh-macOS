@@ -15,6 +15,7 @@ static n48vcn46::rvcn_dec_message_av1_t av1Msg={};
 static uint8_t av1Buf[N48V_AV1_FG_BYTES]={};
 static_assert(sizeof av1Buf>=Av1Frame&&!(Av1Frame&4095u),"AV1 staging buffer");
 static bool running=false,uncertain=false;
+static uint32_t softRecoveries=0;
 static bool replay[kDecodeSlots]={};   // VCNYIELD: decoder sessions whose firmware CREATE must be replayed (the ring was stopped under them)
 // VCNYIELD v3: sessions that can never run again (an encoder the ring was stopped under; a kept decoder whose VCN could not be
 // powered up again after the display change). They keep their memory and the application's view mapped (unmapping it under a
@@ -277,7 +278,7 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
   ~Window(){if(mapped&&so&&submitted&&!fenced)so->unsafe=true;   // Its own range: no window to put back, the same rule for the pages
    if(!armed)return;
    const bool back=gartWindow(ctx,idx,nullptr,n);
-   if(!back){sysBroken[idx]=true;static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: restoring the view's GART window FAILED: slot %u gives no system output for the rest of the boot",idx);}
+   if(!back){sysBroken[idx]=true;if(so)so->windowFailed=true;static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: restoring the view's GART window FAILED: slot %u gives no system output for the rest of the boot",idx);}
    if(so&&(!back||(submitted&&!fenced)))so->unsafe=true;}}window{ctx,idx,0,false,false,false,t.surf};
  const bool bsSys=kind==1&&bsMc[idx]&&bsMem[idx].cpu;
  if(kind==1&&d&&(d->reserved&2u)&&!inSys){o.reason=uint32_t(Code::Argument);return false;}
@@ -353,7 +354,7 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
     if(shape!=lastShape&&saidShape<12){++saidShape;lastShape=shape;AMDGPU_LOG("vcnrt","surface output: the decoder writes the picture straight into the caller's surface (pitch %u, second plane at %u, luma %u bytes into its page given as %s, %u pages)",d->output_pitch,d->output_chroma_offset,lo,planes?"plane offsets":"target address",t.surf->n);}}
    else{   // review 999 #3: put the window back BEFORE anything is submitted; only an acked restore lets this picture use the view
     window.armed=false;
-    if(!gartWindow(ctx,idx,nullptr,t.surf->n)){sysBroken[idx]=true;t.surf->unsafe=true;
+    if(!gartWindow(ctx,idx,nullptr,t.surf->n)){sysBroken[idx]=true;t.surf->windowFailed=true;t.surf->unsafe=true;
      AMDGPU_LOG("vcnrt","surface output: the GART window could neither be pointed nor restored: slot %u gives no system output for the rest of the boot",idx);
      return false;}
     static uint32_t said=0;if(said++<4)AMDGPU_LOG("vcnrt","surface output: the GART window could not be pointed at the caller's surface: this picture goes to the view");
@@ -569,9 +570,17 @@ static void freeSession(amdgpu::BringupContext&ctx,unsigned idx){
  release(ctx,arena[idx]);allocatedBytes-=bytes(l);allocatedVisible-=visibleOf[idx];visibleOf[idx]=0;sessions.s[idx]={};
  replay[idx]=false;lost[idx]=false;   // VCNYIELD
 }
+static void markSessionsAfterSoftStop(unsigned failedIdx,bool failedFreed){
+ for(unsigned i=0;i<kDecodeSlots;++i){
+  auto&sess=sessions.s[i];
+  if(!sess.live)continue;
+  if(i==failedIdx&&failedFreed)continue;
+  lost[i]=true;replay[i]=false;
+ }
+}
 static bool destroy(amdgpu::BringupContext&ctx,Session&s,unsigned idx,n48v_reply&o,n48vcnrt::Report&r){
  Transfer t{};
- if(!(enc(s.config)?encJob(ctx,s,idx,2,nullptr,o,r)/* REVIEW 955 */:job(ctx,s,idx,2,nullptr,t,o,r))){s.uncertain=true;uncertain=true;return false;}
+ if(!(enc(s.config)?encJob(ctx,s,idx,2,nullptr,o,r)/* REVIEW 955 */:job(ctx,s,idx,2,nullptr,t,o,r)))return false;
  s.live=false;
  // Allocator never nests inside PSP ownership. The caller frees after release.
  return true;
@@ -687,11 +696,16 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   // (the firmware took everything it was given and stopped): nothing of this session is known to a running firmware any
   // more. The session is freed and the service stays usable (no quarantine); every other case as before.
   if(rc!=Code::Ok){
-   const bool trial=rc==Code::DecodeFailed&&l.enc&&active()==1u&&running&&!n48vcn50::requested()&&!n48psp::poisoned();
+   const bool hadRing=running;
    const bool stopped=stop(ctx,r);   // one bounded stop, as before
-   if(trial&&stopped&&!uncertain){
-    n48psp::release();encReport();
-    AMDGPU_LOG("vcnrt","encoder: session start failed, the ring stop is proven: session freed, service kept");
+   if(!l.enc)decStop=stopped?1u:2u;
+   const bool recoverable=rc==Code::DecodeFailed&&active()==1u&&hadRing&&
+    can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries);
+   if(recoverable){
+    ++softRecoveries;
+    n48psp::release();if(l.enc)encReport();else decReport();
+    AMDGPU_LOG("vcnrt","%s: session start failed, the ring stop is proven: session freed, service kept (%u/%u recoveries)",
+     l.enc?"encoder":"decoder",softRecoveries,kMaxSoftRecoveries);
     freeSession(ctx,idx);fill(nullptr,o);lastOutputFlags=0;return rc;
    }
    s->uncertain=true;uncertain=true;
@@ -748,7 +762,14 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
      encFeedback[0],encFeedback[1],encFeedback[2],encFeedback[3],encFeedback[4],encFeedback[5],encFeedback[6],encFeedback[7],encFeedback[8]);}
    return Code::Argument;
   }
-  if(!ok){s->uncertain=true;uncertain=true;stop(ctx,r);}
+  if(!ok){
+   const bool stopped=stop(ctx,r);
+   if(can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries)){
+    ++softRecoveries;markSessionsAfterSoftStop(idx,false);
+    AMDGPU_LOG("vcnrt","encoder: job failed, the ring stop is proven: session %u parked, service kept (%u/%u recoveries)",
+     idx,softRecoveries,kMaxSoftRecoveries);
+   }else{s->uncertain=true;uncertain=true;}
+  }
   n48psp::release();fill(s,o);lastOutputFlags=0;encReport();   // REVIEW 956
   return ok?Code::Ok:Code::DecodeFailed;
  }
@@ -760,12 +781,31 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  if(!n48psp::acquire(true))return Code::PspBusy;
  bool ok=op==N48V_DECODE?job(ctx,*s,idx,1,static_cast<const n48v_decode*>(in),t,o,r):destroy(ctx,*s,idx,o,r);
  if(!ok&&o.reason==uint32_t(Code::Argument)){n48psp::release();return Code::Argument;}
- if(!ok){s->uncertain=true;uncertain=true;decStop=stop(ctx,r)?1u:2u;}
+ bool softDestroy=false;
+ if(!ok){
+  const bool stopped=stop(ctx,r);
+  if(!enc(s->config))decStop=stopped?1u:2u;
+  if(op==N48V_DECODE&&t.surf&&surf_recoverable_after_stop(stopped,t.surf->windowFailed,n48vcn50::requested())){
+   t.surf->unsafe=false;t.surf->retire=true;
+  }
+  if(can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries)){
+   ++softRecoveries;
+   if(op==N48V_DESTROY){
+    s->live=false;softDestroy=true;markSessionsAfterSoftStop(idx,true);
+    AMDGPU_LOG("vcnrt","%s: destroy failed, the ring stop is proven: session %u freed, service kept (%u/%u recoveries)",
+     enc(s->config)?"encoder":"decoder",idx,softRecoveries,kMaxSoftRecoveries);
+   }else{
+    markSessionsAfterSoftStop(idx,false);
+    AMDGPU_LOG("vcnrt","decoder: job failed, the ring stop is proven: session %u parked, service kept (%u/%u recoveries)",
+     idx,softRecoveries,kMaxSoftRecoveries);
+   }
+  }else{s->uncertain=true;uncertain=true;}
+ }
  if(ok&&!inFirmware())ok=stop(ctx,r);   // v3: parked sessions are not in the firmware
  n48psp::release();if(!enc(s->config))decReport();fill(s,o);
  if(enc(s->config))encReport();   // REVIEW 956
- if(ok&&op==N48V_DESTROY)freeSession(ctx,idx);
- return ok?Code::Ok:Code::DecodeFailed;
+ if((ok||softDestroy)&&op==N48V_DESTROY)freeSession(ctx,idx);
+ return (ok||softDestroy)?Code::Ok:Code::DecodeFailed;
 }
 bool drain(amdgpu::BringupContext&ctx){
  if(n48psp::poisoned())uncertain=true;
@@ -775,9 +815,16 @@ bool drain(amdgpu::BringupContext&ctx){
    if(replay[i]||lost[i]){s.live=false;freeSession(ctx,i);continue;}   // VCNYIELD v3: in no running firmware: no DESTROY message
    if(!n48psp::acquire(true))return false;
    n48vcnrt::Report r{};n48v_reply o{};bool ok=destroy(ctx,s,i,o,r);
-   if(!ok){stop(ctx,r);s.live=false;sysUnmap(i);} // one bounded stop; retain uncertain memory
-   else if(!inFirmware())ok=stop(ctx,r);   // v3
-   n48psp::release();encReport();/* REVIEW 956 */if(ok)freeSession(ctx,i);
+   bool softDrain=false;
+   if(!ok){
+    const bool stopped=stop(ctx,r);
+    if(can_soft_recover(stopped,uncertain,n48vcn50::requested(),n48psp::poisoned(),softRecoveries)){
+     ++softRecoveries;s.live=false;softDrain=true;markSessionsAfterSoftStop(i,true);
+     AMDGPU_LOG("vcnrt","drain: destroy failed, the ring stop is proven: session %u freed, service kept (%u/%u recoveries)",
+      i,softRecoveries,kMaxSoftRecoveries);
+    }else{s.uncertain=true;uncertain=true;s.live=false;sysUnmap(i);} // one bounded stop; retain uncertain memory
+   }else if(!inFirmware())ok=stop(ctx,r);   // v3
+   n48psp::release();encReport();/* REVIEW 956 */if(ok||softDrain)freeSession(ctx,i);
   }
   // A later close in this native slot must not be erased by an older drain.
   uint64_t expected=owner;__atomic_compare_exchange_n(&closedOwner[k],&expected,0ull,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);

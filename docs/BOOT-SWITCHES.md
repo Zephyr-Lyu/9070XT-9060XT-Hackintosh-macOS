@@ -202,7 +202,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-sysscale` | boot-arg |  | `kernel/navi48-bringup/src/amd/native_s1c.cpp` |  |
 | `navi48-test-defer` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-uqwide` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
-| `navi48-usbquiesce` | boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
+| `navi48-usbquiesce` | boot-arg |  | `kernel/navi48-bringup/src/Navi48BringupUsbQuiesce.inc` |  |
 | `navi48-userq` | boot-arg | 3 | `kernel/navi48-bringup/src/amd/mes_v12_1.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h` | installer/defaults, services/navi48 |
 | `navi48-vcn` | NVRAM + boot-arg |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-vcnhint` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | installer, services/navi48 |

@@ -238,6 +238,7 @@ static bool hdrInsideVideoHold(){
 static void dpHdrTick(bool transition){
  if(__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||!gDcn.dev||!gDcn.armed)return;
  if(amdgpu::native_s1b_state().gate!=n48native::kGateOn)return;              // native boots only (the DP stream is ours there)
+ if(amdgpu::n1c_ws_ever_opened()&&!amdgpu::n1c_ws_active())return;           // freeze HDR/VSC SDP state once WindowServer starts closing
  n48dphdr::State s{};const bool have=dpHdrQuery(&s);
  const bool wanted=have&&s.wanted==1u;
  dcn41_dp_hdr_state hw{};
@@ -253,7 +254,9 @@ static void dpHdrTick(bool transition){
  // Before: never on a foreign monitor (macOS could not select HDR there: RDNA4FB listed no HDR10 modes on its list until 0.0.60).
  const bool dp4k=dp4kActive();
  const auto dp4kL=dp4k?dp4kLinkState():n48dp4k::LinkState::Lost;
- const bool dp4kStable=dp4k&&(dp4kL==n48dp4k::LinkState::Boot60||dp4kL==n48dp4k::LinkState::Returned60||dp4kL==n48dp4k::LinkState::LiveHigh);
+ const bool dp4kSafe60=dp4k&&dp4kL==n48dp4k::LinkState::Lost&&gDp160Cached.op==6u&&gDp160Cached.rc==3u&&
+                       !gDp160Trial.mutationMarked&&gDp160Trial.framebuffer.releasedHealthy();
+ const bool dp4kStable=dp4k&&(dp4kL==n48dp4k::LinkState::Boot60||dp4kL==n48dp4k::LinkState::Returned60||dp4kL==n48dp4k::LinkState::LiveHigh||dp4kSafe60);
  const bool foreign=dpMainForeign()&&!dp4k;
  uint32_t fBpc=0u;bool fOnePipe=false;
  const bool fStable=foreign&&mainHdrLook(&fBpc,&fOnePipe);
@@ -306,7 +309,7 @@ static void dpHdrTick(bool transition){
   memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrVsc=vscWanted;gHdrVscBpc=vscBpc;gHdrSeenChanges=s.changes;++gHdrOns;
   char text[280],lbuf[24];
   const uint8_t*d=s.sdp+6;
-  const char*linkStr=dp4k?dp4kLinkName(dp4kL,__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE),lbuf,sizeof(lbuf)):
+  const char*linkStr=dp4k?(dp4kSafe60?"60 Hz (round ended)":dp4kLinkName(dp4kL,__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE),lbuf,sizeof(lbuf))):
                      (foreign?"of a foreign monitor (its own mode)":dpWantLinkName(link));
   snprintf(text,sizeof(text),"ON: HDR static metadata SDP (PQ, max %u / min %u.%04u cd/m2, MaxCLL %u, MaxFALL %u)%s on the DisplayPort stream at link %s; on %u / off %u times",
    unsigned(d[18]|d[19]<<8),unsigned((d[20]|d[21]<<8)/10000),unsigned((d[20]|d[21]<<8)%10000),unsigned(d[22]|d[23]<<8),unsigned(d[24]|d[25]<<8),
@@ -509,7 +512,8 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
   const bool bootPending=dp4kActive()?dp4kBootPend:(__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&(w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u));
   if(!dpMainForeign()||dp4kActive())dpHdrTick(op==1u||bootPending);   // A foreign monitor's look runs from the VRR tick (this tick may end for a boot)
   scanFmtPublishTick();}   // Variable refresh has its own tick (navi48_vrr_tick.inc)                                   // 0.0.994: HDR on / off when the link is stable
- if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE)||(dp4kActive()?gDp4k->reconciler.ended():gDpWant.ended()))return;
+ if(__atomic_load_n(&gDpWantClosing,__ATOMIC_ACQUIRE))return;
+ if(dp4kActive()?gDp4k->reconciler.ended():gDpWant.ended())delayMs=1000;
  uint64_t deadline=0;clock_interval_to_deadline(delayMs,kMillisecondScale,&deadline);
  thread_call_enter_delayed(gDpWantCall,deadline);
 }
@@ -592,4 +596,24 @@ void s3CursorTrace(const char*when){dpCursorDmubTrace(when);dp2CursorTrace(when)
 void dpWantClose(){
  __atomic_store_n(&gDpWantClosing,1u,__ATOMIC_RELEASE);
  if(gDpWantCall)(void)thread_call_cancel_wait(gDpWantCall);
+}
+bool dpHdrPendingSdrWhilePq(uint32_t slot,bool flag10){
+ if(!gDcn.dev||!gDcn.armed||__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||gHdrSdrUntil!=0ull)return false;
+ if(gHdrOns<=gHdrOffs)return false;
+ const bool slot10=flag10||(slot<3u&&gScanSlotFmt[slot]==10u);
+ if(slot10&&!__atomic_load_n(&gScanFmtDead,__ATOMIC_ACQUIRE))return false;
+ dcn41_dp_hdr_state hw{};
+ if(dcn41_dp_hdr_read(&kHdrIo,&hw)!=0||!hw.gsp3_on||n48dphdr::is_sdr_notice(gHdrSdp))return false;
+ n48dphdr::State st{};
+ if(!dpHdrQuery(&st)||st.wanted!=0u||st.changedAtNs==0ull)return false;
+ const uint64_t now=::now_ns();
+ return now>=st.changedAtNs&&(now-st.changedAtNs)<750000000ull;
+}
+void zeroConsoleIfGraphical(uint64_t vramStart){
+ if(!gDcn.dev||!gDcn.dev->bar0||!gScan.haveConsole||!gScan.consoleBytes||gScan.consoleMc<vramStart)return;
+ char vbuf[8]{};
+ if(PE_parse_boot_argn("-v",vbuf,sizeof(vbuf)))return;
+ const uint64_t off=gScan.consoleMc-vramStart;
+ if(off<=gDcn.dev->bar0Size&&gScan.consoleBytes<=gDcn.dev->bar0Size-off)
+  amdgpu::bar0_memset_vram(*gDcn.dev,off,0,gScan.consoleBytes);
 }

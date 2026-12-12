@@ -471,6 +471,9 @@ uint32_t hdmiPreholdAdoptable();                 // CPU-only; published token if
 void hdmiPreholdRetire();                        // sticky: no later adoption this boot
 uint32_t hdmiLeaseBeginForTrial(bool *adopted);  // adopt the hold token instead of reserving
 bool hdmiLeaseEndAdopted(uint32_t token, bool verified, bool mutationAttempted);
+bool dpHdrPendingSdrWhilePq(uint32_t slot, bool flag10);
+void zeroConsoleIfGraphical(uint64_t vramStart);
+bool shutdownBlankDisplays(const char *why, bool powerOff);
 
 }  // namespace n48dcn
 

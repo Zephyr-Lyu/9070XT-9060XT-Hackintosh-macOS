@@ -248,6 +248,7 @@ bool n1c_app_allowed(const char *comm, bool *struckOut);   // *struckOut = liste
 // `key` = the opener's executable-name key (the strike count's key).
 IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key);
 bool n1c_ws_is_open();
+bool n1c_ws_active();                          // true while a WindowServer session is open and has not entered close teardown
 bool n1c_ws_ever_opened();                     // roadmap-4k160: a WindowServer native session was opened at least once this boot                          // 0.0.641: a WindowServer session is open (apps ON: the open policy's alreadyOpen input)
 // The client class calls this BEFORE n1c_close (apps ON only; a no-op otherwise): remove the CPU mappings IOUserClient still holds for the session's visible-VRAM BOs.
 void n1c_unmap_for_close(const N1cRef &ref, IOUserClient *uc);

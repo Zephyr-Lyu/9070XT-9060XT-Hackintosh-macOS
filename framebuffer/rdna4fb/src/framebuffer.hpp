@@ -38,6 +38,7 @@
 #include "Navi48DpMode.h"
 #include "Navi48DpMode2.h"
 #include "Navi48DpWant.h"   // A1b
+#include "dpms.hpp"
 #include "dcn41_dp_cursor.h"
 #include <pexpert/pexpert.h>
 
@@ -362,7 +363,8 @@ class RDNA4FB : public IOFramebuffer {
 	// always-on behaviour.
 	bool displayPowerOn      { true };
 	bool displaySleepEnabled { true };
-	void setDisplayPower(bool on);
+	uint32_t displayPowerStreamReg { 0 };
+	void setDisplayPower(bool on, bool allowAux = true);
 	// Register this framebuffer's power states (sleep/doze/wake) with power
 	// management. IOFramebuffer::start only does PMinit + joinPMtree — the
 	// subclass must call registerPowerDriver itself (IONDRVFramebuffer does

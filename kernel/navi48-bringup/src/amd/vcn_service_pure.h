@@ -399,6 +399,30 @@ void vp9Defaults(uint32_t out[1024]);   // REVIEW 939: first page of a new VP9 h
 // AV1 hardware context starts with the four of them, index i at SwContext + i * Av1Frame.
 void av1Defaults(unsigned index,uint8_t out[Av1Frame]);
 unsigned messageAv1(const Session&,const n48v_decode&,uint32_t out[1024],uint64_t dpb,const n48vcn46::rvcn_dec_message_av1_t&side);
+// Bounded soft-recovery policy: when a single job or session start fails and the
+// VCN ring stop is hardware-proven, park/free the affected session without
+// permanently quarantining the service for the remainder of the boot.
+constexpr uint32_t kMaxSoftRecoveries=8u;
+constexpr uint32_t kSurfRetireMaxActiveTries=6u;
+constexpr uint32_t kSurfRetireDeferPowerDown=7u;
+enum class SurfRetireStep : uint32_t { Skip=0u, UnmapNow=1u };
+enum class SurfRetireFail : uint32_t { Retry=0u, DeferPowerDown=1u, Condemn=2u };
+constexpr bool can_soft_recover(bool stopped,bool alreadyUncertain,bool vcn50Requested,bool pspPoisoned,uint32_t recoveriesSoFar){
+ return stopped&&!alreadyUncertain&&!vcn50Requested&&!pspPoisoned&&recoveriesSoFar<kMaxSoftRecoveries;
+}
+constexpr SurfRetireStep surf_retire_step(uint32_t tries,bool powered){
+ if(tries==0u)return SurfRetireStep::Skip;
+ if(tries>=kSurfRetireDeferPowerDown&&powered)return SurfRetireStep::Skip;
+ return SurfRetireStep::UnmapNow;
+}
+constexpr SurfRetireFail surf_retire_on_fail(uint32_t tries,bool powered){
+ if(!powered)return SurfRetireFail::Condemn;
+ return tries<kSurfRetireMaxActiveTries?SurfRetireFail::Retry:SurfRetireFail::DeferPowerDown;
+}
+constexpr bool surf_needs_wake(uint32_t tries){return tries>=1u&&tries<kSurfRetireDeferPowerDown;}
+constexpr bool surf_recoverable_after_stop(bool stopped,bool windowFailed,bool vcn50Requested){
+ return stopped&&!windowFailed&&!vcn50Requested;
+}
 #include "vcn_service_enc_pure.h"
 }
 // VCN48-END

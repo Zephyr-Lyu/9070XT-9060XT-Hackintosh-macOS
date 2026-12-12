@@ -22,7 +22,9 @@ inline void apertureRead(const volatile uint8_t*src,uint8_t*dst,uint32_t n){
 // pages (4 KiB each), the range length and the layout the pages were wired for (the backend uses it only when they match the request).
 struct SurfaceOut {const uint64_t*pages;uint32_t n,pitch,chroma;uint64_t bytes;uint64_t address=0; /* 0.1.0: the luma address the pages were wired for */
  uint64_t*mapMc=nullptr;uint32_t*mapFirst=nullptr,*mapGran=nullptr; /* 0.1.2: a cached surface's own GART range (0 = none yet); written in the service context only */
- mutable bool unsafe=false; /* review 999 #1: the decoder may still reach the pages (no fence, or the window was not restored): never unwire them */};
+ mutable bool unsafe=false; /* review 999 #1: the decoder may still reach the pages (no fence, or the window was not restored): never unwire them */
+ mutable bool windowFailed=false; /* the slot GART window restore failed: cannot safely unwire even after a ring stop */
+ mutable bool retire=false; /* decode failed but the ring stop is proven and the window is clean: unmap/unwire and evict */};
 struct Transfer {void*ctx;uint64_t inputBytes,outputBytes;
  bool(*read)(void*,uint64_t,void*,uint32_t);bool(*write)(void*,uint64_t,const void*,uint32_t);
  uint64_t outputMc; /* REVIEW 927: VMID-0 address of the caller's output BO (native resolution), 0 = copy path */

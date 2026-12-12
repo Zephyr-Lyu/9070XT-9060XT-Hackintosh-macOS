@@ -715,3 +715,192 @@ uint32_t coldLightDp4kWake(uint32_t conn, const dcn41_dp_promote60_overlay &ov60
     gPlanOnly = false;
     return crc;
 }
+
+// Clean Linux / dcn41_dp_stream_dsc_off60 + dcn41_dp_stop shutdown blanking before SMU unload / GPU reset:
+// suspends HDR/VRR, blanks active DP streams at VBLANK first, disables DSC/PPS/HDR/VSC packets + DPCD 0x160=0
+// while the sink is still in D0, resets DP_STEER_FIFO, puts active DP sinks into D3 (DPCD 0x600=2 on power off),
+// disables active DP PHY transmitters via DMUB DIG1_TRANSMITTER_CONTROL disable (borrowing ring_owner() or the
+// idle DAL ring at shutdown), disables FEC + DPCD 0x120=0, clears DIG_FE_EN_CNTL, and stops active OTGs.
+bool shutdownBlankDisplays(const char *why, bool powerOff) {
+    using namespace dp2e;
+    using namespace dp2e::cold;
+    const uint32_t armed = __atomic_load_n(&gDcn.armed, __ATOMIC_ACQUIRE);
+    const uint32_t noHw = __atomic_load_n(&amdgpu::gN48NoHwAccess, __ATOMIC_ACQUIRE);
+    if (!gDcn.dev || !armed || noHw || gDcn.seg[2] == 0u) return false;
+    const size_t needBytes = static_cast<size_t>(A(2, 0x2500u)) * 4u + 4u;
+    if (!gDcn.dev->rmmio || needBytes > gDcn.dev->rmmioSize) return false;
+    __atomic_store_n(&gDpWantS3Hold, 1u, __ATOMIC_RELEASE);
+    vrrSuspendPipe(0u, why);
+    vrrSuspendPipe(1u, why);
+    __atomic_store_n(&gHdrHoldUntil, ::now_ns() + kHdrHoldNs, __ATOMIC_RELEASE);
+    bool heldDpOp = false;
+    for (unsigned w = 0u; w < 50u; w++) {
+        if (dpOperationAcquire()) { heldDpOp = true; break; }
+        IOSleep(10);
+    }
+    constexpr uint32_t kDpVid0 = 0x2122u, kDpSec0 = 0x2141u, kDpSec2_0 = 0x2169u, kDpGsp11_0 = 0x2177u;
+    constexpr uint32_t kFeEn0 = 0x2095u, kBeEn0 = 0x20bdu, kEncStride = 0x124u;
+    constexpr uint32_t kOtgCtl0 = 0x1b43u, kOtgStride = 0x80u;
+    uint32_t dpOff = 0u, dscOff = 0u, dpD3 = 0u, dpPhy = 0u, fecOff = 0u, dpBeClr = 0u, otgOff = 0u;
+    uint32_t dmFailRc = 0u, dmFailReason = 0u;
+    unsigned dpWait = 0u, otgWait = 0u;
+    auto auxWriteByte = [&](uint32_t conn, uint32_t addr, uint8_t val) -> bool {
+        const uint32_t auxConn = (amdgpu::gPortSwap.on && conn == amdgpu::gPortSwap.port) ? amdgpu::gPortSwap.aux : conn;
+        struct ShutAux { uint32_t delta; } auxCtx{ regs(auxConn).kAuxDelta };
+        const dcn41_aux1_io io{
+            &auxCtx,
+            [](void *p, uint32_t off, uint32_t *v) -> bool { *v = R32(A(2, off + static_cast<ShutAux *>(p)->delta)); return *v != 0xffffffffu; },
+            [](void *p, uint32_t off, uint32_t v) -> bool { W32(A(2, off + static_cast<ShutAux *>(p)->delta), v); return true; },
+            [](void *) -> bool { return gDcn.dev && !amdgpu::gN48NoHwAccess; },
+            [](void *, uint32_t us) { IODelay(us); }
+        };
+        dcn41_aux1_state st{};
+        if (dcn41_aux1_transfer(&io, &st, true, true, addr, &val, 1u) == DCN41_AUX_OK) return true;
+        if (st.engine_held) {
+            const uint32_t arb = R32(A(2, 0x16d0u + auxCtx.delta));
+            if (arb != 0xffffffffu) W32(A(2, 0x16d0u + auxCtx.delta), (arb & ~0x30000u) | 0x20000u);
+        }
+        return false;
+    };
+    // 1. VBLANK-clean DP stream blank across encoders 0..3 first (so no active frame is scanned out without DSC/HDR).
+    for (uint32_t n = 0; n < 4u; n++) {
+        const uint32_t r = A(2, kDpVid0 + kEncStride * n), v = R32(r);
+        if (v != 0xffffffffu && (v & 1u)) {
+            const uint32_t defer = (v & ~0x300u) | 0x200u;
+            W32(r, defer);
+            W32(r, defer & ~1u);
+            dpOff |= 1u << n;
+        }
+    }
+    for (; dpOff && dpWait < 100u; dpWait++) {
+        bool active = false;
+        for (uint32_t n = 0; n < 4u; n++)
+            if ((dpOff & (1u << n)) && (R32(A(2, kDpVid0 + kEncStride * n)) & 0x10001u)) active = true;
+        if (!active) break;
+        IODelay(1000);
+    }
+    // 2. With DP_VID_STREAM_CNTL blanked, bypass MPCC vivid matrix and disable DSC/PPS/HDR/VSC packets while sink is in D0.
+    vividBypass(why);
+    gHdrSdrUntil = 0ull;
+    for (uint32_t conn = 0; conn < n48port::kDpConnectors; conn++) {
+        const Regs ro = regs(conn);
+        const uint32_t be = R32(A(2, ro.kBeEn));
+        if ((be == 0xffffffffu || !(be & 1u)) && !(dpOff & (1u << conn))) continue;
+        U32(A(2, kDpGsp11_0 + kEncStride * conn), 0x10u, 0u);          // DP_SEC_GSP11_ENABLE = 0
+        U32(A(2, kDpSec2_0 + kEncStride * conn), 0x10000000u, 0u);     // DP_SEC_GSP11_PPS = 0
+        W32(A(2, kDpSec0 + kEncStride * conn), 0u);                    // DP_SEC_STREAM_ENABLE = 0 (HDR/VSC/PPS off)
+        const uint32_t pix = R32(A(2, ro.kPixelFormat));
+        if (pix != 0xffffffffu && (pix & 0x10001u)) {
+            U32(A(2, ro.kPixelFormat), 0x10001u, 0u);                  // PIXEL_ENCODING_TYPE=0, COMPRESSED_PIXEL_FORMAT=0
+            if (auxWriteByte(conn, 0x160u, 0u)) dscOff |= 1u << conn;  // sink DSC_ENABLE = 0 while sink is in D0
+        }
+    }
+    for (uint32_t n = 0; n < 4u; n++) {
+        if (!(dpOff & (1u << n))) continue;
+        U32(A(2, kDpVid0 + 1u + kEncStride * n), 2u, 2u);   // DP_STEER_FIFO reset (strictly after STATUS==0; keep DIG_FE_EN until after PHY off)
+    }
+    if (dpOff) for (unsigned ms = 0; ms < 60u; ms++) IODelay(1000);   // dce110_blank_stream idle-pattern settle
+    // 3. Acquire DMUB ring (own, borrow from idle 4K transport, or force-idle at permanent shutdown).
+    dcn41_dmub_ring *lender = nullptr;
+    bool ownFlag = false, forceRing = false;
+    if (!__atomic_exchange_n(&gDmBusy, 1u, __ATOMIC_ACQ_REL)) ownFlag = true;
+    else lender = ring_owner();
+    const uint32_t hwRp = rd(abs2(DCN41_DMCUB_INBOX1_RPTR)), hwWp = rd(abs2(DCN41_DMCUB_INBOX1_WPTR));
+    if (!ownFlag && !lender && heldDpOp && dmubMode() != n48dmubmode::Replaced && hwRp == hwWp) forceRing = true;
+    const char *ringMode = ownFlag ? "own" : lender ? "borrowed" : forceRing ? "force-idle" : "busy";
+    Ctx *c = nullptr;
+    Navi48Dp2Report *rep = nullptr;
+    if (ownFlag || lender || forceRing) {
+        c = IONew(Ctx, 1);
+        rep = IONew(Navi48Dp2Report, 1);
+        if (c && rep) {
+            memset((void *)c, 0, sizeof(*c));
+            bzero(rep, sizeof *rep);
+            c->r = rep;
+        }
+    }
+    // 4. Exact dcn41_dp_stop order per active DP connector: D3 -> DMUB PHY disable -> BE poll -> link cleanup -> FEC disable -> FE off.
+    for (uint32_t conn = 0; conn < n48port::kDpConnectors; conn++) {
+        const Regs ro = regs(conn);
+        const uint32_t be = R32(A(2, ro.kBeEn));
+        if (be == 0xffffffffu || !(be & 1u)) continue;
+        const uint32_t oldfec = R32(A(2, ro.kDphyCntl));
+        if (powerOff && auxWriteByte(conn, 0x600u, 2u)) dpD3 |= 1u << conn;
+        if (c && rep) {
+            c->start = us_now();
+            c->deadline = c->start + 500000ull;
+            c->faulted = false;
+            rep->rc = 0u; rep->reason = 0u; rep->reg = 0u; rep->value = 0u; rep->expect = 0u;
+            dcn41_dmub_cmd cmd;
+            dcn41_dmub_build_transmitter_control_raw(&cmd, (uint8_t)conn, 0, 0, 0, 0, (uint8_t)(conn + 1u), 0, 0x13, 0xf4, 0);
+            if (ring_reserve(*c, 1u, 241u) && send(*c, cmd, 241u)) dpPhy |= 1u << conn;
+            else if (!dmFailRc) { dmFailRc = rep->rc; dmFailReason = rep->reason; }
+        }
+        for (unsigned ms = 0; ms < 25u && (R32(A(2, ro.kBeEn)) & 1u); ms++) IODelay(1000);
+        if (R32(A(2, ro.kBeEn)) & 1u) { U32(A(2, ro.kBeEn), 1u, 0u); dpBeClr |= 1u << conn; }
+        W32(A(2, ro.kPatternSel), 0u);
+        U32(A(2, ro.kLinkCntl), 0x10u, 0u);
+        W32(A(2, ro.kDphyInternal), 0u);
+        if (oldfec != 0xffffffffu && (oldfec & 0x70u)) {
+            if (oldfec & 0x50u) {
+                U32(A(2, ro.kDphyCntl), 0x10u, 0u);
+                for (unsigned ms = 0; ms < 10u && (R32(A(2, ro.kDphyCntl)) & 0x50u); ms++) IODelay(1000);
+            }
+            (void)auxWriteByte(conn, 0x120u, 0u);
+            U32(A(2, ro.kDphyCntl), 0x20u, 0u);
+            fecOff |= 1u << conn;
+        }
+        U32(A(2, ro.kFeEn), 1u, 0u);
+    }
+    if (c && lender && c->ringReady) {
+        const uint32_t rp = rd(abs2(DCN41_DMCUB_INBOX1_RPTR)), wp = rd(abs2(DCN41_DMCUB_INBOX1_WPTR));
+        if (rp == c->ring.wptr && wp == c->ring.wptr && c->ring.wptr < c->ring.capacity &&
+            lender->capacity == c->ring.capacity && lender->ring_addr == c->ring.ring_addr) {
+            lender->wptr = c->ring.wptr;
+            lender->rptr = c->ring.wptr;
+        }
+    }
+    if (c) IODelete(c, Ctx, 1);
+    if (rep) IODelete(rep, Navi48Dp2Report, 1);
+    if (ownFlag) __atomic_store_n(&gDmBusy, 0u, __ATOMIC_RELEASE);
+    if (heldDpOp) __atomic_store_n(&gDpLtBusy, 0u, __ATOMIC_RELEASE);
+    for (uint32_t n = 0; n < 4u; n++)
+        if (dpOff & (1u << n)) U32(A(2, kFeEn0 + kEncStride * n), 1u, 0u);
+    const bool hdmiOn = (R32(A(2, kBeEn0 + kEncStride * 3u)) & 1u) != 0u;
+    if (!hdmiOn && (dpOff || dpPhy || dpBeClr)) {
+        for (uint32_t n = 0; n < 4u; n++) {
+            const uint32_t otgA = A(2, kOtgCtl0 + kOtgStride * n), v = R32(otgA);
+            if (v != 0xffffffffu && (v & 0x00010001u)) {
+                U32(otgA, 1u, 0u);
+                otgOff |= 1u << n;
+            }
+        }
+        for (; otgOff && otgWait < 100u; otgWait++) {
+            bool active = false;
+            for (uint32_t n = 0; n < 4u; n++)
+                if ((otgOff & (1u << n)) && (R32(A(2, kOtgCtl0 + kOtgStride * n)) & 0x00010001u)) active = true;
+            if (!active) break;
+            IODelay(1000);
+        }
+    }
+    if (dpPhy || dpBeClr || dpD3 || otgOff) for (unsigned ms = 0; ms < 80u; ms++) IODelay(1000);
+    unsigned dpgWait = 0u;
+    if (!dpOff || hdmiOn) {
+        constexpr uint32_t kDpg0 = 0x1854u, kDpgStride = 0x5au;
+        for (uint32_t n = 0; n < 4u; n++) {
+            const uint32_t b = A(2, kDpg0 + kDpgStride * n), ctl = R32(b);
+            if (ctl == 0xffffffffu) continue;
+            W32(b + 5u, 0u); W32(b + 4u, 0u); W32(b + 3u, 0u);
+            W32(b, (ctl & ~0x71u) | 0x41u);
+        }
+        for (; dpgWait < 50u; dpgWait++) {
+            bool pending = false;
+            for (uint32_t n = 0; n < 4u; n++) if (R32(A(2, kDpg0 + kDpgStride * n + 7u)) & 1u) pending = true;
+            if (!pending) break;
+            IODelay(1000);
+        }
+    }
+    N48LOG("shutdown-blank (%s): DP streams %#x (%u ms), DSC off %#x, sink D3 %#x, PHY off %#x (ring %s, fail rc %u/%u, BE fallback %#x), FEC off %#x, OTG off %#x (%u ms), dpOp %u; HDMI %u (DPG %u ms)",
+           why, dpOff, dpWait, dscOff, dpD3, dpPhy, ringMode, dmFailRc, dmFailReason, dpBeClr, fecOff, otgOff, otgWait, (unsigned)heldDpOp, (unsigned)hdmiOn, dpgWait);
+    return true;
+}
