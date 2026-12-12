@@ -1852,6 +1852,13 @@ void RDNA4FB::armVBL(IOTimerEventSource *t, bool restart) {
 	t->wakeAtTime(static_cast<AbsoluteTime>(next));
 }
 
+void RDNA4FB::setVblMilliHz(uint32_t mhz) {
+	if (mhz < 30000u || mhz > 360000u) return;
+	__atomic_store_n(&vblPeriodUS, 1000000000u / mhz, __ATOMIC_RELEASE);
+	__atomic_store_n(&vblPeriodNs, static_cast<uint32_t>(1000000000000ull / mhz), __ATOMIC_RELEASE);
+	__atomic_store_n(&vblNextAbs, 0ull, __ATOMIC_RELEASE);
+}
+
 static uint32_t rdna4_nvram_decimal(const char *name);   // Used by the diagnosis timer
 void RDNA4FB::fireShmDbg(IOTimerEventSource *sender) {
 	shmDbgTicks++;
@@ -1881,13 +1888,19 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 		return super::registerForInterruptType(interruptType, proc, target,
 		                                       ref, interruptRef);
 
-	// Refine the tick period from the sink's EDID (59.996 Hz on the boot
-	// display reads as 16668 us; default stays 60 Hz).
-	Edid::DetailedTiming t {};
-	if (edidLen && Edid::preferredTiming(edidData, edidLen, t) &&
-	    t.refreshMilliHz() >= 30000 && t.refreshMilliHz() <= 240000) {
-		vblPeriodUS = 1000000000u / t.refreshMilliHz();
-		vblPeriodNs = static_cast<uint32_t>(1000000000000ull / t.refreshMilliHz());   // 0.0.65: the exact period (59.996 Hz = 16667778 ns)
+	// Refine the tick period from the active scanout rate if the sibling kext
+	// already published one (OpTable / OpNow / DP pair), else from the sink's
+	// EDID preferred timing (59.996 Hz reads as 16667 us / 16667777 ns).
+	const uint32_t liveMhz = __atomic_load_n(&mainNowMilliHz, __ATOMIC_ACQUIRE);
+	const uint32_t pubMhz = __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE);
+	if (liveMhz >= 30000u && liveMhz <= 360000u) {
+		setVblMilliHz(liveMhz);
+	} else if (pubMhz != 60000u && pubMhz >= 30000u && pubMhz <= 360000u) {
+		setVblMilliHz(pubMhz);
+	} else {
+		Edid::DetailedTiming t {};
+		if (edidLen && Edid::preferredTiming(edidData, edidLen, t))
+			setVblMilliHz(t.refreshMilliHz());
 	}
 
 	vblProc = proc;

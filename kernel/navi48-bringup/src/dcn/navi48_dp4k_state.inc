@@ -146,6 +146,22 @@ static inline bool dp4kVcnRaster(uint32_t ht, uint32_t vt, uint64_t pixHz) {
     return ov && ov->valid && ht == (uint32_t)ov->htotal_m1 + 1u && vt == (uint32_t)ov->vtotal_m1 + 1u &&
            pixHz == (uint64_t)ov->pixel_khz * 1000ull;
 }
+static inline bool dp4kVcnOverlayTiming(const dcn41_dp_dyn_overlay *ov, uint32_t &htM1, uint32_t &vtM1, uint32_t &vstartup) {
+    if (!ov || !ov->valid) return false;
+    for (uint8_t i = 0u; i < ov->count; ++i) {
+        const auto &e = ov->entries[i];
+        if (e.segment == 2u && e.offset == 0x1b85u) {
+            htM1 = ov->htotal_m1;
+            vtM1 = ov->vtotal_m1;
+            vstartup = e.value & 0x3ffu;
+            return vstartup != 0u;
+        }
+    }
+    return false;
+}
+static inline bool dp4kVcnExpectedTiming(uint32_t hz, uint32_t &htM1, uint32_t &vtM1, uint32_t &vstartup) {
+    return dp4kActive() && dp4kVcnOverlayTiming(dp4kOverlayFor(hz), htM1, vtM1, vstartup);
+}
 
 // Defined in navi48_dp4k_init.inc (after navi48_main_rate.inc).
 static bool dp4kWantQuery(uint32_t *wantId, uint32_t *changes, uint64_t *changedAtNs);

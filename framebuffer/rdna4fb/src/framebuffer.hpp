@@ -440,6 +440,7 @@ class RDNA4FB : public IOFramebuffer {
 	bool               vblEnabled { false };
 	void fireVBL(IOTimerEventSource *sender);
 	void armVBL(IOTimerEventSource *t, bool restart);
+	void setVblMilliHz(uint32_t mhz);
 	// Hardware-cursor diagnosis (NVRAM rdna4-hwcur2=1 only): IOFramebuffer's shared cursor state every 250 ms
 	IOTimerEventSource *shmDbgTimer { nullptr };
 	uint32_t shmDbgTicks { 0 }, curImgCalls { 0 }, curImgLastRc { 0 }, curStateAll { 0 }, curStateLastVis { 0 };

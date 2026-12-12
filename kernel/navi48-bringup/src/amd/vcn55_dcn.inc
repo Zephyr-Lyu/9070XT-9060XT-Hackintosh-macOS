@@ -153,12 +153,15 @@ bool vcn55RegistersHeld(uint32_t reference){
  if(!n48vcn55::qualified(gV55Layout))return false;
  // Retained physical DET allocations: 7+7 on the main, 3 on DP1 or none.
  const auto b=gDcn.seg[2];
- // The main's OTG totals and VSTARTUP of the LIVE pair rate (dcn41_dp160/144/120_modeset_profile.h: 0xf5f/0x8b5/0x45,
- // 0xf9f/0x8ab/0x3b, 0xf9f/0x8ee/0x7e). The DET words below are the same in all three profiles. Used before AND inside the window.
+ // The main's OTG totals and VSTARTUP of the LIVE pair rate (dp4k: the DML-built dynamic overlay of the live rate;
+ // legacy: dcn41_dp160/144/120_modeset_profile.h). The DET words below are the same in all profiles. Used before AND inside the window.
  const uint32_t live=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
- const uint32_t eh=live==160u?3935u:(live==144u||live==120u)?3999u:0u,ev=live==160u?2229u:live==144u?2219u:live==120u?2286u:0u,
-                es=live==160u?69u:live==144u?59u:live==120u?126u:0u;
- if(!eh||(live!=160u&&!(vcnRatesMask()&2u)))return false;
+ uint32_t eh=0u,ev=0u,es=0u;
+ if(dp4kActive()){
+  if(!dp4kVcnExpectedTiming(live,eh,ev,es))return false;
+ }else if(!n48vcn55::legacyMainTiming(live,(vcnRatesMask()&2u)!=0u,eh,ev,es)){
+  return false;
+ }
  if((dcn_rreg(&gDcn,b+0x1b2au)&0x7fffu)!=eh||
     (dcn_rreg(&gDcn,b+0x1b2fu)&0x7fffu)!=ev||
     (dcn_rreg(&gDcn,b+0x1b85u)&0x3ffu)!=es)return false;
@@ -239,7 +242,8 @@ static bool vcn55Capture(uint32_t token){
   {static uint32_t said=0;if(said!=gV55P1Phase){said=gV55P1Phase;N48LOG("vcn55: pipe 1 scans %u Hz pixel clock, %u Hz refresh (VSTARTUP %u): held through the bracket",gV55P1Phase,gV55P1Hz,gV55P1Vstartup);}}
  }
  const uint32_t raw=dcn_rreg(&gDcn,n48dal::kRegDfs1);
- const bool owned=vcn55VariantOwned(token),did=raw==24u||raw==25u,held=owned&&did&&vcn55RegistersHeld(n48dal::did_khz(4500000u,raw));
+ const bool owned=vcn55VariantOwned(token),did=n48vcn55::dppDidOk(raw,dp4kActive()&&amdgpu::dal_dp4k_tier2_armed()),
+  held=owned&&did&&vcn55RegistersHeld(n48dal::did_khz(4500000u,raw));
  if(!held)__atomic_store_n(&gV55CaptureStep,!owned?100u:!did?101u:102u,__ATOMIC_RELEASE);   // v5
  return held;
 }

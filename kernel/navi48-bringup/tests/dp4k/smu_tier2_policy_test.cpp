@@ -110,6 +110,62 @@ int main() {
         CHECK(w.disp == 750000u && w.dpp == 750000u && w.faults == 0);
     }
 
+    // 5. VCN55 / VCN56 / VCN57 admission under Tier 2 (OneDisplay ownerMask=9 & Pipe1Dp165 ownerMask=11, DID 22..25).
+    {
+        CHECK(!n48vcn55::dppDidOk(23u, false) && !n48vcn55::dppDidOk(22u, false));
+        CHECK(n48vcn55::dppDidOk(24u, false) && n48vcn55::dppDidOk(25u, false));
+        CHECK(n48vcn55::dppDidOk(22u, true) && n48vcn55::dppDidOk(23u, true) &&
+              n48vcn55::dppDidOk(24u, true) && n48vcn55::dppDidOk(25u, true));
+        CHECK(!n48vcn55::dppDidOk(21u, true) && !n48vcn55::dppDidOk(26u, true) && !n48vcn55::dppDidOk(30u, true));
+
+        uint32_t eh = 0, ev = 0, es = 0;
+        CHECK(n48vcn55::legacyMainTiming(160u, false, eh, ev, es) && eh == 3935u && ev == 2229u && es == 69u);
+        CHECK(!n48vcn55::legacyMainTiming(144u, false, eh, ev, es) && n48vcn55::legacyMainTiming(144u, true, eh, ev, es));
+        CHECK(!n48vcn55::legacyMainTiming(170u, true, eh, ev, es) && !n48vcn55::legacyMainTiming(165u, true, eh, ev, es));
+
+        // Verify pipe1Dto matches n48dto::plan across rest bases (600000, 620689, extFloor 720000, 750000) and references.
+        const uint32_t bases[] = { 600000u, 620689u, 720000u, 750000u };
+        const uint32_t refs[]  = { 720000u, 750000u, 782608u, 818181u };
+        for (uint32_t base : bases) {
+            for (uint32_t ref : refs) {
+                if (ref < base) continue;
+                if ((ref == 720000u || ref == 750000u) && base >= 720000u) continue; // legacy 720/750 did not use extFloor
+                const auto pl = n48dto::plan(base, ref, base, n48dto::OldPipe{ true, true, 255u, 255u });
+                CHECK(pl.status == n48dto::Status::Planned);
+                const uint32_t word = pl.phase | (pl.modulo << 16);
+                CHECK(n48vcn55::pipe1Dto(word, ref));
+                CHECK(!n48vcn55::pipe1Dto(word ^ 1u, ref));
+            }
+        }
+
+        CHECK(n48vcn56::steadyDid(n48vcn55::OneDisplay) == 24u && n48vcn56::powerCycleProven(n48vcn55::OneDisplay));
+        CHECK(n48vcn56::steadyDid(n48vcn55::Pipe1Dp165) == 24u && n48vcn56::powerCycleProven(n48vcn55::Pipe1Dp165));
+
+        const uint32_t ownerMasks[] = { 9u, 11u };
+        for (uint32_t owners : ownerMasks) {
+            for (int ru = 0; ru <= 1; ++ru) {
+                World w; w.disp = w.dpp = 600000; w.dcf = 750000; w.roundUp = (ru != 0);
+                w.dto[0] = 255u | (255u << 16);
+                if (owners == 11u) { w.dto[1] = 255u | (255u << 16); w.enabled = 3u; } else w.enabled = 1u;
+                Controller c;
+                Plan p{}; p.ownerMask = owners; p.mainMask = 9; p.noSecondary = true;
+                p.dcf750 = true; p.roundedDisplay = true; p.floorMhz = 782u;
+                p.requiredKHz[0] = 755000; p.requiredKHz[3] = 755000;
+                CHECK(c.raise(io_of(w), lease, p, 1000000u));
+                w.enabled |= 8u; // ODM 2:1 second pipe enabled (pipes 0+3 -> 9, or 0+1+3 -> 11)
+                Snapshot sSteady = snap(w);
+                CHECK(c.begin_vcn57(sSteady, lease) && c.held_dcf57() == 750000u);
+                // Powered VCN window: SMU moves DCFCLK up to 1800 MHz (DID 10).
+                Snapshot sPowered = sSteady; sPowered.dcfKHz = 1800000u;
+                CHECK(c.accepts_retained_snapshot(sPowered, 24u, true));
+                CHECK(c.accepts_held_snapshot(sPowered, true));
+                // PowerDownVcn lands on either 750000 (DID 24) or 720000 (DID 25); recapture accepts and locks it.
+                Snapshot sLanded = sSteady; sLanded.dcfKHz = 720000u;
+                CHECK(c.recapture_vcn57(sLanded, lease, 10u, 11u) && c.held_dcf57() == 720000u);
+            }
+        }
+    }
+
     std::printf("smu_tier2_policy_test: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

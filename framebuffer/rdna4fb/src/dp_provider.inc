@@ -227,7 +227,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
   if(dpModeProtocol==2||q.version!=n48dpmode::Version||q.size!=sizeof(q)||q.reserved||!n48fbw::identity(dpOwner,q.owner))return kIOReturnBadArgument;
   if(q.op==n48dpmode::Check&&dpPublishedMilliHz==60000)dpModeProtocol=1;
   else if(q.op==n48dpmode::Publish&&dpModeProtocol==1&&dpPublishedMilliHz==60000&&n48dpmode::valid(q,now)){
-   __atomic_store_n(&dpPublishedMilliHz,120000u,__ATOMIC_RELEASE);__atomic_store_n(&vblPeriodUS,8333u,__ATOMIC_RELEASE);
+   __atomic_store_n(&dpPublishedMilliHz,120000u,__ATOMIC_RELEASE);setVblMilliHz(120000u);
   }else return kIOReturnNotReady;
   o={n48dpmode::Version,sizeof(o),dpPublishedMilliHz,dpPublishedMilliHz==120000?2u:0u};return kIOReturnSuccess;
  }
@@ -255,7 +255,7 @@ IOReturn RDNA4FB::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*
  dpModeProtocol=2;o={n48dpmode2::Version,sizeof(o),dpMode.milliHz(),dpMode.phase()};
  if(q.op==n48dpmode2::Publish160||q.op==n48dpmode2::Publish60){
   __atomic_store_n(&dpPublishedMilliHz,o.milliHz,__ATOMIC_RELEASE);
-  __atomic_store_n(&vblPeriodUS,o.milliHz==160000?6250u:o.milliHz==120000?8333u:o.milliHz==144000?6952u:(o.milliHz?1000000000u/o.milliHz:16667u),__ATOMIC_RELEASE);   // The 120/144/160/dp4k pair rates
+  setVblMilliHz(o.milliHz==144000u?143851u:(o.milliHz?o.milliHz:60000u));   // The 120/144/160/dp4k pair rates
  }
  // Keep retained old/private allocations and sibling pinned through reboot.
  // ReleaseWriters opens admission only; it does not free a GPU allocation.
@@ -280,7 +280,7 @@ IOReturn RDNA4FB::mainRatesCall(const void*p2,void*p3){
    return kIOReturnSuccess;   // accepted stays 0
   }
   for(uint32_t i=0;i<q.count;++i)mainRows[i]=q.rows[i];
-  __atomic_store_n(&mainNowId,1u,__ATOMIC_RELEASE);__atomic_store_n(&mainNowMilliHz,q.rows[0].milliHz,__ATOMIC_RELEASE);
+  __atomic_store_n(&mainNowId,1u,__ATOMIC_RELEASE);__atomic_store_n(&mainNowMilliHz,q.rows[0].milliHz,__ATOMIC_RELEASE);setVblMilliHz(q.rows[0].milliHz);
   __atomic_store_n(&mainRowCount,q.count,__ATOMIC_RELEASE);
   o.accepted=1;
   char t[160];size_t at=0;t[0]=0;
@@ -299,7 +299,7 @@ IOReturn RDNA4FB::mainRatesCall(const void*p2,void*p3){
  if(q.op==n48mainrates::OpNow){
   if(!mainRow(q.now))return kIOReturnBadArgument;
   __atomic_store_n(&mainNowId,q.now,__ATOMIC_RELEASE);__atomic_store_n(&mainNowMilliHz,q.nowMilliHz,__ATOMIC_RELEASE);
-  if(q.nowMilliHz)__atomic_store_n(&dpPublishedMilliHz,q.nowMilliHz,__ATOMIC_RELEASE);
+  if(q.nowMilliHz){__atomic_store_n(&dpPublishedMilliHz,q.nowMilliHz,__ATOMIC_RELEASE);setVblMilliHz(q.nowMilliHz);}
   char t[64];snprintf(t,sizeof(t),"mode %u, %u.%03u Hz measured",(unsigned)q.now,(unsigned)(q.nowMilliHz/1000u),(unsigned)(q.nowMilliHz%1000u));
   setProperty("RDNA4,MainRateNow",t);
   FBLOG("main rates: the pipe scans %s",t);

@@ -489,8 +489,8 @@ public:
     // This ONLY tightens the captured snapshot, and never learns a new value.
     bool begin_vcn57(const Snapshot&s,const Lease&l) {
         if(l.token!=lease.token||l.generation!=lease.generation||l.epoch!=lease.epoch||
-           !activePlan.dcf750||!activePlan.noSecondary||activePlan.ownerMask!=11u||
-           !n48vcn57::steady(n48vcn57::did(s.dcfKHz),true)||
+           !activePlan.noSecondary||(activePlan.ownerMask!=11u&&activePlan.ownerMask!=9u)||
+           !n48vcn57::steady(n48vcn57::did(s.dcfKHz),activePlan.dcf750)||
            !accepts_retained_snapshot(s,n48vcn57::did(s.dcfKHz),false)||
            (held_dcf57()?s.dcfKHz!=held_dcf57():s.dcfKHz!=expected.dcfKHz))return false;
         __atomic_store_n(&vcn57DcfKHz,s.dcfKHz,__ATOMIC_RELEASE);return true;

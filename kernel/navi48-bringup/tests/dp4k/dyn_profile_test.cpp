@@ -406,6 +406,30 @@ int main() {
         CHECK(!cur_ok(650001u));
     }
 
+    // 8. VCN55 dp4k dynamic overlay timing extraction (htotal_m1, vtotal_m1, OTG0 VSTARTUP 0x1b85) across 120..170 Hz.
+    {
+        auto extract_vcn_timing = [](const dcn41_dp_dyn_overlay &ov, uint32_t &htM1, uint32_t &vtM1, uint32_t &vs) {
+            for (uint8_t i = 0u; i < ov.count; ++i) {
+                if (ov.entries[i].segment == 2u && ov.entries[i].offset == 0x1b85u) {
+                    htM1 = ov.htotal_m1; vtM1 = ov.vtotal_m1; vs = ov.entries[i].value & 0x3ffu;
+                    return ov.valid && vs != 0u;
+                }
+            }
+            return false;
+        };
+        for (const auto &c : cases) {
+            n48dml_out dml{};
+            CHECK(run_dml(*c.t, true, true, 10u, 3u, false, c.dispKhz, c.dppKhz, 448u, dml));
+            dcn41_dp_dyn_overlay ov{};
+            CHECK(dcn41_dp_dyn_build(c.t, &dml, 720000000u, 810000u, &ov, nullptr));
+            uint32_t eh = 0, ev = 0, es = 0;
+            CHECK(extract_vcn_timing(ov, eh, ev, es));
+            CHECK(eh == c.t->h_total - 1u && ev == c.t->v_total - 1u && es == dml.stream[0].vstartup_lines);
+        }
+        uint32_t eh170 = 0, ev170 = 0, es170 = 0;
+        CHECK(extract_vcn_timing(ov170, eh170, ev170, es170) && eh170 == 3999u && ev170 == 2204u && es170 > 0u);
+    }
+
     std::printf("dyn_profile_test: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
 }

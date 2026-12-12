@@ -6,7 +6,7 @@ namespace n48vcn56 {
 // A captured layout baseline is not a promise about PowerDownVcn. Keep these
 // two facts separate: the DP round requested 720, PMFW returned/read 750.
 constexpr uint32_t steadyDid(n48vcn55::Layout l) {
- return l==n48vcn55::Hdmi165?25u:l==n48vcn55::Pipe1Dp165?24u:0u;
+ return l==n48vcn55::Hdmi165?25u:(l==n48vcn55::Pipe1Dp165||l==n48vcn55::OneDisplay)?24u:0u;
 }
 constexpr bool known(uint32_t steady){return steady==24u||steady==25u;}
 constexpr bool did(uint32_t raw,uint32_t steady,bool window) {
@@ -21,9 +21,9 @@ inline bool khz(uint32_t k,uint32_t steady,bool window) {
 }
 constexpr bool powerCycleProven(n48vcn55::Layout l) {
 // VCN57-BEGIN
- // Reviewer contract: the owned hard/deep-sleep minimum stays held. DP165
- // qualifies BOTH policy steady states and re-captures after owned down.
- if(l==n48vcn55::Pipe1Dp165)return true;
+ // Reviewer contract: the owned hard/deep-sleep minimum stays held. DP165 and
+ // OneDisplay qualify BOTH policy steady states and re-capture after owned down.
+ if(l==n48vcn55::Pipe1Dp165||l==n48vcn55::OneDisplay)return true;
 // VCN57-END
  // No DP165 down capture or firmware contract guarantees the rounded DID24.
  // The existing owned DCF setter is Fresh/Pinning-only and requests 720 MHz;

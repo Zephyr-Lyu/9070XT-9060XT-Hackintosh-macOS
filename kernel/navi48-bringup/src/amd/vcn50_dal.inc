@@ -68,9 +68,12 @@ static bool vcn55Plan(const n48shared::Snapshot&s){
 // VCN55-END
 // VCN57-BEGIN
 static uint32_t gV57EntryDid=0,gV57LandedDid=0;
-static bool vcn57Dp(){return n48vcn50::mode2()&&n48dcn::vcn55Layout()==n48vcn55::Pipe1Dp165;}
+static bool vcn57Dp(){
+ const auto l=n48dcn::vcn55Layout();
+ return n48vcn50::mode2()&&(l==n48vcn55::Pipe1Dp165||l==n48vcn55::OneDisplay);
+}
 void vcn57Evidence(n48vcn50::Evidence&e){
- if(e.layout!=n48vcn55::Pipe1Dp165)return;
+ if(e.layout!=n48vcn55::Pipe1Dp165&&e.layout!=n48vcn55::OneDisplay)return;
  e.entryDid57=__atomic_load_n(&gV57EntryDid,__ATOMIC_ACQUIRE);
  e.landedDid57=__atomic_load_n(&gV57LandedDid,__ATOMIC_ACQUIRE);
  e.heldDid57=n48vcn57::did(gSharedClock.control.held_dcf57());
@@ -81,11 +84,11 @@ static bool vcn57Snapshot(n48shared::Snapshot&s,bool window){
 // VCN60-BEGIN
  if(vcn60Active())return vcn60Snapshot(s,window);
 // VCN60-END
- if(!vcn57Dp()||!vcn50ReadGuard(nullptr)||!gSharedClock.binding.plan.dcf750)return false;
+ if(!vcn57Dp()||!vcn50ReadGuard(nullptr))return false;
  n48shared::Registers io{nullptr,gSharedClock.binding.dcnSegment1,gV50Device->rmmioSize/4,vcn50ReadGuard,vcn50Read,nullptr};
  if(!(window?io.poweredSnapshot57(s):io.snapshot(s)))return false;
  const auto steady=n48vcn57::did(s.dcfKHz);
- return (window||n48vcn57::steady(steady,true))&&
+ return (window||n48vcn57::steady(steady,gSharedClock.binding.plan.dcf750))&&
   gSharedClock.control.accepts_retained_snapshot(s,steady?steady:24u,window)&&vcn55Plan(s)&&vcn50ReadGuard(nullptr);
 }
 static bool vcn57Clocks(bool window){

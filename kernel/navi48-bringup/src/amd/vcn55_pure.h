@@ -26,9 +26,21 @@ inline bool frames(uint32_t delta,uint32_t us,uint32_t hz){
 }
 // No DCF dependency: pipe 1 keeps exactly its retained physical DTO and DET.
 // The shared controller independently checks all four DTOs and enables.
+// 0.1.174: Tier 2 (navi48-dp4k=2) holds DPPCLK/DISPCLK at 750000 (DID 24), 782608 (DID 23), or 818181 kHz (DID 22, PMFW 1-step round-up).
+constexpr bool dppDidOk(uint32_t raw,bool tier2=false){
+ return raw==24u||raw==25u||(tier2&&(raw==22u||raw==23u));
+}
+constexpr bool legacyMainTiming(uint32_t liveHz,bool allowPairRates,uint32_t&eh,uint32_t&ev,uint32_t&es){
+ eh=liveHz==160u?3935u:(liveHz==144u||liveHz==120u)?3999u:0u;
+ ev=liveHz==160u?2229u:liveHz==144u?2219u:liveHz==120u?2286u:0u;
+ es=liveHz==160u?69u:liveHz==144u?59u:liveHz==120u?126u:0u;
+ return eh!=0u&&(liveHz==160u||allowPairRates);
+}
 inline bool pipe1Dto(uint32_t word,uint32_t reference){
  return reference==720000?(word==0xff00d5u||word==0xff00dcu):
-        reference==750000?(word==0xff00ccu||word==0xff00d4u):false;
+        reference==750000?(word==0xff00ccu||word==0xff00d4u):
+        reference==782608?(word==0xff00c4u||word==0xff00cbu||word==0xff00ebu||word==0xff00f5u):
+        reference==818181?(word==0xff00bcu||word==0xff00c2u||word==0xff00e1u||word==0xff00eau):false;
 }
 }
 // VCN55-END
