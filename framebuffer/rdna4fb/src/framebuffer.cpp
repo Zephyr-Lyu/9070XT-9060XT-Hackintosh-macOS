@@ -1779,55 +1779,44 @@ void RDNA4FB::dmubCursorTest() {
 	      regReadDmu(2, 0x0cf1));
 }
 
-void RDNA4FB::setDisplayPower(bool on) {
+void RDNA4FB::setDisplayPower(bool on, bool allowAux) {
 	// Invalidate an I2C request parked after STOP; never lock across IOSleep.
 	I2cPowerGuard powerGuard(dpProtocolLock, i2cPowerChanging, i2cPowerEpoch);
-	if (!displaySleepEnabled || on == displayPowerOn)
+	if (!displaySleepEnabled || on == displayPowerOn || !ipDiscovery.isValid() || !rmmio)
 		return;
-	if (!ipDiscovery.isValid() || !rmmio)
-		return;
-
-	// DP0 stream encoder — the boot pipe (dcn_4_1_0_offset.h, base_idx 2).
-	constexpr uint32_t kDpVidStreamCntl = 0x2122;
-	constexpr uint32_t kVidStreamEnable = 1u << 0;
-	// DPCD SET_POWER (native AUX address 0x600): D0 = 1, D3/sleep = 2.
-	constexpr uint32_t kDpcdSetPower = 0x600;
-
+	uint32_t streamReg = (on && displayPowerStreamReg) ? displayPowerStreamReg : 0u;
+	if (!streamReg) {
+		uint32_t beEn[rdna4dpms::kDpConnectors], beCntl[rdna4dpms::kDpConnectors];
+		for (uint32_t i = 0; i < rdna4dpms::kDpConnectors; ++i) {
+			beEn[i] = regReadDmu(2, rdna4dpms::kDigBeEn0 + i * rdna4dpms::kEncStride);
+			beCntl[i] = regReadDmu(2, rdna4dpms::kDigBeCntl0 + i * rdna4dpms::kEncStride);
+		}
+		streamReg = rdna4dpms::resolve_vid_stream_cntl(sinkAuxInst, sinkAuxValid, beEn, beCntl);
+	}
+	constexpr uint32_t kVidStreamEnable = rdna4dpms::kVidStreamEnable, kDpcdSetPower = 0x600;
 	auto sinkPower = [&](uint8_t state) -> bool {
-		if (!sinkAuxValid)
-			return false;
-		// A sink coming out of D3 may need a moment before it ACKs AUX
-		// (DP spec allows up to 1 ms; be generous).
+		if (!allowAux || !sinkAuxValid) return false;
 		for (int t = 0; t < 10; t++) {
 			uint8_t rb = 0;
-			int rc = auxTransaction(sinkAuxInst, kActDpWrite, kDpcdSetPower,
-			                        &state, 1, nullptr, 0, &rb);
-			if (rc == kReplyAck)
-				return true;
+			if (auxTransaction(sinkAuxInst, kActDpWrite, kDpcdSetPower, &state, 1, nullptr, 0, &rb) == kReplyAck) return true;
 			IOSleep(1);
 		}
 		return false;
 	};
-
-	uint32_t v = regReadDmu(2, kDpVidStreamCntl);
-	if (v == 0xFFFFFFFF) {
-		FBLOG("power: stream register unreadable, leaving display alone");
-		return;
-	}
-
+	uint32_t v = regReadDmu(2, streamReg);
+	if (v == 0xFFFFFFFF) { FBLOG("power: stream register 0x%04x unreadable, leaving display alone", streamReg); return; }
 	if (on) {
-		// Wake the sink first so it sees video the moment the stream returns.
 		bool acked = sinkPower(0x1);
-		regWriteDmu(2, kDpVidStreamCntl, v | kVidStreamEnable);
-		FBLOG("power: display on (sink D0 %s, stream 0x%08x -> 0x%08x)",
-		      acked ? "acked" : "no ack", v, regReadDmu(2, kDpVidStreamCntl));
+		regWriteDmu(2, streamReg, v | kVidStreamEnable);
+		displayPowerStreamReg = 0;
+		FBLOG("power: display on (reg 0x%04x, sink D0 %s, stream 0x%08x -> 0x%08x)",
+		      streamReg, acked ? "acked" : (allowAux ? "no ack" : "skipped"), v, regReadDmu(2, streamReg));
 	} else {
-		// Blank the stream, then let the sink drop to D3. The timing
-		// generator keeps running; only the video stream enable is touched.
-		regWriteDmu(2, kDpVidStreamCntl, v & ~kVidStreamEnable);
+		regWriteDmu(2, streamReg, v & ~kVidStreamEnable);
+		displayPowerStreamReg = streamReg;
 		bool acked = sinkPower(0x2);
-		FBLOG("power: display off (stream 0x%08x -> 0x%08x, sink D3 %s)",
-		      v, regReadDmu(2, kDpVidStreamCntl), acked ? "acked" : "no ack");
+		FBLOG("power: display off (reg 0x%04x, stream 0x%08x -> 0x%08x, sink D3 %s)",
+		      streamReg, v, regReadDmu(2, streamReg), acked ? "acked" : (allowAux ? "no ack" : "skipped"));
 	}
 	displayPowerOn = on;
 }
@@ -4035,10 +4024,17 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 			FBLOG("power: S3 RESUME boot: system sleep request: no hardware action here");
 		} else if (value >= 2) {
 			s3WasAsleep = false;
-			displayPowerOn = true;
+			displayPowerOn = true; displayPowerStreamReg = 0;
 			handleEvent(kIOFBNotifyDidPowerOn);
 			FBLOG("power: S3 RESUME boot: power-on after the system sleep: no hardware action here (the kernel driver lit the display); frame buffer marked powered");
 		}
+		return kIOReturnSuccess;
+	}
+	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) &&
+	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
+		if (attribute == kIOPowerStateAttribute) return super::setAttribute(attribute, value);
+		if (value >= 2) { setDisplayPower(true, false); handleEvent(kIOFBNotifyDidPowerOn); }
+		else { handleEvent(kIOFBNotifyWillPowerOff); setDisplayPower(false, false); }
 		return kIOReturnSuccess;
 	}
 	n48fbw::Admission admission(dpWriters);
@@ -4112,6 +4108,12 @@ IOReturn RDNA4FB::getAttributeForConnection(IOIndex connectIndex, IOSelect attri
 
 IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attribute,
                                                uintptr_t value) {
+	if (attribute == kConnectionPower && s3ResumeBoot && s3WasAsleep) return kIOReturnSuccess;
+	if (attribute == kConnectionPower &&
+	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
+		setDisplayPower(value != 0, false);
+		return kIOReturnSuccess;
+	}
 	n48fbw::Admission admission(dpWriters);
 	if (!admission) return kIOReturnBusy;
 	switch (attribute) {
