@@ -220,7 +220,7 @@ N48_SHARED void n48res230_wait(uint64_t s);
     - (int)responsibleProcess { return _respSet ? _respPid : (int)getpid(); } \
     - (void)setResponsibleProcess:(int)p { _respPid = p; _respSet = YES; } \
     - (NSUInteger)unfilteredResourceOptions { return [self resourceOptions]; } \
-    - (uint64_t)uniqueIdentifier { if (!_uid) _uid = atomic_fetch_add(&n48_uid_ctr, 1) + 1; return _uid; } \
+    - (uint64_t)uniqueIdentifier { uint64_t u_ = __atomic_load_n(&_uid, __ATOMIC_ACQUIRE); if (!u_) { uint64_t nu_ = atomic_fetch_add(&n48_uid_ctr, 1) + 1; if (__atomic_compare_exchange_n(&_uid, &u_, nu_, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) u_ = nu_; } return u_; } \
     - (uint64_t)gpuAddress { /* Metal 52: the Vulkan device address when this buffer was created for one (0 = fall through). */ { uint64_t a52_ = n48_m3_buffer_address(self); if (a52_) return n48_m4_status() == N48M4_ENABLED ? n48_m81_export_address(self,a52_) : a52_; } /* Metal 51: opt-in API argument addresses, with the exact old disabled fallback. */ if (n48_m4_status() == N48M4_ENABLED) return n48_m4_buffer_address(self); N48_ONCE("gpuAddress requested: no GPU virtual address is exported (argument buffers / pointers are not implemented); returning 0"); return 0; }
 // ---- defined in Navi48CoreDisplay.m
 struct N48H_s { _Atomic int on, ms; uint64_t held, held_sup, held_pres, hold_ns; };   // switch state (atomics); counters are written by the present queue under N48S.mu
