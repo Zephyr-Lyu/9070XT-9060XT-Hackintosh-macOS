@@ -148,6 +148,7 @@ constexpr uint32_t kArenaReserve = (kArenaBlocks * kMaxSessions) < 0xFFFFu ? kAr
 static_assert(kArenaReserve <= 0xFFFFu, "page-table block indices fit the uint16_t lists");
 struct Session {
     bool dpClosing; // one-way for this session; excludes ATTACH before legacy close/disarm
+    bool wsBlanked; // set once when a closing WindowServer session zeroes its retained scanout surfaces
     bool dpOwnerExported; // sticky before a coordinator receives this session's token; closes the owner-discovery/request race
     uint64_t dpDrainRequest, dpDrainSeq; // ACK-bound native-ring completion watermark
     bool dpDrainProven;                  // (C2c) the drain was seen retired OUTSIDE every recovery window (stays proven)
@@ -328,6 +329,7 @@ static uint32_t gStartupTraceSessions; // gCliLock; never reset on close/reopen
 // session and cleared by its close. Read by `hangtest`, which refuses on it by name.
 static volatile UInt32 gSessWs;
 static volatile UInt32 gSessWsEver;   // roadmap-4k160: sticky, a WindowServer session was EVER opened this boot
+static volatile UInt32 gWsClosing;    // 1 once an active WindowServer session enters close teardown; reset to 0 on next WS open
 // (review item A) this GPU's PCI BARs (the FULL sizes), latched once at start by n1c_latch_pci_bars. gBarsState: 0 = not latched, 1 = latched. Read without a lock after the acquire load.
 static PciBar gBars[kMaxPciBars];
 static uint32_t gNBars;
@@ -1145,7 +1147,7 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
         __atomic_store_n(&s->open, true, __ATOMIC_RELEASE);
         gSlotState[slot] = kSlotOpen;
         if (multi) __atomic_add_fetch(&gOpenFlag, 1u, __ATOMIC_SEQ_CST);
-        if (ws) { __atomic_store_n(&gSessWsEver, 1u, __ATOMIC_SEQ_CST); __atomic_store_n(&gSessWs, 1u, __ATOMIC_SEQ_CST); }   // 0.0.623 (G1) note, 0.0.627: set with the open itself
+        if (ws) { __atomic_store_n(&gWsClosing, 0u, __ATOMIC_SEQ_CST); __atomic_store_n(&gSessWsEver, 1u, __ATOMIC_SEQ_CST); __atomic_store_n(&gSessWs, 1u, __ATOMIC_SEQ_CST); }   // 0.0.623 (G1) note, 0.0.627: set with the open itself
         if (ws) __atomic_store_n(&gWsId, s->id, __ATOMIC_SEQ_CST);   // (G5) WindowServer is found by its session id, never by its slot
         if (out != nullptr) { out->slot = slot; out->id = s->id; }
         opened_log(s, cntl, win.mc);
@@ -1309,20 +1311,52 @@ static IOService *dp_pause_detach_untouched_close(Session *s) {
     bzero(&s->dpPause,sizeof s->dpPause);
     return provider; // caller drops this negotiation reference only after both locks are released
 }
+static void ws_zero_scanout_unlocked(const VRAMAllocation allocs[4]) {
+    if (!gCtx || !gCtx->dev || !gCtx->dev->bar0) return;
+    DeviceContext &dev = *gCtx->dev;
+    const uint64_t vramStart = gCtx->gmc.vram_start;
+    for (unsigned i = 0; i < 4u; ++i) {
+        const VRAMAllocation &a = allocs[i];
+        if (!a.size || a.gpu_va < vramStart) continue;
+        bool dup = false;
+        for (unsigned j = 0; j < i; ++j) if (allocs[j].gpu_va == a.gpu_va && allocs[j].size == a.size) { dup = true; break; }
+        if (dup) continue;
+        const uint64_t off = a.gpu_va - vramStart;
+        if (off <= dev.bar0Size && a.size <= dev.bar0Size - off) bar0_memset_vram(dev, off, 0, a.size);
+    }
+    n48dcn::zeroConsoleIfGraphical(vramStart);
+    amdgpu_hdp_flush(dev);
+}
 bool n1c_dp_pause_closing(const N1cRef &ref) {
     if (!n48native::dppath::close_needs_lock(dp_producer_enabled())) {
         // Unqualified protocol: nothing can ATTACH, so nothing can be held. Set the latch without taking a lock and return at once:
         // the WindowServer close then disarms the display pipe FIRST with no lock held, exactly as 0.0.672 (0.0.617 K1).
-        Session *g=sess_peek(ref); if (g) __atomic_store_n(&g->dpClosing,true,__ATOMIC_RELEASE);
+        Session *g=sess_peek(ref);
+        if (g) {
+            if (__atomic_load_n(&g->ws, __ATOMIC_ACQUIRE)) __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g->dpClosing,true,__ATOMIC_RELEASE);
+        }
         return false;
     }
     Session *s=sess_lock(ref,false); if (!s) return false;
     IOLockLock(gCliLock);
     s->dpClosing=true;
+    VRAMAllocation zeroAllocs[4]{};
+    bool doZero = false;
+    if (s->ws) {
+        __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
+        if (!s->wsBlanked) {
+            s->wsBlanked = true;
+            doZero = true;
+            for (unsigned i = 0; i < 3u; ++i) zeroAllocs[i] = s->dpFrames.allocation[i];
+            zeroAllocs[3] = s->dpSnapshot.allocation;
+        }
+    }
     IOService *provider=dp_pause_detach_untouched_close(s);
     const bool held=s->dpPause.attached != 0;
     if (held) dp_pause_retain(s,N48DP_F_CLOSED);
     IOLockUnlock(gCliLock); sess_unlock(s);
+    if (doZero) ws_zero_scanout_unlocked(zeroAllocs);
     if (provider) {
         N1C_LOG("DP120 untouched IDLE negotiation detached at close: slot %u id %u; legacy teardown permitted",ref.slot,ref.id);
         provider->release();
@@ -1430,12 +1464,24 @@ void n1c_close(const N1cRef &ref, const char *how) {
     DeviceContext &dev = *gCtx->dev;
     IOLockLock(gCliLock);
     s->dpClosing=true;
+    VRAMAllocation wsCloseAllocs[4]{};
+    bool wsDoZero = false;
+    if (s->ws) {
+        __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
+        if (!s->wsBlanked) {
+            s->wsBlanked = true;
+            wsDoZero = true;
+            for (unsigned i = 0; i < 3u; ++i) wsCloseAllocs[i] = s->dpFrames.allocation[i];
+            wsCloseAllocs[3] = s->dpSnapshot.allocation;
+        }
+    }
     IOService *dpProviderToRelease=dp_pause_detach_untouched_close(s); // also covers direct close callers
     // The console plane FIRST - before the own wait, before the HUNG decision, before anything is freed or leaked. 0.0.627 (G2): with the switch ON only the
     // session that holds the plane restores it (another client's close never takes WindowServer's plane away).
     if (!multi || __atomic_load_n(&gScanOwner, __ATOMIC_ACQUIRE) == s->id) { uint64_t tr[2]; scan_teardown(s, how, tr); if (multi && !s->dpPause.attached) __atomic_store_n(&gScanOwner, 0u, __ATOMIC_RELEASE); }
     if (!s->dpPause.attached) n48dcn::modeHoldSessionClosed(s->id);   // A row-120 hold owned by this session ends (or, HANDOFF, passes on) - AFTER the plane is back; atomic words only
     IOLockUnlock(gCliLock);
+    if (wsDoZero) ws_zero_scanout_unlocked(wsCloseAllocs);
     // pinLeak can survive RELEASE, or its BO record may already be gone after BoFree.
     for (uint32_t h = 1; h < N48N_MAX_BOS; ++h)
         if (s->boUsed[h] && s->bo[h].pinLeak) s->scanRetention.note_unverified();
@@ -3439,6 +3485,19 @@ IOReturn n1c_dp_frame_control(const N1cRef &ref,uint64_t op,const n48dpf_request
         if (v==n48late::kReady) break;
         IOSleep(1);
     }
+    if (!n1c_ws_active() || n48dcn::dpHdrPendingSdrWhilePq(in->slot, (in->reserved0 & 1u) != 0u)) {
+        s = sess_lock(ref, true);
+        if (!s) return kIOReturnNotReady;
+        IOLockLock(gCliLock);
+        if (dp_frame_token(s, *in) && s->dpFrames.busy && s->dpFrames.busyTicket == in->ticket && s->dpFrames.holdToken == lease) {
+            s->dpFrames.busy = false;
+            s->dpFrames.busyTicket = 0;
+        }
+        dp_frame_reply(s, out);
+        IOLockUnlock(gCliLock);
+        sess_unlock(s);
+        return kIOReturnTimeout;
+    }
     Navi48DpSnapshotCopyReport proof{};
     const uint64_t copyDeadline=now_ns()+n48late::kCopyBudgetNs;   // The copy's own deadline, from now
     const bool copied=navi48_dp_frame_copy(source,dest,15360ull*2160u,nonce,copyDeadline,&proof);
@@ -3722,6 +3781,7 @@ IOReturn n1c_g5_stat(uint64_t *o) {
     return kIOReturnSuccess;
 }
 bool n1c_ws_is_open() { return __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u; }
+bool n1c_ws_active() { return n1c_ws_is_open() && __atomic_load_n(&gWsClosing, __ATOMIC_ACQUIRE) == 0u; }
 bool n1c_ws_ever_opened() { return __atomic_load_n(&gSessWsEver, __ATOMIC_SEQ_CST) != 0u; }   // roadmap-4k160: sticky   // 0.0.641: a WindowServer session is open (the open policy's alreadyOpen input with apps ON)
 // The non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..128; default 64), read once.
 static volatile UInt32 gAppVisLatch;   // 0 = unread, 1 = latched

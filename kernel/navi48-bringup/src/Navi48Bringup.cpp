@@ -1057,7 +1057,7 @@ static void n48_pme_describe(IOPCIDevice *pci, char *text, size_t bytes) {
 	if (bytes) text[0] = 0;
 	for (unsigned i = 0; i < n && used + 40 < bytes; i++) {
 		UInt8 off = 0;
-		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || off < 0x40) {
+		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || !n48xhci::pm_cap_off_valid(off)) {
 			used += static_cast<size_t>(snprintf(text + used, bytes - used, "%s%s no-PM", i ? "; " : "", t[i]->getName())); continue;
 		}
 		const unsigned cs = t[i]->configRead16(static_cast<UInt8>(off + 4));
@@ -1070,7 +1070,7 @@ static unsigned n48_pme_off(IOPCIDevice *pci) {
 	IOPCIDevice *t[8] = {}; const unsigned n = n48_pme_targets(pci, t); unsigned changed = 0;
 	for (unsigned i = 0; i < n; i++) {
 		UInt8 off = 0;
-		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || off < 0x40) continue;
+		if (!t[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) || !n48xhci::pm_cap_off_valid(off)) continue;
 		const UInt16 cs = t[i]->configRead16(static_cast<UInt8>(off + 4));
 		if (cs == 0xFFFFu || !(cs & 0x8100u)) continue;
 		// PME_En off, PME_Status cleared (RW1C), power state and the rest unchanged; the VIRTUAL write (see n48_pcie_aspm_off)
@@ -1080,11 +1080,11 @@ static unsigned n48_pme_off(IOPCIDevice *pci) {
 	return changed;
 }
 // At power off / restart the SMU unload (DisableAllSmuFeatures + PrepareMp1ForUnload) or the final reset ran while the
-// displays still scanned out video memory: memory refresh / clocks went away under a live scanout and the monitor showed decaying
-// garbage (white with dots, blue blocks) until the power went. Now every pipe's pattern generator shows solid black first (the
-// same DPG writes the cold light uses: colours 0, DPG_CONTROL DPG_EN=1 + DPG_MODE 4), waited for at most 50 ms (DPG_STATUS pending
-// clears at the next frame). Nothing else of the display is changed. navi48-offblank=0 turns it off.
-void Navi48Bringup::shutdownBlank(const char *why) {
+// displays still scanned out video memory: memory refresh / clocks went away under a live scanout (and on 4K DSC / HDR monitors,
+// DPG black under active DSC/HDR packets caused two link-loss garbage flashes before dark). Blank DP streams cleanly at VBLANK,
+// disable DSC/PPS/HDR packets and DP PHY transmitters first (n48dcn::shutdownBlankDisplays), falling back to DPG solid black if
+// the display layer was never armed. navi48-offblank=0 turns it off.
+void Navi48Bringup::shutdownBlank(const char *why, bool powerOff) {
 	uint32_t expected = 0u;
 	if (!__atomic_compare_exchange_n(&shutdownBlankDone, &expected, 1u, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
 	uint32_t on = 1u; PE_parse_boot_argn("navi48-offblank", &on, sizeof on);
@@ -1093,6 +1093,7 @@ void Navi48Bringup::shutdownBlank(const char *why) {
 		N48LOG("shutdown-blank (%s): skipped (registers not mapped or fenced)", why);
 		return;
 	}
+	if (n48dcn::shutdownBlankDisplays(why, powerOff)) return;
 	constexpr uint32_t kSeg2 = 0x34c0u, kDpg0 = 0x1854u, kDpgStride = 0x5au;   // DPGn_DPG_CONTROL; COLOUR_R/G/B +3/+4/+5, STATUS +7
 	uint32_t ctlBefore[4] = {}, live = 0u;
 	for (uint32_t n = 0; n < 4u; n++) {
@@ -1170,119 +1171,23 @@ bool Navi48Bringup::bootArgsLineHas(const char *name) {
 	return n48_boot_argn_real(name, &v, sizeof(v));
 }
 
-// ---- 0.0.990: the CPU xHCI controllers at power off -----------------------------------------------------------------------------
-OSDefineMetaClassAndStructors(N48ShutdownTail, IOService)
-IOReturn N48ShutdownTail::setPowerState(unsigned long, IOService *) { return kIOPMAckImplied; }
-void N48ShutdownTail::systemWillShutdown(IOOptionBits specifier) {
-	if (specifier == kIOMessageSystemWillPowerOff && owner) owner->usbQuiesce(0u);
-	IOService::systemWillShutdown(specifier);      // acknowledges
-}
-static bool n48_is_cpu_xhci(IOPCIDevice *d) {
-	const uint32_t id = d->configRead32(0);
-	// + the chipset's controller 1022:43ef (XH00, the front panel ports). Since the system sleep is on, macOS arms it as a wake source
-	// for every sleep (the S3 wakes report "DriverReason:XH00"); after a sleep its port wake bits stayed armed into a Shut Down and the
-	// board powered straight back on (30 Nov 2026 16:37 -> OpenCore 16:38). The same neutral stop as the CPU controllers'.
-	return (id & 0xFFFFu) == 0x1022u && ((id >> 16) == 0x15b6u || (id >> 16) == 0x15b7u || (id >> 16) == 0x15b8u || (id >> 16) == 0x43efu);
-}
-static unsigned n48_pme_clear_one(IOPCIDevice *d) {
-	UInt8 off = 0;
-	if (!d || !d->findPCICapability(kIOPCIPowerManagementCapability, &off) || off < 0x40) return 0;
-	const UInt16 cs = d->configRead16(static_cast<UInt8>(off + 4));
-	if (cs == 0xFFFFu || !(cs & 0x8100u)) return 0;
-	d->configWrite16(d->space, static_cast<UInt8>(off + 4), static_cast<UInt16>((cs & ~0x0100u) | 0x8000u));
-	return 1;
-}
-void Navi48Bringup::armUsbQuiesce() {
-	uint32_t on = 1u; PE_parse_boot_argn("navi48-usbquiesce", &on, sizeof on);
-	if (!on) { setProperty("Navi48,UsbQuiesce", "off (navi48-usbquiesce=0)"); return; }
-	if (OSIterator *it = IOService::getMatchingServices(IOService::serviceMatching("IOPCIDevice"))) {
-		while (OSObject *o = it->getNextObject()) {
-			IOPCIDevice *d = OSDynamicCast(IOPCIDevice, o);
-			if (!d || usbCount >= 4u || !n48_is_cpu_xhci(d)) continue;
-			d->retain(); usbHc[usbCount] = d;
-			usbMap[usbCount] = d->mapDeviceMemoryWithIndex(0);      // BAR0: the xHCI registers (nullptr: only PME is handled)
-			usbCount++;
-		}
-		it->release();
-	}
-	char text[256]; size_t used = 0; text[0] = 0;
-	for (unsigned i = 0; i < usbCount && used + 48 < sizeof text; i++) {
-		UInt8 off = 0; unsigned cs = 0xFFFFu;
-		if (usbHc[i]->findPCICapability(kIOPCIPowerManagementCapability, &off) && off >= 0x40) cs = usbHc[i]->configRead16(static_cast<UInt8>(off + 4));
-		used += static_cast<size_t>(snprintf(text + used, sizeof text - used, "%s%s %04x PMCSR %#06x%s", i ? "; " : "", usbHc[i]->getName(),
-		                                     usbHc[i]->configRead32(0) >> 16, cs, usbMap[i] ? "" : " (no BAR map)"));
-	}
-	// The tail: IOPMrootDomain::notifySystemShutdown notifies the power tree one depth at a time, DEEPEST first. AppleUSBXHCIPCI sits
-	// under PCI0 / GP17 / GP19; a node joined directly under the root domain (depth 1) is told after it. (x86: the platform halt
-	// actions, IOCPURunPlatformHaltRestartActions, are never run - checked in this kernel: no caller.)
-	if (usbCount) {
-		N48ShutdownTail *t = OSTypeAlloc(N48ShutdownTail);
-		if (t && t->init()) {
-			t->owner = this;
-			if (t->attach(this)) {
-				t->PMinit();
-				getPMRootDomain()->joinPMtree(t);
-				static IOPMPowerState states[2] = {
-					{ kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-					{ kIOPMPowerStateVersion1, kIOPMPowerOn, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0 } };
-				t->registerPowerDriver(t, states, 2);
-				usbTail = t;
-			} else t->release();
-		} else if (t) t->release();
-	}
-	setProperty("Navi48,UsbQuiesce", usbCount ? text : "no CPU xHCI controller found");
-	N48LOG("usb-quiesce: armed for %u CPU xHCI controller(s)%s: %s", usbCount, usbTail ? "" : " - NO shutdown tail", usbCount ? text : "-");
-	if (usbCount && !usbTail) setProperty("Navi48,UsbQuiesce", "NOT armed: the shutdown tail could not join the power tree");
-}
-void Navi48Bringup::usbQuiesce(uint32_t peType) {
-	if (peType != 0u && peType != 3u) return;      // kPEHaltCPU / kPEUPSDelayHaltCPU only: a restart is left as it was
-	unsigned ports = 0, halted = 0, pme = 0;
-	for (unsigned i = 0; i < usbCount; i++) {
-		IOPCIDevice *d = usbHc[i];
-		if (!d) continue;
-		volatile uint8_t *base = usbMap[i] ? reinterpret_cast<volatile uint8_t *>(usbMap[i]->getVirtualAddress()) : nullptr;
-		const IOByteCount len = usbMap[i] ? usbMap[i]->getLength() : 0;
-		const uint16_t cmdReg = d->configRead16(kIOPCIConfigCommand);
-		if (base && len >= 0x100 && (cmdReg & 0x2u)) {      // memory space on
-			const uint32_t cap0 = *reinterpret_cast<volatile uint32_t *>(base);
-			const uint32_t hcs1 = *reinterpret_cast<volatile uint32_t *>(base + 4);
-			const uint32_t capLen = cap0 & 0xFFu, maxPorts = hcs1 >> 24;
-			if (cap0 != 0xFFFFFFFFu && capLen >= 0x20u && capLen + 0x400u + 0x10u * maxPorts <= len) {
-				volatile uint32_t *op = reinterpret_cast<volatile uint32_t *>(base + capLen);
-				for (uint32_t p = 0; p < maxPorts; p++) {      // PORTSC: wake on connect / disconnect / over-current off (sticky bits)
-					volatile uint32_t *portsc = op + (0x400u + 0x10u * p) / 4u;
-					const uint32_t v = *portsc;
-					if (v == 0xFFFFFFFFu) continue;
-					// xhci_port_state_to_neutral: read-only + RWS bits only (no RW1C / PED write-1), then WCE/WDE/WOE (25..27) cleared
-					const uint32_t neutral = (v & (0x1u | 0x8u | 0x3C00u)) | (v & (0x1E0u | 0x200u | 0xC000u | 0x0E000000u));
-					if (v & 0x0E000000u) { *portsc = neutral & ~0x0E000000u; ports++; }
-				}
-				uint32_t cmd = op[0];
-				if (cmd & 0x1u) {      // USBCMD.RS: stop the controller, wait for USBSTS.HCH (<= 32 ms)
-					op[0] = cmd & ~0x1u;
-					for (unsigned t = 0; t < 320u && !(op[1] & 0x1u); t++) IODelay(100);
-					halted++;
-				}
-				op[0] = op[0] & ~0x4u;      // USBCMD.INTE off
-			}
-		}
-		pme += n48_pme_clear_one(d);
-		for (IORegistryEntry *e = d->getParentEntry(gIOServicePlane); e; e = e->getParentEntry(gIOServicePlane))
-			if (IOPCIDevice *rp = OSDynamicCast(IOPCIDevice, e)) { pme += n48_pme_clear_one(rp); break; }      // its root port (GP17 / GP19)
-	}
-	N48LOG("usb-quiesce: power off: %u controller(s), %u port(s) had wake bits, %u halted, %u PME enable(s) cleared", usbCount, ports, halted, pme);
-}
+#include "Navi48BringupUsbQuiesce.inc"
+
 IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 message, IOService *, void *, vm_size_t) {
 	auto *self = static_cast<Navi48Bringup *>(target);
 	// At POWER OFF the reset is not sent any more (unless navi48-final-reset=2). The card loses its power there, so the
 	// next start finds it in its power-on state anyway; and on the RX 9070 XT of 20 Nov 2026 a "Shut Down" from the desktop ended in
 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
-	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart) self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart");
+	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart)
+		self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart", message == kIOMessageSystemWillPowerOff);
 	if (message == kIOMessageSystemWillPowerOff) {
 		self->powerOffQuiesce();
 		if (self->finalResetOn >= 2u) self->finalReset("power off");
 		else N48LOG("final-reset: not sent at power off (the card loses its power; navi48-final-reset=2 sends it there too)");
+		// Normal path runs usbQuiesce(0u) in N48ShutdownTail::systemWillShutdown (PMHaltWorker),
+		// AFTER AppleUSBHostController::systemWillShutdown; only fall back here if usbTail failed to attach.
+		if (!self->usbTail) self->usbQuiesce(0u);
 	} else if (message == kIOMessageSystemWillRestart) self->finalReset("restart");
 	else if (message == kIOMessageSystemHasPoweredOn && self->writeCombineOn) {   // XNU rewrote the PAT when the CPUs came back
 		const uint32_t changed = n48wc::apply();
@@ -2893,6 +2798,9 @@ void Navi48Bringup::stop(IOService *provider) {
 	if (bar2Map) { bar2Map->release(); bar2Map = nullptr; dev.bar2 = nullptr; dev.bar2Size = 0; }
 	unmapVramAperture();
 	unmapRegisters();
+	if (finalResetTestCall) { thread_call_cancel_wait(finalResetTestCall); thread_call_free(finalResetTestCall); finalResetTestCall = nullptr; }
+	if (finalResetNotifier) { finalResetNotifier->remove(); finalResetNotifier = nullptr; }
+	disarmUsbQuiesce();
 	super::stop(provider);
 	if (hdmiLifetimeHeld) {
 		hdmiLifetimeHeld = false;
@@ -2903,6 +2811,9 @@ void Navi48Bringup::stop(IOService *provider) {
 }
 
 void Navi48Bringup::free() {
+	if (finalResetTestCall) { thread_call_cancel_wait(finalResetTestCall); thread_call_free(finalResetTestCall); finalResetTestCall = nullptr; }
+	if (finalResetNotifier) { finalResetNotifier->remove(); finalResetNotifier = nullptr; }
+	disarmUsbQuiesce();
 	// thread_call_free is documented safe from its own running callback.
 	// Lifetime hold prevents free while the HDMI worker still needs recovery.
 	if (hdmiTerminationCall) { thread_call_free(hdmiTerminationCall); hdmiTerminationCall = nullptr; }

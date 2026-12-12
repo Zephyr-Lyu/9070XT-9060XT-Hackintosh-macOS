@@ -66,6 +66,7 @@ TESTS=(
   "tests/vcn_idle_test.cpp|"
   "tests/vcn_recover_test.cpp|"
   "tests/ws_hifirst_test.cpp|"
+  "tests/xhci_quiesce_test.cpp|"
   "tests/shadow_token_test.cpp|"
   "tests/appident_test.cpp|"
   "tests/wsreserve_test.cpp|"

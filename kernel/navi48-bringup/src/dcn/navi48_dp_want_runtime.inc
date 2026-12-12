@@ -238,6 +238,7 @@ static bool hdrInsideVideoHold(){
 static void dpHdrTick(bool transition){
  if(__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||!gDcn.dev||!gDcn.armed)return;
  if(amdgpu::native_s1b_state().gate!=n48native::kGateOn)return;              // native boots only (the DP stream is ours there)
+ if(amdgpu::n1c_ws_ever_opened()&&!amdgpu::n1c_ws_active())return;           // freeze HDR/VSC SDP state once WindowServer starts closing
  n48dphdr::State s{};const bool have=dpHdrQuery(&s);
  const bool wanted=have&&s.wanted==1u;
  dcn41_dp_hdr_state hw{};
@@ -595,4 +596,24 @@ void s3CursorTrace(const char*when){dpCursorDmubTrace(when);dp2CursorTrace(when)
 void dpWantClose(){
  __atomic_store_n(&gDpWantClosing,1u,__ATOMIC_RELEASE);
  if(gDpWantCall)(void)thread_call_cancel_wait(gDpWantCall);
+}
+bool dpHdrPendingSdrWhilePq(uint32_t slot,bool flag10){
+ if(!gDcn.dev||!gDcn.armed||__atomic_load_n(&gHdrDead,__ATOMIC_ACQUIRE)||gHdrSdrUntil!=0ull)return false;
+ if(gHdrOns<=gHdrOffs)return false;
+ const bool slot10=flag10||(slot<3u&&gScanSlotFmt[slot]==10u);
+ if(slot10&&!__atomic_load_n(&gScanFmtDead,__ATOMIC_ACQUIRE))return false;
+ dcn41_dp_hdr_state hw{};
+ if(dcn41_dp_hdr_read(&kHdrIo,&hw)!=0||!hw.gsp3_on||n48dphdr::is_sdr_notice(gHdrSdp))return false;
+ n48dphdr::State st{};
+ if(!dpHdrQuery(&st)||st.wanted!=0u||st.changedAtNs==0ull)return false;
+ const uint64_t now=::now_ns();
+ return now>=st.changedAtNs&&(now-st.changedAtNs)<750000000ull;
+}
+void zeroConsoleIfGraphical(uint64_t vramStart){
+ if(!gDcn.dev||!gDcn.dev->bar0||!gScan.haveConsole||!gScan.consoleBytes||gScan.consoleMc<vramStart)return;
+ char vbuf[8]{};
+ if(PE_parse_boot_argn("-v",vbuf,sizeof(vbuf)))return;
+ const uint64_t off=gScan.consoleMc-vramStart;
+ if(off<=gDcn.dev->bar0Size&&gScan.consoleBytes<=gDcn.dev->bar0Size-off)
+  amdgpu::bar0_memset_vram(*gDcn.dev,off,0,gScan.consoleBytes);
 }
