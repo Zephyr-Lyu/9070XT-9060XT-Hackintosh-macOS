@@ -243,10 +243,13 @@ IOReturn IOAccelNavi48NativeClient::externalMethod(uint32_t selector, IOExternal
             snprintf(line,sizeof line,"VCN55 selector=%u rc=%08x reason=%u flags=%x session=%u (%s)",
                      selector,unsigned(rc),reply.reason,reply.flags,r.id,n48vcnrt::name(n48vcnrt::Code(reply.reason)));
             owner->setProperty("Navi48,VCNServiceLastReply",line);
+            if(selector==N48V_CREATE||selector==N48V_DESTROY){char table[512];strlcpy(table,n48vcn48::sessionTable(),sizeof table);owner->setProperty("Navi48,VCNSessions",table);}   // 0.1.171
             return rc; // preserve native failure semantics and ABI size
         }
 // VCN55-END
-		return n48vcn48::native(*owner,r,selector,args->structureInput,handle,static_cast<n48v_reply*>(args->structureOutput));
+		const IOReturn vrc=n48vcn48::native(*owner,r,selector,args->structureInput,handle,static_cast<n48v_reply*>(args->structureOutput));
+		if(selector==N48V_CREATE||selector==N48V_DESTROY){char table[512];strlcpy(table,n48vcn48::sessionTable(),sizeof table);owner->setProperty("Navi48,VCNSessions",table);}   // 0.1.171: ioreg, no sudo
+		return vrc;
 	}
 // VCN48-END
 	// (G6) a client attached to the accelerator reaches the APP selector set (0, 1, 3..8, 21) ONLY, whatever its role: 19 / 20 (the Metal nub publish / withdraw) would terminate its own provider, ReadRegs and the

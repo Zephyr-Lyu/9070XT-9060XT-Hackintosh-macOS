@@ -118,7 +118,7 @@ static IOReturn serviceCall(IOService&s,amdgpu::BringupContext&ctx,const uint8_t
  serviceDrain();Code c=Code::Ok;
  if(__atomic_load_n(&closing,__ATOMIC_ACQUIRE))c=Code::Closing;
  else if(state.quarantined&&op!=N48V_STATUS)c=Code::Quarantined;
- else if(op==N48V_CREATE&&n48vcn48::active()>=n48vcn48::kDecodeSlots)c=Code::Resources;
+ else if(op==N48V_CREATE&&n48vcn48::active()>=n48vcn48::kDecodeSlots){n48vcn48::slotsFull(*static_cast<const n48v_create*>(in));c=Code::Resources;}   // 0.1.171: was silent
  else {
   if((op==N48V_CREATE||(op==N48V_DECODE&&n48vcn48::replayPending()))&&!state.powered){   // VCNYIELD: a replay powers up too
    // v5: a refused replay power-up is retried with a backoff (0.5 s doubling to 8 s); in between the pictures fail at once

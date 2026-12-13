@@ -4,6 +4,12 @@
 
 ## Known issues
 
+- **0.1.10: DaVinci Resolve and more than 8 videos.** Resolve opens one hardware decoder for each clip of the timeline as soon as a
+  project opens. The card's video engine takes 8 at a time; the ones over 8 are decoded by the CPU (seen on the test Mac: 23 refused
+  on one project). A 5K / 8K HEVC clip among them can stutter or freeze in playback. Ways round it until the driver shares its 8
+  sessions among more decoders: Optimized Media or proxies for the 5K / 8K clips, or fewer clips per timeline. The live sessions:
+  `ioreg -r -c Navi48Bringup -d 1 | grep VCNSessions`.
+
 - **0.1.6: `navi48-dp4k` (120 Hz and more on other 4K DisplayPort monitors) has not run on the project's test Mac.** It is off by
   default. Its author ran it on one monitor (a P275MV MAX, 4K at 170 Hz); the test Mac's monitor is the reference kind, where the
   switch does nothing. While it is active there is no system sleep (the display's own sleep works). When the monitor starts below

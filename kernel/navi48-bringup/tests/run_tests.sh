@@ -75,6 +75,7 @@ TESTS=(
   "tests/mainhdmi/mainhdmi_test.cpp|"
   "tests/ports/ports_test.cpp|"
   "tests/s986/sessions986_test.cpp|"
+  "tests/hevc8k/hevc8k_test.cpp|"
   "tests/uni/fan_test.cpp|"
   "tests/uni/fan_generic_test.cpp|"
   "tests/uni/card_profile_test.cpp|src/amd/card_profile.cpp src/amd/fw_table.cpp"

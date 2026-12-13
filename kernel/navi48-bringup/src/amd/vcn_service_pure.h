@@ -9,12 +9,24 @@ namespace n48vcn48 {
 // device-only pool had no room) keeps the old 512 MiB bound of its own.
 // 8 session slots (was 4) and a 4 GiB total (was 2 GiB: one 4K HEVC 8-bit session takes ~240 MiB, Main10 up to 430 MiB);
 // the CPU-visible bound stays 512 MiB. Only slots 0..kSysSlots-1 get the system-memory picture view (GART space is a bump
-// allocator of 256 MiB that is never returned: 4 x 40 MiB as before); a decoder in a later slot keeps the BO output path.
+// allocator that is never returned). 0.1.171: every slot (was 4): a decoder in slots 4..7 had only the BO output path, the CPU
+// reading the picture out of VRAM (~1 s for a 4K Main10 picture: Resolve, 12 Dec 2026, froze on 4K once it held more than four
+// decoders). 8 x 40 MiB of windows leave the surface arena ~150 MiB of the 512 MiB GART (arenaWant) instead of 256.
 constexpr uint64_t Budget=4096ull*1024*1024,VisibleBudget=512ull*1024*1024;
-constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=4u;
+constexpr unsigned kDecodeSlots=N48V_MAX_SESSIONS,kSysSlots=kDecodeSlots;
 static_assert(kDecodeSlots>=kSysSlots&&kDecodeSlots<=16u,"decoder session slots");
 constexpr uint32_t align(uint32_t n,uint32_t a){return (n+a-1)&~(a-1);}
+// 0.1.170: the largest HEVC picture, and the picture part of a session's system-memory view (the backend's SysBytes).
+constexpr uint32_t kHevcMaxW=8192u,kHevcMaxH=4352u;
+constexpr uint64_t kViewPictureBytes=32ull<<20;
 inline bool span(uint64_t at,uint64_t n,uint64_t cap){return at<=cap&&n<=cap-at;}
+// 0.1.171: the surface arena's size, reserved once from the bump GART: what is left after `used` and `keep` (the unbound slots' windows
+// and 16 MiB), in whole MiB, at most 256 MiB; under 64 MiB there is no arena (0). Was a power of two (256, 128 or 64).
+inline uint64_t arenaWant(uint64_t size,uint64_t used,uint64_t keep){
+ if(used>size||size-used<keep)return 0;
+ uint64_t a=(size-used-keep)&~((1ull<<20)-1);if(a>(256ull<<20))a=256ull<<20;
+ return a>=(64ull<<20)?a:0;
+}
 struct Layout {uint32_t codedW,codedH,pitch,chroma,output,dpbPitch,dpbUV,dpbH,dpb,hw,context,enc/* REVIEW 955: an encoder session */,msg/* 0.1.91: message arena bytes, 0 = 4096 */;};
 // REVIEW 955: encoder sessions (vcn_service_enc_pure.h).
 inline bool enc264(const n48v_create&c){return c.codec==N48V_CODEC_H264_ENC;}
@@ -72,7 +84,9 @@ inline bool createValid(const n48v_create&c){
  if(c.codec==N48V_CODEC_AV1)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
     (c.profile==0||c.profile==2)&&!c.level&&c.max_dpb==N48V_AV1_SLOTS;
  // REVIEW 941
- if(c.codec==N48V_CODEC_HEVC)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=4096&&c.height>=16&&c.height<=2304&&!((c.width|c.height)&1)&&
+ // 0.1.170: HEVC up to 8192x4352 (VCN 5.0's HEVC limit: upstream amdgpu vcn_v5_0_0 codec table). A picture larger than the view (huge())
+ // has no picture in the view: only N48V_OUT_SURFACE into a cached surface with its own GART range (N48V_FLAG_HUGE).
+ if(c.codec==N48V_CODEC_HEVC)return c.version==1&&!c.reserved&&c.width>=16&&c.width<=kHevcMaxW&&c.height>=16&&c.height<=kHevcMaxH&&!((c.width|c.height)&1)&&
     (c.profile==1||c.profile==2/* REVIEW 942: Main10 */)&&!c.level&&c.max_dpb>=2&&c.max_dpb<=17;
  if(c.version!=1||c.codec!=1||c.reserved||c.width<16||c.width>4096||c.height<16||c.height>2304||((c.width|c.height)&1)||
     (c.profile!=66&&c.profile!=77&&c.profile!=100)||!c.max_dpb||c.max_dpb>17)return false;
@@ -186,6 +200,12 @@ struct Session {
 };
 // N48V_OUT_SURFACE. The rows the decoder may write: the picture height rounded to 16 (Mesa's VCN target surfaces).
 constexpr uint64_t kSurfaceMaxBytes=32ull<<20;   // the session's GART window (SysBytes)
+// 0.1.170: a session larger than 4096x2304 (the bound of every earlier kernel), or whose picture does not fit the view (8K HEVC: ~100 MiB
+// of P010; a 5120x2160 P010 surface already reaches past the 32 MiB window). Its surfaces never use the window: each gets its own range
+// of the surface arena, at most kSurfaceHugeMaxBytes (8192x4352 P010 reaches ~104 MiB; 0.1.171: the arena is ~150 MiB, so one at a time).
+constexpr uint64_t kSurfaceHugeMaxBytes=124ull<<20;
+inline bool huge(const n48v_create&c){return createValid(c)&&!enc(c)&&(c.width>4096u||c.height>2304u||layout(c).output>kViewPictureBytes);}
+inline uint64_t surfaceCap(const n48v_create&c){return huge(c)?kSurfaceHugeMaxBytes:kSurfaceMaxBytes;}
 // output_offset is the luma plane's address and need not be page-aligned: the wired range starts at its page.
 inline uint32_t surfaceLumaOff(const n48v_decode&d){return uint32_t(d.output_offset&4095ull);}
 inline uint64_t surfaceBytes(const n48v_create&c,const n48v_decode&d){
@@ -204,14 +224,15 @@ inline uint64_t surfaceReach(const n48v_create&c,const n48v_decode&d){
 inline uint64_t surfaceMargin(const n48v_decode&d){return uint64_t(d.output_pitch)*96ull;}
 // The shape native() can check with the height alone (it has no session config): alignment to 16, the second plane after the
 // first one's rows, the reach inside the window.
-inline bool surfaceShape(uint32_t height,const n48v_decode&d){
+inline bool surfaceShape(uint32_t height,const n48v_decode&d,uint64_t cap=kSurfaceMaxBytes){
  n48v_create c{};c.height=height;
  return height&&d.output_offset>=4096ull&&!(d.output_offset&15ull)&&d.output_offset<0x00007fffffe00000ull&&
   d.output_pitch&&d.output_pitch<=16384u&&!(d.output_pitch&15u)&&!(d.output_chroma_offset&15u)&&
-  uint64_t(d.output_chroma_offset)>=uint64_t(d.output_pitch)*align(height,16)&&surfaceReach(c,d)<=kSurfaceMaxBytes;
+  uint64_t(d.output_chroma_offset)>=uint64_t(d.output_pitch)*align(height,16)&&surfaceReach(c,d)<=cap;
 }
 inline bool surfaceValid(const n48v_create&c,const n48v_decode&d){
- return (d.reserved&1u)&&d.output_pitch>=rowBytes(c)&&surfaceShape(c.height,d)&&surfaceBytes(c,d)+surfaceMargin(d)<=kSurfaceMaxBytes;
+ const uint64_t cap=surfaceCap(c);
+ return (d.reserved&1u)&&d.output_pitch>=rowBytes(c)&&surfaceShape(c.height,d,cap)&&surfaceBytes(c,d)+surfaceMargin(d)<=cap;
 }
 inline bool outputOrSurfaceValid(const n48v_create&c,const n48v_decode&d,uint64_t cap);
 inline bool outputValid(const n48v_create&c,const n48v_decode&d,uint64_t cap){

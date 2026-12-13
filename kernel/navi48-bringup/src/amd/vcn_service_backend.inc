@@ -51,6 +51,7 @@ static bool stop(amdgpu::BringupContext&ctx,n48vcnrt::Report&r){
 // bound into GART once (the range is never returned: the buffer is kept and reused by the slot's later sessions, zeroed
 // at each CREATE); the caller's read-only view is created at CREATE and removed with the session.
 static const uint64_t SysBytes=32ull<<20;   // REVIEW 942: was 16 MiB; a 3840x2160 P010 picture is 25 MiB
+static_assert(SysBytes==kViewPictureBytes,"the view's picture part (vcn_service_pure.h)");
 // REVIEW 942: where the caller's bitstream tail sits in the view: after 16 MiB for a picture that fits there (every session of
 // the earlier kernels and bridges), after 32 MiB for a larger picture (flag N48V_FLAG_BIG_VIEW). The buffer always has both.
 static uint64_t inOffset(const Layout&l){return l.output>N48V_IN_OFFSET?uint64_t(N48V_IN_OFFSET_BIG):uint64_t(N48V_IN_OFFSET);}
@@ -111,7 +112,8 @@ static bool sysBind(amdgpu::BringupContext&ctx,unsigned idx){
 }
 static void sysOpen(amdgpu::BringupContext&ctx,unsigned idx,const Layout&l){
  sysUnmap(idx);
- if(idx>=kSysSlots||l.output>SysBytes||sysBroken[idx]/* review 999: a broken window gives no view */||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
+ // 0.1.170: a huge decoder session (picture over SysBytes) still gets the view: for its bitstream tail (at SysBytes) and scaling lists only
+ if(idx>=kSysSlots||(l.output>SysBytes&&l.enc)||sysBroken[idx]/* review 999: a broken window gives no view */||!sysBind(ctx,idx))return;   // 0.0.986: later slots keep the BO output (no GART)
  bzero(sysMem[idx].cpu,size_t(SysBytes+InBytes));   // the previous session's last picture / bitstream never reaches the next caller
  sysMap[idx]=sysMem[idx].md->createMappingInTask(current_task(),0,kIOMapAnywhere);   // REVIEW 940: writable (the bitstream tail)
  (void)bsBind(ctx,idx);   // REVIEW 940: optional
@@ -168,14 +170,16 @@ static void arenaReserve(amdgpu::BringupContext&ctx){   // CREATE path, no PSP h
  // the system-memory slots not bound yet keep their share of the bump GART (a view + a bitstream buffer each) and 16 MiB stay free
  uint64_t keep=16ull<<20;for(unsigned i=0;i<kSysSlots;++i){if(!sysMc[i])keep+=SysBytes;if(!bsMc[i])keep+=InBytes;}
  const uint64_t used=ctx.gmc.gart_bump_offset,size=ctx.gmc.gart_size;
- for(uint64_t want=256ull<<20;want>=(64ull<<20);want>>=1){
-  if(used>size||size-used<want+keep)continue;
+ for(const uint64_t want=arenaWant(size,used,keep);want;){   // 0.1.171: one try, as much as is left (arenaWant)
   uint64_t off=0;
   if(n48vcnrt::gartReserve(ctx,want,&off)!=n48vcnrt::Code::Ok)return;   // busy allocator: the next CREATE tries again
   arenaOff=off;arenaBytes=want;
   AMDGPU_LOG("vcnrt","surface arena: %llu MiB of GART at +%#llx for cached picture surfaces (GART %llu MiB, %llu MiB kept for the slots)",(unsigned long long)(want>>20),(unsigned long long)off,(unsigned long long)(size>>20),(unsigned long long)(keep>>20));
   return;
  }
+ static bool said=false;if(!said){said=true;
+  AMDGPU_LOG("vcnrt","surface arena: none: GART %llu MiB, %llu MiB used, %llu MiB kept for the slots (each picture goes through its slot's window)",
+   (unsigned long long)(size>>20),(unsigned long long)(used>>20),(unsigned long long)(keep>>20));}
 }
 static bool arenaTake(uint32_t gran,uint32_t&first){
  const uint32_t total=uint32_t(arenaBytes/ArenaGranule);
@@ -204,13 +208,18 @@ static bool arenaWrite(amdgpu::BringupContext&ctx,uint32_t first,uint32_t gran,c
  return flush?mmhubFlush0(ctx):true;
 }
 // The first decode into a cached surface: its own range. false = none (arena full / no flush): the caller uses the slot's window.
-static bool surfaceMap(amdgpu::BringupContext&ctx,const SurfaceOut&so,uint64_t reach){
+static uint64_t gArenaEvicted=0;
+static bool surfaceMap(amdgpu::BringupContext&ctx,const SurfaceOut&so,uint64_t reach,bool hugeS){
  static bool arenaBroken=false;   // review 0.1.2: the hub acked neither the mapping nor its withdrawal once: no more ranges this boot
  if(arenaBroken||!ctx.gmc.dummy_page_bus)return false;
- if(!so.mapMc||!so.mapFirst||!so.mapGran||*so.mapMc||!arenaBytes||!reach||reach>kSurfaceMaxBytes+ArenaGranule)return false;
+ if(!so.mapMc||!so.mapFirst||!so.mapGran||*so.mapMc||!arenaBytes||!reach||reach>(hugeS?kSurfaceHugeMaxBytes:kSurfaceMaxBytes)+ArenaGranule)return false;
  const uint32_t gran=uint32_t((reach+ArenaGranule-1)/ArenaGranule);uint32_t first=0;
  if(uint64_t(so.n)*4096ull>uint64_t(gran)*ArenaGranule)return false;
- if(!arenaTake(gran,first)){if(!gArenaFull++)AMDGPU_LOG("vcnrt","surface arena: full (%llu MiB): further surfaces go through the slot's window",(unsigned long long)(arenaBytes>>20));return false;}
+ // 0.1.170: a huge session's surface has no window to fall back on: the ranges of the least recently used other cached surfaces are
+ // given back (dummy PTEs, TLB acked) until it fits; each of them maps again at its own next decode.
+ bool took=arenaTake(gran,first);
+ while(!took&&hugeS&&surfaceEvict(ctx,so.mapMc)){took=arenaTake(gran,first);if(++gArenaEvicted<=2u)AMDGPU_LOG("vcnrt","surface arena: room made for an 8K surface by unmapping an older cached surface (%llu so far)",(unsigned long long)gArenaEvicted);}
+ if(!took){if(!gArenaFull++)AMDGPU_LOG("vcnrt","surface arena: full (%llu MiB): further surfaces go through the slot's window",(unsigned long long)(arenaBytes>>20));return false;}
  if(!arenaWrite(ctx,first,gran,so.pages,so.n)){
   // not acked: nothing may rely on these translations. Dummy pages again; the range is given back only if THAT is acked.
   if(arenaWrite(ctx,first,gran,nullptr,0))arenaGive(first,gran);
@@ -235,8 +244,8 @@ bool surfaceUnmap(amdgpu::BringupContext&ctx,uint32_t first,uint32_t gran,bool p
 static uint32_t lastOutputFlags=0;   // REVIEW 927
 uint32_t outputFlags(){return lastOutputFlags;}
 // native() sizes the wiring of a N48V_OUT_SURFACE range before the service call (no lock: the backend checks again).
-bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height){
- height=0;const Session*s=sessions.find(owner,handle);if(!s||enc(s->config))return false;height=s->config.height;return height!=0;
+bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height,uint64_t&cap){
+ height=0;cap=kSurfaceMaxBytes;const Session*s=sessions.find(owner,handle);if(!s||enc(s->config))return false;height=s->config.height;cap=surfaceCap(s->config);return height!=0;
 }
 
 static bool put(amdgpu::DeviceContext&d,unsigned idx,unsigned a,uint32_t off,const void*src,uint32_t n){
@@ -262,13 +271,14 @@ static void decReport(){
 static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
  using namespace n48vcnrt;
  Backend b{*ctx.dev,ctx.psp,r};auto&dev=b.dev;const auto l=layout(s.config);
+ const bool hugeS=huge(s.config);   // 0.1.170: surface output only (N48V_FLAG_HUGE)
  const uint64_t start=time46(nullptr);
  if(!running||sequence==UINT32_MAX)return false;
  decDiag.stage=1;
  // REVIEW 940: where the frame comes from (the caller's view) and where the snapshot goes (private system buffer).
  const bool inSys=kind==1&&d&&(d->reserved&2u)&&sysMap[idx]&&sysMem[idx].cpu;
  // N48V_OUT_SURFACE asked (with a view); the window goes back to the view when this function returns, whatever happens.
- const bool surfWanted=kind==1&&d&&(d->reserved&5u)==5u&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]&&l.output<=SysBytes;
+ const bool surfWanted=kind==1&&d&&(d->reserved&5u)==5u&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]&&(l.output<=SysBytes||hugeS);
  if(kind==1&&d&&(d->reserved&4u)&&!surfWanted){o.reason=uint32_t(Code::Argument);return false;}   // review 999 #4 (request() refuses it first)
  bool surf=false;uint32_t surfAddr=0;   // The in-page part of the caller's luma address, when the target address carries it
  uint64_t surfMc=0;   // The cached surface's own GART range (0 = the slot's window)
@@ -335,13 +345,17 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
    // A cached surface is mapped once into its own GART range (at its first decode) and later decodes only name it.
    if(t.surf->mapMc){
     const uint64_t reach=surfaceReach(s.config,*d);
-    if(!*t.surf->mapMc)(void)surfaceMap(ctx,*t.surf,reach);
+    if(!*t.surf->mapMc)(void)surfaceMap(ctx,*t.surf,reach,hugeS);
     if(*t.surf->mapMc&&t.surf->mapGran&&reach<=uint64_t(*t.surf->mapGran)*ArenaGranule){
      const uint32_t lo=surfaceLumaOff(*d);const bool planes=(d->reserved&8u)!=0;
      surf=true;surfMc=*t.surf->mapMc;surfAddr=planes?0u:lo;window.mapped=true;
      messageSurface(s,scratch,d->output_pitch,d->output_chroma_offset,uint32_t(t.surf->bytes)-(planes?0u:lo),planes?lo:0u);
      ++gSurfaceDecodes;
     }
+   }
+   if(!surf&&hugeS){   // 0.1.170: the window is SysBytes: a huge picture never goes through it. Nothing was submitted.
+    static uint32_t said=0;if(said++<6)AMDGPU_LOG("vcnrt","surface output: an 8K surface (%u pages) got no GART range of its own (arena %llu MiB): picture refused",t.surf->n,(unsigned long long)(arenaBytes>>20));
+    o.reason=uint32_t(Code::Argument);return false;
    }
    if(!surf){
    window.n=t.surf->n;window.armed=true;
@@ -379,7 +393,9 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
    span(d->output_offset,l.output,t.outputBytes)&&!((t.outputMc+d->output_offset)&4095)&&t.outputMc>=dev.vramMcBase&&
    span(t.outputMc-dev.vramMcBase+d->output_offset,l.output,dev.bar0Size);
  // REVIEW 936: the caller asked for the session's system-memory picture and it is mapped: the decoder writes it there.
- const bool sys=kind==1&&d&&(d->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&l.output<=SysBytes;
+ const bool sys=kind==1&&d&&(d->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&(l.output<=SysBytes||(hugeS&&surf&&surfMc));
+ // 0.1.170: a huge picture goes into a mapped surface or a caller BO that holds it; never into the view nor the private target + copy
+ if(kind==1&&hugeS&&!sys&&!direct){o.reason=uint32_t(Code::Argument);return false;}
  if(bsSys){rr.bitstream=bsMc[idx];amdgpu::sysmem_wmb();}   // REVIEW 940: the decoder reads the snapshot through GART
  // REVIEW 943: the CPU copy out of the private target needs that target inside BAR0 (see allocate()).
  if(kind==1&&!sys&&!direct&&(rr.output<dev.vramMcBase||!span(rr.output-dev.vramMcBase,l.output,dev.bar0Size))){o.reason=uint32_t(Code::Argument);return false;}
@@ -564,11 +580,29 @@ static void fill(const Session*s,n48v_reply&o){
  o.pitch=l.pitch;o.chroma_offset=l.chroma;o.output_bytes=l.enc?s->encBytes/* REVIEW 955: the last frame (CREATE: the largest one) */:l.output;o.fence=s->lastFence;
  const uint64_t view=s->live?sysUser(unsigned(s-sessions.s)):0;o.reserved[0]=uint32_t(view);o.reserved[1]=uint32_t(view>>32);   // REVIEW 936
 }
+// 0.1.171: the live sessions as one line (published as Navi48,VCNSessions by the user client; read with ioreg, no sudo): per slot its
+// codec, size, profile, whether it has the view, and the owner's low bits; then the CREATEs refused because all slots were live.
+static char gTable[512]={};static uint32_t gFullRefusals=0;
+static void tableSay(){
+ char t[sizeof gTable];int n=snprintf(t,sizeof t,"%u of %u live, %u refused full:",active(),kDecodeSlots,gFullRefusals);
+ for(unsigned i=0;i<kDecodeSlots&&n>0&&size_t(n)<sizeof t;++i){const auto&v=sessions.s[i];if(!v.live)continue;
+  n+=snprintf(t+n,sizeof t-size_t(n)," [%u %s %ux%u p%u %s o%04x]",i,enc(v.config)?"enc":v.config.codec==N48V_CODEC_HEVC?"hevc":
+   v.config.codec==N48V_CODEC_VP9?"vp9":v.config.codec==N48V_CODEC_AV1?"av1":"h264",unsigned(v.config.width),unsigned(v.config.height),
+   unsigned(v.config.profile),sysMap[i]?"view":"bo",unsigned(v.owner&0xffffu));}
+ t[sizeof t-1]=0;memcpy(gTable,t,sizeof t);
+}
+const char*sessionTable(){return gTable;}
+void slotsFull(const n48v_create&c){
+ ++gFullRefusals;tableSay();
+ static uint32_t said=0;if(said++>=24)return;
+ AMDGPU_LOG("vcnrt","create refused (all %u session slots live): codec %u %ux%u; %s",kDecodeSlots,unsigned(c.codec),unsigned(c.width),unsigned(c.height),gTable);
+}
 static void freeSession(amdgpu::BringupContext&ctx,unsigned idx){
  const auto l=layout(sessions.s[idx].config);
  sysUnmap(idx);   // REVIEW 936
  release(ctx,arena[idx]);allocatedBytes-=bytes(l);allocatedVisible-=visibleOf[idx];visibleOf[idx]=0;sessions.s[idx]={};
  replay[idx]=false;lost[idx]=false;   // VCNYIELD
+ tableSay();   // 0.1.171
 }
 static void markSessionsAfterSoftStop(unsigned failedIdx,bool failedFreed){
  for(unsigned i=0;i<kDecodeSlots;++i){
@@ -654,6 +688,8 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
   if(l.enc&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("encoder: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   // AV1 has no other path either: its frame record and tile data come through the writable view.
   if(av1(c)&&(!sysMap[idx]||!sysMc[idx]||!sysMem[idx].cpu)){refusedSay("AV1: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
+  // 0.1.171: nor a huge decoder (its bitstream tail is in the view); without one it would get a session the caller then refuses.
+  if(huge(c)&&(!sysMap[idx]||!sysMc[idx]||!bsMc[idx])){refusedSay("over 4096x2304: no system-memory window",c,l,idx);freeSession(ctx,idx);return Code::Resources;}
   rc=resources(ctx,r);
   if(rc!=Code::Ok){freeSession(ctx,idx);return rc;}
   if(!n48psp::acquire(true)){freeSession(ctx,idx);return Code::PspBusy;}
@@ -710,9 +746,10 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
    }
    s->uncertain=true;uncertain=true;
   }
-  lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|N48V_FLAG_SURFACE_ANY/* 0.1.0 */|N48V_FLAG_SURFACE_CACHE/* 0.1.1 */|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
+  lastOutputFlags=rc==Code::Ok&&sysMap[idx]?(N48V_FLAG_SYSTEM_INPUT|N48V_FLAG_SMALL_OUTPUT_BO|N48V_FLAG_SURFACE/* 0.0.999 */|N48V_FLAG_SURFACE_ANY/* 0.1.0 */|N48V_FLAG_SURFACE_CACHE/* 0.1.1 */|(huge(s->config)?N48V_FLAG_HUGE/* 0.1.170 */:0u)|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u)):0u;
   if(rc==Code::Ok&&l.enc)lastOutputFlags=N48V_FLAG_SYSTEM_INPUT|(l.output>N48V_IN_OFFSET?N48V_FLAG_BIG_VIEW:0u);   // REVIEW 955   // REVIEW 940: CREATE reply: the view takes the bitstream; REVIEW 942: and where
   n48psp::release();fill(s,o);if(l.enc)encReport();else decReport();   // REVIEW 956; 10 Dec: the decoder's failure line
+  tableSay();   // 0.1.171
   return rc;
  }
  s=sessions.find(owner,uint32_t(handle));if(!s)return Code::Argument;
@@ -775,7 +812,8 @@ n48vcnrt::Code backend(amdgpu::BringupContext&ctx,const uint8_t*disc,size_t disc
  }
  if(enc(s->config)&&op==N48V_DECODE)return Code::Argument;
  // REVIEW 955-END
- const bool sysOut=op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&layout(s->config).output<=SysBytes;
+ const bool sysOut=op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&1u)&&sysMc[idx]&&sysMap[idx]&&!sysBroken[idx]/* review 999 #1 */&&
+   (layout(s->config).output<=SysBytes||(huge(s->config)&&(static_cast<const n48v_decode*>(in)->reserved&4u)));   // 0.1.170: huge = surface only
  if(op==N48V_DECODE&&(static_cast<const n48v_decode*>(in)->reserved&4u)&&(!sysOut||sysBroken[idx]))return Code::Argument;   // review 999 #4
  if(op==N48V_DECODE&&!pictureValid(*s,*static_cast<const n48v_decode*>(in),(static_cast<const n48v_decode*>(in)->reserved&2u)?InBytes:t.inputBytes,sysOut?~0ull:t.outputBytes))return Code::Argument;
  if(!n48psp::acquire(true))return Code::PspBusy;

@@ -119,6 +119,19 @@ installer/build-release.sh --base "/path/to/RDNA4 0.1.8" --version 0.1.9 --out /
   --swap Extensions/RDNA4FB.kext=framebuffer/rdna4fb/build/RDNA4FB.kext
 ```
 
+0.1.10 is 0.1.9 with the kernel driver (0.1.171), the Metal driver (294: the 0.1.9 bundle with `Contents/Resources/libn48xlate.dylib`
+from `translator/metal2vulkan`) and the video decoder (0.5.13, `make -C video/va-bridge n48rel`):
+
+```bash
+installer/build-release.sh --base "/path/to/RDNA4 0.1.9" --version 0.1.10 --out /tmp/rel-0.1.10 \
+  --readfirst "READ FIRST 0.1.10.txt" \
+  --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext \
+  --swap GPUBundles/Navi48Metal.bundle=<the 0.1.9 bundle with Contents/Resources/libn48xlate.dylib from translator/metal2vulkan, version 294> \
+  --swap GPUBundles/Navi48VADriver.bundle=video/va-bridge/build/rel/Navi48VADriver.bundle
+```
+
+The translator's daemon copy (`navi48/libn48xlate.dylib`) is the one of 0.1.9.
+
 ## How to check a release yourself
 
 1. **The download.** Compare the DMG's SHA-256 with `SHA256SUMS.txt` on the release page:

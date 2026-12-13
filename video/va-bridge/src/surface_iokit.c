@@ -11,7 +11,7 @@ int n48_surface_lock_view(IOSurfaceRef surface, struct n48_nv12_view *view) {
     if (IOSurfaceGetPlaneCount(surface) != 2 || (sample == 1 && format != 0x34323076u && format != 0x34323066u))
         return N48_UNSUPPORTED;
     size_t w = IOSurfaceGetWidth(surface), h = IOSurfaceGetHeight(surface);
-    if (w < 16 || w > 4096 || h < 16 || h > 2304 || ((w | h) & 1) ||
+    if (w < 16 || w > 8192 || h < 16 || h > 4352 || ((w | h) & 1) || /* 8K HEVC (kernel 0.1.170); the codecs keep their own bounds */
         IOSurfaceGetWidthOfPlane(surface, 0) != w ||
         IOSurfaceGetHeightOfPlane(surface, 0) != h ||
         IOSurfaceGetWidthOfPlane(surface, 1) != w / 2 ||

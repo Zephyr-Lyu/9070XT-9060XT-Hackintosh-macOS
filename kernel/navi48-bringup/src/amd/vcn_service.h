@@ -34,7 +34,8 @@ bool surfaceUnmap(amdgpu::BringupContext&,uint32_t first,uint32_t granules,bool 
 void surfaceWake();   // Run the service timer soon (a surface waits to be unmapped)
 void surfaceStop();   // 0.1.1 review M1: the surface cache timer is cancelled (service teardown)
 void surfaceDrop(uint64_t owner,uint32_t handle);   // The wired-surface cache entries of a client (handle 0) or one of its sessions; its native session lock is held
-bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height);   // The live decoder session's picture height (0 = none)
+bool decodeHeight(uint64_t owner,uint32_t handle,uint32_t&height,uint64_t&cap);   // The live decoder session's picture height (0 = none) and its surface size cap (0.1.170)
+bool surfaceEvict(amdgpu::BringupContext&,const uint64_t*keep);   // 0.1.170, service context: unmap the least recently used cached surface's range (not keep's)
 uint32_t outputFlags(); /* REVIEW 927: 16 = the last decode wrote the caller BO directly */
 IOReturn native(Navi48Bringup&,const amdgpu::N1cRef&,uint32_t,const void*,uint64_t,n48v_reply*);
 IOReturn request(IOService&,amdgpu::BringupContext&,const uint8_t*,size_t,uint64_t,uint32_t,const void*,uint64_t,const Transfer&,n48v_reply&);
@@ -42,6 +43,8 @@ void retirementWake();
 void close(uint64_t); // idempotent; no caller BO is retained; busy close queues retirement
 // Backend functions called ONLY by the runtime busy holder, with PSP held for IO.
 unsigned active();bool pending();bool retained();bool faulted();
+// 0.1.171: the live-session line (Navi48,VCNSessions) and the all-slots-live refusal, logged now (it was silent).
+const char*sessionTable();void slotsFull(const n48v_create&);
 // VCNYIELD-BEGIN: a display change (hot-plug) needs the display owner the VCN bracket holds. yieldStop() stops the ring with
 // sessions open (decoder sessions are kept for a replay of their firmware CREATE at their next DECODE; encoder sessions are
 // closed: their firmware state cannot be carried over); replayPending() = some decoder session waits for that replay.

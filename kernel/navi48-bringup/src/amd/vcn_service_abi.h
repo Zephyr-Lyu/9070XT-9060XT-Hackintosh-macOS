@@ -155,6 +155,11 @@ struct n48v_vp9 {
 #define N48V_FLAG_SMALL_OUTPUT_BO 512u
 #define N48V_IN_OFFSET_BIG (32u*1024u*1024u)
 #define N48V_FLAG_BIG_VIEW 256u
+/* 0.1.170: HEVC up to 8192x4352. A session larger than 4096x2304, or whose picture is larger than the view's 32 MiB picture part, has
+ * flag N48V_FLAG_HUGE in its CREATE reply (the bitstream tail is where N48V_FLAG_BIG_VIEW says, as for any session). Its pictures go ONLY into the caller's surface
+ * (N48V_OUT_SURFACE with N48V_OUT_SYSTEM): the view holds no picture and a DECODE without a surface the kernel can map is refused
+ * (reason Argument, nothing submitted). Such a surface may reach 124 MiB (pitch to 512, rows to 64, 96 rows and a page more). */
+#define N48V_FLAG_HUGE 32768u
 #define N48V_CODEC_HEVC 3u
 #define N48V_HEVC_NONE 0xffu
 #define N48V_SIDE_OFFSET (N48V_MAX_BITSTREAM-4096u)

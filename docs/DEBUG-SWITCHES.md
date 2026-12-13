@@ -185,7 +185,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48va-nokeep` | **video/va-bridge**: `video/va-bridge/src/n48avd.c` |
 | `/private/tmp/n48va-nosurface` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |
 | `/private/tmp/n48va-off` | **video/va-bridge**: `video/va-bridge/src/n48gate.c` |
-| `/private/tmp/n48va-record` | **video/va-bridge**: `video/va-bridge/include/record.h` |
+| `/private/tmp/n48va-record` | **video/va-bridge**: `video/va-bridge/include/record.h`, `video/va-bridge/tools/install-test-vadriver.sh` |
 | `/private/tmp/n48va-record.log` | **video/va-bridge**: `video/va-bridge/include/record.h` |
 | `/private/tmp/n48va-share-session` | **video/va-bridge**: `video/va-bridge/src/native_iokit.c` |
 | `/private/tmp/n48va-surf-0` | **video/va-bridge**: `video/va-bridge/src/bridge.c` |

@@ -12,10 +12,10 @@ int n48_create_valid(const struct n48v_create *c) {
         return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
             c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 0 || c->profile == 2) && !c->level &&
             c->max_dpb == N48V_AV1_SLOTS;
-    /* Kernel 0.0.941: HEVC Main. */
+    /* Kernel 0.0.941: HEVC Main. Kernel 0.1.170: up to 8192x4352 (an older kernel refuses the CREATE: software decode). */
     if (c && c->codec == N48V_CODEC_HEVC)
-        return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 4096 && c->height >= 16 &&
-            c->height <= 2304 && !((c->width | c->height) & 1) && (c->profile == 1 || c->profile == 2 /* Main10: kernel 0.0.942 */) &&
+        return c->version == 1 && !c->reserved && c->width >= 16 && c->width <= 8192 && c->height >= 16 &&
+            c->height <= 4352 && !((c->width | c->height) & 1) && (c->profile == 1 || c->profile == 2 /* Main10: kernel 0.0.942 */) &&
             !c->level && c->max_dpb >= 2 && c->max_dpb <= 17;
     if (!c || c->version != 1 || c->codec != N48V_CODEC_H264 || c->reserved ||
         c->width < 16 || c->width > 4096 || c->height < 16 || c->height > 2304 ||

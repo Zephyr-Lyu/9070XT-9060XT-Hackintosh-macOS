@@ -613,6 +613,41 @@ pub(in crate::passes) fn byte_swap_i32(
     ]
 }
 
+/// `llvm.bswap.i16`: (x << 8) | (x >> 8) on the 16-bit type itself. Both shifts are logical and the
+/// type is 16 bits wide, so the bits shifted out need no mask (DaVinci Resolve 21 uses this in a
+/// per-row compute kernel; without this it fell to the placeholder pipeline and its output was
+/// never written).
+pub(in crate::passes) fn byte_swap_i16(
+    ctx: &mut Ctx,
+    res: Word,
+    rty: Word,
+    value: Word,
+) -> Vec<Instruction> {
+    let shift8 = ctx.const_int_of(rty, 8);
+    let hi = ctx.module.fresh_id();
+    let lo = ctx.module.fresh_id();
+    vec![
+        Instruction::new(
+            Op::ShiftLeftLogical,
+            Some(rty),
+            Some(hi),
+            vec![Operand::IdRef(value), Operand::IdRef(shift8)],
+        ),
+        Instruction::new(
+            Op::ShiftRightLogical,
+            Some(rty),
+            Some(lo),
+            vec![Operand::IdRef(value), Operand::IdRef(shift8)],
+        ),
+        Instruction::new(
+            Op::BitwiseOr,
+            Some(rty),
+            Some(res),
+            vec![Operand::IdRef(hi), Operand::IdRef(lo)],
+        ),
+    ]
+}
+
 pub(in crate::passes) fn trailing_zero_steps(width: u32) -> Vec<(i64, u32)> {
     let mut steps = Vec::new();
     let mut shift = width / 2;

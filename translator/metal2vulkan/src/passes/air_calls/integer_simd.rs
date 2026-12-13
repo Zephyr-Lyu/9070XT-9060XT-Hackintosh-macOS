@@ -136,6 +136,12 @@ pub(in crate::passes) fn lower_integer_op(
         }
         return Ok(Some(byte_swap_i32(ctx, res, rty, args[0])));
     }
+    if name == "llvm.bswap.i16" && args.len() == 1 {
+        if !is_int_scalar_width(ctx, rty, 16) {
+            return Err("llvm.bswap.i16 result type is not i16".to_string());
+        }
+        return Ok(Some(byte_swap_i16(ctx, res, rty, args[0])));
+    }
     if name.starts_with("air.rotate.") && args.len() == 2 {
         let width = int_scalar_width(ctx, rty)
             .ok_or_else(|| format!("{name} result type is not a scalar integer"))?;

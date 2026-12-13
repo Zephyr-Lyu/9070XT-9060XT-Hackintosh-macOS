@@ -56,8 +56,12 @@ $(BUNDLE)/Contents/MacOS/Navi48VADriver: build/avd_gate.o build/record.o build/c
 # Host tests that need nothing outside this repo. The full AV1 / VP9 suites compare against Mesa's own
 # code and locally encoded streams: `make av1` / `make vp9` (they need MESA=<mesa>/src and an ffmpeg).
 # (The older test-host / test-record / test-creation targets below need the review tree's tests/ and ref/.)
-test: build/vp9_header_test
+test: build/vp9_header_test build/hevc8k_bridge_test
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/vp9_header_test
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/hevc8k_bridge_test
+
+build/hevc8k_bridge_test: tests/hevc8k_bridge_test.c src/validate.c src/nv12.c include/bridge.h | build .tmp
+	$(CC) $(BASE) $(SAN) tests/hevc8k_bridge_test.c src/validate.c src/nv12.c -o $@
 
 build/vp9_header_test: tests/vp9_header_test.c src/vp9_stream.c include/vp9_stream.h | build .tmp
 	$(CC) $(BASE) $(SAN) tests/vp9_header_test.c src/vp9_stream.c -o $@
@@ -101,7 +105,7 @@ N48R := build/rel/Navi48VADriver.bundle
 n48rel: $(N48R)/Contents/MacOS/Navi48VADriver
 $(N48R)/Contents/MacOS/Navi48VADriver: src/n48gate.c src/n48avd.c src/record.c $(N48SRC) $(wildcard include/*.h) src/Info.plist | build .tmp
 	mkdir -p $(N48R)/Contents/MacOS
-	sed -e 's|<string>0.0.1</string>|<string>0.5.12</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>512</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
+	sed -e 's|<string>0.0.1</string>|<string>0.5.13</string>|' -e 's|<key>CFBundleVersion</key><string>1</string>|<key>CFBundleVersion</key><string>513</string>|' src/Info.plist > $(N48R)/Contents/Info.plist
 	$(CC) $(CFLAGS) -DN48_DEFAULT_ON -bundle src/n48gate.c src/n48avd.c src/record.c $(N48SRC) -framework IOSurface -framework CoreFoundation -framework IOKit -lobjc -o $@
 	rm -rf $@.dSYM
 	codesign --force --sign - $(N48R)

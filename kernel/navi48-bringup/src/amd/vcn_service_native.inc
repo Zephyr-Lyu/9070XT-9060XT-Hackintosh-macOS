@@ -78,6 +78,7 @@ void surfaceRetire(amdgpu::BringupContext&ctx,bool powered){
   if(__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE)!=kSurfClaimed)continue;
   const uint32_t tries=__atomic_load_n(&e.retire,__ATOMIC_SEQ_CST);
   if(surf_retire_step(tries,powered)!=SurfRetireStep::UnmapNow)continue;
+  if(!e.gartGran&&!__atomic_load_n(&e.gartMc,__ATOMIC_ACQUIRE)){cnt(gSurfRetired);surfFree(e);continue;}   // 0.1.170: surfaceEvict unmapped it already
   if(surfaceUnmap(ctx,e.gartFirst,e.gartGran,powered)){cnt(gSurfRetired);surfFree(e);continue;}
   const auto action=surf_retire_on_fail(tries,powered);
   if(action==SurfRetireFail::Retry)__atomic_store_n(&e.retire,tries+1u,__ATOMIC_SEQ_CST);
@@ -92,6 +93,24 @@ void surfaceRetire(amdgpu::BringupContext&ctx,bool powered){
    surfAbandonCondemned(e);
   }
  }
+}
+// 0.1.170, service context (a huge session's surface needs arena room): the least recently used cached surface that has a range, is
+// not `keep` (the entry being mapped), not condemned and not claimed gives its range back. Its PTEs go back to the dummy page and the
+// TLB invalidation must be acked before its fields are cleared (only then may a releaser free its pages). Every decode runs in this
+// context one at a time, so no decoder job is using that range now; the entry's own next decode maps it again (*mapMc == 0).
+// A releaser that read gartMc before it was cleared hands the entry to surfaceRetire, which then frees it without an unmap (gartGran 0).
+bool surfaceEvict(amdgpu::BringupContext&ctx,const uint64_t*keep){
+ SurfEntry*v=nullptr;uint64_t oldest=~0ull;
+ for(auto&e:gSurf){
+  if(&e.gartMc==keep||!e.gartGran||!__atomic_load_n(&e.gartMc,__ATOMIC_ACQUIRE))continue;
+  const uint64_t o=__atomic_load_n(&e.owner,__ATOMIC_ACQUIRE);
+  if(!o||o>=kSurfClaimed||__atomic_load_n(&e.condemned,__ATOMIC_ACQUIRE))continue;
+  const uint64_t u=__atomic_load_n(&e.used,__ATOMIC_ACQUIRE);
+  if(u<oldest){oldest=u;v=&e;}
+ }
+ if(!v||!surfaceUnmap(ctx,v->gartFirst,v->gartGran,true))return false;
+ __atomic_store_n(&v->gartMc,0ull,__ATOMIC_SEQ_CST);v->gartFirst=0;v->gartGran=0;
+ return true;
 }
 static void surfCondemn(SurfEntry*e){   // inUse is held by this decode
  if(!e)return;
@@ -217,12 +236,12 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
  struct InUse{SurfEntry*&e;~InUse(){if(e)surfDone(e);}}inUse{cached};   // review 0.1.1 M1: the entry is free to go when native() returns
  const uint64_t surfOwner=(uint64_t(ref.slot)<<32)|ref.id;
  if(op==N48V_DECODE){
-  const auto&d=*static_cast<const n48v_decode*>(in);uint32_t h=0;
-  if((d.reserved&5u)==5u&&decodeHeight(surfOwner,d.handle,h)){
+  const auto&d=*static_cast<const n48v_decode*>(in);uint32_t h=0;uint64_t cap=kSurfaceMaxBytes;
+  if((d.reserved&5u)==5u&&decodeHeight(surfOwner,d.handle,h,cap)){
    n48v_create c{};c.height=h;
    const uint64_t bytes=surfaceBytes(c,d),base=d.output_offset&~4095ull;
    // The luma plane may start inside its first page: the range wired starts at that page (surfaceBytes counts the in-page part).
-   if(surfaceShape(h,d)&&bytes&&bytes+surfaceMargin(d)<=kSurfaceMaxBytes){
+   if(surfaceShape(h,d,cap)&&bytes&&bytes+surfaceMargin(d)<=cap){   // 0.1.170: cap = 124 MiB for a huge (8K) session
     // A surface this session decoded into before is still wired: no wiring, no page walk. Card 24 Nov: wiring 3038
     // pages and walking them twice for every 4K picture cost more than the copy it replaced.
     cached=surfFind(surfOwner,d.handle,base,bytes);
@@ -289,8 +308,10 @@ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAl
  // REVIEW 940 (card 16 Nov: a 3840x2160 VP9 session needs 113 MB of reference storage in one piece and the CPU-visible pool did
  // not have it): the reference storage (arena 3) is written and read by the decoder only, so it comes from the device-only pool
  // when that has room; the CPU-visible pool stays the fall-back. The other arenas are written through BAR0 and stay visible.
+ // 0.1.170: a huge (8K) session's private target (~100 MiB) is never read by the CPU (job() refuses the copy path for it): device-only first.
+ const bool hugeOut=!l.enc&&uint64_t(l.output)>kViewPictureBytes;
  for(unsigned i=0;i<6&&ok;++i){
-  if(i==3&&ctx.gmc.vram_alloc_hi.is_inited()&&ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]))continue;
+  if((i==3||(i==4&&hugeOut))&&ctx.gmc.vram_alloc_hi.is_inited()&&ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]))continue;
   ok=ctx.gmc.vram_alloc.alloc(sizes[i],4096,&a[i])&&a[i].gpu_va>=ctx.dev->vramMcBase&&
    span(a[i].gpu_va-ctx.dev->vramMcBase,a[i].size,ctx.dev->bar0Size);
   // REVIEW 943 (card 16 Nov: a 3840x2160 Main10 session was refused: its 24 MiB private picture target did not fit the

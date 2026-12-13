@@ -73,7 +73,7 @@ static int plane_end(size_t offset, size_t pitch, uint32_t rows,
 int n48_nv12_valid(const struct n48_nv12_view *v) {
     if (!v || !v->base || !v->bytes ||
         v->bytes > UINTPTR_MAX - (uintptr_t)v->base ||
-        v->width < 16 || v->width > 8192 /* bytes per row: 4096 samples of P010 are 8192 bytes */ || v->height < 16 || v->height > 2304 ||
+        v->width < 16 || v->width > 16384 /* bytes per row: 8192 samples of P010 (HEVC 8K, kernel 0.1.170) */ || v->height < 16 || v->height > 4352 ||
         ((v->width | v->height) & 1)) return 0;
     size_t yend, uvend;
     return plane_end(v->y_offset, v->y_pitch, v->height, v->width, v->bytes, &yend) &&

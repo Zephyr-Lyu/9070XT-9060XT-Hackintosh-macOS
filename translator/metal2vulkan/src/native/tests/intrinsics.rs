@@ -1288,6 +1288,47 @@ declare i32 @llvm.bswap.i32(i32)
 }
 
 #[test]
+fn native_llvm_bswap_i16_lowers() {
+    let ll = r#"
+target triple = "spirv-unknown-vulkan1.2"
+define void @main(i32 addrspace(1)* %out, i16 %x) {
+entry:
+  %swapped = tail call i16 @llvm.bswap.i16(i16 %x)
+  %wide = zext i16 %swapped to i32
+  store i32 %wide, i32 addrspace(1)* %out, align 4
+  ret void
+}
+
+declare i16 @llvm.bswap.i16(i16)
+"#;
+    let tmp = std::env::temp_dir().join(format!(
+        "metal2vulkan_native_bswap16_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp);
+    let module = load_bytes(emit_vulkan_spirv(ll).expect("native emit")).expect("load native spv");
+    let out = passes::transform(module, Stage::Kernel, None, None, None, Some("main"))
+        .expect("interface transform")
+        .assemble()
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect::<Vec<_>>();
+    let asm = disassemble(&out).expect("disassemble transformed");
+    assert!(asm.contains("OpShiftLeftLogical"), "{asm}");
+    assert!(asm.contains("OpShiftRightLogical"), "{asm}");
+    assert!(asm.contains("OpBitwiseOr"), "{asm}");
+    assert!(!asm.contains("llvm.bswap"), "{asm}");
+    assert!(!asm.contains("OpFunctionCall"), "{asm}");
+    if std::process::Command::new("spirv-val")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        tools::spirv_val_bytes(&out, &tmp).expect("spirv-val");
+    }
+}
+
+#[test]
 fn native_llvm_abs_i32_lowers() {
     let ll = r#"
 target triple = "spirv-unknown-vulkan1.2"

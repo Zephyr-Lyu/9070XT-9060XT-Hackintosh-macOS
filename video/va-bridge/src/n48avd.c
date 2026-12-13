@@ -135,7 +135,7 @@ static uint64_t rd64(uintptr_t a) { uint64_t v = 0; rd(a, &v, 8); return v; }
 static uint32_t rd32(uintptr_t a) { uint32_t v = 0; rd(a, &v, 4); return v; }
 
 /* ---------------- capability object (static, process lifetime) */
-#define N48_BANDWIDTH UINT64_C(0x43800000) /* 4096 x 2304 x 120 */
+#define N48_BANDWIDTH UINT64_C(0x7F800000) /* 8192 x 4352 x 60 (kernel 0.1.170, HEVC 8K; was 4096 x 2304 x 120, which it exceeds); fits the u32 replies */
 static struct n48_avd_engine_cap eng_vcn, eng_gfx;
 static struct n48_avd_function_cap fn_h264, fn_target, fn_chain, fn_pp, fn_hevc, fn_vp9, fn_chain_hevc, fn_enc264, fn_enc265;
 static const struct n48_avd_engine_cap *engines[2];
@@ -381,7 +381,9 @@ static int create_contexts(void *driver, struct n48_avd_context_create *init) {
         n48b("CreateContexts.function", (uintptr_t)f, 0x40);
         /* Sizes the kernel service cannot decode are refused HERE: a failed creation makes VideoToolbox use its
          * software decoder; a failure at the first picture would only give broken frames (AppleGVA ignores it). */
-        if (f && f->kind == 1 && (f->width < 16 || f->width > 4096 || f->height < 16 || f->height > 2304 ||
+        /* 0.6.x (kernel 0.1.170): HEVC up to 8192x4352; the probe below then needs a kernel that says N48V_FLAG_HUGE. */
+        const uint32_t max_w = f && f->subtype == 0x800 ? 8192u : 4096u, max_h = f && f->subtype == 0x800 ? 4352u : 2304u;
+        if (f && f->kind == 1 && (f->width < 16 || f->width > max_w || f->height < 16 || f->height > max_h ||
                                   ((f->width | f->height) & 1))) {
             n48e("CreateContexts: %ux%u is outside the hardware decoder's range: refusing (software decode)", f->width, f->height);
             for (uint32_t k = 0; k < i; k++) { free(info->contexts[k]); info->contexts[k] = NULL; }
