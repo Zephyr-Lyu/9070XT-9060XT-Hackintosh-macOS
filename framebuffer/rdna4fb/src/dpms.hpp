@@ -70,4 +70,12 @@ constexpr bool held_power_confirmed(bool writersHeld, bool writersClosing, bool 
 	return dpOpHeld && held_power_allowed(writersHeld, writersClosing, phaseLiveHigh);
 }
 
+// Disposition under dpProtocolLock when a lockless held_power_allowed() hint routed to
+// setDisplayPowerHeld(): if Return60 completed and released dpWriters in the meantime
+// (!writersHeld && !writersClosing), fall through (`false` = not handled here) so the
+// normal 60 Hz n48fbw::Admission path executes instead of spuriously returning Busy.
+constexpr bool held_power_claims_request(bool writersHeld, bool writersClosing) {
+	return writersHeld || writersClosing;
+}
+
 } // namespace rdna4dpms

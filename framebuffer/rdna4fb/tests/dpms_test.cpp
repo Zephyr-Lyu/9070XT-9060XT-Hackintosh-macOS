@@ -51,6 +51,10 @@ int main() {
 	CHECK(!held_power_confirmed(true, false, true, false));
 	CHECK(!held_power_confirmed(true, true, true, true));
 	CHECK(!held_power_confirmed(true, false, false, true));
+	// Concurrent Return60 releasing dpWriters falls through to 60 Hz Admission (!claims_request).
+	CHECK(held_power_claims_request(true, false));
+	CHECK(held_power_claims_request(false, true));
+	CHECK(!held_power_claims_request(false, false));
 
 	// Kernel DP coordination ABI envelope validation.
 	{

@@ -2847,7 +2847,10 @@ IOReturn Navi48Bringup::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1
  if(!aux&&!coord)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
- if(!caller||!caller->metaCast("RDNA4FB")||caller->getProvider()!=getProvider()||caller->isInactive()||isInactive())return kIOReturnNotPermitted;
+ const bool coordRel=coord&&n48dpcoord::valid_request(*static_cast<const n48dpcoord::Message*>(p2))&&
+  static_cast<const n48dpcoord::Message*>(p2)->op==n48dpcoord::OpDpmsRelease;
+ if(!caller||!caller->metaCast("RDNA4FB")||
+    (!coordRel&&(caller->getProvider()!=getProvider()||caller->isInactive()||isInactive())))return kIOReturnNotPermitted;
  return coord?n48dcn::dpCoordPhase(caller,p2,p3):n48dcn::auxOwnerPhase(caller,p2,p3);
 }
 

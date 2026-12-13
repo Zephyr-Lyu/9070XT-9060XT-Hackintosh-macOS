@@ -1822,11 +1822,19 @@ void RDNA4FB::setDisplayPower(bool on, bool allowAux) {
 	displayPowerOn = on;
 }
 
-IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents) {
-	if (!dpProtocolLock) return kIOReturnBusy;
+IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents, bool *handled) {
+	if (handled) *handled = false;
+	if (!dpProtocolLock) {
+		if (handled) *handled = true;
+		return kIOReturnBusy;
+	}
 	IOService *sib = nullptr;
 	{
 		IOLockLock(dpProtocolLock);
+		if (!rdna4dpms::held_power_claims_request(dpWriters.held(), dpWriters.closing())) {
+			IOLockUnlock(dpProtocolLock);
+			return kIOReturnNotReady; // Return60 released dpWriters -> fall through to 60 Hz Admission
+		}
 		if (rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160) &&
 		    dpSibling && !dpSibling->isInactive()) {
 			sib = dpSibling;
@@ -1834,7 +1842,10 @@ IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents) {
 		}
 		IOLockUnlock(dpProtocolLock);
 	}
-	if (!sib) return kIOReturnBusy;
+	if (!sib) {
+		if (handled) *handled = true;
+		return kIOReturnBusy;
+	}
 
 	// Global lock order: Navi48Bringup gDpLtBusy -> RDNA4FB dpProtocolLock.
 	n48dpcoord::Message acqReq{}, acqRep{};
@@ -1843,8 +1854,15 @@ IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents) {
 	if (acqRc != kIOReturnSuccess || !n48dpcoord::valid_reply(acqRep) ||
 	    acqRep.status != n48dpcoord::StatusOk || acqRep.token == 0ull) {
 		sib->release();
+		bool stillClaimed = true;
+		IOLockLock(dpProtocolLock);
+		stillClaimed = rdna4dpms::held_power_claims_request(dpWriters.held(), dpWriters.closing());
+		IOLockUnlock(dpProtocolLock);
+		if (!stillClaimed) return kIOReturnNotReady; // Return60 finished concurrently -> fall through to 60 Hz Admission
+		if (handled) *handled = true;
 		return kIOReturnBusy;
 	}
+	if (handled) *handled = true;
 	struct ReleaseCoord {
 		RDNA4FB *self;
 		IOService *sib;
@@ -4157,7 +4175,9 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) &&
 	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
 		if (attribute == kIOPowerStateAttribute) return super::setAttribute(attribute, value);
-		return setDisplayPowerHeld(value >= 2, true);
+		bool handled = false;
+		const IOReturn hr = setDisplayPowerHeld(value >= 2, true, &handled);
+		if (handled) return hr;
 	}
 	n48fbw::Admission admission(dpWriters);
 	if (!admission) return kIOReturnBusy;
@@ -4233,7 +4253,9 @@ IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attri
 	if (attribute == kConnectionPower && s3ResumeBoot && s3WasAsleep) return kIOReturnSuccess;
 	if (attribute == kConnectionPower &&
 	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
-		return setDisplayPowerHeld(value != 0, false);
+		bool handled = false;
+		const IOReturn hr = setDisplayPowerHeld(value != 0, false, &handled);
+		if (handled) return hr;
 	}
 	n48fbw::Admission admission(dpWriters);
 	if (!admission) return kIOReturnBusy;
