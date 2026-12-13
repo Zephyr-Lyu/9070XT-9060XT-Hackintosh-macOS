@@ -22,8 +22,6 @@ package is 0.1.9 with those three components replaced; they are the files that r
   (158 MiB on the test card, one 8K picture at a time).
 - **Video sessions can be seen.** When all 8 sessions are in use, a new one is refused (as before) and now logged; the live sessions
   are in the registry: `ioreg -r -c Navi48Bringup -d 1 | grep VCNSessions` (no administrator password).
-- **Known limit:** DaVinci Resolve opens one decoder per clip of the timeline as soon as a project opens, more than 8 on a large
-  project. The ones over 8 are decoded by the CPU; a 5K / 8K effect clip among them can stutter. See Known issues.
 - **A fallback package on the same page:** `RDNA4-macOS-0.1.9-bswap.dmg` is 0.1.9 with only Metal 294 (the Resolve fix); the
   kernel driver 0.1.169 and the video decoder 0.5.12 of 0.1.9. For anyone with trouble on 0.1.10: its Update switches to it.
 
