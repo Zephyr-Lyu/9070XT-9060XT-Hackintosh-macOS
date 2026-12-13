@@ -17,7 +17,7 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 **Start here:** [Does my card work?](#cards-it-has-run-on) · [Install](#install) · [Going back / uninstall](#install) ·
 [Known issues](docs/KNOWN_ISSUES.md) · [What the install changes in macOS security](SECURITY.md)
 
-> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.10.dmg`).
+> **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.9.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
 > It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
@@ -30,39 +30,13 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285).*
 
-## New in 0.1.10 (12 December 2026)
-
-Kernel 0.1.171, Metal 294 and the video decoder 0.5.13 changed; everything else is the file of 0.1.9. Full notes:
-[Changelog](CHANGELOG.md).
-
-- **DaVinci Resolve 21:** effects that showed a green / blue garbage frame are drawn right (a 16-bit byte swap the shader
-  translator did not know).
-- **Hardware HEVC decode up to 8K** (8192 x 4352, 8 and 10 bit): 5K, 6K and 8K clips no longer fall to the CPU.
-- **More than four videos at once stay fast:** every one of the 8 video sessions now has its fast picture path (the fifth and later
-  ones read each picture out of video memory, about 1 s for 4K 10-bit, and an editor could freeze).
-- **Updating:** RDNA4 Install -> Update, restart once. Trouble with 0.1.10? The release page also has `RDNA4-macOS-0.1.9-bswap.dmg`:
-  0.1.9 with only the DaVinci Resolve fix (Metal 294), the kernel driver and video decoder of 0.1.9; its Update switches to it.
-- Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort) with exactly these files: a start-up with no new fault in the driver's log; hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right); hardware HEVC 10-bit decode of a 3840x1620, a 5120x2160 and a 7652x4304 clip, 60 frames each, every frame the same as the software decoder's (7652x4304: 26.8 frames per second); DaVinci Resolve 21 playback of a project with these clips. Not run: the package's own Update with the final package, sleep and wake, an RX 9060 XT.
-
-> **Türkçe - 0.1.10'da yeni:** kernel sürücüsü (0.1.171), Metal (294) ve video çözücü (0.5.13) değişti. (1) **DaVinci Resolve 21:**
-> yeşil / mavi bozuk kare gösteren efektler doğru çiziliyor (gölgelendirici çevirmeninin bilmediği 16 bitlik bayt değişimi).
-> (2) **8K'ya kadar donanımla HEVC çözme** (8192 x 4352, 8 ve 10 bit): 5K, 6K ve 8K klipler artık işlemciye düşmüyor. (3) **Aynı anda
-> dörtten fazla video hızlı:** 8 video oturumunun hepsi hızlı yolu kullanıyor (beşinci ve sonrakiler her kareyi ekran kartı
-> belleğinden okuyordu, 4K 10 bitte kare başına yaklaşık 1 saniye; kurgu programları donabiliyordu).
-> Güncelleme: RDNA4 Install -> Update, bir kez yeniden başlatın. Test Mac'inde çalıştırıldı: yeni hata satırı olmayan açılış,
-> donanımla H.264 / HEVC kodlama ve çözme (her kare doğru), 4K, 5K ve 7652x4304 HEVC 10 bit kliplerin donanımla çözülmesi (her kare
-> işlemcinin çözdüğüyle aynı; 8K'da saniyede 26,8 kare), Resolve'da oynatma. Denenmedi: son paketle Update, uyku, RX 9060 XT.
->
-> **中文 - 0.1.10 新增：** 内核驱动（0.1.171）、Metal（294）和视频解码器（0.5.13）有变化。（1）**DaVinci Resolve 21：** 原来显示绿色 /
-> 蓝色花屏的特效现在正确绘制（着色器转换器不认识的 16 位字节交换）。（2）**硬件 HEVC 解码最高 8K**（8192 x 4352，8 位和 10 位）：
-> 5K、6K、8K 片段不再交给 CPU。（3）**同时超过四个视频也保持流畅：** 8 个视频会话都使用快速路径（第五个及以后的会话以前要从显存读取每一帧，
-> 4K 10 位每帧约 1 秒，剪辑软件可能卡住）。更新：RDNA4 Install -> Update，重启一次。已在测试 Mac 上运行：启动无新错误、硬件 H.264 / HEVC 编解码（每帧正确）、
-> 4K、5K 和 7652x4304 HEVC 10 位片段硬件解码（每帧与软件解码相同；8K 每秒 26.8 帧）、Resolve 播放。未运行：用最终安装包 Update、睡眠、RX 9060 XT。
-
 ## New in 0.1.9 (12 December 2026)
 
 The kernel driver (0.1.169) and RDNA4FB (0.0.64) changed, pull request #13 by [Zephyr-Lyu](https://github.com/Zephyr-Lyu);
 everything else is the file of 0.1.8. Full notes: [Changelog](CHANGELOG.md).
+
+- **Updated 12 Dec 2026, Metal 294:** DaVinci Resolve 21 effects that showed a green / blue garbage frame are drawn right (a
+  16-bit byte swap the shader translator did not know). Already on 0.1.9: download the DMG again, RDNA4 Install -> Update.
 
 - **Clean power off and restart:** each DisplayPort stream is blanked at a frame boundary and its link turned off before the card
   shuts down (4K DSC / HDR monitors showed two flashes of garbage). `navi48-offblank=0` = off.
@@ -355,7 +329,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 
 | Card | Board | Who | What ran | Reported with |
 |---|---|---|---|---|
-| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.10 |
+| RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.9 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
 | RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
 

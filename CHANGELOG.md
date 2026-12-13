@@ -3,31 +3,21 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
-## 0.1.10 (2026-12-12)
+## Not in a release yet (on `main`)
 
-Kernel 0.1.171, Metal 294 and the video decoder 0.5.13 changed; RDNA4FB 0.0.64 and everything else are the files of 0.1.9. The
-package is 0.1.9 with those three components replaced; they are the files that ran on the test Mac.
-
-- **DaVinci Resolve 21 effects no longer show a green / blue garbage frame (Metal 294).** Some of Resolve's GPU programs swap the
-  two bytes of a 16-bit value (`llvm.bswap.i16`); the shader translator did not know that step, so those programs fell back to a
-  placeholder that painted garbage. 760 of the 764 programs in Resolve's cache on the test Mac now translate; the 4 left store a
-  float into integer-typed shared memory.
-- **Hardware HEVC decode up to 8K (kernel 0.1.171, video decoder 0.5.13).** HEVC clips up to 8192 x 4352 (8-bit and 10-bit) are
-  decoded on the card; until now everything over 4096 x 2304 (5K, 6K, 8K effect packs, 8K camera files) fell to the CPU. A picture
-  that large goes into a buffer of the decoder's own and is copied into the application's picture in parallel bands. H.264, VP9
-  and AV1 keep their limits.
-- **More than four videos at once stay fast (kernel 0.1.171).** A video session beyond the fourth had no system-memory picture
-  window: the CPU read each picture out of video memory (about 1 s for a 4K 10-bit picture), so an editor with more than four clips
-  open could freeze. All 8 sessions now have the window; the GART space for cached pictures went from 256 MiB to what is left
-  (158 MiB on the test card, one 8K picture at a time).
-- **Video sessions can be seen.** When all 8 sessions are in use, a new one is refused (as before) and now logged; the live sessions
-  are in the registry: `ioreg -r -c Navi48Bringup -d 1 | grep VCNSessions` (no administrator password).
-- **A fallback package on the same page:** `RDNA4-macOS-0.1.9-bswap.dmg` is 0.1.9 with only Metal 294 (the Resolve fix); the
-  kernel driver 0.1.169 and the video decoder 0.5.12 of 0.1.9. For anyone with trouble on 0.1.10: its Update switches to it.
-
-Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort) with exactly these files: a start-up with no new fault in the driver's log; hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right); hardware HEVC 10-bit decode of a 3840x1620, a 5120x2160 and a 7652x4304 clip, 60 frames each, every frame the same as the software decoder's (7652x4304: 26.8 frames per second); DaVinci Resolve 21 playback of a project with these clips. Not run: the package's own Update with the final package, sleep and wake, an RX 9060 XT.
+Kernel 0.1.171 and the video decoder 0.5.13: hardware HEVC decode up to 8192 x 4352 (a picture that large goes into the decoder's
+own buffer and is copied into the application's picture), and a system-memory picture window for all 8 video sessions (a session
+beyond the fourth read each picture out of video memory, about 1 s for 4K 10-bit). The live sessions are published as
+`Navi48,VCNSessions` (`ioreg -r -c Navi48Bringup -d 1`). Running on the test Mac: H.264 / HEVC encode and decode right, HEVC 10-bit
+4K, 5K and 7652 x 4304 decoded in hardware with every frame the same as the software decoder's. Not run: two 8K videos at once
+(the path that frees cached pictures for one), sleep and wake, an RX 9060 XT.
 
 ## 0.1.9 (2026-12-12)
+
+**Updated 12 Dec 2026: Metal 294.** DaVinci Resolve 21 effects that showed a green / blue garbage frame are drawn right: some of
+Resolve's GPU programs swap the two bytes of a 16-bit value (`llvm.bswap.i16`), which the shader translator did not know, so they
+fell back to a placeholder. 760 of the 764 programs in Resolve's cache on the test Mac translate. The DMG on the release page was
+replaced; only the Metal driver differs (its files are those of the trial package that ran on the test Mac).
 
 Kernel 0.1.169 and RDNA4FB 0.0.64 changed, pull request #13 by Zephyr-Lyu; Metal 293 and everything else are the files of 0.1.8
 (as replaced on 12 Dec 2026). The package is 0.1.8 with those two components replaced; its files are byte for byte those of the
