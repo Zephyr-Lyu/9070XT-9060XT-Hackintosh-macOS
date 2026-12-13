@@ -626,30 +626,37 @@ mes_set_hw_resources_1(DeviceContext &dev, GMCContext &gmc, MESContext &mes)
     //   coop_sch_shared_mc_addr      u64  @ 14 dw
     //   cleaner_shader_fence_mc_addr u64  @ 16 dw
     //   ... padding to 64 dw total.
-    // Natural alignment matches upstream union layout: compiler
-    // inserts 4-byte pads after `header` (to align api_status's u64
-    // fence_addr) and after `flags` (to align mes_debug_ctx_mc_addr).
-    // We sum: header 4 + auto-pad 4 + api_status 16 + _pad_after_status 4
-    // + auto-pad 4 (timestamp align) + timestamp 8 + flags 4
-    // + _pad_after_flags 4 + mes_debug_ctx_mc_addr 8 + size 4 + timeout 4
-    // + coop 8 + cleaner 8 = 80 bytes (= 20 dwords). Round to 64 dw:
-    // pad[44] adds 176 bytes → 256 total.
+    // Natural alignment matches upstream union MESAPI_SET_HW_RESOURCES_1
+    // (mes_v12_api_def.h:312-335) directly: the compiler inserts 4-byte pads
+    // after `header` (dw 1) and after `flags` (dw 9). Notice `api_status`
+    // occupies dw 2..5 (bytes 8..23), ending at byte 24 (dw 6), which is
+    // already 8-byte aligned — an extra manual pad after `api_status` previously
+    // shifted `mes_kiq_unmap_timeout` to dw 15 and `cleaner_shader_fence_mc_addr`
+    // to dw 18..19, leaving dw 16..17 at 0x0 and causing MES (GCVM CID 5) to
+    // read/write MC 0x0 on VMID 0 (STATUS_LO32 = 0x00040b52) during
+    // SET_HW_RESOURCES_1 and user-queue ADD_QUEUE!
     struct MES_SetHwResources1 {
-        MES_Header_Wire header;                       // dw  0
-        MES_API_Status  api_status;                   // dw  2..5 (auto-pad at dw 1)
-        uint32_t        _pad_after_status;            // dw  6
-        uint64_t        timestamp;                    // dw  8..9 (auto-pad at dw 7)
-        uint32_t        flags;                        // dw 10
-        uint32_t        _pad_after_flags;             // dw 11
-        uint64_t        mes_debug_ctx_mc_addr;        // dw 12..13
-        uint32_t        mes_debug_ctx_size;           // dw 14
-        uint32_t        mes_kiq_unmap_timeout;        // dw 15
-        uint64_t        coop_sch_shared_mc_addr;      // dw 16..17
-        uint64_t        cleaner_shader_fence_mc_addr; // dw 18..19
-        uint32_t        pad[44];                      // round to 64 dw
+        MES_Header_Wire header;                       // dw  0 (auto-pad at dw 1)
+        MES_API_Status  api_status;                   // dw  2..5
+        uint64_t        timestamp;                    // dw  6..7
+        uint32_t        flags;                        // dw  8 (auto-pad at dw 9)
+        uint64_t        mes_debug_ctx_mc_addr;        // dw 10..11
+        uint32_t        mes_debug_ctx_size;           // dw 12
+        uint32_t        mes_kiq_unmap_timeout;        // dw 13
+        uint64_t        coop_sch_shared_mc_addr;      // dw 14..15
+        uint64_t        cleaner_shader_fence_mc_addr; // dw 16..17
+        uint32_t        pad[46];                      // dw 18..63 (64 dw total)
     };
-    static_assert(sizeof(MES_SetHwResources1) == 64 * 4,
-                  "SetHwResources1 must be 64 dw");
+    static_assert(sizeof(MES_SetHwResources1) == 64 * 4 &&
+                  offsetof(MES_SetHwResources1, api_status) == 2 * 4 &&
+                  offsetof(MES_SetHwResources1, timestamp) == 6 * 4 &&
+                  offsetof(MES_SetHwResources1, flags) == 8 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_debug_ctx_mc_addr) == 10 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_debug_ctx_size) == 12 * 4 &&
+                  offsetof(MES_SetHwResources1, mes_kiq_unmap_timeout) == 13 * 4 &&
+                  offsetof(MES_SetHwResources1, coop_sch_shared_mc_addr) == 14 * 4 &&
+                  offsetof(MES_SetHwResources1, cleaner_shader_fence_mc_addr) == 16 * 4,
+                  "SetHwResources1 must match upstream mes_v12_api_def.h dword offsets");
 
     MES_SetHwResources1 pkt;
     memset(&pkt, 0, sizeof(pkt));
@@ -1026,11 +1033,10 @@ mes_submit_pkt_locked(const DeviceContext &dev, MESContext &mes, MESPipe pipe,
     q[0] = mes_api_header(kMES_API_TYPE_SCHEDULER,
                           MESSchOp::QUERY_SCHEDULER_STATUS,
                           kMES_API_FRAME_DWORDS);
-    // status footprint also at the end of QUERY frame — upstream
-    // places it at the same offset as SET_HW_RSRC. We'll put it
-    // at dword 60 (16-byte aligned, 4 dwords) for simplicity.
+    // MESAPI__QUERY_MES_STATUS places MES_API_Status at byte 8 (dword 2),
+    // matching mes_query_sched_status below.
     auto *qst = reinterpret_cast<MES_API_Status *>(
-        reinterpret_cast<uint8_t *>(q) + 60u * 4u);
+        reinterpret_cast<uint8_t *>(q) + 2u * 4u);
     qst->fence_addr  = inst.wb_bus + 0xD0;
     qst->fence_value = fence_value;
 
