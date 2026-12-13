@@ -55,7 +55,7 @@
 - Other makers' RX 9070 / 9070 XT boards: supported since rc5e / rc5f (power management on every board; the monitor's AUX line taken
   from the card's own route table). On a board whose AUX lines differ from its DisplayPort outputs (seen on an XFX RX 9070 XT) only
   ONE DisplayPort monitor (plus HDMI) is brought up for now. Reports from other boards are welcome (RDNA4 Report).
-- RX 9060 XT (Navi 44, experimental, one tester's card): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
+- RX 9060 XT (Navi 44; 0.1.9 reported without problems by a tester on 13 Dec 2026, Sapphire PULSE 16 GB): desktop with Metal, two monitors (DisplayPort + HDMI), hardware video,
   every app on its own GPU queue. The monitor's own refresh rates and hardware video at them are automatic since rc6t (75 Hz was
   proven on the tester's card with rc6q-test switches; the automatic choice has not run on an RX 9060 XT yet). Open: single frames where
   the menu bar / browser tab strip goes dark. The first time a new kind of window opens it can show a pink square for 1-1.5 s

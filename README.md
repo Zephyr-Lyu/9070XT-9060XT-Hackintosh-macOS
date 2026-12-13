@@ -20,9 +20,9 @@ kernel driver, display, Metal, video decode and encode, with a one-click install
 > **Download:** the installer DMG is on the [Releases](../../releases/latest) page (`RDNA4-macOS-0.1.9.dmg`).
 > **macOS 27.2 (Golden Gate, NullMoth Liberator):** the driver for the RX 9070 / 9070 XT on macOS 27 (package 0.1.4, built from this repo's 0.1.3 source) is in its own repo: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27) (one-click installer run from macOS 26; Liberator updates need no manual steps).
 >
-> It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (experimental: desktop, Metal and two monitors work on a tester's card; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
+> It installs on an **RX 9070 / RX 9070 XT** (proven on the developer's machine) and on an **RX 9060 XT** (runs without problems on testers' cards: desktop, Metal, hardware video, two monitors; 0.1.9 reported fine on 13 Dec 2026; open issues: [Known issues](docs/KNOWN_ISSUES.md)). Read `READ FIRST.txt` in the DMG before you install, and **back up your EFI folder to a USB stick first**: the installer edits your OpenCore `config.plist` (it keeps a backup and adds a boot-menu entry that restores it).
 >
-> **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest) sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun. **macOS 27.2 (Golden Gate):** RX 9070 / 9070 XT için sürücü (paket 0.1.4, bu deponun 0.1.3 kaynağından) ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27). RX 9070 XT'de kanıtlandı; RX 9060 XT deneysel (masaüstü, Metal ve iki monitör çalışıyor). Kendi sorumluluğunuzdadır.
+> **Türkçe:** RX 9070 / 9070 XT ve RX 9060 XT için macOS (Hackintosh) sürücüsü. Kurulum DMG'si [Releases](../../releases/latest) sayfasında. Kurmadan önce EFI klasörünüzü bir USB belleğe yedekleyin ve DMG'deki `READ FIRST.txt` dosyasını okuyun. **macOS 27.2 (Golden Gate):** RX 9070 / 9070 XT için sürücü (paket 0.1.4, bu deponun 0.1.3 kaynağından) ayrı depoda: [9070XT-Hackintosh-macOS27](https://github.com/ekremx25/9070XT-Hackintosh-macOS27). RX 9070 XT'de kanıtlandı; RX 9060 XT'de de sorunsuz çalışıyor (masaüstü, Metal, donanımla video ve iki monitör; 0.1.9 test edenin kartında sorunsuz, 13 Aralık 2026). Kendi sorumluluğunuzdadır.
 > Kurulum ve ilk açılış: [docs/INSTALL.md](docs/INSTALL.md) · Ayarlar (HDR, 10 bit, fanlar): [docs/SETTINGS.md](docs/SETTINGS.md) · Bilinen sorunlar: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) · Sürüm notları: [CHANGELOG.md](CHANGELOG.md)
 >
 > **中文：** 安装与首次启动见 [docs/INSTALL.md](docs/INSTALL.md)；HDR、10 位桌面、色彩、旋转、风扇及各开关的设置方法见 [docs/SETTINGS.md](docs/SETTINGS.md)（含中文）。
@@ -45,7 +45,7 @@ everything else is the file of 0.1.8. Full notes: [Changelog](CHANGELOG.md).
 - **Display sleep** blanks the output the main monitor is on, also at 120 Hz and more.
 - **Video engine** recovers after a failed job instead of staying off until the next restart; small sleep fixes.
 - **Updating:** RDNA4 Install -> Update, restart once. RDNA4FB changed: macOS may ask you to allow it again (Privacy & Security).
-- Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort, `navi48-s3=2`) with the trial package holding these files, installed by Update: a restart, start-ups with no new fault in the driver's log, hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right), WebGL 2 right, one sleep and wake (the card back after 11 s; the display was blanked on the right output going in), one Shut Down and a new start with no new fault. The author ran a 4K 170 Hz HDR DSC monitor and an Intel Z890 board. Not run: a 4K DSC / HDR monitor and an Intel board on the test Mac, the video recovery path, an RX 9060 XT.
+- Run on the test Mac (RX 9070 XT 16 GB, 32 GB RAM, AMD B840 board, a 4K monitor at 160 Hz and a 1080p monitor at 165 Hz on DisplayPort, `navi48-s3=2`) with the trial package holding these files, installed by Update: a restart, start-ups with no new fault in the driver's log, hardware H.264 and HEVC encode and decode (3 x 2 x 120 frames, every frame right), WebGL 2 right, one sleep and wake (the card back after 11 s; the display was blanked on the right output going in), one Shut Down and a new start with no new fault. The author ran a 4K 170 Hz HDR DSC monitor and an Intel Z890 board. Not run: a 4K DSC / HDR monitor and an Intel board on the test Mac, the video recovery path. **RX 9060 XT:** a tester ran 0.1.9 on a Sapphire PULSE RX 9060 XT 16 GB (one 2560 x 1440 monitor on DisplayPort) and reported no problems (13 Dec 2026).
 
 > **Türkçe - 0.1.9'da yeni:** kernel sürücüsü (0.1.169) ve RDNA4FB (0.0.64) değişti, Zephyr-Lyu'nun #13 çekme isteği. (1) **Temiz
 > kapanma ve yeniden başlatma:** kart kapanmadan önce her DisplayPort görüntüsü bir kare sınırında karartılıyor ve bağlantı
@@ -58,7 +58,7 @@ everything else is the file of 0.1.8. Full notes: [Changelog](CHANGELOG.md).
 > AMD B840, DisplayPort'ta 4K 160 Hz + 1080p 165 Hz) çalıştırıldı: yeniden başlatma, yeni hata satırı olmayan açılışlar, donanımla
 > H.264 / HEVC kodlama ve çözme (her kare doğru), WebGL 2, bir uyku ve uyanma (kart 11 saniyede geri geldi), bir Kapat ve yeni hata
 > olmadan yeniden açılış. Denenmedi: test Mac'inde 4K DSC / HDR monitör ve Intel anakart, video kurtarma
-> yolu, RX 9060 XT.
+> yolu. **RX 9060 XT:** bir test eden 0.1.9'u Sapphire PULSE RX 9060 XT 16 GB'ta (DisplayPort'ta tek 2560 x 1440 monitör) çalıştırdı, sorun yok (13 Aralık 2026).
 >
 > **中文 - 0.1.9 新增：** 内核驱动（0.1.169）和 RDNA4FB（0.0.64）有变化，Zephyr-Lyu 的 #13。（1）**干净的关机和重启：**
 > 显卡关闭前，每个 DisplayPort 画面在帧边界处消隐并关闭链路（4K DSC / HDR 显示器以前会闪两下花屏）；`navi48-offblank=0` = 关闭。
@@ -67,7 +67,7 @@ everything else is the file of 0.1.8. Full notes: [Changelog](CHANGELOG.md).
 > （4）**视频引擎** 出错后会恢复，而不是一直关闭到重启；睡眠的小修复。更新方法：RDNA4 Install -> Update，重启一次；RDNA4FB 有变化，
 > macOS 可能会再次要求允许（隐私与安全性）。已在测试 Mac（RX 9070 XT，AMD B840，DisplayPort 4K 160 Hz + 1080p 165 Hz）上运行：
 > 重启、启动无新错误、硬件 H.264 / HEVC 编码和解码（每一帧都正确）、WebGL 2、一次睡眠唤醒（显卡 11 秒后恢复）、一次关机和重新开机
-> （没有新错误）。未运行：测试 Mac 上的 4K DSC / HDR 显示器和 Intel 主板、视频恢复路径、RX 9060 XT。
+> （没有新错误）。未运行：测试 Mac 上的 4K DSC / HDR 显示器和 Intel 主板、视频恢复路径。**RX 9060 XT：** 一位测试者在 Sapphire PULSE RX 9060 XT 16 GB（DisplayPort 上一台 2560 x 1440 显示器）上运行了 0.1.9，没有问题（2026 年 12 月 13 日）。
 
 ## New in 0.1.8 (12 December 2026)
 
@@ -318,7 +318,7 @@ Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known i
 | Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
 | Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
 | Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
-| RX 9060 XT (Navi 44) | experimental: desktop, Metal and two monitors work on a tester's card; see [Known issues](docs/KNOWN_ISSUES.md) |
+| RX 9060 XT (Navi 44) | runs without problems on testers' cards: desktop, Metal, hardware video, two monitors (0.1.9 reported fine, 13 Dec 2026); see [Known issues](docs/KNOWN_ISSUES.md) |
 
 Known issues: see [Known issues](docs/KNOWN_ISSUES.md).
 
@@ -331,7 +331,7 @@ cards that it runs without problems; if your board is not in the table, an issue
 |---|---|---|---|---|
 | RX 9070 XT | PowerColor (PCI subsystem 148c:2435) | the developer, daily use | everything in the table above | 0.1.9 |
 | RX 9070 XT | XFX (one of them a Swift) | users (issues [#2](../../issues/2), [#3](../../issues/3)) | desktop with Metal, a 2560 x 1440 144 Hz monitor on DisplayPort | rc6c - rc6v |
-| RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573 | rc4r - rc6x |
+| RX 9060 XT | Sapphire PULSE (1da2:a493) | two testers and one more user | desktop with Metal, DisplayPort + HDMI, HDMI as the only display, hardware video; Geekbench 7 Metal 89 469 and 97 573; 0.1.9 on a 16 GB card with a 2560 x 1440 monitor on DisplayPort: no problems | rc4r - rc6x, 0.1.9 |
 
 What is open on these boards (sleep in the XFX RX 9070 XT report, single dark frames on the RX 9060 XT): [Known issues](docs/KNOWN_ISSUES.md).
 
