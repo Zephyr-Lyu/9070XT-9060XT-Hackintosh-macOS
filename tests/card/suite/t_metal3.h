@@ -50,6 +50,107 @@ static void t_m3_argbuf_address(const char *T) {
     PASS("");
 }
 
+// Metal 295: an encoder made by the DEVICE from MTLArgumentDescriptors (what MoltenVK does for every descriptor set; Minecraft and
+// other Vulkan games crashed in -newArgumentEncoderWithArguments:). Struct with [[id(n)]] members as SPIRV-Cross writes it.
+static MTLArgumentDescriptor *AD(MTLDataType t, NSUInteger index, NSUInteger count) {
+    MTLArgumentDescriptor *d = [MTLArgumentDescriptor argumentDescriptor]; d.dataType = t; d.index = index; d.arrayLength = count;
+    if (t == MTLDataTypeTexture) d.textureType = MTLTextureType2D;
+    return d;
+}
+static void t_m3_argenc_device(const char *T) {
+    id<MTLLibrary> l = LIB(@"struct DS0 { texture2d<float> tex [[id(0)]]; sampler smp [[id(1)]]; device const uint *data [[id(2)]]; uint k [[id(3)]]; };\n"
+        "kernel void kenc(uint g [[thread_position_in_grid]], constant DS0 &s [[buffer(0)]], device uint *o [[buffer(1)]]) {\n"
+        "    float4 c = s.tex.sample(s.smp, float2((float(g) + 0.5) / 8.0, 0.5)); o[g] = s.data[g] * s.k + uint(c.r * 255.0 + 0.5); }\n"
+        "struct DS1 { array<texture2d<float>, 4> t [[id(0)]]; device uint *out [[id(4)]]; };\n"
+        "kernel void kenc2(uint g [[thread_position_in_grid]], constant DS1 &s [[buffer(0)]]) {\n"
+        "    s.out[g] = uint(s.t[g & 3u].read(uint2(0, 0)).g * 255.0 + 0.5); }\n", T);
+    id<MTLComputePipelineState> p = CP3(l, @"kenc", T), p2 = CP3(l, @"kenc2", T); NEED(p && p2, "no pipeline");
+    // 1: texture, sampler, pointer, inline uint
+    id<MTLArgumentEncoder> e1 = [D newArgumentEncoderWithArguments:@[ AD(MTLDataTypeTexture, 0, 0), AD(MTLDataTypeSampler, 1, 0), AD(MTLDataTypePointer, 2, 0), AD(MTLDataTypeUInt, 3, 0) ]];
+    NEED(e1, "the device made no encoder");
+    printf("  [%s] encoder 1: %lu bytes, alignment %lu\n", T, (unsigned long)e1.encodedLength, (unsigned long)e1.alignment);
+    NEED(e1.encodedLength >= 28, "encoded length %lu is shorter than the struct", (unsigned long)e1.encodedLength);
+    enum { N = 8 };
+    uint32_t src[N]; uint8_t px[N * 4]; for (int i = 0; i < N; i++) { src[i] = 500u + (uint32_t)i * 11u; px[i * 4] = (uint8_t)(i * 20); px[i * 4 + 1] = px[i * 4 + 2] = 0; px[i * 4 + 3] = 255; }
+    id<MTLBuffer> data = [D newBufferWithBytes:src length:sizeof src options:MTLResourceStorageModeShared];
+    id<MTLTexture> tex = TEXFILL(MTLPixelFormatRGBA8Unorm, N, 1, px, 4, T); NEED(tex, "no texture");
+    MTLSamplerDescriptor *sd = [MTLSamplerDescriptor new]; sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterNearest; sd.supportArgumentBuffers = YES;
+    id<MTLSamplerState> smp = [D newSamplerStateWithDescriptor:sd]; NEED(smp, "no sampler");
+    id<MTLBuffer> ab = [D newBufferWithLength:e1.encodedLength options:MTLResourceStorageModeShared];
+    [e1 setArgumentBuffer:ab offset:0]; [e1 setTexture:tex atIndex:0]; [e1 setSamplerState:smp atIndex:1]; [e1 setBuffer:data offset:0 atIndex:2];
+    uint32_t *k = [e1 constantDataAtIndex:3]; NEED(k, "no constant data for index 3"); *k = 5u;
+    id<MTLBuffer> out = [D newBufferWithLength:N * 4 options:MTLResourceStorageModeShared]; memset(out.contents, 0xcd, N * 4);
+    BOOL ok = RUN3(^(id<MTLComputeCommandEncoder> e) {
+        [e setComputePipelineState:p]; [e setBuffer:ab offset:0 atIndex:0]; [e setBuffer:out offset:0 atIndex:1];
+        [e useResource:data usage:MTLResourceUsageRead]; [e useResource:tex usage:MTLResourceUsageRead];
+        [e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(N, 1, 1)]; }, T);
+    NEED(ok, "command buffer 1 failed");
+    const uint32_t *o = out.contents;
+    for (int i = 0; i < N; i++) if (o[i] != src[i] * 5u + (uint32_t)(i * 20)) FAIL("set 1 element %d is %u (0x%x), expected %u", i, o[i], o[i], src[i] * 5u + (uint32_t)(i * 20));
+    // 2: an array of four textures (indices 0..3) and a writable pointer at index 4, written with setTextures:withRange:
+    id<MTLArgumentEncoder> e2 = [D newArgumentEncoderWithArguments:@[ AD(MTLDataTypePointer, 4, 0), AD(MTLDataTypeTexture, 0, 4) ]];
+    NEED(e2, "the device made no encoder for set 2");
+    printf("  [%s] encoder 2: %lu bytes, alignment %lu\n", T, (unsigned long)e2.encodedLength, (unsigned long)e2.alignment);
+    id<MTLTexture> ts[4]; for (int i = 0; i < 4; i++) { uint8_t q[4] = { 0, (uint8_t)(30 + i * 60), 0, 255 }; ts[i] = TEXFILL(MTLPixelFormatRGBA8Unorm, 1, 1, q, 4, T); NEED(ts[i], "no texture %d", i); }
+    NSArray<id<MTLTexture>> *tl = @[ ts[0], ts[1], ts[2], ts[3] ];
+    id<MTLBuffer> out2 = [D newBufferWithLength:16 * 4 options:MTLResourceStorageModeShared]; memset(out2.contents, 0xcd, 16 * 4);
+    id<MTLBuffer> ab2 = [D newBufferWithLength:e2.encodedLength * 2 options:MTLResourceStorageModeShared];
+    [e2 setArgumentBuffer:ab2 startOffset:0 arrayElement:1];   // the second element of an array of argument buffers
+    [e2 setTextures:ts withRange:NSMakeRange(0, 4)]; [e2 setBuffer:out2 offset:0 atIndex:4];
+    ok = RUN3(^(id<MTLComputeCommandEncoder> e) {
+        [e setComputePipelineState:p2]; [e setBuffer:ab2 offset:e2.encodedLength atIndex:0];
+        [e useResource:out2 usage:MTLResourceUsageWrite]; for (id<MTLTexture> x in tl) [e useResource:x usage:MTLResourceUsageRead];
+        [e dispatchThreads:MTLSizeMake(16, 1, 1) threadsPerThreadgroup:MTLSizeMake(16, 1, 1)]; }, T);
+    NEED(ok, "command buffer 2 failed");
+    const uint32_t *o2 = out2.contents;
+    for (uint32_t g = 0; g < 16; g++) if (o2[g] != 30u + (g & 3u) * 60u) FAIL("set 2 thread %u read %u, expected %u", g, o2[g], 30u + (g & 3u) * 60u);
+    PASS("");
+}
+
+// Metal 295: texture buffers (texture_buffer<>) inside an argument buffer, served from heap binding 3: MoltenVK's uniform texel
+// buffers (Minecraft 26.x terrain). One set written by a device-made encoder, one struct of two written directly with gpuResourceID.
+// (An ARRAY of texture buffers indexed per thread is refused by the translator: NonUniform without its texel-buffer capability.)
+static void t_m3_argbuf_texbuf(const char *T) {
+    id<MTLLibrary> l = LIB(@"struct TB { texture_buffer<float> tb [[id(0)]]; device uint *out [[id(1)]]; };\n"
+        "kernel void ktb(uint g [[thread_position_in_grid]], constant TB &s [[buffer(0)]]) { s.out[g] = uint(s.tb.read(g).r + 0.5); }\n"
+        "struct TA { texture_buffer<float> t0; texture_buffer<float> t1; };\n"
+        "kernel void kta(uint g [[thread_position_in_grid]], constant TA &a [[buffer(0)]], device uint *o [[buffer(1)]]) {\n"
+        "    float v = (g & 1u) ? a.t1.read(g >> 1).g : a.t0.read(g >> 1).g; o[g] = uint(v + 0.5); }\n", T);
+    id<MTLComputePipelineState> p = CP3(l, @"ktb", T), p2 = CP3(l, @"kta", T); NEED(p && p2, "no pipeline");
+    enum { N = 16 };
+    float v[N * 4]; for (int i = 0; i < N; i++) { v[i * 4] = (float)(i * 3 + 1); v[i * 4 + 1] = (float)(100 + i); v[i * 4 + 2] = 0; v[i * 4 + 3] = 1; }
+    id<MTLBuffer> vb = [D newBufferWithBytes:v length:sizeof v options:MTLResourceStorageModeShared];
+    MTLTextureDescriptor *td = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:N resourceOptions:MTLResourceStorageModeShared usage:MTLTextureUsageShaderRead];
+    id<MTLTexture> tb = [vb newTextureWithDescriptor:td offset:0 bytesPerRow:N * 16]; NEED(tb, "no texture buffer");
+    id<MTLArgumentEncoder> enc = [D newArgumentEncoderWithArguments:@[ AD(MTLDataTypeTexture, 0, 0), AD(MTLDataTypePointer, 1, 0) ]];
+    NEED(enc, "the device made no encoder");
+    id<MTLBuffer> out = [D newBufferWithLength:N * 4 options:MTLResourceStorageModeShared]; memset(out.contents, 0xcd, N * 4);
+    id<MTLBuffer> ab = [D newBufferWithLength:enc.encodedLength options:MTLResourceStorageModeShared];
+    [enc setArgumentBuffer:ab offset:0]; [enc setTexture:tb atIndex:0]; [enc setBuffer:out offset:0 atIndex:1];
+    BOOL ok = RUN3(^(id<MTLComputeCommandEncoder> e) {
+        [e setComputePipelineState:p]; [e setBuffer:ab offset:0 atIndex:0];
+        [e useResource:tb usage:MTLResourceUsageRead]; [e useResource:vb usage:MTLResourceUsageRead]; [e useResource:out usage:MTLResourceUsageWrite];
+        [e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(N, 1, 1)]; }, T);
+    NEED(ok, "command buffer 1 failed");
+    const uint32_t *o = out.contents;
+    for (int i = 0; i < N; i++) if (o[i] != (uint32_t)(i * 3 + 1)) FAIL("encoder set: element %d is %u (0x%x), expected %u", i, o[i], o[i], (uint32_t)(i * 3 + 1));
+    // two texture buffers over two halves of the buffer, chosen per thread, IDs written by the CPU
+    MTLTextureDescriptor *th = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:N / 2 resourceOptions:MTLResourceStorageModeShared usage:MTLTextureUsageShaderRead];
+    id<MTLTexture> h0 = [vb newTextureWithDescriptor:th offset:0 bytesPerRow:N / 2 * 16], h1 = [vb newTextureWithDescriptor:th offset:N / 2 * 16 bytesPerRow:N / 2 * 16];
+    NEED(h0 && h1, "no half texture buffers");
+    uint64_t ids[2] = { h0.gpuResourceID._impl, h1.gpuResourceID._impl };
+    id<MTLBuffer> ab2 = [D newBufferWithBytes:ids length:sizeof ids options:MTLResourceStorageModeShared];
+    id<MTLBuffer> o2b = [D newBufferWithLength:N * 4 options:MTLResourceStorageModeShared]; memset(o2b.contents, 0xcd, N * 4);
+    ok = RUN3(^(id<MTLComputeCommandEncoder> e) {
+        [e setComputePipelineState:p2]; [e setBuffer:ab2 offset:0 atIndex:0]; [e setBuffer:o2b offset:0 atIndex:1];
+        [e useResource:h0 usage:MTLResourceUsageRead]; [e useResource:h1 usage:MTLResourceUsageRead]; [e useResource:vb usage:MTLResourceUsageRead];
+        [e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(N, 1, 1)]; }, T);
+    NEED(ok, "command buffer 2 failed");
+    const uint32_t *o2 = o2b.contents;
+    for (uint32_t g = 0; g < N; g++) { uint32_t want = 100u + (g & 1u) * (N / 2) + (g >> 1); if (o2[g] != want) FAIL("array: thread %u read %u, expected %u", g, o2[g], want); }
+    PASS("");
+}
+
 // bindless: an array of textures in an argument buffer, indexed per thread (non-uniform)
 static void t_m3_bindless_array(const char *T) {
     id<MTLLibrary> l = LIB(@"struct AT { array<texture2d<float>, 4> t; };\n"
@@ -1453,4 +1554,4 @@ static void t_m4_mpp_types(const char *T) {
         PASS(" (half x int4, half x uint4 into a cooperative destination, int8 x int4, uint8 cooperative left / right inputs, bfloat 4 SIMD groups)");
     } else SKIP("needs macOS 26");
 }
-#define METAL3_TESTS X(m3_report) X(m3_argbuf_address) X(m3_bindless_array) X(m3_argbuf_fragment) X(m3_mesh) X(m3_mesh_object) X(m3_raytrace) X(m3_function_table) X(m3_metalfx_spatial) X(m3_io_load) X(m3_barycentric) X(m3_dynamic_library) X(m3_raster_order_groups) X(m3_sample_positions) X(m3_sample_positions_depth) X(m3_pull_model) X(m4_placement_sparse) X(m4_placement_sparse_texture) X(m3_motion_blur) X(m3_vertex_amplification) X(m3_large_buffer) X(m4_machine_learning) X(m4_shader_tensor) X(m4_tensor_ops) X(m4_conv2d) X(m4_coop_tensor) X(m4_coop_reduce) X(m4_mpp_types)
+#define METAL3_TESTS X(m3_report) X(m3_argbuf_address) X(m3_argenc_device) X(m3_argbuf_texbuf) X(m3_bindless_array) X(m3_argbuf_fragment) X(m3_mesh) X(m3_mesh_object) X(m3_raytrace) X(m3_function_table) X(m3_metalfx_spatial) X(m3_io_load) X(m3_barycentric) X(m3_dynamic_library) X(m3_raster_order_groups) X(m3_sample_positions) X(m3_sample_positions_depth) X(m3_pull_model) X(m4_placement_sparse) X(m4_placement_sparse_texture) X(m3_motion_blur) X(m3_vertex_amplification) X(m3_large_buffer) X(m4_machine_learning) X(m4_shader_tensor) X(m4_tensor_ops) X(m4_conv2d) X(m4_coop_tensor) X(m4_coop_reduce) X(m4_mpp_types)

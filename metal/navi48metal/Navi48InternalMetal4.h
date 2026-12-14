@@ -197,6 +197,7 @@ N48_SHARED N48Buffer *n48_m81_buffer_range(MTL4BufferRange range,id device,uint6
 }
 @property (nullable, copy, atomic) NSString *label;
 - (instancetype)initWithDevice:(id)device text:(NSData *)text function:(NSString *)name buffer:(NSUInteger)index node:(uint32_t)node;
+- (instancetype)initWithDevice:(id)device layout:(const n48ae_layout *)layout;   // Metal 295: from an MTLArgumentDescriptor list
 @end
 // The SDK exports _MTLFunction. Functions/libraries are inherited framework
 // objects, not local wrappers. Preserve the new-family (+1) ABI on both paths.

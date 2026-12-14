@@ -42,6 +42,7 @@ struct N48M3H_s {
     pthread_mutex_t mu; int state;   // 0 = not made yet, 1 = ready, -1 = unavailable on this device
     VkDescriptorSetLayout layout, empty; VkDescriptorPool pool; VkDescriptorSet set;
     BOOL storage; const char *storageReason; VkImageView dummyStorageView;
+    BOOL texel; const char *texelReason; VkBufferView dummyTexelView;   // Metal 295: heap binding 3, uniform texel buffers (texture buffers in argument buffers)
     n48m3h_pub tex, smp; VkImageView dummyView; VkSampler dummySampler;
 };
 N48_SHARED extern struct N48M3H_s N48M3H;

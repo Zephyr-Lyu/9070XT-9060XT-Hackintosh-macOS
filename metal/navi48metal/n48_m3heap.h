@@ -5,7 +5,7 @@
  * device-wide array with it:
  *     textures : descriptor set 2, binding 0, a runtime array of sampled images, slot = low word & (131072 - 1)
  *     samplers : descriptor set 2, binding 1, a runtime array of samplers,        slot = low word & (2048 - 1)
- *     (binding 2 storage images shares the texture slots; 3 / 4 texel buffers remain refused)
+ *     (binding 2 storage images and, Metal 295, binding 3 uniform texel buffers share the texture slots; 4 storage texel buffers remain refused)
  * and it reads device addresses of the directly bound buffers from a table it declares itself in the stage's own set:
  *     binding 640..671 ("synthetic"), a runtime array of 64-bit words: [i] and [32 + i] = address of the buffer bound at index i
  *     (0 = none), [64 + n] = resource ID of the texture bound at index n (only with the translator's "bindless all", which is off).
@@ -34,6 +34,8 @@
 #define N48M3H_VK_SAMPLER 0u
 #define N48M3H_VK_SAMPLED_IMAGE 2u
 #define N48M3H_VK_STORAGE_IMAGE 3u
+#define N48M3H_VK_UNIFORM_TEXEL_BUFFER 4u
+#define N48M3H_BIND_UTEXEL 3u
 #define N48M3H_ERROR 158
 
 /* Formatless partial writes may read preserved lanes: require BOTH directions.
@@ -83,7 +85,7 @@ enum n48m3h_use { N48M3H_REFUSED = -1, N48M3H_NONE = 0, N48M3H_OK = 1 };
 /* maxset: the highest set the stage uses; ownset: the stage's own set (0 vertex / kernel, 1 fragment);
  * between: a binding is used in a set strictly between ownset and the heap set; stray: set 2 uses a binding >= N48M3H_BINDINGS;
  * used / type: the five heap bindings (type = VkDescriptorType). */
-static inline enum n48m3h_use n48m3h_stage(int maxset, int ownset, int between, int stray, const int *used, const uint32_t *type, int storage, const char **why) {
+static inline enum n48m3h_use n48m3h_stage(int maxset, int ownset, int between, int stray, const int *used, const uint32_t *type, int storage, int texel, const char **why) {
     const char *w = NULL;
     if (maxset <= ownset) { if (why) *why = NULL; return N48M3H_NONE; }
     if (maxset != (int)N48M3H_SET || ownset >= (int)N48M3H_SET) w = "a descriptor set that is neither the stage's own nor the resource heap";
@@ -93,8 +95,10 @@ static inline enum n48m3h_use n48m3h_stage(int maxset, int ownset, int between, 
     else if (used[1] && type[1] != N48M3H_VK_SAMPLER) w = "heap binding 1 is not a sampler array";
     else if (used[2] && type[2] != N48M3H_VK_STORAGE_IMAGE) w = "heap binding 2 is not a storage image array";
     else if (used[2] && !storage) w = "heap binding 2 is unavailable on this device";
-    else if (used[3] || used[4]) w = "texture buffers in argument buffers (heap bindings 3 / 4) are not served yet";
-    else if (!used[0] && !used[1] && !used[2]) w = "set 2 is declared without a heap binding";
+    else if (used[3] && type[3] != N48M3H_VK_UNIFORM_TEXEL_BUFFER) w = "heap binding 3 is not a uniform texel buffer array";
+    else if (used[3] && !texel) w = "texture buffers in argument buffers (heap binding 3) are unavailable on this device";
+    else if (used[4]) w = "writable texture buffers in argument buffers (heap binding 4) are not served yet";
+    else if (!used[0] && !used[1] && !used[2] && !used[3]) w = "set 2 is declared without a heap binding";
     if (why) *why = w;
     return w ? N48M3H_REFUSED : N48M3H_OK;
 }

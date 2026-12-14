@@ -106,6 +106,7 @@ VkImageLayout n48_m3_sample_layout(N48Texture *t) {
     return (VkImageLayout)n48m3h_sample_layout(1, ([[t n48Base] usage] & MTLTextureUsageShaderWrite) != 0);
 }
 void n48_tex_to(VkCommandBuffer cmd, N48Texture *t, VkImageLayout nl) {
+    if (![t vkImage]) return;   // Metal 295: a texture buffer (useResource: of MoltenVK's texel buffers) has no image and no layout
     if (nl == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) nl = n48_m3_sample_layout(t);
     if ([t layout] == nl) return;
     if ([t layout] == VK_IMAGE_LAYOUT_UNDEFINED && n48_fresh_clear_ok(t)) {   // First use: the whole image is zero before anything else happens to it

@@ -19,6 +19,13 @@
     }
     return self;
 }
+// Metal 295: an encoder of -[MTLDevice newArgumentEncoderWithArguments:] (MoltenVK): the layout is given, no shader text.
+- (instancetype)initWithDevice:(id)device layout:(const n48ae_layout *)layout {
+    if (n48_m3_status() != N48M3_ENABLED || !layout || !layout->count) return nil;
+    self = [super init]; if (!self) return nil;
+    _dev = device; _airText = nil; _workspace = NULL; _layout = *layout;
+    return self;
+}
 - (void)dealloc { free(_workspace); }
 - (id<MTLDevice>)device { return _dev; }
 - (NSUInteger)encodedLength { return _layout.length; }
@@ -113,7 +120,7 @@
 }
 - (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index {
     n48ae_member member;
-    if (!n48ae_lookup(&_layout, index, &member) || member.kind != N48AE_BUFFER || member.pointee_node == N48AE_NONE) {
+    if (!_airText || !n48ae_lookup(&_layout, index, &member) || member.kind != N48AE_BUFFER || member.pointee_node == N48AE_NONE) {
         N48_ONCE("Metal 56 nested encoder refused: no explicit pointee argument-buffer layout"); return nil;
     }
     return [[N48ArgumentEncoder alloc] initWithDevice:_dev text:_airText function:nil buffer:0 node:member.pointee_node];
@@ -235,6 +242,38 @@ static void n48ae_install_hooks(void) {
 #undef class_respondsToSelector
 @implementation Navi48Device
 
+// Metal 295: -newArgumentEncoderWithArguments: (MoltenVK builds every descriptor-set encoder this way, Minecraft crashed on it).
+// Apple's _MTLDevice turns the list into a layout object and asks -newIndirectArgumentEncoderWithLayout:, which the IOAccel base
+// class answers with abort(). The layout here is the plain Tier 2 struct of n48ae_layout_descs. WindowServer and a process with
+// Metal 3 off keep the base class's path, exactly as before.
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments {
+    if (n48_m3_status() != N48M3_ENABLED) {
+        struct objc_super sup = { self, class_getSuperclass([Navi48Device class]) };
+        return ((id (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&sup, _cmd, arguments);
+    }
+    if (![arguments isKindOfClass:[NSArray class]] || !arguments.count || arguments.count > N48AE_MEMBERS) {
+        N48_ONCE("Metal 295 argument encoder refused: %lu arguments", (unsigned long)arguments.count); return nil;
+    }
+    n48ae_desc d[N48AE_MEMBERS]; size_t n = 0;
+    for (MTLArgumentDescriptor *a in arguments) {
+        if (![a isKindOfClass:[MTLArgumentDescriptor class]] || a.index > UINT32_MAX || a.arrayLength > UINT32_MAX || a.constantBlockAlignment > UINT32_MAX) {
+            N48_ONCE("Metal 295 argument encoder refused: an argument is not a usable MTLArgumentDescriptor"); return nil;
+        }
+        static const enum n48ae_texture tt[] = { N48AE_TEX_1D, N48AE_TEX_1D_ARRAY, N48AE_TEX_2D, N48AE_TEX_2D_ARRAY, N48AE_TEX_2D_MS,
+                                                N48AE_TEX_CUBE, N48AE_TEX_CUBE_ARRAY, N48AE_TEX_3D, N48AE_TEX_2D_MS, N48AE_TEX_BUFFER };
+        const NSUInteger ty = (NSUInteger)a.textureType;
+        d[n++] = (n48ae_desc){ .index = (uint32_t)a.index, .count = (uint32_t)a.arrayLength, .data_type = (uint32_t)a.dataType,
+            .block_align = (uint32_t)a.constantBlockAlignment,
+            .access = a.access == MTLBindingAccessReadWrite ? N48AE_READ_WRITE : a.access == MTLBindingAccessWriteOnly ? N48AE_WRITE : N48AE_READ,
+            .texture = ty < sizeof tt / sizeof tt[0] ? tt[ty] : N48AE_TEX_2D };
+    }
+    n48ae_layout layout; const char *why = "";
+    if (!n48ae_layout_descs(d, n, &layout, &why)) {
+        N48_ONCE("Metal 295 argument encoder refused: %s (first data type %lu)", why, (unsigned long)arguments[0].dataType); return nil;
+    }
+    N48_ONCE("Metal 295 argument encoder from %lu descriptors: %u bytes, alignment %u", (unsigned long)n, layout.length, layout.alignment);
+    return [[N48ArgumentEncoder alloc] initWithDevice:self layout:&layout];
+}
 // S5.2a: scanout stats / release for `mtlprobe dispflip` (root test path; absent on every other Metal device).
 - (NSDictionary *)n48ScanoutStats { return n48s_stats(); }
 - (NSDictionary *)n48ScanoutRelease { return n48s_release_request(); }

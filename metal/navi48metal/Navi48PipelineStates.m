@@ -564,20 +564,43 @@ BOOL n48_m3_heap_ensure(id dev) {
                 })) N48M3H.storageReason = "heap binding 2 storage dummy could not be created/initialized";
                 else N48M3H.dummyStorageView = v;
             }
-            // A failed third-binding allocation must not take away the existing sampled/sampler heap.
-            for (unsigned nb = N48M3H.storageReason ? 2 : 3; nb >= 2; nb--) {
+            // Metal 295: heap binding 3, uniform texel buffers (MoltenVK's texel buffer views stored in argument buffers; Minecraft's terrain).
+            // Its empty slots hold a 1-texel zero buffer view, as binding 0's hold the dummy texture.
+            static id<MTLBuffer> dtb; static N48Texture *dtt;
+            if (!e->descriptorBindingUniformTexelBufferUpdateAfterBind || !e->shaderUniformTexelBufferArrayNonUniformIndexing)
+                N48M3H.texelReason = "heap binding 3 needs uniform-texel-buffer update-after-bind and non-uniform indexing";
+            else if (lim->maxPerStageUpdateAfterBindResources < 3u * N48M3H_TEX_SLOTS + N48M3H_SMP_SLOTS || lim->maxUpdateAfterBindDescriptorsInAllPools < 3u * N48M3H_TEX_SLOTS + N48M3H_SMP_SLOTS)
+                N48M3H.texelReason = "heap binding 3 exceeds update-after-bind descriptor limits";
+            else {
+                dtb = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+                if (dtb.contents) memset(dtb.contents, 0, 256);
+                MTLTextureDescriptor *td = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 resourceOptions:MTLResourceStorageModeShared usage:MTLTextureUsageShaderRead];
+                id t = dtb ? [dtb newTextureWithDescriptor:td offset:0 bytesPerRow:256] : nil;
+                dtt = [t isKindOfClass:[N48Texture class]] ? t : nil;
+                if (!dtt || ![dtt n48GLBufferView]) N48M3H.texelReason = "heap binding 3 dummy texel buffer view could not be created";
+                else N48M3H.dummyTexelView = [dtt n48GLBufferView];
+            }
+            // A failed allocation with more bindings must not take away the existing sampled/sampler heap: try (storage, texel), then fewer.
+            const int tries[3][2] = { { !N48M3H.storageReason, !N48M3H.texelReason }, { !N48M3H.storageReason, 0 }, { 0, 0 } };
+            for (int tr = 0; tr < 3; tr++) {
+            const int wantS = tries[tr][0], wantT = tries[tr][1];
+            if (tr && wantS == tries[tr - 1][0] && wantT == tries[tr - 1][1]) continue;   // the same combination as the attempt before
             const VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                 (e->descriptorBindingUpdateUnusedWhilePending ? VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT : 0);
-            const VkDescriptorBindingFlags fl[3] = { bf, bf, bf };
+            const VkDescriptorBindingFlags fl[4] = { bf, bf, bf, bf };
             const VkShaderStageFlags st = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-            const VkDescriptorSetLayoutBinding b[3] = { { N48M3H_BIND_TEX, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS, st, NULL },
-                                                        { N48M3H_BIND_SMP, VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS, st, NULL },
-                                                        { N48M3H_BIND_STORAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS, st, NULL } };
+            VkDescriptorSetLayoutBinding b[4] = { { N48M3H_BIND_TEX, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS, st, NULL },
+                                                  { N48M3H_BIND_SMP, VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS, st, NULL } };
+            VkDescriptorPoolSize ps[4] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS }, { VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS } };
+            unsigned nb = 2;
+            if (wantS) { ps[nb] = (VkDescriptorPoolSize){ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS };
+                         b[nb++] = (VkDescriptorSetLayoutBinding){ N48M3H_BIND_STORAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS, st, NULL }; }
+            if (wantT) { ps[nb] = (VkDescriptorPoolSize){ VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, N48M3H_TEX_SLOTS };
+                         b[nb++] = (VkDescriptorSetLayoutBinding){ N48M3H_BIND_UTEXEL, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, N48M3H_TEX_SLOTS, st, NULL }; }
             const VkDescriptorSetLayoutBindingFlagsCreateInfo bfi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = nb, .pBindingFlags = fl };
             const VkDescriptorSetLayoutCreateInfo lc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfi,
                 .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT, .bindingCount = nb, .pBindings = b };
             const VkDescriptorSetLayoutCreateInfo ec = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-            const VkDescriptorPoolSize ps[3] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, N48M3H_TEX_SLOTS }, { VK_DESCRIPTOR_TYPE_SAMPLER, N48M3H_SMP_SLOTS }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, N48M3H_TEX_SLOTS } };
             const VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
                 .maxSets = 1, .poolSizeCount = nb, .pPoolSizes = ps };
             VkDescriptorImageInfo *ii = calloc(N48M3H_TEX_SLOTS, sizeof *ii);
@@ -594,7 +617,16 @@ BOOL n48_m3_heap_ensure(id dev) {
                 VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = N48M3H_BIND_TEX, .descriptorCount = N48M3H_TEX_SLOTS,
                     .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii };
                 vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
-                if (nb == 3) {
+                if (wantT) {
+                    VkBufferView *tv = calloc(N48M3H_TEX_SLOTS, sizeof *tv);
+                    if (tv) {
+                        for (uint32_t i = 0; i < N48M3H_TEX_SLOTS; i++) tv[i] = N48M3H.dummyTexelView;
+                        const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = N48M3H_BIND_UTEXEL,
+                            .descriptorCount = N48M3H_TEX_SLOTS, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = tv };
+                        vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL); free(tv);
+                    }
+                }
+                if (wantS) {
                     for (uint32_t i = 0; i < N48M3H_TEX_SLOTS; i++) ii[i] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, N48M3H.dummyStorageView, VK_IMAGE_LAYOUT_GENERAL };
                     w.dstBinding = N48M3H_BIND_STORAGE; w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                     vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
@@ -604,8 +636,11 @@ BOOL n48_m3_heap_ensure(id dev) {
                 vkUpdateDescriptorSets(N48R.dev, 1, &w, 0, NULL);
                 N48M3H.layout = lay; N48M3H.empty = emp; N48M3H.pool = pool; N48M3H.set = set; N48M3H.dummyView = dv; N48M3H.dummySampler = dsm;
                 N48M3H.tex = (n48m3h_pub){ gt, N48M3H_TEX_SLOTS, 0 }; N48M3H.smp = (n48m3h_pub){ gs, N48M3H_SMP_SLOTS, 1 };
-                N48M3H.state = 1; N48M3H.storage = nb == 3;
+                N48M3H.state = 1; N48M3H.storage = wantS ? YES : NO; N48M3H.texel = wantT ? YES : NO;
+                if (!wantS && !N48M3H.storageReason) N48M3H.storageReason = "heap binding 2 layout/pool/set allocation failed; sampled heap retained";
+                if (!wantT && !N48M3H.texelReason) N48M3H.texelReason = "heap binding 3 layout/pool/set allocation failed";
                 N48LOG("Metal 3 heap binding 2: %s", N48M3H.storage ? "ready (storage images, GENERAL)" : N48M3H.storageReason);
+                N48LOG("Metal 3 heap binding 3: %s", N48M3H.texel ? "ready (uniform texel buffers, Metal 295)" : N48M3H.texelReason);
                 N48LOG("Metal 3 heap: ready (set %u: %u texture slots, %u sampler slots, update-unused-while-pending %u)", N48M3H_SET, N48M3H_TEX_SLOTS, N48M3H_SMP_SLOTS,
                        e->descriptorBindingUpdateUnusedWhilePending);
             } else {
@@ -614,11 +649,10 @@ BOOL n48_m3_heap_ensure(id dev) {
                 if (emp) vkDestroyDescriptorSetLayout(N48R.dev, emp, NULL);
                 if (lay) vkDestroyDescriptorSetLayout(N48R.dev, lay, NULL);
                 free(gt); free(gs);
-                if (nb == 3) N48M3H.storageReason = "heap binding 2 layout/pool/set allocation failed; sampled heap retained";
             }
             free(ii);
             if (N48M3H.state == 1) break;
-            } // try three bindings, then two
+            } // try (storage, texel), (storage), (neither)
         }
     }
     const BOOL ok = N48M3H.state == 1;
@@ -649,6 +683,15 @@ uint64_t n48_m3_heap_publish(id obj, uint64_t handle, int sampler) {
             }
             if (!sampler) [(N48Texture *)obj n48M3Published:handle];
             n48m3h_pub_set(p, handle);
+        } else if (!sampler && N48M3H.texel && [(N48Texture *)obj n48GLBufferView]) {
+            // Metal 295: a texture buffer has no image view; its buffer view goes to heap binding 3 at the same slot (binding 0 keeps the dummy).
+            const VkBufferView tv = [(N48Texture *)obj n48GLBufferView];
+            const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = N48M3H.set, .dstBinding = N48M3H_BIND_UTEXEL,
+                .dstArrayElement = n48m3h_slot(handle, 0), .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = &tv };
+            vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL);
+            N48_ONCE("Metal 295: a texture buffer's resource ID is served from heap binding 3");
+            [(N48Texture *)obj n48M3Published:handle];
+            n48m3h_pub_set(p, handle);
         }
     }
     pthread_mutex_unlock(&N48M3H.mu);
@@ -667,6 +710,12 @@ void n48_m3_heap_retire(uint64_t handle, int sampler) {
             const VkDescriptorImageInfo si = { VK_NULL_HANDLE, N48M3H.dummyStorageView, VK_IMAGE_LAYOUT_GENERAL };
             VkWriteDescriptorSet sw = w; sw.dstBinding = N48M3H_BIND_STORAGE; sw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; sw.pImageInfo = &si;
             vkUpdateDescriptorSets(N48R.dev, 1, &sw, 0, NULL);
+        }
+        if (!sampler && N48M3H.texel) {   // Metal 295
+            const VkBufferView tv = N48M3H.dummyTexelView;
+            const VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = N48M3H.set, .dstBinding = N48M3H_BIND_UTEXEL,
+                .dstArrayElement = n48m3h_slot(handle, 0), .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, .pTexelBufferView = &tv };
+            vkUpdateDescriptorSets(N48R.dev, 1, &tw, 0, NULL);
         }
     }
     pthread_mutex_unlock(&N48M3H.mu);

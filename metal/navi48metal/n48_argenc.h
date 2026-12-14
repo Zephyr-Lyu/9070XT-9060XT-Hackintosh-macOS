@@ -270,6 +270,62 @@ static inline int n48ae_array_base(const n48ae_layout *l,size_t start,size_t ele
     if(!l->length || element>(SIZE_MAX-start)/l->length) return 0;
     *base=start+element*l->length; return 1;
 }
+/* Metal 295: the layout of -[MTLDevice newArgumentEncoderWithArguments:] (MTLArgumentDescriptor list; MoltenVK, so Minecraft).
+ * There is no shader to read it from, so it is the plain C struct a Tier 2 argument buffer is: the arguments in index order,
+ * a buffer / texture / sampler is one 8-byte slot (GPU address or resource ID), an inline constant has its MSL size and
+ * alignment (a 3-vector takes the space of a 4-vector), each at the next multiple of its alignment. An array of N takes N
+ * consecutive indices and N slots. The shader-side struct of the same arguments in the same order gets the same offsets. */
+typedef struct { uint32_t index, count, data_type, block_align; enum n48ae_access access; enum n48ae_texture texture; } n48ae_desc;
+/* MTLDataType -> (kind, size, alignment) for what an argument buffer can hold; 0 = refused. */
+static inline int n48ae_dtype(uint32_t t,enum n48ae_kind *kind,uint32_t *size,uint32_t *align) {
+    *kind=N48AE_CONSTANT;
+    if(t==58) { *kind=N48AE_TEXTURE; *size=*align=8; return 1; }   /* MTLDataTypeTexture */
+    if(t==59) { *kind=N48AE_SAMPLER; *size=*align=8; return 1; }   /* MTLDataTypeSampler */
+    if(t==60) { *kind=N48AE_BUFFER; *size=*align=8; return 1; }    /* MTLDataTypePointer */
+    uint32_t base=0, n=0, cols=1;
+    if(t>=3 && t<=6) { base=4; n=t-2; }                            /* Float .. Float4 */
+    else if(t>=7 && t<=15) { base=4; cols=2+(t-7)/3; n=2+(t-7)%3; }/* Float2x2 .. Float4x4: cols x float<rows> */
+    else if(t>=16 && t<=19) { base=2; n=t-15; }                    /* Half .. Half4 */
+    else if(t>=20 && t<=28) { base=2; cols=2+(t-20)/3; n=2+(t-20)%3; }
+    else if(t>=29 && t<=36) { base=4; n=(t-29)%4+1; }              /* Int .. Int4, UInt .. UInt4 */
+    else if(t>=37 && t<=44) { base=2; n=(t-37)%4+1; }              /* Short .. UShort4 */
+    else if(t>=45 && t<=56) { base=1; n=(t-45)%4+1; }              /* Char .. UChar4, Bool .. Bool4 */
+    else if(t>=81 && t<=88) { base=8; n=(t-81)%4+1; }              /* Long .. ULong4 */
+    else if(t>=121 && t<=124) { base=2; n=t-120; }                 /* BFloat .. BFloat4 */
+    else return 0;
+    const uint32_t v=base*(n==3?4:n);
+    *size=v*cols; *align=v; return 1;
+}
+static inline int n48ae_layout_descs(const n48ae_desc *d,size_t n,n48ae_layout *out,const char **why) {
+    out->count=0; *why="ok";
+    if(!d || !n || n>N48AE_MEMBERS) { *why="no arguments or too many"; return 0; }
+    uint32_t order[N48AE_MEMBERS];
+    for(uint32_t i=0;i<n;i++) {   /* insertion sort by index (stable); MoltenVK passes them sorted already */
+        uint32_t j=i; while(j && d[order[j-1]].index>d[i].index) { order[j]=order[j-1]; j--; } order[j]=i;
+    }
+    uint64_t at=0; uint32_t maxa=1;
+    for(uint32_t k=0;k<n;k++) {
+        const n48ae_desc *a=&d[order[k]]; n48ae_member m; memset(&m,0,sizeof m); m.pointee_node=N48AE_NONE;
+        uint32_t size=0, align=0;
+        if(!n48ae_dtype(a->data_type,&m.kind,&size,&align)) { *why="argument data type an argument buffer cannot hold here"; return 0; }
+        if(a->block_align) {
+            if(m.kind!=N48AE_CONSTANT || (a->block_align&(a->block_align-1)) || a->block_align>4096) { *why="invalid constant block alignment"; return 0; }
+            if(a->block_align>align) align=a->block_align;
+        }
+        m.count=a->count?a->count:1; m.id=a->index; m.access=a->access; m.texture=a->texture;
+        if(m.count>N48AE_MAX_ELEMENTS || m.count>UINT32_MAX-m.id) { *why="array length or index overflow"; return 0; }
+        if(k && m.id<out->members[k-1].id+out->members[k-1].count) { *why="overlapping argument indices"; return 0; }
+        m.element_size=size;
+        at=(at+align-1)&~(uint64_t)(align-1);
+        const uint64_t bytes=(uint64_t)size*m.count;
+        if(at+bytes>UINT32_MAX/2) { *why="argument buffer too large"; return 0; }
+        m.offset=(uint32_t)at; m.size=(uint32_t)bytes; at+=bytes; if(align>maxa) maxa=align;
+        out->members[k]=m;
+    }
+    at=(at+maxa-1)&~(uint64_t)(maxa-1);
+    if(!at) { *why="empty argument buffer"; return 0; }
+    out->length=(uint32_t)at; out->alignment=maxa; out->count=(uint32_t)n; return 1;
+}
 static inline int n48ae_write(const n48ae_layout *l,uint64_t index,enum n48ae_kind kind,void *bytes,size_t length,size_t base,uint64_t value) {
     size_t offset,size;
     if(kind==N48AE_CONSTANT || !bytes || !n48ae_span(l,index,kind,length,base,&offset,&size) || size!=8) return 0;

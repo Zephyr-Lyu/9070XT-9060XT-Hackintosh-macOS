@@ -403,7 +403,7 @@ int n48_m3_heap_stage(const N48sRefl *r, int set, id dev, const char **reason) {
         const N48sBind *a = &r->bind[N48M3H_SET][b]; if (!a->used) continue;
         if (b < (int)N48M3H_BINDINGS) { used[b] = 1; type[b] = (uint32_t)a->type; } else stray = 1;
     }
-    const char *why = NULL; const enum n48m3h_use u = n48m3h_stage(r->maxset, set, between, stray, used, type, N48M3H.storage, &why);
+    const char *why = NULL; const enum n48m3h_use u = n48m3h_stage(r->maxset, set, between, stray, used, type, N48M3H.storage, N48M3H.texel, &why);
     if (used[2] && type[2] == N48M3H_VK_STORAGE_IMAGE && !N48M3H.storage && why &&
         !strcmp(why, "heap binding 2 is unavailable on this device")) why = N48M3H.storageReason;
     if (reason) *reason = why;

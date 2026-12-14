@@ -39,7 +39,8 @@ BOOL n48_m59_census_responds(Class cls, SEL sel) {
             (!strcmp(type,"Navi48Device") && (!strcmp(name,"newBinaryArchiveWithDescriptor:error:") ||
              !strcmp(name,"newIOCommandQueueWithDescriptor:error:") || !strcmp(name,"newIOFileHandleWithURL:error:") ||
              !strcmp(name,"newIOHandleWithURL:error:") || !strcmp(name,"newIOFileHandleWithURL:compressionMethod:error:") ||
-             !strcmp(name,"newIOHandleWithURL:compressionMethod:error:"))))
+             !strcmp(name,"newIOHandleWithURL:compressionMethod:error:") ||
+             !strcmp(name,"newArgumentEncoderWithArguments:"))))   // Metal 295
             return class_respondsToSelector(class_getSuperclass(cls),sel);
         if ((!strcmp(type,"N48RenderEncoder") &&
             (!strcmp(name,"drawPrimitives:indirectBuffer:indirectBufferOffset:") ||

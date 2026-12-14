@@ -30,7 +30,7 @@ TESTS=(
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
   test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-rootflag.c test-gate.c
   test-census.m test-intfmt.c test-ioalias.c test-ledger.c
-  test-m6route.c test-m6x.c test-metacheck.m test-occ.c test-shadowtoken.c test-spvrefl.c test-switchfile.c test-xlate.c test-xlate-linked.c
+  test-argenc-desc.c test-m6route.c test-m6x.c test-metacheck.m test-occ.c test-shadowtoken.c test-spvrefl.c test-switchfile.c test-xlate.c test-xlate-linked.c
 )
 
 # Tests whose expectations predate later bundle builds go here until they are updated

@@ -36,6 +36,8 @@ struct n48m3_features {
     unsigned descriptorBindingStorageImageUpdateAfterBind;
     unsigned descriptorBindingUpdateUnusedWhilePending;
     unsigned scalarBlockLayout;                             /* argument-buffer structs use Metal's packing */
+    unsigned shaderUniformTexelBufferArrayNonUniformIndexing;   /* Metal 295: texture buffers in argument buffers (heap binding 3) */
+    unsigned descriptorBindingUniformTexelBufferUpdateAfterBind;
 };
 struct n48m3_plan {
     struct n48m3_features enable;   /* what goes into the device's feature chain */
@@ -44,7 +46,7 @@ struct n48m3_plan {
     int bindless;                   /* resource-ID arrays can be bound */
 };
 static inline struct n48m3_plan n48m3_plan_make(enum n48m3_status status, const struct n48m3_features *offer) {
-    struct n48m3_plan p = { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, 0, 0 };
+    struct n48m3_plan p = { { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, 0, 0, 0 };
     if (status != N48M3_ENABLED || !offer) return p;
     p.enable.bufferDeviceAddress = offer->bufferDeviceAddress ? 1u : 0u;
     p.addresses = (int)p.enable.bufferDeviceAddress;
@@ -58,6 +60,9 @@ static inline struct n48m3_plan n48m3_plan_make(enum n48m3_status status, const 
         p.enable.descriptorBindingSampledImageUpdateAfterBind = offer->descriptorBindingSampledImageUpdateAfterBind ? 1u : 0u;
         p.enable.descriptorBindingStorageImageUpdateAfterBind = offer->descriptorBindingStorageImageUpdateAfterBind ? 1u : 0u;
         p.enable.descriptorBindingUpdateUnusedWhilePending = offer->descriptorBindingUpdateUnusedWhilePending ? 1u : 0u;
+        /* Metal 295: both or neither (a texel-buffer heap that cannot take new views while in use, or cannot be indexed per thread, is not one). */
+        if (offer->shaderUniformTexelBufferArrayNonUniformIndexing && offer->descriptorBindingUniformTexelBufferUpdateAfterBind)
+            p.enable.shaderUniformTexelBufferArrayNonUniformIndexing = p.enable.descriptorBindingUniformTexelBufferUpdateAfterBind = 1u;
     }
     p.enable.scalarBlockLayout = offer->scalarBlockLayout ? 1u : 0u;
     p.any = p.addresses || p.bindless || p.enable.scalarBlockLayout;

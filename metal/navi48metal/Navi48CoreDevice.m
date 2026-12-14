@@ -365,7 +365,8 @@ static BOOL n48_radv_open_once(NSError **err) {
             const struct n48m3_features offer = { have12.bufferDeviceAddress, have12.runtimeDescriptorArray, have12.shaderSampledImageArrayNonUniformIndexing,
                 have12.shaderStorageImageArrayNonUniformIndexing, have12.descriptorBindingPartiallyBound, have12.descriptorBindingVariableDescriptorCount,
                 have12.descriptorBindingSampledImageUpdateAfterBind, have12.descriptorBindingStorageImageUpdateAfterBind,
-                have12.descriptorBindingUpdateUnusedWhilePending, have12.scalarBlockLayout };
+                have12.descriptorBindingUpdateUnusedWhilePending, have12.scalarBlockLayout,
+                have12.shaderUniformTexelBufferArrayNonUniformIndexing, have12.descriptorBindingUniformTexelBufferUpdateAfterBind };
             N48R.m3 = n48m3_plan_make(N48M3_ENABLED, &offer);
             const struct n48m3_features *e = &N48R.m3.enable;
             want12.bufferDeviceAddress = e->bufferDeviceAddress; want12.runtimeDescriptorArray = e->runtimeDescriptorArray;
@@ -377,6 +378,8 @@ static BOOL n48_radv_open_once(NSError **err) {
             want12.descriptorBindingStorageImageUpdateAfterBind = e->descriptorBindingStorageImageUpdateAfterBind;
             want12.descriptorBindingUpdateUnusedWhilePending = e->descriptorBindingUpdateUnusedWhilePending;
             want12.scalarBlockLayout = e->scalarBlockLayout;
+            want12.shaderUniformTexelBufferArrayNonUniformIndexing = e->shaderUniformTexelBufferArrayNonUniformIndexing;   // Metal 295
+            want12.descriptorBindingUniformTexelBufferUpdateAfterBind = e->descriptorBindingUniformTexelBufferUpdateAfterBind;
             want12.descriptorIndexing = N48R.m3.bindless ? VK_TRUE : VK_FALSE;
             if (!n48_is_ws() && n48amp263_on()) { want12.shaderOutputLayer = have12.shaderOutputLayer; n48amp263_layer = have12.shaderOutputLayer; }
             N48LOG("radv: Metal 3 switch on: device address offered %u, runtime arrays %u, non-uniform sampled %u, partially bound %u, update after bind %u, scalar layout %u -> addresses %d, resource-ID arrays %d",
