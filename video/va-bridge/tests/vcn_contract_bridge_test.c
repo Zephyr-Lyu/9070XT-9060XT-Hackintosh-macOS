@@ -384,6 +384,31 @@ static struct n48_io sim_io(struct sim_kernel *k) {
     };
 }
 
+struct sim_stats {
+    uint64_t vis_free_kib;
+    unsigned creates, destroys, double_destroys, double_bofrees, active_sessions, bo_live;
+};
+static struct sim_stats sim_snapshot(struct sim_kernel *k) {
+    pthread_mutex_lock(&k->mu);
+    struct sim_stats s = {
+        k->vis_free_kib, k->creates, k->destroys, k->double_destroys,
+        k->double_bofrees, k->active_sessions, k->bo_live
+    };
+    pthread_mutex_unlock(&k->mu);
+    return s;
+}
+static void sim_set_vis_free(struct sim_kernel *k, uint64_t kib) {
+    pthread_mutex_lock(&k->mu);
+    k->vis_free_kib = kib;
+    pthread_mutex_unlock(&k->mu);
+}
+static void sim_set_destroy_hook(struct sim_kernel *k, unsigned delay_us, _Atomic unsigned *sig) {
+    pthread_mutex_lock(&k->mu);
+    k->destroy_delay_us = delay_us;
+    k->destroy_entered = sig;
+    pthread_mutex_unlock(&k->mu);
+}
+
 /* ------------------------------------------------------------------ stream & checksum helpers */
 static void fnv_planes(const struct n48_nv12_view *v, uint64_t out_h[2]) {
     out_h[0] = UINT64_C(14695981039346656037);
@@ -885,7 +910,11 @@ static void test_output_contract_and_view_invalidation(void) {
 }
 
 /* ------------------------------------------------------------------ 3. Probe -> Frame-1 Race, TTL Expiry & SPS/PPS Change */
-static uint64_t test_clock_read(void *p) { return *(uint64_t *)p; }
+/* Kept for external harnesses (e.g. lease.c) that include this file directly; TSan tests use atomic_clock_read. */
+__attribute__((unused)) static uint64_t test_clock_read(void *p) { return *(uint64_t *)p; }
+static uint64_t atomic_clock_read(void *opaque) {
+    return atomic_load((_Atomic uint64_t *)opaque);
+}
 
 static void test_probe_to_frame1_races_and_param_change(void) {
     const struct n48v_create probe_cfg = { N48V_VERSION, N48V_CODEC_H264, 3840, 2160, 100, 51, 5, 0 };
@@ -901,14 +930,14 @@ static void test_probe_to_frame1_races_and_param_change(void) {
         sim_init(&k, 1, 81920 /* 80 MiB */);
         struct n48_io io = sim_io(&k);
         struct n48_bridge *b1 = n48_bridge_new(&io);
-        uint64_t now = 1000000ull;
-        n48_bridge_set_probe_clock(b1, test_clock_read, &now, 0 /* 0 TTL = old immediate destroy */);
+        _Atomic uint64_t now = 1000000ull;
+        n48_bridge_set_probe_clock(b1, atomic_clock_read, &now, 0 /* 0 TTL = old immediate destroy */);
         CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK && !n48_bridge_has_probe_lease(b1), "old-mode probe ok and released");
-        CHECK(k.vis_free_kib == 81920, "80 MiB returned after destroy");
-        k.vis_free_kib -= 16384; /* stream 2 / other app takes 16 MiB -> 64 MiB left */
+        CHECK(sim_snapshot(&k).vis_free_kib == 81920, "80 MiB returned after destroy");
+        sim_set_vis_free(&k, 81920 - 16384); /* stream 2 / other app takes 16 MiB -> 64 MiB left */
         inject_h264_params(b1, 3840, 2160, 100, 51, 5);
         struct n48_completion comp;
-        CHECK(n48_bridge_decode(b1, idr, idr_n, &dst, 1, &comp) == N48_RESOURCES && k.bo_live == 0,
+        CHECK(n48_bridge_decode(b1, idr, idr_n, &dst, 1, &comp) == N48_RESOURCES && sim_snapshot(&k).bo_live == 0,
               "old destroy-recreate window hits 64 MiB -> deterministic N48_RESOURCES propagation");
         n48_bridge_free(b1);
         sim_cleanup(&k);
@@ -923,29 +952,31 @@ static void test_probe_to_frame1_races_and_param_change(void) {
         struct sim_kernel k;
         sim_init(&k, 1, 81920 /* 80 MiB */);
         struct n48_io io = sim_io(&k);
-        uint64_t now = 1000000ull;
+        _Atomic uint64_t now = 1000000ull;
         struct n48_bridge *b1 = n48_bridge_new(&io);
         struct n48_bridge *b2 = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b1, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
-        n48_bridge_set_probe_clock(b2, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b1, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b2, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
 
         CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK && n48_bridge_has_probe_lease(b1) == 1, "stream1 probe holds lease");
-        CHECK(k.vis_free_kib == 42960, "stream1 reservation held (42,960 KiB visible left)");
+        CHECK(sim_snapshot(&k).vis_free_kib == 42960, "stream1 reservation held (42,960 KiB visible left)");
         CHECK(n48_bridge_probe(b2, &probe_cfg) == N48_RESOURCES, "stream2 concurrent probe cleanly gets N48_RESOURCES");
 
         /* Another client takes 16 MiB from total (or all headroom down to vis_keep = 30,976 KiB) before stream1 frame 1 */
-        k.vis_free_kib = 30976;
-        now += 50000000ull; /* +50 ms (< 2 s TTL) */
+        sim_set_vis_free(&k, 30976);
+        atomic_fetch_add(&now, 50000000ull); /* +50 ms (< 2 s TTL) */
         inject_h264_params(b1, 3840, 2160, 100, 51, 5);
         struct n48_completion comp;
         CHECK(n48_bridge_decode(b1, idr, idr_n, &dst, 1, &comp) == N48_OK, "stream1 frame 1 reuses probe lease and succeeds!");
-        CHECK(n48_bridge_has_probe_lease(b1) == 0 && k.creates == 2 /* b1 + refused b2 */ && k.destroys == 0,
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(n48_bridge_has_probe_lease(b1) == 0 && st.creates == 2 /* b1 + refused b2 */ && st.destroys == 0,
               "lease promoted to active session with zero extra CREATE/DESTROY");
         CHECK(n48_bridge_decode(b1, p1, p1_n, &dst, 2, &comp) == N48_OK, "stream1 frame 2 succeeds");
 
         n48_bridge_free(b2);
         n48_bridge_free(b1);
-        CHECK(k.vis_free_kib == 30976 + 38960 && k.bo_live == 0, "VRAM & BOs restored on free");
+        st = sim_snapshot(&k);
+        CHECK(st.vis_free_kib == 30976 + 38960 && st.bo_live == 0, "VRAM & BOs restored on free");
         sim_cleanup(&k);
     }
 
@@ -955,17 +986,17 @@ static void test_probe_to_frame1_races_and_param_change(void) {
         struct sim_kernel k;
         sim_init(&k, 1, 81920);
         struct n48_io io = sim_io(&k);
-        uint64_t now = 1000000ull;
+        _Atomic uint64_t now = 1000000ull;
         struct n48_bridge *b1 = n48_bridge_new(&io);
         struct n48_bridge *b2 = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b1, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
-        n48_bridge_set_probe_clock(b2, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b1, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b2, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
 
         CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK && n48_bridge_has_probe_lease(b1) == 1, "b1 probe");
-        now += N48_PROBE_LEASE_TTL_NS + 500000000ull; /* +2.5 s: b1 lease expired */
+        atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 500000000ull); /* +2.5 s: b1 lease expired */
         CHECK(n48_bridge_probe(b2, &probe_cfg) == N48_OK && n48_bridge_has_probe_lease(b2) == 1,
               "b2 reaps b1 expired probe lease and acquires 80 MiB slot");
-        CHECK(n48_bridge_has_probe_lease(b1) == 0 && k.destroys == 1, "b1 expired lease cleanly destroyed");
+        CHECK(n48_bridge_has_probe_lease(b1) == 0 && sim_snapshot(&k).destroys == 1, "b1 expired lease cleanly destroyed");
 
         /* b1 later wakes up and tries frame 1 while b2 holds the memory -> b1 gets deterministic N48_RESOURCES */
         inject_h264_params(b1, 3840, 2160, 100, 51, 5);
@@ -1126,20 +1157,21 @@ static void test_av1_probe_and_view_loss(void) {
         struct sim_kernel k;
         sim_init(&k, 1, 81920);
         struct n48_io io = sim_io(&k);
-        uint64_t now = 1000000ull;
+        _Atomic uint64_t now = 1000000ull;
         struct n48_bridge *b1 = n48_bridge_new(&io);
         struct n48_bridge *b2 = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b1, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
-        n48_bridge_set_probe_clock(b2, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b1, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b2, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
 
         CHECK(n48_bridge_probe(b1, &av1_cfg) == N48_OK && n48_bridge_has_probe_lease(b1) == 1, "AV1 probe lease acquired");
         CHECK(n48_bridge_start_av1(b1, 64, 64, 0) == N48_OK, "n48_bridge_start_av1 promotes matching probe lease");
-        CHECK(n48_bridge_has_probe_lease(b1) == 0 && k.creates == 1 && k.destroys == 0,
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(n48_bridge_has_probe_lease(b1) == 0 && st.creates == 1 && st.destroys == 0,
               "AV1 probe lease promoted in place (0 extra CREATE/DESTROY, probed==0)");
 
         /* Advance clock past TTL and have b2 hit Code::Resources: active AV1 session b1 must NOT be reaped! */
-        now += N48_PROBE_LEASE_TTL_NS + 500000000ull;
-        CHECK(n48_bridge_probe(b2, &av1_cfg) == N48_RESOURCES && k.destroys == 0,
+        atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 500000000ull);
+        CHECK(n48_bridge_probe(b2, &av1_cfg) == N48_RESOURCES && sim_snapshot(&k).destroys == 0,
               "active AV1 session promoted from probe is NEVER reaped after TTL");
 
         /* Mid-stream b->view invalidation parity for AV1:
@@ -1171,33 +1203,33 @@ static void test_av1_probe_and_view_loss(void) {
         struct sim_kernel k;
         sim_init(&k, 1, 81920);
         struct n48_io io = sim_io(&k);
-        uint64_t now = 1000000ull;
+        _Atomic uint64_t now = 1000000ull;
         struct n48_bridge *b = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
 
         /* Probe with H.264, then start AV1 -> old probe destroyed, new AV1 session created */
         CHECK(n48_bridge_probe(b, &h264_cfg) == N48_OK && n48_bridge_has_probe_lease(b) == 1, "H.264 probe");
-        CHECK(n48_bridge_start_av1(b, 64, 64, 0) == N48_OK && k.destroys == 1 && k.creates == 2 && !n48_bridge_has_probe_lease(b),
+        CHECK(n48_bridge_start_av1(b, 64, 64, 0) == N48_OK && sim_snapshot(&k).destroys == 1 && sim_snapshot(&k).creates == 2 && !n48_bridge_has_probe_lease(b),
               "n48_bridge_start_av1 replaces mismatched probe lease");
-        CHECK(n48_bridge_free(b) == N48_OK && k.bo_live == 0, "free mismatched start_av1");
+        CHECK(n48_bridge_free(b) == N48_OK && sim_snapshot(&k).bo_live == 0, "free mismatched start_av1");
 
         /* Expired AV1 probe lease before n48_bridge_start_av1 -> dropped & recreated */
         b = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
         CHECK(n48_bridge_probe(b, &av1_cfg) == N48_OK, "AV1 probe before expiry");
-        now += N48_PROBE_LEASE_TTL_NS + 1000ull;
+        atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000ull);
         CHECK(n48_bridge_start_av1(b, 64, 64, 0) == N48_OK && !n48_bridge_has_probe_lease(b),
               "n48_bridge_start_av1 replaces expired AV1 probe lease");
-        CHECK(n48_bridge_free(b) == N48_OK && k.bo_live == 0, "free expired start_av1");
+        CHECK(n48_bridge_free(b) == N48_OK && sim_snapshot(&k).bo_live == 0, "free expired start_av1");
 
         /* Mismatched probe lease before direct n48_bridge_av1_next + decode_av1 (no start_av1) */
         b = n48_bridge_new(&io);
-        n48_bridge_set_probe_clock(b, test_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
         CHECK(n48_bridge_probe(b, &h264_cfg) == N48_OK, "H.264 probe before av1_next");
         struct n48_av1_result r0;
         CHECK(decode_av1_tu(b, kAv1Tu0, sizeof kAv1Tu0, &dst, &r0) == N48_OK && !n48_bridge_has_probe_lease(b),
               "n48_bridge_av1_next + decode_av1 replaces mismatched probe lease");
-        CHECK(n48_bridge_free(b) == N48_OK && k.bo_live == 0 && k.double_destroys == 0, "free av1_next probe test");
+        CHECK(n48_bridge_free(b) == N48_OK && sim_snapshot(&k).bo_live == 0 && sim_snapshot(&k).double_destroys == 0, "free av1_next probe test");
         sim_cleanup(&k);
     }
 
@@ -1205,9 +1237,6 @@ static void test_av1_probe_and_view_loss(void) {
 }
 
 /* ------------------------------------------------------------------ 6. Multi-threaded reaper race stress (ASan/UBSan + TSan) */
-static uint64_t atomic_clock_read(void *opaque) {
-    return atomic_load((_Atomic uint64_t *)opaque);
-}
 
 struct race_free_ctx {
     struct n48_bridge *b1;
@@ -1286,20 +1315,20 @@ static void test_reaper_concurrency_stress(void) {
             n48_bridge_set_probe_clock(b2, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
             CHECK(n48_bridge_connect(b2) == N48_OK, "round %u connect b2", round);
             CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK, "round %u b1 probe", round);
-            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000000ull);
 
             _Atomic int go = 0;
             _Atomic unsigned destroy_sig = 0;
             const int deterministic = round < 32;
-            k.destroy_entered = deterministic ? &destroy_sig : NULL;
+            sim_set_destroy_hook(&k, 150, deterministic ? &destroy_sig : NULL);
             struct race_free_ctx ctx = { b1, b2, &probe_cfg, &go, deterministic ? &destroy_sig : NULL, -99, -99 };
             pthread_t t1, t2;
             pthread_create(&t1, NULL, race_free_owner_fn, &ctx);
             pthread_create(&t2, NULL, race_free_reaper_fn, &ctx);
+            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000000ull);
             atomic_store(&go, 1);
             pthread_join(t1, NULL);
             pthread_join(t2, NULL);
-            k.destroy_entered = NULL;
+            sim_set_destroy_hook(&k, 150, NULL);
 
             if (deterministic && atomic_load(&destroy_sig) > 0) exact_window_hits++;
             if (ctx.free_rc != N48_OK) bad_free++;
@@ -1308,14 +1337,15 @@ static void test_reaper_concurrency_stress(void) {
         }
         CHECK(bad_free == 0 && bad_probe2 == 0 && exact_window_hits == 32,
               "reaper-vs-free 64 rounds: bad_free=%u bad_probe2=%u exact_window_hits=%u", bad_free, bad_probe2, exact_window_hits);
-        CHECK(k.double_destroys == 0 && k.double_bofrees == 0 && k.active_sessions == 0 && k.bo_live == 0,
+        struct sim_stats st_a = sim_snapshot(&k);
+        CHECK(st_a.double_destroys == 0 && st_a.double_bofrees == 0 && st_a.active_sessions == 0 && st_a.bo_live == 0,
               "reaper-vs-free invariants: double_destroys=%u double_bofrees=%u active=%u bo_live=%u",
-              k.double_destroys, k.double_bofrees, k.active_sessions, k.bo_live);
+              st_a.double_destroys, st_a.double_bofrees, st_a.active_sessions, st_a.bo_live);
         sim_cleanup(&k);
     }
 
-    /* B. 64 rounds racing reap_expired_probes(b2) against concurrent n48_bridge_decode(b1): ZERO spurious N48_BUSY!
-     *    - Rounds 0..31: Thread 1 enters n48_bridge_decode(b1) right inside Thread 2's reaper N48V_DESTROY window;
+    /* B. 64 rounds racing reap_expired_probes(b2) + background timer against concurrent n48_bridge_decode(b1): ZERO spurious N48_BUSY!
+     *    - Rounds 0..31: Thread 1 enters n48_bridge_decode(b1) right inside reaper N48V_DESTROY window;
      *    - Rounds 32..63: simultaneous unthrottled contention. */
     {
         struct n48_nv12_view dst1, dst2;
@@ -1337,20 +1367,20 @@ static void test_reaper_concurrency_stress(void) {
             inject_h264_params(b2, 3840, 2160, 100, 51, 5);
             CHECK(n48_bridge_connect(b2) == N48_OK, "decode-race round %u connect b2", round);
             CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK, "decode-race round %u b1 probe", round);
-            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000000ull);
 
             _Atomic int go = 0;
             _Atomic unsigned destroy_sig = 0;
             const int deterministic = round < 32;
-            k.destroy_entered = deterministic ? &destroy_sig : NULL;
+            sim_set_destroy_hook(&k, 150, deterministic ? &destroy_sig : NULL);
             struct race_decode_ctx ctx = { b1, b2, idr, idr_n, dst1, dst2, &go, deterministic ? &destroy_sig : NULL, -99, -99 };
             pthread_t t1, t2;
             pthread_create(&t1, NULL, race_decode_b1_fn, &ctx);
             pthread_create(&t2, NULL, race_decode_b2_fn, &ctx);
+            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000000ull);
             atomic_store(&go, 1);
             pthread_join(t1, NULL);
             pthread_join(t2, NULL);
-            k.destroy_entered = NULL;
+            sim_set_destroy_hook(&k, 150, NULL);
 
             if (deterministic && atomic_load(&destroy_sig) > 0) exact_window_hits++;
             if (ctx.rc1 == N48_BUSY || ctx.rc2 == N48_BUSY) spurious_busy++;
@@ -1364,13 +1394,449 @@ static void test_reaper_concurrency_stress(void) {
         CHECK(spurious_busy == 0 && bad_rc == 0 && exact_window_hits == 32 && (b1_res + b1_ok == 64) && b2_ok > 0,
               "reaper-vs-decode 64 rounds: spurious_busy=%u bad_rc=%u hits=%u b1_res=%u b1_ok=%u b2_ok=%u",
               spurious_busy, bad_rc, exact_window_hits, b1_res, b1_ok, b2_ok);
-        CHECK(k.double_destroys == 0 && k.double_bofrees == 0 && k.active_sessions == 0 && k.bo_live == 0,
+        struct sim_stats st_b = sim_snapshot(&k);
+        CHECK(st_b.double_destroys == 0 && st_b.double_bofrees == 0 && st_b.active_sessions == 0 && st_b.bo_live == 0,
               "reaper-vs-decode invariants: double_destroys=%u double_bofrees=%u active=%u bo_live=%u",
-              k.double_destroys, k.double_bofrees, k.active_sessions, k.bo_live);
+              st_b.double_destroys, st_b.double_bofrees, st_b.active_sessions, st_b.bo_live);
         sim_cleanup(&k);
         free(m1);
         free(m2);
     }
+}
+
+/* ------------------------------------------------------------------ 7. Section 3.4 Active Expiration, Hard Cap & Edge Cases */
+struct timer_only_free_ctx {
+    struct n48_bridge *b;
+    _Atomic unsigned *wait_destroy;
+    int free_rc;
+};
+static void *timer_only_free_fn(void *arg) {
+    struct timer_only_free_ctx *c = arg;
+    if (c->wait_destroy) {
+        while (!atomic_load(c->wait_destroy)) sched_yield();
+    }
+    c->free_rc = n48_bridge_free(c->b);
+    return NULL;
+}
+
+struct timer_only_decode_ctx {
+    struct n48_bridge *b;
+    const uint8_t *idr;
+    size_t idr_n;
+    struct n48_nv12_view dst;
+    _Atomic unsigned *wait_destroy;
+    int rc;
+};
+static void *timer_only_decode_fn(void *arg) {
+    struct timer_only_decode_ctx *c = arg;
+    if (c->wait_destroy) {
+        while (!atomic_load(c->wait_destroy)) sched_yield();
+    }
+    struct n48_completion comp;
+    c->rc = n48_bridge_decode(c->b, c->idr, c->idr_n, &c->dst, 77, &comp);
+    return NULL;
+}
+
+static void test_active_probe_lease_expiration(void) {
+    const struct n48v_create probe_cfg = { N48V_VERSION, N48V_CODEC_H264, 3840, 2160, 100, 51, 5, 0 };
+    const struct n48v_create probe_cfg_dpb4 = { N48V_VERSION, N48V_CODEC_H264, 3840, 2160, 100, 51, 4, 0 };
+    const struct n48v_create av1_cfg = { N48V_VERSION, N48V_CODEC_AV1, 64, 64, 0, 0, N48V_AV1_SLOTS, 0 };
+    uint8_t idr[64], p1[64];
+    const size_t idr_n = build_h264_idr(idr), p1_n = build_h264_p(p1, 1);
+    struct n48_nv12_view dst;
+    uint8_t *mem = alloc_nv12(3840, 2160, 3840, 32, &dst, NULL);
+
+    /* 7A. Wall-clock active expiration (250 ms TTL + 150 ms tolerance, ZERO calls on b1!).
+     *     Verify underlying kernel counts hit 0 FIRST before calling any API on b1, then let independent b2 allocate! */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        struct n48_bridge *b1 = n48_bridge_new(&io);
+        struct n48_bridge *b2 = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b1, NULL /* default monotonic wall clock */, NULL, UINT64_C(250000000) /* 250 ms */);
+        CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK, "7A: wall 250ms probe ok");
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.bo_live == 2 && st.vis_free_kib == 42960,
+              "7A: after probe active=%u bo=%u freeKiB=%llu", st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib);
+
+        /* Still parked at 100 ms (< 250 ms TTL) */
+        usleep(100000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.bo_live == 2 && st.vis_free_kib == 42960,
+              "7A: still parked at 100ms (no premature reap)");
+
+        /* Wait remaining 300 ms (total 400 ms = 250 ms TTL + 150 ms tolerance) with ZERO calls on b1! */
+        usleep(300000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 &&
+              st.destroys == 1 && st.double_destroys == 0 && st.double_bofrees == 0,
+              "7A: wall 250ms auto-expired with ZERO calls on b1 (active=%u bo=%u freeKiB=%llu destroys=%u)",
+              st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib, st.destroys);
+
+        /* Independent client b2 allocates freed 81,920 KiB on first CREATE (destroys stays 1) */
+        inject_h264_params(b2, 3840, 2160, 100, 51, 5);
+        struct n48_completion comp;
+        CHECK(n48_bridge_decode(b2, idr, idr_n, &dst, 1, &comp) == N48_OK, "7A: independent b2 decodes on freed 81920 KiB");
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 2 && st.destroys == 1 && st.active_sessions == 1,
+              "7A: b2 acquired without needing on-demand reap (creates=%u destroys=%u)", st.creates, st.destroys);
+        CHECK(n48_bridge_lease_state(b1) == N48_LEASE_NONE && n48_bridge_has_probe_lease(b1) == 0,
+              "7A: b1 state is N48_LEASE_NONE");
+        CHECK(n48_bridge_lease_state(b2) == N48_LEASE_ACTIVE_PLAYBACK, "7A: b2 state is ACTIVE_PLAYBACK");
+
+        CHECK(n48_bridge_free(b1) == N48_OK && n48_bridge_free(b2) == N48_OK, "7A: free");
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 &&
+              st.double_destroys == 0 && st.double_bofrees == 0, "7A: clean exact-once teardown");
+        sim_cleanup(&k);
+    }
+
+    /* 7B. Default 2 s wall-clock TTL auto-expiration (no set_probe_clock at all — matches lease.c wall path!).
+     *     Wait 2.3 s (2.0 s TTL + 300 ms > 100 ms declared tolerance) with ZERO calls on b1, check kernel counts FIRST! */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        struct n48_bridge *b1 = n48_bridge_new(&io);
+        struct n48_bridge *b2 = n48_bridge_new(&io);
+        CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK, "7B: default 2s wall probe ok");
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.bo_live == 2 && st.vis_free_kib == 42960, "7B: reserved 38960 KiB");
+
+        usleep(2300000); /* 2.3 s: 0 calls on b1 */
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7B: default 2s wall TTL auto-expired BEFORE any API call on b1 (active=%u bo=%u freeKiB=%llu)",
+              st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib);
+
+        /* Independent client b2 probes and takes the freed 81,920 KiB */
+        CHECK(n48_bridge_probe(b2, &probe_cfg) == N48_OK, "7B: independent b2 probes freed 81920 KiB");
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 2 && st.destroys == 1 && st.active_sessions == 1 && st.bo_live == 2,
+              "7B: b2 acquired cleanly");
+        CHECK(n48_bridge_lease_state(b1) == N48_LEASE_NONE && n48_bridge_has_probe_lease(b1) == 0, "7B: b1 cleared");
+        CHECK(n48_bridge_free(b1) == N48_OK && n48_bridge_free(b2) == N48_OK, "7B: free");
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 &&
+              st.double_destroys == 0 && st.double_bofrees == 0, "7B: exact-once close");
+        sim_cleanup(&k);
+    }
+
+    /* 7C. Virtual-clock background auto-expiration (ZERO calls on b1, brief <= 20 ms reaper settle) + explicit poll API */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        _Atomic uint64_t now = 1000000ull;
+        struct n48_bridge *b1 = n48_bridge_new(&io);
+        struct n48_bridge *b2 = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b1, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        n48_bridge_set_probe_clock(b2, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+
+        CHECK(n48_bridge_probe(b1, &probe_cfg) == N48_OK, "7C: virtual probe ok");
+        atomic_fetch_add(&now, UINT64_C(60000000000)); /* +60 s */
+        usleep(20000); /* <= 20 ms settle with ZERO calls on b1 */
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7C: virtual clock auto-expired with ZERO calls on b1 (active=%u bo=%u freeKiB=%llu)",
+              st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib);
+
+        /* Independent client b2 acquires, then verify n48_bridge_poll_expired_leases() works synchronously */
+        CHECK(n48_bridge_probe(b2, &probe_cfg) == N48_OK, "7C: b2 acquires freed 81920 KiB");
+        atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000ull);
+        (void)n48_bridge_poll_expired_leases();
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 2,
+              "7C: poll_expired_leases releases b2 synchronously");
+        CHECK(n48_bridge_free(b1) == N48_OK && n48_bridge_free(b2) == N48_OK, "7C: free");
+        sim_cleanup(&k);
+    }
+
+    /* 7D. Hard maximum residency cap & repeat-probe non-extension policy */
+    {
+        /* 7D-1: Virtual clock repeat probes at 0.4*TTL, 0.8*TTL, 0.975*TTL MUST NOT extend deadline past origin + 2 s */
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        _Atomic uint64_t now = 1000000ull;
+        struct n48_bridge *b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-1: initial probe");
+
+        atomic_store(&now, 1000000ull + UINT64_C(800000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-1: repeat probe at +0.8s");
+        atomic_store(&now, 1000000ull + UINT64_C(1600000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-1: repeat probe at +1.6s");
+        atomic_store(&now, 1000000ull + UINT64_C(1950000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-1: repeat probe at +1.95s");
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.creates == 1 && st.destroys == 0 && st.active_sessions == 1,
+              "7D-1: repeat probes reused parked session without recreate");
+
+        /* Advance to origin + 2.0 s + 1 us (only 50 ms after last repeat probe!) -> MUST expire! */
+        atomic_store(&now, 1000000ull + N48_PROBE_LEASE_MAX_NS + 1000ull);
+        usleep(20000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7D-1: repeat probes NEVER extended deadline past origin + 2s (active=%u bo=%u freeKiB=%llu)",
+              st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib);
+        CHECK(n48_bridge_free(b) == N48_OK, "7D-1: free");
+        sim_cleanup(&k);
+
+        /* 7D-2: Wall-clock repeat probes (300 ms TTL, repeat at 100 ms and 200 ms, expire by 420 ms!) */
+        sim_init(&k, 1, 81920);
+        io = sim_io(&k);
+        b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, NULL, NULL, UINT64_C(300000000) /* 300 ms */);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall initial probe");
+        usleep(100000);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall repeat at 100ms");
+        usleep(100000);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-2: wall repeat at 200ms");
+        usleep(220000); /* 420 ms from origin = 300 ms TTL + 120 ms tolerance; would still be alive if extended at 200 ms! */
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7D-2: wall repeat probes did not extend 300ms cap (active=%u destroys=%u)", st.active_sessions, st.destroys);
+        CHECK(n48_bridge_free(b) == N48_OK, "7D-2: free");
+        sim_cleanup(&k);
+
+        /* 7D-3: Configured TTL > N48_PROBE_LEASE_MAX_NS (e.g. 10 s) is hard-clamped to 2 s */
+        sim_init(&k, 1, 81920);
+        io = sim_io(&k);
+        atomic_store(&now, 1000000ull);
+        b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, UINT64_C(10000000000) /* 10 s */);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-3: 10s-requested probe");
+        atomic_fetch_add(&now, N48_PROBE_LEASE_MAX_NS + 1000ull); /* +2s + 1us (< 10s!) */
+        usleep(20000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7D-3: 10s TTL clamped to hard 2s max cap");
+        CHECK(n48_bridge_free(b) == N48_OK, "7D-3: free");
+        sim_cleanup(&k);
+
+        /* 7D-4: Parameter change on repeat n48_bridge_probe replaces parked session exact-once */
+        sim_init(&k, 1, 81920);
+        io = sim_io(&k);
+        atomic_store(&now, 1000000ull);
+        b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7D-4: probe dpb=5");
+        atomic_fetch_add(&now, UINT64_C(1000000000));
+        CHECK(n48_bridge_probe(b, &probe_cfg_dpb4) == N48_OK, "7D-4: probe dpb=4 replaces dpb=5");
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 2 && st.destroys == 1 && st.active_sessions == 1, "7D-4: old probe destroyed once");
+        atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000ull);
+        usleep(20000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 2,
+              "7D-4: replacement probe auto-expired cleanly");
+        CHECK(n48_bridge_free(b) == N48_OK, "7D-4: free");
+        sim_cleanup(&k);
+    }
+
+    /* 7E. First-frame right BEFORE deadline (reuses lease & becomes immune) vs right AFTER deadline (recreates or N48_RESOURCES) */
+    {
+        /* Right BEFORE deadline (now == deadline - 1 ns) */
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        _Atomic uint64_t now = 1000000ull;
+        struct n48_bridge *b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7E-1: probe");
+        atomic_store(&now, 1000000ull + N48_PROBE_LEASE_TTL_NS - 1ull); /* 1 ns before deadline */
+        usleep(10000);
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.destroys == 0, "7E-1: 1ns before deadline still parked");
+
+        inject_h264_params(b, 3840, 2160, 100, 51, 5);
+        struct n48_completion comp;
+        CHECK(n48_bridge_decode(b, idr, idr_n, &dst, 1, &comp) == N48_OK, "7E-1: frame 1 right before deadline reuses lease");
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 1 && st.destroys == 0 && n48_bridge_lease_state(b) == N48_LEASE_ACTIVE_PLAYBACK,
+              "7E-1: promoted in place (0 extra CREATE/DESTROY)");
+
+        /* Advance +60 s past deadline: promoted playback session must NEVER be reaped! */
+        atomic_fetch_add(&now, UINT64_C(60000000000));
+        usleep(20000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.destroys == 0 && n48_bridge_lease_state(b) == N48_LEASE_ACTIVE_PLAYBACK,
+              "7E-1: promoted playback session never reaped");
+        CHECK(n48_bridge_decode(b, p1, p1_n, &dst, 2, &comp) == N48_OK, "7E-1: frame 2 continues cleanly");
+        CHECK(n48_bridge_free(b) == N48_OK, "7E-1: free");
+        sim_cleanup(&k);
+
+        /* Right AFTER deadline (now == deadline): VRAM still free -> recreates cleanly! */
+        sim_init(&k, 1, 81920);
+        io = sim_io(&k);
+        atomic_store(&now, 1000000ull);
+        b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7E-2: probe");
+        atomic_store(&now, 1000000ull + N48_PROBE_LEASE_TTL_NS); /* exact deadline */
+        usleep(20000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.destroys == 1 && st.vis_free_kib == 81920, "7E-2: reaped at exact deadline");
+        inject_h264_params(b, 3840, 2160, 100, 51, 5);
+        CHECK(n48_bridge_decode(b, idr, idr_n, &dst, 1, &comp) == N48_OK, "7E-2: frame 1 after expiry recreates cleanly");
+        st = sim_snapshot(&k);
+        CHECK(st.creates == 2 && st.destroys == 1 && n48_bridge_lease_state(b) == N48_LEASE_ACTIVE_PLAYBACK,
+              "7E-2: recreated cleanly");
+        CHECK(n48_bridge_free(b) == N48_OK, "7E-2: free");
+        sim_cleanup(&k);
+
+        /* Right AFTER deadline when another client takes VRAM -> deterministic N48_RESOURCES */
+        sim_init(&k, 1, 81920);
+        io = sim_io(&k);
+        atomic_store(&now, 1000000ull);
+        b = n48_bridge_new(&io);
+        struct n48_bridge *b2 = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7E-3: b probe");
+        atomic_store(&now, 1000000ull + N48_PROBE_LEASE_TTL_NS);
+        usleep(20000);
+        CHECK(n48_bridge_probe(b2, &probe_cfg) == N48_OK, "7E-3: b2 takes freed VRAM");
+        inject_h264_params(b, 3840, 2160, 100, 51, 5);
+        CHECK(n48_bridge_decode(b, idr, idr_n, &dst, 1, &comp) == N48_RESOURCES, "7E-3: late b frame 1 gets N48_RESOURCES");
+        CHECK(n48_bridge_free(b) == N48_OK && n48_bridge_free(b2) == N48_OK, "7E-3: free");
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.double_destroys == 0 && st.double_bofrees == 0, "7E-3: clean");
+        sim_cleanup(&k);
+    }
+
+    /* 7F. AV1 probe auto-expiration (wall-clock, ZERO calls on b1) + promoted AV1 immunity */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        struct n48_nv12_view dst64;
+        uint8_t *mem64 = alloc_nv12(64, 64, 128, 0, &dst64, NULL);
+        struct n48_bridge *b1 = n48_bridge_new(&io);
+        struct n48_bridge *b2 = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b1, NULL, NULL, UINT64_C(200000000) /* 200 ms wall */);
+        CHECK(n48_bridge_probe(b1, &av1_cfg) == N48_OK, "7F: AV1 probe");
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.bo_live == 2, "7F: AV1 probe holds session + 2 BOs");
+
+        usleep(350000); /* 200 ms TTL + 150 ms tolerance, ZERO calls on b1 */
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.destroys == 1,
+              "7F: AV1 probe auto-expired with ZERO calls on b1 (active=%u bo=%u freeKiB=%llu)",
+              st.active_sessions, st.bo_live, (unsigned long long)st.vis_free_kib);
+
+        /* Independent AV1 client probes, promotes via start_av1, and survives past TTL */
+        n48_bridge_set_probe_clock(b2, NULL, NULL, UINT64_C(200000000));
+        CHECK(n48_bridge_probe(b2, &av1_cfg) == N48_OK, "7F: b2 AV1 probe on freed VRAM");
+        CHECK(n48_bridge_start_av1(b2, 64, 64, 0) == N48_OK && n48_bridge_lease_state(b2) == N48_LEASE_ACTIVE_PLAYBACK,
+              "7F: b2 promoted to AV1 playback");
+        usleep(350000);
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 1 && st.destroys == 1, "7F: promoted AV1 session survives past wall TTL");
+        struct n48_av1_result r0;
+        CHECK(decode_av1_tu(b2, kAv1Tu0, sizeof kAv1Tu0, &dst64, &r0) == N48_OK && r0.key == 1,
+              "7F: promoted AV1 decodes cleanly after TTL");
+        CHECK(n48_bridge_free(b1) == N48_OK && n48_bridge_free(b2) == N48_OK, "7F: free");
+        st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 && st.double_destroys == 0, "7F: clean");
+        free(mem64);
+        sim_cleanup(&k);
+    }
+
+    /* 7G. Consecutive failed CREATEs (Resources + malformed CREATE contract) leave zero leaks & recover cleanly */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 40000 /* too tight for 4K H.264 */);
+        struct n48_io io = sim_io(&k);
+        struct n48_bridge *b = n48_bridge_new(&io);
+        n48_bridge_set_probe_clock(b, NULL, NULL, UINT64_C(200000000));
+        for (int i = 0; i < 3; i++) {
+            CHECK(n48_bridge_probe(b, &probe_cfg) == N48_RESOURCES, "7G: consecutive tight-VRAM probe %d -> N48_RESOURCES", i);
+            struct sim_stats st = sim_snapshot(&k);
+            CHECK(st.active_sessions == 0 && st.bo_live == 0 && n48_bridge_lease_state(b) == N48_LEASE_NONE,
+                  "7G: tight probe %d leaked nothing", i);
+        }
+
+        /* Restore VRAM, inject 2 consecutive malformed CREATE replies -> destroyed immediately, 0 leaks */
+        sim_set_vis_free(&k, 81920);
+        k.malformed_no_cpu_no_view = 1;
+        for (int i = 0; i < 2; i++) {
+            CHECK(n48_bridge_probe(b, &probe_cfg) == N48_ERROR, "7G: malformed CREATE %d -> N48_ERROR", i);
+            struct sim_stats st = sim_snapshot(&k);
+            CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 &&
+                  st.double_destroys == 0 && n48_bridge_lease_state(b) == N48_LEASE_NONE,
+                  "7G: malformed CREATE %d cleaned up immediately", i);
+        }
+
+        /* Clear fault -> bridge recovers cleanly, parks lease, and auto-expires on wall timer! */
+        k.malformed_no_cpu_no_view = 0;
+        CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK && n48_bridge_lease_state(b) == N48_LEASE_PARKED,
+              "7G: probe recovers after consecutive CREATE failures");
+        usleep(350000);
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920 &&
+              st.double_destroys == 0 && st.double_bofrees == 0, "7G: recovered lease auto-expired cleanly");
+        CHECK(n48_bridge_free(b) == N48_OK, "7G: free");
+        sim_cleanup(&k);
+    }
+
+    /* 7H. Concurrent n48_bridge_free & n48_bridge_decode racing ONLY the background active timer reaper (no b2!) */
+    {
+        struct sim_kernel k;
+        sim_init(&k, 1, 81920);
+        struct n48_io io = sim_io(&k);
+        _Atomic uint64_t now = 1000000ull;
+        unsigned bad_free = 0, exact_free_hits = 0;
+
+        for (unsigned round = 0; round < 32; round++) {
+            struct n48_bridge *b = n48_bridge_new(&io);
+            n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+            CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7H-free round %u probe", round);
+            _Atomic unsigned destroy_sig = 0;
+            sim_set_destroy_hook(&k, 200, &destroy_sig);
+            struct timer_only_free_ctx ctx = { b, &destroy_sig, -99 };
+            pthread_t t;
+            pthread_create(&t, NULL, timer_only_free_fn, &ctx);
+            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000ull);
+            pthread_join(t, NULL);
+            sim_set_destroy_hook(&k, 0, NULL);
+            if (atomic_load(&destroy_sig) > 0) exact_free_hits++;
+            if (ctx.free_rc != N48_OK) bad_free++;
+        }
+        struct sim_stats st = sim_snapshot(&k);
+        CHECK(bad_free == 0 && exact_free_hits == 32 && st.double_destroys == 0 && st.double_bofrees == 0 &&
+              st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920,
+              "7H-free: 32 deterministic timer-vs-free races ok (bad=%u hits=%u dd=%u db=%u active=%u bo=%u)",
+              bad_free, exact_free_hits, st.double_destroys, st.double_bofrees, st.active_sessions, st.bo_live);
+
+        unsigned bad_dec = 0, exact_dec_hits = 0;
+        for (unsigned round = 0; round < 32; round++) {
+            struct n48_bridge *b = n48_bridge_new(&io);
+            n48_bridge_set_probe_clock(b, atomic_clock_read, &now, N48_PROBE_LEASE_TTL_NS);
+            inject_h264_params(b, 3840, 2160, 100, 51, 5);
+            CHECK(n48_bridge_probe(b, &probe_cfg) == N48_OK, "7H-decode round %u probe", round);
+            _Atomic unsigned destroy_sig = 0;
+            sim_set_destroy_hook(&k, 200, &destroy_sig);
+            struct timer_only_decode_ctx ctx = { b, idr, idr_n, dst, &destroy_sig, -99 };
+            pthread_t t;
+            pthread_create(&t, NULL, timer_only_decode_fn, &ctx);
+            atomic_fetch_add(&now, N48_PROBE_LEASE_TTL_NS + 1000ull);
+            pthread_join(t, NULL);
+            sim_set_destroy_hook(&k, 0, NULL);
+            if (atomic_load(&destroy_sig) > 0) exact_dec_hits++;
+            if (ctx.rc != N48_OK) bad_dec++;
+            CHECK(n48_bridge_free(b) == N48_OK, "7H-decode round %u free", round);
+        }
+        st = sim_snapshot(&k);
+        CHECK(bad_dec == 0 && exact_dec_hits == 32 && st.double_destroys == 0 && st.double_bofrees == 0 &&
+              st.active_sessions == 0 && st.bo_live == 0 && st.vis_free_kib == 81920,
+              "7H-decode: 32 deterministic timer-vs-decode races ok (bad=%u hits=%u dd=%u db=%u active=%u bo=%u)",
+              bad_dec, exact_dec_hits, st.double_destroys, st.double_bofrees, st.active_sessions, st.bo_live);
+        sim_cleanup(&k);
+    }
+
+    free(mem);
 }
 
 int main(void) {
@@ -1380,6 +1846,7 @@ int main(void) {
     test_neutral_surface_clear();
     test_av1_probe_and_view_loss();
     test_reaper_concurrency_stress();
+    test_active_probe_lease_expiration();
     const int checks = atomic_load(&g_checks), fails = atomic_load(&g_fails);
     printf("vcn_contract_bridge_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
