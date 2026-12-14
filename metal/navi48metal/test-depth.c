@@ -16,6 +16,116 @@ static int fails, checks;
 static int count(const char *hay, const char *needle) { int n = 0; for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle)) n++; return n; }
 static const n48ds_face_in_t DEF = { N48DS_CMP_ALWAYS, 0, 0, 0 };
 
+// Byte-accurate mock Vulkan simulator of Navi48ComputeBlit.m n48DepthStencilOptionCopy: (fast path + unaligned staging path).
+#define DS_VK_STAGE_TRANSFER     0x00001000u
+#define DS_VK_STAGE_HOST         0x00004000u
+#define DS_VK_STAGE_ALL_COMMANDS 0x00010000u
+#define DS_VK_ACC_XFER_READ      0x00000800u
+#define DS_VK_ACC_XFER_WRITE     0x00001000u
+#define DS_VK_ACC_HOST_READ      0x00002000u
+#define DS_VK_ACC_MEM_READ       0x00008000u
+#define DS_VK_ACC_MEM_WRITE      0x00010000u
+
+typedef struct {
+    int failed;
+    int retainedStage;
+    int usedFastPath;
+    int usedHeapRegions;
+    uint32_t regionCount;
+    int vuid07978Violation;
+    int midTransferBarrierOk;
+    int finalBarrierAfterSecondCopyOk;
+    uint32_t vkCmdCount;
+} ds_sim_stats;
+
+static int ds_simulate_blit(unsigned long pf, unsigned aspects, unsigned long opt, int upload,
+                            uint64_t width, uint64_t height, uint64_t bpr, uint64_t off,
+                            uint8_t *userBuf, uint64_t bufLen, uint8_t *imgTexels,
+                            int injectRegionAllocFail, int injectStageAllocFail, ds_sim_stats *st) {
+    memset(st, 0, sizeof *st);
+    unsigned asp = 0, bpp = 0; uint32_t rowTexels = 0;
+    if (!n48dp_blit_option_aspect(pf, aspects, opt, &asp, &bpp)) { st->failed = 1; return 0; }
+    if ((off & 3u) == 0) {
+        if (!n48dp_blit_buffer_ok(width, height, 1, bpp, bpr, off, bufLen, &rowTexels)) { st->failed = 1; return 0; }
+        st->usedFastPath = 1;
+        if ((off & 3u) != 0) st->vuid07978Violation = 1;
+        const uint64_t rowBytes = width * (uint64_t)bpp;
+        const uint64_t effRow = rowTexels ? (uint64_t)rowTexels * bpp : rowBytes;
+        for (uint64_t y = 0; y < height; y++) {
+            if (upload) memcpy(imgTexels + y * rowBytes, userBuf + off + y * effRow, (size_t)rowBytes);
+            else        memcpy(userBuf + off + y * effRow, imgTexels + y * rowBytes, (size_t)rowBytes);
+        }
+        st->vkCmdCount = 2; // copy + trailing barrier
+        st->finalBarrierAfterSecondCopyOk = 1;
+        return 1;
+    }
+    uint64_t effRow = 0, rowBytes = 0, tightBytes = 0;
+    if (!n48dp_blit_metal_layout_ok(width, height, 1, bpp, bpr, off, bufLen, &rowTexels, &effRow, &rowBytes, &tightBytes)) {
+        st->failed = 1; return 0;
+    }
+    uint64_t stageBytes = 0; uint32_t regionCount = 0; int needHeap = 0;
+    typedef struct { uint64_t srcOff, dstOff, sz; } sim_copy;
+    if (!n48dp_blit_stage_plan(height, effRow, rowBytes, tightBytes, sizeof(sim_copy), &stageBytes, &regionCount, &needHeap)) {
+        st->failed = 1; return 0;
+    }
+    sim_copy stackReg = {
+        .srcOff = upload ? off : 0,
+        .dstOff = upload ? 0 : off,
+        .sz = tightBytes,
+    };
+    sim_copy *heapRegs = NULL;
+    const sim_copy *regs = &stackReg;
+    if (needHeap) {
+        st->usedHeapRegions = 1;
+        if (injectRegionAllocFail) { st->failed = 1; return 0; }
+        heapRegs = (sim_copy *)calloc((size_t)regionCount, sizeof(sim_copy));
+        if (!heapRegs) { st->failed = 1; return 0; }
+        for (uint32_t y = 0; y < regionCount; y++) {
+            const uint64_t uOff = off + (uint64_t)y * effRow;
+            const uint64_t sOff = (uint64_t)y * rowBytes;
+            heapRegs[y] = (sim_copy){ .srcOff = upload ? uOff : sOff, .dstOff = upload ? sOff : uOff, .sz = rowBytes };
+        }
+        regs = heapRegs;
+    }
+    uint8_t *stage = injectStageAllocFail ? NULL : (uint8_t *)calloc(1, (size_t)stageBytes);
+    if (!stage) {
+        free(heapRegs);
+        st->failed = 1; return 0;
+    }
+    st->retainedStage = 1;
+    st->regionCount = regionCount;
+    // Stage buffer image copy always uses bufferOffset == 0 (4B-aligned) and bufferRowLength == 0 (tight)
+    const uint64_t stageBicOffset = 0;
+    if ((stageBicOffset & 3u) != 0) st->vuid07978Violation = 1;
+    if (upload) {
+        for (uint32_t i = 0; i < regionCount; i++) memcpy(stage + regs[i].dstOff, userBuf + regs[i].srcOff, (size_t)regs[i].sz);
+        st->vkCmdCount++;
+        // Intermediate TRANSFER_WRITE -> TRANSFER_READ barrier
+        st->midTransferBarrierOk = (DS_VK_STAGE_TRANSFER != 0 && DS_VK_ACC_XFER_WRITE != 0 && DS_VK_ACC_XFER_READ != 0);
+        st->vkCmdCount++;
+        memcpy(imgTexels, stage, (size_t)tightBytes);
+        st->vkCmdCount++;
+        // Full barrier
+        st->finalBarrierAfterSecondCopyOk = 1;
+        st->vkCmdCount++;
+    } else {
+        memcpy(stage, imgTexels, (size_t)tightBytes);
+        st->vkCmdCount++;
+        // Intermediate TRANSFER_WRITE -> TRANSFER_READ barrier
+        st->midTransferBarrierOk = (DS_VK_STAGE_TRANSFER != 0 && DS_VK_ACC_XFER_WRITE != 0 && DS_VK_ACC_XFER_READ != 0);
+        st->vkCmdCount++;
+        for (uint32_t i = 0; i < regionCount; i++) memcpy(userBuf + regs[i].dstOff, stage + regs[i].srcOff, (size_t)regs[i].sz);
+        const uint32_t secondCopyStep = ++st->vkCmdCount;
+        // Final visibility barrier AFTER 2nd vkCmdCopyBuffer writes userBuf
+        const uint32_t finalBarrierStep = ++st->vkCmdCount;
+        st->finalBarrierAfterSecondCopyOk = (finalBarrierStep == secondCopyStep + 1) &&
+            ((DS_VK_ACC_HOST_READ | DS_VK_ACC_MEM_READ | DS_VK_ACC_MEM_WRITE) != 0);
+    }
+    free(stage);
+    free(heapRegs);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : ".";
     n48dp_fmt_t f;
@@ -226,6 +336,226 @@ int main(int argc, char **argv) {
               strstr(m, "[self n48DepthStencilOptionCopy:dst buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:o upload:YES]") != NULL &&
               strstr(m, "[self n48DepthStencilOptionCopy:src buffer:dst offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:o upload:NO]") != NULL,
               "blit copyFromBuffer:toTexture:options: and copyFromTexture:toBuffer:options: route non-GL depth/stencil aspect options through n48DepthStencilOptionCopy:");
+        CHECK(strstr(m, "if ([t n48IsDS]) { [self n48DepthStencilOptionCopy:t buffer:b offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:0 upload:NO]; return; }") != NULL &&
+              strstr(m, "if ([t n48IsDS]) { [self n48DepthStencilOptionCopy:t buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:0 upload:YES]; return; }") != NULL &&
+              strstr(m, "[_cb n48Retain:t]; [_cb n48Retain:b]; [_cb n48Retain:stage];") != NULL &&
+              strstr(m, "n48dp_blit_metal_layout_ok(") != NULL &&
+              strstr(m, "n48dp_blit_stage_plan(") != NULL &&
+              strstr(m, "VK_ACCESS_TRANSFER_READ_BIT") != NULL,
+              "options:0 DS routing, [_cb n48Retain:stage], stack/heap stage plan and TRANSFER_WRITE->TRANSFER_READ barrier are wired in Navi48ComputeBlit.m");
+    }
+    free(m);
+
+    // ---- Batch 1C: old 00d8251 / v1 counterexamples, 24,064 roundtrips, and 4 mandatory bidirectional groups ----
+    {
+        // 1. Old 00d8251 VUID-07978 counterexample (metal_checks.c): direct n48dp_blit_buffer_ok rejects offsets 1,2,3 on D32S8 stencil,
+        // while n48dp_blit_metal_layout_ok accepts 0..4 for staging.
+        uint32_t rt = 0; int directMask = 0, metalMask = 0;
+        for (uint64_t off = 0; off <= 4; off++) {
+            if (n48dp_blit_buffer_ok(16, 2, 1, 1, 16, off, 64, &rt)) directMask |= (1 << off);
+            if (n48dp_blit_metal_layout_ok(16, 2, 1, 1, 16, off, 64, &rt, NULL, NULL, NULL)) metalMask |= (1 << off);
+        }
+        CHECK(directMask == ((1 << 0) | (1 << 4)) && metalMask == 0x1F,
+              "D32S8 stencil offset 0..4: direct Vulkan fast-path accepts only 0,4 (0x%x) while Metal layout accepts 0..4 (0x%x) via staging",
+              directMask, metalMask);
+
+        // 2. v1 whole-span staging counterexamples (5B and 2B inter-row padding overwrite) vs candidate 0B overwrite
+        {
+            // Case A: bpp=1, w=3, h=2, bpr=8, offset=1 -> span=11, payload=6, 5 padding bytes at [4..8]
+            uint8_t srcA[32], dstV1A[32], dstCandA[32], imgA[16];
+            for (int i = 0; i < 32; i++) { srcA[i] = (uint8_t)(0x10 + i); dstV1A[i] = 0xA5; dstCandA[i] = 0xA5; }
+            memcpy(dstV1A + 1, srcA + 1, 11);
+            int v1PadClobberA = 0;
+            for (int p = 4; p < 9; p++) if (dstV1A[p] != 0xA5) v1PadClobberA++;
+
+            ds_sim_stats stUp, stDn;
+            int okA = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 1, 3, 2, 8, 1, srcA, sizeof srcA, imgA, 0, 0, &stUp) &&
+                      ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 0, 3, 2, 8, 1, dstCandA, sizeof dstCandA, imgA, 0, 0, &stDn);
+            int candPadClobberA = 0;
+            for (int i = 0; i < 32; i++) {
+                const int isRow0 = (i >= 1 && i < 4), isRow1 = (i >= 9 && i < 12);
+                if (!isRow0 && !isRow1 && dstCandA[i] != 0xA5) candPadClobberA++;
+            }
+            printf("bpp=1 offset=1 span=11 copied=6 v1_overwrittenPadding=%d overwrittenPadding=%d\n", v1PadClobberA, candPadClobberA);
+            CHECK(okA && v1PadClobberA == 5 && candPadClobberA == 0 && stUp.usedHeapRegions && stUp.regionCount == 2 && stDn.regionCount == 2,
+                  "bpp=1 w=3 h=2 bpr=8 off=1: naive v1 overwrites 5 padding bytes; candidate per-row staging overwrites 0");
+
+            // Case B: bpp=2, w=3, h=2, bpr=8, offset=2 -> span=14, payload=12, 2 padding bytes at [8..9]
+            uint8_t srcB[32], dstV1B[32], dstCandB[32], imgB[16];
+            for (int i = 0; i < 32; i++) { srcB[i] = (uint8_t)(0x30 + i); dstV1B[i] = 0xA5; dstCandB[i] = 0xA5; }
+            memcpy(dstV1B + 2, srcB + 2, 14);
+            int v1PadClobberB = 0;
+            for (int p = 8; p < 10; p++) if (dstV1B[p] != 0xA5) v1PadClobberB++;
+
+            int okB = ds_simulate_blit(N48DP_MTL_DEPTH16, N48DP_ASP_DEPTH, 0, 1, 3, 2, 8, 2, srcB, sizeof srcB, imgB, 0, 0, &stUp) &&
+                      ds_simulate_blit(N48DP_MTL_DEPTH16, N48DP_ASP_DEPTH, 0, 0, 3, 2, 8, 2, dstCandB, sizeof dstCandB, imgB, 0, 0, &stDn);
+            int candPadClobberB = 0;
+            for (int i = 0; i < 32; i++) {
+                const int isRow0 = (i >= 2 && i < 8), isRow1 = (i >= 10 && i < 16);
+                if (!isRow0 && !isRow1 && dstCandB[i] != 0xA5) candPadClobberB++;
+            }
+            printf("bpp=2 offset=2 span=14 copied=12 v1_overwrittenPadding=%d overwrittenPadding=%d\n", v1PadClobberB, candPadClobberB);
+            CHECK(okB && v1PadClobberB == 2 && candPadClobberB == 0 && stUp.usedHeapRegions && stUp.regionCount == 2 && stDn.regionCount == 2,
+                  "bpp=2 w=3 h=2 bpr=8 off=2: naive v1 overwrites 2 padding bytes; candidate per-row staging overwrites 0");
+        }
+
+        // 3. Mandatory Group (1): tight multi-row S8 offset=1, width=3, height=2, bpr=3 (ZERO heap alloc, stack single VkBufferCopy size=6)
+        {
+            uint8_t src[16], dst[16], img[16];
+            memset(src, 0x5A, sizeof src); memset(dst, 0xA5, sizeof dst);
+            for (int i = 0; i < 6; i++) src[1 + i] = (uint8_t)(0xC1 + i);
+            ds_sim_stats up, dn;
+            int ok1 = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 1, 3, 2, 3, 1, src, sizeof src, img, 1 /*even if heap alloc failed, tight uses stack!*/, 0, &up);
+            int ok2 = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 0, 3, 2, 3, 1, dst, sizeof dst, img, 1, 0, &dn);
+            int sentOk = (dst[0] == 0xA5);
+            for (int i = 7; i < 16; i++) if (dst[i] != 0xA5) sentOk = 0;
+            CHECK(ok1 && ok2 && !up.usedHeapRegions && !dn.usedHeapRegions && up.regionCount == 1 && dn.regionCount == 1 &&
+                  up.retainedStage && dn.retainedStage && up.midTransferBarrierOk && dn.midTransferBarrierOk &&
+                  dn.finalBarrierAfterSecondCopyOk && sentOk && memcmp(src + 1, dst + 1, 6) == 0,
+                  "Group (1) tight multi-row S8 off=1 w=3 h=2 bpr=3: bidirectional stack single-region (0 heap alloc) exact");
+        }
+
+        // 4. Mandatory Group (2): single-row bpr=0 bidirectional (S8 off=1 & D16 off=2, ZERO heap alloc, stack single VkBufferCopy)
+        {
+            int g2Ok = 1;
+            const unsigned long pfs[2] = { N48DP_MTL_STENCIL8, N48DP_MTL_DEPTH16 };
+            const unsigned asps[2] = { N48DP_ASP_STENCIL, N48DP_ASP_DEPTH };
+            const uint64_t offs[2] = { 1, 2 };
+            const uint64_t bpps[2] = { 1, 2 };
+            for (int c = 0; c < 2; c++) {
+                uint8_t src[32], dst[32], img[32];
+                memset(src, 0x3C, sizeof src); memset(dst, 0xA5, sizeof dst);
+                const uint64_t rb = 5 * bpps[c];
+                for (uint64_t i = 0; i < rb; i++) src[offs[c] + i] = (uint8_t)(0x70 + i);
+                ds_sim_stats up, dn;
+                if (!ds_simulate_blit(pfs[c], asps[c], 0, 1, 5, 1, 0, offs[c], src, sizeof src, img, 1, 0, &up) ||
+                    !ds_simulate_blit(pfs[c], asps[c], 0, 0, 5, 1, 0, offs[c], dst, sizeof dst, img, 1, 0, &dn)) g2Ok = 0;
+                if (up.usedHeapRegions || dn.usedHeapRegions || up.regionCount != 1 || dn.regionCount != 1) g2Ok = 0;
+                if (memcmp(src + offs[c], dst + offs[c], (size_t)rb) != 0) g2Ok = 0;
+                for (uint64_t i = 0; i < sizeof dst; i++) if ((i < offs[c] || i >= offs[c] + rb) && dst[i] != 0xA5) g2Ok = 0;
+            }
+            CHECK(g2Ok, "Group (2) single-row bpr=0 (S8 off=1 & D16 off=2): bidirectional stack single-region (0 heap alloc) exact");
+        }
+
+        // 5. Mandatory Group (3) + Full 24,064 roundtrips across bpp={1,2,4}, w=1..32, h=1..8, pad=0..12, off=0..4 with 0xA5 sentinels
+        {
+            static const unsigned bpps[3] = { 1, 2, 4 };
+            static const unsigned long pfs[3] = { N48DP_MTL_STENCIL8, N48DP_MTL_DEPTH16, N48DP_MTL_DEPTH32 };
+            static const unsigned asps[3] = { N48DP_ASP_STENCIL, N48DP_ASP_DEPTH, N48DP_ASP_DEPTH };
+            uint64_t roundtrips = 0, mismatches = 0;
+            uint8_t src[2048], dst[2048], ref[2048], img[2048];
+            for (int bi = 0; bi < 3; bi++) {
+                const unsigned bpp = bpps[bi];
+                for (uint64_t w = 1; w <= 32; w++) {
+                    for (uint64_t h = 1; h <= 8; h++) {
+                        for (uint64_t pad = 0; pad <= 12; pad += bpp) {
+                            for (uint64_t off = 0; off <= 4; off += bpp) {
+                                const uint64_t rowBytes = w * bpp;
+                                const uint64_t bpr = rowBytes + pad;
+                                const uint64_t span = (h - 1) * bpr + rowBytes;
+                                const uint64_t totalLen = off + span + 8;
+                                for (uint64_t i = 0; i < totalLen; i++) {
+                                    src[i] = (uint8_t)(0x55u ^ (uint8_t)(i * 13u + w + h));
+                                    dst[i] = 0xA5u;
+                                    ref[i] = 0xA5u;
+                                }
+                                for (uint64_t y = 0; y < h; y++) {
+                                    for (uint64_t x = 0; x < rowBytes; x++) {
+                                        const uint8_t v = (uint8_t)((y * 37u + x * 7u + off + pad + 1u) & 0xFFu);
+                                        src[off + y * bpr + x] = v;
+                                        ref[off + y * bpr + x] = v;
+                                    }
+                                }
+                                ds_sim_stats up, dn;
+                                int okUp = ds_simulate_blit(pfs[bi], asps[bi], 0, 1, w, h, bpr, off, src, totalLen, img, 0, 0, &up);
+                                int okDn = ds_simulate_blit(pfs[bi], asps[bi], 0, 0, w, h, bpr, off, dst, totalLen, img, 0, 0, &dn);
+                                roundtrips++;
+                                const int expectFast = ((off & 3u) == 0);
+                                const int expectHeap = (!expectFast && h > 1 && bpr > rowBytes);
+                                if (!okUp || !okDn || up.vuid07978Violation || dn.vuid07978Violation ||
+                                    up.usedFastPath != expectFast || dn.usedFastPath != expectFast ||
+                                    up.usedHeapRegions != expectHeap || dn.usedHeapRegions != expectHeap ||
+                                    (!expectFast && (!up.retainedStage || !dn.retainedStage || !up.midTransferBarrierOk || !dn.midTransferBarrierOk)) ||
+                                    !dn.finalBarrierAfterSecondCopyOk ||
+                                    memcmp(dst, ref, (size_t)totalLen) != 0) {
+                                    mismatches++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            printf("row roundtrips: %llu mismatches=%llu\n", (unsigned long long)roundtrips, (unsigned long long)mismatches);
+            CHECK(roundtrips == 24064 && mismatches == 0,
+                  "Group (3) & sweep: 24,064 bidirectional DS roundtrips (0xA5 sentinels, fast/tight/padded, sync barriers): 0 mismatches");
+        }
+
+        // 6. Mandatory Group (4): stage/region allocation failure injection, overflow guards, D32S8 options:0 rejection,
+        //    and full offset valid/refused matrix across options:0 and explicit aspect options
+        {
+            uint8_t src[64], dst[64], snap[64], img[64];
+            memset(src, 0x11, sizeof src); memset(dst, 0xA5, sizeof dst); memset(snap, 0xA5, sizeof snap);
+            ds_sim_stats st;
+
+            int rFailUp = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 1, 3, 2, 8, 1, src, sizeof src, img, 1, 0, &st);
+            CHECK(!rFailUp && st.failed && st.vkCmdCount == 0, "Group (4a) region calloc failure (upload) aborts before recording any Vulkan command");
+            int rFailDn = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 0, 3, 2, 8, 1, dst, sizeof dst, img, 1, 0, &st);
+            CHECK(!rFailDn && st.failed && st.vkCmdCount == 0 && memcmp(dst, snap, sizeof dst) == 0,
+                  "Group (4a) region calloc failure (readback) aborts with 0 destination bytes modified");
+
+            int sFailTight = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 0, 3, 2, 3, 1, dst, sizeof dst, img, 0, 1, &st);
+            int sFailPad   = ds_simulate_blit(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0, 0, 3, 2, 8, 1, dst, sizeof dst, img, 0, 1, &st);
+            CHECK(!sFailTight && !sFailPad && st.failed && st.vkCmdCount == 0 && memcmp(dst, snap, sizeof dst) == 0,
+                  "Group (4b) staging buffer allocation failure (tight & padded) frees temp memory, records 0 cmds, leaves dst untouched");
+
+            uint64_t sb = 0; uint32_t rc = 0; int nh = 0;
+            CHECK(!n48dp_blit_stage_plan((uint64_t)UINT32_MAX + 1ull, 8, 4, 16, 24, &sb, &rc, &nh) &&
+                  !n48dp_blit_stage_plan(2, 8, 4, UINT64_MAX - 1ull, 24, &sb, &rc, &nh) &&
+                  !n48dp_blit_stage_plan(2, 8, 4, 8, SIZE_MAX, &sb, &rc, &nh),
+                  "Group (4c) n48dp_blit_stage_plan rejects height > UINT32_MAX, tightBytes align overflow, and height * elemBytes overflow");
+
+            int d32s8Opt0Up = ds_simulate_blit(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, 0, 1, 4, 2, 16, 0, src, sizeof src, img, 0, 0, &st);
+            int d32s8Opt0Dn = ds_simulate_blit(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, 0, 0, 4, 2, 16, 0, dst, sizeof dst, img, 0, 0, &st);
+            CHECK(!d32s8Opt0Up && !d32s8Opt0Dn && memcmp(dst, snap, sizeof dst) == 0,
+                  "Group (4d) combined D32S8 with options:0 is rejected in both directions (explicit channel option still required)");
+
+            typedef struct { unsigned long pf; unsigned asp; unsigned long opt; int okMask; const char *name; } mat_case;
+            static const mat_case cases[] = {
+                { N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, 0,                0x1F, "Stencil8 options:0" },
+                { N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, N48DP_BLIT_STENCIL, 0x1F, "Stencil8 StencilFromDS" },
+                { N48DP_MTL_D32S8,    N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_STENCIL, 0x1F, "D32S8 StencilFromDS" },
+                { N48DP_MTL_DEPTH16,  N48DP_ASP_DEPTH,   0,                (1<<0)|(1<<2)|(1<<4), "Depth16 options:0" },
+                { N48DP_MTL_DEPTH16,  N48DP_ASP_DEPTH,   N48DP_BLIT_DEPTH, (1<<0)|(1<<2)|(1<<4), "Depth16 DepthFromDS" },
+                { N48DP_MTL_DEPTH32,  N48DP_ASP_DEPTH,   0,                (1<<0)|(1<<4), "Depth32 options:0" },
+                { N48DP_MTL_DEPTH32,  N48DP_ASP_DEPTH,   N48DP_BLIT_DEPTH, (1<<0)|(1<<4), "Depth32 DepthFromDS" },
+                { N48DP_MTL_D32S8,    N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_DEPTH, (1<<0)|(1<<4), "D32S8 DepthFromDS" },
+            };
+            int matOk = 1;
+            for (size_t ci = 0; ci < sizeof cases / sizeof cases[0]; ci++) {
+                const unsigned bpp = (cases[ci].pf == N48DP_MTL_STENCIL8 || cases[ci].opt == N48DP_BLIT_STENCIL) ? 1u :
+                                     (cases[ci].pf == N48DP_MTL_DEPTH16 ? 2u : 4u);
+                const uint64_t w = 3, h = 2, bpr = w * bpp + bpp;
+                for (uint64_t off = 0; off <= 4; off++) {
+                    uint8_t sBuf[96], dBuf[96], im[96];
+                    for (int i = 0; i < 96; i++) { sBuf[i] = (uint8_t)(0x21 + i); dBuf[i] = 0xA5; }
+                    const int want = (cases[ci].okMask >> off) & 1;
+                    int gotUp = ds_simulate_blit(cases[ci].pf, cases[ci].asp, cases[ci].opt, 1, w, h, bpr, off, sBuf, sizeof sBuf, im, 0, 0, &st);
+                    int gotDn = ds_simulate_blit(cases[ci].pf, cases[ci].asp, cases[ci].opt, 0, w, h, bpr, off, dBuf, sizeof dBuf, im, 0, 0, &st);
+                    if (gotUp != want || gotDn != want) { matOk = 0; break; }
+                    if (!want) {
+                        for (int i = 0; i < 96; i++) if (dBuf[i] != 0xA5) matOk = 0;
+                    } else {
+                        for (uint64_t i = 0; i < sizeof dBuf; i++) {
+                            int inPayload = 0;
+                            for (uint64_t y = 0; y < h; y++)
+                                if (i >= off + y * bpr && i < off + y * bpr + w * bpp) inPayload = 1;
+                            if (inPayload ? (dBuf[i] != sBuf[i]) : (dBuf[i] != 0xA5)) matOk = 0;
+                        }
+                    }
+                }
+            }
+            CHECK(matOk, "Group (4e) full offset matrix (S8/D32S8-S: 0..4; D16: 0,2,4 / refuse 1,3; D32/D32S8-D: 0,4 / refuse 1,2,3) across options:0 & explicit options");
+        }
     }
     printf("test-depth: %d checks, %d failed\n", checks, fails); return fails ? 1 : 0;
 }

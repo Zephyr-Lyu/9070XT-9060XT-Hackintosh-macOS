@@ -411,6 +411,7 @@ N48_DNR(N48BlitEncoder)
     N48Texture *t = src; N48Buffer *b = dst;
     [_cb n48Retain:t]; [_cb n48Retain:b];
     if ((t.pixelFormat==260 || t.pixelFormat==261) && atomic_load_explicit(&n48gl_live,memory_order_relaxed)) { [self n48GL108Copy:t buffer:b offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:0 upload:NO]; return; }
+    if ([t n48IsDS]) { [self n48DepthStencilOptionCopy:t buffer:b offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:0 upload:NO]; return; }
     if (![t n48CopyAspect] || [t n48Samples] > 1) { [_cb n48Fail:@"blit copyFromTexture:toBuffer: a combined depth/stencil texture or a multisample texture cannot be copied to a buffer here"]; return; }   // bundle 10
     if (!n48_blit_region_ok(t, so, sz, sl, ss, "blit copyFromTexture:toBuffer:")) { [_cb n48Fail:@"blit copyFromTexture:toBuffer: region outside the texture level"]; return; }
     if ([t n48IsBC]) {
@@ -436,6 +437,7 @@ N48_DNR(N48BlitEncoder)
     if (![src isKindOfClass:[N48Buffer class]] || ![dst isKindOfClass:[N48Texture class]]) { [_cb n48Fail:@"blit copyFromBuffer:toTexture: bad classes"]; return; }
     N48Texture *t = dst; [_cb n48Retain:src]; [_cb n48Retain:t];
     if ((t.pixelFormat==260 || t.pixelFormat==261) && atomic_load_explicit(&n48gl_live,memory_order_relaxed)) { [self n48GL108Copy:t buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:0 upload:YES]; return; }
+    if ([t n48IsDS]) { [self n48DepthStencilOptionCopy:t buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:0 upload:YES]; return; }
     if (![t n48CopyAspect] || [t n48Samples] > 1) { [_cb n48Fail:@"blit copyFromBuffer:toTexture: a combined depth/stencil texture or a multisample texture cannot be filled from a buffer here"]; return; }   // bundle 10
     if (bpr % [t bytesPerPixel]) { [_cb n48Fail:@"blit copyFromBuffer:toTexture: bytesPerRow is not a multiple of the pixel size"]; return; }
     if (!n48_blit_region_ok(t, dorg, sz, dl, ds, "blit copyFromBuffer:toTexture:")) { [_cb n48Fail:@"blit copyFromBuffer:toTexture: region outside the texture level"]; return; }
@@ -585,6 +587,10 @@ N48_ENCODER_NOOPS
             [self copyFromTexture:a sourceSlice:sl sourceLevel:l sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:sz toTexture:b destinationSlice:sl destinationLevel:l destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
 }
+static void *(*n48dp_test_region_calloc)(size_t count, size_t size);
+N48_SHARED void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t));
+void n48dp_set_test_region_calloc(void *(*fn)(size_t, size_t)) { n48dp_test_region_calloc = fn; }
+
 // the MTLBlitOption variants: option 0 (none) = the plain call; DepthFromDepthStencil (1) and StencilFromDepthStencil (2) select the aspect of a depth/stencil texture; PVRTC row-linear options are not supported
 - (void)n48DepthStencilOptionCopy:(id)tex buffer:(id)buf offset:(NSUInteger)off row:(NSUInteger)bpr image:(NSUInteger)bpi
                             slice:(NSUInteger)slc level:(NSUInteger)lvl origin:(MTLOrigin)org size:(MTLSize)sz
@@ -600,35 +606,115 @@ N48_ENCODER_NOOPS
     if (!n48dp_blit_option_aspect((unsigned long)t.pixelFormat, (unsigned)[t n48Aspects], (unsigned long)opt, &asp, &bpp)) {
         [_cb n48Fail:[NSString stringWithFormat:@"%s blit options are not supported", op]]; return;
     }
-    [_cb n48Retain:t]; [_cb n48Retain:b];
     if ([t device] != [_cb device] || [b device] != [_cb device] || [t n48Samples] > 1 ||
         [t textureType] == MTLTextureType3D ||
-        !n48_blit_region_ok(t, org, sz, lvl, slc, op) ||
-        !n48dp_blit_buffer_ok(sz.width, sz.height, sz.depth, bpp, bpr, off, [b length], &rowTexels)) {
+        !n48_blit_region_ok(t, org, sz, lvl, slc, op)) {
         [_cb n48Fail:[NSString stringWithFormat:@"%s invalid depth/stencil sample count, region or buffer layout", op]]; return;
     }
+    if ((off & 3u) == 0) {
+        if (!n48dp_blit_buffer_ok(sz.width, sz.height, sz.depth, bpp, bpr, off, [b length], &rowTexels)) {
+            [_cb n48Fail:[NSString stringWithFormat:@"%s invalid depth/stencil sample count, region or buffer layout", op]]; return;
+        }
+        [_cb n48Retain:t]; [_cb n48Retain:b];
+        if (upload) n48_ios_usek(_cb, t, YES, YES, N48DF_W_BLIT);
+        else n48_ios_use(_cb, t, YES, NO);
+        VkCommandBuffer cmd = [_cb vk];
+        VkImageLayout lay = upload ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        n48_tex_to(cmd, t, lay);
+        VkBufferImageCopy bic = {
+            .bufferOffset = off,
+            .bufferRowLength = rowTexels,
+            .bufferImageHeight = 0,
+            .imageSubresource = { asp, (uint32_t)lvl + [t n48ViewLevel], n48td_base_layer(NO, slc) + [t n48ViewSlice], 1 },
+            .imageOffset = { (int32_t)org.x, (int32_t)org.y, 0 },
+            .imageExtent = { (uint32_t)sz.width, (uint32_t)sz.height, 1 },
+        };
+        if (upload) {
+            vkCmdCopyBufferToImage(cmd, [b vkBuffer], [t vkImage], lay, 1, &bic);
+            n48_full_barrier(cmd);
+        } else {
+            vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [b vkBuffer], 1, &bic);
+            VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+        }
+        return;
+    }
+    uint64_t effRow = 0, rowBytes = 0, tightBytes = 0;
+    if (!n48dp_blit_metal_layout_ok(sz.width, sz.height, sz.depth, bpp, bpr, off, [b length], &rowTexels, &effRow, &rowBytes, &tightBytes)) {
+        [_cb n48Fail:[NSString stringWithFormat:@"%s invalid depth/stencil sample count, region or buffer layout", op]]; return;
+    }
+    uint64_t stageBytes = 0; uint32_t regionCount = 0; int needHeap = 0;
+    if (!n48dp_blit_stage_plan(sz.height, effRow, rowBytes, tightBytes, sizeof(VkBufferCopy), &stageBytes, &regionCount, &needHeap) ||
+        stageBytes > N48_MAX_BUFFER_LENGTH) {
+        [_cb n48Fail:[NSString stringWithFormat:@"%s depth/stencil staging size overflow", op]]; return;
+    }
+    VkBufferCopy stackRegion = {
+        .srcOffset = upload ? (VkDeviceSize)off : 0,
+        .dstOffset = upload ? 0 : (VkDeviceSize)off,
+        .size = (VkDeviceSize)tightBytes,
+    };
+    VkBufferCopy *heapRegions = NULL;
+    const VkBufferCopy *regions = &stackRegion;
+    if (needHeap) {
+        void *(*allocFn)(size_t, size_t) = n48dp_test_region_calloc ? n48dp_test_region_calloc : calloc;
+        heapRegions = (VkBufferCopy *)allocFn((size_t)regionCount, sizeof(VkBufferCopy));
+        if (!heapRegions) {
+            [_cb n48Fail:[NSString stringWithFormat:@"%s depth/stencil staging region allocation failed", op]]; return;
+        }
+        for (uint32_t y = 0; y < regionCount; y++) {
+            const VkDeviceSize userRowOff = (VkDeviceSize)off + (VkDeviceSize)y * (VkDeviceSize)effRow;
+            const VkDeviceSize stageRowOff = (VkDeviceSize)y * (VkDeviceSize)rowBytes;
+            heapRegions[y] = (VkBufferCopy){
+                .srcOffset = upload ? userRowOff : stageRowOff,
+                .dstOffset = upload ? stageRowOff : userRowOff,
+                .size = (VkDeviceSize)rowBytes,
+            };
+        }
+        regions = heapRegions;
+    }
+    NSError *stageErr = nil;
+    id dev = [_cb device];
+    N48Buffer *stage = [dev isKindOfClass:[Navi48Device class]]
+        ? [[N48Buffer alloc] initWithDevice:dev length:(NSUInteger)stageBytes options:MTLResourceStorageModePrivate | N48_OPT_NOZERO error:&stageErr]
+        : [(id)dev newBufferWithLength:(NSUInteger)stageBytes options:MTLResourceStorageModePrivate];
+    if (!stage || ![stage isKindOfClass:[N48Buffer class]]) {
+        free(heapRegions);
+        [_cb n48Fail:[NSString stringWithFormat:@"%s depth/stencil staging buffer allocation failed", op]]; return;
+    }
+    [_cb n48Retain:t]; [_cb n48Retain:b]; [_cb n48Retain:stage];
     if (upload) n48_ios_usek(_cb, t, YES, YES, N48DF_W_BLIT);
     else n48_ios_use(_cb, t, YES, NO);
     VkCommandBuffer cmd = [_cb vk];
     VkImageLayout lay = upload ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     n48_tex_to(cmd, t, lay);
     VkBufferImageCopy bic = {
-        .bufferOffset = off,
-        .bufferRowLength = rowTexels,
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
         .bufferImageHeight = 0,
         .imageSubresource = { asp, (uint32_t)lvl + [t n48ViewLevel], n48td_base_layer(NO, slc) + [t n48ViewSlice], 1 },
         .imageOffset = { (int32_t)org.x, (int32_t)org.y, 0 },
         .imageExtent = { (uint32_t)sz.width, (uint32_t)sz.height, 1 },
     };
+    const VkMemoryBarrier xferMb = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+    };
     if (upload) {
-        vkCmdCopyBufferToImage(cmd, [b vkBuffer], [t vkImage], lay, 1, &bic);
+        vkCmdCopyBuffer(cmd, [b vkBuffer], [stage vkBuffer], regionCount, regions);
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &xferMb, 0, NULL, 0, NULL);
+        vkCmdCopyBufferToImage(cmd, [stage vkBuffer], [t vkImage], lay, 1, &bic);
         n48_full_barrier(cmd);
     } else {
-        vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [b vkBuffer], 1, &bic);
+        vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [stage vkBuffer], 1, &bic);
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &xferMb, 0, NULL, 0, NULL);
+        vkCmdCopyBuffer(cmd, [stage vkBuffer], [b vkBuffer], regionCount, regions);
         VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                                .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     }
+    free(heapRegions);
 }
 - (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz
                toBuffer:(id)dst destinationOffset:(NSUInteger)doff destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi options:(NSUInteger)o {

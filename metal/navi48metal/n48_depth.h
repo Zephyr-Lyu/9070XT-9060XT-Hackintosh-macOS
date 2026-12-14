@@ -64,22 +64,55 @@ static inline int n48dp_blit_option_aspect(unsigned long pf, unsigned aspects, u
     if (bppOut) *bppOut = bpp;
     return 1;
 }
-// Checked buffer layout + bounds for a single-aspect depth/stencil buffer<->image copy (width x height x 1; 2D or 2D-layered slice).
+// Checked Metal API buffer layout + bounds for a single-aspect depth/stencil buffer<->image copy (width x height x 1; 2D or 2D-layered slice).
 // Metal permits bytesPerRow == 0 when height == 1 (tightly packed single row -> bufferRowLength = 0 in Vulkan); when height > 1
-// (or bytesPerRow != 0), bytesPerRow must be a multiple of `bpp` and at least `width * bpp`.  Returns 1 and fills *rowTexelsOut
-// (VkBufferImageCopy.bufferRowLength, in texels), or 0 if pitches / alignment / buffer bounds are invalid.
-static inline int n48dp_blit_buffer_ok(uint64_t width, uint64_t height, uint64_t depth, unsigned bpp,
-                                       uint64_t bpr, uint64_t offset, uint64_t bufLen, uint32_t *rowTexelsOut) {
+// (or bytesPerRow != 0), bytesPerRow must be a multiple of `bpp` and at least `width * bpp`.  Checks 64-bit unsigned overflow for
+// rowBytes, span and tightBytes (height * rowBytes), and enforces offset <= bufLen && span <= bufLen - offset.
+static inline int n48dp_blit_metal_layout_ok(uint64_t width, uint64_t height, uint64_t depth, unsigned bpp,
+                                             uint64_t bpr, uint64_t offset, uint64_t bufLen,
+                                             uint32_t *rowTexelsOut, uint64_t *effRowOut,
+                                             uint64_t *rowBytesOut, uint64_t *tightBytesOut) {
     if (!bpp || !width || !height || depth != 1 || width > UINT32_MAX || height > UINT32_MAX) return 0;
     if (offset > bufLen || (offset % bpp) != 0) return 0;
     if (width > UINT64_MAX / bpp) return 0;
-    uint64_t minRow = width * (uint64_t)bpp;
-    uint64_t effRow = (height == 1 && bpr == 0) ? minRow : bpr;
-    if (effRow < minRow || (effRow % bpp) != 0 || (effRow / bpp) > UINT32_MAX) return 0;
-    if (height > 1 && effRow > (UINT64_MAX - minRow) / (height - 1)) return 0;
-    uint64_t span = (height - 1) * effRow + minRow;
+    uint64_t rowBytes = width * (uint64_t)bpp;
+    uint64_t effRow = (height == 1 && bpr == 0) ? rowBytes : bpr;
+    if (effRow < rowBytes || (effRow % bpp) != 0 || (effRow / bpp) > UINT32_MAX) return 0;
+    if (height > 1 && effRow > (UINT64_MAX - rowBytes) / (height - 1)) return 0;
+    if (rowBytes > UINT64_MAX / height) return 0;
+    uint64_t span = (height - 1) * effRow + rowBytes;
+    uint64_t tightBytes = height * rowBytes;
     if (span > bufLen - offset) return 0;
     if (rowTexelsOut) *rowTexelsOut = (bpr == 0) ? 0u : (uint32_t)(bpr / bpp);
+    if (effRowOut) *effRowOut = effRow;
+    if (rowBytesOut) *rowBytesOut = rowBytes;
+    if (tightBytesOut) *tightBytesOut = tightBytes;
+    return 1;
+}
+// Direct Vulkan buffer<->image copy eligibility (VUID-VkBufferImageCopy-bufferOffset-07978 requires bufferOffset % 4 == 0
+// for depth/stencil aspects): 1 and fills *rowTexelsOut when direct zero-alloc copy is valid, 0 when unaligned or invalid.
+static inline int n48dp_blit_buffer_ok(uint64_t width, uint64_t height, uint64_t depth, unsigned bpp,
+                                       uint64_t bpr, uint64_t offset, uint64_t bufLen, uint32_t *rowTexelsOut) {
+    if ((offset & 3u) != 0) return 0;
+    return n48dp_blit_metal_layout_ok(width, height, depth, bpp, bpr, offset, bufLen, rowTexelsOut, NULL, NULL, NULL);
+}
+// Plan the 4B-aligned staging buffer size and buffer-copy region layout for an unaligned ((offset & 3u) != 0)
+// depth/stencil copy after n48dp_blit_metal_layout_ok succeeded:
+//   - single-row (height == 1) OR tight multi-row (effRow == rowBytes): *regionCountOut = 1, *needHeapOut = 0
+//     (use one stack VkBufferCopy of size tightBytes, zero heap allocation);
+//   - padded multi-row (height > 1 && effRow > rowBytes): *regionCountOut = (uint32_t)height, *needHeapOut = 1
+//     (allocate `height` VkBufferCopy entries after verifying height <= UINT32_MAX and height * regionElemBytes <= SIZE_MAX).
+static inline int n48dp_blit_stage_plan(uint64_t height, uint64_t effRow, uint64_t rowBytes, uint64_t tightBytes,
+                                        size_t regionElemBytes, uint64_t *stageAllocBytesOut,
+                                        uint32_t *regionCountOut, int *needHeapOut) {
+    if (!height || height > UINT32_MAX || !rowBytes || effRow < rowBytes || tightBytes > UINT64_MAX - 3ull) return 0;
+    uint64_t stageBytes = (tightBytes + 3ull) & ~UINT64_C(3);
+    if (stageBytes > (uint64_t)SIZE_MAX) return 0;
+    int needHeap = (height > 1ull && effRow > rowBytes) ? 1 : 0;
+    if (needHeap && regionElemBytes && height > (uint64_t)(SIZE_MAX / regionElemBytes)) return 0;
+    if (stageAllocBytesOut) *stageAllocBytesOut = stageBytes;
+    if (regionCountOut) *regionCountOut = needHeap ? (uint32_t)height : 1u;
+    if (needHeapOut) *needHeapOut = needHeap;
     return 1;
 }
 
