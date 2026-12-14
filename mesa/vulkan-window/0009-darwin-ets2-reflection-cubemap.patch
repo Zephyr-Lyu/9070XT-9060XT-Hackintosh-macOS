@@ -1,0 +1,94 @@
+diff --git a/src/amd/vulkan/radv_image.h b/src/amd/vulkan/radv_image.h
+--- a/src/amd/vulkan/radv_image.h
++++ b/src/amd/vulkan/radv_image.h
+@@ -74,6 +74,9 @@ struct radv_image {
+    VkDeviceMemory owned_memory;
++#ifdef HAVE_AMDGPU_DARWIN
++   bool ets2_reflection_cube;
++#endif
+
+    unsigned plane_count;
+    bool disjoint;
+    struct radv_image_plane planes[0];
+ };
+diff --git a/src/amd/vulkan/radv_image.c b/src/amd/vulkan/radv_image.c
+--- a/src/amd/vulkan/radv_image.c
++++ b/src/amd/vulkan/radv_image.c
+@@ -1374,6 +1374,20 @@
+    return VK_ERROR_UNKNOWN;
+ }
+
++#ifdef HAVE_AMDGPU_DARWIN
++static bool
++radv_is_ets2_reflection_cube(const struct radv_image *image)
++{
++   const struct vk_image *info = &image->vk;
++   return image->size > (512ull << 20) && info->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
++          info->extent.width == 4096 && info->extent.height == 4096 && info->array_layers == 6 &&
++          info->mip_levels == 13 && info->samples == VK_SAMPLE_COUNT_1_BIT && info->tiling == VK_IMAGE_TILING_OPTIMAL &&
++          info->create_flags == VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT && !info->external_handle_types &&
++          info->usage == (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
++          !strcmp(getprogname(), "eurotrucks2");
++}
++#endif
++
+ VkResult
+ radv_image_create(VkDevice _device, const struct radv_image_create_info *create_info,
+                   const VkAllocationCallbacks *alloc, VkImage *pImage, bool is_internal)
+@@ -1451,6 +1465,22 @@ radv_image_create
+       return result;
+    }
+
++#ifdef HAVE_AMDGPU_DARWIN
++   image->ets2_reflection_cube = radv_is_ets2_reflection_cube(image);
++   if (image->ets2_reflection_cube && !is_internal) {
++      const VkMemoryAllocateInfo memory = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++         .allocationSize = image->size,
++         .memoryTypeIndex = 0,
++      };
++      result = radv_alloc_memory(device, &memory, alloc, &image->owned_memory, true);
++      if (result != VK_SUCCESS) {
++         radv_destroy_image(device, alloc, image);
++         return result;
++      }
++   }
++#endif
++
+    if (image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR) {
+       enum radeon_bo_flag flags = RADEON_FLAG_VIRTUAL;
+
+@@ -1829,6 +1859,16 @@ radv_BindImageMemory2
+       radv_GetImageMemoryRequirements2(_device, &info, &reqs);
+
++#ifdef HAVE_AMDGPU_DARWIN
++      if (image->ets2_reflection_cube) {
++         if (image->owned_memory != VK_NULL_HANDLE) {
++            mem = radv_device_memory_from_handle(image->owned_memory);
++            offset = 0;
++         }
++         reqs.memoryRequirements.size = image->size;
++      }
++#endif
++
+       if (mem->alloc_size) {
+          if (offset + reqs.memoryRequirements.size > mem->alloc_size) {
+             if (status)
+                *status->pResult = VK_ERROR_UNKNOWN;
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1794,6 +1794,13 @@ radv_GetImageMemoryRequirements2
+
++#ifdef HAVE_AMDGPU_DARWIN
++   if (image->ets2_reflection_cube) {
++      size = alignment;
++      pMemoryRequirements->memoryRequirements.memoryTypeBits = BITFIELD_BIT(0);
++   }
++#endif
++
+    pMemoryRequirements->memoryRequirements.size = size;
+    pMemoryRequirements->memoryRequirements.alignment = alignment;
+
+    vk_foreach_struct (sType, ext, pMemoryRequirements->pNext) {
+       switch (sType) {

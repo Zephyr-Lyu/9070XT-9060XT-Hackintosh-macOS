@@ -13,6 +13,7 @@ loads it, and the bundle's own library is not touched.
 | 0006 | present: each swapchain buffer imported into the Metal device once; the render wait + blit on a worker thread |
 | 0007 | zero copy: drawables >= 16 MiB: the swapchain image is copied on the GPU into the IOSurface's shared VRAM shadow (kernel selectors 48/49, since 0.0.963), the record is marked current for the surface's seed, then presented; smaller drawables: copied straight into the surface's pages, seed bumped |
 | 0008 | no compute queue (the kernel runs IBs on the GFX ring only and refuses compute IBs); `MESA_WSI_METAL_FPS=1` prints presents per second; a refused submit is logged |
+| 0009 | Euro Truck Simulator 2 allocates 512 MiB blocks in a loop when its 4096×4096 reflection cubemap needs 512 MiB plus 256 KiB on RADV. For this image in `eurotrucks2`, RADV allocates the full backing store at image creation and releases it at destruction. The game reserves one alignment unit in its own block. |
 
 Switches: `MESA_WSI_METAL_ZC=0` (no zero copy), `MESA_WSI_METAL_SYNC=1` (the original per-frame path), `RADV_DARWIN_COMPUTE_QUEUE=1`.
 
