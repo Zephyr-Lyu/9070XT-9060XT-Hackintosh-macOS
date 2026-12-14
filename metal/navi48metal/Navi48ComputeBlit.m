@@ -127,6 +127,7 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
     if (sc->acc.over) sc->fallback |= N48CH_FB_UNTRACKED;
 }
 @interface N48ComputeEncoder ()
+- (NSDictionary *)n48ComputeHazardStats;
 - (unsigned)n48CHFallback;
 - (VkDescriptorSet)n48CHSet:(const n48ch_scan *)sc;
 - (void)n48CHPre:(const n48ch_scan *)sc cmd:(VkCommandBuffer)cmd;
@@ -143,6 +144,14 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
 }
 N48_DNR(N48ComputeEncoder)
 // ---- Metal 293: write-hazard-tracked compute barriers (n48_computehazard.h) ----
+- (NSDictionary *)n48ComputeHazardStats {
+    return @{
+        @"dispatches": @(_ch.dispatches),
+        @"computeBarriers": @(_ch.computeBarriers),
+        @"fullBarriers": @(_ch.fullBarriers),
+        @"skipped": @(_ch.skipped),
+    };
+}
 - (void)n48CHFlush {
     if (!n48ch_flush_needed(&_ch)) return;
     n48_full_barrier([_cb vk]); n48ch_reset(&_ch); _ch.fullBarriers++;

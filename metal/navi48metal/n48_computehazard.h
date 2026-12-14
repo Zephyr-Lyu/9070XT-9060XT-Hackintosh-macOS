@@ -30,10 +30,12 @@
 #define N48CH_ACCESS_SHADER_WRITE        0x00000040u   // VK_ACCESS_SHADER_WRITE_BIT
 
 typedef struct {
-    uint64_t written[N48CH_MAX]; uint32_t nWritten;
-    uint64_t read[N48CH_MAX];    uint32_t nRead;
-    bool dirty;       // work was dispatched since the last full barrier
-    bool saturated;   // the last dispatch could not be listed: the next one always gets a barrier
+    uint64_t written[N48CH_MAX];         uint32_t nWritten;
+    uint64_t read[N48CH_MAX];            uint32_t nRead;
+    uint64_t indirectWritten[N48CH_MAX]; uint32_t nIndirectWritten;
+    bool dirty;              // work was dispatched since the last full barrier
+    bool saturated;          // the last dispatch could not be listed: the next one always gets a barrier
+    bool indirectSaturated;  // writes since the last indirect/full barrier exceeded N48CH_MAX: the next indirect dispatch gets a barrier
     uint64_t dispatches, computeBarriers, fullBarriers, skipped;   // statistics
 } N48ComputeHazardTracker;
 
@@ -48,7 +50,10 @@ typedef struct { uint32_t srcStage, dstStage, srcAccess, dstAccess; } n48ch_mask
 
 static inline void n48ch_init(N48ComputeHazardTracker *t) { memset(t, 0, sizeof *t); }
 // A full barrier was recorded: nothing is outstanding.
-static inline void n48ch_reset(N48ComputeHazardTracker *t) { t->nWritten = 0; t->nRead = 0; t->dirty = false; t->saturated = false; }
+static inline void n48ch_reset(N48ComputeHazardTracker *t) {
+    t->nWritten = 0; t->nRead = 0; t->nIndirectWritten = 0;
+    t->dirty = false; t->saturated = false; t->indirectSaturated = false;
+}
 
 static inline void n48ch_acc_begin(n48ch_access *a, bool indirect) { a->n = 0; a->over = false; a->indirect = indirect; }
 static inline void n48ch_acc_add(n48ch_access *a, uint64_t h, bool write) {
@@ -65,10 +70,12 @@ static inline bool n48ch_in(const uint64_t *v, uint32_t n, uint64_t h) { for (ui
 static inline bool n48ch_hazard(const N48ComputeHazardTracker *t, const n48ch_access *a) {
     if (!t->dirty) return false;                             // nothing outstanding (start of the encoder, or right after a full barrier)
     if (t->saturated || a->over) return true;
+    if (a->indirect && t->indirectSaturated) return true;
     const uint32_t nw = n48ch_acc_writes(a), nr = a->n - nw;
     if (t->nWritten + nw > N48CH_MAX || t->nRead + nr > N48CH_MAX) return true;   // the tables cannot hold this dispatch too
     for (uint32_t i = 0; i < a->n; i++) {
         if (n48ch_in(t->written, t->nWritten, a->h[i])) return true;                // RAW (read) / WAW (write)
+        if (a->indirect && n48ch_in(t->indirectWritten, t->nIndirectWritten, a->h[i])) return true;   // earlier write not yet synced to DRAW_INDIRECT
         if (a->w[i] && n48ch_in(t->read, t->nRead, a->h[i])) return true;           // WAR
     }
     return false;
@@ -82,24 +89,35 @@ static inline n48ch_masks n48ch_barrier_masks(bool indirect) {
     m.dstAccess = N48CH_ACCESS_SHADER_READ | N48CH_ACCESS_SHADER_WRITE | (indirect ? N48CH_ACCESS_INDIRECT_COMMAND_READ : 0u);
     return m;
 }
-// The compute barrier was recorded: earlier dispatches are finished and their writes visible to compute / indirect reads.
-static inline void n48ch_after_compute_barrier(N48ComputeHazardTracker *t) { t->nWritten = 0; t->nRead = 0; t->saturated = false; t->computeBarriers++; }
+// The compute barrier was recorded: earlier dispatches are finished and their writes visible to compute (and to DRAW_INDIRECT when indirect).
+static inline void n48ch_after_compute_barrier(N48ComputeHazardTracker *t, bool indirect) {
+    t->nWritten = 0; t->nRead = 0; t->saturated = false;
+    if (indirect) { t->nIndirectWritten = 0; t->indirectSaturated = false; }
+    t->computeBarriers++;
+}
 // The dispatch was recorded (after any barrier): its accesses are outstanding now.
 static inline void n48ch_record(N48ComputeHazardTracker *t, const n48ch_access *a) {
     t->dirty = true; t->dispatches++;
-    if (a->over) { t->saturated = true; return; }
+    if (a->over) { t->saturated = true; t->indirectSaturated = true; return; }
     for (uint32_t i = 0; i < a->n; i++) {
-        uint64_t *v = a->w[i] ? t->written : t->read; uint32_t *n = a->w[i] ? &t->nWritten : &t->nRead;
-        if (n48ch_in(v, *n, a->h[i])) continue;
-        if (*n >= N48CH_MAX) { t->saturated = true; continue; }
-        v[(*n)++] = a->h[i];
+        uint64_t *v = a->w[i] ? t->written : t->read;
+        uint32_t *n = a->w[i] ? &t->nWritten : &t->nRead;
+        if (!n48ch_in(v, *n, a->h[i])) {
+            if (*n >= N48CH_MAX) t->saturated = true;
+            else v[(*n)++] = a->h[i];
+        }
+        if (a->w[i] && !n48ch_in(t->indirectWritten, t->nIndirectWritten, a->h[i])) {
+            if (t->nIndirectWritten >= N48CH_MAX) t->indirectSaturated = true;
+            else t->indirectWritten[t->nIndirectWritten++] = a->h[i];
+        }
     }
 }
 // What a tracked dispatch does before vkCmdDispatch: 1 = record the compute barrier (masks from n48ch_barrier_masks), 0 = nothing.
 // Records the dispatch in the tracker either way.
 static inline int n48ch_pre_dispatch(N48ComputeHazardTracker *t, const n48ch_access *a) {
     const int b = n48ch_hazard(t, a) ? 1 : 0;
-    if (b) n48ch_after_compute_barrier(t); else if (t->dirty) t->skipped++;
+    if (b) n48ch_after_compute_barrier(t, a->indirect);
+    else if (t->dirty) t->skipped++;
     n48ch_record(t, a);
     return b;
 }
