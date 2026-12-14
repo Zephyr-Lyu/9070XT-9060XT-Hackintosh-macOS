@@ -298,6 +298,8 @@ struct DriverTableBootAddress {
     const volatile uint8_t *bar0;
     uint64_t mc, offset, serial;
     bool acknowledged;
+    uint64_t generation;
+    uint32_t firmware, driverIf, scpm;
 };
 // CPU provenance of the existing boot address notifications, not a firmware
 // readback. Invalidated before every later attempt to replace either half.

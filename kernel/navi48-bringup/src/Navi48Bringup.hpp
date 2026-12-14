@@ -290,6 +290,12 @@ private:
 	volatile UInt32    s3PoweredOn { 0 };
 	volatile UInt32    s3ResumeQueued { 0 };
 	volatile uint32_t  usbQuiesceDone { 0 };
+	thread_call_t sensorCall { nullptr };
+	bool sensorClosing { false };
+	uint64_t sensorGeneration { 0 }, sensorLastUs { 0 }, vramLastUs { 0 };
+	void startSensors();
+	void refreshSensors(IOService *accelerator);
+	static void sensorTick(thread_call_param_t, thread_call_param_t);
 };
 
 

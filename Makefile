@@ -40,6 +40,9 @@ test-installer:
 	@for t in installer/tests/*.sh; do echo "== $$t"; bash "$$t" || exit 1; done
 
 test-services:
+	@mkdir -p $(TMP)
+	clang++ -std=c++17 -Wall -Wextra tools/smcnavi48gpu/temperatures_test.cpp -o $(TMP)/smc-temperatures
+	$(TMP)/smc-temperatures
 	python3 -B services/tests/apps2_test.py
 	bash services/tests/vulkan_game_test.sh
 	python3 -B tools/adobe-amd/test_mklpatch.py

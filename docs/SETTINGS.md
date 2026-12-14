@@ -39,6 +39,42 @@ more than a 160 Hz frame has time for). If the desktop or HDR stutters, choose t
 | **Fans** (Automatic / Quiet / Cool / always on) | RDNA4 Settings (in Applications -> RDNA4). Your own curve: **RDNA4 Control** (separate DMG on the Releases page) -> Fans. Takes effect after a restart. |
 | **Busy boost, GPU clock floor** | RDNA4 Control, see [Busy boost](INSTALL.md#busy-boost-speed-or-a-cooler-card-your-choice). |
 
+### RX 9060 XT sensors
+
+Navi48Bringup 0.1.172 can publish RX 9060 XT readings in the accelerator's `PerformanceStatistics` dictionary.
+The regular build defaults to off. The sensor trial DMG enables the `Navi48,N44SensorsDefault` property on the
+Navi48Bringup personality. To override either default, run `sudo nvram navi48-n44sensors=1` to enable or
+`sudo nvram navi48-n44sensors=0` to disable. Run `sudo nvram -d navi48-n44sensors` to restore the package default.
+Restart after changing the setting.
+
+After the desktop starts, run these commands twice a few seconds apart.
+
+```sh
+ioreg -r -c Navi48Bringup -d 1 -l | grep '"Navi48,N44Sensors"'
+ioreg -r -c IOAccelerator -d 1 -l | grep '"PerformanceStatistics" ='
+```
+
+`published` and an increasing sample number indicate successful SMU transfers. Check `Core Clock(MHz)`,
+`Memory Clock(MHz)`, `Temperature(C)`, `Fan Speed(RPM)`, `Device Utilization %` and `Total Power(W)`.
+`Memory Clock(MHz)` is the firmware's scaled memory clock. `UCLK(MHz)` is the controller clock.
+`vramUsedBytes` and `vramFreeBytes` cover both driver allocation pools. A stopped fan reports zero RPM.
+The firmware reader uses the SMU 14 reference layout on PMFW 0x664700, interface 0x33. Additional temperatures,
+voltages, currents in raw units, clocks, load, PCIe and throttling fields depend on the board and firmware.
+`partial` means a transfer was skipped or rejected. Readings expire after 2.5 seconds of contention.
+Persistent transfer or layout errors stop SMU sampling until restart. The accelerator also reads temperature and RPM directly.
+
+The `n44sensors2` DMG includes `SMCNavi48GPU.kext` 1.2.0. Choose **RDNA4 Install → Update** and check that the
+plan lists the plugin after VirtualSMC in OpenCore. Restart and run the following command.
+
+```sh
+ioreg -r -c SMCNavi48GPU -d 1 -l | grep -E '"(SMCRegistered|TG0d|TG1d)"'
+```
+
+`SMCRegistered = Yes` indicates that VirtualSMC accepted the plugin. On MacPro7,1, iStat Menus can show the hot
+spot (`TG0d`) as GPU 1 and the memory (`TG1d`) as GPU 2. Both temperatures come from the same RX 9060 XT.
+Edge temperature is also available on `TG0P` and `TG0p`. To disable synchronization, set `Enabled` to `false`
+on `SMCNavi48GPU.kext` in OpenCore's `Kernel → Add` and restart. Set it back to `true` to re-enable it.
+
 ### If something goes wrong: switches back to the older behaviour
 
 Each new fix has a switch that turns it off, so you can tell whether it is the cause. Send **RDNA4 Report** (zip) either way.
@@ -115,6 +151,8 @@ The first time a shader is needed, it is translated for the card and drawn pink 
 > - **提示：** 4K 显示器设为"看起来像 3008 x 1692"时，160 Hz 下桌面负担大得多；如有卡顿，请在显示器设置中选择默认 4K 尺寸。
 > - **Safari 使用显卡**（自 rc7l 起默认开启）：RDNA4 Settings -> "Safari on the card"，或 RDNA4 Control -> Video。
 > - **风扇：** RDNA4 Settings（应用程序 -> RDNA4）；自定义曲线用 **RDNA4 Control** -> Fans；重启后生效。
+> - **RX 9060 XT 传感器**　传感器测试镜像默认开启。执行 `sudo nvram navi48-n44sensors=0` 关闭，设为 `1` 开启，执行 `sudo nvram -d navi48-n44sensors` 恢复安装包默认值。修改后重启。查看 [IORegistry 验证命令](#rx-9060-xt-sensors)。
+> - **iStat Menus 温度同步**　`n44sensors2` 安装包为启用 VirtualSMC 的 RX 9060 XT 添加 `SMCNavi48GPU.kext`。MacPro7,1 的“显卡 1”对应热点，“显卡 2”对应同一张卡的显存温度。要单独停用同步，在 OpenCore 的 `Kernel → Add` 中关闭此插件并重启。
 > - **出现问题时**可关闭新修复的开关（见上表）：boot-arg 类在 `EFI/OC/config.plist` -> NVRAM -> Add ->
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` 末尾加一个空格后添加，保存并重启；文件类用 `touch /private/tmp/<名称>`
 >   开启，重新打开应用后生效，重启后自动消失。无论如何请发送 **RDNA4 Report**（zip）。

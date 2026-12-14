@@ -61,6 +61,7 @@ void n1c_s3_owned_ranges(void (*fn)(void *, uint64_t mc, uint64_t bytes, uint32_
 // (ABI 1.8) read-only views for the Metal nub's gate. Hello done on the live session / the GPU declared HUNG this boot.
 bool n1c_hello_done();
 bool n1c_hung();
+bool n1c_vram_stats(const DeviceContext &dev, uint64_t &used, uint64_t &available);
 
 // Selector bodies. The caller (the client) has already checked scalar counts and struct sizes EXACTLY. Every one returns NotReady
 // until Hello succeeded. Locking is described in the contract: all but QueryInfo / ReadRegs / WaitSeq take the client lock.

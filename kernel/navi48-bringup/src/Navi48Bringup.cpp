@@ -2059,7 +2059,7 @@ void Navi48Bringup::publishInterruptCounters() {
 // S3 step 1 (0.1.12, evidence): the value 2 is the same identify-only boot PLUS the witness of s3_witness.inc on the PCI device: it
 // records the power messages of a real S3 in order and with their times, reads two PCI configuration words and writes nothing to
 // the card. Any other value = no probe boot.
-namespace { bool nb_nvram_read(const char *name); uint32_t nb_nvram_u32(const char *name); }
+namespace { bool nb_nvram_read(const char *name, bool defaultOn = false); uint32_t nb_nvram_u32(const char *name); }
 // (S3 experiment "late start") navi48-s3probe=3 = the identify-only boot with the witness, and 8 s after the wake the
 // witness sets this and has the card's PCI device matched again: the driver then attaches for the FIRST time in this boot, on a
 // card exactly as the wake from S3 left it, and runs its normal start: does the boot ladder work on such a card? No "second run"
@@ -2216,6 +2216,7 @@ IOService *Navi48Bringup::probe(IOService *provider, SInt32 *score) {
 }
 
 #include "service_boot_capture.inc"
+#include "Navi48BringupSensors.inc"
 
 namespace { bool nb_nvram_on(); bool nb_rates_on(); bool nb_dp2_on(); }   // 844 (N1) / 851 (N3) / 858 (C3 M-B2): defined with nativeBoot() below
 // HDMI40-BEGIN
@@ -2751,6 +2752,14 @@ void Navi48Bringup::finishHdmiTermination(void *p, void *) {
 }
 
 void Navi48Bringup::stop(IOService *provider) {
+	if (sensorCall) {
+		__atomic_store_n(&sensorClosing, true, __ATOMIC_RELEASE);
+		thread_call_cancel_wait(sensorCall);
+		// A running tick may have passed its closing check before cancellation.
+		thread_call_cancel_wait(sensorCall);
+		thread_call_free(sensorCall);
+		sensorCall = nullptr;
+	}
 	s3Teardown();               // No sleep / wake message may reach this object past this point
 	amdgpu::idle_poke_stop();   // 900: no tick may touch the device past this point
 // VCN43-BEGIN

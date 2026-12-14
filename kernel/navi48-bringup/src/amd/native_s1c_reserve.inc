@@ -49,6 +49,18 @@ static uint64_t appkeep_bytes() {
     return gAppKeep;
 }
 static inline uint64_t reserve_pool_free() { return gCtx->gmc.vram_alloc.bytes_free() + (gCtx->gmc.vram_alloc_hi.is_inited() ? gCtx->gmc.vram_alloc_hi.bytes_free() : 0ull); }
+
+// Count both pools under the allocator lock, without a per-application budget.
+bool n1c_vram_stats(const DeviceContext &dev, uint64_t &used, uint64_t &available) {
+    if (!gCliLock || !IOLockTryLock(gCliLock)) return false;
+    const bool ready = gCtx && gCtx->dev == &dev && gCtx->gmc.vram_alloc.is_inited();
+    const uint64_t total = ready ? vram_total() : 0;
+    available = ready ? reserve_pool_free() : 0;
+    IOLockUnlock(gCliLock);
+    if (!total || total > dev.vramSizeBytes || available > total) return false;
+    used = total - available;
+    return true;
+}
 static inline uint64_t reserve_need_free() { return n48native::reserve::need_free(wsreserve_floor(), reserve_ws_held()); }
 
 // Refusals are counted per rule and logged bounded (the first 8, then every 1024th: n48native::g4::wsvram_log). `quiet`: the request
