@@ -14,7 +14,7 @@
 namespace {
 // 845: read ONCE and kept (the one-trial guard removes the NVRAM variable while this start() is still running: 844's second read
 // found it gone and skipped the activation).
-bool nb_nvram_read(const char *name);
+bool nb_nvram_read(const char *name, bool defaultOn);
 uint32_t nb_nvram_u32(const char *name);
 bool nb_switch_on(const char *name);
 bool nb_nvram_on() {
@@ -109,8 +109,8 @@ size_t nb_nvram_text(const char *name, char *out, size_t cap) {
 	}
 	return got;
 }
-bool nb_nvram_read(const char *name) {
-	bool on = false;
+bool nb_nvram_read(const char *name, bool defaultOn) {
+	bool on = defaultOn;
 	bool found = false;
 	if (IORegistryEntry *options = IORegistryEntry::fromPath("/options", gIODTPlane)) {
 		if (OSObject *value = options->copyProperty(name)) {
@@ -1149,4 +1149,9 @@ void Navi48Bringup::nativeBoot() {
 	n48dcn::vrrArm();      // Variable refresh on every DisplayPort monitor that announces it (navi48_vrr_tick.inc)
 	N48LOG("native-boot: ACTIVE after %llu ms: %llu display pipe(s) adopted and armed before WindowServer's first display configuration", ms(), (unsigned long long)displays);
 	if (gS3Resume) s3ResumeArm();      // NVRAM navi48-s3=1: this boot may sleep; the driver brings the card back itself (s3_resume.inc)
+	if (amdgpu::card().kind == amdgpu::CardKind::Navi44) {
+		// Only the RX 9060 XT sensor trial sets this personality property.
+		const bool trial = getProperty("Navi48,N44SensorsDefault") == kOSBooleanTrue;
+		if (nb_nvram_read("navi48-n44sensors", trial)) startSensors();
+	}
 }

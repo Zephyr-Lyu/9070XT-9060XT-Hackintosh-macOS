@@ -4,7 +4,12 @@
 
 namespace n48live {
 constexpr uint64_t IntervalUs=1000000, BudgetUs=100000;
-struct Binding { uint64_t generation{},capabilityEpoch{};uint32_t firmware{},driverIf{},scpm{}; };
+struct Binding {
+    uint64_t generation{}, capabilityEpoch{};
+    uint32_t firmware{}, driverIf{}, scpm{};
+    // Navi 44 has an acknowledged driver table but no Navi 48 DPM snapshot.
+    uint64_t n44TableSerial{};
+};
 struct State {
     Binding binding{};
     uint64_t sequence{},nextUs{},lastUs{};
@@ -19,13 +24,25 @@ inline void empty(Navi48LiveTelemetry&r,uint32_t status=N48LiveNotReady,uint32_t
 }
 inline bool same(const Binding&a,const Binding&b) {
     return a.generation==b.generation && a.capabilityEpoch==b.capabilityEpoch &&
-        a.firmware==b.firmware && a.driverIf==b.driverIf && a.scpm==b.scpm;
+        a.firmware==b.firmware && a.driverIf==b.driverIf && a.scpm==b.scpm &&
+        a.n44TableSerial==b.n44TableSerial;
+}
+inline bool validProfile(const Binding &b) {
+    if (!b.generation || b.generation == UINT64_MAX || b.driverIf != 0x33 || b.scpm != 0x40000000) return false;
+    if (b.n44TableSerial)
+        return b.firmware == 0x664700 && b.n44TableSerial != UINT64_MAX && !b.capabilityEpoch;
+    return b.firmware == 0x685000 && b.capabilityEpoch && b.capabilityEpoch != UINT64_MAX;
+}
+// Navi 44 can leave individual sensors unpopulated. Check the layout using
+// the hot spot and graphics fields. Filter optional values at publication.
+inline bool plausibleN44(const n48board::Values &v) {
+    return v.counter != UINT32_MAX && v.hotspotC > 0 && v.hotspotC <= 125 &&
+        v.gfxActivity <= 100 && v.gfxMHz <= 5000;
 }
 template<class IO> void capture(IO&io,State&s,const Binding&b,Navi48LiveTelemetry&r) {
     empty(r);r.sequence=s.sequence;r.next_allowed_us=s.nextUs;
     if(s.stopped){r.status=N48LiveStopped;r.reason=s.stopReason;return;}
-    if(!b.generation || b.generation==UINT64_MAX || !b.capabilityEpoch || b.capabilityEpoch==UINT64_MAX ||
-       b.firmware!=0x685000 || b.driverIf!=0x33 || b.scpm!=0x40000000){r.reason=N48LiveProfile;return;}
+    if(!validProfile(b)){r.reason=N48LiveProfile;return;}
     if(s.sequence && !same(s.binding,b)){s.stopped=true;s.stopReason=r.reason=N48LiveOwner;r.status=N48LiveStopped;return;}
     const auto start=io.now();uint64_t last=start;
     auto fail=[&](uint32_t reason,bool uncertain){
@@ -72,7 +89,8 @@ template<class IO> void capture(IO&io,State&s,const Binding&b,Navi48LiveTelemetr
     for(uint32_t i=0;i<n48board::RawBytes;++i)if(s.scratch[i]!=poison)r.changed_bytes=i+1;
     if(r.changed_bytes!=n48board::ExternalBytes){fail(N48LiveLength,false);return;}
     const auto v=n48board::project(s.scratch);
-    if(!n48board::plausible(v)){fail(N48LiveValues,false);return;}
+    const bool plausible = b.n44TableSerial ? plausibleN44(v) : n48board::plausible(v);
+    if(!plausible){fail(N48LiveValues,false);return;}
     if(!guard())return;
     r.counter=v.counter;r.status=N48LiveObserved;
     s.baseline=true;s.lastCounter=v.counter;r.sequence=++s.sequence;

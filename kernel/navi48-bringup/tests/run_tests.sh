@@ -45,6 +45,7 @@ TESTS=(
   "tests/ext_slots_test.cpp|"
   "tests/idlex_test.cpp|"
   "tests/kcprofile_test.cpp|"
+  "tests/n44_sensors_test.cpp|"
   "tests/park_test.cpp|"
   "tests/prt_test.cpp|"
   "tests/ptbatch_test.cpp|"

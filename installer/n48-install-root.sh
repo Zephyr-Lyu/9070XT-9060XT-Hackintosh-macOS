@@ -215,6 +215,43 @@ ensure_kext() {   # $1 BundlePath $2 ExecutablePath $3 Min $4 Max $5 position: "
   esac
   add_kext_entry "$pos" "$1" "$2" "$3" "$4"; note config-kext "$1"; log "config: added $1 at $pos"
 }
+# Only sensor packages carry this plugin. A pre-existing user entry or file
+# belongs to its owner. Record our path under the original EFI mount for uninstall.
+smc_gpu_plan() {
+  SMC_GPU=; SMC_GPU_FILE=; SMC_GPU_SKIP=
+  [ "$card" = navi44 ] && [ -d "$P/EFI-Kexts/SMCNavi48GPU.kext" ] || return 0
+  smc_index=$(kext_index VirtualSMC.kext)
+  if [ "$smc_index" -lt 0 ] || [ "$(pbq "Print :Kernel:Add:$smc_index:Enabled" || true)" != true ] ||
+     [ ! -f "$EFI/EFI/OC/Kexts/VirtualSMC.kext/Contents/MacOS/VirtualSMC" ]; then
+    SMC_GPU_SKIP='GPU temperature sync requires an enabled VirtualSMC.kext on this EFI.'
+    return 0
+  fi
+  smc_path="$EFI/EFI/OC/Kexts/SMCNavi48GPU.kext"
+  SMC_GPU_FILE=$smc_path
+  smc_owned=
+  if [ -f "$RECEIPT" ]; then
+    smc_mount=$(receipt_value efi)
+    SMC_GPU_FILE="${smc_mount:-$EFI}/EFI/OC/Kexts/SMCNavi48GPU.kext"
+    if awk -F '\t' -v f="$SMC_GPU_FILE" '$1=="efi-file" && $2==f {found=1} END {exit !found}' "$RECEIPT"; then smc_owned=1; fi
+  fi
+  plugin_index=$(kext_index SMCNavi48GPU.kext)
+  if [ -z "$smc_owned" ] && { [ "$plugin_index" -ge 0 ] || [ -e "$smc_path" ] || [ -L "$smc_path" ]; }; then
+    SMC_GPU_SKIP='Found a manually installed SMCNavi48GPU.kext. Keeping the existing plugin and settings.'
+    return 0
+  fi
+  if [ "$plugin_index" -ge 0 ] && { [ "$plugin_index" -le "$smc_index" ] || [ "$(pbq "Print :Kernel:Add:$plugin_index:Enabled" || true)" != true ]; }; then
+    SMC_GPU_SKIP='GPU temperature sync needs SMCNavi48GPU enabled after VirtualSMC in Kernel -> Add.'
+    return 0
+  fi
+  SMC_GPU=SMCNavi48GPU.kext
+}
+
+smc_gpu_config() {
+  [ -n "$SMC_GPU" ] || return 0
+  if [ "$(kext_index "$SMC_GPU")" -lt 0 ]; then
+    ensure_kext "$SMC_GPU" Contents/MacOS/SMCNavi48GPU 20.0.0 "" after:VirtualSMC.kext
+  fi
+}
 bootargs_merge() {   # replace / append tokens key=value; keep everything else the user has
   path=":NVRAM:Add:$GUID:boot-args"
   cur=$(pbq "Print $path" || true)
@@ -506,12 +543,14 @@ preconditions() {   # shared by plan and install; touches nothing
   [ "$v" = Optional ] || die "OpenCore Vault is '$v': adding files would stop OpenCore from booting. Set Vault to Optional first: nothing changed"
   card=$(card_kind); [ "$card" != none ] || die "no supported card (RX 9070 / 9070 XT / 9060 XT) found"
   verify_payload "$REL"
+  smc_gpu_plan
 }
 edit_config() {   # every config.plist change; CFG may be a copy (plan)
   ensure_kext Lilu.kext Contents/MacOS/Lilu "" "" first
   ensure_kext AMFIAnchor.kext Contents/MacOS/AMFIAnchor 20.0.0 25.99.99 after:Lilu.kext
   ensure_kext Navi48LocalAnchor.kext "" 20.0.0 25.99.99 after:AMFIAnchor.kext
   ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
+  smc_gpu_config
   # shellcheck disable=SC2046
   bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
   # rc6b (2 Dec 2026): macOS's size of the card's BAR0. ResizeAppleGpuBars 0 gives the card a 256 MiB CPU window: a 9060 XT tester's
@@ -553,6 +592,8 @@ do_plan() {
   echo "Files:"
   K="$EFI/EFI/OC/Kexts"
   echo "  EFI/OC/Kexts: Navi48Bringup.kext, Navi48LocalAnchor.kext (this Mac's own signing key)$([ -e "$K/Lilu.kext" ] || echo ", Lilu.kext")$([ -e "$K/AMFIAnchor.kext" ] || echo ", AMFIAnchor.kext")"
+  [ -z "$SMC_GPU" ] || echo "  EFI/OC/Kexts/$SMC_GPU (RX 9060 XT temperature sync)"
+  [ -z "$SMC_GPU_SKIP" ] || echo "  $SMC_GPU_SKIP"
   for k in "$P"/Extensions/*.kext; do [ -e "$k" ] && echo "  /Library/Extensions/$(basename "$k")"; done
   echo "  /Library/GPUBundles: Navi48Metal.bundle, Navi48VADriver.bundle (signed on this Mac)"
   [ -d "$P/navi48" ] && echo "  /usr/local/navi48 (services)"
@@ -619,9 +660,8 @@ do_install() {
   note config-backup-sha256 "$(sha_of "$CFG.rdna4-backup-$stamp")"
   K="$EFI/EFI/OC/Kexts"
   # 1. EFI kexts: ours always; Lilu / AMFIAnchor only if the EFI has none
-  for k in Navi48Bringup.kext; do
-    efi_kext_put "$k"
-  done
+  efi_kext_put Navi48Bringup.kext
+  if [ -n "$SMC_GPU" ]; then efi_kext_put "$SMC_GPU"; fi
   for k in Lilu.kext AMFIAnchor.kext; do
     if [ ! -e "$K/$k" ]; then
       cp -R "$P/EFI-Kexts/$k" "$K/$k"; note efi-file "$K/$k"; log "added $k (the EFI had none)"
@@ -829,6 +869,7 @@ upd_preconditions() {   # $1 EFI mount (chosen by the user), $2 release dir; tou
   [ "$v" = Optional ] || die "OpenCore Vault is '$v': changing files would stop OpenCore from booting. Set Vault to Optional first: nothing changed"
   [ -e "$EFI/EFI/OC/Kexts/Navi48Bringup.kext" ] || die "Navi48Bringup.kext is missing from $EFI/EFI/OC/Kexts: run RDNA4 Uninstall, then RDNA4 Install"
   verify_payload "$REL"
+  smc_gpu_plan
 }
 upd_config_copy() {   # the config.plist this release wants, in $work/config.plist; UPD_CFG=1 when it differs from the live one
   cp -p "$CFG" "$work/config.plist"
@@ -836,6 +877,7 @@ upd_config_copy() {   # the config.plist this release wants, in $work/config.pli
   live=$CFG; keep_receipt=$RECEIPT; CFG="$work/config.plist"; RECEIPT="$work/receipt-config"; : > "$RECEIPT"
   {
     ensure_kext Navi48Bringup.kext Contents/MacOS/Navi48Bringup "" "" end
+    smc_gpu_config
     # shellcheck disable=SC2046
     bootargs_merge $(grep -v '^#' "$P/defaults/$card.bootargs" | tr '\n' ' ')
   } > "$work/config.log" 2>&1 || { CFG=$live; RECEIPT=$keep_receipt; cat "$work/config.log" >&2; die "config check failed: nothing changed"; }
@@ -854,6 +896,13 @@ upd_scan() {   # sets UPD_* and prints one line per part that changes (nothing p
     sed -n 's/^rdna4: config: added \(.*\) at .*/    + kext \1/p; s/^rdna4: config: \(.*\) already listed, enabled/    = kext \1 (enabled again)/p' "$work/config.log" | grep -v "= kext Navi48Bringup.kext" || true
   fi
   UPD_EFI=; same_files "$P/EFI-Kexts/Navi48Bringup.kext" "$K/Navi48Bringup.kext" || { UPD_EFI=1; echo "  EFI/OC/Kexts/Navi48Bringup.kext: $(bundle_ver "$K/Navi48Bringup.kext") -> $(bundle_ver "$P/EFI-Kexts/Navi48Bringup.kext")"; }
+  UPD_SMC=
+  if [ -n "$SMC_GPU" ] && ! same_files "$P/EFI-Kexts/$SMC_GPU" "$K/$SMC_GPU"; then
+    UPD_SMC=1
+    smc_version=none
+    if [ -f "$K/$SMC_GPU/Contents/Info.plist" ]; then smc_version=$(bundle_ver "$K/$SMC_GPU"); fi
+    echo "  EFI/OC/Kexts/$SMC_GPU: $smc_version -> $(bundle_ver "$P/EFI-Kexts/$SMC_GPU") (RX 9060 XT temperature sync)"
+  fi
   UPD_KX=
   for k in "$P"/Extensions/*.kext; do
     [ -e "$k" ] || continue; b=$(basename "$k")
@@ -898,6 +947,7 @@ do_update_plan() {
   upd_preconditions "$1" "$2" > /dev/null   # its log lines (EFI found, files verified) are not part of the plan; errors still show
   [ -z "$UPD_EFIWARN" ] || { echo "$UPD_EFIWARN"; echo; }
   upd_versions "Card: $card. EFI: $EFI. Update:"
+  [ -z "$SMC_GPU_SKIP" ] || echo "$SMC_GPU_SKIP"
   upd_scan > "$work/scan"
   if [ -s "$work/scan" ]; then echo "Changes:"; cat "$work/scan"
     echo "Kept: your OpenCore backup from the first install (RDNA4 Uninstall still restores it), the signing key, Lilu, AMFIAnchor, RDNA4 Settings choices, application lists."
@@ -920,6 +970,13 @@ do_update() {
   if [ ! -s "$work/scan" ]; then log "nothing to update: this release is installed already"; return 0; fi
   sed 's/^  /rdna4: will change: /' "$work/scan"
   stamp=$(date +%Y%m%d-%H%M%S); B="$STATE/update-backup/$stamp"; mkdir -p "$B"; chmod 700 "$STATE/update-backup" "$B"
+  # Copy the optional plugin before enabling its entry. A retry can finish
+  # publishing the config even if the first attempt ran out of EFI space.
+  if [ -n "$UPD_SMC" ]; then
+    note_once efi-file "$SMC_GPU_FILE"
+    upd_put "$P/EFI-Kexts/$SMC_GPU" "$K/$SMC_GPU" "efi/$SMC_GPU"
+    log "installed $K/$SMC_GPU"
+  fi
   # 1. config.plist (only when the release needs another entry or other driver boot-args)
   if [ -n "$UPD_CFG" ]; then
     cp -p "$CFG" "$B/config.plist"

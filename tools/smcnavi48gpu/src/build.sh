@@ -4,14 +4,18 @@ set -eu
 cd "$(dirname "$0")"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 MK=${MKSDK:?set MKSDK=/path/to/MacKernelSDK (https://github.com/acidanthera/MacKernelSDK)}
-[ -d ../deps/Lilu/Lilu ] && [ -d ../deps/VirtualSMC ] || { echo "build.sh: put the Lilu and VirtualSMC sources in tools/smcnavi48gpu/deps (see README.md)" >&2; exit 1; }
+DEPS=${SMC_DEPS:-../deps}
+[ -d "$DEPS/Lilu/Lilu" ] && [ -d "$DEPS/VirtualSMC" ] || { echo "build.sh: put the Lilu and VirtualSMC sources in $DEPS (see README.md)" >&2; exit 1; }
 OUT=../build; K=$OUT/SMCNavi48GPU.kext
 mkdir -p $OUT
-COMMON="-arch x86_64 -target x86_64-apple-macos11.0 -isysroot $SDK -I$MK/Headers -I../deps/Lilu/Lilu -I../deps/VirtualSMC -mmacosx-version-min=11.0 -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -D_FORTIFY_SOURCE=0 -nostdinc -fno-builtin -fno-common -fno-stack-protector -mkernel -Wall -Os -g -DPRODUCT_NAME=SMCNavi48GPU -DMODULE_VERSION=1.1.2"
-clang++ $COMMON -fapple-kext -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors -c SMCNavi48GPU.cpp -o $OUT/smc.o
-clang $COMMON -c kmod_info.c -o $OUT/kmod_info.o
+version=$(plutil -extract CFBundleVersion raw Info.plist)
+set -- -arch x86_64 -target x86_64-apple-macos11.0 -isysroot "$SDK" -I"$MK/Headers" -isystem "$DEPS/Lilu/Lilu" -isystem "$DEPS/VirtualSMC" \
+  -mmacosx-version-min=11.0 -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -D_FORTIFY_SOURCE=0 \
+  -nostdinc -fno-builtin -fno-common -fno-stack-protector -mkernel -Wall -Os -g -DPRODUCT_NAME=SMCNavi48GPU -DMODULE_VERSION="$version"
+clang++ "$@" -fapple-kext -std=c++17 -fno-exceptions -fno-rtti -fcheck-new -fno-c++-static-destructors -c SMCNavi48GPU.cpp -o $OUT/smc.o
+clang "$@" -c kmod_info.c -o $OUT/kmod_info.o
 mkdir -p $K/Contents/MacOS
-clang++ -arch x86_64 -target x86_64-apple-macos11.0 -isysroot $SDK -nostdlib -Xlinker -kext -L$MK/Library/x86_64 $OUT/smc.o -lkmodc++ $OUT/kmod_info.o -lkmod -Wl,-no_deduplicate -o $K/Contents/MacOS/SMCNavi48GPU
+clang++ -arch x86_64 -target x86_64-apple-macos11.0 -isysroot "$SDK" -nostdlib -Xlinker -kext -L"$MK/Library/x86_64" -L"$MK/Library/universal" $OUT/smc.o -lkmodc++ $OUT/kmod_info.o -lkmod -Wl,-no_deduplicate -o $K/Contents/MacOS/SMCNavi48GPU
 cp Info.plist $K/Contents/Info.plist
 xattr -cr $K; codesign --force --sign - $K
 echo "Built $K"

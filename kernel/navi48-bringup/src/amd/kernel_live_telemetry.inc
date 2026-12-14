@@ -1,5 +1,5 @@
 // Included within amdgpu after private704 setup and all SMU definitions.
-// No background worker, no arbitrary MMIO API, no policy setter.
+// The diagnostic selector and the Navi 44 sensor publisher share the bounded TABLE5 transport.
 #include "smu_board_reference.h"
 // kernel_smu_table_hdp.inc is included earlier in smu_v14_0.cpp (E7c).
 static n48live::State gLiveMetricsState;
@@ -24,13 +24,21 @@ struct LiveMetricsIO {
             dev.rmmio==pinnedMmio && dev.rmmioSize==pinnedMmioBytes &&
             uint64_t(n48dal::kPpsmcResp)*4+4<=pinnedMmioBytes;
     }
+    bool sourceCurrent(const n48live::Binding &b) const {
+        if (!b.n44TableSerial) return !smu_query_probe_owned() && smu_boot_dpm_current(dev,b.capabilityEpoch);
+        // Only the private sampler runs under the VCN turn + DAL + SMU locks.
+        // An ordinary video reservation can coexist with this read between frames.
+        return !__atomic_load_n(&gSmuResumeLadder,__ATOMIC_ACQUIRE) && !vcnrtOtherSmuOwner() &&
+            (!n48vcnrt::powerReserved() || (!n48vcnrt::keptOwnerReservation() && vcnrtOwnerHeld())) &&
+            gDriverTableBootAddress.generation == b.generation && gDriverTableBootAddress.serial == b.n44TableSerial;
+    }
     bool owns(const n48live::Binding&b) {
         if(!n48live::same(binding,b) || !retained_mailboxes() || probe_now_us()>=deadline ||
            __atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread() || !gSmuDepth ||
-           !dev.smuOnline || smu_dp_policy_owned() || smu_query_probe_owned() ||
+           !dev.smuOnline || smu_dp_policy_owned() || !sourceCurrent(b) ||
            __atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE)!=b.generation ||
            dev.smuMetrics.activeGeneration!=b.generation ||
-           !smu_boot_dpm_current(dev,b.capabilityEpoch) || !smu_boot_clock_policy_known(dev) ||
+           !smu_boot_clock_policy_known(dev) ||
            !gDriverTableBootAddress.acknowledged || gDriverTableBootAddress.dev!=&dev ||
            !gDriverTableBootAddress.serial || gDriverTableBootAddress.serial>smu_traffic_serial() ||
            gDriverTableBootAddress.bar0!=dev.bar0 || gDriverTableBootAddress.offset!=offset ||
@@ -49,7 +57,9 @@ struct LiveMetricsIO {
         if(!owns(binding))return false;
         probe_mailbox_snapshot(dev,r.ppsmc_before,n48dal::kPpsmcMsg,n48dal::kPpsmcArg,n48dal::kPpsmcResp);
         probe_mailbox_snapshot(dev,r.dal_before,n48dal::kRegMsg,n48dal::kRegArg,n48dal::kRegResp);
-        return r.ppsmc_before[2]==1 && r.dal_before[2]==1 && owns(binding);
+        // A Navi 44 boot that never used DAL can still have its reset mailbox.
+        const bool reset = binding.n44TableSerial && !r.dal_before[0] && !r.dal_before[1] && !r.dal_before[2];
+        return r.ppsmc_before[2]==1 && (r.dal_before[2]==1 || reset) && owns(binding);
     }
     bool prepare(uint8_t poison) {
         if(!owns(binding) || !smu_table_hdp_available(dev))return false;
@@ -117,6 +127,45 @@ static bool smu_live_metrics_table_owned() {
     if(__atomic_load_n(&gSmuOwner,__ATOMIC_ACQUIRE)!=current_thread() || !gSmuDepth)return false;
     return gLiveMetricsActive && gLiveMetricsActive->owns(gLiveMetricsActive->binding);
 }
+
+void smu_n44_sensors_locked(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket,
+                            Navi48LiveTelemetry &out) {
+    n48live::empty(out, N48LiveNotReady, N48LiveOwner);
+    if (__atomic_load_n(&gSmuOwner, __ATOMIC_ACQUIRE) != current_thread() || !gSmuDepth || gLiveMetricsActive ||
+        !ticket.current(&dev) || !dev.smuOnline || smu_dp_policy_owned()) return;
+    auto &state = gLiveMetricsState;
+    if (state.stopped) {
+        out.status = N48LiveStopped;
+        out.reason = state.stopReason;
+        return;
+    }
+    const auto &table = gDriverTableBootAddress;
+    const n48live::Binding binding{table.generation, 0, table.firmware, table.driverIf, table.scpm, table.serial};
+    if (card().kind != CardKind::Navi44 || !dev.ip.isVersion(IPBlock::GC,12,0,0) ||
+        !dev.ip.isVersion(IPBlock::MP1,14,0,2) || !dev.ip.isResolved(IPBlock::MP1,1) ||
+        !table.acknowledged || !table.serial || !n48live::validProfile(binding) ||
+        dev.vramBase > UINT64_MAX - kSMUDriverTableVRAMOffset ||
+        SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_66) != n48dal::kPpsmcMsg ||
+        SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_82) != n48dal::kPpsmcArg ||
+        SOC15_REG_OFFSET_BIDX(dev,IPBlock::MP1,1,MP1Regs::C2PMSG_90) != n48dal::kPpsmcResp) {
+        out.reason = N48LiveProfile;
+        return;
+    }
+    const auto begin = probe_now_us();
+    if (begin > UINT64_MAX - n48live::BudgetUs) return;
+    LiveMetricsIO io{dev, ticket, binding, dev.vramBase + kSMUDriverTableVRAMOffset, begin + n48live::BudgetUs};
+    if (!io.owns(binding) || !smu_table_hdp_available(dev)) return;
+    // A successful resume reprograms both address halves on a new generation.
+    // Preserve a terminal failure across resumes and never reuse a sample.
+    if (state.sequence && state.binding.generation != binding.generation) {
+        state.sequence = 0;
+        state.baseline = false;
+    }
+    gLiveMetricsActive = &io;
+    n48live::capture(io, state, binding, out);
+    gLiveMetricsActive = nullptr;
+}
+
 void smu_live_telemetry(const DeviceContext&dev,const n48captureboot::ReadTicket&ticket,
                       Navi48LiveTelemetry&out) {
     n48live::empty(out);

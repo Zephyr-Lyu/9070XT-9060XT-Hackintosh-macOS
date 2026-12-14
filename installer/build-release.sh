@@ -9,6 +9,7 @@
 #              READ FIRST.txt, README.txt, LICENSES, Tools)
 #   --swap     replace a bundle in the installer payload, e.g.
 #              --swap EFI-Kexts/Navi48Bringup.kext=kernel/navi48-bringup/build/Navi48Bringup.kext
+#              --swap EFI-Kexts/SMCNavi48GPU.kext=tools/smcnavi48gpu/build/SMCNavi48GPU.kext can also add this plugin.
 #              The component must carry a valid code signature (ad-hoc is fine); its CFBundleVersion is printed.
 #   --file     replace a single payload file, e.g. --file navi48/desktop/startup.py=services/navi48/desktop/startup.py
 #   --installer-file  replace one of the installer's own scripts, in EVERY applet of the release that carries a copy, e.g.
@@ -62,7 +63,7 @@ find "$DST" -name .DS_Store -delete
 for s in ${SWAPS[@]+"${SWAPS[@]}"}; do
   rel=${s%%=*}; src=${s#*=}
   [ -d "$src" ] || die "--swap $rel: $src is not a bundle folder"
-  [ -e "$I/payload/$rel" ] || die "--swap $rel: the base payload has no such bundle"
+  [ -e "$I/payload/$rel" ] || [ "$rel" = EFI-Kexts/SMCNavi48GPU.kext ] || die "--swap $rel: the base payload has no such bundle"
   /usr/bin/codesign --verify --strict "$src" || die "--swap $rel: $src has no valid signature"
   rm -rf "${I:?}/payload/${rel:?}"
   /usr/bin/ditto "$src" "$I/payload/$rel"
@@ -133,7 +134,7 @@ echo "installer file list: $(wc -l < "$I/SHA256SUMS" | tr -d ' ') files"
 /usr/bin/codesign --force --sign - "$DST/RDNA4 Install.app" >/dev/null 2>&1
 /usr/bin/codesign --verify --strict "$DST/RDNA4 Install.app" || die "RDNA4 Install.app does not verify"
 # the project's own bundles (Lilu and AMFIAnchor ship unsigned from upstream and are copied as they are)
-for k in "$I"/payload/EFI-Kexts/Navi48*.kext "$I"/payload/Extensions/*.kext "$I"/payload/GPUBundles/*.bundle "$I"/payload/VideoPlugIns/*.bundle; do
+for k in "$I"/payload/EFI-Kexts/Navi48*.kext "$I"/payload/EFI-Kexts/SMCNavi48GPU.kext "$I"/payload/Extensions/*.kext "$I"/payload/GPUBundles/*.bundle "$I"/payload/VideoPlugIns/*.bundle; do
   [ -d "$k" ] || continue
   /usr/bin/codesign --verify --strict "$k" || die "${k#"$I"/payload/} does not verify"
 done

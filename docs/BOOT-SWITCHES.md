@@ -13,9 +13,9 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-216 names: 18 settings, 24 named in the notes, 174 for development.
+217 names: 19 settings, 24 named in the notes, 174 for development.
 
-## Settings (18): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (19): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -33,6 +33,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-hdryield` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
 | `navi48-loginfast` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
 | `navi48-mainmove` | NVRAM |  | `kernel/navi48-bringup/src/dcn/navi48_mainmove.inc` |  |
+| `navi48-n44sensors` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmi3` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-rotate2` | NVRAM |  | `accel/navi48accel/src/Navi48Accel.cpp` |  |
 | `rdna4-10bit` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |

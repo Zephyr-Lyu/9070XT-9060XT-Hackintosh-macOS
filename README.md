@@ -317,7 +317,7 @@ Full notes: [Changelog](CHANGELOG.md) · limits and what was not tried: [Known i
 | Video decode | H.264, HEVC (Main / Main10), VP9 on the card's VCN; Edge, Brave, Firefox, VLC, QuickTime. AV1 (8/10-bit, up to 4096x2304) in Safari and Edge, no browser extension needed; Safari also VP9 (YouTube live) and H.264 / HEVC on the card, see [AV1 hardware decoding](docs/SETTINGS.md#av1-hardware-decoding-youtube-safari-edge) |
 | Video encode | H.264 and HEVC hardware encoders through VideoToolbox (OBS, ffmpeg `*_videotoolbox`) |
 | Fans | the card's own curve by default; Quiet / Cool presets and "fans always on" in RDNA4 Settings; a custom five-point curve (NVRAM `navi48-fan-curve`) verified on the card |
-| Temperatures | hot spot and fan in the accelerator's statistics (always); edge / memory / power from the driver's reading when the video engine is idle; SMC keys for iStat Menus through `tools/smcnavi48gpu` |
+| Sensors | hot spot and fan in the accelerator's statistics, edge / memory / power from the driver's reading when the video engine is idle, SMC keys for iStat Menus through `tools/smcnavi48gpu`. [RX 9060 XT sensor trial](docs/SETTINGS.md#rx-9060-xt-sensors) adds clocks, load, power, VRAM and board readings to `PerformanceStatistics`. |
 | RX 9060 XT (Navi 44) | runs without problems on testers' cards: desktop, Metal, hardware video, two monitors (0.1.9 reported fine, 13 Dec 2026); see [Known issues](docs/KNOWN_ISSUES.md) |
 
 Known issues: see [Known issues](docs/KNOWN_ISSUES.md).

@@ -8,8 +8,8 @@
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleName</key><string>SMCNavi48GPU</string>
 	<key>CFBundlePackageType</key><string>KEXT</string>
-	<key>CFBundleShortVersionString</key><string>1.1.2</string>
-	<key>CFBundleVersion</key><string>1.1.2</string>
+	<key>CFBundleShortVersionString</key><string>1.2.0</string>
+	<key>CFBundleVersion</key><string>1.2.0</string>
 	<key>IOKitPersonalities</key>
 	<dict>
 		<key>SMCNavi48GPU</key>

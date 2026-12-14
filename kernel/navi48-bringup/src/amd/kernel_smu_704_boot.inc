@@ -454,7 +454,8 @@ static kern_return_t smu_704_setup(DeviceContext &dev,const SmuScpmPolicy &scpm,
     rc=smu_704_send(dev,PPSMC::SetDriverDramAddrLow,uint32_t(g704Table),nullptr);
     if (rc!=kIOReturnSuccess) return rc;
     if (addressSerial>UINT64_MAX-2 || smu_traffic_serial()!=addressSerial+2) return smu_704_quarantine();
-    gDriverTableBootAddress={&dev,dev.bar0,g704Table,off,smu_traffic_serial(),true};
+    gDriverTableBootAddress={&dev,dev.bar0,g704Table,off,smu_traffic_serial(),true,
+        __atomic_load_n(&dev.smuMetrics.generation,__ATOMIC_ACQUIRE),pmfw,driverIf,scpm.rawStatus};
     if (tools) {
         rc=smu_704_setup_tools(dev,toolsPlan);
         // Even a terminal rejection stops this experiment. Do not continue

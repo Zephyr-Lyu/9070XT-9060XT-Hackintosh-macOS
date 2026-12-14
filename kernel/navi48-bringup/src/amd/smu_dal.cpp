@@ -23,6 +23,7 @@
 
 #include "smu_dal.h"
 #include "smu_dp_thermal_api.h"
+#include "smu_live_telemetry_api.h"
 #include "smu_dal_pure.h"
 #include "smu_dp_clock.h"
 #include "smu_dp_shared_policy.h"
@@ -188,6 +189,22 @@ static bool owner_cas(uint32_t from, uint32_t to) { return __atomic_compare_exch
 // VCN43-BEGIN
 #include "vcn_runtime_dal.inc"
 // VCN43-END
+// Called with the VCN turn held. The normal VCN power bracket already owns
+// DAL. Otherwise claim idle DAL just for the duration of the TABLE5 copy.
+void dal_n44_sensors(const DeviceContext &dev, const n48captureboot::ReadTicket &ticket,
+                     Navi48LiveTelemetry &out) {
+    SmuTrySeq sequence;
+    if (!sequence.held || smu_dp_policy_owned() || __atomic_load_n(&gSmuResumeLadder, __ATOMIC_ACQUIRE)) return;
+    const bool video = n48vcnrt::powerReserved();
+    if (video ? !vcnrtOwnerHeld() : !owner_cas(kOwnerIdle, kOwnerDal)) return;
+    struct Release {
+        bool acquired;
+        ~Release() { if (acquired) owner_cas(kOwnerDal, kOwnerIdle); }
+    } release{!video};
+    if (n48dcn::modeTrialBusy() || gDal.latch.stopped || smu_dp_policy_owned()) return;
+    smu_n44_sensors_locked(dev, ticket, out);
+}
+
 static n48n_scan_status gSt;             // file-scope: the stack stays small; used only while gDalOwner is 1
 static n48n_scan_query gQ;
 
