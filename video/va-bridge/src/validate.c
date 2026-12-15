@@ -28,3 +28,12 @@ int n48_create_valid(const struct n48v_create *c) {
     default: return 0;
     }
 }
+
+/* Wire CREATE request validator: stream config fields keep n48_create_valid's bounds while reserved accepts
+ * known negotiation flags (N48V_CREATE_KNOWN_FLAGS) and rejects any unknown bit. */
+int n48_create_req_valid(const struct n48v_create *c) {
+    if (!c || (c->reserved & ~(uint32_t)N48V_CREATE_KNOWN_FLAGS)) return 0;
+    struct n48v_create clean = *c;
+    clean.reserved = 0;
+    return n48_create_valid(&clean);
+}

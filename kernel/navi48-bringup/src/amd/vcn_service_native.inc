@@ -287,8 +287,9 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
  if((wired.leak||(cached&&so.unsafe))&&so.pages){static uint32_t said=0;if(said++<8)N1C_LOG("vcn: surface output: a decode did not end cleanly: the caller's %u surface pages stay wired (never reused)",so.n);}
  return rc;
 }
-n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){
+n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,bool requireVisArena4,amdgpu::VRAMAllocation*a,int*outBadArena){
  using namespace amdgpu;using n48vcnrt::Code;
+ if(outBadArena)*outBadArena=kArenaPlaced;
  if(!n48vcnrt::enabled()||!native_s1b_latched()||!ctx.dev||!ctx.gmc.vram_alloc.is_inited())return Code::Resources;
 // REVIEW 935-BEGIN
  if(!n48psp::allowOuter(n48psp::Outer::Allocator)||!n48vcn_pool_trylock())return Code::Owner;
@@ -298,39 +299,37 @@ n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAl
 // REVIEW 935-BEGIN
 #endif
 // REVIEW 935-END
- // REVIEW 955: an encoder session: arena 0 = its IB (16 KiB), no VRAM bitstream arena and no private picture (one page each),
- // arena 2 = the firmware session buffer, arena 3 = two reconstructed pictures.
- const uint64_t sizes[]={l.enc?uint64_t(EncIbBytes):l.msg?uint64_t(l.msg)/* 0.1.91: AV1 message + segment / film-grain buffer */:4096ull,l.enc?4096ull:uint64_t(N48V_MAX_BITSTREAM),l.context,align(l.dpb,4096),l.enc?4096ull:uint64_t(l.output),4096};bool ok=true;
- // 0.1.165 (native_reserve_pure.h): a video session is an application's memory too. Its arenas are not placed when that would take what
- // is kept free for WindowServer (arenas 3 and 4 may come from the device-only pool, the others are CPU-visible); the caller then
- // gets the same answer as for full pools and the picture is decoded in software.
- {uint64_t total=0;for(uint64_t z:sizes)total+=z;if(!reserve_video_ok(total,total-sizes[3]-sizes[4])){IOLockUnlock(gCliLock);return Code::Resources;}}
- // REVIEW 940 (card 16 Nov: a 3840x2160 VP9 session needs 113 MB of reference storage in one piece and the CPU-visible pool did
- // not have it): the reference storage (arena 3) is written and read by the decoder only, so it comes from the device-only pool
- // when that has room; the CPU-visible pool stays the fall-back. The other arenas are written through BAR0 and stay visible.
- // 0.1.170: a huge (8K) session's private target (~100 MiB) is never read by the CPU (job() refuses the copy path for it): device-only first.
- const bool hugeOut=!l.enc&&uint64_t(l.output)>kViewPictureBytes;
- for(unsigned i=0;i<6&&ok;++i){
-  if((i==3||(i==4&&hugeOut))&&ctx.gmc.vram_alloc_hi.is_inited()&&ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]))continue;
-  ok=ctx.gmc.vram_alloc.alloc(sizes[i],4096,&a[i])&&a[i].gpu_va>=ctx.dev->vramMcBase&&
-   span(a[i].gpu_va-ctx.dev->vramMcBase,a[i].size,ctx.dev->bar0Size);
-  // REVIEW 943 (card 16 Nov: a 3840x2160 Main10 session was refused: its 24 MiB private picture target did not fit the
-  // CPU-visible pool in one piece): the private target (arena 4) is only read by the CPU when the caller uses neither the
-  // system-memory picture nor a direct BO; when the visible pool has no room it comes from the device-only pool and that
-  // copy path is refused per picture instead (job()).
-  if(!ok&&i==4&&ctx.gmc.vram_alloc_hi.is_inited()){
-   if(a[i].size){ctx.gmc.vram_alloc.free(a[i]);a[i]={};}
-   ok=ctx.gmc.vram_alloc_hi.alloc(sizes[i],4096,&a[i]);
-  }
- }
- // 0.1.92 (2 Dec 2026, a 9060 XT with a 256 MiB BAR: every AV1 CREATE came back "resources-retained-failure" and nothing said
- // which arena): name the arena that did not fit and both pools' state. First 24 refusals of a boot.
- if(!ok){static uint32_t said=0;if(said++<24){unsigned bad=0;while(bad<5&&a[bad].size)++bad;
-  const auto&v=ctx.gmc.vram_alloc;const auto&h=ctx.gmc.vram_alloc_hi;
-  N1C_LOG("vcn: create refused: arena %u (%llu KiB) did not fit: visible pool free %llu KiB (largest %llu KiB of %llu), device-only pool %s free %llu KiB (largest %llu KiB), BAR0 %llu MiB; arenas KiB %llu/%llu/%llu/%llu/%llu",
-   bad,(unsigned long long)(bad<6?sizes[bad]>>10:0),(unsigned long long)(v.bytes_free()>>10),(unsigned long long)(v.largest_free()>>10),(unsigned long long)(v.size()>>10),
+ uint64_t sz[6];arenaSizes(l,sz);
+ auto&v=ctx.gmc.vram_alloc;auto&h=ctx.gmc.vram_alloc_hi;
+ auto(&arr)[6]=*reinterpret_cast<VRAMAllocation(*)[6]>(a);
+ int bad=kArenaPlaced;
+ const bool ok=placeArenas(
+  l,requireVisArena4,arr,
+  [&](uint64_t tot,uint64_t minVis){return reserve_video_ok(tot,minVis);},
+  [&](uint64_t extra){
+   const bool multi=multi_on();
+   return !multi||n48native::reserve::vis_ok(multi,false,v.bytes_free(),extra,n48native::reserve::vis_keep(v.size(),wsreserve_floor()));
+  },
+  [&](uint64_t bytes,VRAMAllocation*out){
+   if(!v.alloc(bytes,16384,out))return false;
+   if(out->gpu_va>=ctx.dev->vramMcBase&&span(out->gpu_va-ctx.dev->vramMcBase,out->size,ctx.dev->bar0Size))return true;
+   v.free(*out);*out={};return false;
+  },
+  [&](const VRAMAllocation&m){v.free(m);},
+  [&](){return v.bytes_free();},
+  [&](){return h.is_inited();},
+  [&](uint64_t bytes,VRAMAllocation*out){return h.alloc(bytes,16384,out);},
+  [&](const VRAMAllocation&m){return h.is_inited()&&m.gpu_va>=h.base()&&m.gpu_va-h.base()<h.size();},
+  [&](const VRAMAllocation&m){h.free(m);},
+  &bad,nullptr);
+ if(outBadArena)*outBadArena=bad;
+ // 0.1.92 / 0.1.179: log actual arena placement failures (bad >= 0), kept distinct from reserve-check rejections (bad == -2).
+ if(!ok&&bad>=0){static uint32_t said=0;if(said++<24){
+  N1C_LOG("vcn: create refused: arena %d (%llu KiB) did not fit (reqVis4=%u): visible pool free %llu KiB (largest %llu KiB of %llu), device-only pool %s free %llu KiB (largest %llu KiB), BAR0 %llu MiB; arenas KiB %llu/%llu/%llu/%llu/%llu/%llu",
+   bad,(unsigned long long)(unsigned(bad)<6u?sz[bad]>>10:0),(unsigned)requireVisArena4,
+   (unsigned long long)(v.bytes_free()>>10),(unsigned long long)(v.largest_free()>>10),(unsigned long long)(v.size()>>10),
    h.is_inited()?"on":"off",(unsigned long long)(h.is_inited()?h.bytes_free()>>10:0),(unsigned long long)(h.is_inited()?h.largest_free()>>10:0),(unsigned long long)(ctx.dev->bar0Size>>20),
-   (unsigned long long)(sizes[0]>>10),(unsigned long long)(sizes[1]>>10),(unsigned long long)(sizes[2]>>10),(unsigned long long)(sizes[3]>>10),(unsigned long long)(sizes[4]>>10));}}
+   (unsigned long long)(sz[0]>>10),(unsigned long long)(sz[1]>>10),(unsigned long long)(sz[2]>>10),(unsigned long long)(sz[3]>>10),(unsigned long long)(sz[4]>>10),(unsigned long long)(sz[5]>>10));}}
  IOLockUnlock(gCliLock);return ok?Code::Ok:Code::Resources;
 }
 void release(amdgpu::BringupContext&ctx,amdgpu::VRAMAllocation*a){

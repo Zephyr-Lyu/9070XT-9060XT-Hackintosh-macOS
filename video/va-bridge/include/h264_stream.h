@@ -21,6 +21,7 @@ int n48_h264_prepare(struct n48_h264 *, const uint8_t *, size_t,
 int n48_h264_commit(struct n48_h264 *);
 void n48_h264_cancel(struct n48_h264 *);
 int n48_create_valid(const struct n48v_create *);
+int n48_create_req_valid(const struct n48v_create *);
 
 /* Reviewer (16 Nov): parameter sets supplied as already-parsed fields (the
  * AppleGVA AVD payload carries parsed SPS / PPS, never the NAL bytes). The

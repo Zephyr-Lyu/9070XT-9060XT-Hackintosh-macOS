@@ -1,6 +1,7 @@
 // REVIEW 955-BEGIN: hardware ENCODE (vcn_service_abi.h). Included by vcn_service_pure.h inside namespace n48vcn48, after
 // Layout / Session. Firmware packets as Mesa radv_video_enc.c for VCN 5 (interface 1.10; firmware here reports 1.13).
-constexpr uint32_t EncSession=128u*1024u,EncIbWords=2048u,EncIbBytes=16384u,EncFeedback=0x900u,EncFeedbackWords=14u;
+constexpr uint32_t EncSession=128u*1024u,EncIbWords=2048u,EncFeedback=0x900u,EncFeedbackWords=14u;
+static_assert(EncIbBytes==16384u,"encoder IB arena bytes");
 // One reconstructed picture: luma, chroma, then the firmware's per-picture metadata (Mesa dpb_image_sizes / radv_enc_ctx2).
 struct EncRecon {uint32_t pitch,luma,chroma,meta,slot;};
 inline uint32_t encCodedW(const n48v_create&c){return align(c.width,encHevc(c)?64u:16u);}
@@ -13,7 +14,7 @@ inline EncRecon encRecon(const n48v_create&c){
  r.meta=align(1024u+colloc,256);r.slot=r.luma+r.chroma+r.meta;return r;
 }
 inline bool encCreateValid(const n48v_create&c){
- if(c.version!=1||c.reserved||c.max_dpb!=1||c.width<128||c.width>4096||c.height<128||c.height>2304||((c.width|c.height)&1))return false;
+ if(c.version!=1||(c.reserved&~N48V_CREATE_KNOWN_FLAGS)||c.max_dpb!=1||c.width<128||c.width>4096||c.height<128||c.height>2304||((c.width|c.height)&1))return false;
  if(encHevc(c))return (c.profile==1||c.profile==2)&&!c.level;
  if(c.profile!=66&&c.profile!=77&&c.profile!=100)return false;
  switch(c.level){case 10:case 11:case 12:case 13:case 20:case 21:case 22:case 30:case 31:case 32:case 40:case 41:case 42:case 50:case 51:case 52:case 60:case 61:case 62:return true;default:return false;}

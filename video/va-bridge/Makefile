@@ -56,9 +56,17 @@ $(BUNDLE)/Contents/MacOS/Navi48VADriver: build/avd_gate.o build/record.o build/c
 # Host tests that need nothing outside this repo. The full AV1 / VP9 suites compare against Mesa's own
 # code and locally encoded streams: `make av1` / `make vp9` (they need MESA=<mesa>/src and an ffmpeg).
 # (The older test-host / test-record / test-creation targets below need the review tree's tests/ and ref/.)
-test: build/vp9_header_test build/hevc8k_bridge_test
+test: build/vp9_header_test build/hevc8k_bridge_test build/vcn_contract_bridge_test build/vcn_contract_bridge_test_tsan
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/vp9_header_test
 	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/hevc8k_bridge_test
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./build/vcn_contract_bridge_test
+	TSAN_OPTIONS=halt_on_error=1 ./build/vcn_contract_bridge_test_tsan
+
+build/vcn_contract_bridge_test: tests/vcn_contract_bridge_test.c src/bridge.c src/validate.c src/nv12.c src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/av1_stream.c src/av1_grain.c src/n48enc_bits.c $(wildcard include/*.h) | build .tmp
+	$(CC) $(BASE) $(SAN) tests/vcn_contract_bridge_test.c src/bridge.c src/validate.c src/nv12.c src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/av1_stream.c src/av1_grain.c src/n48enc_bits.c -o $@
+
+build/vcn_contract_bridge_test_tsan: tests/vcn_contract_bridge_test.c src/bridge.c src/validate.c src/nv12.c src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/av1_stream.c src/av1_grain.c src/n48enc_bits.c $(wildcard include/*.h) | build .tmp
+	$(CC) $(BASE) -O1 -g -fsanitize=thread -fno-omit-frame-pointer tests/vcn_contract_bridge_test.c src/bridge.c src/validate.c src/nv12.c src/h264_stream.c src/vp9_stream.c src/hevc_stream.c src/av1_stream.c src/av1_grain.c src/n48enc_bits.c -o $@
 
 build/hevc8k_bridge_test: tests/hevc8k_bridge_test.c src/validate.c src/nv12.c include/bridge.h | build .tmp
 	$(CC) $(BASE) $(SAN) tests/hevc8k_bridge_test.c src/validate.c src/nv12.c -o $@

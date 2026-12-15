@@ -71,6 +71,20 @@
 #define N48V_IN_SYSTEM 2u
 #define N48V_IN_OFFSET (16u*1024u*1024u)
 #define N48V_FLAG_SYSTEM_INPUT 64u
+/* 0.1.179: CREATE output-contract negotiation (separate from saved stream config, where reserved stays 0).
+ * A kernel advertising N48V_CAP_OUT_CONTRACT in STATUS / reply flags accepts N48V_CREATE_F_SYS_OUT in n48v_create.reserved
+ * (rejecting unknown bits ~N48V_CREATE_KNOWN_FLAGS) and confirms actual permitted session output paths in the CREATE reply's
+ * flags (N48V_OPENED_CONTRACT | N48V_OPENED_OUT_*), omitting N48V_OPENED_OUT_CPU whenever arena 4 is placed in high VRAM. */
+#define N48V_CREATE_F_SYS_OUT 1u
+#define N48V_CREATE_PREFER_SYSTEM_OUT N48V_CREATE_F_SYS_OUT
+#define N48V_CREATE_KNOWN_FLAGS N48V_CREATE_F_SYS_OUT
+#define N48V_CAP_OUT_CONTRACT (1u<<16)
+#define N48V_OPENED_OUT_CPU (1u<<17)
+#define N48V_OPENED_OUT_SYS (1u<<18)
+#define N48V_OPENED_OUT_DIRECT (1u<<19)
+#define N48V_OPENED_OUT_MASK (N48V_OPENED_OUT_CPU|N48V_OPENED_OUT_SYS|N48V_OPENED_OUT_DIRECT)
+#define N48V_OPENED_CONTRACT (1u<<20)
+#define N48V_REASON_RESOURCES 21u
 struct n48v_create {
  uint32_t version,codec,width,height,profile,level,max_dpb,reserved;
 };
@@ -259,6 +273,8 @@ struct n48v_encode {
 #define N48V_AV1_MSG_BYTES 3584u
 #define N48V_AV1_FG_OFFSET 4096u
 #define N48V_AV1_FG_BYTES 20736u
+#define N48V_CAPS (N48V_FLAG_HEVC|N48V_FLAG_AV1|N48V_FLAG_ENCODER|N48V_CAP_OUT_CONTRACT)
+typedef struct n48v_reply n48v_opened;
 struct n48v_av1 {
  uint32_t slot,flags; /* flags: 0 (reserved) */
  uint32_t ref_slot[8];
@@ -269,7 +285,7 @@ struct n48v_av1 {
 static_assert(sizeof(n48v_av1)==120,"VCN48 ABI AV1");
 static_assert(N48V_AV1_FG_OFFSET>=N48V_AV1_MSG_BYTES && N48V_AV1_FG_OFFSET+N48V_AV1_FG_BYTES<=32768u,"VCN48 AV1 side area");
 static_assert(sizeof(n48v_create)==32 && sizeof(n48v_ref)==32,"VCN48 ABI create/ref");
-static_assert(sizeof(n48v_picture)==888 && sizeof(n48v_decode)==944 && sizeof(n48v_reply)==88,"VCN48 ABI sizes");
+static_assert(sizeof(n48v_picture)==888 && sizeof(n48v_decode)==944 && sizeof(n48v_reply)==88 && sizeof(n48v_opened)==88,"VCN48 ABI sizes");
 static_assert(sizeof(n48v_vp9)==192,"VCN48 ABI VP9");
 static_assert(sizeof(n48v_hevc)==308&&sizeof(n48v_hevc_ref)==8,"VCN48 ABI HEVC");
 static_assert(sizeof(n48v_encode)==360,"VCN48 ABI encode");

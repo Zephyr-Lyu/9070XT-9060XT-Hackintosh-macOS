@@ -62,6 +62,7 @@ TESTS=(
   "tests/pipeswap/extfloor_clock_test.cpp|"
   "tests/s3arm_test.cpp|"
   "tests/s3ev_test.cpp|"
+  "tests/vcn_contract_test.cpp|"
   "tests/vcn_foreign_test.cpp|"
   "tests/vcn_hint_test.cpp|"
   "tests/vcn_hint_transport_test.cpp|"

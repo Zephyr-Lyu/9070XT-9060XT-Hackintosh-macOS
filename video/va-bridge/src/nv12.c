@@ -98,8 +98,9 @@ int n48_nv12_copy(const struct n48_nv12_view *dst, const struct n48_nv12_view *s
      * a picture of 6 MB and more is copied as N48_COPY_PARTS bands of rows in parallel (the Y rows, then the UV rows, split evenly).
      * Each band ends with its own store fence. /private/tmp/n48va-copy1 keeps the single-threaded copy. */
     const uint32_t rows = dst->height + dst->height / 2;
-    static int single = -1;
-    if (single < 0) single = access("/private/tmp/n48va-copy1", F_OK) == 0;
+    static dispatch_once_t copy1_once;
+    static int single;
+    dispatch_once(&copy1_once, ^{ single = access("/private/tmp/n48va-copy1", F_OK) == 0; });
     const size_t parts = (!single && (size_t)dst->width * dst->height * 3u / 2u >= ((size_t)6 << 20)) ? N48_COPY_PARTS : 1;
     const struct n48_nv12_view *dv = dst, *sv = src;
     void (^band)(size_t) = ^(size_t k) {
@@ -116,4 +117,34 @@ int n48_nv12_copy(const struct n48_nv12_view *dst, const struct n48_nv12_view *s
     if (parts > 1) dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), band);
     else band(0);
     return 1;
+}
+
+void n48_nv12_clear_neutral(const struct n48_nv12_view *v, uint32_t pixel_format) {
+    if (!v || !v->base || !n48_nv12_valid(v)) return;
+    const int p010 = pixel_format == N48_PIXFMT_X420 || pixel_format == N48_PIXFMT_XF20;
+    const int full = pixel_format == N48_PIXFMT_420F || pixel_format == N48_PIXFMT_XF20;
+    if (p010) {
+        /* P010 ('x420'/'xf20') stores 10-bit samples in the upper bits of little-endian uint16_t words (val << 6):
+         * video-range black Y = 64<<6 (0x1000), full-range black Y = 0 (0x0000), neutral UV = 512<<6 (0x8000). */
+        const uint8_t y_hi = full ? 0x00u : 0x10u;
+        const uint32_t even_bytes = v->width & ~1u;
+        for (uint32_t y = 0; y < v->height; y++) {
+            uint8_t *row = v->base + v->y_offset + (size_t)y * v->y_pitch;
+            if (full) {
+                memset(row, 0, even_bytes);
+            } else {
+                for (uint32_t x = 0; x < even_bytes; x += 2u) { row[x] = 0x00u; row[x + 1u] = y_hi; }
+            }
+        }
+        for (uint32_t y = 0; y < v->height / 2u; y++) {
+            uint8_t *row = v->base + v->uv_offset + (size_t)y * v->uv_pitch;
+            for (uint32_t x = 0; x < even_bytes; x += 2u) { row[x] = 0x00u; row[x + 1u] = 0x80u; }
+        }
+        return;
+    }
+    const uint8_t y_val = full ? 0u : 16u;
+    for (uint32_t y = 0; y < v->height; y++)
+        memset(v->base + v->y_offset + (size_t)y * v->y_pitch, y_val, v->width);
+    for (uint32_t y = 0; y < v->height / 2u; y++)
+        memset(v->base + v->uv_offset + (size_t)y * v->uv_pitch, 128u, v->width);
 }

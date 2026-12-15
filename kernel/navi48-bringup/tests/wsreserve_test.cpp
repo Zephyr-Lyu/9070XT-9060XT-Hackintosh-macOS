@@ -211,9 +211,13 @@ int main() {
           part.find("return reserve_share_ok(nullptr, total);") != std::string::npos && part.find("PE_parse_boot_argn(\"navi48-appkeep\"") != std::string::npos);
     CHECK(s.find("n48native::reserve::report_free_share(n48native::reserve::report_free(o->vram_vis_free + o->vram_hi_free, reserve_need_free()), s->vramBytes, appKeep)") != std::string::npos);
     CHECK(spill_ok(true, false, n48native::c4c::kWhyAppKeep, 0) && n48native::c4c::kWhyAppKeep == 7u && std::string(n48native::c4c::why_name(n48native::c4c::kWhyAppKeep)) == "the VRAM kept for the applications that hold little");
-    const size_t va = v.find("n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){"), vr = v.find("if(!reserve_video_ok(total,total-sizes[3]-sizes[4])){IOLockUnlock(gCliLock);return Code::Resources;}", va),
-                 vl = v.find("for(unsigned i=0;i<6&&ok;++i){", va);
-    CHECK(va != std::string::npos && vr != std::string::npos && vl != std::string::npos && vr < vl);                                                             // a video session's arenas too, before the first one is placed
+    const std::string vp = n48test::read_file("src/amd/vcn_service_pure.h");
+    const size_t va = v.find("n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,bool requireVisArena4,amdgpu::VRAMAllocation*a,int*outBadArena){"),
+                 vr = v.find("return reserve_video_ok(tot,minVis);", va),
+                 vpFn = vp.find("inline bool placeArenas("),
+                 vpRsv = vp.find("if(!reserveOk(total,minVis))", vpFn),
+                 vpLoop = vp.find("for(unsigned k=0;k<reqN;++k)", vpFn);
+    CHECK(va != std::string::npos && vr != std::string::npos && vpFn != std::string::npos && vpRsv != std::string::npos && vpLoop != std::string::npos && vpRsv < vpLoop);   // a video session's arenas too, before the first one is placed
     CHECK(part.find("n48native::reserve::vram_ok(multi, s->ws, free_, add, wsreserve_floor(), reserve_ws_held())") != std::string::npos &&
           part.find("n48native::reserve::vis_ok(multi, s->ws, free_, add, keep)") != std::string::npos &&
           part.find("n48native::reserve::pt_group_ok(multi, s->ws, held, kArenaBlockBytes, cap)") != std::string::npos);

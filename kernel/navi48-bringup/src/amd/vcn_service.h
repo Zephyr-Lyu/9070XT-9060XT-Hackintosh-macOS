@@ -54,7 +54,8 @@ unsigned inFirmware();   // v5: replayDrop removed (a refused replay is retried 
 // VCNYIELD-END
 n48vcnrt::Code backend(amdgpu::BringupContext&,const uint8_t*,size_t,uint64_t,uint32_t,const void*,uint64_t,const Transfer&,n48v_reply&);
 bool drain(amdgpu::BringupContext&);
-n48vcnrt::Code allocate(amdgpu::BringupContext&,const Layout&,amdgpu::VRAMAllocation*);
+n48vcnrt::Code allocate(amdgpu::BringupContext&,const Layout&,bool requireVisArena4,amdgpu::VRAMAllocation*,int*outBadArena=nullptr);
+inline n48vcnrt::Code allocate(amdgpu::BringupContext&ctx,const Layout&l,amdgpu::VRAMAllocation*a){return allocate(ctx,l,true,a,nullptr);}
 void release(amdgpu::BringupContext&,amdgpu::VRAMAllocation*);
 }
 // VCN48-END
