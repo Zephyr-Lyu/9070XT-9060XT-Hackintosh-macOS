@@ -27,11 +27,13 @@
 #include <IOSurface/IOSurface.h>
 #include <VideoToolbox/VideoToolbox.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
 #include <os/log.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bridge.h"
@@ -89,6 +91,9 @@ extern OSStatus VTDecoderSessionEmitDecodedFrame(VTVideoDecoderSession, VTVideoD
 #define NUM_SLOTS ((int)N48V_AV1_SLOTS)
 _Static_assert(N48V_VP9_SLOTS <= N48V_AV1_SLOTS, "VP9 slots fit the picture store");
 #define MAX_QUEUED 4              // frames that may wait in the queue (the kernel service runs one call at a time)
+#define SLOT_WAIT_STEP_NS (50LL * 1000000LL) // 50 ms wait slice so teardown wakes blocked callers promptly
+#define SLOT_WAIT_MAX_STEPS 100   // 5 s bounded wait if the decode queue stalls
+#define CLOSE_WAIT_MAX_SEC 5      // 5 s bounded wait for active callers during session teardown
 #define MAX_SAMPLE_BYTES (N48V_AV1_SIDE_OFFSET) // a temporal unit's tile data must fit the service's bitstream range
 #define VP9_MAX_SAMPLE_BYTES (2u * N48V_MAX_BITSTREAM) // a superframe; each of its frames must fit N48V_MAX_BITSTREAM
 #define VP9_REFUSED_RUN 8         // this many refused VP9 samples in a row: the session gives up (the host falls back)
@@ -164,19 +169,27 @@ static void set_format(State *s, CMVideoFormatDescriptionRef fmt) {
     pthread_mutex_unlock(&s->meta);
     if (old) CFRelease(old);
 }
+// Releases all retained reference-slot pixel buffers; caller holds s->lock or is finalizing s.
+static void release_slots(State *s) {
+    for (int i = 0; i < NUM_SLOTS; i++) {
+        if (s->slot[i]) CVPixelBufferRelease(s->slot[i]);
+        s->slot[i] = NULL;
+        s->slotFence[i] = 0;
+    }
+}
+// Caller holds s->lock. Releases retained slot buffers immediately so a broken session
+// does not pin up to NUM_SLOTS 4K10 surfaces until the host destroys the decoder.
 static void set_broken(State *s) {
     pthread_mutex_lock(&s->meta);
     s->broken = true;
     pthread_mutex_unlock(&s->meta);
+    release_slots(s);
 }
 
 // Ends the session; the caller holds s->lock or is the only one left using s.
 static void end_session(State *s, const char *why) {
     set_format(s, NULL);
-    for (int i = 0; i < NUM_SLOTS; i++) {
-        if (s->slot[i]) CVPixelBufferRelease(s->slot[i]);
-        s->slot[i] = NULL;
-    }
+    release_slots(s);
     if (s->pool) { CVPixelBufferPoolRelease(s->pool); s->pool = NULL; }
     if (s->attachments) { CFRelease(s->attachments); s->attachments = NULL; }
     if (!s->bridge) return;
@@ -234,7 +247,21 @@ static bool is_closing(State *s) {
 static void close_calls(State *s) {
     pthread_mutex_lock(&s->meta);
     s->closing = true;
-    if (!on_queue(s)) while (s->callers > 0) pthread_cond_wait(&s->idle, &s->meta);
+    if (!on_queue(s) && s->callers > 0) {
+        struct timespec ts;
+        if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+            ts.tv_sec += CLOSE_WAIT_MAX_SEC;
+            while (s->callers > 0) {
+                const int rc = pthread_cond_timedwait(&s->idle, &s->meta, &ts);
+                if (rc == ETIMEDOUT) {
+                    os_log_error(slog(s), "%{public}s teardown timed out with %d active caller(s)", cname(s), s->callers);
+                    break;
+                }
+            }
+        } else {
+            while (s->callers > 0) pthread_cond_wait(&s->idle, &s->meta);
+        }
+    }
     pthread_mutex_unlock(&s->meta);
 }
 
@@ -281,7 +308,7 @@ static OSStatus base_invalidate(CMBaseObjectRef obj) {
     close_calls(s);
     drain(s);
     pthread_mutex_lock(&s->lock);
-    __atomic_store_n(&s->invalidated, true, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->invalidated, true, __ATOMIC_RELEASE);
     end_session(s, "invalidated");
     pthread_mutex_unlock(&s->lock);
     state_release(s);
@@ -294,7 +321,7 @@ static void base_finalize(CMBaseObjectRef obj) {
     close_calls(s);
     drain(s);
     pthread_mutex_lock(&s->lock);
-    __atomic_store_n(&s->invalidated, true, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->invalidated, true, __ATOMIC_RELEASE);
     end_session(s, "finalized");
     pthread_mutex_unlock(&s->lock);
     state_release(s);
@@ -543,11 +570,13 @@ static void decode_and_emit_av1(State *s, VTVideoDecoderFrame frame, CMSampleBuf
     const bool invalidated = s->invalidated;
     CVPixelBufferRef out = NULL, hidden = NULL;
     if (!status && !s->bridge) status = kVTInvalidSessionErr;
-    /* a session that failed takes no more samples, not even show_existing ones: its reference state is no longer the stream's */
+    /* a session that failed or is closing takes no more samples, not even show_existing ones */
     pthread_mutex_lock(&s->meta);
     const bool broken = s->broken;
+    const bool closing = s->closing;
     pthread_mutex_unlock(&s->meta);
-    if (!status && broken) status = kVTVideoDecoderMalfunctionErr;
+    if (!status && (invalidated || closing)) status = kVTInvalidSessionErr;
+    else if (!status && broken) status = kVTVideoDecoderMalfunctionErr;
     size_t pos = 0;
     while (!status) {
         struct n48_av1_info info;
@@ -630,33 +659,43 @@ static void unlock_picture(CVPixelBufferRef pb, IOSurfaceRef surface) {
     else CVPixelBufferUnlockBaseAddress(pb, 0);
 }
 
-// A key frame of another size or bit depth in the same format description (VP9 allows it; WebRTC-style streams do it): new
-// pictures for the new size. The bridge replaces its kernel session at that key frame. Caller holds s->lock.
-static OSStatus vp9_resize(State *s, uint32_t w, uint32_t h, bool ten) {
+// Prepares a candidate pixel-buffer pool for a VP9 key-frame size or bit-depth change without
+// mutating session state yet; committed only after the key frame decodes cleanly. Caller holds s->lock.
+static OSStatus vp9_prepare_pool(const State *s, uint32_t w, uint32_t h, bool ten,
+                                 CVPixelBufferPoolRef *poolOut, CFDictionaryRef *attrsOut) {
+    *poolOut = NULL;
+    *attrsOut = NULL;
     CFDictionaryRef attrs = copy_pixel_buffer_attributes_range(w, h, ten, s->fullRange);
     CVPixelBufferPoolRef pool = NULL;
     if (!attrs || CVPixelBufferPoolCreate(NULL, NULL, attrs, &pool) || !pool) {
         if (attrs) CFRelease(attrs);
         return kVTAllocationFailedErr;
     }
+    *poolOut = pool;
+    *attrsOut = attrs;
+    return noErr;
+}
+static void vp9_commit_resize(State *s, uint32_t w, uint32_t h, bool ten,
+                              CVPixelBufferPoolRef pool, CFDictionaryRef attrs) {
     VTDecoderSessionSetPixelBufferAttributes(s->session, attrs);
     CFRelease(attrs);
     os_log(vp9_logger(), "VP9 key frame %ux%u %{public}s in a %ux%u %{public}s session: new pictures", w, h, ten ? "10-bit" : "8-bit",
            s->width, s->height, s->tenBit ? "10-bit" : "8-bit");
+    release_slots(s);
     if (s->pool) CVPixelBufferPoolRelease(s->pool);
     s->pool = pool;
     s->width = w;
     s->height = h;
     s->tenBit = ten;
-    return noErr;
 }
 
-// One VP9 frame (not show_existing) into a new pixel buffer. *rc = the bridge's answer.
-static OSStatus vp9_decode_one(State *s, const uint8_t *fr, size_t bytes, CVPixelBufferRef *out, struct n48_vp9_result *res, int *rc) {
+// One VP9 frame (not show_existing) into a new pixel buffer from `pool`. *rc = the bridge's answer.
+static OSStatus vp9_decode_one(State *s, CVPixelBufferPoolRef pool, const uint8_t *fr, size_t bytes, CVPixelBufferRef *out,
+                               struct n48_vp9_result *res, int *rc) {
     *out = NULL;
     *rc = N48_OK;
     CVPixelBufferRef pb = NULL;
-    if (CVPixelBufferPoolCreatePixelBuffer(NULL, s->pool, &pb) || !pb) return kVTAllocationFailedErr;
+    if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &pb) || !pb) return kVTAllocationFailedErr;
     struct n48_nv12_view view;
     IOSurfaceRef surface = NULL;
     if (lock_picture(pb, &view, &surface) != N48_OK) {
@@ -694,8 +733,10 @@ static void decode_and_emit_vp9(State *s, VTVideoDecoderFrame frame, CMSampleBuf
     if (!status && !s->bridge) status = kVTInvalidSessionErr;
     pthread_mutex_lock(&s->meta);
     const bool broken = s->broken;
+    const bool closing = s->closing;
     pthread_mutex_unlock(&s->meta);
-    if (!status && broken) status = kVTVideoDecoderMalfunctionErr;
+    if (!status && (invalidated || closing)) status = kVTInvalidSessionErr;
+    else if (!status && broken) status = kVTVideoDecoderMalfunctionErr;
     uint32_t off[8], size[8];
     const unsigned frames = status ? 0 : n48_vp9_split((const uint8_t *)ptr, len, off, size);
     if (!status && !frames) status = kVTVideoDecoderBadDataErr;
@@ -725,6 +766,8 @@ static void decode_and_emit_vp9(State *s, VTVideoDecoderFrame frame, CMSampleBuf
             continue;
         }
         if (!pk.key && !pk.intra_only && !s->keySeen) { status = kVTVideoDecoderReferenceMissingErr; refused = true; break; }
+        CVPixelBufferPoolRef resizePool = NULL;
+        CFDictionaryRef resizeAttrs = NULL;
         if (pk.width && (pk.width != s->width || pk.height != s->height || pk.ten != s->tenBit)) {
             if (!pk.key || !vp9_size_ok(pk.width, pk.height)) {
                 /* intra-only frames keep the session's size in the service; other sizes: no session */
@@ -734,12 +777,14 @@ static void decode_and_emit_vp9(State *s, VTVideoDecoderFrame frame, CMSampleBuf
                 set_broken(s);
                 break;
             }
-            if ((status = vp9_resize(s, pk.width, pk.height, pk.ten))) { set_broken(s); break; }
+            if ((status = vp9_prepare_pool(s, pk.width, pk.height, pk.ten, &resizePool, &resizeAttrs))) { set_broken(s); break; }
         }
         CVPixelBufferRef pb = NULL;
         int rc = N48_OK;
-        status = vp9_decode_one(s, fr, bytes, &pb, &res, &rc);
+        status = vp9_decode_one(s, resizePool ? resizePool : s->pool, fr, bytes, &pb, &res, &rc);
         if (status) {
+            if (resizePool) CVPixelBufferPoolRelease(resizePool);
+            if (resizeAttrs) CFRelease(resizeAttrs);
             if (rc == N48_UNSUPPORTED) {
                 /* the parser refused the frame (corrupt, a reference it does not hold, reference scaling): nothing changed */
                 os_log_error(vp9_logger(), "VP9 frame refused by the parser (key %u, %ux%u)", pk.key, pk.width, pk.height);
@@ -752,6 +797,7 @@ static void decode_and_emit_vp9(State *s, VTVideoDecoderFrame frame, CMSampleBuf
             }
             break;
         }
+        if (resizePool) vp9_commit_resize(s, pk.width, pk.height, pk.ten, resizePool, resizeAttrs);
         s->decoded++;
         if (res.key) s->keySeen = true;
         if (res.slot < (uint32_t)NUM_SLOTS) {
@@ -793,11 +839,19 @@ static void decode_and_emit(State *s, VTVideoDecoderFrame frame, CMSampleBufferR
     else decode_and_emit_av1(s, frame, sbuf);
 }
 
+// VideoToolbox tracks every frame handed to decodeFrame until VTDecoderSessionEmitDecodedFrame is called,
+// even when decodeFrame rejects it early; omitting the emit wedges VTDecompressionSessionWaitForAsynchronousFrames.
+static OSStatus reject_frame(State *s, VTVideoDecoderFrame frame, OSStatus err) {
+    if (frame && s->session && !__atomic_load_n(&s->invalidated, __ATOMIC_ACQUIRE))
+        VTDecoderSessionEmitDecodedFrame(s->session, frame, err, kVTDecodeInfo_FrameDropped, NULL);
+    return err;
+}
+
 static OSStatus decode_frame(State *s, VTVideoDecoderFrame frame, CMSampleBufferRef sbuf, VTDecodeFrameFlags flags,
                              VTDecodeInfoFlags *infoOut) {
-    if (!sbuf) return kVTParameterErr;
+    if (!sbuf) return reject_frame(s, frame, kVTParameterErr);
     const bool counted = !on_queue(s);
-    if (!enter_call(s, counted)) return kVTInvalidSessionErr;
+    if (!enter_call(s, counted)) return reject_frame(s, frame, kVTInvalidSessionErr);
     if (!(flags & kVTDecodeFrame_EnableAsynchronousDecompression)) {
         if (!counted) decode_and_emit(s, frame, sbuf);
         else dispatch_sync(s->queue, ^{ decode_and_emit(s, frame, sbuf); });
@@ -805,9 +859,27 @@ static OSStatus decode_frame(State *s, VTVideoDecoderFrame frame, CMSampleBuffer
         return noErr;
     }
     if (counted) {
-        dispatch_semaphore_wait(s->slots, DISPATCH_TIME_FOREVER);
+        bool acquired = false;
+        for (int step = 0; step < SLOT_WAIT_MAX_STEPS; step++) {
+            if (is_closing(s)) {
+                reject_frame(s, frame, kVTInvalidSessionErr);
+                leave_call(s);
+                return kVTInvalidSessionErr;
+            }
+            if (dispatch_semaphore_wait(s->slots, dispatch_time(DISPATCH_TIME_NOW, SLOT_WAIT_STEP_NS)) == 0) {
+                acquired = true;
+                break;
+            }
+        }
+        if (!acquired) {
+            const OSStatus err = is_closing(s) ? kVTInvalidSessionErr : kVTVideoDecoderNotAvailableNowErr;
+            reject_frame(s, frame, err);
+            leave_call(s);
+            return err;
+        }
         if (is_closing(s)) {
             dispatch_semaphore_signal(s->slots);
+            reject_frame(s, frame, kVTInvalidSessionErr);
             leave_call(s);
             return kVTInvalidSessionErr;
         }
