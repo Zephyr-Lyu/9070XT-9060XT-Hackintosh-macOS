@@ -60,11 +60,17 @@ constexpr uint32_t portsc_quiesce_value(uint32_t v) {
 	return portsc_clear_wake(v) | (v & kPortscChangeMask);
 }
 
-// PCI PMCSR (PM capability + 4): [1:0]=PowerState, bit 8=PME_En, bit 15=PME_Status (RW1C).
+// PCI PMCSR (PM capability + 4): [1:0]=PowerState, bit 3=No_Soft_Reset,
+// bit 8=PME_En, bit 15=PME_Status (RW1C).
 constexpr uint16_t kPmcsrPowerStateMask = 0x0003u;
 constexpr uint16_t kPmcsrD3Hot          = 0x0003u;
+constexpr uint16_t kPmcsrNoSoftReset    = 0x0008u;
 constexpr uint16_t kPmcsrPmeEn          = 0x0100u;
 constexpr uint16_t kPmcsrPmeStatus      = 0x8000u;
+
+// PCI Command register bits (offset 0x04).
+constexpr uint16_t kPciCmdMem           = 0x0002u;
+constexpr uint16_t kPciCmdBme           = 0x0004u;
 
 // PCI PM capability offset guard so static_cast<uint8_t>(off + 4) never wraps.
 constexpr bool pm_cap_off_valid(uint8_t off) {
@@ -75,6 +81,67 @@ constexpr bool pm_cap_off_valid(uint8_t off) {
 // xHCI BAR0 MMIO must only be accessed in D0; config-space PME clear still runs in D3hot.
 constexpr bool pmcsr_is_d0(uint16_t cs) {
 	return cs != 0xFFFFu && (cs & kPmcsrPowerStateMask) == 0u;
+}
+
+// PCI PM 1.2 §3.2.4: when No_Soft_Reset (bit 3) is 0, transitioning D3hot -> D0 performs
+// an internal function soft-reset that clears operational registers and may reset BAR0/BAR1
+// to 0. Enabling PCI_COMMAND.MEM without verifying No_Soft_Reset == 1 and an intact BAR0
+// can cause the controller to decode MMIO at physical address 0x0.
+constexpr bool pmcsr_has_no_soft_reset(uint16_t cs) {
+	return cs != 0xFFFFu && (cs & kPmcsrNoSoftReset) != 0u;
+}
+
+constexpr bool bar0_is_64bit(uint32_t bar0) {
+	return bar0 != 0xFFFFFFFFu && (bar0 & 0x1u) == 0u && ((bar0 >> 1) & 0x3u) == 0x2u;
+}
+
+// Decode 32-bit or 64-bit memory BAR0 physical base; returns 0 for I/O, reserved,
+// unreadable (0xFFFFFFFF), or unprogrammed (0) BARs.
+constexpr uint64_t bar0_phys_base(uint32_t bar0, uint32_t bar1) {
+	if (bar0 == 0xFFFFFFFFu || (bar0 & 0x1u) != 0u) return 0ull;
+	const uint32_t kind = (bar0 >> 1) & 0x3u;
+	if (kind == 0u) return static_cast<uint64_t>(bar0 & ~0xFu);
+	if (kind == 2u) {
+		if (bar1 == 0xFFFFFFFFu) return 0ull;
+		return (static_cast<uint64_t>(bar1) << 32) | static_cast<uint64_t>(bar0 & ~0xFu);
+	}
+	return 0ull;
+}
+
+// MMIO admission when the controller was already in D0 (no D3hot -> D0 transition):
+// BAR0 must be non-zero and match the boot-mapped physical address.
+constexpr bool d0_direct_mmio_ok(bool hasPm, uint16_t pmcsr, uint32_t bar0, uint32_t bar1, uint64_t mapPhys) {
+	return (!hasPm || pmcsr_is_d0(pmcsr)) && mapPhys != 0ull && bar0_phys_base(bar0, bar1) == mapPhys;
+}
+
+// MMIO admission after waking D3hot -> D0 + 10 ms recovery: requires No_Soft_Reset == 1
+// prior to wake, D0 reached after wake, and pre/post BAR0 matching the mapped physical base.
+constexpr bool d0_wake_mmio_ok(uint16_t pmcsrBefore, uint16_t pmcsrAfter,
+                               uint32_t preBar0, uint32_t preBar1,
+                               uint32_t postBar0, uint32_t postBar1,
+                               uint64_t mapPhys) {
+	if (!pmcsr_has_no_soft_reset(pmcsrBefore) || !pmcsr_is_d0(pmcsrAfter) || mapPhys == 0ull)
+		return false;
+	const uint64_t prePhys  = bar0_phys_base(preBar0, preBar1);
+	const uint64_t postPhys = bar0_phys_base(postBar0, postBar1);
+	return prePhys == mapPhys && postPhys == mapPhys;
+}
+
+// True iff pre-wake BAR0 matched mapPhys and D3hot -> D0 reset/corrupted BAR0/BAR1,
+// so BAR0/BAR1 should be restored while MSE=0 and BME=0 before returning to D3hot.
+constexpr bool bar0_needs_restore(uint32_t preBar0, uint32_t preBar1,
+                                  uint32_t postBar0, uint32_t postBar1,
+                                  uint64_t mapPhys) {
+	return mapPhys != 0ull &&
+	       bar0_phys_base(preBar0, preBar1) == mapPhys &&
+	       bar0_phys_base(postBar0, postBar1) != mapPhys;
+}
+
+// Final PCI_COMMAND before entering D3hot (or leaving a non-PM device halted):
+// disable both Bus Master and Memory Space decoding when placing into D3hot.
+constexpr uint16_t cmd_quiesced_for_d3(uint16_t origCmd, bool enteringD3) {
+	return enteringD3 ? static_cast<uint16_t>(origCmd & ~(kPciCmdBme | kPciCmdMem))
+	                  : static_cast<uint16_t>(origCmd & ~kPciCmdBme);
 }
 
 constexpr bool pmcsr_needs_clear(uint16_t cs) {

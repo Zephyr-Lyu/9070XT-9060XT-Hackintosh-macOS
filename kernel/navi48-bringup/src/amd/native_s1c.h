@@ -251,6 +251,8 @@ IOReturn n1c_mark_app(const N1cRef &ref, uint64_t key);
 bool n1c_ws_is_open();
 bool n1c_ws_active();                          // true while a WindowServer session is open and has not entered close teardown
 bool n1c_ws_ever_opened();                     // roadmap-4k160: a WindowServer native session was opened at least once this boot                          // 0.0.641: a WindowServer session is open (apps ON: the open policy's alreadyOpen input)
+void n1c_note_system_shutdown();               // latched on kIOMessageSystemWillPowerOff / kIOMessageSystemWillRestart
+bool n1c_system_shutting_down();
 // The client class calls this BEFORE n1c_close (apps ON only; a no-op otherwise): remove the CPU mappings IOUserClient still holds for the session's visible-VRAM BOs.
 void n1c_unmap_for_close(const N1cRef &ref, IOUserClient *uc);
 bool n1c_log_gate(uint32_t *suppressed);        // Rate limit for the "open refused" log line (true = log it; *suppressed = lines dropped in the last window)

@@ -477,7 +477,11 @@ bool shutdownBlankDisplays(const char *why, bool powerOff);
 
 }  // namespace n48dcn
 
-namespace n48dcn { int auxOwnerPhase(IOService *, void *, void *); }
+namespace n48dcn {
+int auxOwnerPhase(IOService *, void *, void *);
+int dpCoordPhase(IOService *, void *, void *);
+void dpWantKick();
+}
 
 #endif /* Navi48Dcn_hpp */
 

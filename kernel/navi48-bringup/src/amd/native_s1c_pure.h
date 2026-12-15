@@ -502,5 +502,11 @@ inline int fence_slot_pick(const FenceSlot *s, uint32_t n, uint32_t handle, uint
 constexpr uint64_t fence_addr_vram(uint64_t mc, uint32_t off) { return mc + off; }
 constexpr uint64_t fence_addr_gtt(uint64_t windowMc, uint32_t slot, uint32_t off) { return windowMc + (uint64_t)slot * kPage + (off & (kPage - 1u)); }
 
+// Only zero private DP scanout / graphical console BOs during actual system halt/power-off/restart,
+// never on a user-space WindowServer crash or user logout where launchd restarts WindowServer.
+constexpr bool ws_close_should_zero_scanout(bool isWs, bool alreadyBlanked, bool systemShuttingDown) {
+    return isWs && !alreadyBlanked && systemShuttingDown;
+}
+
 } // namespace s1c
 } // namespace n48native

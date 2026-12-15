@@ -78,5 +78,30 @@ public:
  bool dropped()const{return gaveUp;}
  uint32_t attempts()const{return runs;}
  uint32_t refusals()const{return notReady;}
+ // True iff the rate reconciler still has a pending transition, settle wait, or retry backoff
+ // (excluding steady-state match, ended, dropped, or cable-disconnected wait).
+ bool pending(const Want&w,Link link)const{
+  if(dead||gaveUp||!valid(w)||!w.active)return false;
+  if(link==Link::Busy)return true;
+  const bool live=link==Link::Live160||link==Link::Live120||link==Link::Live144;
+  const uint32_t liveMilliHz=link==Link::Live160?160000u:link==Link::Live120?120000u:link==Link::Live144?144000u:0u;
+  if(live&&(w.milliHz!=liveMilliHz||redo))return true;
+  if(link==Link::Returned60&&(w.milliHz==160000u||w.milliHz==120000u||w.milliHz==144000u))return true;
+  return false;
+ }
 };
+// Event-driven re-arm scheduler for dpWantTick:
+// Returns 0 when neither the boot/runtime rate scheduler nor HDR/vivid has pending timed work,
+// stopping background timer wakeups completely until an explicit dpWantKick() event arrives.
+constexpr uint32_t tick_rearm_delay_ms(bool closing,bool s3Hold,
+                                       bool earlyQueryRetry,bool bootRatePending,
+                                       bool ratePending,bool noSinkWait,
+                                       uint32_t hdrDelayMs){
+ if(closing||s3Hold)return 0u;
+ uint32_t rateMs=0u;
+ if(bootRatePending||(ratePending&&!noSinkWait))rateMs=500u;
+ else if(earlyQueryRetry)rateMs=1000u;
+ if(rateMs&&hdrDelayMs)return rateMs<hdrDelayMs?rateMs:hdrDelayMs;
+ return rateMs?rateMs:hdrDelayMs;
+}
 }

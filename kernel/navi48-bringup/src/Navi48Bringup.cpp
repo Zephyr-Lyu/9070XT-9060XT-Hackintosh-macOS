@@ -1179,8 +1179,10 @@ IOReturn Navi48Bringup::finalResetPowerNotice(void *target, void *, UInt32 messa
 	// next start finds it in its power-on state anyway; and on the RX 9070 XT of 20 Nov 2026 a "Shut Down" from the desktop ended in
 	// the machine switching off and coming straight back on (the reset makes the card leave and re-enter the bus one second before
 	// the platform goes to S5: a wake event for the board). A restart keeps the reset: without it the next start is black.
-	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart)
+	if (message == kIOMessageSystemWillPowerOff || message == kIOMessageSystemWillRestart) {
+		amdgpu::n1c_note_system_shutdown();
 		self->shutdownBlank(message == kIOMessageSystemWillPowerOff ? "power off" : "restart", message == kIOMessageSystemWillPowerOff);
+	}
 	if (message == kIOMessageSystemWillPowerOff) {
 		self->powerOffQuiesce();
 		if (self->finalResetOn >= 2u) self->finalReset("power off");
@@ -2838,12 +2840,15 @@ uint32_t navi48_nvram_u32(const char *name) { return nb_nvram_u32(name); }
 size_t navi48_nvram_text(const char *name, char *out, size_t cap) { return nb_nvram_text(name, out, cap); }
 
 #include "Navi48AuxOwner.h"
+#include "Navi48DpCoord.h"
 IOReturn Navi48Bringup::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1,void*p2,void*p3,void*p4){
- if(!fn||!fn->isEqualTo(N48_AUX_OWNER_FUNCTION))return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
+ const bool aux=fn&&fn->isEqualTo(N48_AUX_OWNER_FUNCTION);
+ const bool coord=fn&&fn->isEqualTo(N48_DP_COORD_FUNCTION);
+ if(!aux&&!coord)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);
  if(wait||p4||!p1||!p2||!p3)return kIOReturnBadArgument;
  auto*caller=OSDynamicCast(IOService,static_cast<OSObject*>(p1));
  if(!caller||!caller->metaCast("RDNA4FB")||caller->getProvider()!=getProvider()||caller->isInactive()||isInactive())return kIOReturnNotPermitted;
- return n48dcn::auxOwnerPhase(caller,p2,p3);
+ return coord?n48dcn::dpCoordPhase(caller,p2,p3):n48dcn::auxOwnerPhase(caller,p2,p3);
 }
 
 #include "s3_resume.inc"   // S3 resume, steps R3 + R4a

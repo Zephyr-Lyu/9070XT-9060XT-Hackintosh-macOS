@@ -100,6 +100,7 @@ TESTS=(
   "tests/dp4k/vrr_p275mv_test.cpp|"
   "tests/dp4k/smu_tier2_policy_test.cpp|"
   "tests/dp4k/dp_mode2_test.cpp|"
+  "tests/dp_want_tick_test.cpp|"
 )
 
 # Tests whose expectations predate later driver releases go here until they are updated

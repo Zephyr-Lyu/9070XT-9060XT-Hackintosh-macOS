@@ -444,6 +444,16 @@ constexpr bool surf_needs_wake(uint32_t tries){return tries>=1u&&tries<kSurfReti
 constexpr bool surf_recoverable_after_stop(bool stopped,bool windowFailed,bool vcn50Requested){
  return stopped&&!windowFailed&&!vcn50Requested;
 }
+// Hard 1 GiB wired surface RAM budget across BOTH active cached entries and permanently
+// condemned entries (whose IOMemoryDescriptor remains prepared for DMA safety).
+constexpr uint64_t kSurfCacheBytes=1024ull<<20;
+constexpr bool surf_budget_admits(uint64_t currentWiredBytes,uint64_t addBytes,uint64_t capBytes=kSurfCacheBytes){
+ return addBytes>0ull&&currentWiredBytes<=capBytes&&addBytes<=capBytes-currentWiredBytes;
+}
+constexpr uint64_t surf_wired_after_release(uint64_t currentWiredBytes,uint64_t entryBytes,bool condemned){
+ if(condemned)return currentWiredBytes;
+ return currentWiredBytes>=entryBytes?(currentWiredBytes-entryBytes):0ull;
+}
 #include "vcn_service_enc_pure.h"
 }
 // VCN48-END

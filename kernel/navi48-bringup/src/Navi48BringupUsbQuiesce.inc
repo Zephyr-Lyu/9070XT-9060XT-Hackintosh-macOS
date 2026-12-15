@@ -2,6 +2,8 @@
 OSDefineMetaClassAndStructors(N48ShutdownTail, IOService)
 IOReturn N48ShutdownTail::setPowerState(unsigned long, IOService *) { return kIOPMAckImplied; }
 void N48ShutdownTail::systemWillShutdown(IOOptionBits specifier) {
+	if (specifier == kIOMessageSystemWillPowerOff || specifier == kIOMessageSystemWillRestart)
+		amdgpu::n1c_note_system_shutdown();
 	Navi48Bringup *o = __atomic_load_n(&owner, __ATOMIC_ACQUIRE);
 	if (specifier == kIOMessageSystemWillPowerOff && o) o->usbQuiesce(0u);
 	IOService::systemWillShutdown(specifier);      // acknowledges
@@ -124,7 +126,7 @@ void Navi48Bringup::usbQuiesce(uint32_t peType) {
 		IOSleep(10);
 	}
 	if (settledOutOfD0) { IOSleep(100); settleMs += 100u; }
-	unsigned ports = 0, halted = 0, pme = 0, wokenD0 = 0;
+	unsigned ports = 0, halted = 0, pme = 0, wokenD0 = 0, skippedMmio = 0, restoredBar = 0;
 	for (unsigned i = 0; i < usbCount; i++) {
 		IOPCIDevice *d = usbHc[i];
 		if (!d) continue;
@@ -132,26 +134,58 @@ void Navi48Bringup::usbQuiesce(uint32_t peType) {
 		if (vidDid == 0xFFFFFFFFu || (vidDid & 0xFFFFu) == 0xFFFFu) continue;
 		volatile uint8_t *base = usbMap[i] ? reinterpret_cast<volatile uint8_t *>(usbMap[i]->getVirtualAddress()) : nullptr;
 		const IOByteCount len = usbMap[i] ? usbMap[i]->getLength() : 0;
+		IOMemoryDescriptor *barMd = usbMap[i] ? usbMap[i]->getMemoryDescriptor() : nullptr;
+		IOByteCount segLen = 0;
+		const uint64_t mapPhys = barMd ? static_cast<uint64_t>(barMd->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone)) : 0ull;
 		UInt8 pmOff = 0;
 		const bool hasPm = d->findPCICapability(kIOPCIPowerManagementCapability, &pmOff) && n48xhci::pm_cap_off_valid(pmOff);
 		uint16_t cmdReg = d->configRead16(kIOPCIConfigCommand);
 		const uint16_t origCmd = cmdReg;
-		if (base && len >= 0x100 && cmdReg != 0xFFFFu) {
-			uint16_t pmcsr = hasPm ? d->configRead16(static_cast<UInt8>(pmOff + 4)) : 0xFFFFu;
-			if (hasPm && pmcsr != 0xFFFFu && !n48xhci::pmcsr_is_d0(pmcsr)) {
-				// Wake briefly to D0 (PCI PM 1.2: 10 ms recovery) so BAR0 MMIO quiesce clears PORTSC wake bits.
-				d->configWrite16(d->space, static_cast<UInt8>(pmOff + 4), n48xhci::pmcsr_to_d0_clear_pme(pmcsr));
+		if (base && len >= 0x100 && segLen >= 0x100 && mapPhys != 0ull && cmdReg != 0xFFFFu) {
+			const uint32_t preBar0 = d->configRead32(kIOPCIConfigBaseAddress0);
+			const uint32_t preBar1 = d->configRead32(kIOPCIConfigBaseAddress1);
+			const uint16_t pmcsrBefore = hasPm ? d->configRead16(static_cast<UInt8>(pmOff + 4)) : 0xFFFFu;
+			uint16_t pmcsr = pmcsrBefore;
+			bool mmioOk = false;
+			if (hasPm && pmcsrBefore != 0xFFFFu && !n48xhci::pmcsr_is_d0(pmcsrBefore)) {
+				// If No_Soft_Reset == 0, clear MSE/BME BEFORE waking D3hot -> D0 so an internal
+				// soft-reset that zeroes BAR0 never decodes MMIO at physical address 0x0.
+				if (!n48xhci::pmcsr_has_no_soft_reset(pmcsrBefore) && (cmdReg & (n48xhci::kPciCmdMem | n48xhci::kPciCmdBme))) {
+					cmdReg = static_cast<uint16_t>(cmdReg & ~(n48xhci::kPciCmdMem | n48xhci::kPciCmdBme));
+					d->configWrite16(d->space, kIOPCIConfigCommand, cmdReg);
+				}
+				// Wake briefly to D0 (PCI PM 1.2: 10 ms recovery) to quiesce PORTSC wake bits when No_Soft_Reset == 1.
+				d->configWrite16(d->space, static_cast<UInt8>(pmOff + 4), n48xhci::pmcsr_to_d0_clear_pme(pmcsrBefore));
 				IODelay(10000);
 				pmcsr = d->configRead16(static_cast<UInt8>(pmOff + 4));
+				const uint32_t postBar0 = d->configRead32(kIOPCIConfigBaseAddress0);
+				const uint32_t postBar1 = d->configRead32(kIOPCIConfigBaseAddress1);
+				cmdReg = d->configRead16(kIOPCIConfigCommand);
 				wokenD0++;
+				mmioOk = n48xhci::d0_wake_mmio_ok(pmcsrBefore, pmcsr, preBar0, preBar1, postBar0, postBar1, mapPhys);
+				if (!mmioOk) {
+					skippedMmio++;
+					if (cmdReg != 0xFFFFu && (cmdReg & (n48xhci::kPciCmdMem | n48xhci::kPciCmdBme))) {
+						cmdReg = static_cast<uint16_t>(cmdReg & ~(n48xhci::kPciCmdMem | n48xhci::kPciCmdBme));
+						d->configWrite16(d->space, kIOPCIConfigCommand, cmdReg);
+					}
+					if (n48xhci::bar0_needs_restore(preBar0, preBar1, postBar0, postBar1, mapPhys)) {
+						d->configWrite32(d->space, kIOPCIConfigBaseAddress0, preBar0);
+						if (n48xhci::bar0_is_64bit(preBar0))
+							d->configWrite32(d->space, kIOPCIConfigBaseAddress1, preBar1);
+						restoredBar++;
+					}
+				}
+			} else {
+				mmioOk = n48xhci::d0_direct_mmio_ok(hasPm, pmcsrBefore, preBar0, preBar1, mapPhys);
+				if (!mmioOk) skippedMmio++;
 			}
-			const bool inD0 = !hasPm || n48xhci::pmcsr_is_d0(pmcsr);
-			if (inD0 && !(cmdReg & 0x2u)) {
-				d->configWrite16(d->space, kIOPCIConfigCommand, static_cast<UInt16>(cmdReg | 0x2u));
+			if (mmioOk && cmdReg != 0xFFFFu && !(cmdReg & n48xhci::kPciCmdMem)) {
+				d->configWrite16(d->space, kIOPCIConfigCommand, static_cast<UInt16>(cmdReg | n48xhci::kPciCmdMem));
 				IODelay(100);
 				cmdReg = d->configRead16(kIOPCIConfigCommand);
 			}
-			if (inD0 && (cmdReg & 0x2u)) {
+			if (mmioOk && cmdReg != 0xFFFFu && (cmdReg & n48xhci::kPciCmdMem)) {
 				const uint32_t cap0 = *reinterpret_cast<volatile uint32_t *>(base), hcs1 = *reinterpret_cast<volatile uint32_t *>(base + 4);
 				const uint32_t capLen = cap0 & 0xFFu, maxPorts = hcs1 >> 24;
 				if (cap0 != 0xFFFFFFFFu && hcs1 != 0xFFFFFFFFu && capLen >= 0x20u && (capLen & 3u) == 0u && capLen + 0x400u + 0x10u * maxPorts <= len) {
@@ -183,7 +217,10 @@ void Navi48Bringup::usbQuiesce(uint32_t peType) {
 					clearPorts();
 				}
 			}
-			const uint16_t finalCmd = static_cast<uint16_t>(origCmd & ~0x4u);
+			const uint16_t finalCmd = n48xhci::cmd_quiesced_for_d3(origCmd, hasPm);
+			if (cmdReg != finalCmd) d->configWrite16(d->space, kIOPCIConfigCommand, finalCmd);
+		} else if (cmdReg != 0xFFFFu) {
+			const uint16_t finalCmd = n48xhci::cmd_quiesced_for_d3(origCmd, hasPm);
 			if (cmdReg != finalCmd) d->configWrite16(d->space, kIOPCIConfigCommand, finalCmd);
 		}
 		if (hasPm) {
@@ -196,6 +233,6 @@ void Navi48Bringup::usbQuiesce(uint32_t peType) {
 		for (IORegistryEntry *e = d->getParentEntry(gIOServicePlane); e; e = e->getParentEntry(gIOServicePlane))
 			if (IOPCIDevice *rp = OSDynamicCast(IOPCIDevice, e)) { pme += n48_pme_clear_one(rp); break; }      // immediate parent root port / bridge
 	}
-	N48LOG("usb-quiesce: power off (settled %u ms): %u controller(s), %u woken from D3, %u port write(s), %u halted, %u PMCSR/PME updated",
-	       settleMs, usbCount, wokenD0, ports, halted, pme);
+	N48LOG("usb-quiesce: power off (settled %u ms): %u controller(s), %u woken from D3, %u MMIO skipped, %u BAR restored, %u port write(s), %u halted, %u PMCSR/PME updated",
+	       settleMs, usbCount, wokenD0, skippedMmio, restoredBar, ports, halted, pme);
 }

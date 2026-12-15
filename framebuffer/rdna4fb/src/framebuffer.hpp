@@ -365,6 +365,8 @@ class RDNA4FB : public IOFramebuffer {
 	bool displaySleepEnabled { true };
 	uint32_t displayPowerStreamReg { 0 };
 	void setDisplayPower(bool on, bool allowAux = true);
+	IOReturn setDisplayPowerHeld(bool on, bool notifyEvents);
+	void notifyDpWantWake();
 	// Register this framebuffer's power states (sleep/doze/wake) with power
 	// management. IOFramebuffer::start only does PMinit + joinPMtree — the
 	// subclass must call registerPowerDriver itself (IONDRVFramebuffer does

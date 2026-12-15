@@ -49,7 +49,7 @@ int dp2EngineSetMode(const struct N48DispSnap *s, uint32_t mode, uint32_t *now) 
         dp2SetDrawSize(step);
         *now = mode;
         if (sizeOnly) N48LOG("DP2 engine rows: macOS selected drawing-size step %u at %u Hz (mode %#x); link %s: nothing to run", step, hz, mode, dpWantLinkName(link));
-        else N48LOG("DP2 engine rows: macOS selected %u Hz (mode %#x, drawing-size step %u); link %s: the want tick runs the engine", hz, mode, step, dpWantLinkName(link));
+        else { N48LOG("DP2 engine rows: macOS selected %u Hz (mode %#x, drawing-size step %u); link %s: the want tick runs the engine", hz, mode, step, dpWantLinkName(link)); dpWantKick(); }
         return N48_SMR_OK;
     }
     if (n48e2r::table_change_ok(link, cur)) return -1;   // at 60 with 60 wanted: the table's own rows as before
@@ -57,6 +57,7 @@ int dp2EngineSetMode(const struct N48DispSnap *s, uint32_t mode, uint32_t *now) 
         dp2SetDrawSize(step);
         *now = mode;
         N48LOG("DP2 engine rows: macOS selected the 60 Hz row (mode %#x); link %s: the want tick returns the engine to 60", mode, dpWantLinkName(link));
+        dpWantKick();
         return N48_SMR_OK;
     }
     (void)dp2EngineModeState(now, &fl);

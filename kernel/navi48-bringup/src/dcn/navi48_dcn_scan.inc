@@ -47,6 +47,7 @@ static bool scan_fmt_sync_locked(uint32_t want, bool pair, const char *why, bool
 		if (n <= 16u || (n & 255u) == 0u)
 			N48LOG("n48scan: desktop plane now %s (%s, %s pipe%s); switch %llu%s", want == 10u ? "ARGB2101010 (10 bpc)" : "ARGB8888 (8 bpc)", why,
 			       pair ? "both" : "one", pair ? "s" : "", (unsigned long long)n, ok ? "" : " - READ-BACK DIFFERS");
+		dpWantKick();
 	}
 	return ok;
 }
@@ -1376,13 +1377,16 @@ uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 		const uint32_t lv = uint32_t(word & 0xffffull);
 		if (lv < (gain ? 70u : 50u) || lv > 200u) return kBadArg;
 		const uint32_t was = __atomic_exchange_n(gain ? &gHdrVividGain : &gHdrVividWant, lv, __ATOMIC_ACQ_REL);
-		if (was != lv) N48LOG("HDR vivid: the bundle asks for %s %u%% (was %u)", gain ? "brightness gain" : "saturation", lv, was);
+		if (was != lv) {
+			N48LOG("HDR vivid: the bundle asks for %s %u%% (was %u)", gain ? "brightness gain" : "saturation", lv, was);
+			dpWantKick();
+		}
 		out[0] = lv; out[1] = was; out[2] = 0; return kOk;
 	}
 	if (!out || slot >= kMaxSlots || (!query && (word & ~1ull) != 0x100ull)) return kBadArg;
 	IOLock *l = gScan.lock;
 	if (l == nullptr) return kNotReady;
-	bool bootExpired = false;
+	bool bootExpired = false, noteChanged = false;
 	IOLockLock(l);
 	uint32_t rc = kOk;
 	if (!gScan.acquired || gScan.restoring) rc = kNotReady;
@@ -1403,6 +1407,7 @@ uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 		const uint8_t f = (word & 1ull) ? 10u : 8u;
 		if (gScanSlotFmt[slot] != f) {
 			gScanSlotFmt[slot] = f;
+			noteChanged = true;
 			const uint64_t n = ++gScanFmtNotes;
 			if (n <= 12u) N48LOG("n48scan: slot %llu noted as %s (note %llu)", (unsigned long long)slot, f == 10u ? "ARGB2101010 (10 bpc)" : "ARGB8888", (unsigned long long)n);
 		}
@@ -1411,6 +1416,7 @@ uint32_t scanSlotFormat(uint64_t slot, uint64_t word, uint64_t out[3]) {
 	}
 	IOLockUnlock(l);
 	if (bootExpired) scanFmtBootHold(false, "90 s after the first scan acquisition without a decided boot transition");
+	if (noteChanged) dpWantKick();
 	return rc;
 }
 

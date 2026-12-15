@@ -14,6 +14,7 @@
 #include "labelhz.hpp"
 #include "edidmonitor.hpp"
 #include "modelist.hpp"   // 0.0.7 (B1)   // 0.0.5
+#include "Navi48DpCoord.h"
 #include <kern/clock.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
@@ -1821,6 +1822,124 @@ void RDNA4FB::setDisplayPower(bool on, bool allowAux) {
 	displayPowerOn = on;
 }
 
+IOReturn RDNA4FB::setDisplayPowerHeld(bool on, bool notifyEvents) {
+	if (!dpProtocolLock) return kIOReturnBusy;
+	IOService *sib = nullptr;
+	{
+		IOLockLock(dpProtocolLock);
+		if (rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160) &&
+		    dpSibling && !dpSibling->isInactive()) {
+			sib = dpSibling;
+			sib->retain();
+		}
+		IOLockUnlock(dpProtocolLock);
+	}
+	if (!sib) return kIOReturnBusy;
+
+	// Global lock order: Navi48Bringup gDpLtBusy -> RDNA4FB dpProtocolLock.
+	n48dpcoord::Message acqReq{}, acqRep{};
+	acqReq.op = n48dpcoord::OpDpmsAcquire;
+	const IOReturn acqRc = sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, this, &acqReq, &acqRep, nullptr);
+	if (acqRc != kIOReturnSuccess || !n48dpcoord::valid_reply(acqRep) ||
+	    acqRep.status != n48dpcoord::StatusOk || acqRep.token == 0ull) {
+		sib->release();
+		return kIOReturnBusy;
+	}
+	struct ReleaseCoord {
+		RDNA4FB *self;
+		IOService *sib;
+		uint64_t token;
+		void releaseNow() {
+			if (!sib) return;
+			if (token) {
+				n48dpcoord::Message relReq{}, relRep{};
+				relReq.op = n48dpcoord::OpDpmsRelease;
+				relReq.token = token;
+				(void)sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, self, &relReq, &relRep, nullptr);
+				token = 0ull;
+			}
+			sib->release();
+			sib = nullptr;
+		}
+		~ReleaseCoord() { releaseNow(); }
+	} coordGuard{ this, sib, acqRep.token };
+
+	if (!on && notifyEvents) {
+		bool ok = false;
+		IOLockLock(dpProtocolLock);
+		ok = rdna4dpms::held_power_confirmed(dpWriters.held(), dpWriters.closing(),
+		                                     dpMode.phase() == n48dpmode2::Live160, true);
+		IOLockUnlock(dpProtocolLock);
+		if (!ok) return kIOReturnBusy;
+		handleEvent(kIOFBNotifyWillPowerOff);
+	}
+	{
+		I2cPowerGuard powerGuard(dpProtocolLock, i2cPowerChanging, i2cPowerEpoch);
+		if (!rdna4dpms::held_power_confirmed(dpWriters.held(), dpWriters.closing(),
+		                                     dpMode.phase() == n48dpmode2::Live160, true)) {
+			return kIOReturnBusy;
+		}
+		if (displaySleepEnabled && on != displayPowerOn && ipDiscovery.isValid() && rmmio) {
+			uint32_t streamReg = (on && displayPowerStreamReg) ? displayPowerStreamReg : 0u;
+			if (!streamReg) {
+				uint32_t beEn[rdna4dpms::kDpConnectors], beCntl[rdna4dpms::kDpConnectors];
+				for (uint32_t i = 0; i < rdna4dpms::kDpConnectors; ++i) {
+					beEn[i] = regReadDmu(2, rdna4dpms::kDigBeEn0 + i * rdna4dpms::kEncStride);
+					beCntl[i] = regReadDmu(2, rdna4dpms::kDigBeCntl0 + i * rdna4dpms::kEncStride);
+				}
+				streamReg = rdna4dpms::resolve_vid_stream_cntl(sinkAuxInst, sinkAuxValid, beEn, beCntl);
+			}
+			const uint32_t v = regReadDmu(2, streamReg);
+			if (v == 0xFFFFFFFFu) {
+				FBLOG("power: held stream register 0x%04x unreadable, leaving display alone", streamReg);
+			} else if (on) {
+				regWriteDmu(2, streamReg, v | rdna4dpms::kVidStreamEnable);
+				displayPowerStreamReg = 0;
+				displayPowerOn = true;
+				FBLOG("power: held display on (reg 0x%04x, sink D0 skipped, stream 0x%08x -> 0x%08x)",
+				      streamReg, v, regReadDmu(2, streamReg));
+			} else {
+				regWriteDmu(2, streamReg, v & ~rdna4dpms::kVidStreamEnable);
+				displayPowerStreamReg = streamReg;
+				displayPowerOn = false;
+				FBLOG("power: held display off (reg 0x%04x, stream 0x%08x -> 0x%08x, sink D3 skipped)",
+				      streamReg, v, regReadDmu(2, streamReg));
+			}
+		}
+	}
+	coordGuard.releaseNow();
+	if (on && notifyEvents) handleEvent(kIOFBNotifyDidPowerOn);
+	return kIOReturnSuccess;
+}
+
+void RDNA4FB::notifyDpWantWake() {
+	IOService *sib = nullptr;
+	if (dpProtocolLock) {
+		IOLockLock(dpProtocolLock);
+		if (dpSibling && !dpSibling->isInactive()) { sib = dpSibling; sib->retain(); }
+		IOLockUnlock(dpProtocolLock);
+	}
+	if (!sib && pciDevice) {
+		unsigned found = 0;
+		if (auto *it = pciDevice->getClientIterator()) {
+			while (auto *obj = it->getNextObject()) {
+				auto *s = OSDynamicCast(IOService, obj);
+				if (s && s->metaCast("Navi48Bringup") && !s->isInactive()) {
+					++found;
+					if (!sib) { sib = s; sib->retain(); }
+				}
+			}
+			it->release();
+		}
+		if (found != 1u && sib) { sib->release(); sib = nullptr; }
+	}
+	if (!sib) return;
+	n48dpcoord::Message req{}, rep{};
+	req.op = n48dpcoord::OpWantWake;
+	(void)sib->callPlatformFunction(N48_DP_COORD_FUNCTION, false, this, &req, &rep, nullptr);
+	sib->release();
+}
+
 // ---------------------------------------------------------------------------
 // Emulated VBL interrupt
 // ---------------------------------------------------------------------------
@@ -3426,6 +3545,7 @@ void RDNA4FB::hdrNote(char kind, IOSelect selector, uintptr_t value) {
 		FBLOG("hdr: macOS sent the HDR metadata attribute 'hdrm' (%c) value 0x%llx", kind, (unsigned long long)value);
 		char text[40]; snprintf(text, sizeof(text), "%c 0x%llx", kind, (unsigned long long)value);
 		setProperty("RDNA4,HDRMetaDataCall", text);
+		notifyDpWantWake();
 	}
 	const uint32_t n = __atomic_load_n(&hdrSeenCount, __ATOMIC_ACQUIRE);
 	for (uint32_t i = 0; i < n && i < 32u; ++i) if (hdrSeen[i] == selector && hdrSeenKind[i] == kind) return;
@@ -3934,6 +4054,9 @@ IOReturn RDNA4FB::setDisplayModeHdr(IODisplayModeID displayMode, IOIndex depth) 
 			FBLOG("hdr: macOS %s HDR (mode 0x%x); %s", twin ? "turned ON" : "turned off", (unsigned)id,
 			      signal ? "the bring-up kext sends / stops the HDR packet at its next look" : "recorded only (no HDR signal: switch bit 32 off or no packet)");
 			setProperty("RDNA4,HDRWanted", twin ? "on" : "off");
+			notifyDpWantWake();
+		} else if (dwas != d) {
+			notifyDpWantWake();
 		}
 	}
 	return result;
@@ -3974,6 +4097,7 @@ IOReturn RDNA4FB::setDisplayModeBase(IODisplayModeID displayMode, IOIndex depth)
 					FBLOG("mode: drawing size is now %s (the panel stays %u x %u)", text, (unsigned)fbWidth, (unsigned)fbHeight);
 			}
 			setProperty("RDNA4,ModeChanges", static_cast<unsigned long long>(changes), 32);
+			notifyDpWantWake();
 		} else if (sets <= 8u) {
 			FBLOG("mode: macOS set the current mode %u again (set call %u)", (unsigned)displayMode, (unsigned)sets);
 		}
@@ -4033,9 +4157,7 @@ IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
 	if ((attribute == kIOPowerAttribute || attribute == kIOPowerStateAttribute) &&
 	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
 		if (attribute == kIOPowerStateAttribute) return super::setAttribute(attribute, value);
-		if (value >= 2) { setDisplayPower(true, false); handleEvent(kIOFBNotifyDidPowerOn); }
-		else { handleEvent(kIOFBNotifyWillPowerOff); setDisplayPower(false, false); }
-		return kIOReturnSuccess;
+		return setDisplayPowerHeld(value >= 2, true);
 	}
 	n48fbw::Admission admission(dpWriters);
 	if (!admission) return kIOReturnBusy;
@@ -4111,8 +4233,7 @@ IOReturn RDNA4FB::setAttributeForConnection(IOIndex connectIndex, IOSelect attri
 	if (attribute == kConnectionPower && s3ResumeBoot && s3WasAsleep) return kIOReturnSuccess;
 	if (attribute == kConnectionPower &&
 	    rdna4dpms::held_power_allowed(dpWriters.held(), dpWriters.closing(), dpMode.phase() == n48dpmode2::Live160)) {
-		setDisplayPower(value != 0, false);
-		return kIOReturnSuccess;
+		return setDisplayPowerHeld(value != 0, false);
 	}
 	n48fbw::Admission admission(dpWriters);
 	if (!admission) return kIOReturnBusy;

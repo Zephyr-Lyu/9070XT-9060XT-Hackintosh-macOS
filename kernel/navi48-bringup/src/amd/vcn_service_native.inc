@@ -31,7 +31,7 @@ struct SurfEntry{uint64_t owner;uint32_t handle;task_t task;uint64_t va,bytes;IO
  // cleared by surfaceRetire. retire = released by its claimant but still mapped: the service context unmaps, then frees.
  uint64_t gartMc;uint32_t gartFirst,gartGran;uint32_t retire;
 };
-constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfCacheBytes=1024ull<<20,kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
+constexpr unsigned kSurfCache=64u;constexpr uint64_t kSurfIdleNs=2000000000ull,kSurfCondemned=~0ull,kSurfClaimed=~1ull;
 static SurfEntry gSurf[kSurfCache]={};
 static uint64_t gSurfBytes=0,gSurfHits=0,gSurfKept=0,gSurfStale=0,gSurfDropped=0,gSurfCondemnedN=0,gSurfCondemnedBytes=0;
 static thread_call_t gSurfCall=nullptr;static uint32_t gSurfArmed=0,gSurfStopping=0;
@@ -49,15 +49,22 @@ static void surfFree(SurfEntry&e){   // the caller won the claim and inUse was 0
  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
 }
 // Abandon a condemned entry after winning its claim (inUse == 0): keep e.md prepared/retained
-// for DMA safety, but free the unused page-list array and reclaim gSurfBytes and the cache slot.
+// for DMA safety, free the unused page-list array and reclaim the cache slot, while keeping
+// e.bytes permanently charged in gSurfBytes so cached + condemned wired RAM never exceeds 1 GiB.
 static void surfAbandonCondemned(SurfEntry&e){
  if(e.pages)IOFree(e.pages,size_t(e.n)*sizeof(uint64_t));
- __atomic_fetch_add(&gSurfCondemnedBytes,e.bytes,__ATOMIC_RELAXED);
- __atomic_fetch_sub(&gSurfBytes,e.bytes,__ATOMIC_ACQ_REL);
+ __atomic_fetch_add(&gSurfCondemnedBytes,e.bytes,__ATOMIC_ACQ_REL);
  e.md=nullptr;e.pages=nullptr;e.n=0;e.va=0;e.bytes=0;e.handle=0;e.task=nullptr;__atomic_store_n(&e.used,0ull,__ATOMIC_RELAXED);
  e.gartMc=0;e.gartFirst=0;e.gartGran=0;__atomic_store_n(&e.retire,0u,__ATOMIC_RELAXED);
  __atomic_store_n(&e.condemned,0u,__ATOMIC_RELAXED);
  __atomic_store_n(&e.owner,0ull,__ATOMIC_RELEASE);
+}
+static bool surfReserveBytes(uint64_t bytes){
+ uint64_t cur=__atomic_load_n(&gSurfBytes,__ATOMIC_ACQUIRE);
+ for(;;){
+  if(!surf_budget_admits(cur,bytes,kSurfCacheBytes))return false;
+  if(__atomic_compare_exchange_n(&gSurfBytes,&cur,cur+bytes,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return true;
+ }
 }
 static bool surfTryRelease(SurfEntry&e,uint64_t key){
  if(!key||key>=kSurfClaimed)return false;
@@ -171,12 +178,12 @@ static SurfEntry*surfFind(uint64_t owner,uint32_t handle,uint64_t base,uint64_t 
  }
  return nullptr;
 }
-static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t bytes,IOMemoryDescriptor*md,uint64_t*pages,uint32_t n,uint64_t now){
+static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t bytes,IOMemoryDescriptor*md,uint64_t*pages,uint32_t n,uint64_t now,bool alreadyReserved=false){
  if(!owner||owner>=kSurfClaimed||!md||!pages||!n||uint64_t(n)*4096ull!=bytes||__atomic_load_n(&gSurfStopping,__ATOMIC_ACQUIRE))return nullptr;
  if(!gSurfCall){thread_call_t c=thread_call_allocate(surfTick,nullptr);thread_call_t none=nullptr;
   if(c&&!__atomic_compare_exchange_n(&gSurfCall,&none,c,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))thread_call_free(c);}
  if(!gSurfCall)return nullptr;   // no timer, no cache: the 0.1.0 path
- if(__atomic_add_fetch(&gSurfBytes,bytes,__ATOMIC_ACQ_REL)>kSurfCacheBytes){__atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);return nullptr;}
+ if(!alreadyReserved&&!surfReserveBytes(bytes))return nullptr;
  for(auto&e:gSurf){
   uint64_t free=0;
   if(!__atomic_compare_exchange_n(&e.owner,&free,kSurfClaimed,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))continue;
@@ -187,7 +194,8 @@ static SurfEntry*surfKeep(uint64_t owner,uint32_t handle,uint64_t base,uint64_t 
    n,kSurfCache,(unsigned long long)(kSurfCacheBytes>>20),(unsigned long long)(kSurfIdleNs/1000000ull));
   return &e;
  }
- __atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);return nullptr;
+ if(!alreadyReserved)__atomic_fetch_sub(&gSurfBytes,bytes,__ATOMIC_ACQ_REL);
+ return nullptr;
 }
 // The client's native session lock is held (native() at DESTROY, n1c_close): none of its decodes is running. handle 0 = every session.
 // An entry the timer has claimed at this moment is released by the timer.
@@ -230,8 +238,15 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
  // session's GART window at them for this decode and back at the view before the call returns. Any failure here = no surface: the
  // picture goes to the view and the caller copies it as before. Device pages (a BAR, above DRAM) are never taken.
  SurfaceOut so{};
- struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint32_t n=0;bool leak=false;
-  ~Wired(){if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));if(md&&!leak){md->complete();md->release();}}}wired;
+ struct Wired{IOMemoryDescriptor*md=nullptr;uint64_t*pages=nullptr;uint64_t reservedBytes=0;uint32_t n=0;bool leak=false;
+  ~Wired(){
+   if(pages)IOFree(pages,size_t(n)*sizeof(uint64_t));
+   if(md&&!leak){md->complete();md->release();}
+   if(reservedBytes){
+    if(leak&&md){cnt(gSurfCondemnedN);__atomic_fetch_add(&gSurfCondemnedBytes,reservedBytes,__ATOMIC_ACQ_REL);}
+    else __atomic_fetch_sub(&gSurfBytes,reservedBytes,__ATOMIC_ACQ_REL);
+   }
+  }}wired;
  SurfEntry*cached=nullptr;   // The request's pages are a cache entry's (stay wired after the call)
  struct InUse{SurfEntry*&e;~InUse(){if(e)surfDone(e);}}inUse{cached};   // review 0.1.1 M1: the entry is free to go when native() returns
  const uint64_t surfOwner=(uint64_t(ref.slot)<<32)|ref.id;
@@ -247,21 +262,26 @@ IOReturn native(Navi48Bringup&owner,const amdgpu::N1cRef&ref,uint32_t op,const v
     cached=surfFind(surfOwner,d.handle,base,bytes);
     if(cached){so={cached->pages,cached->n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
     else{
-     IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(base),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
-     if(md&&md->prepare()==kIOReturnSuccess){
-      wired.md=md;wired.n=uint32_t(bytes/4096ull);
-      wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
-      DescSeg seg{md};
-      if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
-       const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
-       if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n){
-        so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
-        // keep it for the session's next pictures in this surface (the entry takes the descriptor and the page list)
-        cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns());
-        if(cached){wired.md=nullptr;wired.pages=nullptr;wired.n=0;so.pages=cached->pages;so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+     bool reserved=surfReserveBytes(bytes);
+     if(!reserved){(void)surfSweepAll(now_ns());reserved=surfReserveBytes(bytes);}
+     if(reserved){
+      wired.reservedBytes=bytes;
+      IOMemoryDescriptor*md=IOMemoryDescriptor::withAddressRange(mach_vm_address_t(base),mach_vm_size_t(bytes),kIODirectionInOut,current_task());
+      if(md&&md->prepare()==kIOReturnSuccess){
+       wired.md=md;wired.n=uint32_t(bytes/4096ull);
+       wired.pages=static_cast<uint64_t*>(IOMalloc(size_t(wired.n)*sizeof(uint64_t)));
+       DescSeg seg{md};
+       if(wired.pages&&collect_pages(seg,bytes,wired.pages,wired.n)==kOk){
+        const bool barsOk=__atomic_load_n(&gBarsState,__ATOMIC_ACQUIRE)==1u;
+        if(import_first_refused(wired.pages,wired.n,barsOk?gBars:nullptr,barsOk?gNBars:0u,::n48::hw_hook_ramtop_derived_or_zero())>=wired.n){
+         so={wired.pages,wired.n,d.output_pitch,d.output_chroma_offset,bytes,d.output_offset};
+         // keep it for the session's next pictures in this surface (the entry takes the descriptor, page list, and reserved byte charge)
+         cached=surfKeep(surfOwner,d.handle,base,bytes,wired.md,wired.pages,wired.n,now_ns(),true);
+         if(cached){wired.md=nullptr;wired.pages=nullptr;wired.reservedBytes=0;wired.n=0;so.pages=cached->pages;so.mapMc=&cached->gartMc;so.mapFirst=&cached->gartFirst;so.mapGran=&cached->gartGran;}
+        }
        }
-      }
-     }else if(md)md->release();
+      }else if(md)md->release();
+     }
     }
    }
    if(!so.pages){static uint32_t said=0;if(said++<4)N1C_LOG("vcn: surface output: the caller's range %#llx (+%llu KiB) could not be wired for writing: this decoder uses the view",

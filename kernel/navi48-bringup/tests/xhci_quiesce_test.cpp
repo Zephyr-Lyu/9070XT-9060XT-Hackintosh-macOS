@@ -133,13 +133,59 @@ int main() {
 	CHECK(!pmcsr_needs_d3hot_or_clear(0x000Bu));         // Already D3hot with PME off and clear
 	CHECK(!pmcsr_needs_d3hot_or_clear(0xFFFFu));         // Unreadable
 
+	// PCI PM 1.2 §3.2.4 No_Soft_Reset & BAR0 validation across D3hot -> D0:
+	// Never enable PCI_COMMAND.MEM or access MMIO if No_Soft_Reset == 0 or BAR0 was lost/mismatched.
+	CHECK(pmcsr_has_no_soft_reset(0x0008u));
+	CHECK(pmcsr_has_no_soft_reset(0x810Bu));             // D3hot + NSR=1 + PME_En + PME_Status
+	CHECK(!pmcsr_has_no_soft_reset(0x0003u));            // D3hot + NSR=0 (internal soft-reset on D0!)
+	CHECK(!pmcsr_has_no_soft_reset(0x8103u));            // D3hot + NSR=0 + PME_En + PME_Status
+	CHECK(!pmcsr_has_no_soft_reset(0xFFFFu));
+
+	// BAR0 32-bit, 64-bit, I/O, unprogrammed, and unreadable decoding.
+	CHECK(!bar0_is_64bit(0xFE400000u));
+	CHECK(bar0_is_64bit(0x82000004u));
+	CHECK(!bar0_is_64bit(0x0000E001u));                  // I/O BAR
+	CHECK(!bar0_is_64bit(0xFFFFFFFFu));
+	CHECK(bar0_phys_base(0xFE400000u, 0x00000000u) == 0xFE400000ull);
+	CHECK(bar0_phys_base(0x82000004u, 0x00000060u) == 0x0000006082000000ull);
+	CHECK(bar0_phys_base(0x00000004u, 0x00000000u) == 0ull); // Zeroed 64-bit BAR0
+	CHECK(bar0_phys_base(0x00000000u, 0x00000000u) == 0ull); // Zeroed 32-bit BAR0
+	CHECK(bar0_phys_base(0x0000E001u, 0x00000000u) == 0ull); // I/O BAR rejected
+	CHECK(bar0_phys_base(0xFE400002u, 0x00000000u) == 0ull); // Reserved type 01b rejected
+	CHECK(bar0_phys_base(0xFFFFFFFFu, 0xFFFFFFFFu) == 0ull); // Unreadable config rejected
+	CHECK(bar0_phys_base(0x82000004u, 0xFFFFFFFFu) == 0ull); // Unreadable upper 64-bit BAR1 rejected
+
+	// Valid D3hot -> D0 wake with No_Soft_Reset == 1 and intact 64-bit BAR0 allows MMIO quiesce.
+	constexpr uint64_t kZ890XhciPhys = 0x0000006082000000ull;
+	CHECK(d0_wake_mmio_ok(0x810Bu, 0x0008u, 0x82000004u, 0x00000060u, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+	// No_Soft_Reset == 0 MUST skip MMIO even if BAR0 happens to match, and especially if BAR0 zeroed!
+	CHECK(!d0_wake_mmio_ok(0x8103u, 0x0000u, 0x82000004u, 0x00000060u, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+	CHECK(!d0_wake_mmio_ok(0x8103u, 0x0000u, 0x82000004u, 0x00000060u, 0x00000004u, 0x00000000u, kZ890XhciPhys));
+	// Even if No_Soft_Reset == 1, a zeroed or drifted post-wake BAR0 MUST refuse MMIO and flag restore.
+	CHECK(!d0_wake_mmio_ok(0x810Bu, 0x0008u, 0x82000004u, 0x00000060u, 0x00000004u, 0x00000000u, kZ890XhciPhys));
+	CHECK(bar0_needs_restore(0x82000004u, 0x00000060u, 0x00000004u, 0x00000000u, kZ890XhciPhys));
+	CHECK(!bar0_needs_restore(0x82000004u, 0x00000060u, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+	// Failed D0 transition (still D3hot) MUST refuse MMIO.
+	CHECK(!d0_wake_mmio_ok(0x810Bu, 0x000Bu, 0x82000004u, 0x00000060u, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+	// Direct D0 check rejects zero or mismatched BAR0.
+	CHECK(d0_direct_mmio_ok(true, 0x0008u, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+	CHECK(!d0_direct_mmio_ok(true, 0x0008u, 0x00000004u, 0x00000000u, kZ890XhciPhys));
+	CHECK(!d0_direct_mmio_ok(true, 0x000Bu, 0x82000004u, 0x00000060u, kZ890XhciPhys));
+
+	// Entering D3hot clears both BME and MSE; non-PM device clears BME only.
+	CHECK(cmd_quiesced_for_d3(0x0146u, true) == 0x0140u);
+	CHECK(cmd_quiesced_for_d3(0x0146u, false) == 0x0142u);
+	CHECK(pmcsr_to_d3hot_clear_pme(0x0000u) == 0x8003u); // NSR=0 controller returns to D3hot with PME_En=0 & PME_Status W1C
+
 	// Source wiring: Navi48Bringup.cpp (including Navi48BringupUsbQuiesce.inc) uses generic PCI class
-	// 0x0C0330 matching and PORTSC/PMCSR helpers instead of the old AMD-only 0x1022 whitelist.
+	// 0x0C0330 matching and PORTSC/PMCSR/No_Soft_Reset BAR0 helpers instead of the old AMD-only 0x1022 whitelist.
 	const std::string src = n48test::source_with_parts("src/Navi48Bringup.cpp");
 	CHECK(!src.empty());
 	CHECK(src.find("n48xhci::is_xhci_pci(") != std::string::npos);
 	CHECK(src.find("n48xhci::portsc_quiesce_value(") != std::string::npos);
 	CHECK(src.find("n48xhci::pmcsr_to_d3hot_clear_pme(") != std::string::npos);
+	CHECK(src.find("n48xhci::d0_wake_mmio_ok(") != std::string::npos);
+	CHECK(src.find("n48xhci::bar0_needs_restore(") != std::string::npos);
 	CHECK(src.find("n48_is_cpu_xhci") == std::string::npos);
 
 	std::printf(gFails ? "xhci_quiesce_test: %d FAILED\n" : "xhci_quiesce_test: all passed\n", gFails);

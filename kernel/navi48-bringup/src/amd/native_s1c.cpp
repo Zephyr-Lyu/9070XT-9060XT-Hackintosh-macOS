@@ -330,6 +330,7 @@ static uint32_t gStartupTraceSessions; // gCliLock; never reset on close/reopen
 static volatile UInt32 gSessWs;
 static volatile UInt32 gSessWsEver;   // roadmap-4k160: sticky, a WindowServer session was EVER opened this boot
 static volatile UInt32 gWsClosing;    // 1 once an active WindowServer session enters close teardown; reset to 0 on next WS open
+static volatile UInt32 gSystemShuttingDown; // 1 once kernel halt / power-off / restart begins; gates WS scanout zeroing
 // (review item A) this GPU's PCI BARs (the FULL sizes), latched once at start by n1c_latch_pci_bars. gBarsState: 0 = not latched, 1 = latched. Read without a lock after the acquire load.
 static PciBar gBars[kMaxPciBars];
 static uint32_t gNBars;
@@ -1312,7 +1313,7 @@ static IOService *dp_pause_detach_untouched_close(Session *s) {
     return provider; // caller drops this negotiation reference only after both locks are released
 }
 static void ws_zero_scanout_unlocked(const VRAMAllocation allocs[4]) {
-    if (!gCtx || !gCtx->dev || !gCtx->dev->bar0) return;
+    if (!gCtx || !gCtx->dev || !gCtx->dev->bar0 || __atomic_load_n(&gN48NoHwAccess, __ATOMIC_ACQUIRE)) return;
     DeviceContext &dev = *gCtx->dev;
     const uint64_t vramStart = gCtx->gmc.vram_start;
     for (unsigned i = 0; i < 4u; ++i) {
@@ -1345,7 +1346,7 @@ bool n1c_dp_pause_closing(const N1cRef &ref) {
     bool doZero = false;
     if (s->ws) {
         __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
-        if (!s->wsBlanked) {
+        if (n48native::s1c::ws_close_should_zero_scanout(true, s->wsBlanked, n1c_system_shutting_down())) {
             s->wsBlanked = true;
             doZero = true;
             for (unsigned i = 0; i < 3u; ++i) zeroAllocs[i] = s->dpFrames.allocation[i];
@@ -1468,7 +1469,7 @@ void n1c_close(const N1cRef &ref, const char *how) {
     bool wsDoZero = false;
     if (s->ws) {
         __atomic_store_n(&gWsClosing, 1u, __ATOMIC_RELEASE);
-        if (!s->wsBlanked) {
+        if (n48native::s1c::ws_close_should_zero_scanout(true, s->wsBlanked, n1c_system_shutting_down())) {
             s->wsBlanked = true;
             wsDoZero = true;
             for (unsigned i = 0; i < 3u; ++i) wsCloseAllocs[i] = s->dpFrames.allocation[i];
@@ -3783,6 +3784,8 @@ IOReturn n1c_g5_stat(uint64_t *o) {
 bool n1c_ws_is_open() { return __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u; }
 bool n1c_ws_active() { return n1c_ws_is_open() && __atomic_load_n(&gWsClosing, __ATOMIC_ACQUIRE) == 0u; }
 bool n1c_ws_ever_opened() { return __atomic_load_n(&gSessWsEver, __ATOMIC_SEQ_CST) != 0u; }   // roadmap-4k160: sticky   // 0.0.641: a WindowServer session is open (the open policy's alreadyOpen input with apps ON)
+void n1c_note_system_shutdown() { __atomic_store_n(&gSystemShuttingDown, 1u, __ATOMIC_RELEASE); }
+bool n1c_system_shutting_down() { return __atomic_load_n(&gSystemShuttingDown, __ATOMIC_ACQUIRE) != 0u; }
 // The non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..128; default 64), read once.
 static volatile UInt32 gAppVisLatch;   // 0 = unread, 1 = latched
 static uint64_t gAppVisCap;

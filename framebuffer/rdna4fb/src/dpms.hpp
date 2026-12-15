@@ -64,4 +64,10 @@ constexpr bool held_power_allowed(bool writersHeld, bool writersClosing, bool ph
 	return writersHeld && !writersClosing && phaseLiveHigh;
 }
 
+// Re-checked AFTER acquiring both Navi48Bringup's DP operation gate (gDpLtBusy == 1) and
+// RDNA4FB's dpProtocolLock so Live160 / writer ownership cannot change mid-sequence.
+constexpr bool held_power_confirmed(bool writersHeld, bool writersClosing, bool phaseLiveHigh, bool dpOpHeld) {
+	return dpOpHeld && held_power_allowed(writersHeld, writersClosing, phaseLiveHigh);
+}
+
 } // namespace rdna4dpms
