@@ -1722,17 +1722,21 @@ static __attribute__((noinline)) bool tlb83_request_and_wait(DeviceContext &dev,
 }
 
 kern_return_t
-gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
-                  const HubContext &hub, uint32_t vmid, uint32_t flush_type)
+gmc_flush_gpu_tlb_mask(DeviceContext &dev, const GMCContext &gmc,
+                       const HubContext &hub, uint32_t vmid_mask, uint32_t flush_type)
 {
     (void)gmc;
     if (!hub.inited || !dev.ip.isResolved(hub.ip)) return kIOReturnNotReady;
+    const uint32_t mask = vmid_mask & 0xFFFFu;
+    if (mask == 0u) return kIOReturnSuccess;
 
     // Build the request word via REG_SET_FIELD — same pattern as
-    // {mmhub,gfxhub}_v*_get_invalidate_req upstream.
+    // {mmhub,gfxhub}_v*_get_invalidate_req upstream. PER_VMID_INVALIDATE_REQ
+    // is a 16-bit bitmap over VMIDs 0..15, allowing MES VMIDs 1..7 (0xFE) +
+    // an optional static session VMID to flush in a single ENG17 transaction.
     uint32_t req = 0;
     req = REG_SET_FIELD(req, MMVM_INVALIDATE_ENG0_REQ,
-                        PER_VMID_INVALIDATE_REQ, 1u << vmid);
+                        PER_VMID_INVALIDATE_REQ, mask);
     req = REG_SET_FIELD(req, MMVM_INVALIDATE_ENG0_REQ,
                         FLUSH_TYPE, flush_type & 0x7);
     req = REG_SET_FIELD(req, MMVM_INVALIDATE_ENG0_REQ, INVALIDATE_L2_PTES, 1);
@@ -1754,9 +1758,9 @@ gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
                                               hub.vm_invalidate_eng0_ack)
                            + kFlushEng * hub.eng_distance;
 
-    // Poll the ack bit for this vmid. Upstream loops until usec_timeout
+    // Poll the ack bits for all requested VMIDs. Upstream loops until usec_timeout
     // (default 100 ms).
-    uint32_t expected = (1u << vmid);
+    uint32_t expected = mask;
     uint32_t value = 0;
     bool acked;
     // (apple/gfx_tlb83.h) SWITCH 83, read ONCE per call. ON: the request write and the ack wait
@@ -1779,10 +1783,18 @@ gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
     }
     // build 0.0.528 item 3 (log-only, UNSWITCHED): the first 32 `acked` lines per boot, then a count only (bare 83).
     if (n48_tlb83_ack_line(&gTlb83S))
-        GMC_LOG("flush_gpu_tlb(ip=%u vmid=%u type=%u): req=%#x acked",
-                (unsigned)hub.ip, (unsigned)vmid, (unsigned)flush_type,
+        GMC_LOG("flush_gpu_tlb(ip=%u mask=%#x type=%u): req=%#x acked",
+                (unsigned)hub.ip, (unsigned)mask, (unsigned)flush_type,
                 (unsigned)req);
     return kIOReturnSuccess;
+}
+
+kern_return_t
+gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
+                  const HubContext &hub, uint32_t vmid, uint32_t flush_type)
+{
+    if (vmid >= 16u) return kIOReturnBadArgument;
+    return gmc_flush_gpu_tlb_mask(dev, gmc, hub, 1u << vmid, flush_type);
 }
 
 //============================================================

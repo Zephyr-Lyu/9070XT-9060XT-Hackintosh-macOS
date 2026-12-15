@@ -891,16 +891,21 @@ static void pt_release_blocks(Session *s) {
     for (uint32_t i = 0; i < s->nblk; i++) gPtFree[gPtFreeN++] = s->blk[i];
     s->nblk = 0;
 }
-static uint32_t flush_vmid(uint32_t vmid) {
+static uint32_t flush_vmid_mask(uint32_t mask) {
+    mask &= 0xFFFFu;
+    if (mask == 0u) return kOk;
     if (gTlbLock != nullptr) IOLockLock(gTlbLock);
-    const kern_return_t r = gmc_flush_gpu_tlb(*gCtx->dev, gCtx->gmc, gCtx->gmc.gfxhub, vmid, 0);
+    const kern_return_t r = gmc_flush_gpu_tlb_mask(*gCtx->dev, gCtx->gmc, gCtx->gmc.gfxhub, mask, 0);
     if (gTlbLock != nullptr) IOLockUnlock(gTlbLock);
     if (r != kIOReturnSuccess) {
-        N1C_LOG("TLB flush for VMID %u did not acknowledge (kr=%#x): treating as a hang", vmid, r);
+        N1C_LOG("TLB flush for VMID mask %#x did not acknowledge (kr=%#x): treating as a hang", mask, r);
         hang_from_wait();
         return kTimeout;
     }
     return kOk;
+}
+static uint32_t flush_vmid(uint32_t vmid) {
+    return vmid < 16u ? flush_vmid_mask(1u << vmid) : kBadArg;
 }
 // The CONTEXTn register addresses of a session VMID (the same arithmetic as native_s1b.cpp, which programs CONTEXT8).
 struct CtxRegs { uint32_t cntl, baseLo, baseHi, stLo, stHi, enLo, enHi; };
@@ -1172,7 +1177,12 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
 
 enum RelMode : uint32_t { kRelNormal = 0, kRelLeak = 1, kRelClosing = 2 };
 static_assert(kRelNormal == kHostRelNormal && kRelLeak == kHostRelLeak && kRelClosing == kHostRelClosing, "the pure header's release modes are RelMode");
-struct QuarEnt;
+struct QuarEnt {
+    IOBufferMemoryDescriptor *smMd; void *smCpu; uint64_t smBus, smSize;   // a GTT buffer's SysMem
+    IOMemoryDescriptor *hmd;                                                 // a host import's prepared descriptor
+    uint64_t *hpages; uint32_t hpageCount, slot, sid; uint64_t size, t; uint8_t gtt, canary, ws;
+};
+static void quar_ingest_unlocked(QuarEnt &e);
 static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut = nullptr, bool *hasDefer = nullptr);
 
 // ---- the scanout pins -------------------------------------------------------------------------------------------------
@@ -1405,8 +1415,14 @@ static bool scan_unpin2(uint32_t h, Bo &b, RelMode mode) { return scan_unpinx(2u
 // The second half of a close whose context is already parked: release every BO, clear the slot's fence PTEs, return the page-table
 // blocks. Caller holds gCliLock and either the session's lock (n1c_close) or knows the record is quiescent (a DEAD slot: closed, never
 // re-opened, its closing thread no longer touches it after its last gCliLock release).
-static void sess_free_parked(Session *s, DeviceContext &dev) {
-    for (uint32_t h = 1; h < N48N_MAX_BOS; h++) if (s->boUsed[h]) bo_release(s, h, kRelClosing);
+static void sess_free_parked(Session *s, DeviceContext &dev, QuarEnt *deferArr = nullptr, uint32_t deferCap = 0u, uint32_t *deferN = nullptr) {
+    for (uint32_t h = 1; h < N48N_MAX_BOS; h++) {
+        if (!s->boUsed[h]) continue;
+        bool hasDefer = false;
+        QuarEnt *slot = (deferArr != nullptr && deferN != nullptr && *deferN < deferCap) ? &deferArr[*deferN] : nullptr;
+        bo_release(s, h, kRelClosing, slot, slot != nullptr ? &hasDefer : nullptr);
+        if (hasDefer) (*deferN)++;
+    }
     while (s->mapsHi > 0u && !va_ent_used(s->maps[s->mapsHi - 1u])) s->mapsHi--;   // The next owner of this slot starts with a short scan again
     bool slots = false;
     const FenceWindow &win = gWin[s->slot];
@@ -1493,17 +1509,25 @@ void n1c_close(const N1cRef &ref, const char *how) {
     // (C5 / K2) a session with its own queue: the queue leaves the MES before anything is freed; an unconfirmed removal leaks.
     const bool uqHad = n48uqs::had_queue(uq_state(s));
     if (uqHad && !uq_close(s, !leak)) leak = true;
+    // 0.1.176: extended slots (slot >= 8) have no dedicated CONTEXTn register, so sess_park() is a no-op for them. Flush MES VMIDs 1..7
+    // outside gCliLock once REMOVE_QUEUE has retired the queue, before sess_free_parked unwires host imports or returns rootPa to gPtFree.
+    if (n48uqs::close_needs_mes_tlb_flush(uqHad, leak)) {
+        amdgpu_hdp_flush(dev);
+        if (!memory_may_free_after_flush(uq_flush_mes_vmids())) leak = true;
+    }
     const bool ownIdle = !leak;
-    uint32_t nBos = 0, nHost = 0; uint64_t vramB = 0, gttB = 0, hostB = 0;
+    uint32_t nBos = 0, nHost = 0, nSys = 0; uint64_t vramB = 0, gttB = 0, hostB = 0;
     for (uint32_t h = 1; h < N48N_MAX_BOS; h++) {
         if (!s->boUsed[h]) continue;
         nBos++;
-        if (s->bo[h].kind == kBoGtt) gttB += s->bo[h].size;
-        else if (s->bo[h].kind == kBoHost) { hostB += s->bo[h].size; nHost++; }
+        if (s->bo[h].kind == kBoGtt) { gttB += s->bo[h].size; nSys++; }
+        else if (s->bo[h].kind == kBoHost) { hostB += s->bo[h].size; nHost++; nSys++; }
         else vramB += s->bo[h].size;
     }
     const uint64_t seqs = s->emitted;
     const uint32_t ptPages = s->ptPages;
+    QuarEnt *closeDefer = (!leak && nSys != 0u) ? static_cast<QuarEnt *>(IOMalloc((vm_size_t)nSys * sizeof(QuarEnt))) : nullptr;
+    uint32_t closeDeferN = 0u;
     IOLockLock(gCliLock);
     bool parked = false;
     if (!leak) {
@@ -1511,7 +1535,7 @@ void n1c_close(const N1cRef &ref, const char *how) {
         if (sess_park(s) != kOk) leak = true; else parked = true;
     }
     if (!leak) {
-        sess_free_parked(s, dev);   // The same steps the reclaim of a DEAD slot runs later
+        sess_free_parked(s, dev, closeDefer, closeDefer != nullptr ? nSys : 0u, &closeDeferN);   // The same steps the reclaim of a DEAD slot runs later
         N1C_LOG("client closed (%s): slot %u VMID %u: %u BOs (%llu MiB VRAM, %llu MiB GTT), %u PT pages, %llu seqs, freed", how, s->slot, s->vmid, nBos,
                 (unsigned long long)(vramB >> 20), (unsigned long long)(gttB >> 20), ptPages, (unsigned long long)seqs);
         if (nHost != 0u) N1C_LOG("client closed (%s): %u host imports (%llu KiB) unmapped, then completed and released", how, nHost, (unsigned long long)(hostB >> 10));
@@ -1550,6 +1574,10 @@ void n1c_close(const N1cRef &ref, const char *how) {
     else __atomic_sub_fetch(&gOpenFlag, 1u, __ATOMIC_SEQ_CST);
     IOLockUnlock(gCliLock);
     IOLockUnlock(sl);   // R1: through the local, never the record: a racing n1c_open may already be re-initialising it (it never writes the lock field)
+    if (closeDefer != nullptr) {
+        for (uint32_t qi = 0u; qi < closeDeferN; qi++) quar_ingest_unlocked(closeDefer[qi]);
+        IOFree(closeDefer, (vm_size_t)nSys * sizeof(QuarEnt));
+    }
     if (dpProviderToRelease) {
         N1C_LOG("DP120 untouched IDLE negotiation detached at %s: slot %u id %u; legacy teardown used",how,ref.slot,ref.id);
         dpProviderToRelease->release();
@@ -1573,11 +1601,6 @@ static void host_release(Bo &b) {
 // ---- 889: the quarantine (n48_quar_pure.h). Everything here runs under gCliLock. -----------------------------------------------
 // A GTT buffer or a host import an APPLICATION session gave back stays wired for n48quar::kHoldNs and is released by a later call
 // (the next give-back, or the session statistics the black box polls). Its GPU mappings are already gone when it comes here.
-struct QuarEnt {
-    IOBufferMemoryDescriptor *smMd; void *smCpu; uint64_t smBus, smSize;   // a GTT buffer's SysMem
-    IOMemoryDescriptor *hmd;                                                 // a host import's prepared descriptor
-    uint64_t *hpages; uint32_t hpageCount, slot, sid; uint64_t size, t; uint8_t gtt, canary, ws;
-};
 static QuarEnt gQuar[n48quar::kMaxEntWide];
 static uint32_t gQuarHead, gQuarN, gQuarLateLogs;
 static uint64_t gQuarBytes, gQuarTotal, gQuarTotalBytes, gQuarChecked, gQuarLate, gQuarEarly, gQuarLastLogNs;
@@ -1762,8 +1785,12 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
     if (!dpRetain && b.pinMask2 != 0u && scan_unpin2(h, b, mode)) b.pinLeak = 1u; // And instance 2's A before ITS slots' memory
     if (b.pinLeak != 0u) { s->scanRetention.note_unverified(); mode = kRelLeak; }             // a restore that did not verify: keep the memory and the PTEs, like HUNG
     const FenceWindow &win = gWin[s->slot];
+    QuarEnt localDefer {};
+    bool localHasDefer = false;
+    QuarEnt *effDefer = deferOut != nullptr ? deferOut : &localDefer;
+    bool *effHas = hasDefer != nullptr ? hasDefer : &localHasDefer;
     if (mode == kRelClosing) {
-        // The whole tree is being discarded (the context is parked, the arena is freed by the caller) and the fence-window PTEs are cleared
+        // The whole tree is being discarded (the context is parked / MES VMIDs flushed, the arena is freed by the caller) and the fence-window PTEs are cleared
         // by the caller in one pass: only the memory goes.
         // 0.0.640 (G4), R6 on the CLOSE path: read the descriptor's references BEFORE this record drops its own. A visible-VRAM BO that a process still has CPU-mapped (a reference
         // beyond the record's) must not go back to the shared pool: the mapping could read and write whoever is handed that range next. 0.0.641: keyed on apps_on() (BOTH latches); without
@@ -1771,7 +1798,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
         const bool vramReturnOk = n48native::g4::close_vram_return_ok(apps_on(), b.kind == kBoVis, b.vmd != nullptr, b.vmd != nullptr ? (uint32_t)b.vmd->getRetainCount() : 0u);
         if (b.vmd != nullptr) { b.vmd->release(); b.vmd = nullptr; }   // the descriptor is released once, before the range it names is freed
         if (b.shadowRid != 0u) shadow_put(b.shadowRid);   // The shared shadow loses one holder (its memory goes with the last)
-        else if (b.kind == kBoGtt) { sys_give_back(s, b); sys_release(b); }   // 889: through the quarantine for an application session
+        else if (b.kind == kBoGtt) { sys_give_back(s, b, effDefer, effHas); sys_release(b); }   // 889 / 0.1.176: detached without dropping gCliLock mid-record
         else if (b.kind == kBoHi) { gCtx->gmc.vram_alloc_hi.free(b.a); budget_release(b); }
         else if (b.kind == kBoVis && !vramReturnOk) {
             // LEAKED until reboot, and still COUNTED: gVramOthers keeps these bytes (they are never taken off the budget), so the 25 % cap reflects what the pool really lost.
@@ -1780,7 +1807,7 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
                     (unsigned long long)(b.size >> 10), (unsigned long long)b.mc, gMappedLeakBos, (unsigned long long)(gMappedLeakBytes >> 10));
         }
         else if (b.kind == kBoVis) { gCtx->gmc.vram_alloc.free(b.a); budget_release(b); }
-        else if (b.kind == kBoHost && host_may_release(kHostRelClosing)) { sys_give_back(s, b); sys_release(b); }   // The context is parked and the TLB flushed (the caller's program_root)
+        else if (b.kind == kBoHost && host_may_release(kHostRelClosing)) { sys_give_back(s, b, effDefer, effHas); sys_release(b); }   // The context is parked / MES VMIDs flushed
     } else if (mode == kRelNormal) {
         bool touched = false;
         PtMem mem{ s };
@@ -1788,8 +1815,6 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
             const VaEnt &e = s->maps[i];
             if (va_ent_used(e) && e.handle == h) { pt_unmap(s->rootPa, e.start, e.size / kPage, mem); touched = true; }
         }
-        bool memOk = true;   // review item D: false once a TLB flush did not acknowledge (HUNG): the memory of this BO is then leaked, like the HUNG leak
-        if (touched) { amdgpu_hdp_flush(*gCtx->dev); memOk = memory_may_free_after_flush(sess_flush(s)) && memOk; }
         bool slotCleared = false;
         for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) {
             if (s->fslot[i].used && s->fslot[i].handle == h) {
@@ -1799,13 +1824,22 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
                 slotCleared = true;
             }
         }
-        if (slotCleared) { amdgpu_hdp_flush(*gCtx->dev); memOk = memory_may_free_after_flush(flush_vmid(0)) && memOk; }
+        bool memOk = true;   // review item D: false once a TLB flush did not acknowledge (HUNG): the memory of this BO is then leaked, like the HUNG leak
+        if (touched || slotCleared) {
+            // 0.1.176: drop gCliLock across the HDP + GFXHUB TLB flush (caller still holds s->lock, and boUsed[h] / maps / backing pages stay
+            // reserved until the flush completes), so WindowServer is never blocked on gCliLock behind an application TLB invalidation.
+            IOLockUnlock(gCliLock);
+            amdgpu_hdp_flush(*gCtx->dev);
+            if (touched) memOk = memory_may_free_after_flush(sess_flush(s)) && memOk;
+            if (slotCleared) memOk = memory_may_free_after_flush(flush_vmid(0)) && memOk;
+            IOLockLock(gCliLock);
+        }
         if (b.vmd != nullptr) { b.vmd->release(); b.vmd = nullptr; }   // the descriptor is released once, before the range it names is freed
         if (b.shadowRid != 0u) { if (memOk) shadow_put(b.shadowRid); }   // A flush that did not acknowledge leaks the holder's reference (the shadow stays)
-        else if (b.kind == kBoGtt) { if (memOk) { sys_give_back(s, b, deferOut, hasDefer); sys_release(b); } }   // review item D: a flush that did not acknowledge leaks the GTT pages (they stay counted, R4)
+        else if (b.kind == kBoGtt) { if (memOk) { sys_give_back(s, b, effDefer, effHas); sys_release(b); } }   // review item D: a flush that did not acknowledge leaks the GTT pages (they stay counted, R4)
         else if (b.kind == kBoHi) { gCtx->gmc.vram_alloc_hi.free(b.a); budget_release(b); }
         else if (b.kind == kBoVis) { gCtx->gmc.vram_alloc.free(b.a); budget_release(b); }
-        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b, deferOut, hasDefer); sys_release(b); }   // AFTER pt_unmap and flush_vmid above (unmap before complete)
+        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b, effDefer, effHas); sys_release(b); }   // AFTER pt_unmap and flush_vmid above (unmap before complete)
     } else {
         // Leak: the memory, the PTEs and any fence-slot PTE stay; only the software records go.
         for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) if (s->fslot[i].used && s->fslot[i].handle == h) s->fslot[i].used = 0;
@@ -1818,6 +1852,12 @@ static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, 
     s->boUsed[h] = 0;
     while (s->bosHi > 0u && !s->boUsed[s->bosHi - 1u]) s->bosHi--;
     memset(&b, 0, sizeof(b));
+    if (localHasDefer) {
+        if (localDefer.canary != 0u && localDefer.smCpu != nullptr) {
+            IOLockUnlock(gCliLock); n48quar::canary_fill(localDefer.smCpu, localDefer.size); IOLockLock(gCliLock);
+        }
+        quar_enqueue_locked(localDefer);
+    }
 }
 
 // (ABI 1.8) read-only views for the Metal nub gate (that source file is the only user). 0.0.627: Hello done on ANY open session (one with the switch OFF).
@@ -2295,7 +2335,8 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
     bool taken = false;
     Session *s = sess_lock(ref, false);
     const uint32_t gate = (s != nullptr && s->hello) ? gpu_gate(s) : kOk;   // The HUNG / poison gate with only the session lock held (a stall poll may run a recovery: never under gCliLock)
-    if (s != nullptr) IOLockLock(gCliLock);   // the page-table reserve is shared
+    bool cliLocked = s != nullptr;
+    if (cliLocked) IOLockLock(gCliLock);   // the page-table reserve is shared
     do {
         if (s == nullptr || !s->hello) { rc = kIOReturnNotReady; break; }   // closed while we waited for the lock
         if (!session_unchanged(seq0, s->id)) { rc = kIOReturnNotReady; break; }   // review item C: a different (or no) session now: these pages are the old client's
@@ -2333,13 +2374,17 @@ IOReturn n1c_bo_import_host(const N1cRef &ref, task_t task, uint64_t hostVa, uin
         if (mapped) {
             s->maps[slot] = VaEnt{ c.gpuStripped, size, 0, h, (uint32_t)flags };
             if (slot + 1u > s->mapsHi) s->mapsHi = slot + 1u;
+        }
+        out[0] = h; out[1] = size; out[2] = mapped ? va_canonicalize(c.gpuStripped) : 0ull; out[3] = N48N_PLACED_HOST_IMPORT;
+        IOLockUnlock(gCliLock); cliLocked = false;                // 0.1.176: flush outside gCliLock (matching n1c_gem_va) while holding s->lock
+        if (mapped) {
             amdgpu_hdp_flush(*gCtx->dev);
             const uint32_t f = sess_flush(s);               // synchronous: the mapping is complete on return
             if (f != kOk) rc = (IOReturn)f;                        // a hang was latched: the BO stays recorded (leaked at close)
         }
-        out[0] = h; out[1] = size; out[2] = mapped ? va_canonicalize(c.gpuStripped) : 0ull; out[3] = N48N_PLACED_HOST_IMPORT;
     } while (false);
-    if (s != nullptr) { IOLockUnlock(gCliLock); sess_unlock(s); }
+    if (cliLocked) IOLockUnlock(gCliLock);
+    if (s != nullptr) sess_unlock(s);
     if (!taken) {
         IOFree(pages, (vm_size_t)(pre.pages * sizeof(uint64_t)));
         md->complete(); md->release();                            // never mapped: safe even when HUNG

@@ -108,6 +108,20 @@ int main() {
         CHECK(w.submit(7, 10) != 0 && w.s[3].state == kParked && w.live() == 7 && w.used == 7);
         CHECK(w.submit(3, 10) == 0 || w.s[3].state == kActive);        // 3 comes back only by parking another idle one (none: all busy) -> waits out and fails
     }
+    // ---- 0.1.176: batched MES VMID 1..7 TLB mask + extended-slot close flush ----
+    {
+        CHECK(kMesVmidMask == 0xFEu);
+        CHECK(sess_tlb_mask(kNone, true, 8u) == (1u << 8));
+        CHECK(sess_tlb_mask(kFallback, true, 11u) == (1u << 11));
+        CHECK(sess_tlb_mask(kActive, false, 0xFFu) == 0xFEu);
+        CHECK(sess_tlb_mask(kParked, false, 0u) == 0xFEu);
+        CHECK(sess_tlb_mask(kRemoved, false, 0u) == 0xFEu);
+        CHECK(sess_tlb_mask(kActive, true, 9u) == (0xFEu | (1u << 9)));
+        CHECK(sess_tlb_mask(kNone, false, 0xFFu) == 0u);
+        CHECK(close_needs_mes_tlb_flush(true, false));
+        CHECK(!close_needs_mes_tlb_flush(true, true));
+        CHECK(!close_needs_mes_tlb_flush(false, false));
+    }
     std::printf("%s\n", fails ? "FAILED" : "ALL PASSED");
     return fails ? 1 : 0;
 }

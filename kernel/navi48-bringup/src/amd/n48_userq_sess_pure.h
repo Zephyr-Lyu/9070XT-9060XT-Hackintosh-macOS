@@ -195,6 +195,20 @@ constexpr bool close_frees(uint32_t st, bool ownIdle, bool removeAcked) {
 }
 // The DEAD-slot reclaim of 0.0.814 watches the kernel ring: it never applies to a slot whose session had a queue.
 constexpr bool reclaim_allowed(uint32_t st) { return !had_queue(st); }
+// 0.1.176: batched GFXHUB TLB invalidation bitmask for a session's address space and extended-slot close flush.
+// MES assigns user queues dynamically across VMIDs 1..7 (vmid_mask_gfxhub = 0xFE). Flushing 0xFE (plus 1 << ownVmid for static slots)
+// in one PER_VMID_INVALIDATE_REQ transaction avoids 7 serial ENG17 sleep polls under 99.9% GFX load, and running it on close after
+// REMOVE_QUEUE ensures extended slots (where sess_park is a no-op) leave no stale translations in VMIDs 1..7 when rootPa returns to gPtFree.
+constexpr uint32_t kMesVmidMask = 0xFEu;
+constexpr uint32_t sess_tlb_mask(uint32_t st, bool staticSlot, uint32_t ownVmid) {
+    return (had_queue(st) ? kMesVmidMask : 0u) | (staticSlot && ownVmid < 16u ? (1u << ownVmid) : 0u);
+}
+constexpr bool close_needs_mes_tlb_flush(bool uqHad, bool leak) { return uqHad && !leak; }
+static_assert(sess_tlb_mask(kNone, true, 8u) == 0x100u && sess_tlb_mask(kActive, false, 0xFFu) == 0xFEu &&
+              sess_tlb_mask(kRemoved, false, 0u) == 0xFEu && sess_tlb_mask(kParked, true, 9u) == 0x2FEu &&
+              sess_tlb_mask(kNone, false, 0xFFu) == 0u, "session TLB invalidation masks");
+static_assert(close_needs_mes_tlb_flush(true, false) && !close_needs_mes_tlb_flush(true, true) &&
+              !close_needs_mes_tlb_flush(false, false), "userq close flushes MES VMIDs 1..7 before freeing rootPa unless leaked");
 
 // ---- the session report: sess_flags bits ----
 constexpr uint64_t kFlagUserq = 0x1000ull, kFlagUserqGone = 0x2000ull, kFlagUserqParked = 0x4000ull;

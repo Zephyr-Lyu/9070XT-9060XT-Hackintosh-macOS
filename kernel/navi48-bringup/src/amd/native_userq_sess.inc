@@ -32,17 +32,17 @@ static void uq_diag(const char *tag, bool queues) {
     }
 }
 static uint32_t uq_flush_mes_vmids() {
-    for (uint32_t v = 1u; v <= 7u; v++) { const uint32_t f = flush_vmid(v); if (f != kOk) return f; }
-    return kOk;
+    return flush_vmid_mask(n48uqs::kMesVmidMask);
 }
 // The session's own VMID (a static slot). An extended slot has none: only the MES' VMIDs can hold its translations.
 static uint32_t uq_flush_own(const Session *s) {
     return n48native::g2::slot_static(s->slot) ? flush_vmid(s->vmid) : kOk;
 }
 // Every TLB flush for a SESSION's address space goes through here (it was flush_vmid(s->vmid) until 0.0.819).
+// 0.1.176: batched into a single PER_VMID_INVALIDATE_REQ bitmap write + ack poll so MES VMIDs 1..7 (and any static session VMID)
+// invalidate in one ENG17 transaction instead of 7..8 serial sleep polls under 99.9% GFX load.
 static uint32_t sess_flush(Session *s) {
-    if (n48uqs::had_queue(uq_state(s))) { const uint32_t f = uq_flush_mes_vmids(); if (f != kOk) return f; }
-    return uq_flush_own(s);
+    return flush_vmid_mask(n48uqs::sess_tlb_mask(uq_state(s), n48native::g2::slot_static(s->slot), s->vmid));
 }
 static inline void uq_note_progress(Session *s, uint64_t re, uint64_t now) {
     if (__atomic_load_n(&s->uqLastRetired, __ATOMIC_ACQUIRE) != re) {

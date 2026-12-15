@@ -376,6 +376,9 @@ kern_return_t gmc_hdp_flush(DeviceContext &dev);
 kern_return_t gmc_flush_gpu_tlb(DeviceContext &dev, const GMCContext &gmc,
                                 const HubContext &hub,
                                 uint32_t vmid, uint32_t flush_type);
+kern_return_t gmc_flush_gpu_tlb_mask(DeviceContext &dev, const GMCContext &gmc,
+                                     const HubContext &hub,
+                                     uint32_t vmid_mask, uint32_t flush_type);
 
 // (apple/gfx_tlb83.h) SWITCH 83, gmc_flush_gpu_tlb's ack wait. gTlb83On: the mode (OFF at boot;
 // written only by navi48_tlb83_switch, Navi48Bringup.cpp). gTlb83Lock: the LEAF lock taken around the request write and the ack
