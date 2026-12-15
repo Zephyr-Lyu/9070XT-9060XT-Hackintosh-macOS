@@ -150,6 +150,21 @@ constexpr bool link_owned(bool target, n48dpwant::Link link) {
 constexpr uint32_t kReplugLowTicks = 2u, kReplugHighTicks = 4u;
 enum class Replug : uint32_t { None = 0, Out = 1, Retrain = 2 };
 struct ReplugState { uint32_t low = 0u, high = 0u; bool out = false; };
+// Is the 4K engine currently scanning a high-refresh rate (eligible for same-connector HPD retrain)?
+// Generic dp4k mode checks LinkState::LiveHigh (raw value 1) so 120/144/160/165/170/240 Hz are all covered;
+// legacy mode keeps Live160 / Live144 / Live120 unchanged.
+constexpr bool high_rate_live(bool dp4k, uint32_t dp4kLinkStateRaw, n48dpwant::Link legacyLink) {
+    return dp4k ? (dp4kLinkStateRaw == 1u)
+                : (legacyLink == n48dpwant::Link::Live160 ||
+                   legacyLink == n48dpwant::Link::Live144 ||
+                   legacyLink == n48dpwant::Link::Live120);
+}
+// Watcher thread routing: on a single-display boot (secondUp == false), only HPD observation and main-display
+// high-rate replug retrain run; all second-display DP2 / HDMI / live-swap / main-move logic stays gated on secondUp.
+enum class WatchMode : uint32_t { Off = 0, Paused = 1, MainOnly = 2, Full = 3 };
+constexpr WatchMode watch_mode(bool devReady, bool paused, bool secondUp) {
+    return !devReady ? WatchMode::Off : paused ? WatchMode::Paused : secondUp ? WatchMode::Full : WatchMode::MainOnly;
+}
 constexpr Replug replug_tick(ReplugState &s, bool live, bool sense) {
     if (!live) { s.low = 0u; s.high = 0u; return Replug::None; }      // busy / returning: `out` is kept (the return it asked for is running)
     if (!s.out) {

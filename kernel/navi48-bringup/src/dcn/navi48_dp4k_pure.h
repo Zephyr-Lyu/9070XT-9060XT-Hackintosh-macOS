@@ -264,6 +264,7 @@ public:
         if (dead) return;
         redo = true; notReady = 0; gaveUp = false; nextAt = 0;
     }
+    bool retraining() const { return redo; }
     void resetWake() {
         if (dead) return;
         notReady = 0; gaveUp = false; nextAt = 0;

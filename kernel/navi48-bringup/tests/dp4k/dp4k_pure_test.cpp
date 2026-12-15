@@ -6,8 +6,12 @@
 #include <cstring>
 #include <cstdlib>
 #include "dcn/navi48_dp4k_pure.h"
+#include "dcn/navi48_dp2_engine_rows_pure.h"
 #include "amd/n48_portswap_pure.h"
 #include "../../../framebuffer/rdna4fb/src/dp4k_promote.hpp"
+#include <fstream>
+#include <sstream>
+#include <string>
 
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++fails; } } while (0)
@@ -255,6 +259,95 @@ int main() {
         CHECK(!n48dp4k::promote_gate_ok(true,  ~0ull, 0x02000000ull));
         CHECK(n48dp4k::promote_gate_ok(true,   0ull, 0x01FB4000ull)); // exact safe boundary
         CHECK(n48dp4k::promote_gate_ok(true,   0ull, 0x02000000ull)); // 32 MiB reserved base
+    }
+
+    // 7. Single-display dp4k 170 Hz hotplug recovery (monitor power-off/on -> Out -> Retrain -> op 7 -> op 6 -> 170 Hz;
+    //    bounded 30-retry 60 Hz fallback; watch_mode isolation; source pins).
+    {
+        // high_rate_live: dp4k uses LinkState::LiveHigh (1) even when legacy dpWantLink() returned Lost for 170 Hz!
+        const uint32_t kLiveHigh = static_cast<uint32_t>(n48dp4k::LinkState::LiveHigh);
+        const uint32_t kBoot60   = static_cast<uint32_t>(n48dp4k::LinkState::Boot60);
+        const uint32_t kRet60    = static_cast<uint32_t>(n48dp4k::LinkState::Returned60);
+        const uint32_t kBusy     = static_cast<uint32_t>(n48dp4k::LinkState::Busy);
+        const uint32_t kLost     = static_cast<uint32_t>(n48dp4k::LinkState::Lost);
+        CHECK(n48dpwant::link_of(2u, 6u, 0u, true, 170u) == n48dpwant::Link::Lost); // legacy link_of misses 170 Hz
+        CHECK(n48e2r::high_rate_live(true, kLiveHigh, n48dpwant::Link::Lost));      // dp4k catches 170 Hz!
+        CHECK(!n48e2r::high_rate_live(true, kBoot60, n48dpwant::Link::Live160));
+        CHECK(!n48e2r::high_rate_live(true, kRet60, n48dpwant::Link::Live160));
+        CHECK(!n48e2r::high_rate_live(true, kBusy, n48dpwant::Link::Live160));
+        CHECK(!n48e2r::high_rate_live(true, kLost, n48dpwant::Link::Live160));
+        CHECK(n48e2r::high_rate_live(false, kLost, n48dpwant::Link::Live160));
+        CHECK(n48e2r::high_rate_live(false, kLost, n48dpwant::Link::Live144));
+        CHECK(n48e2r::high_rate_live(false, kLost, n48dpwant::Link::Live120));
+        CHECK(!n48e2r::high_rate_live(false, kLiveHigh, n48dpwant::Link::Boot60));
+        CHECK(!n48e2r::high_rate_live(false, kLiveHigh, n48dpwant::Link::Lost));
+
+        // watch_mode routing: single-display (secondUp=false) runs MainOnly; S3 pause pauses; !devReady is Off.
+        CHECK(n48e2r::watch_mode(false, false, false) == n48e2r::WatchMode::Off);
+        CHECK(n48e2r::watch_mode(false, false, true)  == n48e2r::WatchMode::Off);
+        CHECK(n48e2r::watch_mode(true,  true,  false) == n48e2r::WatchMode::Paused);
+        CHECK(n48e2r::watch_mode(true,  true,  true)  == n48e2r::WatchMode::Paused);
+        CHECK(n48e2r::watch_mode(true,  false, false) == n48e2r::WatchMode::MainOnly);
+        CHECK(n48e2r::watch_mode(true,  false, true)  == n48e2r::WatchMode::Full);
+
+        // Full P275MV MAX 4K 170 Hz power-cycle sequence:
+        // HPD drops 2 ticks (1 s) -> Out; HPD rises 4 ticks (2 s) -> Retrain -> Return60 (op 7) -> RoundHigh (op 6) -> 170 Hz.
+        n48e2r::ReplugState rs{};
+        n48dp4k::Reconciler rec;
+        const uint64_t t0 = 1000000000ull, settled = t0 + n48mainrates::SettleNs;
+        const bool live170 = n48e2r::high_rate_live(true, kLiveHigh, n48dpwant::link_of(2u, 6u, 0u, true, 170u));
+        CHECK(live170);
+        CHECK(n48e2r::replug_tick(rs, live170, true) == n48e2r::Replug::None);
+        CHECK(n48e2r::replug_tick(rs, live170, false) == n48e2r::Replug::None);
+        CHECK(n48e2r::replug_tick(rs, live170, false) == n48e2r::Replug::Out);
+        CHECK(rs.out);
+        CHECK(n48e2r::replug_tick(rs, live170, true) == n48e2r::Replug::None);
+        CHECK(n48e2r::replug_tick(rs, live170, true) == n48e2r::Replug::None);
+        CHECK(n48e2r::replug_tick(rs, live170, true) == n48e2r::Replug::None);
+        CHECK(n48e2r::replug_tick(rs, live170, true) == n48e2r::Replug::Retrain);
+        CHECK(!rs.out);
+
+        // Reconciler handles retrain() -> Return60 (retraining()==true) -> Returned60 -> RoundHigh -> LiveHigh 170 Hz.
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::LiveHigh, 4u, settled) == n48dp4k::Act::None);
+        rec.retrain();
+        CHECK(rec.retraining());
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::LiveHigh, 4u, settled) == n48dp4k::Act::Return60);
+        rec.result(n48dp4k::Act::Return60, 0u, settled);
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::Returned60, 1u, settled) == n48dp4k::Act::RoundHigh);
+        CHECK(!rec.retraining());
+        rec.result(n48dp4k::Act::RoundHigh, 0u, settled);
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::LiveHigh, 4u, settled) == n48dp4k::Act::None);
+
+        // Bounded retry + safe 60 Hz fallback if op 6 keeps refusing after retrain:
+        rec.retrain();
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::LiveHigh, 4u, settled) == n48dp4k::Act::Return60);
+        rec.result(n48dp4k::Act::Return60, 0u, settled);
+        uint64_t now = settled;
+        for (uint32_t k = 0; k < 30u; ++k) {
+            CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::Returned60, 1u, now) == n48dp4k::Act::RoundHigh);
+            rec.result(n48dp4k::Act::RoundHigh, 2u, now);
+            now += n48mainrates::RetryNs;
+        }
+        CHECK(rec.dropped() && !rec.ended());
+        CHECK(rec.decide(4u, 1u, t0, n48dp4k::LinkState::Returned60, 1u, now + n48mainrates::RetryNs) == n48dp4k::Act::None);
+
+        // Source pins for wiring in navi48_dp_want_runtime.inc and navi48_dp2_hotplug.inc.
+        auto slurp = [](const char *p) {
+            std::ifstream in(p);
+            std::ostringstream ss;
+            if (in) ss << in.rdbuf();
+            return ss.str();
+        };
+        const std::string wantSrc = slurp("src/dcn/navi48_dp_want_runtime.inc");
+        const std::string hpSrc   = slurp("src/dcn/navi48_dp2_hotplug.inc");
+        CHECK(!wantSrc.empty() && !hpSrc.empty());
+        CHECK(wantSrc.find("dp2HotplugStart();") != std::string::npos);
+        CHECK(wantSrc.find("coldSinkWake(wnote,sizeof wnote)") != std::string::npos);
+        CHECK(wantSrc.find("dpWantNoSinkWaiting()") != std::string::npos);
+        CHECK(hpSrc.find("n48e2r::watch_mode(") != std::string::npos);
+        CHECK(hpSrc.find("n48e2r::WatchMode::MainOnly") != std::string::npos);
+        CHECK(hpSrc.find("n48e2r::high_rate_live(dp4kActive()") != std::string::npos);
+        CHECK(hpSrc.find("dpWantNoSinkWaiting()") != std::string::npos);
     }
 
     std::printf("dp4k_pure_test: %s\n", fails ? "FAILED" : "ok");

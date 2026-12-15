@@ -143,8 +143,9 @@ static bool dpWantQuery(n48dpwant::Want*out){
  if(fb)fb->release();return ok;
 }
 static volatile uint32_t gDpWantRetrain=0;   // set by the hot-plug watcher (another thread), taken by the want tick
-static uint32_t gDpWantNoSink=0;             // the want tick's own: "not started, no monitor" was logged for this episode
+static volatile uint32_t gDpWantNoSink=0;    // the want tick's own: "not started, no monitor" was logged for this episode
 bool dpEngineSinkAbsent();                   // defined after the second link's watcher (navi48_dcn.cpp): a VALID read says "no sink"
+bool dpWantNoSinkWaiting(){return __atomic_load_n(&gDpWantNoSink,__ATOMIC_ACQUIRE)!=0u;}
 void dpWantRetrain(){__atomic_store_n(&gDpWantRetrain,1u,__ATOMIC_RELEASE);}
 // 10 Dec 2026 (the main display's move to another connector, navi48_mainmove.inc): while a move's trace is open, the return and the round
 // that follow it are written to the same NVRAM trace BEFORE each starts and after it ends, so a freeze inside one of them names it.
@@ -413,11 +414,12 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
    if(__atomic_exchange_n(&gDpWantRetrain,0u,__ATOMIC_ACQ_REL)){gDp4k->reconciler.retrain();N48LOG("DP4K want: cable back at high rate, retraining via 60 Hz");}
    auto act=gDp4k->reconciler.decide(wantId,changes,changedAtNs,link,dp4kLiveRateId(),::now_ns());
    if(act!=n48dp4k::Act::None&&dpEngineSinkAbsent()){
-    if(!gDpWantNoSink){gDpWantNoSink=1u;N48LOG("DP4K want: mode %u not started, no monitor on connector",wantId);}
+    if(!__atomic_exchange_n(&gDpWantNoSink,1u,__ATOMIC_ACQ_REL))N48LOG("DP4K want: mode %u not started, no monitor on connector",wantId);
     act=n48dp4k::Act::None;
-   }else if(act!=n48dp4k::Act::None)gDpWantNoSink=0u;
+   }else if(act!=n48dp4k::Act::None)__atomic_store_n(&gDpWantNoSink,0u,__ATOMIC_RELEASE);
    if(act!=n48dp4k::Act::None){
     const bool back=act==n48dp4k::Act::Return60;
+    const bool wasRetrain=back&&gDp4k->reconciler.retraining();
     const uint32_t liveNow=__atomic_load_n(&gDpLiveHz,__ATOMIC_ACQUIRE);
     const uint32_t targetHz=(!back&&wantRow)?wantRow->hz:(liveNow?liveNow:160u);
     N48LOG("DP4K want: macOS selected mode %u (%u Hz, change %u): starting %s",wantId,wantRow?wantRow->hz:60u,changes,back?"return to 60 Hz (op 7)":"rate round (op 6)");
@@ -427,6 +429,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
      vcnDisplayYield(true);yielded=true;
      unsigned waited=0u;while(n48vcnrt::powerReserved()&&waited<3000u){IOSleep(10);waited+=10u;}
     }
+    if(wasRetrain&&!dp2EngineTarget()){char wnote[200];(void)coldSinkWake(wnote,sizeof wnote);}
     Navi48Dp160TrialReport out{};
     if(back)__atomic_fetch_add(&gDpHpdGrace,1u,__ATOMIC_ACQ_REL);
     const uint32_t bad=dp160TrialRate(back?7u:6u,back?NAVI48_DP160_RETURN_MAGIC:NAVI48_DP160_LIVE_MAGIC,targetHz,&out);
@@ -461,9 +464,9 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
   // is on another connector now). A return or a round without a monitor fails at its link training and ends the transitions of the boot.
   // Nothing is counted: the same decision is taken again at the next tick; the watcher asks for the retrain when the cable is back.
   if(act!=n48dpwant::Act::None&&dpEngineSinkAbsent()){
-   if(!gDpWantNoSink){gDpWantNoSink=1u;N48LOG("DP want: macOS selected %u mHz, link %s: NOT started, the engine's connector has no monitor (asked again when it has one)",w.milliHz,dpWantLinkName(link));}
+   if(!__atomic_exchange_n(&gDpWantNoSink,1u,__ATOMIC_ACQ_REL))N48LOG("DP want: macOS selected %u mHz, link %s: NOT started, the engine's connector has no monitor (asked again when it has one)",w.milliHz,dpWantLinkName(link));
    act=n48dpwant::Act::None;
-  }else if(act!=n48dpwant::Act::None)gDpWantNoSink=0u;
+  }else if(act!=n48dpwant::Act::None)__atomic_store_n(&gDpWantNoSink,0u,__ATOMIC_RELEASE);
   if(!__atomic_exchange_n(&gDpWantLogged,1u,__ATOMIC_ACQ_REL))
    N48LOG("DP want: active (macOS selects the rate): wanted %u mHz, link %s",w.milliHz,dpWantLinkName(link));
   if(act!=n48dpwant::Act::None){
@@ -540,6 +543,7 @@ void dpWantBootArm(uint32_t displays){
  __atomic_store_n(&gDpBootArmed,1u,__ATOMIC_RELEASE);
  N48LOG("boot rates: armed (the driver starts the first transition itself when macOS wants a high rate and the plan is ready)");
  dpWantArm();
+ dp2HotplugStart();
 }
 // 0.1.31 (S3 resume). dpWantS3Hold: the reconciler and the HDR tick stand still (a running tick finishes by itself).
 // dpS3Return60: before the video memory is saved, a live high-rate pair goes back to the firmware's 60 Hz layout through the ordinary
