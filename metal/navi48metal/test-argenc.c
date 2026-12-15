@@ -86,17 +86,17 @@ int main(int argc, char **argv) {
           n48ae_parse(ws, "cyc", 0, &lay) == 0 && !strcmp(ws->reason, "nested argument struct depth limit"));
     free(ws);
 
-    // 4. WebGPU / ICB descriptor-driven layout via upstream n48ae_layout_descs (including MTLDataTypeIndirectCommandBuffer = 80)
+    // 4. WebGPU descriptor-driven layout via upstream n48ae_layout_descs
     const n48ae_desc descs[] = {
         { .index = 0, .count = 0, .data_type = 60, .block_align = 0, .access = N48AE_READ_WRITE, .texture = N48AE_TEX_NONE }, // Pointer
         { .index = 1, .count = 2, .data_type = 58, .block_align = 0, .access = N48AE_READ,       .texture = N48AE_TEX_2D },   // Texture2D[2]
-        { .index = 3, .count = 0, .data_type = 80, .block_align = 0, .access = N48AE_READ,       .texture = N48AE_TEX_NONE }, // IndirectCommandBuffer
+        { .index = 3, .count = 0, .data_type = 59, .block_align = 0, .access = N48AE_READ,       .texture = N48AE_TEX_NONE }, // Sampler
     };
     n48ae_layout dlay; const char *why = NULL;
-    CHECK("n48ae_layout_descs accepts Pointer + Texture2D[2] + ICB handle (type 80)",
+    CHECK("n48ae_layout_descs accepts Pointer + Texture2D[2] + Sampler",
           n48ae_layout_descs(descs, sizeof descs / sizeof descs[0], &dlay, &why) == 1 &&
           dlay.count == 3 && dlay.alignment == 8 && dlay.length == 32 &&
-          dlay.members[2].kind == N48AE_OTHER && dlay.members[2].offset == 24);
+          dlay.members[2].kind == N48AE_SAMPLER && dlay.members[2].offset == 24);
 
     // 5. Bundle source pins for WebGPU device methods
     char *src = n48_bundle_source(dir);

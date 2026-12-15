@@ -306,7 +306,6 @@ static inline int n48ae_dtype(uint32_t t,enum n48ae_kind *kind,uint32_t *size,ui
     if(t==58) { *kind=N48AE_TEXTURE; *size=*align=8; return 1; }   /* MTLDataTypeTexture */
     if(t==59) { *kind=N48AE_SAMPLER; *size=*align=8; return 1; }   /* MTLDataTypeSampler */
     if(t==60) { *kind=N48AE_BUFFER; *size=*align=8; return 1; }    /* MTLDataTypePointer */
-    if(t==78 || t==79 || t==80 || (t>=115 && t<=118) || t==139 || t==140) { *kind=N48AE_OTHER; *size=*align=8; return 1; } /* pipeline/ICB/function-table/AS/DSS/tensor handles */
     uint32_t base=0, n=0, cols=1;
     if(t>=3 && t<=6) { base=4; n=t-2; }                            /* Float .. Float4 */
     else if(t>=7 && t<=15) { base=4; cols=2+(t-7)/3; n=2+(t-7)%3; }/* Float2x2 .. Float4x4: cols x float<rows> */
