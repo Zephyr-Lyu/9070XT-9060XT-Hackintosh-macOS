@@ -299,6 +299,12 @@ int main(int argc, char **argv) {
         CHECK("prepare: creates parent and key dir (0700)", n48x_prepare_dirs(par, k1, "1111111111111111") == 0 && ({ struct stat st; stat(k1, &st); (st.st_mode & 0777) == 0700; }));
         char f[1200]; snprintf(f, sizeof f, "%s/%s.spv", k1, SHA_A); touch_file(f, "old");
         CHECK("prepare: a new key removes the old key directory with its files", n48x_prepare_dirs(par, k2, "2222222222222222") == 0 && !n48x_exists(k1) && n48x_exists(k2));
+        // An already-running process (e.g. V2Mac / BetterDisplay) still latched to k1 must recover k1 (0700) on ENOENT instead of failing with code 7:
+        CHECK("hot-deploy recovery: live process latched to pruned k1 recreates k1 (0700) on marker_create + write_atomic",
+              n48x_marker_create(k1, SHA_A) == 0 && n48x_write_atomic(f, "recovered", 9) == 0 &&
+              ({ struct stat st; lstat(k1, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700; }));
+        n48x_marker_remove(k1, SHA_A);
+        (void)n48x_remove_old_keys(par, "2222222222222222");
         snprintf(f, sizeof f, "%s/%s.spv", k2, SHA_A); touch_file(f, "current");
         CHECK("prepare: the current key's files survive a second prepare", n48x_prepare_dirs(par, k2, "2222222222222222") == 0 && n48x_exists(f));
         // a symlink planted as an old key, pointing at a directory with a file: never followed

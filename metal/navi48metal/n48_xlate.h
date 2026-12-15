@@ -350,10 +350,14 @@ static inline int n48x_probe(const char *dir, const char *sha) {
     return plan;
 }
 // Creates <sha>.inflight with O_EXCL (mode 0600) holding the pid. 0 = created, 1 = already exists, -1 = error.
+// If a newer sibling process rotated the shared parent cache directory via n48x_remove_old_keys while this process was already running,
+// re-create our own key directory (0700, lstat-checked) on ENOENT instead of stranding new shaders on code 7 / FALLBACK magenta.
 static inline int n48x_marker_create(const char *dir, const char *sha) {
     char infl[N48X_PATH_MAX];
     if (!n48x_file_path(infl, sizeof infl, dir, sha, N48X_EXT_INFLIGHT)) return -1;
-    const int fd = open(infl, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    int fd = open(infl, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0 && errno == ENOENT && n48x_mkdir_checked(dir) == 0)
+        fd = open(infl, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) return errno == EEXIST ? 1 : -1;
     char b[32]; const int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
     const ssize_t w = write(fd, b, (size_t)n);
@@ -536,7 +540,14 @@ static inline int n48x_spawn(pthread_t *t, void *(*fn)(void *), void *arg, size_
 static inline int n48x_write_atomic(const char *path, const void *data, size_t n) {
     char tmp[N48X_PATH_MAX + 32];
     if (snprintf(tmp, sizeof tmp, "%s.tmp%d", path, (int)getpid()) >= (int)sizeof tmp) return -1;
-    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (fd < 0 && errno == ENOENT) {
+        const char *sl = strrchr(path, '/');
+        if (sl && sl > path && (size_t)(sl - path) < N48X_PATH_MAX) {
+            char pdir[N48X_PATH_MAX]; memcpy(pdir, path, (size_t)(sl - path)); pdir[sl - path] = 0;
+            if (n48x_mkdir_checked(pdir) == 0) fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+        }
+    }
     if (fd < 0) return -1;
     const char *p = (const char *)data; size_t left = n; int ok = 1;
     while (left) { const ssize_t w = write(fd, p, left); if (w <= 0) { ok = 0; break; } p += w; left -= (size_t)w; }
