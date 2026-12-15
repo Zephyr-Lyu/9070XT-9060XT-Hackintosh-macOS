@@ -4,6 +4,8 @@
 //
 #include "Navi48Internal.h"
 
+n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;
+
 static struct {
     pthread_mutex_t mu;
     int gateDone, killed, envDirty;       // read once per process (never in WindowServer)
@@ -11,6 +13,7 @@ static struct {
     char dir[N48X_PATH_MAX];
     NSString *dirNS;
     int engineInit; n48x_engine eng; n48g_sync sw;
+    int rqInit; n48x_rq rq;
     int sandboxedDone, sandboxed;
 } N48XL = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static NSMutableSet<NSString *> *n48x_logged, *n48x_touched, *n48x_timedout;   // guarded by N48XL.mu
@@ -155,13 +158,15 @@ N48LinkCtx *n48_lk_for(id fn) { if (!fn) return nil; for (int i = 0; i < 3; i++)
 BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     NSString *dir = n48x_user_dir(); if (!dir) return NO;
     SEL sel = NSSelectorFromString(@"bitcodeData");
-    NSData *bc = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    NSData *bcRaw = (fn && [fn respondsToSelector:sel]) ? ((NSData *(*)(id, SEL))objc_msgSend)(fn, sel) : nil;
+    NSData *bc = [bcRaw copy];
     if (!bc.length) return NO;
+    const uint32_t sampleCount = n48_tl_rsc;
     NSString *sha = n48_rsc_key(n48_sha256hex(bc), bc);   // The rsc-specific key when the function asks for the sample count
     uint32_t rsc = (n48_tl_rsc && n48_needs_rsc(bc)) ? n48_tl_rsc : 0;
     N48LinkCtx *lk = n48_lk_for(fn);   // build 18 (P3): a linked stage is translated with its dependencies and cached under the linked key
     if (lk) { sha = lk->lsha; rsc = 0; }
-    NSString *name = [fn respondsToSelector:@selector(name)] ? [fn name] : @"";
+    NSString *name = [fn respondsToSelector:@selector(name)] ? ([fn name] ?: @"") : @"";
     char spvp[N48X_PATH_MAX]; struct stat sb;
     if (n48x_dir_is_mem(dir)) { char nm[N48XM_NAME_MAX]; if (n48xm_name(nm, sizeof nm, sha.UTF8String, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), nm)) return YES; }
     else
@@ -172,6 +177,7 @@ BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
         n48x_engine_init(&N48XL.eng, NULL, NULL, rl, n48x_xlib_path().fileSystemRepresentation, N48X_WORKER_STACK);
         N48XL.engineInit = 1;
     }
+    if (!N48XL.rqInit) { n48x_rq_init(&N48XL.rq); N48XL.rqInit = 1; }
     const int allowed = n48g_sync_allowed(&N48XL.sw) && ![n48x_timedout containsObject:sha];
     pthread_mutex_unlock(&N48XL.mu);
     const uint64_t now = n48_now();
@@ -179,18 +185,24 @@ BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     if (waitMs > N48G_SYNC_WAIT_MS) waitMs = N48G_SYNC_WAIT_MS;
     char err[256]; const uint64_t t0 = n48_now();
     int rc;
+    NSUInteger nd = 0; n48x_ldep *ld = NULL;
     if (lk) {
-        const NSUInteger nd = lk->deps.count; n48x_ldep *ld = (n48x_ldep *)calloc(nd ? nd : 1, sizeof *ld);
+        nd = lk->deps.count; ld = (n48x_ldep *)calloc(nd ? nd : 1, sizeof *ld);
         for (NSUInteger i = 0; i < nd && ld; i++) { NSDictionary *dd = lk->deps[i]; ld[i].symbol = [dd[@"name"] UTF8String]; ld[i].air = (const uint8_t *)[dd[@"bc"] bytes]; ld[i].airLen = [dd[@"bc"] length]; }
         rc = ld ? n48x_engine_run_linked(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, ld, nd, waitMs, err, sizeof err) : N48X_E_IO;
-        free(ld);
     } else
     rc = n48x_engine_run_linked_rsc(&N48XL.eng, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, bc.bytes, bc.length, NULL, 0, rsc, waitMs, err, sizeof err);
+    if (rc == N48X_E_SKIP_BACKOFF || rc == N48X_E_SKIP_LIVE || rc == N48X_E_TIMEOUT) {
+        // Snapshot all immutable translation inputs (versionDir, finalKeySha, funcName, stage, sampleCount, rsc, immutableAirData, linkedDeps)
+        // deduplicated per <sha>, covering both direct backoff/live skip and caller-timeout followed by worker backoff.
+        (void)n48x_rq_record(&N48XL.rq, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, role, sampleCount, rsc, bc.bytes, bc.length, lk ? ld : NULL, lk ? nd : 0);
+    }
+    free(ld);
     const double ms = (double)(n48_now() - t0) / 1e6;
     // M64 (reviewer): with /private/tmp/n48m-xdump present a FAILED in-process translation leaves its exact inputs next to the cache
     // (<cache>/failed-inputs/<key>.<role>.entry.<name>.bc and, for a linked stage, .dep<i>.<symbol>.bc: raw AIR bitcode), so that the
     // failure can be reproduced on the host. Nothing is written without the switch file.
-    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && n48rf_on("/private/tmp/n48m-xdump")) {   // root-made file only
+    if (rc != N48X_OK && rc != N48X_E_TIMEOUT && rc != N48X_E_SKIP_BACKOFF && rc != N48X_E_SKIP_LIVE && n48rf_on("/private/tmp/n48m-xdump")) {   // root-made file only
         NSString *fd_ = [dir stringByAppendingPathComponent:@"failed-inputs"];
         [[NSFileManager defaultManager] createDirectoryAtPath:fd_ withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *(^safe_)(NSString *) = ^NSString *(NSString *n) { NSMutableString *m = [NSMutableString string];
@@ -212,6 +224,7 @@ BOOL n48x_translate_fn(id fn, const char *role, uint64_t deadlineNs) {
     if (rc == N48X_OK) N48LOG("inproc OK %s '%s' %s: translated in %.0f ms", role, name.UTF8String, sha.UTF8String, ms);
     else if (rc == N48X_E_TIMEOUT) N48LOG("inproc TIMEOUT %s '%s' %s: not ready within %d ms (strike %d of %d%s); the fallback is used and the hot-swap installs the result%s", role, name.UTF8String, sha.UTF8String, waitMs, strikes, N48G_SYNC_STRIKES,
                                           strikes >= N48G_SYNC_STRIKES ? ", waiting is now OFF for this process" : "", waitMs == 0 ? " (not waiting)" : "");
+    else if (rc == N48X_E_SKIP_BACKOFF) { if (firstLog) N48LOG("inproc BACKOFF %s '%s' %s: %s; fallback registered for background hot-swap recovery", role, name.UTF8String, sha.UTF8String, err); }
     else if (firstLog) N48LOG("inproc FAIL %s '%s' %s: code %d: %s", role, name.UTF8String, sha.UTF8String, rc, err);
     return rc == N48X_OK;
 }
@@ -244,7 +257,7 @@ static NSArray<NSDictionary *> *n48x_link_collect(id linked, NSString **why) {
         if (prev) { if ([prev isEqualToString:sha]) continue; if (why) *why = [NSString stringWithFormat:@"the name '%@' is linked to two different functions", nm]; return nil; }
         byName[nm] = sha; total += bc.length;
         if (out.count >= N48X_MAX_DEPS || total > N48X_MAX_DEP_AIR || !n48x_air_size_ok(bc.length)) { if (why) *why = @"too many linked functions or too much bitcode"; return nil; }
-        [out addObject:@{ @"name": nm, @"bc": bc, @"sha": sha }];
+        [out addObject:@{ @"name": [nm copy], @"bc": [bc copy], @"sha": sha }];
     }
     return out;
 }
@@ -777,7 +790,7 @@ VkBlendOp n48_bo(MTLBlendOperation o, BOOL *bad) {
         case MTLBlendOperationReverseSubtract: return VK_BLEND_OP_REVERSE_SUBTRACT; case MTLBlendOperationMin: return VK_BLEND_OP_MIN;
         case MTLBlendOperationMax: return VK_BLEND_OP_MAX; default: *bad = YES; return VK_BLEND_OP_ADD; }
 }
-@implementation N48HSEntry @end
+@implementation N48HSEntry { @public uint32_t savedRsc; int rqBound; } @end
 static NSMutableArray<N48HSEntry *> *n48hs_reg;
 static NSLock *n48hs_lock;
 static dispatch_queue_t n48hs_q;
@@ -810,21 +823,56 @@ static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {
     return o;
 }
 static void n48hs_drop(N48HSEntry *e) {
-    [n48hs_lock lock]; [n48hs_reg removeObjectIdenticalTo:e];
+    BOOL removed = NO;
+    [n48hs_lock lock];
+    const NSUInteger ix = [n48hs_reg indexOfObjectIdenticalTo:e];
+    if (ix != NSNotFound) { [n48hs_reg removeObjectAtIndex:ix]; removed = YES; }
     if (!n48hs_reg.count && n48hs_timer) { dispatch_source_cancel(n48hs_timer); n48hs_timer = nil; }
     [n48hs_lock unlock];
+    if (removed && e->rqBound) {
+        for (NSString *s in e->shas) n48x_rq_watch_drop(&N48XL.rq, s.UTF8String);
+    }
 }
 static void n48hs_tick_all(void) {
     @autoreleasepool {
+        int haveRq = 0;
+        NSString *udir = n48x_active() ? n48x_user_dir() : nil;
+        if (udir) {
+            pthread_mutex_lock(&N48XL.mu);
+            haveRq = (N48XL.engineInit && N48XL.rqInit);
+            pthread_mutex_unlock(&N48XL.mu);
+            if (haveRq) (void)n48x_rq_tick(&N48XL.rq, &N48XL.eng);
+        }
         [n48hs_lock lock]; NSArray<N48HSEntry *> *snap = [n48hs_reg copy]; [n48hs_lock unlock];
         for (N48HSEntry *e in snap) {
             id o = e->obj;
             if (!o || e->st.st == N48HS_SWAPPED || e->st.st == N48HS_GAVEUP) { n48hs_drop(e); continue; }
             n48hs_key_obs cur[N48HS_MAXKEY] = {{{0},{0}}};
-            for (int k = 0; k < e->st.nkeys; k++) { cur[k].spv = n48hs_stat(e->shas[(NSUInteger)k], ".spv", YES); cur[k].meta = n48hs_stat(e->shas[(NSUInteger)k], ".meta.json", NO); }
+            BOOL terminalMiss = NO; int termTries = 0; NSString *termSha = nil;
+            for (int k = 0; k < e->st.nkeys; k++) {
+                NSString *sk = e->shas[(NSUInteger)k];
+                cur[k].spv = n48hs_stat(sk, ".spv", YES);
+                cur[k].meta = n48hs_stat(sk, ".meta.json", NO);
+                if (!cur[k].spv.present && haveRq && udir &&
+                    !n48x_engine_has_job(&N48XL.eng, udir.fileSystemRepresentation, sk.UTF8String) &&
+                    n48x_rq_status(&N48XL.rq, udir.fileSystemRepresentation, sk.UTF8String, &termTries) == -1 &&
+                    !n48hs_stat(sk, ".spv", YES).present) {
+                    terminalMiss = YES;
+                    termSha = sk;
+                }
+            }
+            if (terminalMiss) {
+                e->st.st = N48HS_GAVEUP;
+                N48LOG("HOT-SWAP %s: GAVE UP waiting for %s after %d recovery attempt(s) (the fallback stays)", e->name.UTF8String, termSha.UTF8String, termTries);
+                n48hs_drop(e);
+                continue;
+            }
             if (n48hs_tick(&e->st, n48hs_wall_ns(), cur) != N48HS_BUILD) continue;
             N48LOG("HOT-SWAP %s: spvcache complete and stable (attempt %d), building the real pipeline off the render thread", e->name.UTF8String, e->st.attempts);
-            uint64_t t0 = n48_now(); BOOL ok = e->build(o); double ms = (double)(n48_now() - t0) / 1e6;
+            uint64_t t0 = n48_now();
+            BOOL ok;
+            { N48_RSC_SCOPE(e->savedRsc); ok = e->build(o); }
+            double ms = (double)(n48_now() - t0) / 1e6;
             if (n48hs_build_done(&e->st, ok, n48hs_wall_ns())) { N48LOG("HOT-SWAP %s: fallback -> real (built in %.3f ms)", e->name.UTF8String, ms); n48hs_drop(e); }
             else if (e->st.st == N48HS_GAVEUP) { N48LOG("HOT-SWAP %s: GAVE UP after %d failed builds (the fallback stays)", e->name.UTF8String, e->st.attempts); n48hs_drop(e); }
             else N48LOG("HOT-SWAP %s: build failed (attempt %d), will retry", e->name.UTF8String, e->st.attempts);
@@ -837,7 +885,15 @@ void n48hs_register(id obj, NSArray<NSString *> *shas, BOOL metaRequired, NSStri
     static dispatch_once_t once;
     dispatch_once(&once, ^{ n48hs_lock = [NSLock new]; n48hs_reg = [NSMutableArray array]; n48hs_q = dispatch_queue_create("navi48.hotswap", DISPATCH_QUEUE_SERIAL); });
     N48HSEntry *e = [N48HSEntry new]; e->obj = obj; e->shas = [shas copy]; e->name = [name copy]; e->build = [build copy];
+    e->savedRsc = n48_tl_rsc;
     n48hs_init(&e->st, (int)shas.count, metaRequired ? 1 : 0);
+    if (n48x_active()) {
+        pthread_mutex_lock(&N48XL.mu);
+        if (!N48XL.rqInit) { n48x_rq_init(&N48XL.rq); N48XL.rqInit = 1; }
+        pthread_mutex_unlock(&N48XL.mu);
+        for (NSString *s in e->shas) n48x_rq_watch_add(&N48XL.rq, s.UTF8String);
+        e->rqBound = 1;
+    }
     [n48hs_lock lock];
     [n48hs_reg addObject:e];
     if (!n48hs_timer) {

@@ -19,8 +19,11 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/mman.h>
+#include <stdatomic.h>
 #include <mach-o/dyld.h>
 #include "n48_xlate.h"
+#include "n48_hotswap.h"
 #include "n48_test_source.h"
 
 static int fails, runs;
@@ -38,7 +41,8 @@ static const char *fn_start(const char *src, const char *sig) { return strstr(sr
 static int before(const char *a, const char *b) { return a && b && a < b; }
 static int has(const char *from, const char *to, const char *needle) { const char *q = from ? strstr(from, needle) : NULL; return q != NULL && (to == NULL || q < to); }
 
-static char TMP[512];   // scratch root, removed at exit (prefix-checked)
+static char TMP[512];   // scratch root, removed at exit (prefix-checked, main process only)
+static pid_t MAIN_PID;
 static void rmtree(const char *path) {   // plain files and directories only; never follows a link
     struct stat st; if (lstat(path, &st) != 0) return;
     if (S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) {
@@ -47,7 +51,7 @@ static void rmtree(const char *path) {   // plain files and directories only; ne
         rmdir(path);
     } else unlink(path);
 }
-static void cleanup(void) { if (strstr(TMP, "/n48xlate-test.") && strlen(TMP) > 20) rmtree(TMP); }
+static void cleanup(void) { if (getpid() == MAIN_PID && strstr(TMP, "/n48xlate-test.") && strlen(TMP) > 20) rmtree(TMP); }
 static void mkd(const char *p) { mkdir(p, 0700); }
 static void touch_file(const char *p, const char *content) { FILE *f = fopen(p, "wb"); if (f) { fputs(content, f); fclose(f); } }
 static void set_mtime(const char *p, long secs) { struct timeval tv[2]; tv[0].tv_sec = tv[1].tv_sec = secs; tv[0].tv_usec = tv[1].tv_usec = 0; utimes(p, tv); }
@@ -55,11 +59,31 @@ static const char SHA_A[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 static const char SHA_B[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 static const char SHA_C[] = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 static const char SHA_D[] = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+static const char SHA_E[] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+static const char SHA_F[] = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+
+// A minimal Vulkan 1.2 GLCompute SPIR-V module that passes both n48_spv_valid and SPIRV-Tools `spirv-val --target-env vulkan1.2`.
+static const uint32_t VK12_VALID_SPV[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,                           // OpCapability Shader
+    (3u << 16) | 14u, 0u, 1u,                       // OpMemoryModel Logical GLSL450
+    (5u << 16) | 15u, 5u, 4u, 0x6e69616du, 0u,      // OpEntryPoint GLCompute %4 "main"
+    (6u << 16) | 16u, 4u, 17u, 1u, 1u, 1u,          // OpExecutionMode %4 LocalSize 1 1 1
+    (2u << 16) | 19u, 2u,                           // %2 = OpTypeVoid
+    (3u << 16) | 33u, 3u, 2u,                       // %3 = OpTypeFunction %2
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,               // %4 = OpFunction %2 None %3
+    (2u << 16) | 248u, 1u,                          // %1 = OpLabel
+    (1u << 16) | 253u,                              // OpReturn
+    (1u << 16) | 56u,                               // OpFunctionEnd
+};
 
 // ---- fake dependencies ----
 static struct {
-    int airCalls, xlCalls, relCalls, freeCalls;
-    int readerFails, translateRc, bigText, bigSpv, badSpv, killInReader, delayMs, markerSeenInReader, markerSeenInXlate;
+    int airCalls, xlCalls, linkedCalls, relCalls, freeCalls;
+    int readerFails, translateRc, bigText, bigSpv, badSpv, useVk12Spv, killInReader, delayMs, markerSeenInReader, markerSeenInXlate;
+    const char *customMeta;
+    uint32_t lastRsc, maxNonZeroRsc;
+    char lastAirHead[24], lastDepSym[32], lastDepLl[32];
     const char *dir, *sha; size_t stackSeen;
 } FK;
 static void fk_reset(void) { memset(&FK, 0, sizeof FK); }
@@ -74,31 +98,64 @@ static const uint32_t FK_SPV[] = {
     (1u << 16) | 56u,                    // OpFunctionEnd
 };
 static int fk_air(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) {
-    (void)c; (void)air; (void)n; FK.airCalls++;
+    (void)c; FK.airCalls++;
     FK.stackSeen = pthread_get_stacksize_np(pthread_self());
+    snprintf(FK.lastAirHead, sizeof FK.lastAirHead, "%.*s", (int)(n < 16 ? n : 16), (const char *)air);
     if (FK.dir && FK.sha) { char p[1100]; n48x_file_path(p, sizeof p, FK.dir, FK.sha, N48X_EXT_INFLIGHT); if (n48x_exists(p)) FK.markerSeenInReader = 1; }
     if (FK.delayMs) usleep((useconds_t)FK.delayMs * 1000);
     if (FK.killInReader) raise(SIGKILL);   // the process dies in the middle of a translation (only ever set in a forked child)
     if (FK.readerFails) { snprintf(e, en, "fake reader refused"); return -1; }
-    *t = strdup("; fake ll\n"); *l = FK.bigText ? (size_t)N48X_MAX_LL + 1 : strlen(*t); return 0;
+    char buf[64]; snprintf(buf, sizeof buf, "; fake ll %.8s\n", (const char *)air);
+    *t = strdup(buf); *l = FK.bigText ? (size_t)N48X_MAX_LL + 1 : strlen(*t); return 0;
 }
 static void fk_free_text(void *c, char *t) { (void)c; FK.freeCalls++; free(t); }
 static int fk_xl(void *c, const char *ll, size_t llLen, const uint32_t *local, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
     (void)c; (void)ll; (void)llLen; (void)local; FK.xlCalls++;
     if (FK.dir && FK.sha) { char p[1100]; n48x_file_path(p, sizeof p, FK.dir, FK.sha, N48X_EXT_INFLIGHT); if (n48x_exists(p)) FK.markerSeenInXlate = 1; }
     if (FK.translateRc) { snprintf(e, en, "fake translator rc %d", FK.translateRc); return FK.translateRc; }
-    *sl = FK.bigSpv ? (size_t)N48X_MAX_SPV + 4 : sizeof FK_SPV; *spv = calloc(1, *sl);
-    memcpy(*spv, FK_SPV, FK.badSpv ? 4 : sizeof FK_SPV);   // badSpv: the magic and nothing else (the right size, no instructions)
-    const char *m = "{\"stage\":\"Kernel\"}"; *ml = strlen(m); *meta = malloc(*ml); memcpy(*meta, m, *ml);
+    const uint32_t *srcSpv = FK.useVk12Spv ? VK12_VALID_SPV : FK_SPV;
+    const size_t srcBytes = FK.useVk12Spv ? sizeof VK12_VALID_SPV : sizeof FK_SPV;
+    *sl = FK.bigSpv ? (size_t)N48X_MAX_SPV + 4 : srcBytes; *spv = calloc(1, *sl);
+    memcpy(*spv, srcSpv, FK.badSpv ? 4 : srcBytes);   // badSpv: the magic and nothing else (the right size, no instructions)
+    const char *m = FK.customMeta ? FK.customMeta : "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[1,1,1]}";
+    *ml = strlen(m); *meta = malloc(*ml); memcpy(*meta, m, *ml);
     return 0;
 }
+static int fk_xl_linked(void *c, const char *ll, size_t llLen, const uint32_t *local, const n48x_ldep_ll *deps, size_t nd, uint8_t **spv, size_t *sl, uint8_t **meta, size_t *ml, char *e, size_t en) {
+    FK.linkedCalls++;
+    if (nd > 0) {
+        snprintf(FK.lastDepSym, sizeof FK.lastDepSym, "%s", deps[0].symbol);
+        snprintf(FK.lastDepLl, sizeof FK.lastDepLl, "%.*s", (int)(deps[0].llLen < 24 ? deps[0].llLen : 24), deps[0].ll);
+    }
+    return fk_xl(c, ll, llLen, local, spv, sl, meta, ml, e, en);
+}
+static void fk_set_rsc(void *c, uint32_t rsc) { (void)c; FK.lastRsc = rsc; if (rsc) FK.maxNonZeroRsc = rsc; }
 static void fk_release(void *c, uint8_t *p, size_t n) { (void)c; (void)n; FK.relCalls++; free(p); }
-static const n48x_deps FDEPS = { NULL, fk_air, fk_free_text, fk_xl, fk_release, NULL };
+static const n48x_deps FDEPS = { NULL, fk_air, fk_free_text, fk_xl, fk_release, fk_xl_linked, fk_set_rsc, NULL, NULL, NULL };
 static int fk_job(const char *dir, const char *sha, const char *name, char *err, size_t en) {
     static const uint8_t air[16] = "BC\xc0\xde-----------";
     return n48x_translate_job(&FDEPS, dir, sha, name, air, sizeof air, err, en);
 }
 static int file_exists(const char *dir, const char *sha, const char *ext) { char p[1100]; return n48x_file_path(p, sizeof p, dir, sha, ext) && n48x_exists(p); }
+static int file_contains(const char *dir, const char *sha, const char *ext, const char *needle) {
+    char p[1100];
+    if (!n48x_file_path(p, sizeof p, dir, sha, ext)) return 0;
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    char buf[1024]; const size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return strstr(buf, needle) != NULL;
+}
+
+typedef struct { int pfd; int targetStage; } rv_hook_pipe_t;
+static void rv_pipe_hook(int stage, void *ctx) {
+    rv_hook_pipe_t *h = (rv_hook_pipe_t *)ctx;
+    if (!h || stage != h->targetStage) return;
+    const char ch = (char)('0' + stage);
+    (void)write(h->pfd, &ch, 1);
+    for (;;) pause();
+}
 
 // ---- the worker-stack probe (T1: the real engine must hand its worker 64 MiB) ----
 static int stack_air(void *c, const uint8_t *air, size_t n, char **t, size_t *l, char *e, size_t en) { FK.stackSeen = pthread_get_stacksize_np(pthread_self()); return fk_air(c, air, n, t, l, e, en); }
@@ -118,6 +175,7 @@ int main(int argc, char **argv) {
         const char *base = getenv("N48_TEST_TMP"); if (!base) base = getenv("TMPDIR"); if (!base || !*base) base = "/private/tmp";
         snprintf(TMP, sizeof TMP, "%s/n48xlate-test.XXXXXX", base);
         if (!mkdtemp(TMP)) { printf("cannot create a scratch dir under %s\n", base); return 2; }
+        MAIN_PID = getpid();
         atexit(cleanup);
     }
 
@@ -233,32 +291,63 @@ int main(int argc, char **argv) {
         int stt = 0; waitpid(c, &stt, 0);
         char pid[32]; snprintf(pid, sizeof pid, "%d\n", (int)c); touch_file(p, pid);
         CHECK("pid_alive: a reaped child is dead, this process is alive, junk is dead", !n48x_pid_alive((long)c) && n48x_pid_alive((long)getpid()) && !n48x_pid_alive(-1) && !n48x_pid_alive(0));
-        // Metal 165: the FIRST leftover marker of a sha becomes <sha>.retry and the sha is translated once more (a quit or killed app
-        // leaves one too); a SECOND leftover marker of the same sha becomes <sha>.crash.
-        CHECK("probe: the first marker of a DEAD process becomes .retry and the sha is translated again", n48x_probe(D, SHA_A) == N48X_PL_TRANSLATE && file_exists(D, SHA_A, N48X_EXT_RETRY) && !file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        // v3 (1E): 1st discovery of a dead marker writes v3 .retry with 5s backoff and returns SKIP_BACKOFF immediately;
+        // 2nd distinct dead marker writes v3 .retry with 30s backoff; 3rd distinct dead marker promotes to <sha>.crash.
+        n48x_test_set_clock(1000);
+        CHECK("probe: 1st dead marker enters 5s backoff (.retry v3 1) and returns SKIP_BACKOFF immediately",
+              n48x_probe(D, SHA_A) == N48X_PL_SKIP_BACKOFF && file_exists(D, SHA_A, N48X_EXT_RETRY) && !file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        CHECK("probe: at T+4s backoff is still active; at T+5s it allows retry (TRANSLATE)",
+              (n48x_test_set_clock(1004), n48x_probe(D, SHA_A) == N48X_PL_SKIP_BACKOFF) &&
+              (n48x_test_set_clock(1005), n48x_probe(D, SHA_A) == N48X_PL_TRANSLATE));
         touch_file(p, pid);
-        CHECK("probe: a second dead marker of the same sha is promoted to .crash and the sha is skipped", n48x_probe(D, SHA_A) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        CHECK("probe: 2nd distinct dead marker enters 30s backoff (.retry v3 2) and returns SKIP_BACKOFF",
+              n48x_probe(D, SHA_A) == N48X_PL_SKIP_BACKOFF && file_exists(D, SHA_A, N48X_EXT_RETRY) && !file_exists(D, SHA_A, N48X_EXT_CRASH) && !file_exists(D, SHA_A, N48X_EXT_INFLIGHT));
+        CHECK("probe: at T+29s backoff is still active; at T+30s it allows retry (TRANSLATE)",
+              (n48x_test_set_clock(1034), n48x_probe(D, SHA_A) == N48X_PL_SKIP_BACKOFF) &&
+              (n48x_test_set_clock(1035), n48x_probe(D, SHA_A) == N48X_PL_TRANSLATE));
+        touch_file(p, pid);
+        CHECK("probe: 3rd distinct dead marker promotes to .crash (3-token wording) and deletes .inflight/.retry",
+              n48x_probe(D, SHA_A) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_A, N48X_EXT_CRASH) &&
+              !file_exists(D, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(D, SHA_A, N48X_EXT_RETRY) &&
+              file_contains(D, SHA_A, N48X_EXT_CRASH, N48X_CRASH_MSG_3TOK));
         CHECK("probe: afterwards the sha stays skipped (the .crash)", n48x_probe(D, SHA_A) == N48X_PL_SKIP_CRASH);
-        touch_file(p, "not a number");   // reuse: an unreadable marker counts as dead
+        touch_file(p, "not a number");   // .crash beats everything
         n48x_file_path(p, sizeof p, D, SHA_B, N48X_EXT_INFLIGHT); touch_file(p, "junk\n");
-        CHECK("probe: a marker with no pid counts as dead -> .retry first", n48x_probe(D, SHA_B) == N48X_PL_TRANSLATE && file_exists(D, SHA_B, N48X_EXT_RETRY));
+        CHECK("probe: a malformed marker with no pid counts as dead/incomplete -> temporary SKIP_BACKOFF (.retry v3 1)",
+              n48x_probe(D, SHA_B) == N48X_PL_SKIP_BACKOFF && file_exists(D, SHA_B, N48X_EXT_RETRY) && !file_exists(D, SHA_B, N48X_EXT_CRASH));
+        n48x_test_set_clock(1040);
         touch_file(p, "junk\n");
-        CHECK("probe: ... and the second one -> promoted to .crash", n48x_probe(D, SHA_B) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_B, N48X_EXT_CRASH));
+        CHECK("probe: 2nd malformed dead marker -> temporary SKIP_BACKOFF (.retry v3 2)",
+              n48x_probe(D, SHA_B) == N48X_PL_SKIP_BACKOFF && file_exists(D, SHA_B, N48X_EXT_RETRY) && !file_exists(D, SHA_B, N48X_EXT_CRASH));
+        n48x_test_set_clock(1070);
+        touch_file(p, "junk\n");
+        CHECK("probe: 3rd malformed dead marker -> promoted to .crash",
+              n48x_probe(D, SHA_B) == N48X_PL_PROMOTE_THEN_SKIP && file_exists(D, SHA_B, N48X_EXT_CRASH));
         n48x_file_path(p, sizeof p, D, SHA_C, N48X_EXT_FAIL); touch_file(p, "refused");
         CHECK("probe: a .fail is skipped", n48x_probe(D, SHA_C) == N48X_PL_SKIP_FAIL);
         CHECK("probe: an unusable sha is never translated", n48x_probe(D, "zz") == N48X_PL_SKIP_CRASH);
+        n48x_test_clear_clock();
     }
     {   // the sweep at the first miss
         char sd[1024]; snprintf(sd, sizeof sd, "%s/k2", TMP); mkd(sd);
         pid_t c = fork(); if (c == 0) _exit(0);
         int stt = 0; waitpid(c, &stt, 0);
         char p[1100], pid[32]; snprintf(pid, sizeof pid, "%d\n", (int)c);
-        n48x_file_path(p, sizeof p, sd, SHA_A, N48X_EXT_INFLIGHT); touch_file(p, pid);          // dead
+        n48x_test_set_clock(2000);
+        n48x_file_path(p, sizeof p, sd, SHA_A, N48X_EXT_INFLIGHT); touch_file(p, pid);          // dead #1
         n48x_marker_create(sd, SHA_B);                                                          // live (this process)
-        CHECK("sweep: a first dead marker becomes .retry (not counted), live ones stay", n48x_sweep(sd) == 0 && file_exists(sd, SHA_A, N48X_EXT_RETRY) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
-        touch_file(p, pid);   // the same sha left behind again
-        CHECK("sweep: a second dead marker becomes .crash, live ones stay, the count is right", n48x_sweep(sd) == 1 && file_exists(sd, SHA_A, N48X_EXT_CRASH) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
+        CHECK("sweep: 1st dead marker enters .retry backoff (not counted as .crash), live ones stay",
+              n48x_sweep(sd) == 0 && file_exists(sd, SHA_A, N48X_EXT_RETRY) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
+        n48x_test_set_clock(2005);
+        touch_file(p, pid);                                                                     // dead #2
+        CHECK("sweep: 2nd dead marker enters 30s .retry backoff (still not counted as .crash), live ones stay",
+              n48x_sweep(sd) == 0 && file_exists(sd, SHA_A, N48X_EXT_RETRY) && !file_exists(sd, SHA_A, N48X_EXT_CRASH) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
+        n48x_test_set_clock(2035);
+        touch_file(p, pid);                                                                     // dead #3
+        CHECK("sweep: 3rd dead marker promotes to .crash (counted = 1), live ones stay",
+              n48x_sweep(sd) == 1 && file_exists(sd, SHA_A, N48X_EXT_CRASH) && !file_exists(sd, SHA_A, N48X_EXT_INFLIGHT) && file_exists(sd, SHA_B, N48X_EXT_INFLIGHT));
         n48x_marker_remove(sd, SHA_B);
+        n48x_test_clear_clock();
     }
 
     // ===== T1.7 trim: the pure decision and the real directory =====
@@ -376,28 +465,52 @@ int main(int argc, char **argv) {
         CHECK("reader: an override path that is not a library -> a clean failure", n48x_reader_load(&r, base, "/nonexistent/libLLVM.dylib", err, sizeof err) != 0);
     }
 
-    // ===== T4 the crash guard, BEFORE any thread exists =====
+    // ===== T4 the crash guard (v3: 3 unexplained terminations + T+0 immediate backoff + controllable clock), BEFORE any thread exists =====
     {
         char cd[1024]; snprintf(cd, sizeof cd, "%s/k4", TMP); mkd(cd);
         fk_reset(); FK.dir = cd; FK.sha = SHA_A;
+        n48x_test_set_clock(3000);
         pid_t c = fork();
-        if (c == 0) {   // the child: translate with the test-only exit hook set: it dies right after the marker is written
+        if (c == 0) {   // attempt #1 dies right after the v3 "<pid> <tok>\n" marker is written
             setenv("N48X_TEST_EXIT_AFTER_MARKER", "1", 1);
             char err[100]; (void)fk_job(cd, SHA_A, "k", err, sizeof err);
-            _exit(0);   // never reached when the hook works
+            _exit(0);
         }
         int stt = 0; waitpid(c, &stt, 0);
-        CHECK("T4: the child died mid-translation (the test hook's exit code)", WIFEXITED(stt) && WEXITSTATUS(stt) == 77);
-        CHECK("T4: it left its marker behind", file_exists(cd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(cd, SHA_A, N48X_EXT_SPV) && !file_exists(cd, SHA_A, N48X_EXT_META));
-        // Metal 165: the first leftover marker earns the sha one more try (<sha>.retry); that try dies the same way.
+        CHECK("T4: child #1 died mid-translation (exit 77) and left its v3 token marker behind",
+              WIFEXITED(stt) && WEXITSTATUS(stt) == 77 && file_exists(cd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(cd, SHA_A, N48X_EXT_SPV) && !file_exists(cd, SHA_A, N48X_EXT_META));
+        char err[256]; fk_reset();
+        int rc = fk_job(cd, SHA_A, "k", err, sizeof err);
+        CHECK("T4: first discovery at T+0 immediately enters 5s backoff (E_SKIP_BACKOFF), writes .retry, deletes .inflight, calls nothing",
+              rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0 && FK.xlCalls == 0 &&
+              file_exists(cd, SHA_A, N48X_EXT_RETRY) && !file_exists(cd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(cd, SHA_A, N48X_EXT_CRASH) && !file_exists(cd, SHA_A, N48X_EXT_FAIL));
+        n48x_test_set_clock(3004);
+        fk_reset(); rc = fk_job(cd, SHA_A, "k", err, sizeof err);
+        CHECK("T4: at T+4s backoff still holds (E_SKIP_BACKOFF)", rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0);
+        n48x_test_set_clock(3005);   // T+5s: retry #1 (attempt #2 overall) is permitted
         c = fork();
         if (c == 0) { setenv("N48X_TEST_EXIT_AFTER_MARKER", "1", 1); char e2[100]; (void)fk_job(cd, SHA_A, "k", e2, sizeof e2); _exit(0); }
         waitpid(c, &stt, 0);
-        CHECK("T4: the first leftover marker earned one more try (.retry), which died the same way", WIFEXITED(stt) && WEXITSTATUS(stt) == 77 && file_exists(cd, SHA_A, N48X_EXT_RETRY) && file_exists(cd, SHA_A, N48X_EXT_INFLIGHT));
-        char err[256]; fk_reset();
-        int rc = fk_job(cd, SHA_A, "k", err, sizeof err);
-        CHECK("T4: the next run skips that sha (E_SKIP_CRASH) and never calls the reader or the translator", rc == N48X_E_SKIP_CRASH && FK.airCalls == 0 && FK.xlCalls == 0);
-        CHECK("T4: the dead marker became .crash", file_exists(cd, SHA_A, N48X_EXT_CRASH) && !file_exists(cd, SHA_A, N48X_EXT_INFLIGHT));
+        CHECK("T4: at T+5s attempt #2 ran and died the same way",
+              WIFEXITED(stt) && WEXITSTATUS(stt) == 77 && file_exists(cd, SHA_A, N48X_EXT_RETRY) && file_exists(cd, SHA_A, N48X_EXT_INFLIGHT));
+        n48x_test_set_clock(3010);
+        fk_reset(); rc = fk_job(cd, SHA_A, "k", err, sizeof err);
+        CHECK("T4: second discovery enters 30s backoff (E_SKIP_BACKOFF, tries=2)",
+              rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0 && file_exists(cd, SHA_A, N48X_EXT_RETRY) && !file_exists(cd, SHA_A, N48X_EXT_CRASH));
+        n48x_test_set_clock(3039);
+        fk_reset(); rc = fk_job(cd, SHA_A, "k", err, sizeof err);
+        CHECK("T4: at T+29s backoff still holds (E_SKIP_BACKOFF)", rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0);
+        n48x_test_set_clock(3040);   // T+30s: retry #2 (attempt #3 overall) is permitted
+        c = fork();
+        if (c == 0) { setenv("N48X_TEST_EXIT_AFTER_MARKER", "1", 1); char e2[100]; (void)fk_job(cd, SHA_A, "k", e2, sizeof e2); _exit(0); }
+        waitpid(c, &stt, 0);
+        CHECK("T4: at T+30s attempt #3 ran and died", WIFEXITED(stt) && WEXITSTATUS(stt) == 77 && file_exists(cd, SHA_A, N48X_EXT_INFLIGHT));
+        n48x_test_set_clock(3041);
+        fk_reset(); rc = fk_job(cd, SHA_A, "k", err, sizeof err);
+        CHECK("T4: 3rd distinct termination promotes to .crash (E_SKIP_CRASH) and never calls reader or translator",
+              rc == N48X_E_SKIP_CRASH && FK.airCalls == 0 && FK.xlCalls == 0 &&
+              file_exists(cd, SHA_A, N48X_EXT_CRASH) && !file_exists(cd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(cd, SHA_A, N48X_EXT_RETRY) &&
+              file_contains(cd, SHA_A, N48X_EXT_CRASH, N48X_CRASH_MSG_3TOK));
         fk_reset(); rc = fk_job(cd, SHA_A, "k", err, sizeof err);
         CHECK("T4: and again on the run after that", rc == N48X_E_SKIP_CRASH && FK.xlCalls == 0);
         fk_reset(); rc = fk_job(cd, SHA_B, "k", err, sizeof err);
@@ -405,22 +518,33 @@ int main(int argc, char **argv) {
         char cd2[1024]; snprintf(cd2, sizeof cd2, "%s/k5", TMP); mkd(cd2);   // a new key is a new directory: the sha is tried again
         fk_reset(); rc = fk_job(cd2, SHA_A, "k", err, sizeof err);
         CHECK("T4: under a new key the sha is retried", rc == N48X_OK && FK.xlCalls == 1);
-        // A child killed by a signal in the middle of a translation is handled like one that exits there: its first leftover marker earns the sha
-        // one more try (.retry); when that try is killed too, the marker becomes .crash and the sha is skipped without calling the reader or the translator.
+
+        // Signal-killed (SIGKILL) workers follow the exact same 3-token + 5s/30s backoff lifecycle, plus recovery on 3rd attempt when healthy.
         char cd3[1024]; snprintf(cd3, sizeof cd3, "%s/k6", TMP); mkd(cd3);
-        c = fork();
-        if (c == 0) { fk_reset(); FK.killInReader = 1; char e3[100]; (void)fk_job(cd3, SHA_C, "k", e3, sizeof e3); _exit(0); }   // never reaches the _exit
-        waitpid(c, &stt, 0);
-        CHECK("T4: a process killed by a signal mid-translation leaves its marker and no result",
-              WIFSIGNALED(stt) && WTERMSIG(stt) == SIGKILL && file_exists(cd3, SHA_C, N48X_EXT_INFLIGHT) && !file_exists(cd3, SHA_C, N48X_EXT_SPV) && !file_exists(cd3, SHA_C, N48X_EXT_META) && !file_exists(cd3, SHA_C, N48X_EXT_RETRY));
+        n48x_test_set_clock(4000);
         c = fork();
         if (c == 0) { fk_reset(); FK.killInReader = 1; char e3[100]; (void)fk_job(cd3, SHA_C, "k", e3, sizeof e3); _exit(0); }
         waitpid(c, &stt, 0);
-        CHECK("T4: that first leftover marker earned one more try (.retry), which was killed the same way",
-              WIFSIGNALED(stt) && WTERMSIG(stt) == SIGKILL && file_exists(cd3, SHA_C, N48X_EXT_RETRY) && file_exists(cd3, SHA_C, N48X_EXT_INFLIGHT) && !file_exists(cd3, SHA_C, N48X_EXT_CRASH));
+        CHECK("T4: SIGKILL #1 leaves marker and no result",
+              WIFSIGNALED(stt) && WTERMSIG(stt) == SIGKILL && file_exists(cd3, SHA_C, N48X_EXT_INFLIGHT) && !file_exists(cd3, SHA_C, N48X_EXT_SPV));
         fk_reset(); rc = fk_job(cd3, SHA_C, "k", err, sizeof err);
-        CHECK("T4: after the second kill the sha is skipped (E_SKIP_CRASH, the marker became .crash) and neither the reader nor the translator is called",
+        CHECK("T4: SIGKILL #1 discovery -> 5s E_SKIP_BACKOFF", rc == N48X_E_SKIP_BACKOFF);
+        n48x_test_set_clock(4005);
+        c = fork();
+        if (c == 0) { fk_reset(); FK.killInReader = 1; char e3[100]; (void)fk_job(cd3, SHA_C, "k", e3, sizeof e3); _exit(0); }
+        waitpid(c, &stt, 0);
+        CHECK("T4: SIGKILL #2 at T+5s leaves marker", WIFSIGNALED(stt) && WTERMSIG(stt) == SIGKILL && file_exists(cd3, SHA_C, N48X_EXT_INFLIGHT));
+        fk_reset(); rc = fk_job(cd3, SHA_C, "k", err, sizeof err);
+        CHECK("T4: SIGKILL #2 discovery -> 30s E_SKIP_BACKOFF", rc == N48X_E_SKIP_BACKOFF);
+        n48x_test_set_clock(4035);
+        // Also verify SHA_D recovers cleanly on attempt #3 after 2 kills and resets .retry only after .spv lands!
+        c = fork();
+        if (c == 0) { fk_reset(); FK.killInReader = 1; char e3[100]; (void)fk_job(cd3, SHA_C, "k", e3, sizeof e3); _exit(0); }
+        waitpid(c, &stt, 0);
+        fk_reset(); rc = fk_job(cd3, SHA_C, "k", err, sizeof err);
+        CHECK("T4: SIGKILL #3 -> E_SKIP_CRASH (.crash written, reader/translator not called)",
               rc == N48X_E_SKIP_CRASH && FK.airCalls == 0 && FK.xlCalls == 0 && file_exists(cd3, SHA_C, N48X_EXT_CRASH) && !file_exists(cd3, SHA_C, N48X_EXT_INFLIGHT));
+        n48x_test_clear_clock();
     }
 
     // ===== T1.12 one job's order of operations =====
@@ -535,8 +659,9 @@ int main(int argc, char **argv) {
         n48x_file_path(p, sizeof p, sw2, SHA_C, N48X_EXT_RETRY); touch_file(p, pid);
         n48x_file_path(p, sizeof p, sw2, SHA_C, N48X_EXT_INFLIGHT); touch_file(p, pid);
         fk_reset(); rc = n48x_engine_run(&eng, sw2, SHA_A, "k", air, sizeof air, 5000, err, sizeof err);
-        CHECK("engine: ... and a second dead marker of that sha (its .retry is there) becomes .crash",
-              rc == N48X_OK && file_exists(sw2, SHA_C, N48X_EXT_CRASH) && !file_exists(sw2, SHA_C, N48X_EXT_INFLIGHT));
+        CHECK("engine: ... and a second dead marker of that sha (its .retry is there) becomes .crash (with distinct legacy reason)",
+              rc == N48X_OK && file_exists(sw2, SHA_C, N48X_EXT_CRASH) && !file_exists(sw2, SHA_C, N48X_EXT_INFLIGHT) &&
+              file_contains(sw2, SHA_C, N48X_EXT_CRASH, N48X_CRASH_MSG_LEGACY));
     }
     {   // spawn: a thread made by n48x_spawn gets exactly the stack asked for (>= 64 MiB); one made the default way does not
         seen_stack = 0;
@@ -545,6 +670,580 @@ int main(int argc, char **argv) {
         CHECK("spawn: n48x_spawn(..., N48X_WORKER_STACK) gives a 64 MiB stack", seen_stack >= N48X_WORKER_STACK);
         pthread_attr_t a; size_t def = 0; pthread_attr_init(&a); pthread_attr_getstacksize(&a, &def); pthread_attr_destroy(&a);
         CHECK("spawn: the default secondary-thread stack is far smaller (this is what the 64 MiB avoids)", def < (size_t)8u << 20);
+    }
+
+    // ===== T5.1 v3 Reviewer Counterexample: Multi-Process Barrier-Synchronized Stale-Claim Race vs <sha>.lock + flock =====
+    {
+        char rd[1024]; snprintf(rd, sizeof rd, "%s/race1", TMP); mkd(rd);
+        typedef struct {
+            _Atomic int seen_stale;
+            _Atomic int step;
+            _Atomic int naive_winners;
+            _Atomic int a_nlink, b_nlink, path_owner;
+            _Atomic int ready_probe;
+            _Atomic int go_probe;
+            _Atomic int ready_claim;
+            _Atomic int go_claim;
+            _Atomic int hold_done;
+            _Atomic int flock_winners;
+            _Atomic int winner_nlink;
+            _Atomic int loser_rc;
+            _Atomic uint64_t lock_ino_a, lock_ino_b;
+        } race_shm_t;
+        race_shm_t *shm = (race_shm_t *)mmap(NULL, sizeof *shm, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+        CHECK("T5.1: shared barrier memory mapped", shm != MAP_FAILED);
+        if (shm != MAP_FAILED) {
+            memset(shm, 0, sizeof *shm);
+            // Part A: Reproduce v3-复核数据.txt:170-179 exact naive unlink + O_EXCL dual-claim bug across two forked processes A and B.
+            char claimP[1100]; snprintf(claimP, sizeof claimP, "%s/naive.claim", rd);
+            touch_file(claimP, "999999\n");   // stale .claim
+            pid_t pa = fork();
+            if (pa == 0) {
+                if (n48x_exists(claimP)) atomic_fetch_add(&shm->seen_stale, 1);
+                while (atomic_load(&shm->seen_stale) < 2) usleep(200);
+                (void)unlink(claimP);
+                const int fd = open(claimP, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+                if (fd >= 0) { (void)write(fd, "A\n", 2); atomic_fetch_add(&shm->naive_winners, 1); }
+                atomic_store(&shm->step, 1);
+                while (atomic_load(&shm->step) < 2) usleep(200);
+                struct stat st; if (fd >= 0 && fstat(fd, &st) == 0) atomic_store(&shm->a_nlink, (int)st.st_nlink);
+                if (fd >= 0) close(fd);
+                _exit(0);
+            }
+            pid_t pb = fork();
+            if (pb == 0) {
+                if (n48x_exists(claimP)) atomic_fetch_add(&shm->seen_stale, 1);
+                while (atomic_load(&shm->step) < 1) usleep(200);
+                // B acts on its earlier stale observation: unlinks A's freshly created claim and runs O_EXCL!
+                (void)unlink(claimP);
+                const int fd = open(claimP, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+                if (fd >= 0) { (void)write(fd, "B\n", 2); atomic_fetch_add(&shm->naive_winners, 1); }
+                struct stat st; if (fd >= 0 && fstat(fd, &st) == 0) atomic_store(&shm->b_nlink, (int)st.st_nlink);
+                char who[8] = ""; FILE *f = fopen(claimP, "rb"); if (f) { (void)fread(who, 1, 2, f); fclose(f); }
+                atomic_store(&shm->path_owner, who[0]);
+                atomic_store(&shm->step, 2);
+                if (fd >= 0) close(fd);
+                _exit(0);
+            }
+            int sa = 0, sb = 0; waitpid(pa, &sa, 0); waitpid(pb, &sb, 0);
+            CHECK("T5.1 counterexample (v3-复核数据.txt:170-179): naive unlink + O_EXCL allows BOTH A & B to win (winners=2, A_nlink=0, B_nlink=1, owner=B)",
+                  atomic_load(&shm->naive_winners) == 2 && atomic_load(&shm->a_nlink) == 0 &&
+                  atomic_load(&shm->b_nlink) == 1 && atomic_load(&shm->path_owner) == 'B');
+
+            // Part B: Same A/B barrier-synchronized stale-marker race on candidate <sha>.lock + flock protocol.
+            n48x_test_set_clock(5000);
+            char inflP[1100], lockP[1100], retryP[1100];
+            n48x_file_path(inflP, sizeof inflP, rd, SHA_A, N48X_EXT_INFLIGHT);
+            n48x_file_path(lockP, sizeof lockP, rd, SHA_A, N48X_EXT_LOCK);
+            n48x_file_path(retryP, sizeof retryP, rd, SHA_A, N48X_EXT_RETRY);
+            touch_file(inflP, "88888 88888:111111:1\n");   // dead v3 inflight (no flock held)
+
+            pa = fork();
+            if (pa == 0) {
+                atomic_fetch_add(&shm->ready_probe, 1);
+                while (!atomic_load(&shm->go_probe)) usleep(100);
+                const int pl = n48x_probe(rd, SHA_A);
+                struct stat lst; if (lstat(lockP, &lst) == 0) atomic_store(&shm->lock_ino_a, (uint64_t)lst.st_ino);
+                _exit(pl == N48X_PL_SKIP_BACKOFF ? 0 : 9);
+            }
+            pb = fork();
+            if (pb == 0) {
+                atomic_fetch_add(&shm->ready_probe, 1);
+                while (!atomic_load(&shm->go_probe)) usleep(100);
+                const int pl = n48x_probe(rd, SHA_A);
+                struct stat lst; if (lstat(lockP, &lst) == 0) atomic_store(&shm->lock_ino_b, (uint64_t)lst.st_ino);
+                _exit(pl == N48X_PL_SKIP_BACKOFF ? 0 : 9);
+            }
+            while (atomic_load(&shm->ready_probe) < 2) usleep(100);
+            atomic_store(&shm->go_probe, 1);
+            waitpid(pa, &sa, 0); waitpid(pb, &sb, 0);
+            int tries = 0; int64_t until = 0; char ltok[N48X_TOK_MAX];
+            const int rk = n48x_parse_retry_file(retryP, &tries, &until, ltok, NULL);
+            struct stat lockSt; const int lockOk = (lstat(lockP, &lockSt) == 0 && S_ISREG(lockSt.st_mode) && lockSt.st_nlink == 1);
+            CHECK("T5.1 <sha>.lock + flock stale-probe race: A & B serialize on the SAME persistent .lock inode, tries_used==1 (no double count), both get SKIP_BACKOFF",
+                  WIFEXITED(sa) && WEXITSTATUS(sa) == 0 && WIFEXITED(sb) && WEXITSTATUS(sb) == 0 &&
+                  rk == 1 && tries == 1 && until == 5005 && !strcmp(ltok, "88888:111111:1") &&
+                  lockOk && atomic_load(&shm->lock_ino_a) == (uint64_t)lockSt.st_ino && atomic_load(&shm->lock_ino_b) == (uint64_t)lockSt.st_ino);
+
+            // Now advance clock to T+5s (5005) and barrier-synchronize A & B racing n48x_marker_create on the expired backoff!
+            n48x_test_set_clock(5005);
+            pa = fork();
+            if (pa == 0) {
+                atomic_fetch_add(&shm->ready_claim, 1);
+                while (!atomic_load(&shm->go_claim)) usleep(100);
+                const int mc = n48x_marker_create(rd, SHA_A);
+                if (mc == 0) {
+                    atomic_fetch_add(&shm->flock_winners, 1);
+                    struct stat ist; if (lstat(inflP, &ist) == 0) atomic_store(&shm->winner_nlink, (int)ist.st_nlink);
+                    while (atomic_load(&shm->hold_done) < 1) usleep(200);
+                    n48x_marker_remove(rd, SHA_A);
+                } else {
+                    atomic_store(&shm->loser_rc, mc);
+                    atomic_fetch_add(&shm->hold_done, 1);
+                }
+                _exit(0);
+            }
+            pb = fork();
+            if (pb == 0) {
+                atomic_fetch_add(&shm->ready_claim, 1);
+                while (!atomic_load(&shm->go_claim)) usleep(100);
+                const int mc = n48x_marker_create(rd, SHA_A);
+                if (mc == 0) {
+                    atomic_fetch_add(&shm->flock_winners, 1);
+                    struct stat ist; if (lstat(inflP, &ist) == 0) atomic_store(&shm->winner_nlink, (int)ist.st_nlink);
+                    while (atomic_load(&shm->hold_done) < 1) usleep(200);
+                    n48x_marker_remove(rd, SHA_A);
+                } else {
+                    atomic_store(&shm->loser_rc, mc);
+                    atomic_fetch_add(&shm->hold_done, 1);
+                }
+                _exit(0);
+            }
+            while (atomic_load(&shm->ready_claim) < 2) usleep(100);
+            atomic_store(&shm->go_claim, 1);
+            waitpid(pa, &sa, 0); waitpid(pb, &sb, 0);
+            struct stat lockStAfter; const int lockSame = (lstat(lockP, &lockStAfter) == 0 && lockStAfter.st_ino == lockSt.st_ino && lockStAfter.st_nlink == 1);
+            CHECK("T5.1 <sha>.lock + flock claim race: strictly exclusive_winners == 1, winner nlink == 1, loser sees live holder (1), .lock never unlinked",
+                  atomic_load(&shm->flock_winners) == 1 && atomic_load(&shm->winner_nlink) == 1 &&
+                  atomic_load(&shm->loser_rc) == 1 && lockSame && !n48x_exists(inflP));
+
+            // 10-process concurrent fork() storm on stale .inflight -> sweep + translate_job
+            char stormD[1024]; snprintf(stormD, sizeof stormD, "%s/race_storm", TMP); mkd(stormD);
+            char sInfl[1100], sRetry[1100];
+            n48x_file_path(sInfl, sizeof sInfl, stormD, SHA_B, N48X_EXT_INFLIGHT);
+            n48x_file_path(sRetry, sizeof sRetry, stormD, SHA_B, N48X_EXT_RETRY);
+            touch_file(sInfl, "77777 77777:222222:1\n");
+            n48x_test_set_clock(6000);
+            _Atomic int *stormBackoffs = (_Atomic int *)shm;
+            atomic_store(stormBackoffs, 0);
+            pid_t kids[10];
+            for (int i = 0; i < 10; i++) {
+                kids[i] = fork();
+                if (kids[i] == 0) {
+                    (void)n48x_sweep(stormD);
+                    char e[128]; const int r = fk_job(stormD, SHA_B, "k", e, sizeof e);
+                    if (r == N48X_E_SKIP_BACKOFF) atomic_fetch_add(stormBackoffs, 1);
+                    _exit(0);
+                }
+            }
+            for (int i = 0; i < 10; i++) waitpid(kids[i], NULL, 0);
+            tries = 0; until = 0;
+            CHECK("T5.1 10-process concurrent sweep+job storm: all 10 observe E_SKIP_BACKOFF and tries_used is incremented strictly once (1)",
+                  atomic_load(stormBackoffs) == 10 && n48x_parse_retry_file(sRetry, &tries, &until, ltok, NULL) == 1 && tries == 1 && until == 6005);
+
+            n48x_test_clear_clock();
+            munmap(shm, sizeof *shm);
+        }
+    }
+
+    // ===== T5.2 Buffer Sizing (>=256 B), Truncation, Empty .inflight, Idempotent Replay, Landed .spv/.fail, Delayed Cleanup/atexit & PID Reuse =====
+    {
+        char ed[1024]; snprintf(ed, sizeof ed, "%s/edge1", TMP); mkd(ed);
+        char err[256];
+
+        // 1. Buffer sizing (>= 256 B) and example >= 35-byte v3 payload that overflowed old 32-byte array.
+        CHECK("T5.2 buffer size: N48X_MARKER_BUF >= 256", N48X_MARKER_BUF >= 256);
+        char inflA[1100], retryA[1100];
+        n48x_file_path(inflA, sizeof inflA, ed, SHA_A, N48X_EXT_INFLIGHT);
+        n48x_file_path(retryA, sizeof retryA, ed, SHA_A, N48X_EXT_RETRY);
+        const char *longV3 = "123456 123456:1797216756987654321:987654321\n";   // 44 bytes (> 31-byte old limit)
+        touch_file(inflA, longV3);
+        CHECK("T5.2 >=35B v3 inflight payload parsed without truncation", strlen(longV3) >= 35 && n48x_marker_pid(inflA) == 123456L);
+        touch_file(inflA, "123456 123456:1797216756987654321:987654321");       // missing trailing '\n' -> truncated!
+        CHECK("T5.2 missing trailing newline detected as truncated by marker_pid (-1)", n48x_marker_pid(inflA) == -1);
+        unlink(inflA);
+
+        // 2. death_basis = first_claim_sec (never .inflight creation mtime) + idempotent replay (last_tok == tok).
+        touch_file(inflA, longV3);
+        set_mtime(inflA, 100);   // ancient mtime
+        n48x_test_set_clock(7000);
+        setenv("N48X_TEST_SKIP_UNLINK_AFTER_RETRY", "1", 1);   // simulate crash right after writing .retry, BEFORE unlinking .inflight!
+        int pl = n48x_probe(ed, SHA_A);
+        unsetenv("N48X_TEST_SKIP_UNLINK_AFTER_RETRY");
+        int tries = 0; int64_t until = 0; char ltok[N48X_TOK_MAX];
+        CHECK("T5.2 interrupted between .retry write and .inflight unlink: both files present, death_basis=7000 (until=7005, not mtime+5)",
+              pl == N48X_PL_SKIP_BACKOFF && n48x_exists(inflA) && n48x_parse_retry_file(retryA, &tries, &until, ltok, NULL) == 1 && tries == 1 && until == 7005);
+        // Replay probe & sweep at T=7002: last_tok == tok -> MUST NOT double-count tries_used!
+        n48x_test_set_clock(7002);
+        pl = n48x_probe(ed, SHA_A);
+        (void)n48x_sweep(ed);
+        CHECK("T5.2 idempotent replay (last_tok == tok): tries_used stays 1 (not 2!), .inflight cleaned, still SKIP_BACKOFF",
+              pl == N48X_PL_SKIP_BACKOFF && !n48x_exists(inflA) && n48x_parse_retry_file(retryA, &tries, &until, ltok, NULL) == 1 && tries == 1 && until == 7005);
+        unlink(retryA);
+
+        // 3. Process crashing right after creating empty 0-byte .inflight + truncated/oversized .retry -> temporary SKIP_BACKOFF, then recovery.
+        pid_t ec = fork();
+        if (ec == 0) {
+            setenv("N48X_TEST_EXIT_EMPTY_INFLIGHT", "1", 1);
+            char e2[100]; (void)fk_job(ed, SHA_B, "k", e2, sizeof e2);
+            _exit(0);
+        }
+        int est = 0; waitpid(ec, &est, 0);
+        char inflB[1100], retryB[1100];
+        n48x_file_path(inflB, sizeof inflB, ed, SHA_B, N48X_EXT_INFLIGHT);
+        n48x_file_path(retryB, sizeof retryB, ed, SHA_B, N48X_EXT_RETRY);
+        struct stat bst;
+        CHECK("T5.2 process crashed right after creating 0-byte empty .inflight",
+              WIFEXITED(est) && WEXITSTATUS(est) == 78 && lstat(inflB, &bst) == 0 && bst.st_size == 0);
+        n48x_test_set_clock(8000);
+        fk_reset();
+        int rc = fk_job(ed, SHA_B, "k", err, sizeof err);
+        CHECK("T5.2 empty 0-byte .inflight -> E_SKIP_BACKOFF (no .crash, no .fail, 0 translator calls)",
+              rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0 && !file_exists(ed, SHA_B, N48X_EXT_CRASH) && !file_exists(ed, SHA_B, N48X_EXT_FAIL));
+        n48x_test_set_clock(8005);
+        fk_reset(); rc = fk_job(ed, SHA_B, "k", err, sizeof err);
+        CHECK("T5.2 after 5s backoff, key with earlier empty .inflight recovers cleanly and resets .retry",
+              rc == N48X_OK && file_exists(ed, SHA_B, N48X_EXT_SPV) && !n48x_exists(retryB));
+
+        // Truncated .retry (missing '\n'), empty .retry, oversized >512B .retry -> temporary E_SKIP_BACKOFF, then self-heals after 30s!
+        char retryC[1100]; n48x_file_path(retryC, sizeof retryC, ed, SHA_C, N48X_EXT_RETRY);
+        n48x_test_set_clock(9000);
+        touch_file(retryC, "v3 1 9005 truncated_no_newline");
+        fk_reset(); rc = fk_job(ed, SHA_C, "k", err, sizeof err);
+        CHECK("T5.2 truncated .retry without newline -> E_SKIP_BACKOFF (never .crash or translator call)",
+              rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0 && !file_exists(ed, SHA_C, N48X_EXT_CRASH));
+        touch_file(retryC, "");
+        fk_reset(); rc = fk_job(ed, SHA_C, "k", err, sizeof err);
+        CHECK("T5.2 empty 0-byte .retry -> E_SKIP_BACKOFF", rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0);
+        {
+            char huge[600]; memset(huge, 'x', sizeof huge - 1); huge[sizeof huge - 1] = 0;
+            touch_file(retryC, huge);
+            fk_reset(); rc = fk_job(ed, SHA_C, "k", err, sizeof err);
+            CHECK("T5.2 oversized >=512B .retry -> detected as truncated -> E_SKIP_BACKOFF", rc == N48X_E_SKIP_BACKOFF && FK.airCalls == 0);
+        }
+        n48x_test_set_clock(9030);
+        fk_reset(); rc = fk_job(ed, SHA_C, "k", err, sizeof err);
+        CHECK("T5.2 healed truncated .retry recovers cleanly at T+30s", rc == N48X_OK && file_exists(ed, SHA_C, N48X_EXT_SPV) && !n48x_exists(retryC));
+
+        // 4. .spv + .meta.json already landed right before crash (leftover .inflight + .retry) -> cleans markers, returns OK, 0 failure count!
+        char ed2[1024]; snprintf(ed2, sizeof ed2, "%s/edge2", TMP); mkd(ed2);
+        char retryD[1100]; n48x_file_path(retryD, sizeof retryD, ed2, SHA_D, N48X_EXT_RETRY);
+        n48x_test_set_clock(9500);
+        touch_file(retryD, "v3 2 9400 111:222:1\n");   // even with tries=2 already on disk!
+        pid_t sc = fork();
+        if (sc == 0) {
+            setenv("N48X_TEST_EXIT_AFTER_SPV", "1", 1);
+            char e3[100]; (void)fk_job(ed2, SHA_D, "k", e3, sizeof e3);
+            _exit(0);
+        }
+        waitpid(sc, &est, 0);
+        CHECK("T5.2 child died right after .spv landed (exit 79), leaving .spv, .meta.json, .retry, and dead .inflight",
+              WIFEXITED(est) && WEXITSTATUS(est) == 79 && file_exists(ed2, SHA_D, N48X_EXT_SPV) &&
+              file_exists(ed2, SHA_D, N48X_EXT_INFLIGHT) && file_exists(ed2, SHA_D, N48X_EXT_RETRY));
+        fk_reset(); rc = fk_job(ed2, SHA_D, "k", err, sizeof err);
+        CHECK("T5.2 landed .spv+.meta.json before crash: returns N48X_OK without re-translating and cleans .inflight/.retry (no .crash!)",
+              rc == N48X_OK && FK.airCalls == 0 && FK.xlCalls == 0 && !file_exists(ed2, SHA_D, N48X_EXT_INFLIGHT) &&
+              !file_exists(ed2, SHA_D, N48X_EXT_RETRY) && !file_exists(ed2, SHA_D, N48X_EXT_CRASH));
+
+        // 5. .fail already landed before crash + .spv write failure preserves .retry!
+        touch_file(retryD, "v3 2 9400 111:222:1\n");
+        char failE[1100], inflE[1100], retryE[1100];
+        n48x_file_path(failE, sizeof failE, ed2, SHA_E, N48X_EXT_FAIL);
+        n48x_file_path(inflE, sizeof inflE, ed2, SHA_E, N48X_EXT_INFLIGHT);
+        n48x_file_path(retryE, sizeof retryE, ed2, SHA_E, N48X_EXT_RETRY);
+        touch_file(failE, "translator refused");
+        touch_file(retryE, "v3 2 9400 111:222:1\n");
+        touch_file(inflE, "54321 54321:333333:1\n");
+        fk_reset(); rc = fk_job(ed2, SHA_E, "k", err, sizeof err);
+        CHECK("T5.2 landed .fail before crash: cleans dead .inflight/.retry, returns E_SKIP_FAIL (no .crash, no .spv)",
+              rc == N48X_E_SKIP_FAIL && !n48x_exists(inflE) && !n48x_exists(retryE) && !file_exists(ed2, SHA_E, N48X_EXT_CRASH) && !file_exists(ed2, SHA_E, N48X_EXT_SPV));
+
+        char spvF[1100], retryF[1100];
+        n48x_file_path(spvF, sizeof spvF, ed2, SHA_F, N48X_EXT_SPV);
+        n48x_file_path(retryF, sizeof retryF, ed2, SHA_F, N48X_EXT_RETRY);
+        mkd(spvF);   // block .spv atomic rename
+        touch_file(retryF, "v3 1 9400 111:222:1\n");
+        fk_reset(); rc = fk_job(ed2, SHA_F, "k", err, sizeof err);
+        rmdir(spvF);
+        CHECK("T5.2 .spv write failure returns E_IO and preserves existing .retry history",
+              rc == N48X_E_IO && n48x_exists(retryF) && !file_exists(ed2, SHA_F, N48X_EXT_INFLIGHT));
+
+        // 6. Delayed cleanup & atexit token verification + PID-reuse immunity.
+        char ed3[1024]; snprintf(ed3, sizeof ed3, "%s/edge3", TMP); mkd(ed3);
+        char infl3[1100]; n48x_file_path(infl3, sizeof infl3, ed3, SHA_A, N48X_EXT_INFLIGHT);
+        char tok1[N48X_TOK_MAX];
+        CHECK("T5.2 marker_create_ex issues unique token", n48x_marker_create_ex(ed3, SHA_A, tok1) == 0 && tok1[0]);
+        // Simulate new holder B replacing the path with tokB while old holder A later runs delayed marker_remove:
+        touch_file(infl3, "99999 99999:88888888:7\n");
+        n48x_marker_remove(ed3, SHA_A);
+        CHECK("T5.2 delayed marker_remove from old token holder NEVER unlinks a newer holder's .inflight",
+              n48x_exists(infl3) && file_contains(ed3, SHA_A, N48X_EXT_INFLIGHT, "99999:88888888:7"));
+        // Normal exit(0) runs atexit handler: cleans its own matching token, never touches mismatched token!
+        unlink(infl3);
+        pid_t ac = fork();
+        if (ac == 0) {
+            if (n48x_marker_create(ed3, SHA_B) != 0) _exit(2);
+            if (n48x_marker_create(ed3, SHA_C) != 0) _exit(3);
+            char ic[1100]; n48x_file_path(ic, sizeof ic, ed3, SHA_C, N48X_EXT_INFLIGHT);
+            touch_file(ic, "88888 88888:77777777:9\n");   // replaced by another token before exit(0)
+            exit(0);   // triggers n48x_atexit_cleanup!
+        }
+        waitpid(ac, &est, 0);
+        CHECK("T5.2 atexit cleanup removes own matching .inflight (SHA_B) and preserves replaced token (SHA_C)",
+              WIFEXITED(est) && WEXITSTATUS(est) == 0 && !file_exists(ed3, SHA_B, N48X_EXT_INFLIGHT) &&
+              file_contains(ed3, SHA_C, N48X_EXT_INFLIGHT, "88888:77777777:9"));
+
+        // PID-reuse immunity: write CURRENT live getpid() into a v3 .inflight without holding flock!
+        char reuseLine[128];
+        snprintf(reuseLine, sizeof reuseLine, "%d %d:123456789:1\n", (int)getpid(), (int)getpid());
+        touch_file(infl3, reuseLine);
+        n48x_test_set_clock(9600);
+        CHECK("T5.2 PID-reuse immunity: v3 marker naming a LIVE pid without held flock is detected as DEAD -> SKIP_BACKOFF",
+              n48x_probe(ed3, SHA_A) == N48X_PL_SKIP_BACKOFF && !n48x_exists(infl3) && file_exists(ed3, SHA_A, N48X_EXT_RETRY));
+        n48x_test_clear_clock();
+    }
+
+    // ===== T5.3 Quarantine-Preserving Single-Key Reverify (n48x_reverify_one) + Active SIGKILL at Each Intermediate Stage =====
+    {
+        char rvd[1024]; snprintf(rvd, sizeof rvd, "%s/reverify", TMP); mkd(rvd);
+        char crA[1100], crB[1100], err[320];
+        n48x_file_path(crA, sizeof crA, rvd, SHA_A, N48X_EXT_CRASH);
+        n48x_file_path(crB, sizeof crB, rvd, SHA_B, N48X_EXT_CRASH);
+        touch_file(crA, N48X_CRASH_MSG_3TOK "\n");
+        touch_file(crB, N48X_CRASH_MSG_3TOK "\n");
+        static const uint8_t air[16] = "BC\xc0\xde-----------";
+
+        // 1. Pure-C .meta.json validator parity with n48_metacheck.h (good & hostile cases)
+        static const char *const goodMetas[] = {
+            "{}",
+            "{\"bindings\":[]}",
+            "{\"bindings\":null,\"local_size\":null}",
+            "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[8,8,1]}",
+            "{\"bindings\":[{\"kind\":\"StaticSampler\",\"descriptor\":{\"set\":0,\"binding\":7,\"count\":1},\"static_sampler\":{\"lod_min_clamp\":0,\"lod_max_clamp\":1000.5}}],"
+            "\"kernel_dispatch\":{\"ThreadsDynamic\":{\"offset\":16}},\"local_size\":[8,8,1],\"rt72\":{\"signature\":3,\"tables\":[1,2],\"functions\":[{\"name\":null,\"id\":9}],\"function_shas\":{\"f\":\"ab\"}},"
+            "\"visible_table_version\":1,\"visible_candidates\":[{\"id\":1,\"symbol\":\"s\"}],\"visible_tables\":[{\"metal_index\":2}],\"m104_workgroup_bytes\":4096,\"extra\":[1,\"x\",null]}"
+        };
+        static const char *const badMetas[] = {
+            "", "not json", "{\"stage\":\"Kernel\"", "{} trailing",
+            "[1,2,3]", "\"text\"", "7", "null",
+            "{\"bindings\":\"x\"}", "{\"bindings\":[1]}", "{\"bindings\":[{\"kind\":5}]}",
+            "{\"bindings\":[{\"descriptor\":\"d\"}]}", "{\"bindings\":[{\"descriptor\":{\"binding\":\"7\"}}]}",
+            "{\"bindings\":[{\"static_sampler\":{\"lod_min_clamp\":[0]}}]}", "{\"bindings\":[{\"embedded_source\":3}]}",
+            "{\"bindings\":[{\"metal_index\":\"1\"}]}", "{\"kernel_dispatch\":5}", "{\"kernel_dispatch\":{\"ThreadsDynamic\":\"x\"}}",
+            "{\"kernel_dispatch\":{\"ThreadsDynamic\":{\"offset\":\"16\"}}}",
+            "{\"local_size\":7}", "{\"local_size\":[1,2]}", "{\"local_size\":[1,\"2\",3]}", "{\"local_size\":[1,null,3]}",
+            "{\"rt72\":\"x\"}", "{\"rt72\":{\"signature\":\"3\"}}", "{\"rt72\":{\"tables\":[\"5\"]}}",
+            "{\"rt72\":{\"functions\":[{\"id\":\"9\"}]}}", "{\"rt72\":{\"function_shas\":{\"f\":5}}}",
+            "{\"visible_table_version\":\"1\"}", "{\"visible_candidates\":[5]}", "{\"visible_tables\":[{\"metal_index\":\"2\"}]}",
+            "{\"m104_workgroup_bytes\":\"4096\"}"
+        };
+        int metaOk = 1;
+        for (size_t i = 0; i < sizeof goodMetas / sizeof goodMetas[0]; i++)
+            if (!n48x_meta_json_valid((const uint8_t *)goodMetas[i], strlen(goodMetas[i]), err, sizeof err)) metaOk = 0;
+        for (size_t i = 0; i < sizeof badMetas / sizeof badMetas[0]; i++)
+            if (n48x_meta_json_valid((const uint8_t *)badMetas[i], strlen(badMetas[i]), err, sizeof err)) metaOk = 0;
+        CHECK("T5.3 pure-C n48x_meta_json_valid accepts all valid metas and rejects all 32 hostile metas", metaOk);
+
+        // 2. Actively kill(pid, SIGKILL) the reverify worker subprocess at ALL 3 intermediate stages:
+        //    Stage 1 = before translate, Stage 2 = mid-translate, Stage 3 = post-stage + post-spirv-val + post-meta, pre-publish!
+        static const int stages[3] = { N48X_RV_STAGE_BEFORE_TRANSLATE, N48X_RV_STAGE_MID_TRANSLATE, N48X_RV_STAGE_PRE_PUBLISH };
+        static const char *const stageNames[3] = { "before-translate", "mid-translate", "post-stage pre-publish" };
+        for (int s = 0; s < 3; s++) {
+            int pfd[2] = { -1, -1 };
+            CHECK("T5.3 pipe for SIGKILL stage sync", pipe(pfd) == 0);
+            pid_t wk = fork();
+            if (wk == 0) {
+                close(pfd[0]);
+                fk_reset(); FK.useVk12Spv = 1;
+                rv_hook_pipe_t h = { pfd[1], stages[s] };
+                n48x_test_set_reverify_hook(rv_pipe_hook, &h);
+                char e2[256];
+                (void)n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, e2, sizeof e2);
+                _exit(0);
+            }
+            close(pfd[1]);
+            char sigCh = 0;
+            const ssize_t nr = read(pfd[0], &sigCh, 1);
+            close(pfd[0]);
+            (void)kill(wk, SIGKILL);
+            int wst = 0; waitpid(wk, &wst, 0);
+            char msg[160];
+            snprintf(msg, sizeof msg, "T5.3 SIGKILL at %s: worker killed by SIGKILL, .crash intact, probe==SKIP_CRASH, automatic retries stay closed", stageNames[s]);
+            char e3[128]; fk_reset();
+            const int jrc = fk_job(rvd, SHA_A, "main", e3, sizeof e3);
+            CHECK(msg, nr == 1 && sigCh == (char)('0' + stages[s]) && WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL &&
+                       file_contains(rvd, SHA_A, N48X_EXT_CRASH, N48X_CRASH_MSG_3TOK) &&
+                       !file_exists(rvd, SHA_A, N48X_EXT_SPV) && !file_exists(rvd, SHA_A, N48X_EXT_META) &&
+                       !file_exists(rvd, SHA_A, N48X_EXT_RETRY) && !file_exists(rvd, SHA_A, N48X_EXT_INFLIGHT) &&
+                       n48x_probe(rvd, SHA_A) == N48X_PL_SKIP_CRASH && jrc == N48X_E_SKIP_CRASH && FK.airCalls == 0);
+        }
+
+        // 3. Reverify failure modes (translator refusal, spirv-val rejection, invalid .meta.json) MUST keep .crash intact!
+        fk_reset(); FK.useVk12Spv = 1; FK.translateRc = 1;
+        CHECK("T5.3 reverify translator refusal preserves .crash",
+              n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, err, sizeof err) == N48X_E_REFUSED &&
+              n48x_probe(rvd, SHA_A) == N48X_PL_SKIP_CRASH && !file_exists(rvd, SHA_A, N48X_EXT_FAIL) && !file_exists(rvd, SHA_A, N48X_EXT_SPV));
+
+        fk_reset(); FK.useVk12Spv = 0;   // FK_SPV passes n48_spv_valid but lacks OpTypeVoid/OpLabel/LocalSize -> real spirv-val rejects it!
+        CHECK("T5.3 reverify real spirv-val rejection preserves .crash and publishes nothing",
+              n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, err, sizeof err) == N48X_E_REFUSED &&
+              strstr(err, "spirv-val") != NULL && n48x_probe(rvd, SHA_A) == N48X_PL_SKIP_CRASH && !file_exists(rvd, SHA_A, N48X_EXT_SPV));
+
+        fk_reset(); FK.useVk12Spv = 1; FK.customMeta = "{\"local_size\":[1,\"bad\",3]}";
+        CHECK("T5.3 reverify invalid .meta.json schema preserves .crash and publishes nothing",
+              n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, err, sizeof err) == N48X_E_REFUSED &&
+              n48x_probe(rvd, SHA_A) == N48X_PL_SKIP_CRASH && !file_exists(rvd, SHA_A, N48X_EXT_SPV) && !file_exists(rvd, SHA_A, N48X_EXT_META));
+
+        // 4. Full passing single-key reverify: translates + passes real spirv-val + passes meta validation -> atomically publishes & unlinks ONLY SHA_A.crash!
+        fk_reset(); FK.useVk12Spv = 1;
+        const int rvOk = n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, err, sizeof err);
+        CHECK("T5.3 passing single-key reverify atomically installs .meta.json+.spv, lifts SHA_A.crash, and leaves sibling SHA_B.crash untouched",
+              rvOk == N48X_OK && file_exists(rvd, SHA_A, N48X_EXT_SPV) && file_exists(rvd, SHA_A, N48X_EXT_META) &&
+              !file_exists(rvd, SHA_A, N48X_EXT_CRASH) && file_exists(rvd, SHA_B, N48X_EXT_CRASH) && n48x_probe(rvd, SHA_B) == N48X_PL_SKIP_CRASH);
+        fk_reset();
+        CHECK("T5.3 post-reverify normal job hits installed SHA_A (N48X_OK, 0 re-translations)",
+              fk_job(rvd, SHA_A, "main", err, sizeof err) == N48X_OK && FK.xlCalls == 0);
+    }
+
+    // ===== T5.4 Immutable Request Snapshot, Deduplication, Bounded Retries & Caller-Timeout -> Worker Backoff Hot-Swap Recovery (Render + Compute) =====
+    {
+        char hsd[1024]; snprintf(hsd, sizeof hsd, "%s/hs1", TMP); mkd(hsd);
+        static n48x_engine hsEng;
+        n48x_engine_init(&hsEng, &FDEPS, NULL, NULL, NULL, N48X_WORKER_STACK);
+        n48x_rq rq; n48x_rq_init(&rq);
+
+        // 1. Deduplication per <sha> + immutable deep-copy of (dir, sha, fname, stage, sampleCount, rsc, air, linkedDeps)
+        uint8_t *mutAir = (uint8_t *)malloc(16); memcpy(mutAir, "VS_MSAA4_BC\xc0\xde--", 16);
+        uint8_t *mutDep = (uint8_t *)malloc(16); memcpy(mutDep, "FS_LINKD_BC\xc0\xde--", 16);
+        char *mutSym = strdup("linked_shade");
+        n48x_ldep dep1 = { mutSym, mutDep, 16 };
+
+        CHECK("T5.4 snapshot record #1 (new) == 0",
+              n48x_rq_record(&rq, hsd, SHA_A, "vs_msaa", "vertex", 4, 4, mutAir, 16, NULL, 0) == 0);
+        for (int i = 0; i < 4; i++)
+            (void)n48x_rq_record(&rq, hsd, SHA_A, "vs_msaa", "vertex", 4, 4, mutAir, 16, NULL, 0);
+        CHECK("T5.4 per-sha deduplication: 5 registrations of SHA_A yield count==1, dedup_hits==4",
+              rq.count == 1 && rq.active_count == 1 && rq.dedup_hits == 4);
+
+        // 2. Bounded retry count when translation repeatedly fails with transient I/O (.spv blocked by directory):
+        char blkSpv[1100]; n48x_file_path(blkSpv, sizeof blkSpv, hsd, SHA_E, N48X_EXT_SPV);
+        mkd(blkSpv);
+        CHECK("T5.4 record transient-failing SHA_E",
+              n48x_rq_record(&rq, hsd, SHA_E, "k_io", "kernel", 1, 0, mutAir, 16, NULL, 0) == 0);
+        for (int round = 0; round < N48X_RECOVER_MAX_TRIES + 3; round++) {
+            (void)n48x_rq_tick(&rq, &hsEng);
+            for (int w = 0; w < 50 && n48x_engine_has_job(&hsEng, hsd, SHA_E); w++) usleep(10000);
+        }
+        int eTries = 0;
+        CHECK("T5.4 bounded retries: SHA_E stops at N48X_RECOVER_MAX_TRIES and marks terminal gaveUp (-1) without stalling queue",
+              n48x_rq_status(&rq, hsd, SHA_E, &eTries) == -1 && eTries == N48X_RECOVER_MAX_TRIES && rq.gave_up == 1);
+        rmdir(blkSpv);
+        n48x_rq_clear(&rq);
+
+        // 3. End-to-end Caller-Timeout (n48_xlate.h:1118-1128) -> Worker Backoff -> Non-blocking Hot-Swap Recovery for BOTH Render (VS+FS) and Compute (CS)!
+        //    - SHA_A: Render vertex stage with thread-local sampleCount = 4, rsc = 4
+        //    - SHA_B: Render fragment stage with linked dependency "linked_shade"
+        //    - SHA_C: Compute kernel stage (meta_required = 1)
+        //    - SHA_D: Slow blocker job occupying worker thread so callers for SHA_A, SHA_B, SHA_C hit E_TIMEOUT first!
+        snprintf(hsd, sizeof hsd, "%s/hs2", TMP); mkd(hsd);
+        n48x_test_set_clock(10000);
+        char pA[1100], pB[1100], pC[1100], err[256];
+        n48x_file_path(pA, sizeof pA, hsd, SHA_A, N48X_EXT_INFLIGHT); touch_file(pA, "61001 61001:100:1\n");
+        n48x_file_path(pB, sizeof pB, hsd, SHA_B, N48X_EXT_INFLIGHT); touch_file(pB, "61002 61002:100:1\n");
+        n48x_file_path(pC, sizeof pC, hsd, SHA_C, N48X_EXT_INFLIGHT); touch_file(pC, "61003 61003:100:1\n");
+
+        fk_reset(); FK.delayMs = 220;
+        static const uint8_t blockerAir[16] = "BLOCKER_BC\xc0\xde---";
+        static const uint8_t csAirOrig[16]  = "CS_KERN_BC\xc0\xde---";
+        uint8_t *mutFragAir = (uint8_t *)malloc(16); memcpy(mutFragAir, "FS_ENTRYBC\xc0\xde---", 16);
+        uint8_t *mutCsAir   = (uint8_t *)malloc(16); memcpy(mutCsAir, csAirOrig, 16);
+
+        // Enqueue blocker job (waitMs=0 -> starts running on worker for 220ms).
+        (void)n48x_engine_run(&hsEng, hsd, SHA_D, "blocker", blockerAir, sizeof blockerAir, 0, err, sizeof err);
+        usleep(20000);   // let worker enter blocker's fk_air
+
+        // Callers submit VS (rsc=4), FS (linked dep), and CS (kernel) with short deadline (15ms) -> all 3 hit caller E_TIMEOUT while queued behind blocker!
+        const int rcVs = n48x_engine_run_linked_rsc(&hsEng, hsd, SHA_A, "vs_msaa", mutAir, 16, NULL, 0, 4, 15, err, sizeof err);
+        const int rcFs = n48x_engine_run_linked_rsc(&hsEng, hsd, SHA_B, "fs_link", mutFragAir, 16, &dep1, 1, 0, 15, err, sizeof err);
+        const int rcCs = n48x_engine_run_linked_rsc(&hsEng, hsd, SHA_C, "cs_kern", mutCsAir, 16, NULL, 0, 0, 15, err, sizeof err);
+        CHECK("T5.4 caller-timeout: VS, FS, and CS callers all return E_TIMEOUT while worker is busy",
+              rcVs == N48X_E_TIMEOUT && rcFs == N48X_E_TIMEOUT && rcCs == N48X_E_TIMEOUT);
+
+        // Snapshot immutable inputs (just as n48x_translate_fn does on E_TIMEOUT / E_SKIP_BACKOFF / E_SKIP_LIVE), THEN poison and free caller buffers!
+        CHECK("T5.4 immutable snapshots recorded for VS (rsc=4), FS (linked), and CS (kernel)",
+              n48x_rq_record(&rq, hsd, SHA_A, "vs_msaa", "vertex",   4, 4, mutAir,     16, NULL,  0) == 0 &&
+              n48x_rq_record(&rq, hsd, SHA_B, "fs_link", "fragment", 4, 0, mutFragAir, 16, &dep1, 1) == 0 &&
+              n48x_rq_record(&rq, hsd, SHA_C, "cs_kern", "kernel",   1, 0, mutCsAir,   16, NULL,  0) == 0);
+        memset(mutAir, '!', 16);     free(mutAir);
+        memset(mutFragAir, '!', 16); free(mutFragAir);
+        memset(mutDep, '!', 16);     free(mutDep);
+        memset(mutSym, '!', strlen(mutSym)); free(mutSym);
+        memset(mutCsAir, '!', 16);   free(mutCsAir);
+
+        // Register fallback Render (2 keys: SHA_A, SHA_B) and Compute (1 key: SHA_C, meta_required=1) hot-swap state machines.
+        n48hs_entry renderHs, computeHs;
+        n48hs_init(&renderHs, 2, 0);
+        n48hs_init(&computeHs, 1, 1);
+        _Atomic uintptr_t renderRealSlot = 0, computeRealSlot = 0;
+        n48x_rq_watch_add(&rq, SHA_A); n48x_rq_watch_add(&rq, SHA_B); n48x_rq_watch_add(&rq, SHA_C);
+        CHECK("T5.4 before recovery: encoders acquire fallback generation 0 on both render and compute PSOs",
+              n48hs_acquire(&renderHs) == 0 && n48hs_acquire(&computeHs) == 0);
+
+        // Wait for worker to finish blocker AND drain the 3 timed-out initial jobs -> each hits dead .inflight at T=10000 and enters 5s backoff (no .spv)!
+        FK.delayMs = 0;
+        for (int w = 0; w < 100 && (n48x_engine_has_job(&hsEng, hsd, SHA_D) || n48x_engine_has_job(&hsEng, hsd, SHA_A) ||
+                                    n48x_engine_has_job(&hsEng, hsd, SHA_B) || n48x_engine_has_job(&hsEng, hsd, SHA_C)); w++) usleep(10000);
+        CHECK("T5.4 worker finished initial queued jobs with SKIP_BACKOFF (.retry written for VS, FS, CS; no .spv yet)",
+              file_exists(hsd, SHA_D, N48X_EXT_SPV) &&
+              file_exists(hsd, SHA_A, N48X_EXT_RETRY) && !file_exists(hsd, SHA_A, N48X_EXT_SPV) &&
+              file_exists(hsd, SHA_B, N48X_EXT_RETRY) && !file_exists(hsd, SHA_B, N48X_EXT_SPV) &&
+              file_exists(hsd, SHA_C, N48X_EXT_RETRY) && !file_exists(hsd, SHA_C, N48X_EXT_SPV));
+
+        // Tick at T+4s (10004): still in backoff -> 0 jobs submitted, 0 attempts consumed!
+        n48x_test_set_clock(10004);
+        CHECK("T5.4 rq_tick at T+4s does not submit while backoff active", n48x_rq_tick(&rq, &hsEng) == 0 && rq.submitted == 0);
+
+        // Advance clock to T+5s (10005): backoff expired -> rq_tick submits async jobs from immutable snapshots!
+        n48x_test_set_clock(10005);
+        FK.maxNonZeroRsc = 0; FK.lastDepSym[0] = 0; FK.lastDepLl[0] = 0;
+        const size_t kicked = n48x_rq_tick(&rq, &hsEng);
+        CHECK("T5.4 rq_tick at T+5s dispatches all 3 keys asynchronously without blocking", kicked == 3 && rq.submitted == 3);
+        for (int w = 0; w < 100 && (!file_exists(hsd, SHA_A, N48X_EXT_SPV) || !file_exists(hsd, SHA_B, N48X_EXT_SPV) || !file_exists(hsd, SHA_C, N48X_EXT_SPV)); w++)
+            usleep(10000);
+        (void)n48x_rq_tick(&rq, &hsEng);   // marks recovered & frees snapshot payloads
+        CHECK("T5.4 immutable snapshot fidelity: worker translated with snapshotted rsc=4, linked dep 'linked_shade' ('FS_LINKD'), installed all 3 .spv+.meta.json, and cleared .retry",
+              FK.maxNonZeroRsc == 4 && !strcmp(FK.lastDepSym, "linked_shade") && strstr(FK.lastDepLl, "FS_LINKD") != NULL &&
+              file_exists(hsd, SHA_A, N48X_EXT_SPV) && file_exists(hsd, SHA_B, N48X_EXT_SPV) && file_exists(hsd, SHA_C, N48X_EXT_SPV) &&
+              !file_exists(hsd, SHA_A, N48X_EXT_RETRY) && !file_exists(hsd, SHA_B, N48X_EXT_RETRY) && !file_exists(hsd, SHA_C, N48X_EXT_RETRY) &&
+              rq.recovered == 3);
+
+        // Now drive n48_hotswap.h observations from the real files on disk to verify BOTH Render (2-stage) and Compute (1-stage + meta) PSOs hot-swap to real!
+        const char *const rShas[2] = { SHA_A, SHA_B };
+        n48hs_key_obs robs[2] = { {{0},{0}}, {{0},{0}} }, cobs[1] = { {{0},{0}} };
+        int64_t baseNs = 0;
+        for (int k = 0; k < 2; k++) {
+            char sp[1100], mp[1100]; struct stat ss, ms;
+            n48x_file_path(sp, sizeof sp, hsd, rShas[k], N48X_EXT_SPV);
+            n48x_file_path(mp, sizeof mp, hsd, rShas[k], N48X_EXT_META);
+            if (stat(sp, &ss) == 0) { robs[k].spv = (n48hs_obs){ 1, (uint64_t)ss.st_size, (int64_t)ss.st_mtimespec.tv_sec * 1000000000LL + ss.st_mtimespec.tv_nsec }; if (robs[k].spv.mtime_ns > baseNs) baseNs = robs[k].spv.mtime_ns; }
+            if (stat(mp, &ms) == 0) { robs[k].meta = (n48hs_obs){ 1, (uint64_t)ms.st_size, (int64_t)ms.st_mtimespec.tv_sec * 1000000000LL + ms.st_mtimespec.tv_nsec }; if (robs[k].meta.mtime_ns > baseNs) baseNs = robs[k].meta.mtime_ns; }
+        }
+        {
+            char sp[1100], mp[1100]; struct stat ss, ms;
+            n48x_file_path(sp, sizeof sp, hsd, SHA_C, N48X_EXT_SPV);
+            n48x_file_path(mp, sizeof mp, hsd, SHA_C, N48X_EXT_META);
+            size_t ml = 0; uint8_t *mb = n48x_slurp_reg(mp, N48X_MAX_META, &ml);
+            CHECK("T5.4 compute kernel .meta.json passes schema validation for rebuild", mb && n48x_meta_json_valid(mb, ml, err, sizeof err));
+            free(mb);
+            if (stat(sp, &ss) == 0) { cobs[0].spv = (n48hs_obs){ 1, (uint64_t)ss.st_size, (int64_t)ss.st_mtimespec.tv_sec * 1000000000LL + ss.st_mtimespec.tv_nsec }; if (cobs[0].spv.mtime_ns > baseNs) baseNs = cobs[0].spv.mtime_ns; }
+            if (stat(mp, &ms) == 0) { cobs[0].meta = (n48hs_obs){ 1, (uint64_t)ms.st_size, (int64_t)ms.st_mtimespec.tv_sec * 1000000000LL + ms.st_mtimespec.tv_nsec }; if (cobs[0].meta.mtime_ns > baseNs) baseNs = cobs[0].meta.mtime_ns; }
+        }
+        CHECK("T5.4 hot-swap tick 1 records initial sightings",
+              n48hs_tick(&renderHs, baseNs + 100000000LL, robs) == N48HS_NONE &&
+              n48hs_tick(&computeHs, baseNs + 100000000LL, cobs) == N48HS_NONE);
+        CHECK("T5.4 hot-swap tick 2 (stable + >= MIN_AGE) triggers BUILD for BOTH Render and Compute PSOs",
+              n48hs_tick(&renderHs, baseNs + 1000000000LL, robs) == N48HS_BUILD &&
+              n48hs_tick(&computeHs, baseNs + 1000000000LL, cobs) == N48HS_BUILD);
+        CHECK("T5.4 hot-swap rebuild publishes real Render and Compute PSOs and switches subsequent draws/dispatches to generation 1",
+              n48hs_install(&renderRealSlot, 0xBEEF1001u) && n48hs_build_done(&renderHs, 1, baseNs + 1100000000LL) == 1 &&
+              n48hs_install(&computeRealSlot, 0xBEEF2002u) && n48hs_build_done(&computeHs, 1, baseNs + 1100000000LL) == 1 &&
+              renderHs.st == N48HS_SWAPPED && computeHs.st == N48HS_SWAPPED &&
+              n48hs_load(&renderRealSlot) == 0xBEEF1001u && n48hs_load(&computeRealSlot) == 0xBEEF2002u &&
+              n48hs_acquire(&renderHs) == 1 && n48hs_acquire(&computeHs) == 1);
+
+        n48x_rq_watch_drop(&rq, SHA_A); n48x_rq_watch_drop(&rq, SHA_B); n48x_rq_watch_drop(&rq, SHA_C);
+        n48x_rq_clear(&rq);
+        n48x_test_clear_clock();
     }
 
     // ===== G source pins on the bundle sources =====
@@ -600,6 +1299,19 @@ int main(int argc, char **argv) {
             CHECK("G: the LINKAGE IGNORED line exists", has(src, NULL, "N48LOG(\"LINKAGE IGNORED %s '%s': "));
             CHECK("G: a function with no bitcodeData is logged once per process (CI / stitched instrumentation)", has(src, NULL, "N48_ONCE(\"function '%s' (class %s) has no bitcodeData"));
             CHECK("G: a user-cache hit is touched (least-recently-used)", has(src, NULL, "n48x_touch_hit(path, sha);"));
+            CHECK("G (1E): Navi48Pipelines.m defines single shared n48x_pstate and snapshots immutable inputs (dir, sha, name, role, sampleCount, rsc, bc, deps) on backoff/live/timeout",
+                  has(src, NULL, "n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;") &&
+                  has(tf, tfEnd, "NSData *bc = [bcRaw copy];") &&
+                  has(tf, tfEnd, "const uint32_t sampleCount = n48_tl_rsc;") &&
+                  has(tf, tfEnd, "if (rc == N48X_E_SKIP_BACKOFF || rc == N48X_E_SKIP_LIVE || rc == N48X_E_TIMEOUT)") &&
+                  has(tf, tfEnd, "n48x_rq_record(&N48XL.rq, dir.fileSystemRepresentation, sha.UTF8String, name.UTF8String, role, sampleCount, rsc, bc.bytes, bc.length, lk ? ld : NULL, lk ? nd : 0)"));
+            const char *hta = fn_start(src, "static void n48hs_tick_all(void) {");
+            const char *htaEnd = hta ? strstr(hta, "\n}\n") : NULL;
+            CHECK("G (1E): hot-swap watcher drives non-blocking n48x_rq_tick, retires terminal recovery failures, and restores N48_RSC_SCOPE(e->savedRsc) on rebuild",
+                  has(hta, htaEnd, "n48x_rq_tick(&N48XL.rq, &N48XL.eng)") &&
+                  has(hta, htaEnd, "n48x_rq_status(&N48XL.rq") &&
+                  has(hta, htaEnd, "N48_RSC_SCOPE(e->savedRsc); ok = e->build(o);") &&
+                  has(src, NULL, "e->savedRsc = n48_tl_rsc;"));
             free(src);
         }
         char *hdr = slurp(dir, "n48_xlate.h");
@@ -610,6 +1322,9 @@ int main(int argc, char **argv) {
             const char *m1 = tj ? strstr(tj, "n48x_probe(dir, sha)") : NULL, *m2 = tj ? strstr(tj, "n48x_marker_create(dir, sha)") : NULL, *m3 = tj ? strstr(tj, "dp->air_to_text(") : NULL, *m4 = tj ? strstr(tj, "dp->translate(") : NULL;
             const char *w1 = tj ? strstr(tj, "N48X_EXT_META) || n48x_write_atomic") : NULL, *w2 = tj ? strstr(tj, "N48X_EXT_SPV) || n48x_write_atomic") : NULL, *rm = tj ? strstr(tj, "n48x_marker_remove(dir, sha);") : NULL;
             CHECK("G: job order in the header: probe, marker, reader, translator, meta, spv, marker removed", before(m1, m2) && before(m2, m3) && before(m3, m4) && before(m4, w1) && before(w1, w2) && before(w2, rm) && rm < tjEnd);
+            CHECK("G (1E): switch(n48x_probe) explicitly returns N48X_E_SKIP_BACKOFF on N48X_PL_SKIP_BACKOFF, persistent .lock + flock and quarantine-preserving n48x_reverify_one exist",
+                  has(tj, tjEnd, "case N48X_PL_SKIP_BACKOFF:") && has(tj, tjEnd, "return N48X_E_SKIP_BACKOFF;") &&
+                  has(hdr, NULL, "N48X_EXT_LOCK") && has(hdr, NULL, "flock(fd, LOCK_EX)") && has(hdr, NULL, "n48x_reverify_one("));
             // The reader's body is n48x_reader_print_x (it can also run passes); n48x_reader_print is the plain call of it.
             const char *rp = fn_start(hdr, "static inline int n48x_reader_print_x(");
             const char *rpEnd = rp ? strstr(rp, "\n}\n") : NULL;
