@@ -171,6 +171,9 @@ int main(int argc, char **argv) {
         CHECK("source: n48_ios_touch checks !d.written and n48HeadBarrierDone before skipping linear barrier", strstr(m, "!d.written && !stale213 && [cb n48HeadBarrierDone]") != NULL, "linopt safety guard");
         CHECK("source: n48LateSchedule covers com.apple.WebKit.GPU", strstr(m, "com.apple.WebKit.GPU") != NULL, "WebKit GPU process late schedule");
         CHECK("source: getBytes on IOSurface drains GPU work before memcpy", strstr(m, "getBytes: IOSurface GPU sync failed") != NULL, "getBytes IOSurface sync");
+        CHECK("source: app 4 MiB shared VRAM shadows enabled with kill switch", strstr(m, "n48a273_on") != NULL && strstr(m, "/private/tmp/n48m-noapp273") != NULL, "app 4MiB shadows");
+        CHECK("source: WebKit GPU >= 512 KiB writable fallback uses path (b) VRAM", strstr(m, "n48_webkit_gpu()") != NULL && strstr(m, "/private/tmp/n48m-nowkb199") != NULL && strstr(m, "512ull << 10") != NULL, "WebKit path (b) >=512KiB");
+        CHECK("source: path (b) optimal image prefers VRAM-only memory type before BAR0", strstr(m, "(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT") != NULL, "VRAM-only preference");
         free(m);
     }
     printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");

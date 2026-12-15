@@ -547,7 +547,10 @@ N48_DNR(N48Texture)
         r = vkCreateImage(N48R.dev, &ic, NULL, &_img);
         if (r != VK_SUCCESS) { _img = VK_NULL_HANDLE; IOSFAIL(85, @"vkCreateImage(optimal) = %d", r); }
         VkMemoryRequirements mr; vkGetImageMemoryRequirements(N48R.dev, _img, &mr);
-        int mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        int mt = -1;
+        for (uint32_t i = 0; i < N48R.mp.memoryTypeCount; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (N48R.mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) { mt = (int)i; break; }
+        if (mt < 0) mt = n48_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mt < 0) IOSFAIL(86, @"no device-local memory type");
         VkMemoryAllocateInfo m2 = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
         if (N48P.on) {   // P1 (the optimal device-local image of path (b); the import stays as it was)

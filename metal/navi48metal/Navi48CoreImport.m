@@ -151,6 +151,21 @@ static int n48w273_on(void) {
     }
     return atomic_load(&val);
 }
+// Application shared VRAM shadows from 4 MiB (matching WindowServer Metal 273 and kernel kShadowMinBytes = 4 MiB):
+// WebKit/Chromium browser tiles (e.g. 2734x1024 = 10.7 MiB, 2734x672 = 7.0 MiB) previously bypassed shadows (< 16 MiB),
+// rendering heavy blended passes directly over PCIe into uncached GTT (140-340 ms vs 0.25 ms in VRAM) and bumping the
+// IOSurface seed every frame so WindowServer re-uploaded and opted out. Sharing the same 4 MiB VRAM shadow keeps both
+// rendering and compositing in the 15 GiB VRAM-only high pool. Kill file: /private/tmp/n48m-noapp273.
+static int n48a273_on(void) {
+    if (n48_is_ws()) return 0;
+    static _Atomic uint64_t next; static _Atomic int val = 1;
+    const uint64_t now = n48_now(), nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &(uint64_t){ nx }, now + 1000000000ull)) {
+        const int v = access("/private/tmp/n48m-noapp273", F_OK) != 0;
+        if (atomic_exchange(&val, v) != v || nx == 0) N48LOG("Metal 273-app: application shared VRAM shadows from 4 MiB: %s", v ? "ON" : "OFF (/private/tmp/n48m-noapp273)");
+    }
+    return atomic_load(&val);
+}
 // Frame pacing in WindowServer. The emulated VBL of RDNA4FB does not hold WindowServer back: with the pointer moving over
 // Photoshop on the 4K it composited 400-650 frames a second (the display shows 160), each with the full-window glass rim passes (3-4 ms GPU), and the
 // GPU queue backed up (10-20 ms). A frame that is about to be presented waits until 6 ms have passed since the previous present attempt on the same
@@ -180,7 +195,7 @@ void n48p274_pace(int inst) {
     const uint64_t f = atomic_fetch_add(&frames, 1) + 1;
     if (f % 5000 == 0) N48LOG("Metal 274 pacing: %llu present attempts, %llu waited (%.1f ms in all)", (unsigned long long)f, (unsigned long long)atomic_load(&paced), (double)atomic_load(&sleptNs) / 1e6);
 }
-uint64_t n48sh_minb(void) { return n48w273_on() ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
+uint64_t n48sh_minb(void) { return (n48w273_on() || n48a273_on()) ? N48W273_MIN_BYTES : N48SH_MIN_BYTES; }
 struct N48SH_s N48SH = { .mu = PTHREAD_MUTEX_INITIALIZER, .memType = -1 };
 static int n48sh_kcall(uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t out[4]) {
     uint32_t nout = 4; memset(out, 0, 4 * sizeof(uint64_t));
@@ -226,7 +241,7 @@ static n48shs_t *n48shs_find(uint32_t sid, uint64_t alloc, int make) {   // call
 }
 void n48sh_note(uint32_t sid, uint64_t alloc, int upload, int partial) {
     const uint64_t now = n48_now(); int out = 0; uint32_t t = 0, u = 0, pa = 0, outs = 0;
-    const int ws273 = n48w273_on();
+    const int ws273 = n48w273_on() || n48a273_on();
     pthread_mutex_lock(&N48SH.mu);
     n48shs_t *x = n48shs_find(sid, alloc, 1);
     if (now - x->winNs > 10000000000ull) { x->winNs = now; x->touches = x->uploads = x->partials = 0; }
@@ -383,14 +398,24 @@ BOOL n48_adobe_media_app(void) {
         !strncmp(pn, "Adobe Photoshop", 15) || !strncmp(pn, "Adobe After Effects", 19))) ? 1 : 0; }
     return v == 1;
 }
+static BOOL n48_webkit_gpu(void) {
+    static int v = -1;
+    if (v < 0) { const char *pn = getprogname(); v = (pn && !n48_is_ws() && (!strcmp(pn, "com.apple.WebKit.GPU") || !strncmp(pn, "com.apple.WebKit.GPU.", 21))) ? 1 : 0; }
+    return v == 1;
+}
 // An IOSurface texture an Adobe application WRITES (shader write / render target) that gets no VRAM shadow (< 16 MiB, or a plane)
 // takes path (b): an optimal VRAM image, uploaded at its first use in a command buffer and written back at the end, instead of path (a), a
 // LINEAR image on the surface's system-memory pages. Premiere's export writes each 1080p frame for the hardware encoder into the NV12
 // planes of a CVPixelBuffer (R8 / RG8 storage writes over PCIe): PixelFormatConvert_BGRA_4444_32f_To_YUV_420_..._BIPLANAR_8u took 20 ms
 // a frame (76 % of the GPU; 17 min of 4K60 -> 37 min estimated). Kill file /private/tmp/n48m-nob199 (read once per process).
+// WebKit GPU writable IOSurfaces >= 512 KiB without a shadow (e.g. 2734x48 = 524 KiB strips, < 4 MiB resized tiles, or shadow-table fallback)
+// also take path (b) in VRAM instead of uncached GTT (kill file /private/tmp/n48m-nowkb199); < 512 KiB stays on path (a) + linopt.
 BOOL n48b199_prefer_b(NSUInteger usage, uint64_t alloc) {
     static int off = -1; if (off < 0) off = access("/private/tmp/n48m-nob199", F_OK) == 0 ? 1 : 0;
-    return !off && n48_adobe_media_app() && (usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) && alloc < N48SH_MIN_BYTES;
+    if (off || !(usage & (MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget)) || alloc >= N48SH_MIN_BYTES) return NO;
+    if (n48_adobe_media_app()) return YES;
+    static int wkOff = -1; if (wkOff < 0) wkOff = access("/private/tmp/n48m-nowkb199", F_OK) == 0 ? 1 : 0;
+    return !wkOff && n48_webkit_gpu() && alloc >= (512ull << 10);
 }
 static BOOL n48sh_eligible_size(IOSurfaceRef s) { return s && IOSurfaceGetPlaneCount(s) <= 1 && n48sh_bpp_ok(IOSurfaceGetBytesPerElement(s)) && IOSurfaceGetAllocSize(s) >= n48sh_minb(); }
 // THE SEED BUMP MUST COVER EVERY SIZE ANY PROCESS SHADOWS. Since Metal 273 WindowServer gives surfaces from 4 MiB a VRAM
