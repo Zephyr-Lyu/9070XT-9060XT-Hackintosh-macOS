@@ -1829,7 +1829,27 @@ void RDNA4FB::fireVBL(IOTimerEventSource *sender) {
 	if (vblProc && vblEnabled)
 		vblProc(vblTarget, vblRef);
 	if (sender && vblEnabled)
-		sender->setTimeoutUS(__atomic_load_n(&vblPeriodUS, __ATOMIC_ACQUIRE));
+		armVBL(sender, false);
+}
+
+// 0.0.65: the tick runs on an absolute schedule. It used to re-arm setTimeoutUS(period) AFTER vblProc returned, so every tick
+// came late by the callback's run time plus the truncation of the period to whole microseconds, and the heartbeat drifted
+// against the panel. Now the next deadline is the previous one plus the exact period in Mach time; a deadline already in the
+// past (a stalled workloop, an idle throttle) starts a fresh schedule from now instead of firing a burst to catch up.
+void RDNA4FB::armVBL(IOTimerEventSource *t, bool restart) {
+	if (!t) return;
+	uint64_t periodAbs = 0, nowAbs = 0;
+	nanoseconds_to_absolutetime(static_cast<uint64_t>(__atomic_load_n(&vblPeriodNs, __ATOMIC_ACQUIRE)), &periodAbs);
+	if (!periodAbs) periodAbs = 1;
+	clock_get_uptime(&nowAbs);
+	uint64_t next = __atomic_load_n(&vblNextAbs, __ATOMIC_ACQUIRE);
+	if (restart || !next) next = nowAbs + periodAbs;
+	else {
+		next += periodAbs;
+		if (next <= nowAbs) next = nowAbs + periodAbs;
+	}
+	__atomic_store_n(&vblNextAbs, next, __ATOMIC_RELEASE);
+	t->wakeAtTime(static_cast<AbsoluteTime>(next));
 }
 
 static uint32_t rdna4_nvram_decimal(const char *name);   // Used by the diagnosis timer
@@ -1865,8 +1885,10 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 	// display reads as 16668 us; default stays 60 Hz).
 	Edid::DetailedTiming t {};
 	if (edidLen && Edid::preferredTiming(edidData, edidLen, t) &&
-	    t.refreshMilliHz() >= 30000 && t.refreshMilliHz() <= 240000)
+	    t.refreshMilliHz() >= 30000 && t.refreshMilliHz() <= 240000) {
 		vblPeriodUS = 1000000000u / t.refreshMilliHz();
+		vblPeriodNs = static_cast<uint32_t>(1000000000000ull / t.refreshMilliHz());   // 0.0.65: the exact period (59.996 Hz = 16667778 ns)
+	}
 
 	vblProc = proc;
 	vblTarget = target;
@@ -1888,8 +1910,8 @@ IOReturn RDNA4FB::registerForInterruptType(IOSelect interruptType,
 	}
 
 	vblEnabled = true;
-	vblTimer->setTimeoutUS(vblPeriodUS);
-	FBLOG("vbl: emulated VBL armed, period %u us", vblPeriodUS);
+	armVBL(vblTimer, true);
+	FBLOG("vbl: emulated VBL armed, period %u us (%u ns, absolute schedule)", vblPeriodUS, vblPeriodNs);
 	if (!shmDbgTimer && rdna4_nvram_decimal("rdna4-curdiag") == 1u && getWorkLoop()) {   // 0.0.51 diagnosis; 0.0.52: own switch NVRAM rdna4-curdiag=1
 		shmDbgTimer = IOTimerEventSource::timerEventSource(this,
 		    OSMemberFunctionCast(IOTimerEventSource::Action, this, &RDNA4FB::fireShmDbg));
@@ -1920,7 +1942,7 @@ IOReturn RDNA4FB::setInterruptState(void *interruptRef, UInt32 state) {
 	// on demand; honoring the state keeps the timer from ticking pointlessly.
 	bool enable = (state == kEnabledInterruptState);
 	if (enable && !vblEnabled && vblTimer)
-		vblTimer->setTimeoutUS(vblPeriodUS);
+		armVBL(vblTimer, true);
 	if (!enable && vblTimer)
 		vblTimer->cancelTimeout();
 	vblEnabled = enable;

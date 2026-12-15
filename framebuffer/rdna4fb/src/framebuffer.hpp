@@ -435,8 +435,11 @@ class RDNA4FB : public IOFramebuffer {
 	void              *vblRef    { nullptr };
 	IOTimerEventSource *vblTimer { nullptr };
 	uint32_t           vblPeriodUS { 16667 };  // refined from the sink's EDID
+	uint32_t           vblPeriodNs { 16666667 };  // 0.0.65: the exact period the absolute schedule advances by (same EDID refinement)
+	uint64_t           vblNextAbs { 0 };       // 0.0.65: the Mach-time deadline of the next tick (armVBL)
 	bool               vblEnabled { false };
 	void fireVBL(IOTimerEventSource *sender);
+	void armVBL(IOTimerEventSource *t, bool restart);
 	// Hardware-cursor diagnosis (NVRAM rdna4-hwcur2=1 only): IOFramebuffer's shared cursor state every 250 ms
 	IOTimerEventSource *shmDbgTimer { nullptr };
 	uint32_t shmDbgTicks { 0 }, curImgCalls { 0 }, curImgLastRc { 0 }, curStateAll { 0 }, curStateLastVis { 0 };
