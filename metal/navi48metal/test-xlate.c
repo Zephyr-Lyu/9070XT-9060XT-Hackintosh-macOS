@@ -216,6 +216,8 @@ static int fk_job(const char *dir, const char *sha, const char *name, char *err,
     return n48x_translate_job(&FDEPS, dir, sha, name, air, sizeof air, err, en);
 }
 static int file_exists(const char *dir, const char *sha, const char *ext) { char p[1100]; return n48x_file_path(p, sizeof p, dir, sha, ext) && n48x_exists(p); }
+static int gen_file_exists(const char *dir, const char *sha, uint64_t gen, const char *ext) { char p[1100]; return n48x_gen_file_path(p, sizeof p, dir, sha, gen, ext) && n48x_exists(p); }
+static int pair_exists(const char *dir, const char *sha) { return file_exists(dir, sha, N48X_EXT_PUB) && n48x_pair_landed(dir, sha); }
 static int file_contains(const char *dir, const char *sha, const char *ext, const char *needle) {
     char p[1100];
     if (!n48x_file_path(p, sizeof p, dir, sha, ext)) return 0;
@@ -408,10 +410,11 @@ int main(int argc, char **argv) {
     // ===== T1.3 paths =====
     {
         char p[1100], q[1100];
-        CHECK("parent path: <ucd>/com.navi48.xlate (ucd ends with '/')", n48x_parent_path(p, sizeof p, "/var/folders/xx/C/") && !strcmp(p, "/var/folders/xx/C/com.navi48.xlate"));
-        CHECK("parent path: a user cache dir without the slash gets one", n48x_parent_path(p, sizeof p, "/var/folders/xx/C") && !strcmp(p, "/var/folders/xx/C/com.navi48.xlate"));
+        CHECK("parent path: <ucd>/com.navi48.xlate-v2 (ucd ends with '/')", n48x_parent_path(p, sizeof p, "/var/folders/xx/C/") && !strcmp(p, "/var/folders/xx/C/com.navi48.xlate-v2"));
+        CHECK("parent path: a user cache dir without the slash gets one", n48x_parent_path(p, sizeof p, "/var/folders/xx/C") && !strcmp(p, "/var/folders/xx/C/com.navi48.xlate-v2"));
         CHECK("parent path: no user cache dir -> none", n48x_parent_path(p, sizeof p, NULL) == 0 && n48x_parent_path(p, sizeof p, "") == 0 && p[0] == 0);
-        CHECK("dir path: <ucd>/com.navi48.xlate/<K>", n48x_dir_path(p, sizeof p, "/c/", "0123456789abcdef") && !strcmp(p, "/c/com.navi48.xlate/0123456789abcdef"));
+        CHECK("dir path: <ucd>/com.navi48.xlate-v2/<K>", n48x_dir_path(p, sizeof p, "/c/", "0123456789abcdef") && !strcmp(p, "/c/com.navi48.xlate-v2/0123456789abcdef"));
+        CHECK("legacy parent path stays distinct from v2 parent", strcmp(N48X_CACHE_SUB, N48X_CACHE_SUB_LEGACY) != 0 && n48x_legacy_parent_path(p, sizeof p, "/c/") && !strcmp(p, "/c/com.navi48.xlate"));
         CHECK("dir path: a bad key makes no path", n48x_dir_path(p, sizeof p, "/c/", "nothex") == 0 && p[0] == 0);
         CHECK("dir path: too small a buffer -> none", n48x_dir_path(q, 12, "/c/", "0123456789abcdef") == 0 && q[0] == 0);
         CHECK("file path: <dir>/<sha><ext> for each extension", n48x_file_path(p, sizeof p, "/d", SHA_A, N48X_EXT_SPV) && !strcmp(p + strlen(p) - 4, ".spv") && strstr(p, "/d/aaaa") == p &&
@@ -732,20 +735,24 @@ int main(int argc, char **argv) {
         char err[256]; int rc;
         fk_reset(); FK.dir = jd; FK.sha = SHA_A;
         rc = fk_job(jd, SHA_A, "k", err, sizeof err);
-        CHECK("job: a good shader is installed (.meta.json and .spv), the marker is gone", rc == N48X_OK && file_exists(jd, SHA_A, N48X_EXT_SPV) && file_exists(jd, SHA_A, N48X_EXT_META) && !file_exists(jd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(jd, SHA_A, N48X_EXT_FAIL));
+        CHECK("job: a good shader is installed (canonical .g1.meta.json/.g1.spv + .pub, NO bare duplicate), the marker is gone",
+              rc == N48X_OK && pair_exists(jd, SHA_A) && gen_file_exists(jd, SHA_A, 1, N48X_EXT_SPV) && gen_file_exists(jd, SHA_A, 1, N48X_EXT_META) &&
+              !file_exists(jd, SHA_A, N48X_EXT_SPV) && !file_exists(jd, SHA_A, N48X_EXT_META) && !file_exists(jd, SHA_A, N48X_EXT_INFLIGHT) && !file_exists(jd, SHA_A, N48X_EXT_FAIL));
         CHECK("job: the crash marker existed while the reader and the translator ran", FK.markerSeenInReader == 1 && FK.markerSeenInXlate == 1);
         CHECK("job: buffers are released (text, spv, meta)", FK.freeCalls == 1 && FK.relCalls == 2);
-        char p[1100]; n48x_file_path(p, sizeof p, jd, SHA_A, N48X_EXT_SPV); struct stat st; memset(&st, 0, sizeof st); stat(p, &st);
-        CHECK("job: the .spv is world-readable 0644 and not a temporary name", (st.st_mode & 0777) == 0644 && st.st_size == (off_t)sizeof FK_SPV);
-        // order: meta BEFORE spv
+        char p[1100]; n48x_gen_file_path(p, sizeof p, jd, SHA_A, 1, N48X_EXT_SPV); struct stat st; memset(&st, 0, sizeof st); stat(p, &st);
+        CHECK("job: the .g1.spv is world-readable 0644 and not a temporary name", (st.st_mode & 0777) == 0644 && st.st_size == (off_t)sizeof FK_SPV);
+        // order: g1.meta.json -> g1.spv -> .pub (and atomic cleanup on failure)
         char jo[1024]; snprintf(jo, sizeof jo, "%s/j2", TMP); mkd(jo);
-        n48x_file_path(p, sizeof p, jo, SHA_B, N48X_EXT_SPV); mkd(p);   // block the .spv name with a directory: its rename fails
+        n48x_gen_file_path(p, sizeof p, jo, SHA_B, 1, N48X_EXT_SPV); mkd(p);   // block .g1.spv with a directory: its rename fails and .g1.meta.json rolls back
         fk_reset(); rc = fk_job(jo, SHA_B, "k", err, sizeof err);
-        CHECK("job order: with the .spv blocked, the .meta.json was already written (meta first)", rc == N48X_E_IO && file_exists(jo, SHA_B, N48X_EXT_META) && !file_exists(jo, SHA_B, N48X_EXT_INFLIGHT));
+        CHECK("job order: with .g1.spv blocked, publish fails E_IO with no .pub, rolls back .g1.meta.json, removes marker",
+              rc == N48X_E_IO && !file_exists(jo, SHA_B, N48X_EXT_PUB) && !gen_file_exists(jo, SHA_B, 1, N48X_EXT_META) && !file_exists(jo, SHA_B, N48X_EXT_INFLIGHT));
         char jm[1024]; snprintf(jm, sizeof jm, "%s/j3", TMP); mkd(jm);
-        n48x_file_path(p, sizeof p, jm, SHA_C, N48X_EXT_META); mkd(p);
+        n48x_gen_file_path(p, sizeof p, jm, SHA_C, 1, N48X_EXT_META); mkd(p);
         fk_reset(); rc = fk_job(jm, SHA_C, "k", err, sizeof err);
-        CHECK("job order: with the .meta.json blocked, NO .spv appears (the spv comes last, only after the meta)", rc == N48X_E_IO && !file_exists(jm, SHA_C, N48X_EXT_SPV) && !file_exists(jm, SHA_C, N48X_EXT_INFLIGHT));
+        CHECK("job order: with .g1.meta.json blocked, NO .g1.spv or .pub appears (meta first, spv second, pub last)",
+              rc == N48X_E_IO && !gen_file_exists(jm, SHA_C, 1, N48X_EXT_SPV) && !file_exists(jm, SHA_C, N48X_EXT_PUB) && !file_exists(jm, SHA_C, N48X_EXT_INFLIGHT));
         // refusals -> .fail
         char jf[1024]; snprintf(jf, sizeof jf, "%s/j4", TMP); mkd(jf);
         fk_reset(); FK.translateRc = 1;
@@ -792,20 +799,20 @@ int main(int argc, char **argv) {
         fk_reset(); char err[256];
         static const uint8_t air[16] = "BC\xc0\xde-----------";
         int rc = n48x_engine_run(&eng, ed, SHA_A, "k", air, sizeof air, 5000, err, sizeof err);
-        CHECK("engine: a job runs on the worker and installs its result", rc == N48X_OK && file_exists(ed, SHA_A, N48X_EXT_SPV));
+        CHECK("engine: a job runs on the worker and installs its result", rc == N48X_OK && pair_exists(ed, SHA_A));
         CHECK("engine: the worker thread has the 64 MiB stack (a default secondary thread has 512 KiB)", FK.stackSeen >= N48X_WORKER_STACK && FK.stackSeen >= (size_t)64u << 20);
         // timeout, then the worker finishes and installs the result
         fk_reset(); FK.delayMs = 400;
         rc = n48x_engine_run(&eng, ed, SHA_B, "k", air, sizeof air, 50, err, sizeof err);
-        CHECK("engine: the caller stops waiting after its deadline (E_TIMEOUT)", rc == N48X_E_TIMEOUT && !file_exists(ed, SHA_B, N48X_EXT_SPV));
-        for (int i = 0; i < 100 && !file_exists(ed, SHA_B, N48X_EXT_SPV); i++) usleep(50000);
-        CHECK("engine: the worker finishes the job after the caller left and installs the result", file_exists(ed, SHA_B, N48X_EXT_SPV) && file_exists(ed, SHA_B, N48X_EXT_META) && !file_exists(ed, SHA_B, N48X_EXT_INFLIGHT));
+        CHECK("engine: the caller stops waiting after its deadline (E_TIMEOUT)", rc == N48X_E_TIMEOUT && !pair_exists(ed, SHA_B));
+        for (int i = 0; i < 100 && !pair_exists(ed, SHA_B); i++) usleep(50000);
+        CHECK("engine: the worker finishes the job after the caller left and installs the result", pair_exists(ed, SHA_B) && !file_exists(ed, SHA_B, N48X_EXT_INFLIGHT));
         // not waiting at all
         fk_reset(); FK.delayMs = 100;
         rc = n48x_engine_run(&eng, ed, SHA_C, "k", air, sizeof air, 0, err, sizeof err);
         CHECK("engine: wait 0 returns at once and the job still completes", rc == N48X_E_TIMEOUT);
-        for (int i = 0; i < 100 && !file_exists(ed, SHA_C, N48X_EXT_SPV); i++) usleep(50000);
-        CHECK("engine: ... completes in the background", file_exists(ed, SHA_C, N48X_EXT_SPV));
+        for (int i = 0; i < 100 && !pair_exists(ed, SHA_C); i++) usleep(50000);
+        CHECK("engine: ... completes in the background", pair_exists(ed, SHA_C));
         // sharing: two callers for one sha are one translation
         fk_reset(); FK.delayMs = 300;
         struct share sh = { &eng, ed, -1 };
@@ -1072,7 +1079,7 @@ int main(int argc, char **argv) {
         n48x_test_set_clock(8005);
         fk_reset(); rc = fk_job(ed, SHA_B, "k", err, sizeof err);
         CHECK("T5.2 after 5s backoff, key with earlier empty .inflight recovers cleanly and resets .retry",
-              rc == N48X_OK && file_exists(ed, SHA_B, N48X_EXT_SPV) && !n48x_exists(retryB));
+              rc == N48X_OK && pair_exists(ed, SHA_B) && !n48x_exists(retryB));
 
         // Truncated .retry (missing '\n'), empty .retry, oversized >512B .retry -> temporary E_SKIP_BACKOFF, then self-heals after 30s!
         char retryC[1100]; n48x_file_path(retryC, sizeof retryC, ed, SHA_C, N48X_EXT_RETRY);
@@ -1092,9 +1099,9 @@ int main(int argc, char **argv) {
         }
         n48x_test_set_clock(9030);
         fk_reset(); rc = fk_job(ed, SHA_C, "k", err, sizeof err);
-        CHECK("T5.2 healed truncated .retry recovers cleanly at T+30s", rc == N48X_OK && file_exists(ed, SHA_C, N48X_EXT_SPV) && !n48x_exists(retryC));
+        CHECK("T5.2 healed truncated .retry recovers cleanly at T+30s", rc == N48X_OK && pair_exists(ed, SHA_C) && !n48x_exists(retryC));
 
-        // 4. .spv + .meta.json already landed right before crash (leftover .inflight + .retry) -> cleans markers, returns OK, 0 failure count!
+        // 4. .pub + .g1.* already landed right before crash (leftover .inflight + .retry) -> cleans markers, returns OK, 0 failure count!
         char ed2[1024]; snprintf(ed2, sizeof ed2, "%s/edge2", TMP); mkd(ed2);
         char retryD[1100]; n48x_file_path(retryD, sizeof retryD, ed2, SHA_D, N48X_EXT_RETRY);
         n48x_test_set_clock(9500);
@@ -1106,15 +1113,15 @@ int main(int argc, char **argv) {
             _exit(0);
         }
         waitpid(sc, &est, 0);
-        CHECK("T5.2 child died right after .spv landed (exit 79), leaving .spv, .meta.json, .retry, and dead .inflight",
-              WIFEXITED(est) && WEXITSTATUS(est) == 79 && file_exists(ed2, SHA_D, N48X_EXT_SPV) &&
+        CHECK("T5.2 child died right after .pub landed (exit 79), leaving canonical pair, .retry, and dead .inflight",
+              WIFEXITED(est) && WEXITSTATUS(est) == 79 && pair_exists(ed2, SHA_D) &&
               file_exists(ed2, SHA_D, N48X_EXT_INFLIGHT) && file_exists(ed2, SHA_D, N48X_EXT_RETRY));
         fk_reset(); rc = fk_job(ed2, SHA_D, "k", err, sizeof err);
-        CHECK("T5.2 landed .spv+.meta.json before crash: returns N48X_OK without re-translating and cleans .inflight/.retry (no .crash!)",
+        CHECK("T5.2 landed .pub+.g1.* before crash: returns N48X_OK without re-translating and cleans .inflight/.retry (no .crash!)",
               rc == N48X_OK && FK.airCalls == 0 && FK.xlCalls == 0 && !file_exists(ed2, SHA_D, N48X_EXT_INFLIGHT) &&
               !file_exists(ed2, SHA_D, N48X_EXT_RETRY) && !file_exists(ed2, SHA_D, N48X_EXT_CRASH));
 
-        // 5. .fail already landed before crash + .spv write failure preserves .retry!
+        // 5. .fail already landed before crash + .g1.spv write failure preserves .retry!
         touch_file(retryD, "v3 2 9400 111:222:1\n");
         char failE[1100], inflE[1100], retryE[1100];
         n48x_file_path(failE, sizeof failE, ed2, SHA_E, N48X_EXT_FAIL);
@@ -1124,17 +1131,17 @@ int main(int argc, char **argv) {
         touch_file(retryE, "v3 2 9400 111:222:1\n");
         touch_file(inflE, "54321 54321:333333:1\n");
         fk_reset(); rc = fk_job(ed2, SHA_E, "k", err, sizeof err);
-        CHECK("T5.2 landed .fail before crash: cleans dead .inflight/.retry, returns E_SKIP_FAIL (no .crash, no .spv)",
-              rc == N48X_E_SKIP_FAIL && !n48x_exists(inflE) && !n48x_exists(retryE) && !file_exists(ed2, SHA_E, N48X_EXT_CRASH) && !file_exists(ed2, SHA_E, N48X_EXT_SPV));
+        CHECK("T5.2 landed .fail before crash: cleans dead .inflight/.retry, returns E_SKIP_FAIL (no .crash, no .pub)",
+              rc == N48X_E_SKIP_FAIL && !n48x_exists(inflE) && !n48x_exists(retryE) && !file_exists(ed2, SHA_E, N48X_EXT_CRASH) && !pair_exists(ed2, SHA_E));
 
         char spvF[1100], retryF[1100];
-        n48x_file_path(spvF, sizeof spvF, ed2, SHA_F, N48X_EXT_SPV);
+        n48x_gen_file_path(spvF, sizeof spvF, ed2, SHA_F, 1, N48X_EXT_SPV);
         n48x_file_path(retryF, sizeof retryF, ed2, SHA_F, N48X_EXT_RETRY);
-        mkd(spvF);   // block .spv atomic rename
+        mkd(spvF);   // block .g1.spv atomic rename
         touch_file(retryF, "v3 1 9400 111:222:1\n");
         fk_reset(); rc = fk_job(ed2, SHA_F, "k", err, sizeof err);
         rmdir(spvF);
-        CHECK("T5.2 .spv write failure returns E_IO and preserves existing .retry history",
+        CHECK("T5.2 .g1.spv write failure returns E_IO and preserves existing .retry history",
               rc == N48X_E_IO && n48x_exists(retryF) && !file_exists(ed2, SHA_F, N48X_EXT_INFLIGHT));
 
         // 6. Delayed cleanup & atexit token verification + PID-reuse immunity.
@@ -1266,8 +1273,8 @@ int main(int argc, char **argv) {
         // 4. Full passing single-key reverify: translates + passes real spirv-val + passes meta validation -> atomically publishes & unlinks ONLY SHA_A.crash!
         fk_reset(); FK.useVk12Spv = 1;
         const int rvOk = n48x_reverify_one(&FDEPS, rvd, SHA_A, "main", air, sizeof air, err, sizeof err);
-        CHECK("T5.3 passing single-key reverify atomically installs .meta.json+.spv, lifts SHA_A.crash, and leaves sibling SHA_B.crash untouched",
-              rvOk == N48X_OK && file_exists(rvd, SHA_A, N48X_EXT_SPV) && file_exists(rvd, SHA_A, N48X_EXT_META) &&
+        CHECK("T5.3 passing single-key reverify atomically installs canonical .pub+.g1.*, lifts SHA_A.crash, writes NO bare copy, and leaves sibling SHA_B.crash untouched",
+              rvOk == N48X_OK && pair_exists(rvd, SHA_A) && !file_exists(rvd, SHA_A, N48X_EXT_SPV) && !file_exists(rvd, SHA_A, N48X_EXT_META) &&
               !file_exists(rvd, SHA_A, N48X_EXT_CRASH) && file_exists(rvd, SHA_B, N48X_EXT_CRASH) && n48x_probe(rvd, SHA_B) == N48X_PL_SKIP_CRASH);
         fk_reset();
         CHECK("T5.3 post-reverify normal job hits installed SHA_A (N48X_OK, 0 re-translations)",
@@ -1294,8 +1301,8 @@ int main(int argc, char **argv) {
         CHECK("T5.4 per-sha deduplication: 5 registrations of SHA_A yield count==1, dedup_hits==4",
               rq.count == 1 && rq.active_count == 1 && rq.dedup_hits == 4);
 
-        // 2. Bounded retry count when translation repeatedly fails with transient I/O (.spv blocked by directory):
-        char blkSpv[1100]; n48x_file_path(blkSpv, sizeof blkSpv, hsd, SHA_E, N48X_EXT_SPV);
+        // 2. Bounded retry count when translation repeatedly fails with transient I/O (.g1.spv blocked by directory):
+        char blkSpv[1100]; n48x_gen_file_path(blkSpv, sizeof blkSpv, hsd, SHA_E, 1, N48X_EXT_SPV);
         mkd(blkSpv);
         CHECK("T5.4 record transient-failing SHA_E",
               n48x_rq_record(&rq, hsd, SHA_E, "k_io", "kernel", 1, 0, mutAir, 16, NULL, 0) == 0);
@@ -1358,15 +1365,15 @@ int main(int argc, char **argv) {
         CHECK("T5.4 before recovery: encoders acquire fallback generation 0 on both render and compute PSOs",
               n48hs_acquire(&renderHs) == 0 && n48hs_acquire(&computeHs) == 0);
 
-        // Wait for worker to finish blocker AND drain the 3 timed-out initial jobs -> each hits dead .inflight at T=10000 and enters 5s backoff (no .spv)!
+        // Wait for worker to finish blocker AND drain the 3 timed-out initial jobs -> each hits dead .inflight at T=10000 and enters 5s backoff (no .pub)!
         FK.delayMs = 0;
         for (int w = 0; w < 100 && (n48x_engine_has_job(&hsEng, hsd, SHA_D) || n48x_engine_has_job(&hsEng, hsd, SHA_A) ||
                                     n48x_engine_has_job(&hsEng, hsd, SHA_B) || n48x_engine_has_job(&hsEng, hsd, SHA_C)); w++) usleep(10000);
-        CHECK("T5.4 worker finished initial queued jobs with SKIP_BACKOFF (.retry written for VS, FS, CS; no .spv yet)",
-              file_exists(hsd, SHA_D, N48X_EXT_SPV) &&
-              file_exists(hsd, SHA_A, N48X_EXT_RETRY) && !file_exists(hsd, SHA_A, N48X_EXT_SPV) &&
-              file_exists(hsd, SHA_B, N48X_EXT_RETRY) && !file_exists(hsd, SHA_B, N48X_EXT_SPV) &&
-              file_exists(hsd, SHA_C, N48X_EXT_RETRY) && !file_exists(hsd, SHA_C, N48X_EXT_SPV));
+        CHECK("T5.4 worker finished initial queued jobs with SKIP_BACKOFF (.retry written for VS, FS, CS; no .pub yet)",
+              pair_exists(hsd, SHA_D) &&
+              file_exists(hsd, SHA_A, N48X_EXT_RETRY) && !pair_exists(hsd, SHA_A) &&
+              file_exists(hsd, SHA_B, N48X_EXT_RETRY) && !pair_exists(hsd, SHA_B) &&
+              file_exists(hsd, SHA_C, N48X_EXT_RETRY) && !pair_exists(hsd, SHA_C));
 
         // Tick at T+4s (10004): still in backoff -> 0 jobs submitted, 0 attempts consumed!
         n48x_test_set_clock(10004);
@@ -1377,35 +1384,32 @@ int main(int argc, char **argv) {
         FK.maxNonZeroRsc = 0; FK.lastDepSym[0] = 0; FK.lastDepLl[0] = 0;
         const size_t kicked = n48x_rq_tick(&rq, &hsEng);
         CHECK("T5.4 rq_tick at T+5s dispatches all 3 keys asynchronously without blocking", kicked == 3 && rq.submitted == 3);
-        for (int w = 0; w < 100 && (!file_exists(hsd, SHA_A, N48X_EXT_SPV) || !file_exists(hsd, SHA_B, N48X_EXT_SPV) || !file_exists(hsd, SHA_C, N48X_EXT_SPV)); w++)
+        for (int w = 0; w < 100 && (!pair_exists(hsd, SHA_A) || !pair_exists(hsd, SHA_B) || !pair_exists(hsd, SHA_C)); w++)
             usleep(10000);
         (void)n48x_rq_tick(&rq, &hsEng);   // marks recovered & frees snapshot payloads
-        CHECK("T5.4 immutable snapshot fidelity: worker translated with snapshotted rsc=4, linked dep 'linked_shade' ('FS_LINKD'), installed all 3 .spv+.meta.json, and cleared .retry",
+        CHECK("T5.4 immutable snapshot fidelity: worker translated with snapshotted rsc=4, linked dep 'linked_shade' ('FS_LINKD'), installed all 3 canonical pairs, and cleared .retry",
               FK.maxNonZeroRsc == 4 && !strcmp(FK.lastDepSym, "linked_shade") && strstr(FK.lastDepLl, "FS_LINKD") != NULL &&
-              file_exists(hsd, SHA_A, N48X_EXT_SPV) && file_exists(hsd, SHA_B, N48X_EXT_SPV) && file_exists(hsd, SHA_C, N48X_EXT_SPV) &&
+              pair_exists(hsd, SHA_A) && pair_exists(hsd, SHA_B) && pair_exists(hsd, SHA_C) &&
               !file_exists(hsd, SHA_A, N48X_EXT_RETRY) && !file_exists(hsd, SHA_B, N48X_EXT_RETRY) && !file_exists(hsd, SHA_C, N48X_EXT_RETRY) &&
               rq.recovered == 3);
 
-        // Now drive n48_hotswap.h observations from the real files on disk to verify BOTH Render (2-stage) and Compute (1-stage + meta) PSOs hot-swap to real!
+        // Now drive n48_hotswap.h observations via unified user-cache probe/pair reader to verify BOTH Render (2-stage) and Compute (1-stage + meta) PSOs hot-swap to real!
         const char *const rShas[2] = { SHA_A, SHA_B };
         n48hs_key_obs robs[2] = { {{0},{0}}, {{0},{0}} }, cobs[1] = { {{0},{0}} };
         int64_t baseNs = 0;
         for (int k = 0; k < 2; k++) {
-            char sp[1100], mp[1100]; struct stat ss, ms;
-            n48x_file_path(sp, sizeof sp, hsd, rShas[k], N48X_EXT_SPV);
-            n48x_file_path(mp, sizeof mp, hsd, rShas[k], N48X_EXT_META);
-            if (stat(sp, &ss) == 0) { robs[k].spv = (n48hs_obs){ 1, (uint64_t)ss.st_size, (int64_t)ss.st_mtimespec.tv_sec * 1000000000LL + ss.st_mtimespec.tv_nsec }; if (robs[k].spv.mtime_ns > baseNs) baseNs = robs[k].spv.mtime_ns; }
-            if (stat(mp, &ms) == 0) { robs[k].meta = (n48hs_obs){ 1, (uint64_t)ms.st_size, (int64_t)ms.st_mtimespec.tv_sec * 1000000000LL + ms.st_mtimespec.tv_nsec }; if (robs[k].meta.mtime_ns > baseNs) baseNs = robs[k].meta.mtime_ns; }
+            uint64_t ssz = 0, msz = 0; int64_t smt = 0, mmt = 0;
+            if (n48x_user_cache_probe_pair(hsd, rShas[k], 1, &ssz, &smt)) { robs[k].spv = (n48hs_obs){ 1, ssz, smt }; if (smt > baseNs) baseNs = smt; }
+            if (n48x_user_cache_probe_pair(hsd, rShas[k], 0, &msz, &mmt)) { robs[k].meta = (n48hs_obs){ 1, msz, mmt }; if (mmt > baseNs) baseNs = mmt; }
         }
         {
-            char sp[1100], mp[1100]; struct stat ss, ms;
-            n48x_file_path(sp, sizeof sp, hsd, SHA_C, N48X_EXT_SPV);
-            n48x_file_path(mp, sizeof mp, hsd, SHA_C, N48X_EXT_META);
-            size_t ml = 0; uint8_t *mb = n48x_slurp_reg(mp, N48X_MAX_META, &ml);
-            CHECK("T5.4 compute kernel .meta.json passes schema validation for rebuild", mb && n48x_meta_json_valid(mb, ml, err, sizeof err));
-            free(mb);
-            if (stat(sp, &ss) == 0) { cobs[0].spv = (n48hs_obs){ 1, (uint64_t)ss.st_size, (int64_t)ss.st_mtimespec.tv_sec * 1000000000LL + ss.st_mtimespec.tv_nsec }; if (cobs[0].spv.mtime_ns > baseNs) baseNs = cobs[0].spv.mtime_ns; }
-            if (stat(mp, &ms) == 0) { cobs[0].meta = (n48hs_obs){ 1, (uint64_t)ms.st_size, (int64_t)ms.st_mtimespec.tv_sec * 1000000000LL + ms.st_mtimespec.tv_nsec }; if (cobs[0].meta.mtime_ns > baseNs) baseNs = cobs[0].meta.mtime_ns; }
+            n48x_cache_pair_t cpair;
+            const int crrc = n48x_user_cache_read_pair(hsd, SHA_C, &cpair, err, sizeof err);
+            CHECK("T5.4 compute kernel .meta.json passes schema validation for rebuild", crrc == N48X_READ_OK && n48x_meta_json_valid(cpair.meta, cpair.metaLen, err, sizeof err));
+            if (crrc == N48X_READ_OK) n48x_cache_pair_free(&cpair);
+            uint64_t ssz = 0, msz = 0; int64_t smt = 0, mmt = 0;
+            if (n48x_user_cache_probe_pair(hsd, SHA_C, 1, &ssz, &smt)) { cobs[0].spv = (n48hs_obs){ 1, ssz, smt }; if (smt > baseNs) baseNs = smt; }
+            if (n48x_user_cache_probe_pair(hsd, SHA_C, 0, &msz, &mmt)) { cobs[0].meta = (n48hs_obs){ 1, msz, mmt }; if (mmt > baseNs) baseNs = mmt; }
         }
         CHECK("T5.4 hot-swap tick 1 records initial sightings",
               n48hs_tick(&renderHs, baseNs + 100000000LL, robs) == N48HS_NONE &&
@@ -1786,6 +1790,329 @@ int main(int argc, char **argv) {
         }
     }
 
+    // ===== T7.1 Section 4.3: O(1) Zero-readdir Publish, Zero Double-Write, Exact Disk Byte Accounting & Single-Pass Bulk Eviction =====
+    {
+        char pd[1024]; snprintf(pd, sizeof pd, "%s/perf_acct", TMP); mkd(pd);
+        // Pre-populate 2,000 unrelated .spv files to prove normal publish does ZERO full-dir readdir scans!
+        for (unsigned i = 0; i < 2000; i++) {
+            char sp[1100]; snprintf(sp, sizeof sp, "%s/f0%062x.spv", pd, i);
+            int fd = open(sp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) close(fd);
+        }
+        atomic_store(&n48x_test_publish_readdirs, 0);
+        char err[256];
+        fk_reset(); FK.useVk12Spv = 1;
+        CHECK("T7.1 publish #1 in 2,000-file dir: N48X_OK, 0 publish readdirs, canonical .pub+.g1.*, NO bare double-write, exact byte tracking",
+              fk_job(pd, SHA_A, "k", err, sizeof err) == N48X_OK &&
+              atomic_load(&n48x_test_publish_readdirs) == 0 &&
+              pair_exists(pd, SHA_A) && gen_file_exists(pd, SHA_A, 1, N48X_EXT_SPV) && gen_file_exists(pd, SHA_A, 1, N48X_EXT_META) &&
+              !file_exists(pd, SHA_A, N48X_EXT_SPV) && !file_exists(pd, SHA_A, N48X_EXT_META) &&
+              n48x_test_trim_tracked_bytes(pd) == n48x_dir_bytes(pd));
+        fk_reset(); FK.useVk12Spv = 1;
+        CHECK("T7.1 publish #2 & #3 in 2,000-file dir: 0 publish readdirs, exact byte tracking (0 B drift)",
+              fk_job(pd, SHA_B, "k", err, sizeof err) == N48X_OK &&
+              fk_job(pd, SHA_C, "k", err, sizeof err) == N48X_OK &&
+              atomic_load(&n48x_test_publish_readdirs) == 0 &&
+              n48x_test_trim_tracked_bytes(pd) == n48x_dir_bytes(pd));
+
+        // Re-publish SHA_A (gen 1 -> gen 2 with different meta/spv sizes) via publish_pair_locked_ex: O(1) old-gen unlink + exact delta!
+        {
+            const char *m2 = "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[8,8,1]}";
+            int lk = n48x_key_lock(pd, SHA_A);
+            uint64_t g2 = 0; int64_t delta2 = 0;
+            int prc = (lk >= 0) ? n48x_publish_pair_locked_ex(pd, SHA_A, (const uint8_t *)m2, strlen(m2),
+                                                              (const uint8_t *)VK12_VALID_SPV_CS2, sizeof VK12_VALID_SPV_CS2,
+                                                              0, 0, 0, 0, &g2, &delta2, err, sizeof err) : N48X_E_IO;
+            n48x_key_unlock(lk);
+            if (prc == N48X_OK) (void)n48x_trim_maybe_delta(pd, N48X_CACHE_CAP, delta2);
+            CHECK("T7.1 gen 1 -> gen 2 republish: 0 publish readdirs, g1 files directly unlinked, g2 live, tracked == actual disk bytes",
+                  prc == N48X_OK && g2 == 2 && atomic_load(&n48x_test_publish_readdirs) == 0 &&
+                  !gen_file_exists(pd, SHA_A, 1, N48X_EXT_SPV) && !gen_file_exists(pd, SHA_A, 1, N48X_EXT_META) &&
+                  gen_file_exists(pd, SHA_A, 2, N48X_EXT_SPV) && gen_file_exists(pd, SHA_A, 2, N48X_EXT_META) &&
+                  !file_exists(pd, SHA_A, N48X_EXT_SPV) && !file_exists(pd, SHA_A, N48X_EXT_META) &&
+                  n48x_test_trim_tracked_bytes(pd) == n48x_dir_bytes(pd));
+        }
+
+        // Legacy bare pair fallback read + O(1) upgrade cleanup (bare files removed once on upgrade, exact byte delta!)
+        {
+            char ldir[1024]; snprintf(ldir, sizeof ldir, "%s/legacy_upg", TMP); mkd(ldir);
+            char bSpv[1100], bMeta[1100];
+            n48x_file_path(bSpv, sizeof bSpv, ldir, SHA_D, N48X_EXT_SPV);
+            n48x_file_path(bMeta, sizeof bMeta, ldir, SHA_D, N48X_EXT_META);
+            const char *lm = "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[1,1,1]}";
+            CHECK("T7.1 plant legacy bare pair", n48x_write_atomic(bMeta, lm, strlen(lm)) == 0 && n48x_write_atomic(bSpv, VK12_VALID_SPV, sizeof VK12_VALID_SPV) == 0);
+            n48x_cache_pair_t legPair;
+            CHECK("T7.1 legacy bare pair read fallback still works (gen==0)",
+                  n48x_user_cache_read_pair(ldir, SHA_D, &legPair, err, sizeof err) == N48X_READ_OK && legPair.gen == 0);
+            n48x_cache_pair_free(&legPair);
+            (void)n48x_trim_maybe(ldir, N48X_CACHE_CAP, 0);   // seed tracker for ldir
+            int lk = n48x_key_lock(ldir, SHA_D);
+            uint64_t gu = 0; int64_t deltau = 0;
+            int urc = (lk >= 0) ? n48x_publish_pair_locked_ex(ldir, SHA_D, (const uint8_t *)lm, strlen(lm),
+                                                              (const uint8_t *)VK12_VALID_SPV_CS2, sizeof VK12_VALID_SPV_CS2,
+                                                              0, 0, 0, 0, &gu, &deltau, err, sizeof err) : N48X_E_IO;
+            n48x_key_unlock(lk);
+            if (urc == N48X_OK) (void)n48x_trim_maybe_delta(ldir, N48X_CACHE_CAP, deltau);
+            CHECK("T7.1 legacy upgrade to v2: 0 readdirs, old bare .spv/.meta.json unlinked, .pub+.g1.* live, tracked == actual bytes",
+                  urc == N48X_OK && gu == 1 && atomic_load(&n48x_test_publish_readdirs) == 0 &&
+                  pair_exists(ldir, SHA_D) && !file_exists(ldir, SHA_D, N48X_EXT_SPV) && !file_exists(ldir, SHA_D, N48X_EXT_META) &&
+                  n48x_test_trim_tracked_bytes(ldir) == n48x_dir_bytes(ldir));
+        }
+
+        // Exact tight-cap accounting (2 publishes -> cap < actual -> evicts cleanly <= cap!)
+        {
+            char tdir[1024]; snprintf(tdir, sizeof tdir, "%s/tight_cap", TMP); mkd(tdir);
+            fk_reset(); FK.useVk12Spv = 1;
+            int r1 = fk_job(tdir, SHA_A, "k", err, sizeof err);
+            usleep(2000);
+            int r2 = fk_job(tdir, SHA_B, "k", err, sizeof err);
+            const uint64_t actual = n48x_dir_bytes(tdir);
+            const uint64_t tracked = n48x_test_trim_tracked_bytes(tdir);
+            const uint64_t tightCap = actual > 10 ? actual - 10 : actual / 2;
+            const size_t ev = n48x_trim_maybe(tdir, tightCap, 0);
+            const uint64_t rem = n48x_dir_bytes(tdir);
+            CHECK("T7.1 tight-cap disk accounting: tracked == actual before trim, cap < actual triggers eviction, remaining <= cap & oldest evicted",
+                  r1 == N48X_OK && r2 == N48X_OK && actual > 0 && tracked == actual &&
+                  ev == 1 && rem <= tightCap && !pair_exists(tdir, SHA_A) && pair_exists(tdir, SHA_B) &&
+                  n48x_test_trim_tracked_bytes(tdir) == rem);
+        }
+
+        // Single-pass bulk eviction (trim_readdirs == 1 for 20+ evicted keys) + budgeted crash-orphan reclamation
+        {
+            char bdir[1024]; snprintf(bdir, sizeof bdir, "%s/bulk_evict", TMP); mkd(bdir);
+            char shas[30][65];
+            fk_reset(); FK.useVk12Spv = 1;
+            for (int i = 0; i < 30; i++) {
+                snprintf(shas[i], sizeof shas[i], "e1%062x", (unsigned)i);
+                (void)fk_job(bdir, shas[i], "k", err, sizeof err);
+                char p[1100];
+                if (n48x_file_path(p, sizeof p, bdir, shas[i], N48X_EXT_PUB)) set_mtime(p, 50000 + i * 10);
+                if (n48x_gen_file_path(p, sizeof p, bdir, shas[i], 1, N48X_EXT_SPV)) set_mtime(p, 50000 + i * 10);
+                if (n48x_gen_file_path(p, sizeof p, bdir, shas[i], 1, N48X_EXT_META)) set_mtime(p, 50000 + i * 10);
+            }
+            // Plant rare crash-orphan .g99.{spv,meta.json} on the newest kept key (shas[29]).
+            char orphSpv[1100], orphMeta[1100];
+            n48x_gen_file_path(orphSpv, sizeof orphSpv, bdir, shas[29], 99, N48X_EXT_SPV);
+            n48x_gen_file_path(orphMeta, sizeof orphMeta, bdir, shas[29], 99, N48X_EXT_META);
+            touch_file(orphSpv, "orphan_spv"); touch_file(orphMeta, "orphan_meta");
+            set_mtime(orphSpv, 50000 + 29 * 10); set_mtime(orphMeta, 50000 + 29 * 10);
+
+            const uint64_t totalAll = n48x_dir_bytes(bdir);
+            const uint64_t oneEntryApprox = totalAll / 30u;
+            atomic_store(&n48x_pstate.trim_readdirs, 0);
+            const size_t ev = n48x_trim_dir(bdir, oneEntryApprox * 10u);
+            CHECK("T7.1 single-pass bulk eviction: >=20 keys evicted in STRICTLY 1 readdir pass total, crash-orphan .g99.* reclaimed, kept key intact",
+                  ev >= 20 && atomic_load(&n48x_pstate.trim_readdirs) == 1 &&
+                  pair_exists(bdir, shas[29]) && !n48x_exists(orphSpv) && !n48x_exists(orphMeta) &&
+                  !pair_exists(bdir, shas[0]));
+        }
+    }
+
+    // ===== T7.2 Section 4.1: Shared Runtime Key Derivation & Strict Reverify Key/Context/Version-Dir Verification =====
+    {
+        char kd[1024]; snprintf(kd, sizeof kd, "%s/key_verify", TMP); mkd(kd);
+        static const uint8_t air1[] = "BC\xc0\xde-kernel-bswap16-body-v1";
+        static const uint8_t air2[] = "BC\xc0\xde-kernel-plain-copy-v2!!";
+        static const uint8_t airMsaa[] = "BC\xc0\xde-frag-uses-air.get_num_samples-here";
+        static const uint8_t dep1Air[] = "BC\xc0\xde-linked-dep1-body-alpha";
+        static const uint8_t dep2Air[] = "BC\xc0\xde-linked-dep2-body-beta!";
+        static const uint8_t dep2Alt[] = "BC\xc0\xde-linked-dep2-body-MOD!!";
+        char sha1[65], sha2[65], msaaPlain[65], msaaRsc4[65], msaaRsc2[65], linkedSha[65], err[320];
+        uint32_t eff = 99;
+
+        CHECK("T7.2 plain key derivation deterministic & distinct",
+              n48x_compute_key_plain(air1, sizeof air1 - 1, sha1) == 0 &&
+              n48x_compute_key_plain(air2, sizeof air2 - 1, sha2) == 0 &&
+              n48x_sha_ok(sha1) && n48x_sha_ok(sha2) && strcmp(sha1, sha2) != 0);
+
+        // Sample-count key rule exact parity with Navi48CoreResources.m:n48_rsc_key
+        CHECK("T7.2 air_needs_rsc detects air.get_num_samples and ignores ordinary AIR",
+              !n48x_air_needs_rsc(air1, sizeof air1 - 1) && n48x_air_needs_rsc(airMsaa, sizeof airMsaa - 1));
+        CHECK("T7.2 sample-count key derivation: sha256('<plain>|rsc=4') when needed, plain when not needed",
+              n48x_compute_key_plain(airMsaa, sizeof airMsaa - 1, msaaPlain) == 0 &&
+              n48x_compute_key_rsc(msaaPlain, airMsaa, sizeof airMsaa - 1, 4, msaaRsc4, &eff) == 0 && eff == 4 &&
+              n48x_compute_key_rsc(msaaPlain, airMsaa, sizeof airMsaa - 1, 2, msaaRsc2, &eff) == 0 && eff == 2 &&
+              strcmp(msaaRsc4, msaaPlain) != 0 && strcmp(msaaRsc4, msaaRsc2) != 0 &&
+              ({ char pchk[65]; uint32_t peff = 99;
+                 n48x_compute_key_rsc(sha1, air1, sizeof air1 - 1, 4, pchk, &peff) == 0 && !strcmp(pchk, sha1) && peff == 0; }));
+
+        // Quarantine sha1 and sha2; try reverifying sha1 with DIFFERENT air2 (same func name, same stage) -> MUST FAIL leaving .crash intact!
+        char cr1[1100], cr2[1100];
+        n48x_file_path(cr1, sizeof cr1, kd, sha1, N48X_EXT_CRASH);
+        n48x_file_path(cr2, sizeof cr2, kd, sha2, N48X_EXT_CRASH);
+        touch_file(cr1, N48X_CRASH_MSG_3TOK "\n");
+        touch_file(cr2, N48X_CRASH_MSG_3TOK "\n");
+
+        fk_reset(); FK.useVk12Spv = 1;
+        int rc = n48x_reverify_one_verified(&FDEPS, kd, sha1, "bswap16_kernel", "kernel",
+                                            air2, sizeof air2 - 1, NULL, 0, 0, 0, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 cli-key counterexample: different AIR with same name/stage REFUSED (0 translator calls, .crash untouched, no .pub)",
+              rc == N48X_E_REFUSED && FK.airCalls == 0 && FK.xlCalls == 0 &&
+              n48x_exists(cr1) && !pair_exists(kd, sha1) && strstr(err, "mismatch") != NULL);
+
+        // Non-zero sample-count on kernel stage -> REFUSED!
+        fk_reset(); FK.useVk12Spv = 1;
+        rc = n48x_reverify_one_verified(&FDEPS, kd, sha1, "bswap16_kernel", "kernel",
+                                        air1, sizeof air1 - 1, NULL, 0, 0, 4, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 inconsistent sample-count>0 for kernel stage REFUSED (.crash untouched, 0 calls)",
+              rc == N48X_E_REFUSED && FK.airCalls == 0 && n48x_exists(cr1) && !pair_exists(kd, sha1));
+
+        // Correct air1 for sha1 -> PASSES and lifts ONLY sha1.crash (leaving sha2.crash intact)!
+        fk_reset(); FK.useVk12Spv = 1;
+        rc = n48x_reverify_one_verified(&FDEPS, kd, sha1, "bswap16_kernel", "kernel",
+                                        air1, sizeof air1 - 1, NULL, 0, 0, 0, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 matching AIR + --sha PASSES, publishes sha1, lifts ONLY sha1.crash, leaves sibling sha2.crash intact",
+              rc == N48X_OK && pair_exists(kd, sha1) && !n48x_exists(cr1) && n48x_exists(cr2));
+
+        // MSAA (air.get_num_samples): missing sample-count (0) & wrong sample-count (2) REFUSED; exact sample-count (4) PASSES with rsc=4!
+        char crMsaa[1100]; n48x_file_path(crMsaa, sizeof crMsaa, kd, msaaRsc4, N48X_EXT_CRASH);
+        touch_file(crMsaa, N48X_CRASH_MSG_3TOK "\n");
+        fk_reset(); FK.customSpv = VK12_VALID_SPV_FS1; FK.customSpvBytes = sizeof VK12_VALID_SPV_FS1; FK.customMeta = "{\"stage\":\"Fragment\"}";
+        int rcMsaa0 = n48x_reverify_one_verified(&FDEPS, kd, msaaRsc4, "fs_msaa", "fragment",
+                                                 airMsaa, sizeof airMsaa - 1, NULL, 0, 0, 0, 0, NULL, NULL, err, sizeof err);
+        int rcMsaa2 = n48x_reverify_one_verified(&FDEPS, kd, msaaRsc4, "fs_msaa", "fragment",
+                                                 airMsaa, sizeof airMsaa - 1, NULL, 0, 0, 2, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 MSAA shader: missing sample-count (0) and wrong sample-count (2) BOTH refused (.crash untouched, 0 calls)",
+              rcMsaa0 == N48X_E_REFUSED && rcMsaa2 == N48X_E_REFUSED && FK.airCalls == 0 && n48x_exists(crMsaa) && !pair_exists(kd, msaaRsc4));
+        int rcMsaa4 = n48x_reverify_one_verified(&FDEPS, kd, msaaRsc4, "fs_msaa", "fragment",
+                                                 airMsaa, sizeof airMsaa - 1, NULL, 0, 0, 4, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 MSAA shader: exact --sample-count 4 PASSES with effectiveRsc==4 and lifts quarantine",
+              rcMsaa4 == N48X_OK && FK.maxNonZeroRsc == 4 && pair_exists(kd, msaaRsc4) && !n48x_exists(crMsaa));
+
+        // Linked pipeline key: order-independent, rejects changed dep body / changed dep name / missing dep / duplicate sym with diff body / rsc>0!
+        n48x_ldep depsOk[2] = { { "dep_a", dep1Air, sizeof dep1Air - 1 }, { "dep_b", dep2Air, sizeof dep2Air - 1 } };
+        n48x_ldep depsRev[2] = { { "dep_b", dep2Air, sizeof dep2Air - 1 }, { "dep_a", dep1Air, sizeof dep1Air - 1 } };
+        n48x_ldep depsBadBody[2] = { { "dep_a", dep1Air, sizeof dep1Air - 1 }, { "dep_b", dep2Alt, sizeof dep2Alt - 1 } };
+        n48x_ldep depsBadName[2] = { { "dep_a", dep1Air, sizeof dep1Air - 1 }, { "dep_x", dep2Air, sizeof dep2Air - 1 } };
+        n48x_ldep depsDupConflict[2] = { { "dep_a", dep1Air, sizeof dep1Air - 1 }, { "dep_a", dep2Air, sizeof dep2Air - 1 } };
+        CHECK("T7.2 linked key computed via shared n48x_compute_key_linked",
+              n48x_compute_key_linked(air1, sizeof air1 - 1, depsOk, 2, linkedSha, err, sizeof err) == 0 && n48x_sha_ok(linkedSha));
+        char crLk[1100]; n48x_file_path(crLk, sizeof crLk, kd, linkedSha, N48X_EXT_CRASH);
+        touch_file(crLk, N48X_CRASH_MSG_3TOK "\n");
+        fk_reset(); FK.useVk12Spv = 1;
+        int rcLkBody = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsBadBody, 2, 1, 0, 1, NULL, NULL, err, sizeof err);
+        int rcLkName = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsBadName, 2, 1, 0, 1, NULL, NULL, err, sizeof err);
+        int rcLkMiss = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsOk, 1, 1, 0, 1, NULL, NULL, err, sizeof err);
+        int rcLkDup  = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsDupConflict, 2, 1, 0, 1, NULL, NULL, err, sizeof err);
+        int rcLkRsc  = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsOk, 2, 1, 4, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 linked pipeline negative checks: changed body/name, missing dep, conflicting dup symbol, and rsc>0 ALL refused (0 calls, .crash untouched)",
+              rcLkBody == N48X_E_REFUSED && rcLkName == N48X_E_REFUSED && rcLkMiss == N48X_E_REFUSED &&
+              rcLkDup == N48X_E_REFUSED && rcLkRsc == N48X_E_REFUSED && FK.airCalls == 0 && n48x_exists(crLk) && !pair_exists(kd, linkedSha));
+        int rcLkOk = n48x_reverify_one_verified(&FDEPS, kd, linkedSha, "k", "kernel", air1, sizeof air1 - 1, depsRev, 2, 1, 0, 1, NULL, NULL, err, sizeof err);
+        CHECK("T7.2 linked pipeline positive check (reversed dep order): PASSES with translate_linked and lifts quarantine",
+              rcLkOk == N48X_OK && FK.linkedCalls == 1 && pair_exists(kd, linkedSha) && !n48x_exists(crLk));
+
+        // Cache version directory key verification (auto-verified under com.navi48.xlate-v2 AND explicit forceVerify!)
+        {
+            char exe[1024]; uint32_t sz = sizeof exe; _NSGetExecutablePath(exe, &sz);
+            char dirKey[17], dirKeyOtherOs[17];
+            CHECK("T7.2 compute_dir_key succeeds for Mach-O binary + dyld shared cache + overrides + OS version",
+                  n48x_compute_dir_key(exe, NULL, NULL, dirKey, err, sizeof err) == 0 && n48x_key_ok(dirKey) &&
+                  n48x_compute_dir_key(exe, NULL, "99Z999", dirKeyOtherOs, err, sizeof err) == 0 && strcmp(dirKey, dirKeyOtherOs) != 0);
+            char v2root[1024], goodDir[1100], badDir[1100], nonHexDir[1100];
+            snprintf(v2root, sizeof v2root, "%s/" N48X_CACHE_SUB, kd); mkd(v2root);
+            snprintf(goodDir, sizeof goodDir, "%s/%s", v2root, dirKey); mkd(goodDir);
+            snprintf(badDir, sizeof badDir, "%s/1111111111111111", v2root); mkd(badDir);
+            snprintf(nonHexDir, sizeof nonHexDir, "%s/nothex", v2root); mkd(nonHexDir);
+            CHECK("T7.2 verify_dir_key: matching v2 dir passes; mismatched v2 dir & non-hex v2 dir auto-refused; mismatched os-version refused",
+                  n48x_verify_dir_key(goodDir, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_OK &&
+                  n48x_verify_dir_key(goodDir, exe, NULL, NULL, dirKey, 1, NULL, err, sizeof err) == N48X_OK &&
+                  n48x_verify_dir_key(badDir, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(nonHexDir, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(goodDir, exe, NULL, "99Z999", NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(goodDir, "/nonexistent/libn48xlate.dylib", NULL, NULL, NULL, 1, NULL, err, sizeof err) == N48X_E_REFUSED);
+        }
+
+        // Concurrent newer-gen publish race (STALE_GEN) through n48x_reverify_one_verified
+        {
+            const char *mCs2 = "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[8,8,1]}";
+            rv_race_pub_t race = { kd, sha1, VK12_VALID_SPV_CS2, sizeof VK12_VALID_SPV_CS2, mCs2, 0 };
+            n48x_test_set_reverify_hook(rv_race_publish_hook, &race);
+            fk_reset(); FK.useVk12Spv = 1;
+            int staleRc = n48x_reverify_one_verified(&FDEPS, kd, sha1, "bswap16_kernel", "kernel",
+                                                     air1, sizeof air1 - 1, NULL, 0, 0, 0, 1, NULL, NULL, err, sizeof err);
+            n48x_test_set_reverify_hook(NULL, NULL);
+            uint64_t gNow = 0; uint32_t lsNow[3];
+            CHECK("T7.2 verified reverify refuses concurrent newer-gen publish with N48X_E_STALE_GEN",
+                  race.triggered == 1 && staleRc == N48X_E_STALE_GEN &&
+                  read_compute_stage_strict(kd, sha1, &gNow, lsNow) == N48X_READ_OK && gNow == 2 && lsNow[0] == 8);
+        }
+    }
+
+    // ===== T7.3 Section 4.2: Physical v2 Parent Isolation (com.navi48.xlate-v2) & Version-Lock Failure Degradation =====
+    {
+        char isoBase[1024], legPar[1100], v2Par[1100], legK2[1100], v2K1[1100], v2Vl1[1100];
+        snprintf(isoBase, sizeof isoBase, "%s/iso_v2", TMP); mkd(isoBase);
+        const char *K1 = "1111111111111111", *K2 = "2222222222222222";
+        CHECK("T7.3 v2 parent and legacy parent resolve to physically distinct directories",
+              n48x_parent_path(v2Par, sizeof v2Par, isoBase) && n48x_legacy_parent_path(legPar, sizeof legPar, isoBase) &&
+              strcmp(v2Par, legPar) != 0 && n48x_dir_path(v2K1, sizeof v2K1, isoBase, K1));
+        CHECK("T7.3 v2 prepares K1 + holds active marker & key_lock under com.navi48.xlate-v2",
+              n48x_prepare_dirs(v2Par, v2K1, K1) == 0 && n48x_marker_create(v2K1, SHA_A) == 0);
+        int k1Lock = n48x_key_lock(v2K1, SHA_A);
+        n48x_ver_lock_path(v2Vl1, sizeof v2Vl1, v2Par, K1);
+        // Simulate unmodified legacy process initializing K2 and aggressively sweeping ALL siblings inside com.navi48.xlate!
+        mkd(legPar); snprintf(legK2, sizeof legK2, "%s/%s", legPar, K2); mkd(legK2);
+        (void)n48x_remove_old_keys(legPar, K2);
+        struct stat k1St;
+        int secondWriter = n48x_key_lock_timed(v2K1, SHA_A, 0, 0);
+        CHECK("T7.3 legacy sweeper on com.navi48.xlate NEVER touches v2 K1 or .ver-locks (nlink==1, K1 survives, second_writer==0)",
+              k1Lock >= 0 && fstat(k1Lock, &k1St) == 0 && k1St.st_nlink == 1 && access(v2K1, F_OK) == 0 &&
+              n48x_exists(v2Vl1) && secondWriter < 0);
+        if (secondWriter >= 0) n48x_key_unlock(secondWriter);
+        n48x_key_unlock(k1Lock);
+        n48x_marker_remove(v2K1, SHA_A);
+
+        // Version-lock failure handling in n48x_setup_ver_dir:
+        //   (a) Primary lockable -> mode 1, verLockFd >= 0
+        //   (b) Primary .ver-locks blocked by exclusive lock -> falls back cleanly to TemporaryItems (mode 2, verLockFd >= 0)
+        //   (c) Both primary and TemporaryItems .ver-locks blocked -> explicitly degrades to MEMORY ONLY ("mem:<K>", mode 3, verLockFd == -1)!
+        char sUcd[1024], sTmp[1024], outDir[N48X_PATH_MAX];
+        snprintf(sUcd, sizeof sUcd, "%s/setup_ucd", TMP); mkd(sUcd);
+        snprintf(sTmp, sizeof sTmp, "%s/setup_tmp", TMP); mkd(sTmp);
+        int vfd = -1, lerr = 0;
+        int m1 = n48x_setup_ver_dir(sUcd, sTmp, K1, 100, outDir, &vfd, &lerr);
+        CHECK("T7.3 setup_ver_dir: normal writable+lockable ucd selects primary v2 dir with held verLockFd >= 0",
+              m1 == 1 && vfd >= 0 && strstr(outDir, N48X_CACHE_SUB) != NULL && strstr(outDir, K1) != NULL);
+        n48x_ver_unlock(vfd);
+
+        // Hold LOCK_EX on primary ucd's .ver-locks/K1.lock in a child process -> setup_ver_dir MUST fall back to TemporaryItems!
+        char pPar[N48X_PATH_MAX]; n48x_parent_path(pPar, sizeof pPar, sUcd);
+        int pfd1[2], pfd2[2];
+        CHECK("T7.3 lock-fail pipes", pipe(pfd1) == 0 && pipe(pfd2) == 0);
+        pid_t holder = fork();
+        if (holder == 0) {
+            close(pfd1[0]); close(pfd2[1]);
+            int ex = n48x_ver_lock_ex_nb(pPar, K1);
+            char ok = (ex >= 0) ? '1' : '0';
+            (void)write(pfd1[1], &ok, 1); close(pfd1[1]);
+            char stop = 0; (void)read(pfd2[0], &stop, 1); close(pfd2[0]);
+            n48x_ver_unlock(ex);
+            _exit(0);
+        }
+        close(pfd1[1]); close(pfd2[0]);
+        char held = '0'; (void)read(pfd1[0], &held, 1); close(pfd1[0]);
+        vfd = -1; lerr = 0;
+        int m2 = n48x_setup_ver_dir(sUcd, sTmp, K1, 40, outDir, &vfd, &lerr);
+        CHECK("T7.3 setup_ver_dir: when primary version LOCK_SH fails, falls back to TemporaryItems with held verLockFd >= 0",
+              held == '1' && m2 == 2 && vfd >= 0 && strstr(outDir, "TemporaryItems") != NULL && strstr(outDir, N48X_CACHE_SUB) != NULL);
+        n48x_ver_unlock(vfd);
+
+        // Also block TemporaryItems/.ver-locks with a regular file -> BOTH fail -> MUST degrade to MEMORY ONLY ("mem:<K>", verLockFd == -1)!
+        char sTmp2[1024], tBase2[N48X_PATH_MAX], tPar2[N48X_PATH_MAX], tVlock2[N48X_PATH_MAX];
+        snprintf(sTmp2, sizeof sTmp2, "%s/setup_tmp2", TMP); mkd(sTmp2);
+        n48x_sandbox_cache_base(tBase2, sizeof tBase2, sTmp2); mkd(tBase2);
+        n48x_parent_path(tPar2, sizeof tPar2, tBase2); mkd(tPar2);
+        n48x_ver_locks_dir_path(tVlock2, sizeof tVlock2, tPar2);
+        touch_file(tVlock2, "not-a-dir");   // blocks .ver-locks dir creation in TemporaryItems!
+        vfd = 99; lerr = 0;
+        int m3 = n48x_setup_ver_dir(sUcd, sTmp2, K1, 40, outDir, &vfd, &lerr);
+        (void)write(pfd2[1], "x", 1); close(pfd2[1]);
+        int hst = 0; waitpid(holder, &hst, 0);
+        CHECK("T7.3 setup_ver_dir: when version LOCK_SH fails on BOTH ucd and TemporaryItems, degrades safely to MEMORY ONLY (mem:<K>, verLockFd == -1)",
+              m3 == 3 && vfd == -1 && n48xm_is(outDir) && strstr(outDir, K1) != NULL);
+    }
+
     // ===== G source pins on the bundle sources =====
     {
         char *src = n48_bundle_source(dir);
@@ -1856,12 +2183,16 @@ int main(int argc, char **argv) {
             const char *slEnd = sl ? strstr(sl, "\n}\n") : NULL;
             const char *hst = fn_start(src, "static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {");
             const char *hstEnd = hst ? strstr(hst, "\n}\n") : NULL;
-            CHECK("G (3.2): Navi48Pipelines.m holds process version LOCK_SH and routes user-cache fast-hit, lookup, meta, and hot-swap stat through unified atomic pair API (read-only cache kept separate)",
-                  has(su, suEnd, "N48XL.verLockFd = n48x_ver_lock_sh(parent, key);") &&
+            CHECK("G (3.2/4.2): Navi48Pipelines.m sets up isolated v2 cache with version LOCK_SH check (degrading to MEMORY ONLY on lock failure) and routes user-cache reads through unified atomic pair API",
+                  has(su, suEnd, "n48x_setup_ver_dir(") &&
+                  has(su, suEnd, "N48XL.verLockFd < 0") &&
+                  has(su, suEnd, "N48XM_PREFIX") &&
                   has(tf, tfEnd, "n48x_user_cache_read_pair(dir.fileSystemRepresentation, sha.UTF8String, NULL, NULL, 0) == N48X_READ_OK") &&
                   has(sl, slEnd, "n48x_user_cache_read_pair(dir.fileSystemRepresentation, cs.UTF8String, &pair, why, sizeof why)") &&
                   has(sl, slEnd, "if (meta) *meta = hitFromUser ? hitMeta : (hitDir ? n48_meta_from_dir(hitDir, sha) : n48_meta_for(sha));") &&
                   has(hst, hstEnd, "n48x_user_cache_probe_pair(dir.fileSystemRepresentation, sha.UTF8String, spv ? 1 : 0, &sz, &mtNs)"));
+            CHECK("G (4.1): Navi48CoreResources.m delegates n48_needs_rsc and n48_rsc_key to shared n48_xlate.h helpers",
+                  has(src, NULL, "n48x_air_needs_rsc(") && has(src, NULL, "n48x_compute_key_rsc("));
             free(src);
         }
         char *hdr = slurp(dir, "n48_xlate.h");
@@ -1870,18 +2201,27 @@ int main(int argc, char **argv) {
             const char *tj = fn_start(hdr, "static inline int n48x_translate_job_x(");
             const char *tjEnd = tj ? strstr(tj, "\n}\n") : NULL;
             const char *m1 = tj ? strstr(tj, "n48x_probe(dir, sha)") : NULL, *m2 = tj ? strstr(tj, "n48x_marker_create(dir, sha)") : NULL, *m3 = tj ? strstr(tj, "dp->air_to_text(") : NULL, *m4 = tj ? strstr(tj, "dp->translate(") : NULL;
-            const char *pub = tj ? strstr(tj, "n48x_publish_pair_locked(") : NULL, *rm = tj ? strstr(tj, "n48x_marker_remove(dir, sha);") : NULL;
+            const char *pub = tj ? strstr(tj, "n48x_publish_pair_locked_ex(") : NULL, *rm = tj ? strstr(tj, "n48x_marker_remove(dir, sha);") : NULL;
             CHECK("G: job order in the header: probe, marker, reader, translator, atomic publish_pair, marker removed", before(m1, m2) && before(m2, m3) && before(m3, m4) && before(m4, pub) && before(pub, rm) && rm < tjEnd);
             const char *pd = fn_start(hdr, "static inline int n48x_prepare_dirs(");
             const char *pdEnd = pd ? strstr(pd, "\n}\n") : NULL;
-            CHECK("G (1E/3.2): prepare_dirs never removes sibling keys; two-level ver-locks + GC + inode loop + unified atomic .pub publish/read + n48x_reverify_one exist",
+            const char *pp = fn_start(hdr, "static inline int n48x_publish_pair_locked_ex(");
+            const char *ppEnd = pp ? strstr(pp, "\n}\n") : NULL;
+            const char *td = fn_start(hdr, "static inline size_t n48x_trim_dir(");
+            const char *tdEnd = td ? strstr(td, "\n}\n") : NULL;
+            CHECK("G (4.3): publish_pair_locked_ex performs ZERO opendir/readdir calls and ZERO bare duplicate writes; trim_dir has no per-key readdir",
+                  pp && ppEnd && !has(pp, ppEnd, "opendir(") && !has(pp, ppEnd, "readdir(") &&
+                  !has(pp, ppEnd, "n48x_write_atomic(cSpv") && !has(pp, ppEnd, "n48x_write_atomic(cMeta") &&
+                  td && tdEnd && !has(td, tdEnd, "n48x_cleanup_old_gens"));
+            CHECK("G (1E/3.2/4.1-4.3): prepare_dirs never removes sibling keys; v2 parent isolated; two-level ver-locks + GC + inode loop + unified atomic .pub publish/read + verified reverify exist",
                   has(tj, tjEnd, "case N48X_PL_SKIP_BACKOFF:") && has(tj, tjEnd, "return N48X_E_SKIP_BACKOFF;") &&
                   pd && pdEnd && !has(pd, pdEnd, "n48x_remove_old_keys") && !has(pd, pdEnd, "n48x_gc_stale_versions") &&
+                  has(hdr, NULL, "#define N48X_CACHE_SUB     \"com.navi48.xlate-v2\"") &&
                   has(hdr, NULL, "N48X_VER_LOCKS_DIR") && has(hdr, NULL, "n48x_ver_lock_acquire(") &&
                   has(hdr, NULL, "n48x_gc_stale_versions(") && has(hdr, NULL, "N48X_EXT_LOCK") &&
-                  has(hdr, NULL, "N48X_EXT_PUB") && has(hdr, NULL, "n48x_publish_pair_locked(") &&
+                  has(hdr, NULL, "N48X_EXT_PUB") && has(hdr, NULL, "n48x_publish_pair_locked_ex(") &&
                   has(hdr, NULL, "n48x_user_cache_read_pair(") && has(hdr, NULL, "N48X_E_STALE_GEN") &&
-                  has(hdr, NULL, "n48x_reverify_one("));
+                  has(hdr, NULL, "n48x_reverify_one_verified(") && has(hdr, NULL, "n48x_test_publish_readdirs"));
             // The reader's body is n48x_reader_print_x (it can also run passes); n48x_reader_print is the plain call of it.
             const char *rp = fn_start(hdr, "static inline int n48x_reader_print_x(");
             const char *rpEnd = rp ? strstr(rp, "\n}\n") : NULL;

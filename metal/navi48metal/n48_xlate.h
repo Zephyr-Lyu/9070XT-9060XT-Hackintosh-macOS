@@ -13,11 +13,14 @@
 #define N48_XLATE_H
 
 #include <os/log.h>
+#include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -30,6 +33,8 @@
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/wait.h>
+#include <sys/sysctl.h>
+#include <uuid/uuid.h>
 #include "n48_spvcheck.h"   // roadmap-4k160 Metal 35 (B2)
 #include <sys/types.h>
 #include <mach-o/loader.h>
@@ -37,6 +42,8 @@
 #include <CommonCrypto/CommonDigest.h>
 #include "n48_gate.h"
 #include "n48_xmem.h"   // The memory-only store for a process that may write no file
+
+extern bool _dyld_get_shared_cache_uuid(uuid_t uuid);
 
 // ---- constants ----
 #define N48X_KEY_TAG       "n48x-1"
@@ -53,7 +60,9 @@
 #define N48X_CACHE_CAP     (4096ull * 1024ull * 1024ull)   // per application; trimmed to 80% when exceeded
 #define N48X_WORKER_STACK  ((size_t)64u * 1024u * 1024u)   // a default secondary thread has 512 KiB; the command-line tool's 8 MiB main stack is the only depth anyone has measured
 #define N48X_KILL_FILE     "/private/tmp/n48m-noinproc"
-#define N48X_CACHE_SUB     "com.navi48.xlate"
+// Section 4.2: physically isolate v2 lock-safe cache parent from legacy "com.navi48.xlate" swept by older builds (21bbd8b/4553977/Build 56).
+#define N48X_CACHE_SUB_LEGACY "com.navi48.xlate"
+#define N48X_CACHE_SUB     "com.navi48.xlate-v2"
 #define N48X_ENV_PREFIX    "METAL2VULKAN_"
 #define N48X_LIB_NAME      "libn48xlate.dylib"
 #define N48X_GPUC_BASE     "/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions"
@@ -80,9 +89,12 @@
 #define N48X_READ_CORRUPT     3
 #define N48X_READ_CONTENDED   4
 
-#define N48X_VER_LOCKS_DIR      ".ver-locks"
-#define N48X_FG_LOCK_TIMEOUT_MS 50    // bounded foreground wait on lock contention (ms)
-#define N48X_GC_DEFAULT_KEEP    2u    // default total version dirs kept by background GC
+#define N48X_VER_LOCKS_DIR         ".ver-locks"
+#define N48X_FG_LOCK_TIMEOUT_MS    50     // bounded foreground wait on lock contention (ms)
+#define N48X_VER_SETUP_TIMEOUT_MS  1000   // bounded process-init wait for Level-1 version LOCK_SH (ms)
+#define N48X_GC_DEFAULT_KEEP       2u     // default total version dirs kept by background GC
+#define N48X_TRIM_RECONCILE_EVERY  256u   // periodic full-dir reconciliation interval for tracked disk bytes
+#define N48X_ORPHAN_SWEEP_BUDGET   64u    // max orphan gen unlinks per trim pass
 
 // ======================================================================================================================================================================
 // 1. The gate (section 1.6)
@@ -197,7 +209,7 @@ static inline int n48x_link_sha(char out[65], const char *entrySha, size_t n, co
     free(v);
     return 0;
 }
-// <userCacheDir>/com.navi48.xlate  (userCacheDir is confstr(_CS_DARWIN_USER_CACHE_DIR), which ends with '/')
+// <userCacheDir>/com.navi48.xlate-v2  (userCacheDir is confstr(_CS_DARWIN_USER_CACHE_DIR), which ends with '/')
 static inline size_t n48x_parent_path(char *out, size_t n, const char *userCacheDir) {
     if (!out || n == 0) return 0;
     out[0] = 0;
@@ -207,7 +219,7 @@ static inline size_t n48x_parent_path(char *out, size_t n, const char *userCache
     if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
     return (size_t)w;
 }
-// <userCacheDir>/com.navi48.xlate/<K>
+// <userCacheDir>/com.navi48.xlate-v2/<K>
 static inline size_t n48x_dir_path(char *out, size_t n, const char *userCacheDir, const char *key) {
     if (!out || n == 0) return 0;
     out[0] = 0;
@@ -215,6 +227,16 @@ static inline size_t n48x_dir_path(char *out, size_t n, const char *userCacheDir
     char p[N48X_PATH_MAX];
     if (!n48x_parent_path(p, sizeof p, userCacheDir)) return 0;
     const int w = snprintf(out, n, "%s/%s", p, key);
+    if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
+    return (size_t)w;
+}
+// Legacy parent path (<userCacheDir>/com.navi48.xlate) for rollback/migration inspection only; v2 never writes into it.
+static inline size_t n48x_legacy_parent_path(char *out, size_t n, const char *userCacheDir) {
+    if (!out || n == 0) return 0;
+    out[0] = 0;
+    if (!userCacheDir || !userCacheDir[0]) return 0;
+    const size_t dl = strlen(userCacheDir);
+    const int w = snprintf(out, n, "%s%s" N48X_CACHE_SUB_LEGACY, userCacheDir, userCacheDir[dl - 1] == '/' ? "" : "/");
     if (w <= 0 || (size_t)w >= n) { out[0] = 0; return 0; }
     return (size_t)w;
 }
@@ -533,6 +555,49 @@ static inline size_t n48x_sandbox_cache_base(char *out, size_t n, const char *us
     const int w = snprintf(out, n, "%s%sTemporaryItems/", userTempDir, userTempDir[dl - 1] == '/' ? "" : "/");
     return (w > 0 && (size_t)w < n) ? (size_t)w : 0;
 }
+// Section 4.2: prepares the isolated v2 cache directory (<parent>/<key>) AND acquires Level-1 LOCK_SH on <parent>/.ver-locks/<key>.lock.
+// Falls back from ucd -> <tmpd>/TemporaryItems -> mem:<key> whenever dir prep, writability probe, OR version lock acquisition fails.
+// NEVER selects an on-disk cache directory without a held verLockFd >= 0!
+// Returns: 1 = primary ucd ready, 2 = TemporaryItems fallback ready, 3 = degraded to MEMORY ONLY ("mem:<key>", *verLockFdOut = -1), -1 = bad args.
+static inline int n48x_setup_ver_dir(const char *ucd, const char *tmpd, const char *key, int lockTimeoutMs,
+                                     char dirOut[N48X_PATH_MAX], int *verLockFdOut, int *lockErrOut) {
+    if (verLockFdOut) *verLockFdOut = -1;
+    if (lockErrOut) *lockErrOut = 0;
+    if (!dirOut || !n48x_key_ok(key)) return -1;
+    dirOut[0] = 0;
+    int lastErr = 0;
+    char parent[N48X_PATH_MAX];
+    if (ucd && ucd[0] && n48x_parent_path(parent, sizeof parent, ucd) && n48x_dir_path(dirOut, N48X_PATH_MAX, ucd, key)) {
+        if (n48x_prepare_dirs(parent, dirOut, key) == 0 && n48x_dir_writable(dirOut)) {
+            const int vfd = n48x_ver_lock_sh_timed(parent, key, lockTimeoutMs);
+            if (vfd >= 0) {
+                if (verLockFdOut) *verLockFdOut = vfd;
+                return 1;
+            }
+            lastErr = errno;
+        } else {
+            lastErr = errno;
+        }
+    }
+    char base[N48X_PATH_MAX];
+    if (tmpd && tmpd[0] && n48x_sandbox_cache_base(base, sizeof base, tmpd) && n48x_mkdir_checked(base) == 0 &&
+        n48x_parent_path(parent, sizeof parent, base) && n48x_dir_path(dirOut, N48X_PATH_MAX, base, key)) {
+        if (n48x_prepare_dirs(parent, dirOut, key) == 0 && n48x_dir_writable(dirOut)) {
+            const int vfd = n48x_ver_lock_sh_timed(parent, key, lockTimeoutMs);
+            if (vfd >= 0) {
+                if (verLockFdOut) *verLockFdOut = vfd;
+                return 2;
+            }
+            lastErr = errno;
+        } else {
+            lastErr = errno;
+        }
+    }
+    snprintf(dirOut, N48X_PATH_MAX, N48XM_PREFIX "%s", key);
+    if (verLockFdOut) *verLockFdOut = -1;
+    if (lockErrOut) *lockErrOut = lastErr;
+    return 3;
+}
 
 // ======================================================================================================================================================================
 // 4. Size caps (section 1.5)
@@ -589,13 +654,21 @@ typedef struct {
     void *rv_hook_ctx;
     n48x_active_marker_t slots[N48X_ACTIVE_SLOTS];
     n48x_klock_slot_t klocks[N48X_KLOCK_SLOTS];
+    pthread_mutex_t trim_mu;
+    char trim_dir[N48X_PATH_MAX];
+    uint64_t trim_total;
+    uint64_t trim_ops;
+    int trim_valid;
+    _Atomic uint64_t trim_readdirs;
 } n48x_proc_state_t;
 
-#define N48X_PROC_STATE_INIT { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, NULL, NULL, { { 0 } }, { { 0 } } }
+#define N48X_PROC_STATE_INIT { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, NULL, NULL, { { 0 } }, { { 0 } }, PTHREAD_MUTEX_INITIALIZER, { 0 }, 0, 0, 0, 0 }
 #ifdef N48_SHARED   /* inside the bundle: one copy for every part, defined in Navi48Pipelines.m */
 N48_SHARED extern n48x_proc_state_t n48x_pstate;
+N48_SHARED extern _Atomic uint64_t n48x_test_publish_readdirs;
 #else
 static n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;
+static _Atomic uint64_t n48x_test_publish_readdirs = 0;
 #endif
 
 static inline void n48x_test_set_clock(int64_t nowSec) {
@@ -909,6 +982,36 @@ static inline void n48x_sha256_hex(const void *data, size_t len, char out[65]) {
     n48x_hex(out, d, 32);
 }
 
+// Shared runtime-parity shader key helpers (used by BOTH Navi48CoreResources.m / Navi48Pipelines.m AND n48-reverify-one.c).
+static inline int n48x_compute_key_plain(const uint8_t *air, size_t airLen, char out[65]) {
+    if (out) out[0] = 0;
+    if (!out || !air || !n48x_air_size_ok(airLen)) return -1;
+    n48x_sha256_hex(air, airLen, out);
+    return 0;
+}
+static inline int n48x_air_needs_rsc(const uint8_t *air, size_t airLen) {
+    return (air && airLen >= 19 && memmem(air, airLen, "air.get_num_samples", 19) != NULL) ? 1 : 0;
+}
+// Exact Navi48CoreResources.m:n48_rsc_key rule:
+//   if sampleCount > 0 && n48x_air_needs_rsc(air, airLen) -> sha256("<plainSha>|rsc=<sampleCount>"), effectiveRsc = sampleCount
+//   else -> plainSha, effectiveRsc = 0
+static inline int n48x_compute_key_rsc(const char *plainSha, const uint8_t *air, size_t airLen,
+                                       uint32_t sampleCount, char out[65], uint32_t *effectiveRscOut) {
+    if (out) out[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (!out || !n48x_sha_ok(plainSha)) return -1;
+    if (!sampleCount || !n48x_air_needs_rsc(air, airLen)) {
+        memcpy(out, plainSha, 65);
+        return 0;
+    }
+    char buf[96];
+    const int n = snprintf(buf, sizeof buf, "%s|rsc=%u", plainSha, (unsigned)sampleCount);
+    if (n <= 0 || (size_t)n >= sizeof buf) return -1;
+    n48x_sha256_hex(buf, (size_t)n, out);
+    if (effectiveRscOut) *effectiveRscOut = sampleCount;
+    return 0;
+}
+
 typedef struct {
     uint64_t gen;
     char spv_sha[65];
@@ -1196,34 +1299,12 @@ static inline int n48x_parse_gen_suffix(const char *ext, uint64_t *genOut) {
     if (genOut) *genOut = g;
     return 1;
 }
-static inline uint64_t n48x_scan_max_gen_locked(const char *dir, const char *sha) {
-    uint64_t maxG = 0;
-    DIR *d = opendir(dir);
-    if (!d) return 0;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        const char *nm = de->d_name;
-        if (strlen(nm) < 69 || memcmp(nm, sha, 64) != 0) continue;
-        uint64_t g = 0;
-        if (n48x_parse_gen_suffix(nm + 64, &g) && g > maxG) maxG = g;
+// O(1) direct regular-file unlink with exact byte accounting (ZERO readdir calls).
+static inline void n48x_unlink_reg_sized(const char *path, uint64_t *removedBytesAcc) {
+    struct stat st;
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        if (unlink(path) == 0 && removedBytesAcc) *removedBytesAcc += (uint64_t)st.st_size;
     }
-    closedir(d);
-    return maxG;
-}
-static inline void n48x_cleanup_old_gens_locked(const char *dir, const char *sha, uint64_t keepGen) {
-    DIR *d = opendir(dir);
-    if (!d) return;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        const char *nm = de->d_name;
-        if (strlen(nm) < 69 || memcmp(nm, sha, 64) != 0) continue;
-        uint64_t g = 0;
-        if (!n48x_parse_gen_suffix(nm + 64, &g) || g == keepGen) continue;
-        char fp[N48X_PATH_MAX]; struct stat st;
-        if (snprintf(fp, sizeof fp, "%s/%s", dir, nm) < (int)sizeof fp && lstat(fp, &st) == 0 && S_ISREG(st.st_mode))
-            (void)unlink(fp);
-    }
-    closedir(d);
 }
 
 #define N48X_RV_STAGE_BEFORE_TRANSLATE    1
@@ -1246,17 +1327,24 @@ static inline void n48x_cleanup_old_gens_locked(const char *dir, const char *sha
 static inline void n48x_retry_reset_locked(const char *dir, const char *sha);
 static inline void n48x_unlink_dead_inflight_locked(const char *inflPath);
 
-// Unified atomic same-generation publisher (CALLER ALREADY HOLDS Level-1 version LOCK_SH -> Level-2 <sha>.lock LOCK_EX!).
-// Assigns monotonic gen = cur_gen + 1, refuses to let an older reverify overwrite a newer published gen (when checkBaseGen != 0),
-// writes immutable <sha>.g<gen>.meta.json and <sha>.g<gen>.spv, atomically swaps <sha>.pub, updates compat files,
-// removes .crash/.retry/.fail ONLY while still holding LOCK_EX, and cleans superseded generation files.
-static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
-                                           const uint8_t *meta, size_t metaLen,
-                                           const uint8_t *spv, size_t spvLen,
-                                           uint64_t expectedBaseGen, int checkBaseGen,
-                                           int liftQuarantine, int fireRvHooks,
-                                           uint64_t *genOut, char *why, size_t whyn) {
+// O(1) unified atomic same-generation publisher (CALLER ALREADY HOLDS Level-1 version LOCK_SH -> Level-2 <sha>.lock LOCK_EX!).
+// Performs ZERO full-directory readdir scans and ZERO duplicate bare-file writes:
+//   1. Reads prev_gen and prev_pub_bytes directly from <sha>.pub in O(1).
+//   2. Refuses stale generation overwrite (when checkBaseGen != 0 && prev_gen > expectedBaseGen).
+//   3. Writes ONLY canonical <sha>.g<nextGen>.meta.json -> <sha>.g<nextGen>.spv -> atomic <sha>.pub.
+//   4. Lifts .crash (if liftQuarantine), clears .fail/.retry, and directly unlinks ONLY the exact previous
+//      generation pair <sha>.g<prev_gen>.{meta.json,spv} (and legacy bare <sha>.{meta.json,spv} once on upgrade).
+//   5. Reports exact net disk-byte delta (*deltaBytesOut = written_bytes - replaced_and_unlinked_bytes).
+// Rare crash-orphan .g<M>.* files from interrupted publishes are reclaimed by budgeted sweep during trim passes.
+static inline int n48x_publish_pair_locked_ex(const char *dir, const char *sha,
+                                              const uint8_t *meta, size_t metaLen,
+                                              const uint8_t *spv, size_t spvLen,
+                                              uint64_t expectedBaseGen, int checkBaseGen,
+                                              int liftQuarantine, int fireRvHooks,
+                                              uint64_t *genOut, int64_t *deltaBytesOut,
+                                              char *why, size_t whyn) {
     if (genOut) *genOut = 0;
+    if (deltaBytesOut) *deltaBytesOut = 0;
     if (!dir || !dir[0] || !n48x_sha_ok(sha) || !meta || !spv || !n48x_meta_size_ok(metaLen) || !n48x_spv_size_ok(spvLen)) {
         if (why && whyn) snprintf(why, whyn, "invalid publish arguments or caps");
         return N48X_E_IO;
@@ -1276,29 +1364,36 @@ static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
         return N48X_E_SKIP_CRASH;
     }
 
-    n48x_pub_t curPub;
-    const int pr = n48x_parse_pub_file(pubP, &curPub, NULL);
-    uint64_t curGen = (pr == 1) ? curPub.gen : 0;
-    if (checkBaseGen && curGen > expectedBaseGen) {
+    // O(1) current-generation lookup directly from <sha>.pub (0 readdir calls).
+    n48x_pub_t curPub; struct stat curPubSt; memset(&curPubSt, 0, sizeof curPubSt);
+    const int pr = n48x_parse_pub_file(pubP, &curPub, &curPubSt);
+    uint64_t prevPubBytes = 0;
+    if (pr == 1) {
+        prevPubBytes = (uint64_t)curPubSt.st_size;
+    } else if (pr < 0) {
+        struct stat rawPst;
+        if (lstat(pubP, &rawPst) == 0 && S_ISREG(rawPst.st_mode)) prevPubBytes = (uint64_t)rawPst.st_size;
+    }
+    const uint64_t prevGen = (pr == 1) ? curPub.gen : 0;
+    if (checkBaseGen && prevGen > expectedBaseGen) {
         if (why && whyn) snprintf(why, whyn, "stale generation: published gen %llu is newer than base gen %llu",
-                                  (unsigned long long)curGen, (unsigned long long)expectedBaseGen);
+                                  (unsigned long long)prevGen, (unsigned long long)expectedBaseGen);
         return N48X_E_STALE_GEN;
     }
-    const uint64_t scannedMax = n48x_scan_max_gen_locked(dir, sha);
-    if (scannedMax > curGen) curGen = scannedMax;
-    const uint64_t nextGen = curGen + 1ull;
+    const uint64_t nextGen = prevGen + 1ull;
     if (nextGen == 0) return N48X_E_IO;
-
-    // Pre-check that compat .meta.json isn't blocked by a non-regular file (e.g., directory) before writing anything.
-    struct stat cmst;
-    if (!liftQuarantine && lstat(cMeta, &cmst) == 0 && !S_ISREG(cmst.st_mode)) {
-        if (why && whyn) snprintf(why, whyn, "cannot write the meta file");
-        return N48X_E_IO;
-    }
 
     char gMeta[N48X_PATH_MAX], gSpv[N48X_PATH_MAX];
     if (!n48x_gen_file_path(gMeta, sizeof gMeta, dir, sha, nextGen, N48X_EXT_META) ||
         !n48x_gen_file_path(gSpv, sizeof gSpv, dir, sha, nextGen, N48X_EXT_SPV)) return N48X_E_IO;
+
+    // Account for any unpublished crash-orphan files at nextGen that atomic rename will replace (O(1) lstat).
+    uint64_t removedBytes = prevPubBytes;
+    {
+        struct stat ost;
+        if (lstat(gMeta, &ost) == 0 && S_ISREG(ost.st_mode)) removedBytes += (uint64_t)ost.st_size;
+        if (lstat(gSpv, &ost) == 0 && S_ISREG(ost.st_mode)) removedBytes += (uint64_t)ost.st_size;
+    }
 
     char spvSha[65], metaSha[65];
     n48x_sha256_hex(spv, spvLen, spvSha);
@@ -1319,21 +1414,6 @@ static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
     N48X_HOOK_AFTER_GEN_SPV();
     if (fireRvHooks) n48x_fire_rv_hook(N48X_RV_STAGE_AFTER_SPV);
 
-    const int hasLegacy = (pr == 0 && n48x_is_reg_file(cSpv));
-    if (!liftQuarantine && !hasLegacy) {
-        // Maintain compat .meta.json before .spv when no unversioned legacy pair is being upgraded in place.
-        if (n48x_write_atomic(cMeta, meta, metaLen) != 0) {
-            (void)unlink(gSpv); (void)unlink(gMeta);
-            if (why && whyn) snprintf(why, whyn, "cannot write the meta file");
-            return N48X_E_IO;
-        }
-        if (n48x_write_atomic(cSpv, spv, spvLen) != 0) {
-            (void)unlink(gSpv); (void)unlink(gMeta);
-            if (why && whyn) snprintf(why, whyn, "cannot write the spv file");
-            return N48X_E_IO;
-        }
-    }
-
     char pubLine[N48X_MARKER_BUF];
     const int pl = snprintf(pubLine, sizeof pubLine, "v1 %llu %s %s %zu %zu\n",
                             (unsigned long long)nextGen, spvSha, metaSha, spvLen, metaLen);
@@ -1345,19 +1425,40 @@ static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
 
     if (fireRvHooks) n48x_fire_rv_hook(N48X_RV_STAGE_BEFORE_UNQUARANTINE);
 
-    // Commit complete under held LOCK_EX: lift quarantine (if reverify), clear .fail/.retry, update compat files, clean superseded gens.
+    // Commit complete under held LOCK_EX: lift quarantine (if reverify), clear .fail/.retry, and directly unlink ONLY
+    // the superseded generation files (plus legacy bare files once on upgrade) — ZERO readdir calls!
     if (liftQuarantine) (void)unlink(crashP);
-    (void)unlink(failP);
+    n48x_unlink_reg_sized(failP, &removedBytes);
     if (!liftQuarantine) N48X_HOOK_AFTER_PUB_SWAP();
     n48x_retry_reset_locked(dir, sha);
     if (liftQuarantine) n48x_unlink_dead_inflight_locked(inflP);
-    if (liftQuarantine || hasLegacy) {
-        (void)n48x_write_atomic(cMeta, meta, metaLen);
-        (void)n48x_write_atomic(cSpv, spv, spvLen);
+
+    if (prevGen > 0 && prevGen != nextGen) {
+        char oldMeta[N48X_PATH_MAX], oldSpv[N48X_PATH_MAX];
+        if (n48x_gen_file_path(oldMeta, sizeof oldMeta, dir, sha, prevGen, N48X_EXT_META))
+            n48x_unlink_reg_sized(oldMeta, &removedBytes);
+        if (n48x_gen_file_path(oldSpv, sizeof oldSpv, dir, sha, prevGen, N48X_EXT_SPV))
+            n48x_unlink_reg_sized(oldSpv, &removedBytes);
     }
-    n48x_cleanup_old_gens_locked(dir, sha, nextGen);
+    if (prevGen == 0 || liftQuarantine) {
+        n48x_unlink_reg_sized(cMeta, &removedBytes);
+        n48x_unlink_reg_sized(cSpv, &removedBytes);
+    }
+
+    const uint64_t writtenBytes = (uint64_t)metaLen + (uint64_t)spvLen + (uint64_t)pl;
+    if (deltaBytesOut) *deltaBytesOut = (int64_t)writtenBytes - (int64_t)removedBytes;
     if (genOut) *genOut = nextGen;
     return N48X_OK;
+}
+static inline int n48x_publish_pair_locked(const char *dir, const char *sha,
+                                           const uint8_t *meta, size_t metaLen,
+                                           const uint8_t *spv, size_t spvLen,
+                                           uint64_t expectedBaseGen, int checkBaseGen,
+                                           int liftQuarantine, int fireRvHooks,
+                                           uint64_t *genOut, char *why, size_t whyn) {
+    return n48x_publish_pair_locked_ex(dir, sha, meta, metaLen, spv, spvLen,
+                                       expectedBaseGen, checkBaseGen, liftQuarantine, fireRvHooks,
+                                       genOut, NULL, why, whyn);
 }
 
 static inline void n48x_retry_reset_locked(const char *dir, const char *sha) {
@@ -1575,6 +1676,11 @@ static inline void n48x_cleanup_slot_token(const char *dir, const char *sha, con
 
 static inline void n48x_atfork_child(void) {
     pthread_mutex_init(&n48x_pstate.mu, NULL);
+    pthread_mutex_init(&n48x_pstate.trim_mu, NULL);
+    n48x_pstate.trim_dir[0] = 0;
+    n48x_pstate.trim_total = 0;
+    n48x_pstate.trim_ops = 0;
+    n48x_pstate.trim_valid = 0;
     n48x_pstate.seq = 0;
     n48x_pstate.proc_start_ns = 0;
     for (size_t i = 0; i < N48X_ACTIVE_SLOTS; i++) {
@@ -1817,60 +1923,166 @@ static inline uint64_t n48x_dir_bytes(const char *dir) {
     closedir(d);
     return total;
 }
+typedef struct { char sha[65]; char name[128]; int64_t mtime; uint64_t bytes; } n48x_fent;
+typedef struct { size_t start, count; } n48x_fspan;
+static inline int n48x_fent_cmp(const void *a, const void *b) {
+    return memcmp(((const n48x_fent *)a)->sha, ((const n48x_fent *)b)->sha, 64);
+}
+// Single-pass O(N log N) LRU trim: ONE opendir/readdir total (ZERO per-key readdir scans during bulk eviction),
+// plus budgeted orphan-generation reclamation for non-evicted keys carrying leftover crash-orphan files.
 static inline size_t n48x_trim_dir(const char *dir, uint64_t capBytes) {
     DIR *d = opendir(dir);
     if (!d) return 0;
-    size_t cap = 256, n = 0; n48x_ent *e = (n48x_ent *)malloc(cap * sizeof *e);
-    if (!e) { closedir(d); return 0; }
+    atomic_fetch_add(&n48x_pstate.trim_readdirs, 1);
+    size_t fcap = 256, nf = 0;
+    n48x_fent *files = (n48x_fent *)malloc(fcap * sizeof *files);
+    if (!files) { closedir(d); return 0; }
     struct dirent *de;
-    while ((de = readdir(d)) != NULL) {   // One entry per FILE first (was a linear search per file: 14000 shaders = 10^8 string compares, a second of CPU per trim)
+    while ((de = readdir(d)) != NULL) {
         const char *nm = de->d_name;
+        const size_t nml = strlen(nm);
+        if (nml >= sizeof files[0].name) continue;
         char sha[65];
         if (!n48x_trim_file_match(nm, sha)) continue;
         char p[N48X_PATH_MAX]; struct stat st;
         if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p || lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (n == cap) { n48x_ent *g = (n48x_ent *)realloc(e, cap * 2 * sizeof *e); if (!g) break; e = g; cap *= 2; }
-        memcpy(e[n].sha, sha, 65); e[n].mtime = (int64_t)st.st_mtimespec.tv_sec; e[n].bytes = (uint64_t)st.st_size; n++;
+        if (nf == fcap) {
+            n48x_fent *g = (n48x_fent *)realloc(files, fcap * 2 * sizeof *files);
+            if (!g) break;
+            files = g; fcap *= 2;
+        }
+        memcpy(files[nf].sha, sha, 65);
+        memcpy(files[nf].name, nm, nml + 1);
+        files[nf].mtime = n48x_stat_mtime_ns(&st);
+        files[nf].bytes = (uint64_t)st.st_size;
+        nf++;
     }
     closedir(d);
-    if (n > 1) {   // then one entry per sha: sorted by name, neighbours merged (newest time, summed bytes)
-        qsort(e, n, sizeof *e, n48x_ent_cmp);
-        size_t m = 0;
-        for (size_t i = 1; i < n; i++) {
-            if (!memcmp(e[m].sha, e[i].sha, 64)) { if (e[i].mtime > e[m].mtime) e[m].mtime = e[i].mtime; e[m].bytes += e[i].bytes; }
-            else e[++m] = e[i];
+    if (nf == 0) { free(files); return 0; }
+
+    if (nf > 1) qsort(files, nf, sizeof *files, n48x_fent_cmp);
+
+    n48x_ent *e = (n48x_ent *)malloc(nf * sizeof *e);
+    n48x_fspan *sp = (n48x_fspan *)malloc(nf * sizeof *sp);
+    if (!e || !sp) { free(e); free(sp); free(files); return 0; }
+
+    size_t n = 0;
+    for (size_t i = 0; i < nf; ) {
+        size_t j = i + 1;
+        int64_t maxMt = files[i].mtime;
+        uint64_t sumB = files[i].bytes;
+        while (j < nf && memcmp(files[i].sha, files[j].sha, 64) == 0) {
+            if (files[j].mtime > maxMt) maxMt = files[j].mtime;
+            sumB += files[j].bytes;
+            j++;
         }
-        n = m + 1;
+        memcpy(e[n].sha, files[i].sha, 65);
+        e[n].mtime = maxMt;
+        e[n].bytes = sumB;
+        sp[n].start = i;
+        sp[n].count = j - i;
+        n++;
+        i = j;
     }
+
     unsigned char *del = (unsigned char *)calloc(n ? n : 1, 1);
     size_t removed = 0;
     if (del && n48x_trim_select(e, n, capBytes, del)) {
         for (size_t i = 0; i < n; i++) if (del[i]) {
             const int klock = n48x_key_lock_mode(dir, e[i].sha, 0, 0);   // non-blocking: skip active entries
             if (klock < 0) continue;
-            static const char *const exts[] = { N48X_EXT_PUB, N48X_EXT_META, N48X_EXT_SPV, N48X_EXT_FAIL, N48X_EXT_VARY };
-            for (size_t x = 0; x < 5; x++) { char p[N48X_PATH_MAX]; struct stat st; if (n48x_file_path(p, sizeof p, dir, e[i].sha, exts[x]) && lstat(p, &st) == 0 && S_ISREG(st.st_mode)) (void)unlink(p); }
-            n48x_cleanup_old_gens_locked(dir, e[i].sha, 0);
+            // Read current .pub first (in case a newer generation landed between scan and lock), then unlink .pub first.
+            char pubP[N48X_PATH_MAX]; n48x_pub_t curPub; int hasCurPub = 0;
+            if (n48x_file_path(pubP, sizeof pubP, dir, e[i].sha, N48X_EXT_PUB)) {
+                hasCurPub = (n48x_parse_pub_file(pubP, &curPub, NULL) == 1);
+                n48x_unlink_reg_sized(pubP, NULL);
+            }
+            if (hasCurPub && curPub.gen > 0) {
+                char gp[N48X_PATH_MAX];
+                if (n48x_gen_file_path(gp, sizeof gp, dir, e[i].sha, curPub.gen, N48X_EXT_META)) n48x_unlink_reg_sized(gp, NULL);
+                if (n48x_gen_file_path(gp, sizeof gp, dir, e[i].sha, curPub.gen, N48X_EXT_SPV)) n48x_unlink_reg_sized(gp, NULL);
+            }
+            for (size_t k = 0; k < sp[i].count; k++) {
+                char fp[N48X_PATH_MAX];
+                if (snprintf(fp, sizeof fp, "%s/%s", dir, files[sp[i].start + k].name) < (int)sizeof fp)
+                    n48x_unlink_reg_sized(fp, NULL);
+            }
+            {
+                char vp[N48X_PATH_MAX];
+                if (n48x_file_path(vp, sizeof vp, dir, e[i].sha, N48X_EXT_VARY)) n48x_unlink_reg_sized(vp, NULL);
+            }
             n48x_key_unlock(klock);
             removed++;
         }
     }
-    free(del); free(e);
+    // Budgeted crash-orphan / stale-gen reclamation for non-evicted keys (ZERO extra readdir calls).
+    size_t orphanBudget = N48X_ORPHAN_SWEEP_BUDGET;
+    for (size_t i = 0; i < n && orphanBudget > 0; i++) {
+        if ((del && del[i]) || sp[i].count <= 3) continue;
+        const int klock = n48x_key_lock_mode(dir, e[i].sha, 0, 0);
+        if (klock < 0) continue;
+        char pubP[N48X_PATH_MAX]; n48x_pub_t curPub;
+        if (n48x_file_path(pubP, sizeof pubP, dir, e[i].sha, N48X_EXT_PUB) &&
+            n48x_parse_pub_file(pubP, &curPub, NULL) == 1) {
+            for (size_t k = 0; k < sp[i].count && orphanBudget > 0; k++) {
+                const char *nm = files[sp[i].start + k].name;
+                const char *ext = nm + 64;
+                uint64_t fg = 0;
+                const int isStaleGen = n48x_parse_gen_suffix(ext, &fg) && fg != curPub.gen;
+                const int isStaleBare = (strcmp(ext, N48X_EXT_SPV) == 0 || strcmp(ext, N48X_EXT_META) == 0);
+                if (!isStaleGen && !isStaleBare) continue;
+                char fp[N48X_PATH_MAX];
+                if (snprintf(fp, sizeof fp, "%s/%s", dir, nm) < (int)sizeof fp) {
+                    n48x_unlink_reg_sized(fp, NULL);
+                    orphanBudget--;
+                }
+            }
+        }
+        n48x_key_unlock(klock);
+    }
+    free(del); free(sp); free(e); free(files);
     return removed;
 }
-// The trim after a translation, without scanning the directory every time. The directory's size is measured once per process
-// (and again after a trim), then kept up to date with the bytes each translation adds; the full trim runs only when that total is above
-// the cap. Before, every translated shader was followed by a scan of the whole directory (42000 files in Rise of the Tomb Raider's cache,
-// about a second on the single translation thread), so in a new scene the shaders waited behind the scans.
-static inline size_t n48x_trim_maybe(const char *dir, uint64_t capBytes, uint64_t addedBytes) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static char known[N48X_PATH_MAX]; static uint64_t total; static int valid;
+// Exact signed-delta byte accounting with periodic full-dir reconciliation (shared across bundle TUs via n48x_pstate).
+static inline size_t n48x_trim_maybe_delta(const char *dir, uint64_t capBytes, int64_t deltaBytes) {
     size_t removed = 0;
-    pthread_mutex_lock(&mu);
-    if (!valid || strcmp(known, dir) != 0) { total = n48x_dir_bytes(dir); snprintf(known, sizeof known, "%s", dir); valid = 1; }   // includes the files just written
-    else total += addedBytes;
-    if (total > capBytes) { removed = n48x_trim_dir(dir, capBytes); valid = 0; }
-    pthread_mutex_unlock(&mu);
+    pthread_mutex_lock(&n48x_pstate.trim_mu);
+    if (!n48x_pstate.trim_valid || strcmp(n48x_pstate.trim_dir, dir) != 0) {
+        n48x_pstate.trim_total = n48x_dir_bytes(dir);
+        snprintf(n48x_pstate.trim_dir, sizeof n48x_pstate.trim_dir, "%s", dir);
+        n48x_pstate.trim_valid = 1;
+        n48x_pstate.trim_ops = 0;
+    } else {
+        if (deltaBytes >= 0) {
+            n48x_pstate.trim_total += (uint64_t)deltaBytes;
+        } else {
+            const uint64_t dec = (uint64_t)(-(deltaBytes + 1)) + 1ull;
+            n48x_pstate.trim_total = (n48x_pstate.trim_total > dec) ? (n48x_pstate.trim_total - dec) : 0;
+        }
+        if (++n48x_pstate.trim_ops >= N48X_TRIM_RECONCILE_EVERY) {
+            n48x_pstate.trim_total = n48x_dir_bytes(dir);
+            n48x_pstate.trim_ops = 0;
+        }
+    }
+    if (n48x_pstate.trim_total > capBytes) {
+        removed = n48x_trim_dir(dir, capBytes);
+        n48x_pstate.trim_total = n48x_dir_bytes(dir);
+        n48x_pstate.trim_ops = 0;
+        n48x_pstate.trim_valid = 1;
+    }
+    pthread_mutex_unlock(&n48x_pstate.trim_mu);
     return removed;
+}
+static inline size_t n48x_trim_maybe(const char *dir, uint64_t capBytes, uint64_t addedBytes) {
+    const int64_t d = (addedBytes > (uint64_t)INT64_MAX) ? INT64_MAX : (int64_t)addedBytes;
+    return n48x_trim_maybe_delta(dir, capBytes, d);
+}
+static inline uint64_t n48x_test_trim_tracked_bytes(const char *dir) {
+    uint64_t out = 0;
+    pthread_mutex_lock(&n48x_pstate.trim_mu);
+    if (n48x_pstate.trim_valid && dir && strcmp(n48x_pstate.trim_dir, dir) == 0) out = n48x_pstate.trim_total;
+    pthread_mutex_unlock(&n48x_pstate.trim_mu);
+    return out;
 }
 // Modification time touched on a cache hit (the caller does it once per sha per process).
 static inline void n48x_touch(const char *path) { (void)utimes(path, NULL); }
@@ -2105,11 +2317,13 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
         if (n48xm_name(mname, sizeof mname, sha, N48X_EXT_SPV) && n48xm_has(n48xm_shared(), mname)) return N48X_OK;
         if (n48xm_name(mname, sizeof mname, sha, N48X_EXT_FAIL) && n48xm_has(n48xm_shared(), mname)) { n48x_set_err(err, errn, "the translator refused this shader before (in this process)%s", ""); return N48X_E_SKIP_FAIL; }
     } else
-    {   // P4 (build 16): a repeat of an installed sha (with complete .meta.json + valid .spv, no .crash) cleans any dead markers under <sha>.lock and returns early
-        char done[N48X_PATH_MAX], crashPre[N48X_PATH_MAX]; struct stat dst;
+    {   // P4 (build 16): a repeat of an installed sha (with complete same-gen pair or legacy pair, no .crash) cleans any dead markers under <sha>.lock and returns early
+        char done[N48X_PATH_MAX], doneLeg[N48X_PATH_MAX], crashPre[N48X_PATH_MAX]; struct stat dst;
+        const int hasDone = (n48x_file_path(done, sizeof done, dir, sha, N48X_EXT_PUB) && lstat(done, &dst) == 0 && S_ISREG(dst.st_mode)) ||
+                            (n48x_file_path(doneLeg, sizeof doneLeg, dir, sha, N48X_EXT_SPV) && lstat(doneLeg, &dst) == 0);
         if (n48x_file_path(crashPre, sizeof crashPre, dir, sha, N48X_EXT_CRASH) && !n48x_exists(crashPre) &&
-            n48x_pair_landed(dir, sha) && n48x_clean_landed_markers(dir, sha) == 0 &&
-            n48x_file_path(done, sizeof done, dir, sha, N48X_EXT_SPV) && lstat(done, &dst) == 0 && S_ISREG(dst.st_mode)) return N48X_OK;
+            hasDone && n48x_pair_landed(dir, sha) && n48x_clean_landed_markers(dir, sha) == 0 &&
+            S_ISREG(dst.st_mode)) return N48X_OK;
     }
     if (!mem) switch (n48x_probe(dir, sha)) {
     case N48X_PL_SKIP_CRASH: case N48X_PL_PROMOTE_THEN_SKIP: n48x_set_err(err, errn, "stopped automatic retries for this shader under this key (.crash)%s", ""); return N48X_E_SKIP_CRASH;
@@ -2118,7 +2332,6 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
     case N48X_PL_SKIP_BACKOFF: n48x_set_err(err, errn, "automatic retry backoff is active for this shader%s", ""); return N48X_E_SKIP_BACKOFF;
     default: break;
     }
-    if (!mem && n48x_pair_landed(dir, sha)) return N48X_OK;
     const int mk = mem ? 0 : n48x_marker_create(dir, sha);
     if (mk == 2) return N48X_OK;
     if (mk == 1) { n48x_set_err(err, errn, "another process is translating this shader%s", ""); return N48X_E_SKIP_LIVE; }
@@ -2131,6 +2344,7 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
     (void)n48x_file_path(failPath, sizeof failPath, dir, sha, N48X_EXT_FAIL);
     (void)n48x_file_path(crashPath, sizeof crashPath, dir, sha, N48X_EXT_CRASH);
     char *text = NULL; size_t tl = 0; uint8_t *spv = NULL, *meta = NULL; size_t sl = 0, ml = 0; int rc = N48X_OK;
+    int64_t diskDelta = 0; int hasDiskDelta = 0;
     n48x_ldep_ll *dl = NULL; char **dtext = NULL; size_t ndt = 0;
     if (dp->air_to_text(dp->ctx, air, airLen, &text, &tl, why, sizeof why) != 0 || !text) { rc = N48X_E_READER; goto refused; }
     if (!n48x_ll_size_ok(tl)) { snprintf(why, sizeof why, "LLVM text of %zu bytes is outside the cap", tl); rc = N48X_E_CAP; goto refused; }
@@ -2202,8 +2416,10 @@ static inline int n48x_translate_job_x(const n48x_deps *dp, const char *dir, con
     {
         const int plock = n48x_key_lock(dir, sha);
         if (plock < 0) { rc = N48X_E_IO; snprintf(why, sizeof why, "cannot lock the shader key"); goto done; }
-        rc = n48x_publish_pair_locked(dir, sha, meta, ml, spv, sl, 0, 0, 0, 0, NULL, why, sizeof why);
+        int64_t pubDelta = 0;
+        rc = n48x_publish_pair_locked_ex(dir, sha, meta, ml, spv, sl, 0, 0, 0, 0, NULL, &pubDelta, why, sizeof why);
         n48x_key_unlock(plock);
+        if (rc == N48X_OK) { diskDelta = pubDelta; hasDiskDelta = 1; }
     }
     goto done;
 refused:
@@ -2215,7 +2431,16 @@ refused:
         const int flock_ = n48x_key_lock(dir, sha);
         if (flock_ >= 0) {
             if (n48x_pair_landed_locked(dir, sha)) { rc = N48X_OK; why[0] = 0; }
-            else if (!n48x_exists(crashPath) && n48x_write_atomic(failPath, why, strlen(why)) == 0) n48x_retry_reset_locked(dir, sha);
+            else if (!n48x_exists(crashPath)) {
+                uint64_t oldFail = 0; struct stat fst;
+                if (lstat(failPath, &fst) == 0 && S_ISREG(fst.st_mode)) oldFail = (uint64_t)fst.st_size;
+                const size_t newFail = strlen(why);
+                if (n48x_write_atomic(failPath, why, newFail) == 0) {
+                    n48x_retry_reset_locked(dir, sha);
+                    diskDelta = (int64_t)newFail - (int64_t)oldFail;
+                    hasDiskDelta = 1;
+                }
+            }
             n48x_key_unlock(flock_);
         }
     }
@@ -2226,7 +2451,7 @@ done:
     if (spv) dp->release(dp->ctx, spv, sl);
     if (meta) dp->release(dp->ctx, meta, ml);
     if (!mem) n48x_marker_remove(dir, sha);
-    if (rc == N48X_OK && !mem) (void)n48x_trim_maybe(dir, N48X_CACHE_CAP, (uint64_t)ml + (uint64_t)sl);
+    if (!mem && hasDiskDelta) (void)n48x_trim_maybe_delta(dir, N48X_CACHE_CAP, diskDelta);
     if (err && errn && why[0]) snprintf(err, errn, "%s", why);
     return rc;
 }
@@ -2714,6 +2939,250 @@ static inline int n48x_meta_stage_matches(const uint8_t *bytes, size_t len, cons
     return 0;
 }
 
+// Section 4.1: Shared runtime-parity shader key derivation and cache version-directory verification.
+// Matches Navi48CoreResources.m:n48_rsc_key, Navi48Pipelines.m:n48x_linkage_check + n48x_setup_locked, and n48x_link_sha.
+static inline int n48x_compute_key_linked(const uint8_t *air, size_t airLen,
+                                          const n48x_ldep *ld, size_t nld,
+                                          char out[65], char *why, size_t whyn) {
+    if (out) out[0] = 0;
+    if (why && whyn) why[0] = 0;
+    if (!out || !air || !n48x_air_size_ok(airLen)) {
+        if (why && whyn) snprintf(why, whyn, "invalid entry AIR bitcode");
+        return -1;
+    }
+    if (nld > N48X_MAX_DEPS || (nld && !ld)) {
+        if (why && whyn) snprintf(why, whyn, "too many linked dependencies (%zu > %u)", nld, N48X_MAX_DEPS);
+        return -1;
+    }
+    char entrySha[65];
+    n48x_sha256_hex(air, airLen, entrySha);
+    char (*depShas)[65] = NULL;
+    const char **syms = NULL;
+    const char **shas = NULL;
+    if (nld > 0) {
+        depShas = (char (*)[65])calloc(nld, sizeof *depShas);
+        syms = (const char **)calloc(nld, sizeof *syms);
+        shas = (const char **)calloc(nld, sizeof *shas);
+        if (!depShas || !syms || !shas) {
+            free(depShas); free(syms); free(shas);
+            if (why && whyn) snprintf(why, whyn, "out of memory");
+            return -1;
+        }
+        size_t totAir = 0;
+        for (size_t i = 0; i < nld; i++) {
+            if (!ld[i].symbol || !ld[i].symbol[0] || !ld[i].air || !n48x_air_size_ok(ld[i].airLen)) {
+                free(depShas); free(syms); free(shas);
+                if (why && whyn) snprintf(why, whyn, "linked dependency %zu has missing symbol or invalid AIR size", i);
+                return -1;
+            }
+            totAir += ld[i].airLen;
+            if (totAir > N48X_MAX_DEP_AIR) {
+                free(depShas); free(syms); free(shas);
+                if (why && whyn) snprintf(why, whyn, "linked dependencies exceed %u byte cap", N48X_MAX_DEP_AIR);
+                return -1;
+            }
+            n48x_sha256_hex(ld[i].air, ld[i].airLen, depShas[i]);
+            for (size_t k = 0; k < i; k++) {
+                if (strcmp(syms[k], ld[i].symbol) == 0 && strcmp(depShas[k], depShas[i]) != 0) {
+                    if (why && whyn) snprintf(why, whyn, "linked symbol '%s' maps to two different AIR bodies", ld[i].symbol);
+                    free(depShas); free(syms); free(shas);
+                    return -1;
+                }
+            }
+            syms[i] = ld[i].symbol;
+            shas[i] = depShas[i];
+        }
+    }
+    const int rc = n48x_link_sha(out, entrySha, nld, syms, shas);
+    free(depShas); free(syms); free(shas);
+    if (rc != 0) {
+        if (why && whyn) snprintf(why, whyn, "cannot form linked shader key");
+        return -1;
+    }
+    return 0;
+}
+
+static inline int n48x_compute_shader_key(const uint8_t *air, size_t airLen,
+                                          const n48x_ldep *ld, size_t nld, int linkedMode,
+                                          uint32_t sampleCount, int sampleCountExplicit,
+                                          const char *stage,
+                                          char outSha[65], uint32_t *effectiveRscOut,
+                                          char *why, size_t whyn) {
+    if (outSha) outSha[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (why && whyn) why[0] = 0;
+    if (!outSha || !air || !n48x_air_size_ok(airLen)) {
+        if (why && whyn) snprintf(why, whyn, "invalid AIR bitcode");
+        return -1;
+    }
+    if (sampleCount > 64u) {
+        if (why && whyn) snprintf(why, whyn, "invalid sample count %u (expected 0..64)", (unsigned)sampleCount);
+        return -1;
+    }
+    const int isKernel = (stage && stage[0] && (!strcasecmp(stage, "kernel") || !strcasecmp(stage, "compute")));
+    if (isKernel && sampleCount != 0) {
+        if (why && whyn) snprintf(why, whyn, "inconsistent context: compute/kernel stage cannot use non-zero --sample-count (%u)", (unsigned)sampleCount);
+        return -1;
+    }
+    if (nld > 0 || linkedMode) {
+        if (sampleCount != 0) {
+            if (why && whyn) snprintf(why, whyn, "inconsistent context: linked pipeline key does not take non-zero --sample-count (%u)", (unsigned)sampleCount);
+            return -1;
+        }
+        return n48x_compute_key_linked(air, airLen, ld, nld, outSha, why, whyn);
+    }
+    char plain[65];
+    if (n48x_compute_key_plain(air, airLen, plain) != 0) {
+        if (why && whyn) snprintf(why, whyn, "failed to hash AIR bitcode");
+        return -1;
+    }
+    if (n48x_air_needs_rsc(air, airLen)) {
+        if (sampleCount == 0) {
+            if (why && whyn) snprintf(why, whyn, "missing required context: AIR references air.get_num_samples; specify non-zero --sample-count (1..64)%s",
+                                      sampleCountExplicit ? " (got 0)" : "");
+            return -1;
+        }
+        return n48x_compute_key_rsc(plain, air, airLen, sampleCount, outSha, effectiveRscOut);
+    }
+    return n48x_compute_key_rsc(plain, air, airLen, sampleCount, outSha, effectiveRscOut);
+}
+
+static inline int n48x_verify_reverify_key(const char *expectedSha,
+                                           const uint8_t *air, size_t airLen,
+                                           const n48x_ldep *ld, size_t nld, int linkedMode,
+                                           uint32_t sampleCount, int sampleCountExplicit,
+                                           const char *stage,
+                                           char computedShaOut[65], uint32_t *effectiveRscOut,
+                                           char *why, size_t whyn) {
+    if (computedShaOut) computedShaOut[0] = 0;
+    if (effectiveRscOut) *effectiveRscOut = 0;
+    if (why && whyn) why[0] = 0;
+    if (!n48x_sha_ok(expectedSha)) {
+        if (why && whyn) snprintf(why, whyn, "expected --sha must be 64 lowercase hex characters");
+        return N48X_E_REFUSED;
+    }
+    char computed[65]; uint32_t effRsc = 0;
+    if (n48x_compute_shader_key(air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
+                                stage, computed, &effRsc, why, whyn) != 0) {
+        return N48X_E_REFUSED;
+    }
+    if (computedShaOut) memcpy(computedShaOut, computed, 65);
+    if (effectiveRscOut) *effectiveRscOut = effRsc;
+    if (strcmp(computed, expectedSha) != 0) {
+        if (why && whyn) snprintf(why, whyn, "shader key mismatch: computed %.16s... from AIR/context does not match expected --sha %.16s...", computed, expectedSha);
+        return N48X_E_REFUSED;
+    }
+    return N48X_OK;
+}
+
+static inline int n48x_compute_dir_key(const char *xlPath, const char *readerOverride,
+                                       const char *osVersionOverride, char outKey[17],
+                                       char *why, size_t whyn) {
+    if (outKey) outKey[0] = 0;
+    if (why && whyn) why[0] = 0;
+    if (!outKey || !xlPath || !xlPath[0]) {
+        if (why && whyn) snprintf(why, whyn, "missing translator dylib path for cache version key");
+        return -1;
+    }
+    uint8_t xl[16], rd[16];
+    memset(rd, 0, sizeof rd);
+    if (!n48x_file_uuid(xlPath, xl)) {
+        if (why && whyn) snprintf(why, whyn, "translator dylib '%s' is missing or has no LC_UUID", xlPath);
+        return -1;
+    }
+    if (readerOverride && readerOverride[0]) {
+        if (!n48x_file_uuid(readerOverride, rd)) {
+            if (why && whyn) snprintf(why, whyn, "reader library '%s' is missing or has no LC_UUID", readerOverride);
+            return -1;
+        }
+    } else {
+        uuid_t cu;
+        if (!_dyld_get_shared_cache_uuid(cu)) {
+            if (why && whyn) snprintf(why, whyn, "cannot read dyld shared cache UUID for reader identity");
+            return -1;
+        }
+        memcpy(rd, cu, 16);
+    }
+    char osvBuf[64] = "";
+    const char *osv = osVersionOverride;
+    if (!osv || !osv[0]) {
+        size_t osn = sizeof osvBuf;
+        if (sysctlbyname("kern.osversion", osvBuf, &osn, NULL, 0) != 0 || !osvBuf[0]) {
+            if (why && whyn) snprintf(why, whyn, "cannot determine kern.osversion");
+            return -1;
+        }
+        osv = osvBuf;
+    }
+    uint8_t ov[CC_SHA256_DIGEST_LENGTH];
+    n48x_override_hash(ov);
+    n48x_key(outKey, xl, rd, ov, osv);
+    return 0;
+}
+
+static inline int n48x_parent_is_cache_root(const char *parent) {
+    if (!parent || !parent[0]) return 0;
+    size_t len = strlen(parent);
+    while (len > 1 && parent[len - 1] == '/') len--;
+    const char *base = parent;
+    for (size_t i = len; i > 0; i--) { if (parent[i - 1] == '/') { base = parent + i; break; } }
+    const size_t bl = (size_t)((parent + len) - base);
+    return (bl == sizeof N48X_CACHE_SUB - 1 && memcmp(base, N48X_CACHE_SUB, bl) == 0) ||
+           (bl == sizeof N48X_CACHE_SUB_LEGACY - 1 && memcmp(base, N48X_CACHE_SUB_LEGACY, bl) == 0);
+}
+
+static inline int n48x_extract_parent_dir(const char *dir, char parentOut[N48X_PATH_MAX]) {
+    if (parentOut) parentOut[0] = 0;
+    if (!dir || !dir[0]) return 0;
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/') len--;
+    if (len >= N48X_PATH_MAX) return 0;
+    const char *sl = NULL;
+    for (size_t i = len; i > 0; i--) { if (dir[i - 1] == '/') { sl = dir + (i - 1); break; } }
+    if (!sl || sl == dir) return 0;
+    const size_t plen = (size_t)(sl - dir);
+    if (plen == 0 || plen >= N48X_PATH_MAX) return 0;
+    if (parentOut) { memcpy(parentOut, dir, plen); parentOut[plen] = 0; }
+    return 1;
+}
+
+static inline int n48x_verify_dir_key(const char *dir, const char *xlPath, const char *readerOverride,
+                                      const char *osVersionOverride, const char *expectedDirKeyOpt,
+                                      int forceVerify, char computedKeyOut[17], char *why, size_t whyn) {
+    if (computedKeyOut) computedKeyOut[0] = 0;
+    if (why && whyn) why[0] = 0;
+    char rawPar[N48X_PATH_MAX], vpar[N48X_PATH_MAX], vkey[17];
+    const int hasPar = n48x_extract_parent_dir(dir, rawPar);
+    const int splitOk = n48x_split_ver_dir(dir, vpar, vkey);
+    const int autoVerify = hasPar && n48x_parent_is_cache_root(rawPar);
+    const int mustVerify = forceVerify || autoVerify ||
+                           (osVersionOverride && osVersionOverride[0]) ||
+                           (expectedDirKeyOpt && expectedDirKeyOpt[0]);
+    if (!mustVerify) return N48X_OK;
+    if (!splitOk) {
+        if (why && whyn) snprintf(why, whyn, "cache directory '%s' does not end in a valid 16-hex version key", dir ? dir : "");
+        return N48X_E_REFUSED;
+    }
+    char expected[17];
+    if (n48x_compute_dir_key(xlPath, readerOverride, osVersionOverride, expected, why, whyn) != 0)
+        return N48X_E_REFUSED;
+    if (computedKeyOut) memcpy(computedKeyOut, expected, 17);
+    if (expectedDirKeyOpt && expectedDirKeyOpt[0]) {
+        if (!n48x_key_ok(expectedDirKeyOpt)) {
+            if (why && whyn) snprintf(why, whyn, "invalid --expected-dir-key '%s' (must be 16 lowercase hex)", expectedDirKeyOpt);
+            return N48X_E_REFUSED;
+        }
+        if (strcmp(expectedDirKeyOpt, expected) != 0) {
+            if (why && whyn) snprintf(why, whyn, "expected dir key '%s' does not match runtime key '%s'", expectedDirKeyOpt, expected);
+            return N48X_E_REFUSED;
+        }
+    }
+    if (strcmp(vkey, expected) != 0) {
+        if (why && whyn) snprintf(why, whyn, "cache dir version key '%s' does not match runtime key '%s' (translator/reader/overrides/osversion mismatch)", vkey, expected);
+        return N48X_E_REFUSED;
+    }
+    return N48X_OK;
+}
+
 // Quarantine-preserving single-key reverify:
 // NEVER unlinks <dir>/<sha>.crash or <dir>/<sha>.retry before reverifying! Holds Level-1 version LOCK_SH on target dir, snapshots
 // the current published generation, runs translation + spirv-val + .meta.json (and optional expectedStage) validation inside an isolated
@@ -2813,14 +3282,14 @@ static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, 
     {
         const int klock = n48x_key_lock(dir, sha);
         if (klock < 0) { snprintf(why, sizeof why, "cannot lock target shader key"); rc = N48X_E_IO; goto out; }
-        uint64_t pubGen = 0;
-        rc = n48x_publish_pair_locked(dir, sha, stPair.meta, stPair.metaLen, stPair.spv, stPair.spvLen,
-                                      baseGen, /*checkBaseGen=*/1, /*liftQuarantine=*/1, /*fireRvHooks=*/1,
-                                      &pubGen, why, sizeof why);
+        uint64_t pubGen = 0; int64_t pubDelta = 0;
+        rc = n48x_publish_pair_locked_ex(dir, sha, stPair.meta, stPair.metaLen, stPair.spv, stPair.spvLen,
+                                         baseGen, /*checkBaseGen=*/1, /*liftQuarantine=*/1, /*fireRvHooks=*/1,
+                                         &pubGen, &pubDelta, why, sizeof why);
         n48x_key_unlock(klock);
         if (rc == N48X_OK) {
             if (genOut) *genOut = pubGen;
-            (void)n48x_trim_maybe(dir, N48X_CACHE_CAP, (uint64_t)stPair.metaLen + (uint64_t)stPair.spvLen);
+            (void)n48x_trim_maybe_delta(dir, N48X_CACHE_CAP, pubDelta);
         }
     }
 out:
@@ -2836,6 +3305,18 @@ static inline int n48x_reverify_one_x(const n48x_deps *dp, const char *dir, cons
 }
 static inline int n48x_reverify_one(const n48x_deps *dp, const char *dir, const char *sha, const char *fname, const uint8_t *air, size_t airLen, char *err, size_t errn) {
     return n48x_reverify_one_stage(dp, dir, sha, fname, NULL, air, airLen, NULL, 0, 0, NULL, NULL, err, errn);
+}
+// Key-verified single-key reverify: derives runtime-parity shader key from AIR + sampleCount + linked deps,
+// asserts computed key == expectedSha BEFORE touching target dir or staging, and translates with effectiveRsc.
+static inline int n48x_reverify_one_verified(const n48x_deps *dp, const char *dir, const char *expectedSha, const char *fname, const char *expectedStage,
+                                             const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int linkedMode,
+                                             uint32_t sampleCount, int sampleCountExplicit,
+                                             const char *spirvValPath, uint64_t *genOut, char *err, size_t errn) {
+    char computed[65]; uint32_t effRsc = 0;
+    const int krc = n48x_verify_reverify_key(expectedSha, air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
+                                             expectedStage, computed, &effRsc, err, errn);
+    if (krc != N48X_OK) return krc;
+    return n48x_reverify_one_stage(dp, dir, computed, fname, expectedStage, air, airLen, ld, nld, effRsc, spirvValPath, genOut, err, errn);
 }
 
 // ======================================================================================================================================================================
@@ -3241,6 +3722,23 @@ static inline int n48x_reverify_one_real(const char *dir, const char *sha, const
                                          const n48x_ldep *ld, size_t nld, uint32_t rsc, const char *gpucBase, const char *readerOverride,
                                          const char *xlPath, const char *spirvValPath, char *err, size_t errn) {
     return n48x_reverify_one_real_ex(dir, sha, fname, NULL, air, airLen, ld, nld, rsc, gpucBase, readerOverride, xlPath, spirvValPath, NULL, err, errn);
+}
+// Key- and version-dir-verified real single-key reverify used by n48-reverify-one CLI.
+static inline int n48x_reverify_one_real_verified(const char *dir, const char *expectedSha, const char *fname, const char *expectedStage,
+                                                  const uint8_t *air, size_t airLen, const n48x_ldep *ld, size_t nld, int linkedMode,
+                                                  uint32_t sampleCount, int sampleCountExplicit,
+                                                  const char *gpucBase, const char *readerOverride, const char *xlPath,
+                                                  const char *osVersionOverride, const char *expectedDirKey, int forceVerifyDirKey,
+                                                  const char *spirvValPath, uint64_t *genOut, char *err, size_t errn) {
+    char computed[65]; uint32_t effRsc = 0;
+    int rc = n48x_verify_reverify_key(expectedSha, air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
+                                      expectedStage, computed, &effRsc, err, errn);
+    if (rc != N48X_OK) return rc;
+    rc = n48x_verify_dir_key(dir, xlPath, readerOverride, osVersionOverride, expectedDirKey, forceVerifyDirKey, NULL, err, errn);
+    if (rc != N48X_OK) return rc;
+    n48x_real r; n48x_deps dp; memset(&dp, 0, sizeof dp);
+    if (n48x_real_open(&r, &dp, gpucBase ? gpucBase : N48X_GPUC_BASE, readerOverride, xlPath, err, errn) != 0) return N48X_E_UNAVAILABLE;
+    return n48x_reverify_one_stage(&dp, dir, computed, fname, expectedStage, air, airLen, ld, nld, effRsc, spirvValPath, genOut, err, errn);
 }
 
 // ======================================================================================================================================================================

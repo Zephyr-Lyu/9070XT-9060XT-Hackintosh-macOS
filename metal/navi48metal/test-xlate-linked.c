@@ -38,6 +38,7 @@ static void rmtree(const char *path) {
 }
 static void cleanup(void) { if (strstr(TMP, "/n48xlate-linked.") && strlen(TMP) > 24) rmtree(TMP); }
 static int file_exists(const char *dir, const char *sha, const char *ext) { char p[1100]; return n48x_file_path(p, sizeof p, dir, sha, ext) && n48x_exists(p); }
+static int pair_exists(const char *dir, const char *sha) { return file_exists(dir, sha, N48X_EXT_PUB) && n48x_pair_landed(dir, sha); }
 
 static const char SHA_A[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 static const char SHA_B[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -124,23 +125,23 @@ int main(int argc, char **argv) {
         n48x_ldep ld[2] = { { "dep1", DEP1_AIR, sizeof DEP1_AIR }, { "dep2", DEP2_AIR, sizeof DEP2_AIR } };
         fk_reset();
         int rc = n48x_translate_job_x(&LDEPS, d, key, "frag", ENTRY_AIR, sizeof ENTRY_AIR, ld, 2, err, sizeof err);
-        CHECK("job: ok with two dependencies", rc == N48X_OK && file_exists(d, key, N48X_EXT_SPV) && file_exists(d, key, N48X_EXT_META));
+        CHECK("job: ok with two dependencies", rc == N48X_OK && pair_exists(d, key) && !file_exists(d, key, N48X_EXT_SPV) && !file_exists(d, key, N48X_EXT_META));
         CHECK("job: the linked entry point was used (and not the plain one)", FK.linkedCalls == 1 && FK.plainCalls == 0);
         CHECK("job: the entry and EVERY dependency went through the reader (3 calls)", FK.airCalls == 3);
         CHECK("job: the library got the dependencies' names and READ text, in order", FK.nd == 2 && !strcmp(FK.sym[0], "dep1") && !strcmp(FK.sym[1], "dep2") && !strncmp(FK.ll[0], "LL:DEP1", 7) && !strncmp(FK.ll[1], "LL:DEP2", 7) && !strncmp(FK.entryLl, "LL:ENTRY", 8));
         CHECK("job: every text buffer was released (entry + 2)", FK.freeCalls == 3);
-        CHECK("job: the result is stored under the LINKED key, not the entry's sha", !file_exists(d, SHA_A, N48X_EXT_SPV));
+        CHECK("job: the result is stored under the LINKED key, not the entry's sha", !pair_exists(d, SHA_A) && !file_exists(d, SHA_A, N48X_EXT_SPV));
         CHECK("job: no marker is left", !file_exists(d, key, N48X_EXT_INFLIGHT));
         // reader refuses the second dependency
         fk_reset(); FK.readerFailsAt = 2;
         rc = n48x_translate_job_x(&LDEPS, d, SHA_D, "frag", ENTRY_AIR, sizeof ENTRY_AIR, ld, 2, err, sizeof err);
-        CHECK("job: a dependency the reader refuses is a READER refusal with a .fail and no result", rc == N48X_E_READER && file_exists(d, SHA_D, N48X_EXT_FAIL) && !file_exists(d, SHA_D, N48X_EXT_SPV) && FK.linkedCalls == 0);
+        CHECK("job: a dependency the reader refuses is a READER refusal with a .fail and no result", rc == N48X_E_READER && file_exists(d, SHA_D, N48X_EXT_FAIL) && !pair_exists(d, SHA_D) && !file_exists(d, SHA_D, N48X_EXT_SPV) && FK.linkedCalls == 0);
         CHECK("job: the text already read was released on the failure path (entry + first dependency)", FK.freeCalls == 2);
         CHECK("job: the marker is removed on that path", !file_exists(d, SHA_D, N48X_EXT_INFLIGHT));
         // no linked entry point in the library
         fk_reset();
         rc = n48x_translate_job_x(&NOLINK, d, SHA_E, "frag", ENTRY_AIR, sizeof ENTRY_AIR, ld, 2, err, sizeof err);
-        CHECK("job: dependencies but no linked entry point = UNAVAILABLE, never a silent plain translation", rc == N48X_E_UNAVAILABLE && FK.plainCalls == 0 && FK.linkedCalls == 0 && !file_exists(d, SHA_E, N48X_EXT_SPV));
+        CHECK("job: dependencies but no linked entry point = UNAVAILABLE, never a silent plain translation", rc == N48X_E_UNAVAILABLE && FK.plainCalls == 0 && FK.linkedCalls == 0 && !pair_exists(d, SHA_E) && !file_exists(d, SHA_E, N48X_EXT_SPV));
         // none
         fk_reset();
         rc = n48x_translate_job_x(&LDEPS, d, SHA_B, "frag", ENTRY_AIR, sizeof ENTRY_AIR, NULL, 0, err, sizeof err);
@@ -170,7 +171,7 @@ int main(int argc, char **argv) {
         char *sym = strdup("dep1"); uint8_t *air = malloc(sizeof DEP1_AIR); memcpy(air, DEP1_AIR, sizeof DEP1_AIR);
         n48x_ldep ld[1] = { { sym, air, sizeof DEP1_AIR } };
         int rc = n48x_engine_run_linked(&eng, d, SHA_A, "frag", ENTRY_AIR, sizeof ENTRY_AIR, ld, 1, 5000, err, sizeof err);
-        CHECK("engine: a linked request runs on the worker and installs under the key", rc == N48X_OK && file_exists(d, SHA_A, N48X_EXT_SPV) && FK.linkedCalls == 1 && FK.nd == 1 && !strcmp(FK.sym[0], "dep1"));
+        CHECK("engine: a linked request runs on the worker and installs under the key", rc == N48X_OK && pair_exists(d, SHA_A) && FK.linkedCalls == 1 && FK.nd == 1 && !strcmp(FK.sym[0], "dep1"));
         // the worker gets COPIES: the caller may free its arrays right after a timed-out wait
         fk_reset();
         char *sym2 = strdup("dep1"); uint8_t *air2 = malloc(sizeof DEP1_AIR); memcpy(air2, DEP1_AIR, sizeof DEP1_AIR);
@@ -178,8 +179,8 @@ int main(int argc, char **argv) {
         rc = n48x_engine_run_linked(&eng, d, SHA_B, "frag", ENTRY_AIR, sizeof ENTRY_AIR, ld2, 1, 0, err, sizeof err);
         memset(air2, 'X', sizeof DEP1_AIR); free(air2); free(sym2);   // the request did not wait; the job copied the dependency
         CHECK("engine: a request that does not wait reports TIMEOUT", rc == N48X_E_TIMEOUT);
-        for (int i = 0; i < 100 && !file_exists(d, SHA_B, N48X_EXT_SPV); i++) usleep(20000);
-        CHECK("engine: ... and the worker still finished it from its own copy (the reader saw the original bytes)", file_exists(d, SHA_B, N48X_EXT_SPV) && FK.nd == 1 && !strncmp(FK.ll[0], "LL:DEP1", 7));
+        for (int i = 0; i < 100 && !pair_exists(d, SHA_B); i++) usleep(20000);
+        CHECK("engine: ... and the worker still finished it from its own copy (the reader saw the original bytes)", pair_exists(d, SHA_B) && FK.nd == 1 && !strncmp(FK.ll[0], "LL:DEP1", 7));
         fk_reset(); rc = n48x_engine_run(&eng, d, SHA_C, "frag", ENTRY_AIR, sizeof ENTRY_AIR, 5000, err, sizeof err);
         CHECK("engine: the old request is the unlinked one", rc == N48X_OK && FK.plainCalls == 1 && FK.linkedCalls == 0);
         n48x_ldep bad[1] = { { "x", DEP1_AIR, 1 } };

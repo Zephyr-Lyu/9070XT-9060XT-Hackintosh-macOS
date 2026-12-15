@@ -5,6 +5,7 @@
 #include "Navi48Internal.h"
 
 n48x_proc_state_t n48x_pstate = N48X_PROC_STATE_INIT;
+_Atomic uint64_t n48x_test_publish_readdirs = 0;
 
 static struct {
     pthread_mutex_t mu;
@@ -40,7 +41,8 @@ BOOL n48x_active(void) {
 }
 static NSString *n48x_resources(void) { return [[NSBundle bundleForClass:[Navi48Device class]] resourcePath]; }
 NSString *n48x_xlib_path(void) { return [n48x_resources() stringByAppendingPathComponent:@N48X_LIB_NAME]; }
-// Sets up <user cache dir>/com.navi48.xlate/<K> once, after admission (never inside n48_spv_dirs' dispatch_once). Caller holds N48XL.mu.
+// Sets up <user cache dir>/com.navi48.xlate-v2/<K> once, after admission (never inside n48_spv_dirs' dispatch_once). Caller holds N48XL.mu.
+// Physically isolated from legacy com.navi48.xlate swept by older builds (Section 4.2); if version LOCK_SH cannot be acquired, degrades safely to mem:<K>.
 static void n48x_setup_locked(void) {
     uint8_t xl[16], rd[16]; memset(rd, 0, sizeof rd);
     if (!n48x_file_uuid(n48x_xlib_path().fileSystemRepresentation, xl)) { N48XL.dirState = -1; N48LOG("inproc: %s is missing or has no LC_UUID: in-process translation is unavailable", N48X_LIB_NAME); return; }
@@ -54,36 +56,33 @@ static void n48x_setup_locked(void) {
     const char *tu = n48_allow() ? getenv("N48M_TEST_USERCACHE") : NULL;
     if (tu && tu[0]) snprintf(ucd, sizeof ucd, "%s", tu);
     else { const size_t cn = confstr(_CS_DARWIN_USER_CACHE_DIR, ucd, sizeof ucd); if (cn == 0 || cn > sizeof ucd) ucd[0] = 0; }
-    char parent[N48X_PATH_MAX];
+    char parent[N48X_PATH_MAX], firstCopy[N48X_PATH_MAX];
     // An older Chromium GPU process (Electron 12) gets NO user cache directory from confstr (its sandbox blocks the lookup). Every GL
     // pipeline then failed ("GL pipeline translation failed") and WebGL drew magenta. Such a process now takes the same fallbacks as a
     // non-writable one below (TemporaryItems, then memory only). Kill: /private/tmp/n48m-nonoucd269.
-    const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, ucd, key);
+    const BOOL noUcd = !n48x_parent_path(parent, sizeof parent, ucd) || !n48x_dir_path(firstCopy, sizeof firstCopy, ucd, key);
     if (noUcd) {
         struct stat kst;
         if (stat("/private/tmp/n48m-nonoucd269", &kst) == 0) { N48XL.dirState = -1; N48LOG("inproc: no user cache directory: in-process translation is unavailable"); return; }
-        snprintf(N48XL.dir, sizeof N48XL.dir, "%s", "(no user cache directory)");
+        snprintf(firstCopy, sizeof firstCopy, "%s", "(no user cache directory)");
     }
-    if (noUcd || n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
-        // roadmap-4k160 Metal 33: a sandboxed GPU process (Chromium's) can read the user cache directory but not write it, so every translation
-        // stopped at "cannot create the crash marker". Its sandbox allows <user temp dir>/TemporaryItems: use that instead (same layout, same key).
-        char tmpd[N48X_PATH_MAX], base[N48X_PATH_MAX]; const size_t tn = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpd, sizeof tmpd);
-        const char *first = N48XL.dir; char firstCopy[N48X_PATH_MAX]; snprintf(firstCopy, sizeof firstCopy, "%s", first);
-        if (tn == 0 || tn > sizeof tmpd || !n48x_sandbox_cache_base(base, sizeof base, tmpd) || n48x_mkdir_checked(base) != 0 ||
-            !n48x_parent_path(parent, sizeof parent, base) || !n48x_dir_path(N48XL.dir, sizeof N48XL.dir, base, key) ||
-            n48x_prepare_dirs(parent, N48XL.dir, key) != 0 || !n48x_dir_writable(N48XL.dir)) {
-            // A sandbox with no file-write rule at all (Firefox's GPU process). Translation used to be unavailable there, every
-            // pipeline of its OpenGL context failed and Apple's GL layer drew with its software renderer. The results now stay in memory
-            // (n48_xmem.h): the "directory" is the name mem:<key>, nothing is written, and each start of the process translates again.
-            snprintf(N48XL.dir, sizeof N48XL.dir, N48XM_PREFIX "%s", key);
-            N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
-            N48XL.dirState = 1;
-            N48LOG("inproc: enabled for %s, MEMORY ONLY (neither %s nor a TemporaryItems directory can be written: sandbox without file writes); key %s", getprogname(), firstCopy, key);
-            return;
-        }
-        N48LOG("inproc: the cache directory %s is not writable in this process (sandbox?): using %s", firstCopy, N48XL.dir);
+    char tmpd[N48X_PATH_MAX]; tmpd[0] = 0;
+    const size_t tn = confstr(_CS_DARWIN_USER_TEMP_DIR, tmpd, sizeof tmpd);
+    if (tn == 0 || tn > sizeof tmpd) tmpd[0] = 0;
+    int lockErr = 0;
+    const int mode = n48x_setup_ver_dir(noUcd ? NULL : ucd, tmpd, key, N48X_VER_SETUP_TIMEOUT_MS, N48XL.dir, &N48XL.verLockFd, &lockErr);
+    if (mode == 3 || N48XL.verLockFd < 0) {
+        // Never proceed with unprotected on-disk cache writes when version LOCK_SH could not be acquired: explicitly degrade to memory-only store.
+        if (N48XL.verLockFd >= 0) { n48x_ver_unlock(N48XL.verLockFd); N48XL.verLockFd = -1; }
+        snprintf(N48XL.dir, sizeof N48XL.dir, N48XM_PREFIX "%s", key);
+        N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
+        N48XL.dirState = 1;
+        N48LOG("inproc: enabled for %s, MEMORY ONLY (cache %s and TemporaryItems unavailable or version lock failed, errno=%d); key %s", getprogname(), firstCopy, lockErr, key);
+        return;
     }
-    N48XL.verLockFd = n48x_ver_lock_sh(parent, key);
+    if (mode == 2) {
+        N48LOG("inproc: the cache directory %s is not writable or lockable in this process (sandbox?): using %s", firstCopy, N48XL.dir);
+    }
     N48XL.dirNS = [NSString stringWithUTF8String:N48XL.dir];
     N48XL.dirState = 1;
     N48LOG("inproc: enabled for %s (%s); cache %s (key %s); reader: the OS's GPUCompiler libLLVM, loaded on the first miss", getprogname(), n48_is_ws() ? "WindowServer?!" : n48_allow() ? "root test" : "application", N48XL.dir, key);

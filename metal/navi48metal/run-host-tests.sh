@@ -143,18 +143,44 @@ int main(int argc, char **argv) {
 }
 EOF
     if cc -O1 -I. -o "$OUT/gen_air" "$OUT/gen_air.c" >> "$log" 2>&1 && "$OUT/gen_air" "$work/ok.air" >> "$log" 2>&1; then
+      local real_sha
+      real_sha=$(shasum -a 256 "$work/ok.air" | awk '{print $1}')
+      printf 'stopped automatic retries after 3 unexplained terminations under this key\n' > "$work/1111111111111111/$real_sha.crash"
+      # 3a. Mismatched --sha (valid AIR under wrong quarantined key) MUST fail and preserve quarantine!
       rc=0
-      "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/ok.air" --name test_add --stage vertex \
+      "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/ok.air" --name test_add --stage kernel \
         --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$?
       if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$sha_a.crash" ] || [ -f "$work/1111111111111111/$sha_a.pub" ]; then
+        printf 'FAIL        n48-reverify-one.c (key mismatch did not preserve quarantine)\n'; fail=$((fail + 1)); return 0
+      fi
+      # 3b. Inconsistent --sample-count > 0 for kernel stage MUST fail!
+      rc=0
+      "$cli" --dir "$work/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel \
+        --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 4 >> "$log" 2>&1 || rc=$?
+      if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$real_sha.crash" ] || [ -f "$work/1111111111111111/$real_sha.pub" ]; then
+        printf 'FAIL        n48-reverify-one.c (kernel sample-count mismatch did not fail)\n'; fail=$((fail + 1)); return 0
+      fi
+      # 3c. --verify-dir-key against synthetic 1111111111111111 MUST fail!
+      rc=0
+      "$cli" --dir "$work/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel \
+        --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 --verify-dir-key >> "$log" 2>&1 || rc=$?
+      if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$real_sha.crash" ] || [ -f "$work/1111111111111111/$real_sha.pub" ]; then
+        printf 'FAIL        n48-reverify-one.c (dir key mismatch did not fail)\n'; fail=$((fail + 1)); return 0
+      fi
+      # 3d. Stage mismatch with matching --sha MUST preserve quarantine!
+      rc=0
+      "$cli" --dir "$work/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage vertex \
+        --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$?
+      if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$real_sha.crash" ] || [ -f "$work/1111111111111111/$real_sha.pub" ]; then
         printf 'FAIL        n48-reverify-one.c (stage mismatch did not preserve quarantine)\n'; fail=$((fail + 1)); return 0
       fi
-      if ! "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/ok.air" --name test_add --stage kernel \
+      # 3e. Exact matching --sha + AIR + stage PASSES and lifts ONLY real_sha quarantine (leaving sha_a & sha_b intact, and writing NO bare .spv/.meta.json)!
+      if ! "$cli" --dir "$work/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel \
         --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1; then
         printf 'FAIL        n48-reverify-one.c (real kernel AIR failed)\n'; fail=$((fail + 1)); return 0
       fi
-      if [ -f "$work/1111111111111111/$sha_a.crash" ] || [ ! -f "$work/1111111111111111/$sha_b.crash" ] || [ ! -f "$work/1111111111111111/$sha_a.pub" ]; then
-        printf 'FAIL        n48-reverify-one.c (post-success quarantine/pub state invalid)\n'; fail=$((fail + 1)); return 0
+      if [ -f "$work/1111111111111111/$real_sha.crash" ] || [ ! -f "$work/1111111111111111/$sha_a.crash" ] || [ ! -f "$work/1111111111111111/$sha_b.crash" ] || [ ! -f "$work/1111111111111111/$real_sha.pub" ] || [ -f "$work/1111111111111111/$real_sha.spv" ] || [ -f "$work/1111111111111111/$real_sha.meta.json" ]; then
+        printf 'FAIL        n48-reverify-one.c (post-success quarantine/pub/no-double-write state invalid)\n'; fail=$((fail + 1)); return 0
       fi
     fi
   fi
