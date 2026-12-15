@@ -111,6 +111,7 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
     BOOL _m3Heap;
     // Metal 52 END rpso_ivar
     BOOL _b284;   // The vertex layout was borrowed (Metal 282/283)
+    BOOL _noRaster;   // d.isRasterizationEnabled == NO (e.g. WebKit WebGPU vsUintIndexClamp): vertex-only rasterizerDiscardEnable pipeline
     VkVertexInputBindingDescription _vib[32]; VkVertexInputAttributeDescription _via[32]; uint32_t _nvib, _nvia; uint32_t _need[32]; uint32_t _nneed;
     VkPipelineColorBlendAttachmentState _cba[8]; uint32_t _na; char _vep[128], _fep[128];
     NSMutableDictionary *_variants; NSLock *_lock; NSMutableArray *_owned; BOOL _fallback;
@@ -129,6 +130,8 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 - (uint32_t)n48DSKey:(const void *)dsinfo;   // N48DSInfo *, NULL = the default state (Always, no write, no stencil)
 - (BOOL)n48GL92;
 - (BOOL)n48HasDS; - (BOOL)n48HasDepth; - (BOOL)n48HasStencil; - (VkFormat)n48DSVk; - (unsigned)n48SampleCount;
+- (BOOL)n48NoRaster;
+- (VkPipeline)n48NoRasterPipeline:(VkPrimitiveTopology)t cull:(VkCullModeFlags)c front:(VkFrontFace)f rp:(VkRenderPass)rp ads:(const VkAttachmentDescription *)ads na:(uint32_t)pna nd:(uint32_t)pnd samples:(unsigned)samples sp:(uint64_t)sp n:(uint32_t)spn;
 - (VkPipelineLayout)layout;
 - (VkDescriptorSetLayout)dsl:(int)i;
 - (const N48PB *)pbV; - (uint32_t)npbV; - (const N48PB *)pbF; - (uint32_t)npbF;

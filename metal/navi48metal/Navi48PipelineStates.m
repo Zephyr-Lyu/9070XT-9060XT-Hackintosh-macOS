@@ -26,7 +26,7 @@
     N48_RSC_SCOPE((uint32_t)(d.rasterSampleCount ? d.rasterSampleCount : 1));   // The sample count every stage lookup / translation of this pipeline uses
     self = [super init];
     if (!self) return nil;
-    _dev = dev; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
+    _dev = dev; _noRaster = !d.isRasterizationEnabled; _lock = [NSLock new]; _variants = [NSMutableDictionary dictionary]; _owned = [NSMutableArray array];
     if (!n48_radv_open(err)) return nil;
     if (!n48v_render(self,dev,&d,err)) return nil;
     if(n48v_has(self))nofb=YES;
@@ -375,7 +375,11 @@
 - (BOOL)n48HasStencil { return _spf != MTLPixelFormatInvalid; }
 - (VkFormat)n48DSVk { return _dsVk; }
 - (unsigned)n48SampleCount { return _pc.samples; }
+- (BOOL)n48NoRaster { return _noRaster; }
 - (VkPipeline)n48Build:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk error:(NSError **)err {
+    return [self n48Build:topo cull:cull front:front ds:dk rp:VK_NULL_HANDLE samples:_pc.samples na:_na nd:(_pc.hasDS ? 1u : 0u) error:err];
+}
+- (VkPipeline)n48Build:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk rp:(VkRenderPass)rp samples:(unsigned)samples na:(uint32_t)pna nd:(uint32_t)pnd error:(NSError **)err {
     VkPipelineShaderStageCreateInfo st[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = _vs, .pName = _vep },
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = _fs, .pName = _fep } };
@@ -412,8 +416,16 @@
     VkGraphicsPipelineCreateInfo gpc = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = st, .pVertexInputState = &vi,
         .pInputAssemblyState = &ia, .pViewportState = &vps, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = _pc.hasDS ? &dss : NULL, .pColorBlendState = &cb,
         .pDynamicState = &ds, .layout = _pl, .renderPass = _rp };
+    VkPipelineColorBlendAttachmentState zcba[8] = { { 0 } };
+    if (_noRaster) {   // Metal rasterizationEnabled == NO: discard primitives before rasterization, build compatible with the active pass
+        rs.rasterizerDiscardEnable = VK_TRUE;
+        gpc.stageCount = 1;
+        if (samples) ms.rasterizationSamples = (VkSampleCountFlagBits)samples;
+        if (rp) { cb.attachmentCount = pna; cb.pAttachments = zcba; gpc.pDepthStencilState = pnd ? &dss : NULL; gpc.renderPass = rp; }
+    }
     VkPipelineShaderStageCreateInfo ts[4]; VkPipelineTessellationStateCreateInfo tess;
     if (n48_tess_graphics(self,&gpc,ts,&tess)) ia.topology=VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    if (_noRaster && gpc.stageCount > 1 && gpc.pStages[gpc.stageCount - 1].stage == VK_SHADER_STAGE_FRAGMENT_BIT) gpc.stageCount--;
     VkPipeline p = VK_NULL_HANDLE; uint64_t t_ = n48_now(); VkResult r = vkCreateGraphicsPipelines(N48R.dev, N48R.pc, 1, &gpc, NULL, &p); n48t_add(&T1.gfx, n48_now() - t_); atomic_fetch_add(&n48_pipes_new, 1);
     if (r != VK_SUCCESS) { if (err) *err = n48_err(47, [NSString stringWithFormat:@"vkCreateGraphicsPipelines = %d", r]); return VK_NULL_HANDLE; }
     return p;
@@ -431,6 +443,23 @@
         n48sp_build = 0; n48sp_buildn = 0;
         if (!p) N48LOG("Metal 257: pipeline variant with %u sample positions failed: %s", n, e.localizedDescription.UTF8String);
         else { v = [NSValue valueWithPointer:(void *)p]; _variants[k] = v; N48LOG("Metal 257: pipeline variant topology %d with %u programmable sample positions 0x%016llx", topo, n, (unsigned long long)sp); }
+    }
+    [_lock unlock];
+    return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
+}
+- (VkPipeline)n48NoRasterPipeline:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front rp:(VkRenderPass)rp ads:(const VkAttachmentDescription *)ads na:(uint32_t)pna nd:(uint32_t)pnd samples:(unsigned)samples sp:(uint64_t)sp n:(uint32_t)spn {
+    struct { uint32_t tag, topo, cull, front, pna, pnd, samples, spn; int32_t fmts[9]; uint32_t pad; uint64_t sp; } key = { 0x4e524153u, (uint32_t)topo, (uint32_t)cull, (uint32_t)front, pna, pnd, samples, spn, { 0 }, 0, sp };
+    const uint32_t tot = pna + pnd <= 9u ? pna + pnd : 9u;
+    for (uint32_t i = 0; ads && i < tot; i++) key.fmts[i] = (int32_t)ads[i].format;
+    NSData *kd = [NSData dataWithBytes:&key length:sizeof key];
+    [_lock lock];
+    NSValue *v = _variants[kd];
+    if (!v) {
+        NSError *e = nil; n48sp_build = spn ? sp : 0; n48sp_buildn = spn;
+        VkPipeline p = [self n48Build:topo cull:cull front:front ds:0 rp:rp samples:samples na:pna nd:pnd error:&e];
+        n48sp_build = 0; n48sp_buildn = 0;
+        if (!p) N48LOG("no-raster pipeline variant (topology %d samples %u na %u nd %u) failed: %s", topo, samples, pna, pnd, e.localizedDescription.UTF8String);
+        else { v = [NSValue valueWithPointer:(void *)p]; _variants[kd] = v; N48LOG("no-raster pipeline variant (topology %d samples %u na %u nd %u) created", topo, samples, pna, pnd); }
     }
     [_lock unlock];
     return v ? (VkPipeline)v.pointerValue : VK_NULL_HANDLE;
