@@ -1,0 +1,29 @@
+# Reproducible Batch 1A AIR verification fixtures for Navi48Metal (Section 5.1).
+#
+# Origins & Provenance:
+# - bswap16_defect.ll / bswap16_defect.air (2320 bytes):
+#     Minimal Apple AIR v28 compute kernel containing `%swapped = tail call i16 @llvm.bswap.i16(i16 %val)`.
+#     Reproduces the DaVinci Resolve 21 16-bit byte-swap translator defect fixed by commit 16fa7af
+#     (selective port of upstream 71e96bf). Unpatched libn48xlate refuses it with
+#     "unhandled air.* intrinsic: llvm.bswap.i16"; patched libn48xlate lowers it to
+#     OpShiftLeftLogical + OpShiftRightLogical + OpBitwiseOr and passes spirv-val (--target-env vulkan1.2).
+# - sroa_788ae24.ll / sroa_788ae24.air (2736 bytes):
+#     Derived from SROA_I64_BDA_FRAGMENT in translator/metal2vulkan/tests/argument_buffer_wrapped_resource.rs
+#     (commit 788ae24, Safari WebGPU SROA i64+inttoptr texture loads alongside BDA buffer).
+#     Positive regression control confirming 788ae24 remains intact across builds.
+#
+# Reproducible Assembly (path-independent, bit-deterministic):
+#   Assembled on macOS 26.7.3 (Build 25G342) via Apple OS
+#   /System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/Current/Libraries/libLLVM.dylib
+#   (LLVMParseIRInContext with setOpaquePointers(1) + LLVMWriteBitcodeToFile):
+#     cc -O2 -Wall -Wextra -Werror -I. probe-1a-abi.c -o /tmp/probe-1a-abi
+#     /tmp/probe-1a-abi --assemble fixtures/bswap16_defect.ll fixtures/bswap16_defect.air
+#     /tmp/probe-1a-abi --assemble fixtures/sroa_788ae24.ll fixtures/sroa_788ae24.air
+#
+# Verify checksums from metal/navi48metal/fixtures/:
+#   shasum -a 256 -c SHA256SUMS
+#
+9852f7cdf104ee223a0b6e2dd7396d6ae0342ba7808391608e1014bcd35347a2  bswap16_defect.ll
+28cf0a54ad3f0aff18771d1ca828ca0a30d94878d29234e2213833c82dc6b1d5  bswap16_defect.air
+93b38da5db7f38394286020ff2c556bb360e7899d4a05fff4693aa380efe0de8  sroa_788ae24.ll
+5b9764955e696d08ffb5e5f102a477fa1c45dabd011bbaf3a51d50c4113507c5  sroa_788ae24.air
