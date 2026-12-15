@@ -55,6 +55,10 @@ static BOOL n48_zero284_on(void) {
         [_cb n48SHInRP:YES];   // A shadow attachment that loads its contents is written back by the rows its draws cover
         n48_ios_use(_cb, t, ca.loadAction != MTLLoadActionClear, YES);   // 11h.6: IOSurface contents are never discarded (only Clear skips the upload)
         [_cb n48SHInRP:NO];
+        if (![_cb n48HeadBarrierDone] && n48_linopt_on()) {
+            N48Texture *tb = [t n48Base];
+            if ([tb n48IsIOS] && [tb n48IOSLinear] && ![tb n48Shadow] && ![tb n48HostBuf]) { n48_full_barrier([_cb vk]); [_cb n48MarkHeadBarrier]; }
+        }
         [_cb n48DispNote:t bits:(N48DF_W_PASS | (ca.loadAction == MTLLoadActionClear ? N48DF_W_CLEAR : 0)) pso:nil];   // native #12 P1
         BOOL load = (ca.loadAction == MTLLoadActionLoad || ([[t n48Base] n48IsIOS] && ca.loadAction != MTLLoadActionClear)) && [t layout] != VK_IMAGE_LAYOUT_UNDEFINED;
         // The layout of a texture is tracked for the WHOLE image. A render pass only transitions its attachment's level, so a multi-level texture is moved to the attachment layout
@@ -338,6 +342,13 @@ N48_DNR(N48RenderEncoder)
 - (void)n48Need:(N48Texture *)t layout:(VkImageLayout)l {
     if (l == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) l = n48_m3_sample_layout(t);
     if ([t layout] == l) return;
+    if (_inPass && l == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && [t layout] == VK_IMAGE_LAYOUT_PREINITIALIZED) {
+        N48Texture *b = [t n48Base];
+        if ([b n48IsIOS] && [b n48IOSLinear] && ![b n48Shadow] && ![b n48HostBuf] && [_cb n48HeadBarrierDone] && n48_linopt_on()) {
+            [t setLayout:l];
+            return;
+        }
+    }
     if (_inPass) { [self n48EndPass]; N48LOGR("render pass split: texture %p needs layout %d (was %d)", (__bridge void *)t, l, [t layout]); }
     n48_tex_to([_cb vk], t, l);
 }
@@ -827,6 +838,7 @@ N48_ENCODER_NOOPS
     if (_inPass) { [self n48EndPass]; }
     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
     n48_full_barrier([_cb vk]);
+    [_cb n48MarkHeadBarrier];
     // Probe keyword "zpass" (in place of a fragment prefix): the depth attachment of every depth-only pass (a shadow map) when it ends
     if (n48pb_on() && !strcmp(n48pb_fs, "zpass") && !_na && _nd && _tex[0] && ![_cb n48Error])
         n48pb_depthdump(_cb, _tex[0], 99, [NSString stringWithFormat:@"Z:%s|%s:draws=%u", _pso ? [_pso n48fdFrag] : "-", _pso ? [_pso n48VName] : "-", (unsigned)_dc.draws]);

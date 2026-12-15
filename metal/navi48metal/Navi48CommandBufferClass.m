@@ -45,6 +45,8 @@ static BOOL n48pd_late(void) {
 - (void)n48M77BeginEncoder { if (_m77Encoders<UINT64_MAX) _m77Encoders++; }
 - (void)n48M77DidDispatch { _m77Dispatched=YES; }
 - (BOOL)n48M77CPUIndirect { return n48m77_cpu_indirect(_m77Encoders,_m77Dispatched,0); }
+- (BOOL)n48HeadBarrierDone { return _headBarrier; }
+- (void)n48MarkHeadBarrier { _headBarrier = YES; }
 - (BOOL)n48IOFirstTouch:(N48Texture *)t {
     if (!_iot) { _iot = [NSMutableArray array]; _iow = [NSMutableArray array]; }
     if ([_iot indexOfObjectIdenticalTo:t] != NSNotFound) return NO;
@@ -285,10 +287,15 @@ static BOOL n48_gl_present_caller(void) {
     // came back = WindowServer showed what the surface held a few frames earlier. The user: "Düzeldi" with the switch file. Off for Chromium:
     // /private/tmp/n48m-nolate244 (per process, at its first command buffer).
     if (!v) {
-        BOOL chr = NO;
-        if (!n48_is_ws()) for (NSString *a in [[NSProcessInfo processInfo] arguments]) if ([a isEqualToString:@"--type=gpu-process"]) { chr = YES; break; }
-        v = (!n48_is_ws() && (access("/private/tmp/n48m-lateschedule", F_OK) == 0 || (chr && access("/private/tmp/n48m-nolate244", F_OK) != 0))) ? 1 : 2; atomic_store(&st, v);
-        if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : "switch file present");
+        BOOL chr = NO, wk = NO;
+        if (!n48_is_ws()) {
+            for (NSString *a in [[NSProcessInfo processInfo] arguments]) if ([a isEqualToString:@"--type=gpu-process"]) { chr = YES; break; }
+            const char *pn = getprogname();
+            if (pn && (strcmp(pn, "com.apple.WebKit.GPU") == 0 || strncmp(pn, "com.apple.WebKit.GPU.", 21) == 0)) wk = YES;
+        }
+        const BOOL autoLate = chr || wk;
+        v = (!n48_is_ws() && (access("/private/tmp/n48m-lateschedule", F_OK) == 0 || (autoLate && access("/private/tmp/n48m-nolate244", F_OK) != 0))) ? 1 : 2; atomic_store(&st, v);
+        if (v == 1) N48LOG("Metal 157/244: a command buffer that wrote an IOSurface is reported scheduled when the GPU has finished it (%s)", chr ? "Chromium GPU process" : wk ? "WebKit GPU process" : "switch file present");
     }
     if (v != 1 || !_iow.count) return NO;
     BOOL r; @synchronized (self) { r = _pdr.count == 0; }
@@ -378,7 +385,7 @@ static BOOL n48_gl_present_caller(void) {
     // final pass reading the working surface the composite command buffer drew ~0.25 ms before it was committed (GPU clock capped, each
     // command buffer ~3.8 ms): the glass strips drawn last at the top (menu bar, browser tab strip) went missing for one refresh.
     // Off (looked at once a second): /private/tmp/n48m-nohead239.
-    if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); atomic_fetch_add(&n48s_head239_n, 1); }
+    if (n48_is_ws() && n48s_head239()) { n48_full_barrier(_vk); _headBarrier = YES; atomic_fetch_add(&n48s_head239_n, 1); }
     // The fence serial is taken at the command buffer's FIRST USE (an encoder, an event, a present, commit), not at
     // its creation. The pool reuses freed memory, descriptor pools and host imports only when every serial opened before the free has
     // closed, and a command buffer that is created and then left alone kept its serial open for as long as it lived. Dawn (WebGPU, and
@@ -505,7 +512,7 @@ N48_DNR(N48CommandBuffer)
         id e = w[0];
         const uint64_t sv = [w[1] unsignedLongLongValue];
         if (n48so_on() && n48so_done((__bridge void *)self, e, sv) && [e respondsToSelector:@selector(signaledValue)] && [(id<MTLSharedEvent>)e signaledValue] >= sv) { N48LOG("Metal 182: event already at %llu (signaled early); left as it is", (unsigned long long)sv); continue; }
-        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:sv]; N48LOG("event signaled to %llu", (unsigned long long)sv); }
+        if ([e respondsToSelector:@selector(setSignaledValue:)]) { [(id<MTLSharedEvent>)e setSignaledValue:sv]; N48LOGR("event signaled to %llu", (unsigned long long)sv); }
         else N48LOG("encodeSignalEvent: the event cannot be signaled from the CPU; skipped");
     }
     _evSig = nil;
@@ -632,7 +639,9 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         if (v == 1) {
             static _Atomic uint64_t nCanon;
             for (N48Texture *t in _canon) {
-                if (!([t usage] & MTLTextureUsageShaderRead) || [t n48IsIOS]) continue;
+                N48Texture *tb = [t n48Base];
+                const BOOL iosLin = [tb n48IsIOS] && [tb n48IOSLinear] && ![tb n48Shadow] && ![tb n48HostBuf] && n48_linopt_on();
+                if (!([t usage] & MTLTextureUsageShaderRead) || ([tb n48IsIOS] && !iosLin)) continue;
                 const VkImageLayout l = [t layout];
                 if (l != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && l != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) continue;
                 n48_tex_to(_vk, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

@@ -496,7 +496,7 @@ N48_DNR(N48Texture)
     if (tryA) {
         VkExternalMemoryImageCreateInfo emi = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT };
         VkImageCreateInfo ic = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = &emi, .flags = iosMut, .imageType = VK_IMAGE_TYPE_2D, .format = _fmt->vk, .extent = { (uint32_t)_w, (uint32_t)_h, 1 },
-            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+            .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = use, .initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED };
         VkImage li = VK_NULL_HANDLE; r = vkCreateImage(N48R.dev, &ic, NULL, &li);
         if (r != VK_SUCCESS) N48LOGR("newTexture(iosurface): path (a) unavailable: linear vkCreateImage = %d", r);
         else {
@@ -537,7 +537,7 @@ N48_DNR(N48Texture)
                 fits = NO; static _Atomic int l199; if (atomic_fetch_add(&l199, 1) < 8) N48LOG("Metal 199: IOSurface %u plane %lu %lux%lu pf %lu (written, %zu KiB): path (b) in VRAM instead of the system-memory pages", IOSurfaceGetID(s), (unsigned long)plane, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (size_t)(ialloc >> 10));
             }
             if (fits && !shadowed) { r = vkBindImageMemory(N48R.dev, li, _imem, poff); if (r != VK_SUCCESS) { N48LOGR("newTexture(iosurface): path (a) unavailable: vkBindImageMemory = %d", r); fits = NO; } }
-            if (fits || shadowed) { _img = li; _iosLinear = YES; } else vkDestroyImage(N48R.dev, li, NULL);
+            if (fits || shadowed) { _img = li; _iosLinear = YES; if (fits && !shadowed) _layout = VK_IMAGE_LAYOUT_PREINITIALIZED; } else vkDestroyImage(N48R.dev, li, NULL);
         }
     }
     if (!_iosLinear && !_shWhy) _shWhy = 8;   // Path (b) (no usable LINEAR image for this descriptor)
@@ -799,9 +799,19 @@ N48_DNR(N48Texture)
     if ([self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("getBytes: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
-        if (_hostBuf && [_hostBuf n48Twin]) {   // The CPU copy is brought up to date first (waited for), as synchronizeTexture: would
-            N48Buffer *hb = _hostBuf; NSError *se = nil;
-            if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) { [hb n48TwinToHost:cmd]; })) N48LOG("Metal 200: getBytes synchronize failed: %s", se.localizedDescription.UTF8String);
+        n48b_flush(N48B_WAIT);
+        {   // Drain any in-flight GPU writes / end-of-CB writebacks to this IOSurface (plus twin buffer or dirty display shadow) before CPU memcpy.
+            N48Buffer *hb = (_hostBuf && [_hostBuf n48Twin]) ? _hostBuf : nil;
+            struct n48sh_e *sh = _shadow;
+            const BOOL needShWb = (sh && sh->disp && sh->dirty);
+            NSError *se = nil;
+            if (!n48_oneshot(&se, ^(VkCommandBuffer cmd) {
+                if (hb) [hb n48TwinToHost:cmd];
+                if (needShWb) n48sh_writeback(cmd, self);
+                VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+            })) N48LOG("getBytes: IOSurface GPU sync failed: %s", se.localizedDescription.UTF8String ?: "?");
+            else if (needShWb) { sh->dirty = 0; if (sh->owner) n48sh_set_seed(sh, IOSurfaceGetSeed(sh->owner)); }
         }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy((uint8_t *)dst + y * bpr, _ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, rb);
         return;
@@ -1011,7 +1021,7 @@ N48_RESOURCE_SPI
         .components = vcm, .subresourceRange = { n48gl108_stencil_view(gl94,root->_pf,pf) ? VK_IMAGE_ASPECT_STENCIL_BIT : root->_aspects ? n48dp_view_aspect(root->_aspects) : VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)nlev, (uint32_t)slice, (uint32_t)nsl } };
     VkResult r = vkCreateImageView(N48R.dev, &vc, NULL, &_view);
     if (r != VK_SUCCESS) VFAIL(98, @"vkCreateImageView = %d", r);
-    N48LOG("N48Texture view %p of %p: pf %lu -> %lu (vk format %d -> %d), swizzle %u%u%u%u", (__bridge void *)self, (__bridge void *)root, (unsigned long)root->_pf, (unsigned long)pf, root->_fmt->vk, f->vk,
+    N48LOGR("N48Texture view %p of %p: pf %lu -> %lu (vk format %d -> %d), swizzle %u%u%u%u", (__bridge void *)self, (__bridge void *)root, (unsigned long)root->_pf, (unsigned long)pf, root->_fmt->vk, f->vk,
            swz.red, swz.green, swz.blue, swz.alpha);
     #undef VFAIL
     return self;

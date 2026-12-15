@@ -103,6 +103,19 @@ int main(int argc, char **argv) {
         CHECK("harness sanity: the build-14 behaviour reads stale pages in the Preview scenario", w.readBad == 1, "bad reads %d", w.readBad);
         n48ia_destroy(&a);
     }
+    {   // PATH (a) linear read-only optimization safety: d.written must distinguish clean ranges from intra-CB written ranges
+        n48ia_init(&a);
+        n48ia_act d0 = n48ia_touch(&a, 77, 0, 10, 0, 1, 0);   // fresh linear read, no prior writer
+        CHECK("linopt: clean PATH (a) first read reports written=0", d0.flush == 0 && d0.upload == 1 && d0.reupload == 0 && d0.written == 0, "fl=%zu up=%d re=%d wr=%d", (size_t)d0.flush, d0.upload, d0.reupload, d0.written);
+        n48ia_act d1 = n48ia_touch(&a, 77, 0, 11, 0, 1, 0);   // another fresh linear reader on same clean range
+        CHECK("linopt: second PATH (a) reader on unwritten range also reports written=0", d1.flush == 0 && d1.upload == 1 && d1.reupload == 0 && d1.written == 0, "fl=%zu up=%d re=%d wr=%d", (size_t)d1.flush, d1.upload, d1.reupload, d1.written);
+        (void)n48ia_touch(&a, 77, 0, 12, 0, 0, 1);            // PATH (a) wrapper writes range
+        n48ia_act d2 = n48ia_touch(&a, 77, 0, 13, 0, 1, 0);   // brand-new PATH (a) reader after intra-CB PATH (a) write
+        CHECK("linopt: fresh PATH (a) reader after intra-CB PATH (a) write MUST report written=1", d2.upload == 1 && d2.reupload == 0 && d2.written == 1, "up=%d re=%d wr=%d", d2.upload, d2.reupload, d2.written);
+        n48ia_act d3 = n48ia_touch(&a, 77, 0, 10, 0, 1, 0);   // previously-touched PATH (a) reader after intra-CB write
+        CHECK("linopt: repeat PATH (a) reader after intra-CB write reports reupload=1 and written=1", d3.upload == 1 && d3.reupload == 1 && d3.written == 1, "up=%d re=%d wr=%d", d3.upload, d3.reupload, d3.written);
+        n48ia_destroy(&a);
+    }
 
     // ---- 4. differential: 20000 random command buffers --------------------------------------------------------------------------------------------
     {
@@ -155,6 +168,9 @@ int main(int argc, char **argv) {
             free(body);
         }
         CHECK("source: -n48IOUnwrite: exists", strstr(m, "- (void)n48IOUnwrite:(N48Texture *)t") != NULL, "defined");
+        CHECK("source: n48_ios_touch checks !d.written and n48HeadBarrierDone before skipping linear barrier", strstr(m, "!d.written && !stale213 && [cb n48HeadBarrierDone]") != NULL, "linopt safety guard");
+        CHECK("source: n48LateSchedule covers com.apple.WebKit.GPU", strstr(m, "com.apple.WebKit.GPU") != NULL, "WebKit GPU process late schedule");
+        CHECK("source: getBytes on IOSurface drains GPU work before memcpy", strstr(m, "getBytes: IOSurface GPU sync failed") != NULL, "getBytes IOSurface sync");
         free(m);
     }
     printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");

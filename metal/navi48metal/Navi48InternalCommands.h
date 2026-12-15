@@ -34,6 +34,7 @@
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
+    BOOL _headBarrier;   // An outside-of-pass full barrier has already been recorded in this CB (covers prior CBs & prior encoders)
     NSMutableArray *_lb213;   // Linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
     BOOL _waited214;   // Someone waits on this command buffer (-waitUntilCompleted / -waitUntilScheduled); guarded by N48B.mu
     BOOL _dpAttempted; uint64_t _dpTicket; // exact native DP writer ticket; 0 for old protocol/HDMI
@@ -85,6 +86,8 @@
 - (BOOL)n48IsFrame;
 - (void)n48SignalEvents;
 - (BOOL)n48IOFirstTouch:(N48Texture *)t;
+- (BOOL)n48HeadBarrierDone;
+- (void)n48MarkHeadBarrier;
 - (n48ia_act)n48IOAlias:(N48Texture *)t need:(BOOL)need write:(BOOL)w;
 - (n48ia_act)n48IOAliasShadow:(N48Texture *)t need:(BOOL)need write:(BOOL)w;   // Every texture of one shadow is ONE aliasing object (they share the image memory)
 - (BOOL)n48SHFlush:(uintptr_t)key endPass:(void (^)(void))endPass;   // Write a dirty shadow back now (another wrapper of the surface needs the pages)
@@ -141,6 +144,7 @@ enum { N48B_FULL, N48B_OTHER, N48B_WAIT, N48B_TIMER, N48B_QUEUE };
 - (id)commandBuffer;
 - (id)device;
 @end
+N48_SHARED BOOL n48_linopt_on(void);
 N48_SHARED BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void));
 N48_SHARED void n48_ios_usek(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write, uint32_t kind);
 N48_SHARED void n48_ios_use(N48CommandBuffer *cb, N48Texture *t, BOOL needContents, BOOL write);

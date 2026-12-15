@@ -525,6 +525,15 @@ void n48s_record_scaled(VkCommandBuffer cmd, N48Texture *t, VkImage si, const n4
 // endPass (may be NULL) is called, once, before the first recorded command: a render encoder ends its Vulkan render pass there (a copy cannot be recorded inside one).
 // WindowServer and the kill file /private/tmp/n48m-noioalias keep build 14's rule exactly (upload at the first touch that needs the contents) and only COUNT the cases the rules would have acted on.
 // Returns YES when commands were recorded. The caller guarantees [t n48IsIOS].
+BOOL n48_linopt_on(void) {
+    static _Atomic int st; int v = atomic_load_explicit(&st, memory_order_relaxed);
+    if (!v) {
+        v = (!n48_is_ws() && access("/private/tmp/n48m-nolinopt", F_OK) != 0) ? 1 : 2;
+        atomic_store_explicit(&st, v, memory_order_relaxed);
+        if (v == 1) N48LOG("Metal linopt: avoiding mid-pass splits on read-only PATH (a) linear IOSurfaces (/private/tmp/n48m-nolinopt turns it off)");
+    }
+    return v == 1;
+}
 static BOOL n48sh_touch(N48CommandBuffer *cb, N48Texture *t, struct n48sh_e *e, BOOL need, BOOL write, void (^endPass)(void));
 BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, void (^endPass)(void)) {
     if (write && !n48_is_ws() && atomic_load_explicit(&N48WW.state, memory_order_relaxed) != 2 && [cb n48IOTex:(uintptr_t)(__bridge void *)t] == nil) n48ww_wait((IOSurfaceRef)[t n48UCSurface]);   // The first write of this command buffer to the surface
@@ -548,15 +557,22 @@ BOOL n48_ios_touch(N48CommandBuffer *cb, N48Texture *t, BOOL need, BOOL write, v
             if (endPass) endPass();
             n48_ios_writeback([cb vk], x);   // image -> pages (path (b)), then the host-visibility barrier
             n48_full_barrier([cb vk]);       // ... and the transfer write must be visible to whatever the GPU does next with those pages
+            [cb n48MarkHeadBarrier];
             [cb n48IOUnwrite:x];             // the end-of-command-buffer write-back must not copy the (now older) image over a later writer
             atomic_fetch_add(&N48LED.iaFlush, 1); did = YES;
         }
     }
     if (d.upload || stale213) {
-        if (endPass) endPass();
-        n48_ios_upload([cb vk], t);
-        if (d.reupload) atomic_fetch_add(&N48LED.iaReup, 1);
-        did = YES;
+        if ([t n48IOSLinear] && ![t n48HostBuf] && !write && !d.flush && !d.reupload && !d.written && !stale213 && [cb n48HeadBarrierDone] && n48_linopt_on()) {
+            // Pure PATH (a) linear IOSurface read with no prior write to this range in this CB:
+            // n48_ios_upload would only emit n48_full_barrier, already satisfied by this CB's outside-of-pass barrier.
+        } else {
+            if (endPass) endPass();
+            n48_ios_upload([cb vk], t);
+            [cb n48MarkHeadBarrier];
+            if (d.reupload) atomic_fetch_add(&N48LED.iaReup, 1);
+            did = YES;
+        }
     }
     return did;
 }

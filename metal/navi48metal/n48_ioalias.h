@@ -27,7 +27,7 @@ static inline int n48ia_enabled(int isWs, int killedStat) { return !isWs && !kil
 typedef struct { uintptr_t obj; uint8_t isB, valid; } n48ia_o;
 typedef struct { uint32_t sid; uint64_t off; uintptr_t writer; uint8_t writerB, dirty; n48ia_o *o; size_t n, c; } n48ia_r;
 typedef struct { n48ia_r *r; size_t n, c; } n48ia;
-typedef struct { uintptr_t flush; int upload, reupload; } n48ia_act;   // flush: copy this writer back NOW (0 = none); upload: the toucher needs an upload / barrier; reupload: ... and it had been touched before
+typedef struct { uintptr_t flush; int upload, reupload, written; } n48ia_act;   // flush: copy this writer back NOW (0 = none); upload: the toucher needs an upload / barrier; reupload: ... and it had been touched before; written: another wrapper wrote this range in this CB
 
 static inline void n48ia_init(n48ia *a) { memset(a, 0, sizeof *a); }
 static inline void n48ia_destroy(n48ia *a) { for (size_t i = 0; i < a->n; i++) free(a->r[i].o); free(a->r); memset(a, 0, sizeof *a); }
@@ -44,16 +44,17 @@ static inline n48ia_o *n48ia_obj(n48ia_r *r, uintptr_t obj, int isB, int *fresh)
 // `obj` touches range (sid, off): isB = path (b) wrapper, need = it reads the surface's contents, write = it writes. The decision is returned; the state is updated as if the caller carried it out.
 // On a failed allocation the answer is the conservative one (upload, no flush) and the state is left alone.
 static inline n48ia_act n48ia_touch(n48ia *a, uint32_t sid, uint64_t off, uintptr_t obj, int isB, int need, int write) {
-    n48ia_act d = { 0, 0, 0 };
+    n48ia_act d = { 0, 0, 0, 0 };
     n48ia_r *r = n48ia_range(a, sid, off); int fresh = 0;
     n48ia_o *o = r ? n48ia_obj(r, obj, isB, &fresh) : NULL;
-    if (!r || !o) { d.upload = need; return d; }
+    if (!r || !o) { d.upload = need; d.written = 1; return d; }
     if (r->writer && r->writer != obj && r->writerB && r->dirty) { d.flush = r->writer; r->dirty = 0; }   // the pages must be current before anybody else looks at or changes them
     if (isB) {
         if (need && !o->valid) { d.upload = 1; d.reupload = !fresh; o->valid = 1; }
         else if (!need && write) o->valid = 1;   // a full overwrite: the image is the newest copy
     } else {
-        d.upload = need && (fresh || (r->writer && r->writer != obj)); d.reupload = d.upload && !fresh;   // a barrier only; "reupload" = touched before and somebody else wrote since
+        const int otherWr = (r->writer && r->writer != obj);
+        d.upload = need && (fresh || otherWr); d.reupload = d.upload && !fresh; d.written = otherWr;   // a barrier only; "reupload" = touched before and somebody else wrote since
     }
     if (write) {
         for (size_t i = 0; i < r->n; i++) if (r->o[i].obj != obj && r->o[i].isB) r->o[i].valid = 0;

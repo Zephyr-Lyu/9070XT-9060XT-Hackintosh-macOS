@@ -616,6 +616,7 @@ N48_ENCODER_NOOPS
     if (_ended) return;
     _ended = YES;
     n48_full_barrier([_cb vk]);
+    [_cb n48MarkHeadBarrier];
     if (_ptq) n48pt_end(_cb, _ptq - 1u, @"B");
     n48ctr_end(self,_cb); // M77 descriptor end samples, outside render pass
     N48LOGR("N48BlitEncoder endEncoding");   // Rate-limited (ETS2: ~600 a second)
