@@ -120,6 +120,27 @@ int main(void) {
     CHECK("F1: ANY refused import falls back to the GPU-only image, never to nil", n48f1_action(-2) == N48F1_FALLBACK && n48f1_action(-1) == N48F1_FALLBACK && n48f1_action(-1000072003) == N48F1_FALLBACK, "fallback");
     { unsigned long c = 0; int hits = 0; for (int i = 0; i < 100; i++) hits += n48f1_inject(4, &c);
       CHECK("F1 hook: every 4th attempt fails (25 of 100), 0 = never", hits == 25 && (c = 0, n48f1_inject(0, &c) == 0 && c == 0), "hits %d", hits); }
+    {   // Metal 294: n48ic_id_unproven tracks one-shot vs proven reused IOSurfaces for VRAM shadow deferral
+        n48ic_cache tc; n48ic_init(&tc, 1); tc.twoClass = 1; void *mm = NULL;
+        n48ic_add(&tc, 77, 0x1000, 20 * MIB, M(0x77), M(0x78));
+        CHECK("Metal 294: first-touch twoClass surface is unproven", n48ic_id_unproven(&tc, 77, 20 * MIB) == 1, "unproven");
+        CHECK("Metal 294: second wrapper while first is still live does NOT prove reuse across frames",
+              n48ic_acquire(&tc, 77, 0x1000, 20 * MIB, 10, 0, &mm) == 1 && n48ic_id_unproven(&tc, 77, 20 * MIB) == 1, "still unproven");
+        n48ic_unref(&tc, M(0x77), 20, 0); n48ic_unref(&tc, M(0x77), 21, 0);
+        CHECK("Metal 294: re-acquiring after refs==0 proves reuse across frames",
+              n48ic_acquire(&tc, 77, 0x1000, 20 * MIB, 30, 0, &mm) == 1 && n48ic_id_unproven(&tc, 77, 20 * MIB) == 0, "proven");
+        n48ic_destroy(&tc);
+
+        n48ic_cache ws; n48ic_init(&ws, 1); ws.twoClass = 0;
+        n48ic_add(&ws, 88, 0x2000, 20 * MIB, M(0x88), M(0x89));
+        CHECK("Metal 294: one-class non-quick entry (Adobe / planar YUV) is immediately proven", n48ic_id_unproven(&ws, 88, 20 * MIB) == 0, "one-class");
+        ws.e[0].quick = 1;
+        CHECK("Metal 294: WindowServer quick single-plane entry starts unproven until second frame", n48ic_id_unproven(&ws, 88, 20 * MIB) == 1, "ws quick");
+        n48ic_unref(&ws, M(0x88), 40, 0);
+        CHECK("Metal 294: WindowServer quick entry becomes proven on second frame",
+              n48ic_acquire(&ws, 88, 0x2000, 20 * MIB, 50, 0, &mm) == 1 && n48ic_id_unproven(&ws, 88, 20 * MIB) == 0, "ws proven");
+        n48ic_destroy(&ws);
+    }
     printf("%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
     return fails != 0;
 }

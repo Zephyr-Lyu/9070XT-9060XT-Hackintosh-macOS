@@ -926,7 +926,7 @@ N48_RESOURCE_SPI
         if (v) v->_vparent=self; return v;
     }
     N48Texture *root = _root ? _root : self;
-    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D;   // 3D views for every client (Edge's Maps)
+    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS;   // 3D (Edge Maps) and 2DMultisample -> 2DMultisample (WebGPU Dawn / WebKit) views for every client
     const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
     if (why != N48VT_OK) {
         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
@@ -943,7 +943,7 @@ N48_RESOURCE_SPI
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf {
     // Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
     // which is still exactly what a one-level 2D texture gets)
-    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
+    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
                  swizzle:(MTLTextureSwizzleChannels){ MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha }];
 }
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf textureType:(MTLTextureType)tt levels:(NSRange)lv slices:(NSRange)sl {
@@ -963,7 +963,7 @@ N48_RESOURCE_SPI
     // Edge's WebGL canvas (a small surface whose rows are padded: path (b)) asks for exactly such identity views (Metal 40 log: 6980).
     n48vt_t gl94vt = {0};
     const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
-    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1);   // A 3D root takes the GL view rules (3D -> 3D, slice 0, a level range)
+    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1) || (root->_tdk == N48TD_K_2DMS && root->_samples > 1 && kind == N48TD_K_2DMS);   // 3D->3D and 2DMS->2DMS views take the identity-type view rules
     if (glv) {
         int why = n48gl94_view(root->_tdk, n48gl94_slices(root->_tdk,(unsigned)root->_layers), root->_levels ?: 1,
             root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);

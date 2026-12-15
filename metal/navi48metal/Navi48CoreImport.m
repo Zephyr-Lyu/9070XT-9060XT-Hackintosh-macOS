@@ -141,6 +141,17 @@ void n48_imp_put(VkDeviceMemory mem) {
     pthread_mutex_lock(&N48IC.mu); n48ic_unref(&N48IC.c, (void *)mem, n48_now(), st); pthread_mutex_unlock(&N48IC.mu);
     n48_imp_drain();
 }
+static int n48sh_firsttouch_on(void) {   // 1 = kill file /private/tmp/n48m-sh-firsttouch restores first-touch shadow creation (checked at most once/s)
+    static _Atomic uint64_t next; static _Atomic int val;
+    const uint64_t now = n48_now(); uint64_t nx = atomic_load(&next);
+    if (now >= nx && atomic_compare_exchange_strong(&next, &nx, now + 1000000000ull)) atomic_store(&val, access("/private/tmp/n48m-sh-firsttouch", F_OK) == 0);
+    return atomic_load(&val);
+}
+static BOOL n48_imp_unproven(uint32_t sid, uint64_t alloc) {
+    if (!N48IC.on) return NO;
+    pthread_mutex_lock(&N48IC.mu); const int u = n48ic_id_unproven(&N48IC.c, sid, alloc); pthread_mutex_unlock(&N48IC.mu);
+    return u ? YES : NO;
+}
 static int n48w273_on(void) {
     if (!n48_is_ws()) return 0;
     static _Atomic uint64_t next; static _Atomic int val = 1;
@@ -287,6 +298,15 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
         static _Atomic int ol; if (atomic_fetch_add(&ol, 1) < 16) N48LOG("Metal 136 shadows: IOSurface %u %ux%u: no shadow: %s", sid, w, h, N48SH.killed ? "kill file present" : "opted out in this process");
         return NULL;
     }
+    // Metal 294: do not allocate a 16+ MiB VRAM shadow BO on an unproven (first-time) non-display IOSurface unless another holder
+    // already published a shadow token on it (or N48SH.test / n48m-sh-firsttouch is active). Stops Chromium's 71 fps transient
+    // 20 MiB per-frame IOSurfaces from churning 1.4+ GiB/s of hi-VRAM shadows and filling gShadows[256].
+    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
+    if (!disp && !N48SH.test && !tok && !n48sh_firsttouch_on() && n48_imp_unproven(sid, alloc)) {
+        atomic_fetch_add(&N48SH.early, 1);
+        static _Atomic int ul; if (atomic_fetch_add(&ul, 1) < 12) N48LOG("Metal 294 shadows: IOSurface %u %ux%u (%llu KiB): deferred until proven reuse (unproven import, no token yet)", sid, w, h, (unsigned long long)(alloc >> 10));
+        return NULL;
+    }
     n48sh_drain(1);
     VkMemoryAllocateInfo ma = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = alloc, .memoryTypeIndex = (uint32_t)N48SH.memType };
     VkDeviceMemory mem = VK_NULL_HANDLE;
@@ -294,7 +314,6 @@ n48sh_e *n48sh_get(IOSurfaceRef s, uint32_t w, uint32_t h, uint32_t bpr, uint32_
     uint32_t bo = 0;
     if (N48SH.boh(N48R.dev, mem, &bo) != 0 || !bo) { vkFreeMemory(N48R.dev, mem, NULL); atomic_fetch_add(&N48SH.failed, 1); return NULL; }
     // Metal 289: the token this process reads ON the surface is its proof that it holds the surface (0 = none there: the kernel creates a new record).
-    uint64_t tok = N48SH.tok ? n48sh_surface_token(s) : 0ull;
     uint64_t in[N48SH_BIND_WORDS] = { bo, sid, (uint64_t)w | ((uint64_t)h << 32), bpr, pf, alloc, 1ull | (N48SH.test ? 2ull : 0ull) };
     if (N48SH.tok) { in[6] |= N48SH_FLAG_TOKEN; n48sh_pack_token(tok, &in[3], &in[4]); }
     uint64_t o[4]; const int r = n48sh_kcall(48u, in, N48SH_BIND_WORDS, o);

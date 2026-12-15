@@ -266,13 +266,14 @@ N48_DNR(N48RenderEncoder)
 - (NSUInteger)getType { return 1; }
 
 // ---- bundle 10: multisample resolve ----
-// 1 when colour attachment i's resolve texture is usable (a 2D single-sample texture of the attachment's size and format); logs and returns 0 otherwise.
+// 1 when colour attachment i's resolve texture is usable (a 2D / layered-2D single-sample texture or view of the attachment's size and format); logs and returns 0 otherwise.
 - (BOOL)n48CheckResolve:(uint32_t)i {
     N48Texture *src = _tex[i]; id r = _rtex[i];
     if (![r isKindOfClass:[N48Texture class]]) { N48LOG("render pass: attachment %u: the resolve texture is not an N48Texture; refused", i); return NO; }
     N48Texture *dst = r;
-    if (dst == src || [dst n48IsView] || [dst textureType] == MTLTextureType3D) { N48LOG("render pass: attachment %u: the resolve texture is the attachment itself, a view or a 3D texture; refused", i); return NO; }
-    if (_rlvl[i] >= [dst mipmapLevelCount] || _rslice[i] >= [dst n48Layers]) { N48LOG("render pass: attachment %u: resolve level %u slice %u is outside the resolve texture; refused", i, _rlvl[i], _rslice[i]); return NO; }
+    const MTLTextureType dtt = [dst textureType];
+    if ([dst n48Base] == [src n48Base] || dtt == MTLTextureType3D || dtt == MTLTextureType1D || dtt == MTLTextureType1DArray) { N48LOG("render pass: attachment %u: the resolve texture aliases the attachment or is a 1D/3D texture; refused", i); return NO; }
+    if (_rlvl[i] >= [dst mipmapLevelCount] || _rslice[i] >= [dst n48SliceCount]) { N48LOG("render pass: attachment %u: resolve level %u slice %u is outside the resolve texture; refused", i, _rlvl[i], _rslice[i]); return NO; }
     unsigned sw = (unsigned)MAX((NSUInteger)1, src.width >> _slvl[i]), sh = (unsigned)MAX((NSUInteger)1, src.height >> _slvl[i]), dw = (unsigned)MAX((NSUInteger)1, dst.width >> _rlvl[i]), dh = (unsigned)MAX((NSUInteger)1, dst.height >> _rlvl[i]);
     const char *why = NULL;
     if (!n48sa_target_ok(sw, sh, (unsigned)[src vkFormat], [src n48Aspects], dw, dh, (unsigned)[dst vkFormat], (unsigned)[dst n48Samples], &why)) { N48LOG("render pass: attachment %u: %s; refused", i, why); return NO; }
@@ -292,8 +293,10 @@ N48_DNR(N48RenderEncoder)
         n48_tex_to(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); n48_tex_to(cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageResolve rg = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, _slvl[i], _sslice[i], 1 }, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, _rlvl[i], _rslice[i], 1 },
             .extent = { (uint32_t)MAX((NSUInteger)1, src.width >> _slvl[i]), (uint32_t)MAX((NSUInteger)1, src.height >> _slvl[i]), 1 } };
+        rg.srcSubresource.mipLevel += [src n48ViewLevel]; rg.srcSubresource.baseArrayLayer += [src n48ViewSlice];
+        rg.dstSubresource.mipLevel += [dst n48ViewLevel]; rg.dstSubresource.baseArrayLayer += [dst n48ViewSlice];
         vkCmdResolveImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [dst vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
-        N48LOGR("render pass: attachment %u (%lu samples) resolved into texture %p level %u slice %u", i, (unsigned long)[src n48Samples], (__bridge void *)dst, _rlvl[i], _rslice[i]);
+        N48LOGR("render pass: attachment %u (%lu samples) resolved into texture %p level %u slice %u", i, (unsigned long)[src n48Samples], (__bridge void *)dst, rg.dstSubresource.mipLevel, rg.dstSubresource.baseArrayLayer);
     }
 }
 // ---- pass management ----

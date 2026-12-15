@@ -205,6 +205,16 @@ static inline int n48ic_pop(n48ic_cache *c, uint64_t completed, n48ic_rel *o) {
     return 0;
 }
 static inline size_t n48ic_unused(const n48ic_cache *c) { size_t k = 0; for (size_t i = 0; i < c->n; i++) k += c->e[i].refs == 0 && !c->e[i].stale; return k; }
+// Metal 294: 1 when the live import of (id, size) is in the unproven class (first-time / never reused across texture lifecycles).
+// Transient one-shot IOSurfaces (e.g. Chromium's per-frame 20 MiB surfaces) stay unproven and skip allocating 20 MiB VRAM shadows.
+static inline int n48ic_id_unproven(const n48ic_cache *c, uint32_t id, uint64_t size) {
+    if (!c->on) return 0;
+    for (size_t i = 0; i < c->n; i++) {
+        const n48ic_ent *e = &c->e[i];
+        if (!e->stale && e->id == id && e->size == size) return n48ic_is_unproven(c, e);
+    }
+    return 0;
+}
 
 // ---- (B) classify cache -------------------------------------------------------------------------------------------------------
 #define N48CC_N 64
