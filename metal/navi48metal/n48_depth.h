@@ -46,6 +46,42 @@ static inline unsigned n48dp_view_aspect(unsigned aspects) { return (aspects & N
 static inline unsigned n48dp_barrier_aspect(unsigned aspects) { return aspects ? aspects : N48DP_ASP_COLOR; }
 // The aspect of a buffer<->image copy: only a single-aspect format can be copied to / from a buffer (a combined one needs the blit options); 0 = refuse.
 static inline unsigned n48dp_copy_aspect(unsigned aspects) { return (aspects == N48DP_ASP_DEPTH || aspects == N48DP_ASP_STENCIL) ? aspects : 0; }
+// MTLBlitOption bits for single-aspect buffer<->image copies of depth/stencil textures (asserted in Navi48Buffer.m).
+enum { N48DP_BLIT_NONE = 0, N48DP_BLIT_DEPTH = 1, N48DP_BLIT_STENCIL = 2 };
+// Resolve MTLBlitOption `option` on a depth/stencil texture (`aspects != 0`, pixel format `pf`) to the single
+// VkImageAspectFlagBits (*aspectOut) and buffer texel byte size (*bppOut: 2 for D16, 4 for D32 / D32S8-depth,
+// 1 for S8 / D32S8-stencil).  Returns 1 when valid, 0 when invalid (colour textures, unsupported option bits such as
+// RowLinearPVRTC or Depth|Stencil together, option 0 on combined D32S8, or asking for an aspect the texture lacks).
+static inline int n48dp_blit_option_aspect(unsigned long pf, unsigned aspects, unsigned long option, unsigned *aspectOut, unsigned *bppOut) {
+    if (!aspects) return 0;
+    unsigned asp = 0;
+    if (option == N48DP_BLIT_NONE) asp = n48dp_copy_aspect(aspects);
+    else if (option == N48DP_BLIT_DEPTH) { if (aspects & N48DP_ASP_DEPTH) asp = N48DP_ASP_DEPTH; }
+    else if (option == N48DP_BLIT_STENCIL) { if (aspects & N48DP_ASP_STENCIL) asp = N48DP_ASP_STENCIL; }
+    if (!asp) return 0;
+    unsigned bpp = asp == N48DP_ASP_STENCIL ? 1u : (pf == N48DP_MTL_DEPTH16 ? 2u : 4u);
+    if (aspectOut) *aspectOut = asp;
+    if (bppOut) *bppOut = bpp;
+    return 1;
+}
+// Checked buffer layout + bounds for a single-aspect depth/stencil buffer<->image copy (width x height x 1; 2D or 2D-layered slice).
+// Metal permits bytesPerRow == 0 when height == 1 (tightly packed single row -> bufferRowLength = 0 in Vulkan); when height > 1
+// (or bytesPerRow != 0), bytesPerRow must be a multiple of `bpp` and at least `width * bpp`.  Returns 1 and fills *rowTexelsOut
+// (VkBufferImageCopy.bufferRowLength, in texels), or 0 if pitches / alignment / buffer bounds are invalid.
+static inline int n48dp_blit_buffer_ok(uint64_t width, uint64_t height, uint64_t depth, unsigned bpp,
+                                       uint64_t bpr, uint64_t offset, uint64_t bufLen, uint32_t *rowTexelsOut) {
+    if (!bpp || !width || !height || depth != 1 || width > UINT32_MAX || height > UINT32_MAX) return 0;
+    if (offset > bufLen || (offset % bpp) != 0) return 0;
+    if (width > UINT64_MAX / bpp) return 0;
+    uint64_t minRow = width * (uint64_t)bpp;
+    uint64_t effRow = (height == 1 && bpr == 0) ? minRow : bpr;
+    if (effRow < minRow || (effRow % bpp) != 0 || (effRow / bpp) > UINT32_MAX) return 0;
+    if (height > 1 && effRow > (UINT64_MAX - minRow) / (height - 1)) return 0;
+    uint64_t span = (height - 1) * effRow + minRow;
+    if (span > bufLen - offset) return 0;
+    if (rowTexelsOut) *rowTexelsOut = (bpr == 0) ? 0u : (uint32_t)(bpr / bpp);
+    return 1;
+}
 
 // Texture descriptor rules for the depth/stencil formats.  feats = the device's optimalTilingFeatures for the format.  1 = accepted; 0 with *why.
 static inline int n48dp_check(unsigned long texType, unsigned long usage, unsigned long storage, unsigned feats, const char **why) {

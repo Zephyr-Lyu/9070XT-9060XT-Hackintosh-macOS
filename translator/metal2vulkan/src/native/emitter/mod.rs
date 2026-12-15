@@ -82,7 +82,7 @@ pub(super) struct Emitter {
     local_alloca_pointees: HashMap<String, LlType>,
     pointer_nullness: HashMap<String, Word>,
     bda_inttoptr_sources: HashMap<String, TypedValue>,
-    opaque_resource_payload_loads: HashMap<String, String>,
+    opaque_resource_payload_loads: HashMap<String, (String, LlType)>,
     bda_forward_sources: HashMap<String, TypedValue>,
     bda_address_loads: HashSet<String>,
     bda_forward_addresses: HashSet<String>,

@@ -36,6 +36,32 @@ int main(int argc, char **argv) {
     CHECK(n48dp_view_aspect(N48DP_ASP_DEPTH) == N48DP_ASP_DEPTH && n48dp_view_aspect(N48DP_ASP_STENCIL) == N48DP_ASP_STENCIL && n48dp_view_aspect(N48DP_ASP_DEPTH | N48DP_ASP_STENCIL) == N48DP_ASP_DEPTH,
           "sampling view aspect: ONE aspect (D16/D32 depth, S8 stencil, D32S8 its depth)");
     CHECK(n48dp_copy_aspect(N48DP_ASP_DEPTH) == 2 && n48dp_copy_aspect(N48DP_ASP_STENCIL) == 4 && n48dp_copy_aspect(N48DP_ASP_DEPTH | N48DP_ASP_STENCIL) == 0, "buffer copy aspect: depth, stencil, and 0 (refused) for the combined format");
+    { unsigned asp = 0, bpp = 0; uint32_t rt = 0;
+      CHECK(n48dp_blit_option_aspect(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_DEPTH, &asp, &bpp) && asp == N48DP_ASP_DEPTH && bpp == 4,
+            "D32S8 + MTLBlitOptionDepthFromDepthStencil -> DEPTH(2), 4 bytes/texel");
+      CHECK(n48dp_blit_option_aspect(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_STENCIL, &asp, &bpp) && asp == N48DP_ASP_STENCIL && bpp == 1,
+            "D32S8 + MTLBlitOptionStencilFromDepthStencil -> STENCIL(4), 1 byte/texel");
+      CHECK(!n48dp_blit_option_aspect(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_NONE, &asp, &bpp) &&
+            !n48dp_blit_option_aspect(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, N48DP_BLIT_DEPTH | N48DP_BLIT_STENCIL, &asp, &bpp) &&
+            !n48dp_blit_option_aspect(N48DP_MTL_D32S8, N48DP_ASP_DEPTH | N48DP_ASP_STENCIL, 4, &asp, &bpp),
+            "D32S8 refuses option 0 (combined), Depth|Stencil (3) and RowLinearPVRTC (4)");
+      CHECK(n48dp_blit_option_aspect(N48DP_MTL_DEPTH16, N48DP_ASP_DEPTH, N48DP_BLIT_DEPTH, &asp, &bpp) && asp == N48DP_ASP_DEPTH && bpp == 2 &&
+            n48dp_blit_option_aspect(N48DP_MTL_DEPTH32, N48DP_ASP_DEPTH, N48DP_BLIT_DEPTH, &asp, &bpp) && asp == N48DP_ASP_DEPTH && bpp == 4 &&
+            n48dp_blit_option_aspect(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, N48DP_BLIT_STENCIL, &asp, &bpp) && asp == N48DP_ASP_STENCIL && bpp == 1,
+            "WebGPU aspect-explicit blits on single-aspect D16 (2 B), D32 (4 B) and S8 (1 B) resolve cleanly");
+      CHECK(!n48dp_blit_option_aspect(N48DP_MTL_DEPTH32, N48DP_ASP_DEPTH, N48DP_BLIT_STENCIL, &asp, &bpp) &&
+            !n48dp_blit_option_aspect(N48DP_MTL_STENCIL8, N48DP_ASP_STENCIL, N48DP_BLIT_DEPTH, &asp, &bpp) &&
+            !n48dp_blit_option_aspect(80, 0, N48DP_BLIT_DEPTH, &asp, &bpp),
+            "mismatched aspect options and colour textures with depth/stencil options are refused");
+      CHECK(n48dp_blit_buffer_ok(1921, 940, 1, 4, 1921 * 4, 0, 1921ULL * 4 * 940, &rt) && rt == 1921 &&
+            n48dp_blit_buffer_ok(1921, 940, 1, 1, 1921, 0, 1921ULL * 4 * 940, &rt) && rt == 1921,
+            "WebGPU clearTextureIfNeeded odd-width 1921x940 D32S8 depth (bpr 7684) + stencil (bpr 1921 = 7684>>2) buffer plans succeed");
+      CHECK(n48dp_blit_buffer_ok(16, 1, 1, 4, 0, 0, 64, &rt) && rt == 0 &&
+            !n48dp_blit_buffer_ok(16, 2, 1, 4, 0, 0, 128, &rt) &&
+            !n48dp_blit_buffer_ok(16, 2, 1, 4, 62, 0, 256, &rt) &&
+            !n48dp_blit_buffer_ok(16, 2, 1, 4, 64, 2, 256, &rt) &&
+            !n48dp_blit_buffer_ok(16, 2, 1, 4, 64, 0, 127, &rt),
+            "depth/stencil blit buffer bounds enforce pitch multiple, offset alignment, height>1 non-zero pitch and span <= length-offset"); }
     // ---- descriptor rules ----
     { const char *why = NULL; unsigned all = N48DP_FEAT_SAMPLED | N48DP_FEAT_DS_ATT;
       CHECK(n48dp_check(N48DP_T_2D, N48DP_USE_RT, N48DP_ST_PRIVATE, all, &why) && !why, "2D, RenderTarget, Private -> accepted");
@@ -193,7 +219,12 @@ int main(int argc, char **argv) {
         CHECK(strstr(m, "if (!p->ms && [t n48Samples] > 1) { [self n48Fail:[NSString stringWithFormat:@\"%s texture(%u): a %lu-sample") != NULL && strstr(m, "sampling a multisample texture (texture2d_ms) is not supported - resolve it first") != NULL, "binding a multisample texture to a sampled-image slot fails the command buffer with a clear message");
         CHECK(strstr(m, "if (root->_samples > 1) VFAIL(100") != NULL && strstr(m, "pixel-format views of a depth/stencil texture") != NULL, "views of multisample textures and pixel-format views of depth textures are refused");
         CHECK(strstr(m, "const N48Fmt *f = n48_fmt_any(d.pixelFormat); if (!f) return NO;") != NULL, "heap sizing knows the depth formats");
-        CHECK(strstr(m, "_Static_assert((int)MTLPixelFormatDepth16Unorm == N48DP_MTL_DEPTH16") != NULL && strstr(m, "(int)MTLStoreActionStoreAndMultisampleResolve == N48SA_STORE_RESOLVE") != NULL && strstr(m, "(int)VK_STENCIL_OP_DECREMENT_AND_WRAP == N48DS_OP_DEC_WRAP") != NULL, "the header's numeric values are asserted against the real Metal and Vulkan enums");
+        CHECK(strstr(m, "_Static_assert((int)MTLPixelFormatDepth16Unorm == N48DP_MTL_DEPTH16") != NULL && strstr(m, "(int)MTLStoreActionStoreAndMultisampleResolve == N48SA_STORE_RESOLVE") != NULL && strstr(m, "(int)VK_STENCIL_OP_DECREMENT_AND_WRAP == N48DS_OP_DEC_WRAP") != NULL &&
+              strstr(m, "(int)MTLBlitOptionDepthFromDepthStencil == N48DP_BLIT_DEPTH") != NULL, "the header's numeric values are asserted against the real Metal and Vulkan enums");
+        CHECK(strstr(m, "n48dp_blit_option_aspect((unsigned long)t.pixelFormat, (unsigned)[t n48Aspects], (unsigned long)opt, &asp, &bpp)") != NULL &&
+              strstr(m, "[self n48DepthStencilOptionCopy:dst buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:o upload:YES]") != NULL &&
+              strstr(m, "[self n48DepthStencilOptionCopy:src buffer:dst offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:o upload:NO]") != NULL,
+              "blit copyFromBuffer:toTexture:options: and copyFromTexture:toBuffer:options: route non-GL depth/stencil aspect options through n48DepthStencilOptionCopy:");
     }
     printf("test-depth: %d checks, %d failed\n", checks, fails); return fails ? 1 : 0;
 }

@@ -1465,22 +1465,48 @@ impl Emitter {
                 ));
         }
         let mut use_counts = HashMap::<String, usize>::default();
+        let mut i64_loads = HashSet::<String>::default();
+        let mut opaque_inttoptrs = HashMap::<String, Vec<(String, LlType)>>::default();
         for inst in tir.blocks.iter().flat_map(|block| &block.insts) {
             inst.visit_uses(|name| *use_counts.entry(name.to_string()).or_default() += 1);
+            if inst.opcode == TirOpcode::Load && matches!(inst.result_ty, Some(LlType::Int(64))) {
+                if let Some(result) = inst.result.as_ref() {
+                    i64_loads.insert(result.clone());
+                }
+            }
+            if inst.opcode == "inttoptr" {
+                if let (Some(pointer), Some(result_ty), Some(source)) = (
+                    inst.result.as_ref(),
+                    inst.result_ty.as_ref(),
+                    inst.operands
+                        .first()
+                        .and_then(|operand| operand.as_typed_value()),
+                ) {
+                    let is_opaque = (matches!(result_ty, LlType::Ptr(1))
+                        && self.opaque_resource_pointers.contains(pointer))
+                        || (matches!(result_ty, LlType::Ptr(2))
+                            && self.opaque_sampler_pointers.contains(pointer));
+                    if is_opaque {
+                        if let LlValue::Local(integer) = &source.value {
+                            opaque_inttoptrs
+                                .entry(integer.clone())
+                                .or_default()
+                                .push((pointer.clone(), result_ty.clone()));
+                        }
+                    }
+                }
+            }
         }
-        self.opaque_resource_payload_loads
-            .extend(
-                self.bda_inttoptr_sources
-                    .iter()
-                    .filter_map(|(pointer, source)| {
-                        let LlValue::Local(integer) = &source.value else {
-                            return None;
-                        };
-                        (self.opaque_resource_pointers.contains(pointer)
-                            && use_counts.get(integer) == Some(&1))
-                        .then(|| (integer.clone(), pointer.clone()))
-                    }),
-            );
+        for (integer, targets) in opaque_inttoptrs {
+            if i64_loads.contains(&integer)
+                && !targets.is_empty()
+                && use_counts.get(&integer) == Some(&targets.len())
+                && targets.iter().all(|(_, ty)| *ty == targets[0].1)
+            {
+                self.opaque_resource_payload_loads
+                    .insert(integer, targets[0].clone());
+            }
+        }
         self.seed_network_storage(&tir, &body_blocks, &f.params);
         for network in
             crate::native::emitter::pointer_network::null_rooted_pointer_networks(&body_blocks)

@@ -496,6 +496,8 @@ _Static_assert((int)MTLTextureUsageShaderRead == N48DP_USE_READ && (int)MTLTextu
 _Static_assert((int)MTLStorageModeShared == N48DP_ST_SHARED && (int)MTLStorageModeManaged == N48DP_ST_MANAGED && (int)MTLStorageModePrivate == N48DP_ST_PRIVATE && (int)MTLStorageModeMemoryless == N48DP_ST_MEMORYLESS, "MTLStorageMode values");
 #pragma clang diagnostic pop
 _Static_assert((int)MTLTextureType2D == N48DP_T_2D && (int)MTLTextureType2DMultisample == N48DP_T_2DMS, "MTLTextureType values (depth)");
+_Static_assert((int)MTLBlitOptionNone == N48DP_BLIT_NONE && (int)MTLBlitOptionDepthFromDepthStencil == N48DP_BLIT_DEPTH &&
+               (int)MTLBlitOptionStencilFromDepthStencil == N48DP_BLIT_STENCIL, "MTLBlitOption depth/stencil values");
 _Static_assert((int)MTLStoreActionDontCare == N48SA_DONTCARE && (int)MTLStoreActionStore == N48SA_STORE && (int)MTLStoreActionMultisampleResolve == N48SA_RESOLVE &&
                (int)MTLStoreActionStoreAndMultisampleResolve == N48SA_STORE_RESOLVE && (int)MTLStoreActionUnknown == N48SA_UNKNOWN && (int)MTLStoreActionCustomSampleDepthStore == N48SA_CUSTOM, "MTLStoreAction values");
 _Static_assert((int)MTLLoadActionDontCare == N48LA_DONTCARE && (int)MTLLoadActionLoad == N48LA_LOAD && (int)MTLLoadActionClear == N48LA_CLEAR, "MTLLoadAction values");

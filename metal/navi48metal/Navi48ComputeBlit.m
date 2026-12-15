@@ -585,17 +585,61 @@ N48_ENCODER_NOOPS
             [self copyFromTexture:a sourceSlice:sl sourceLevel:l sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:sz toTexture:b destinationSlice:sl destinationLevel:l destinationOrigin:MTLOriginMake(0, 0, 0)];
     }
 }
-// the MTLBlitOption variants: option 0 (none) = the plain call; PVRTC row-linear options are not supported
+// the MTLBlitOption variants: option 0 (none) = the plain call; DepthFromDepthStencil (1) and StencilFromDepthStencil (2) select the aspect of a depth/stencil texture; PVRTC row-linear options are not supported
+- (void)n48DepthStencilOptionCopy:(id)tex buffer:(id)buf offset:(NSUInteger)off row:(NSUInteger)bpr image:(NSUInteger)bpi
+                            slice:(NSUInteger)slc level:(NSUInteger)lvl origin:(MTLOrigin)org size:(MTLSize)sz
+                           option:(NSUInteger)opt upload:(BOOL)upload {
+    (void)bpi;
+    const char *op = upload ? "blit copyFromBuffer:toTexture:options:" : "blit copyFromTexture:toBuffer:options:";
+    if (!tex || !buf) { N48_ONCE("blit depth/stencil options copy: nil source or destination: skipped (Metal 140)"); return; }
+    if (![tex isKindOfClass:[N48Texture class]] || ![buf isKindOfClass:[N48Buffer class]]) {
+        [_cb n48Fail:[NSString stringWithFormat:@"%s bad classes", op]]; return;
+    }
+    N48Texture *t = tex; N48Buffer *b = buf;
+    unsigned asp = 0, bpp = 0; uint32_t rowTexels = 0;
+    if (!n48dp_blit_option_aspect((unsigned long)t.pixelFormat, (unsigned)[t n48Aspects], (unsigned long)opt, &asp, &bpp)) {
+        [_cb n48Fail:[NSString stringWithFormat:@"%s blit options are not supported", op]]; return;
+    }
+    [_cb n48Retain:t]; [_cb n48Retain:b];
+    if ([t device] != [_cb device] || [b device] != [_cb device] || [t n48Samples] > 1 ||
+        [t textureType] == MTLTextureType3D ||
+        !n48_blit_region_ok(t, org, sz, lvl, slc, op) ||
+        !n48dp_blit_buffer_ok(sz.width, sz.height, sz.depth, bpp, bpr, off, [b length], &rowTexels)) {
+        [_cb n48Fail:[NSString stringWithFormat:@"%s invalid depth/stencil sample count, region or buffer layout", op]]; return;
+    }
+    if (upload) n48_ios_usek(_cb, t, YES, YES, N48DF_W_BLIT);
+    else n48_ios_use(_cb, t, YES, NO);
+    VkCommandBuffer cmd = [_cb vk];
+    VkImageLayout lay = upload ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    n48_tex_to(cmd, t, lay);
+    VkBufferImageCopy bic = {
+        .bufferOffset = off,
+        .bufferRowLength = rowTexels,
+        .bufferImageHeight = 0,
+        .imageSubresource = { asp, (uint32_t)lvl + [t n48ViewLevel], n48td_base_layer(NO, slc) + [t n48ViewSlice], 1 },
+        .imageOffset = { (int32_t)org.x, (int32_t)org.y, 0 },
+        .imageExtent = { (uint32_t)sz.width, (uint32_t)sz.height, 1 },
+    };
+    if (upload) {
+        vkCmdCopyBufferToImage(cmd, [b vkBuffer], [t vkImage], lay, 1, &bic);
+        n48_full_barrier(cmd);
+    } else {
+        vkCmdCopyImageToBuffer(cmd, [t vkImage], lay, [b vkBuffer], 1, &bic);
+        VkMemoryBarrier mb = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                               .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT };
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    }
+}
 - (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz
                toBuffer:(id)dst destinationOffset:(NSUInteger)doff destinationBytesPerRow:(NSUInteger)bpr destinationBytesPerImage:(NSUInteger)bpi options:(NSUInteger)o {
     if (o && atomic_load_explicit(&n48gl_live,memory_order_relaxed)) { [self n48GL108Copy:src buffer:dst offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:o upload:NO]; return; }
-    if (o) { [_cb n48Fail:@"blit copyFromTexture:toBuffer:options: blit options are not supported"]; return; }
+    if (o) { [self n48DepthStencilOptionCopy:src buffer:dst offset:doff row:bpr image:bpi slice:ss level:sl origin:so size:sz option:o upload:NO]; return; }
     [self copyFromTexture:src sourceSlice:ss sourceLevel:sl sourceOrigin:so sourceSize:sz toBuffer:dst destinationOffset:doff destinationBytesPerRow:bpr destinationBytesPerImage:bpi];
 }
 - (void)copyFromBuffer:(id)src sourceOffset:(NSUInteger)so sourceBytesPerRow:(NSUInteger)bpr sourceBytesPerImage:(NSUInteger)bpi sourceSize:(MTLSize)sz
              toTexture:(id)dst destinationSlice:(NSUInteger)ds destinationLevel:(NSUInteger)dl destinationOrigin:(MTLOrigin)dorg options:(NSUInteger)o {
     if (o && atomic_load_explicit(&n48gl_live,memory_order_relaxed)) { [self n48GL108Copy:dst buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:o upload:YES]; return; }
-    if (o) { [_cb n48Fail:@"blit copyFromBuffer:toTexture:options: blit options are not supported"]; return; }
+    if (o) { [self n48DepthStencilOptionCopy:dst buffer:src offset:so row:bpr image:bpi slice:ds level:dl origin:dorg size:sz option:o upload:YES]; return; }
     [self copyFromBuffer:src sourceOffset:so sourceBytesPerRow:bpr sourceBytesPerImage:bpi sourceSize:sz toTexture:dst destinationSlice:ds destinationLevel:dl destinationOrigin:dorg];
 }
 - (void)copyFromTexture:(id)src sourceSlice:(NSUInteger)ss sourceLevel:(NSUInteger)sl sourceOrigin:(MTLOrigin)so sourceSize:(MTLSize)sz

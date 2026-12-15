@@ -1272,7 +1272,29 @@ impl Emitter {
         name: String,
         _instructions: &mut Vec<Instruction>,
     ) -> Result<(), String> {
-        if self.opaque_resource_pointers.contains(&name) && self.values.contains_key(&name) {
+        if let LlValue::Local(src_name) = &src.value {
+            if let Some((primary_name, primary_ty)) =
+                self.opaque_resource_payload_loads.get(src_name).cloned()
+            {
+                if name == primary_name {
+                    let _ = self.result_id(&primary_name, &primary_ty)?;
+                    return Ok(());
+                }
+                if (self.opaque_resource_pointers.contains(&name)
+                    || self.opaque_sampler_pointers.contains(&name))
+                    && dst_ty == primary_ty
+                {
+                    let primary_id = self.result_id(&primary_name, &primary_ty)?;
+                    let resolved_ty = self.resolve_type(&primary_ty)?;
+                    self.values.insert(name, (primary_id, resolved_ty));
+                    return Ok(());
+                }
+            }
+        }
+        if (self.opaque_resource_pointers.contains(&name)
+            || self.opaque_sampler_pointers.contains(&name))
+            && self.values.contains_key(&name)
+        {
             return Ok(());
         }
         let src_ty = self.resolve_type(&src.ty)?;
@@ -1287,7 +1309,10 @@ impl Emitter {
             ));
         };
         let src_id = self.value_id(&src.value, &src.ty)?;
-        if self.bda_device_pointers && addrspace == 1 {
+        if self.bda_device_pointers
+            && addrspace == 1
+            && !self.opaque_resource_pointers.contains(&name)
+        {
             self.used_device_address = true;
             self.emit_device_address_nullness(&name, src_id, _instructions)?;
             let mut dev = RawBufferOffset::root(format!(".bda_inttoptr_{src_id}"), 1);
@@ -2062,11 +2087,19 @@ impl Emitter {
 
     pub(in crate::native::emitter) fn emit_load_resolved(
         &mut self,
-        name: String,
+        mut name: String,
         load: LlLoad,
-        result_ty: LlType,
+        mut result_ty: LlType,
         instructions: &mut Vec<Instruction>,
     ) -> Result<(), String> {
+        if result_ty == LlType::Int(64) {
+            if let Some((pointer_name, pointer_ty)) =
+                self.opaque_resource_payload_loads.get(&name).cloned()
+            {
+                name = pointer_name;
+                result_ty = pointer_ty;
+            }
+        }
         let constant = matches!(load.ptr.ty, LlType::Ptr(2));
         let saved = std::mem::replace(&mut self.constant_space_load, constant);
         let b78_hint = b78_air_access_hint(&load.ptr.ty, load.align, &result_ty);
@@ -2196,7 +2229,10 @@ impl Emitter {
                     );
                     return Ok(());
                 }
-                if self.bda_device_pointers && !self.opaque_resource_pointers.contains(&name) {
+                if self.bda_device_pointers
+                    && !self.opaque_resource_pointers.contains(&name)
+                    && !self.opaque_sampler_pointers.contains(&name)
+                {
                     if let LlType::Ptr(1 | 2) = result_ty {
                         let addr = self.result_id(&bda_address_name(&name), &LlType::Int(64))?;
                         self.emit_raw_load(addr, &LlType::Int(64), &raw, load.align, instructions)?;
@@ -2396,24 +2432,6 @@ impl Emitter {
         }
         if self.emit_trailing_byte_array_value_load(result, &result_ty, &load.ptr, instructions)? {
             return Ok(());
-        }
-        if result_ty == LlType::Int(64)
-            && self
-                .pointer_pointee_for_value(&load.ptr.value)?
-                .is_some_and(|pointee| matches!(pointee, LlType::Ptr(1)))
-        {
-            if let Some(pointer_name) = self.opaque_resource_payload_loads.get(&name).cloned() {
-                let pointer_ty = LlType::Ptr(1);
-                let pointer_type = self.type_id(&pointer_ty)?;
-                let pointer = self.result_id(&pointer_name, &pointer_ty)?;
-                instructions.push(Self::inst(
-                    Op::Load,
-                    Some(pointer_type),
-                    Some(pointer),
-                    vec![Operand::IdRef(ptr)],
-                ));
-                return Ok(());
-            }
         }
         if let Some(pointee) = self.pointer_pointee_for_value(&load.ptr.value)? {
             let pointee = self.resolve_type(&pointee)?;

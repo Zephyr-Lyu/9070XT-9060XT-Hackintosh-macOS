@@ -333,6 +333,176 @@ fn a_flat_c_array_member_is_indexed_rather_than_collapsed_to_element_zero() {
     );
 }
 
+const SROA_I64_BDA_FRAGMENT: &str = r#"target triple = "air64_v28-apple-macosx26.7.0"
+
+%struct.__ArgumentBufferT_1_0 = type { ptr addrspace(2), %"struct.metal::texture2d" }
+%"struct.metal::texture2d" = type { ptr addrspace(1) }
+%struct.Uniforms = type { float }
+
+define <{ <4 x float> }> @function1(<4 x float> %pos, ptr addrspace(2) %__ArgumentBuffer_0) local_unnamed_addr #0 {
+entry:
+  %tex_slot = getelementptr inbounds %struct.__ArgumentBufferT_1_0, ptr addrspace(2) %__ArgumentBuffer_0, i64 0, i32 1
+  %tex_bc = bitcast ptr addrspace(2) %tex_slot to ptr addrspace(2)
+  %tex_bits = load i64, ptr addrspace(2) %tex_bc, align 8
+  %buf_slot = getelementptr inbounds %struct.__ArgumentBufferT_1_0, ptr addrspace(2) %__ArgumentBuffer_0, i64 0, i32 0
+  %buf_ptr = load ptr addrspace(2), ptr addrspace(2) %buf_slot, align 8
+  %.cast = inttoptr i64 %tex_bits to ptr addrspace(1)
+  %smp = tail call ptr addrspace(2) @air.get_read_sampler()
+  %read = tail call { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1) %.cast, ptr addrspace(2) %smp, <2 x i32> zeroinitializer, <2 x i32> zeroinitializer, i32 0, i32 0)
+  %rgba = extractvalue { <4 x float>, i8 } %read, 0
+  %scale_ptr = getelementptr inbounds %struct.Uniforms, ptr addrspace(2) %buf_ptr, i64 0, i32 0
+  %scale = load float, ptr addrspace(2) %scale_ptr, align 4
+  %alpha = extractelement <4 x float> %rgba, i64 3
+  %scaled_a = fmul float %scale, %alpha
+  %out_v = insertelement <4 x float> %rgba, float %scaled_a, i64 3
+  %out = insertvalue <{ <4 x float> }> undef, <4 x float> %out_v, 0
+  ret <{ <4 x float> }> %out
+}
+
+declare { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x i32>, <2 x i32>, i32, i32)
+declare ptr addrspace(2) @air.get_read_sampler()
+
+attributes #0 = { convergent nounwind }
+
+!air.fragment = !{!0}
+!0 = !{ptr @function1, !1, !3}
+!1 = !{!2}
+!2 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4", !"air.arg_name", !"__value"}
+!3 = !{!4, !5}
+!4 = !{i32 0, !"air.position", !"air.center", !"air.arg_type_name", !"float4", !"air.arg_name", !"pos"}
+!5 = !{i32 1, !"air.indirect_buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !6, !"air.arg_type_name", !"__ArgumentBufferT_1_0", !"air.arg_name", !"__ArgumentBuffer_0"}
+!6 = !{i32 0, i32 8, i32 0, !"Uniforms", !"global0", !"air.indirect_argument", !7, i32 8, i32 8, i32 0, !"texture2d<float, sample>", !"global1", !"air.indirect_argument", !9}
+!7 = !{i32 0, !"air.buffer", !"air.buffer_size", i32 4, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !8, !"air.arg_type_name", !"Uniforms", !"air.arg_name", !"global0"}
+!8 = !{i32 0, i32 4, i32 0, !"float", !"scale"}
+!9 = !{i32 1, !"air.texture", !"air.location_index", i32 1, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"global1"}
+"#;
+
+const SROA_I64_MULTI_CAST_KERNEL: &str = r#"target triple = "air64_v28-apple-macosx26.7.0"
+
+%struct.__ArgumentBufferT_0_0 = type { ptr addrspace(1), %"struct.metal::texture2d" }
+%"struct.metal::texture2d" = type { ptr addrspace(1) }
+
+define void @function0(i32 %tid, ptr addrspace(2) %__ArgumentBuffer_0) local_unnamed_addr #0 {
+entry:
+  %out_slot = getelementptr inbounds %struct.__ArgumentBufferT_0_0, ptr addrspace(2) %__ArgumentBuffer_0, i64 0, i32 0
+  %out_ptr = load ptr addrspace(1), ptr addrspace(2) %out_slot, align 8
+  %tex_slot = getelementptr inbounds %struct.__ArgumentBufferT_0_0, ptr addrspace(2) %__ArgumentBuffer_0, i64 0, i32 1
+  %tex_bc = bitcast ptr addrspace(2) %tex_slot to ptr addrspace(2)
+  %tex_bits = load i64, ptr addrspace(2) %tex_bc, align 8
+  %is_even = icmp eq i32 %tid, 0
+  br i1 %is_even, label %bb.even, label %bb.odd
+
+bb.even:
+  %cast_a = inttoptr i64 %tex_bits to ptr addrspace(1)
+  %smp_a = tail call ptr addrspace(2) @air.get_read_sampler()
+  %r_a = tail call { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1) %cast_a, ptr addrspace(2) %smp_a, <2 x i32> zeroinitializer, <2 x i32> zeroinitializer, i32 0, i32 0)
+  %v_a = extractvalue { <4 x float>, i8 } %r_a, 0
+  %x_a = extractelement <4 x float> %v_a, i64 0
+  br label %bb.done
+
+bb.odd:
+  %cast_b = inttoptr i64 %tex_bits to ptr addrspace(1)
+  %smp_b = tail call ptr addrspace(2) @air.get_read_sampler()
+  %r_b = tail call { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1) %cast_b, ptr addrspace(2) %smp_b, <2 x i32> <i32 1, i32 0>, <2 x i32> zeroinitializer, i32 0, i32 0)
+  %v_b = extractvalue { <4 x float>, i8 } %r_b, 0
+  %x_b = extractelement <4 x float> %v_b, i64 0
+  br label %bb.done
+
+bb.done:
+  %x = phi float [ %x_a, %bb.even ], [ %x_b, %bb.odd ]
+  %idx = zext i32 %tid to i64
+  %dst = getelementptr inbounds float, ptr addrspace(1) %out_ptr, i64 %idx
+  store float %x, ptr addrspace(1) %dst, align 4
+  ret void
+}
+
+declare { <4 x float>, i8 } @air.read_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x i32>, <2 x i32>, i32, i32)
+declare ptr addrspace(2) @air.get_read_sampler()
+
+attributes #0 = { convergent nounwind }
+
+!air.kernel = !{!0}
+!0 = !{ptr @function0, !1, !2}
+!1 = !{}
+!2 = !{!3, !4}
+!3 = !{i32 0, !"air.thread_position_in_grid", !"air.arg_type_name", !"uint", !"air.arg_name", !"tid"}
+!4 = !{i32 1, !"air.indirect_buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !5, !"air.arg_type_name", !"__ArgumentBufferT_0_0", !"air.arg_name", !"__ArgumentBuffer_0"}
+!5 = !{i32 0, i32 8, i32 0, !"float", !"outBuf", !"air.indirect_argument", !6, i32 8, i32 8, i32 0, !"texture2d<float, sample>", !"maskTex", !"air.indirect_argument", !7}
+!6 = !{i32 0, !"air.buffer", !"air.buffer_size", i32 4, !"air.location_index", i32 0, i32 1, !"air.read_write", !"air.address_space", i32 1, !"air.arg_type_name", !"float", !"air.arg_name", !"outBuf"}
+!7 = !{i32 1, !"air.texture", !"air.location_index", i32 1, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"maskTex"}
+"#;
+
+const SROA_I64_NON_BDA_TWO_TEXTURES: &str = r#"target triple = "air64_v28-apple-macosx26.7.0"
+
+%Args = type { %"struct.metal::texture2d", %"struct.metal::texture2d" }
+%"struct.metal::texture2d" = type { ptr addrspace(1) }
+
+define <4 x float> @frag(ptr addrspace(2) %args, ptr addrspace(2) %smp) local_unnamed_addr #0 {
+entry:
+  %t1_slot = getelementptr inbounds %Args, ptr addrspace(2) %args, i64 0, i32 1
+  %t1_bc = bitcast ptr addrspace(2) %t1_slot to ptr addrspace(2)
+  %t1_bits = load i64, ptr addrspace(2) %t1_bc, align 8
+  %.cast = inttoptr i64 %t1_bits to ptr addrspace(1)
+  %s = call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %.cast, ptr addrspace(2) %smp, <2 x float> zeroinitializer, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.000000e+00, float 0.000000e+00, i32 0)
+  %c = extractvalue { <4 x float>, i8 } %s, 0
+  ret <4 x float> %c
+}
+
+declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
+
+attributes #0 = { convergent nounwind }
+
+!air.fragment = !{!0}
+!0 = !{ptr @frag, !1, !2}
+!1 = !{!9}
+!9 = !{!"air.render_target", i32 0, i32 0, !"air.arg_type_name", !"float4"}
+!2 = !{!3, !6}
+!3 = !{i32 0, !"air.indirect_buffer", !"air.buffer_size", i32 16, !"air.location_index", i32 0, i32 1, !"air.read", !"air.address_space", i32 2, !"air.struct_type_info", !4, !"air.arg_type_name", !"Args", !"air.arg_name", !"args"}
+!4 = !{i32 0, i32 8, i32 0, !"texture2d<float, sample>", !"tex0", !"air.indirect_argument", !5, i32 8, i32 8, i32 0, !"texture2d<float, sample>", !"tex1", !"air.indirect_argument", !7}
+!5 = !{i32 0, !"air.texture", !"air.location_index", i32 0, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"tex0"}
+!7 = !{i32 1, !"air.texture", !"air.location_index", i32 1, i32 1, !"air.sample", !"air.arg_type_name", !"texture2d<float, sample>", !"air.arg_name", !"tex1"}
+!6 = !{i32 1, !"air.sampler", !"air.location_index", i32 0, i32 1, !"air.arg_type_name", !"sampler", !"air.arg_name", !"smp"}
+"#;
+
+#[test]
+fn sroa_i64_inttoptr_texture_alongside_bda_buffer_in_fragment_translates() {
+    let spv = translate_sanitized_native(SROA_I64_BDA_FRAGMENT, Stage::Fragment, &tmp())
+        .expect("SROA i64+inttoptr texture alongside BDA buffer must translate");
+    let asm = disassemble(&spv).expect("disassemble");
+    assert!(
+        asm.contains("OpImageFetch"),
+        "the SROA-loaded embedded texture must be fetched as an image:\n{asm}"
+    );
+}
+
+#[test]
+fn sroa_i64_inttoptr_texture_with_multiple_sunk_casts_in_kernel_translates() {
+    let spv = translate_sanitized_native(SROA_I64_MULTI_CAST_KERNEL, Stage::Kernel, &tmp())
+        .expect("multi-cast SROA i64+inttoptr texture in BDA kernel must translate");
+    let asm = disassemble(&spv).expect("disassemble");
+    let fetches = asm.lines().filter(|l| l.contains("= OpImageFetch ")).count();
+    assert_eq!(
+        fetches, 2,
+        "both sunk inttoptr branches must fetch the embedded texture:\n{asm}"
+    );
+}
+
+#[test]
+fn sroa_i64_inttoptr_second_texture_without_bda_binds_its_own_offset() {
+    let spv = translate_sanitized_native(SROA_I64_NON_BDA_TWO_TEXTURES, Stage::Fragment, &tmp())
+        .expect("non-BDA SROA i64+inttoptr second texture must translate");
+    let asm = disassemble(&spv).expect("disassemble");
+    let module = Disassembly::parse(&asm);
+    let reads_word_two = module.results().any(|(_, op, args)| {
+        op == "OpInBoundsAccessChain"
+            && args.last().and_then(|idx| module.constant_value(idx)) == Some(2)
+    });
+    assert!(
+        reads_word_two && asm.contains("OpImageSample"),
+        "the second embedded texture at byte offset 8 (word 2) must be loaded and sampled:\n{asm}"
+    );
+}
+
 struct Disassembly {
     defs: Vec<(u32, String, Vec<u32>)>,
     constants: std::collections::HashMap<u32, u32>,
