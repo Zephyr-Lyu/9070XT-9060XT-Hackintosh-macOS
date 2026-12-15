@@ -25,6 +25,12 @@
 //
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
+#ifdef KERNEL
+extern "C" int snprintf(char *, size_t, const char *, ...) __attribute__((format(printf, 3, 4)));
+#else
+#include <stdio.h>
+#endif
 
 #include "native_g2_pure.h"
 #include "native_open_policy_pure.h"
@@ -251,13 +257,139 @@ constexpr bool appvis_ok(bool appsOn, bool isWs, uint64_t held, uint64_t add, ui
 // them (the user: freezes in the browser's tabs; WindowServer's own events of 105 - 166 ms in the frame log). A device-only BO needs no CPU mapping,
 // the hi pool is not written through BAR0, and applications' device-only BOs have always gone there first. Small ones (below kWsHiFirstBytes) and
 // everything that may be CPU-mapped stay as they were: the visible pool first.
-constexpr uint64_t kWsHiFirstBytes = 16ull << 20;   // == the shadow minimum of the Metal bundle (N48SH_MIN_BYTES)
+constexpr uint64_t kWsHiFirstLegacyBytes = 16ull << 20;   // 0.0.976..0.1.177 threshold (N48SH_MIN_BYTES)
+constexpr uint64_t kWsHiFirstBytes = 4ull << 20;          // 0.1.178 (3B1): 4 MiB -> hi pool first for WindowServer device-only BOs (kAppVisLargeDefaultMiB stays 256u)
 constexpr bool hi_first(bool appsOn, bool isWs, bool hiOk, uint64_t size) { return appsOn && hiOk && (!isWs || size >= kWsHiFirstBytes); }
+static_assert(kAppVisLargeDefaultMiB == 256u && kWsHiFirstBytes == (4ull << 20) && kWsHiFirstLegacyBytes == (16ull << 20), "3B1 split invariants");
 static_assert(hi_first(true, false, true, 4096ull) && hi_first(true, false, true, 80ull << 20), "an application's device-only BO: hi pool first at any size (as 0.0.641)");
-static_assert(!hi_first(true, true, true, 4096ull) && !hi_first(true, true, true, kWsHiFirstBytes - 1ull), "WindowServer's small device-only BOs: visible pool first (as before)");
-static_assert(hi_first(true, true, true, kWsHiFirstBytes) && hi_first(true, true, true, 77ull << 20), "WindowServer's large device-only BOs: hi pool first (0.0.976)");
+static_assert(!hi_first(true, true, true, 4096ull) && !hi_first(true, true, true, kWsHiFirstBytes - 1ull), "WindowServer's small (< 4 MiB) device-only BOs: visible pool first");
+static_assert(hi_first(true, true, true, kWsHiFirstBytes) && hi_first(true, true, true, kWsHiFirstLegacyBytes - 1ull) && hi_first(true, true, true, kWsHiFirstLegacyBytes) && hi_first(true, true, true, 77ull << 20),
+              "WindowServer's >= 4 MiB device-only BOs: hi pool first (0.1.178)");
 static_assert(!hi_first(true, true, false, 77ull << 20) && !hi_first(true, false, false, 77ull << 20), "a BO that may be CPU-mapped never starts in the hi pool");
 static_assert(!hi_first(false, true, true, 77ull << 20) && !hi_first(false, false, true, 77ull << 20), "apps OFF: exactly 0.0.640 (visible first for everyone)");
+
+// ---- 0.1.178 (Batch 3B1, v3 review Section 五 line 107): WindowServer [4 MiB, 16 MiB) hi_first telemetry -------------------------------------------------------
+// Tracks WindowServer device-only allocations in [kWsHiFirstBytes, kWsHiFirstLegacyBytes) ([4 MiB, 16 MiB)) that are newly routed hi_first by 3B1:
+//   - eligibleCount / eligibleBytes: WindowServer requests in [4 MiB, 16 MiB) with appsOn && hiOk
+//   - hiHitCount / hiHitBytes: satisfied in vram_alloc_hi (saving BAR0 zeroing + visible-pool space)
+//   - visFallbackCount / visFallbackBytes: vram_alloc_hi missed/uninited -> fell back and placed in visible pool (vram_alloc)
+//   - unplacedCount: neither VRAM pool satisfied the request (both pools full/fragmented)
+//   - visLargestFreeBytes / hiLargestFreeBytes (+ min watermarks): largest contiguous free block in each VRAM pool
+//   - totalAllocNs / maxAllocNs: allocation + placement latency for eligible [4 MiB, 16 MiB) requests
+//   - ws_mid_hi_triggered(): false when eligibleCount == 0 (explicitly formatted as "not_triggered" per v3 review line 107)
+constexpr const char *kWsMidHiPropKey = "Navi48,WsHiFirst4to16M";
+
+enum WsMidHiOutcome : uint32_t {
+    kWsMidHiNotEligible = 0u,
+    kWsMidHiHitHi       = 1u,
+    kWsMidHiVisFallback = 2u,
+    kWsMidHiUnplaced    = 3u
+};
+
+struct WsMidHiTelemetry {
+    uint64_t eligibleCount;
+    uint64_t eligibleBytes;
+    uint64_t hiHitCount;
+    uint64_t hiHitBytes;
+    uint64_t visFallbackCount;
+    uint64_t visFallbackBytes;
+    uint64_t unplacedCount;
+    uint64_t visLargestFreeBytes;
+    uint64_t hiLargestFreeBytes;
+    uint64_t minVisLargestFreeBytes;
+    uint64_t minHiLargestFreeBytes;
+    uint64_t totalAllocNs;
+    uint64_t maxAllocNs;
+    uint32_t poolSamples;
+};
+
+constexpr bool ws_mid_hi_eligible(bool appsOn, bool isWs, bool hiOk, uint64_t size) {
+    return appsOn && isWs && hiOk && size >= kWsHiFirstBytes && size < kWsHiFirstLegacyBytes;
+}
+static_assert(!ws_mid_hi_eligible(true, true, true, (4ull << 20) - 1ull), "< 4 MiB is not in [4 MiB, 16 MiB)");
+static_assert(ws_mid_hi_eligible(true, true, true, 4ull << 20) && ws_mid_hi_eligible(true, true, true, (16ull << 20) - 1ull), "[4 MiB, 16 MiB) WS device-only is eligible");
+static_assert(!ws_mid_hi_eligible(true, true, true, 16ull << 20), ">= 16 MiB was already hi_first pre-3B1");
+static_assert(!ws_mid_hi_eligible(true, false, true, 8ull << 20) && !ws_mid_hi_eligible(true, true, false, 8ull << 20) && !ws_mid_hi_eligible(false, true, true, 8ull << 20),
+              "non-WS, CPU-mappable, and apps-OFF requests are excluded");
+
+constexpr bool ws_mid_hi_triggered(const WsMidHiTelemetry &t) { return t.eligibleCount != 0ull; }
+
+inline void ws_mid_hi_sample_pools(WsMidHiTelemetry &t, uint64_t visLargestFree, uint64_t hiLargestFree) {
+    t.visLargestFreeBytes = visLargestFree;
+    t.hiLargestFreeBytes  = hiLargestFree;
+    if (t.poolSamples == 0u || visLargestFree < t.minVisLargestFreeBytes) t.minVisLargestFreeBytes = visLargestFree;
+    if (t.poolSamples == 0u || hiLargestFree  < t.minHiLargestFreeBytes)  t.minHiLargestFreeBytes  = hiLargestFree;
+    if (t.poolSamples != ~0u) t.poolSamples++;
+}
+
+inline WsMidHiOutcome ws_mid_hi_record(WsMidHiTelemetry &t,
+                                       bool appsOn,
+                                       bool isWs,
+                                       bool hiOk,
+                                       uint64_t size,
+                                       bool placedHi,
+                                       bool placedVis,
+                                       uint64_t allocNs = 0ull,
+                                       uint64_t visLargestFree = 0ull,
+                                       uint64_t hiLargestFree = 0ull) {
+    if (!ws_mid_hi_eligible(appsOn, isWs, hiOk, size)) return kWsMidHiNotEligible;
+    t.eligibleCount++;
+    t.eligibleBytes += size;
+    t.totalAllocNs  += allocNs;
+    if (allocNs > t.maxAllocNs) t.maxAllocNs = allocNs;
+    ws_mid_hi_sample_pools(t, visLargestFree, hiLargestFree);
+    if (placedHi) {
+        t.hiHitCount++;
+        t.hiHitBytes += size;
+        return kWsMidHiHitHi;
+    }
+    if (placedVis) {
+        t.visFallbackCount++;
+        t.visFallbackBytes += size;
+        return kWsMidHiVisFallback;
+    }
+    t.unplacedCount++;
+    return kWsMidHiUnplaced;
+}
+
+constexpr bool ws_mid_hi_should_publish(const WsMidHiTelemetry &t, WsMidHiOutcome out, uint64_t sinceLastPublishNs) {
+    return (out != kWsMidHiHitHi && (t.visFallbackCount + t.unplacedCount) <= 16ull) ||
+           t.eligibleCount <= 16ull || (t.eligibleCount & 63ull) == 0ull ||
+           sinceLastPublishNs >= 1000000000ull;
+}
+
+inline size_t ws_mid_hi_format(const WsMidHiTelemetry &t, char *buf, size_t cap) {
+    if (buf == nullptr || cap == 0u) return 0u;
+    const uint64_t avgUs = t.eligibleCount != 0ull ? (t.totalAllocNs / t.eligibleCount) / 1000ull : 0ull;
+    const uint64_t totUs = t.totalAllocNs / 1000ull;
+    const uint64_t maxUs = t.maxAllocNs / 1000ull;
+    const int n = snprintf(
+        buf, cap,
+        "status=%s note=%s band=[4MiB,16MiB) threshold_kib=%llu appvis_large_mib=%u "
+        "eligible=%llu(%lluKiB) hi_hit=%llu(%lluKiB) vis_fallback=%llu(%lluKiB) unplaced=%llu "
+        "vis_max_contig_kib=%llu(min=%llu) hi_max_contig_kib=%llu(min=%llu) "
+        "alloc_us_total=%llu alloc_us_avg=%llu alloc_us_max=%llu",
+        ws_mid_hi_triggered(t) ? "triggered" : "not_triggered",
+        ws_mid_hi_triggered(t) ? "active_4_to_16_mib_diversion" : "未触发优化(0_eligible_4_to_16_mib_ws_hi_allocs)",
+        static_cast<unsigned long long>(kWsHiFirstBytes >> 10),
+        static_cast<unsigned>(kAppVisLargeDefaultMiB),
+        static_cast<unsigned long long>(t.eligibleCount),
+        static_cast<unsigned long long>(t.eligibleBytes >> 10),
+        static_cast<unsigned long long>(t.hiHitCount),
+        static_cast<unsigned long long>(t.hiHitBytes >> 10),
+        static_cast<unsigned long long>(t.visFallbackCount),
+        static_cast<unsigned long long>(t.visFallbackBytes >> 10),
+        static_cast<unsigned long long>(t.unplacedCount),
+        static_cast<unsigned long long>(t.visLargestFreeBytes >> 10),
+        static_cast<unsigned long long>(t.minVisLargestFreeBytes >> 10),
+        static_cast<unsigned long long>(t.hiLargestFreeBytes >> 10),
+        static_cast<unsigned long long>(t.minHiLargestFreeBytes >> 10),
+        static_cast<unsigned long long>(totUs),
+        static_cast<unsigned long long>(avgUs),
+        static_cast<unsigned long long>(maxUs));
+    if (n < 0) { buf[0] = '\0'; return 0u; }
+    return static_cast<size_t>(n) >= cap ? cap - 1u : static_cast<size_t>(n);
+}
 // ---- roadmap-4k160 804 (A1/K2): WindowServer's own VRAM ceiling ----------------------------------------------------------------------------------------------
 // Every budget above exempts WindowServer. At 11:25 (and 08:31, 10:31) a DP fail-closed was followed within seconds by WindowServer taking 340 MiB -> 15.2 GB
 // of VRAM (visible + hi, both pools empty) without submitting GPU work, and the machine reset about a minute later. Normal use is 0.3-0.5 GB. The ceiling turns

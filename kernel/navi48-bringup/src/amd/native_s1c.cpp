@@ -84,6 +84,7 @@
 #define N1C_LOG(fmt, ...) AMDGPU_LOG("native-s1c", fmt, ##__VA_ARGS__)
 
 namespace n48 { uint64_t hw_hook_ramtop_derived_or_zero(); }   // apple/AppleHardwareHook.cpp (0.0.612 review item A): the EFI-map RAM top, 0 = not read cleanly
+IOService *navi48_bringup_service(void);                       // Navi48Bringup.cpp (0.1.178 3B1: publishes Navi48,WsHiFirst4to16M)
 
 // VCN45-BEGIN
 #include "vcn_runtime.h"
@@ -1005,6 +1006,60 @@ static __attribute__((noinline)) void opened_log(const Session *s, uint32_t cntl
 }
 static void dp_reserve_fill_locked();   // 838 (defined with the DP private frame code)
 static void scanx_reserve_fill_locked();   // 881 (amd/n48_xreserve_pure.h)
+
+// ---- 0.1.178 (Batch 3B1, v3 review line 107): WindowServer [4 MiB, 16 MiB) hi_first telemetry (under gCliLock) ----
+static n48native::g4::WsMidHiTelemetry gWsMidHi;
+static uint64_t gWsMidHiLastPublishNs;
+
+static void ws_mid_hi_snapshot_pools_locked(n48native::g4::WsMidHiTelemetry *out) {
+    if (gCtx != nullptr) {
+        const uint64_t visMax = gCtx->gmc.vram_alloc.is_inited() ? gCtx->gmc.vram_alloc.largest_free() : 0ull;
+        const uint64_t hiMax  = gCtx->gmc.vram_alloc_hi.is_inited() ? gCtx->gmc.vram_alloc_hi.largest_free() : 0ull;
+        n48native::g4::ws_mid_hi_sample_pools(gWsMidHi, visMax, hiMax);
+    }
+    if (out != nullptr) *out = gWsMidHi;
+}
+
+static void ws_mid_hi_note_locked(bool appsNow, bool isWs, bool hiOk, uint64_t size,
+                                  bool placedHi, bool placedVis, uint64_t t0Ns,
+                                  n48native::g4::WsMidHiTelemetry *snapOut, bool *publishOut) {
+    const uint64_t nowNs = now_ns();
+    const uint64_t durNs = nowNs >= t0Ns ? (nowNs - t0Ns) : 0ull;
+    const uint64_t visMax = (gCtx != nullptr && gCtx->gmc.vram_alloc.is_inited()) ? gCtx->gmc.vram_alloc.largest_free() : 0ull;
+    const uint64_t hiMax  = (gCtx != nullptr && gCtx->gmc.vram_alloc_hi.is_inited()) ? gCtx->gmc.vram_alloc_hi.largest_free() : 0ull;
+    const n48native::g4::WsMidHiOutcome out = n48native::g4::ws_mid_hi_record(
+        gWsMidHi, appsNow, isWs, hiOk, size, placedHi, placedVis, durNs, visMax, hiMax);
+    if (out == n48native::g4::kWsMidHiNotEligible) return;
+    const uint64_t sinceNs = nowNs >= gWsMidHiLastPublishNs ? (nowNs - gWsMidHiLastPublishNs) : 0ull;
+    if (n48native::g4::ws_mid_hi_should_publish(gWsMidHi, out, sinceNs)) {
+        gWsMidHiLastPublishNs = nowNs;
+        if (snapOut != nullptr) *snapOut = gWsMidHi;
+        if (publishOut != nullptr) *publishOut = true;
+    }
+    const bool logThis = out == n48native::g4::kWsMidHiHitHi
+        ? n48native::g4::wsvram_log(gWsMidHi.hiHitCount - 1ull)
+        : n48native::g4::wsvram_log(gWsMidHi.visFallbackCount + gWsMidHi.unplacedCount - 1ull);
+    if (logThis) {
+        N1C_LOG("ws-hi-4to16m: size=%llu KiB outcome=%s alloc_us=%llu eligible=%llu hi_hit=%llu vis_fallback=%llu unplaced=%llu vis_max_contig=%llu KiB hi_max_contig=%llu KiB",
+                (unsigned long long)(size >> 10),
+                out == n48native::g4::kWsMidHiHitHi ? "hi_hit" : (out == n48native::g4::kWsMidHiVisFallback ? "vis_fallback" : "unplaced"),
+                (unsigned long long)(durNs / 1000ull),
+                (unsigned long long)gWsMidHi.eligibleCount,
+                (unsigned long long)gWsMidHi.hiHitCount,
+                (unsigned long long)gWsMidHi.visFallbackCount,
+                (unsigned long long)gWsMidHi.unplacedCount,
+                (unsigned long long)(visMax >> 10),
+                (unsigned long long)(hiMax >> 10));
+    }
+}
+
+static __attribute__((noinline)) void ws_mid_hi_publish_unlocked(const n48native::g4::WsMidHiTelemetry &snap, bool logSummary = false) {
+    char buf[384];
+    n48native::g4::ws_mid_hi_format(snap, buf, sizeof(buf));
+    if (IOService *svc = ::navi48_bringup_service()) svc->setProperty(n48native::g4::kWsMidHiPropKey, buf);
+    if (logSummary) N1C_LOG("ws-hi-4to16m summary: %s", buf);
+}
+
 IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
     const uint64_t traceOpenBeginUs = ws ? now_ns() / 1000ull : 0ull;
     using namespace n48native::g2;
@@ -1171,7 +1226,12 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
         if (s != nullptr) pt_release_blocks(s);
         if (!multi) OSCompareAndSwap(1, 0, &gOpenFlag);
     }
+    n48native::g4::WsMidHiTelemetry wsOpenMidSnap{};
+    if (rc == kIOReturnSuccess && ws) ws_mid_hi_snapshot_pools_locked(&wsOpenMidSnap);
     IOLockUnlock(gCliLock);
+    if (rc == kIOReturnSuccess && ws) {
+        ws_mid_hi_publish_unlocked(wsOpenMidSnap, false);
+    }
     return rc;
 }
 
@@ -1568,11 +1628,17 @@ void n1c_close(const N1cRef &ref, const char *how) {
         gSlotState[s->slot] = kSlotDead;
         N1C_LOG("extended slot %u: its queue memory is held by an unconfirmed MES request: the slot is DEAD for this boot (its session's memory was freed)", s->slot);
     }
+    const bool wsClosingThis = s->ws;
+    n48native::g4::WsMidHiTelemetry wsCloseMidSnap{};
+    if (wsClosingThis) ws_mid_hi_snapshot_pools_locked(&wsCloseMidSnap);
     if (s->ws) __atomic_store_n(&gSessWs, 0u, __ATOMIC_SEQ_CST);   // (G1) no WindowServer session any more
     if (s->ws) __atomic_store_n(&gWsId, 0u, __ATOMIC_SEQ_CST);     // G5
     if (!multi) OSCompareAndSwap(1, 0, &gOpenFlag);
     else __atomic_sub_fetch(&gOpenFlag, 1u, __ATOMIC_SEQ_CST);
     IOLockUnlock(gCliLock);
+    if (wsClosingThis) {
+        ws_mid_hi_publish_unlocked(wsCloseMidSnap, true);
+    }
     IOLockUnlock(sl);   // R1: through the local, never the record: a racing n1c_open may already be re-initialising it (it never writes the lock field)
     if (closeDefer != nullptr) {
         for (uint32_t qi = 0u; qi < closeDeferN; qi++) quar_ingest_unlocked(closeDefer[qi]);
@@ -2008,6 +2074,8 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
     DeviceContext &dev = *gCtx->dev;
     IOReturn rc = (IOReturn)gpu_gate(s);
     const bool multi = multi_on();
+    n48native::g4::WsMidHiTelemetry wsMidSnap{};
+    bool wsMidPublish = false;
     IOLockLock(gCliLock);   // the VRAM pools and the budget are shared
     do {
         if (rc != kIOReturnSuccess) break;
@@ -2049,6 +2117,8 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
             // 0.0.641 (G4 review), apps ON: a non-WindowServer session's NO_CPU_ACCESS BO goes to the hi pool FIRST (the visible pool is WindowServer's), and a CPU-visible placement of such a
             // session must fit under the shared cap (appvis_cap(), default 64 MiB) or the request fails like any other out-of-memory. Everything else is as 0.0.640.
             const bool appsNow = apps_on();
+            const bool wsMidBand = n48native::g4::ws_mid_hi_eligible(appsNow, s->ws, p.hiOk, p.size);
+            const uint64_t wsMidT0 = wsMidBand ? now_ns() : 0ull;
             bool got = false;
             bool hiDone = n48native::g4::hi_first(appsNow, s->ws, p.hiOk, p.size) && gCtx->gmc.vram_alloc_hi.is_inited() && gCtx->gmc.vram_alloc_hi.alloc(p.size, p.align, &a);   // + WindowServer's large device-only BOs
             if (!hiDone) {
@@ -2074,12 +2144,14 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
                 b.kind = kBoHi; b.a = a; b.mc = a.gpu_va;
                 placed = N48N_GEM_DOMAIN_VRAM; bits = N48N_PLACED_HI_POOL;
             } else {
+                if (wsMidBand) ws_mid_hi_note_locked(appsNow, s->ws, p.hiOk, p.size, false, false, wsMidT0, &wsMidSnap, &wsMidPublish);
                 if (n48native::c4c::ws_spill_ok(multi, s->ws, n48native::c4c::kWhyPools, in->domain_flags)) {
                     static uint64_t gWsSpills; const uint64_t n_ = __atomic_fetch_add(&gWsSpills, 1ull, __ATOMIC_RELAXED);
                     if (n48native::g4::wsvram_log(n_)) N1C_LOG("BoCreate: WindowServer's CPU-visible request of %llu KiB goes to system memory: the visible VRAM pool is full (%llu KiB held; spill %llu)",
                             (unsigned long long)(p.size >> 10), (unsigned long long)(s->vramBytes >> 10), (unsigned long long)(n_ + 1ull));
                 } else if (!canSpill) mem_refusal_log(kRefVramPools, s, s->vramBytes, vram_total(), p.size);
                 why = n48native::c4c::kWhyPools; break; }
+            if (wsMidBand) ws_mid_hi_note_locked(appsNow, s->ws, p.hiOk, p.size, b.kind == kBoHi, b.kind == kBoVis, wsMidT0, &wsMidSnap, &wsMidPublish);
             if (multi && !s->ws) { b.budgeted = 1u; gVramOthers += p.size; }
         } while (false);
         if (why != n48native::c4c::kWhyNone && !n48native::c4c::spill_ok(multi, s->ws, why, in->domain_flags)) { rc = kIOReturnNoMemory; break; }
@@ -2141,6 +2213,7 @@ IOReturn n1c_bo_create(const N1cRef &ref, const n48n_gem_create_in *in, uint64_t
     } while (false);
     IOLockUnlock(gCliLock);
     sess_unlock(s);
+    if (wsMidPublish) ws_mid_hi_publish_unlocked(wsMidSnap, false);
     return rc;
 }
 
@@ -4173,12 +4246,15 @@ IOReturn n1c_g2_stat(uint64_t page, uint64_t *o) {
     if (gCliLock == nullptr || gCtx == nullptr) { o[0] = kStatOk; o[1] = page; return kIOReturnSuccess; }   // nothing ever opened this boot
     if (page == (uint64_t)kStatGlobal) {
         GlobalView g {};
+        n48native::g4::WsMidHiTelemetry wsMidStatSnap{};
         IOLockLock(gCliLock);
         g.open = __atomic_load_n(&gOpenFlag, __ATOMIC_SEQ_CST);
         for (uint32_t i = 0; i < kMaxSessions; i++) if (gSlotState[i] == kSlotDead) g.dead++;
         g.othersVram = gVramOthers; g.othersCap = others_vram_cap(vram_total(), appvram_pct());
         if (apps_on()) { g.appVisBytes = gVisOthers; g.appVisCapMiB = (uint32_t)(appvis_cap() >> 20); }   // The visible-pool use of non-WindowServer sessions and its cap
+        ws_mid_hi_snapshot_pools_locked(&wsMidStatSnap);
         IOLockUnlock(gCliLock);
+        ws_mid_hi_publish_unlocked(wsMidStatSnap, false);
         g.hung = hung_now(); g.emitted = emitted_now(); g.retired = retired_now(g.emitted);
         g.mappedLeakBos = gMappedLeakBos;   // (G4) BOs leaked at close because a CPU mapping outlived the session (read without gCliLock: a diagnostic)
         g.recoveries = gG2.recoveries; g.lastGuiltySlot = gG2.lastGuiltySlot; g.lastGuiltySeq = gG2.lastGuiltySeq; g.collateralTotal = gG2.collateralTotal;
