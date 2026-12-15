@@ -37,6 +37,7 @@ DP4K=("$OUT/libdcn41dp.a" "$OUT/libdml.a")
 # test file | extra sources
 TESTS=(
   "tests/appallow_test.cpp|"
+  "tests/appvis_test.cpp|"
   "tests/boost_test.cpp|"
   "tests/bootarg_cache_test.cpp|"
   "tests/capnotice_test.cpp|"

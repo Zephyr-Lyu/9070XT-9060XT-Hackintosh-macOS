@@ -46,13 +46,16 @@ inline bool room(uint32_t n, uint64_t bytes, uint64_t add, uint32_t maxEnt = kMa
 inline bool canary_wanted(bool gtt, bool hasCpu, uint32_t retainCount, uint64_t size, uint64_t canaryMax = kCanaryMax) {
     return gtt && hasCpu && retainCount == 1u && size >= 8u && size <= canaryMax;
 }
+// 0.1.174: plain (not volatile) accesses, so the sweep vectorizes. The buffer is ours alone while it is checked (canary_wanted: one reference) and every
+// call reads memory afresh, so a GPU write that landed before the call is seen. The sweep itself is opt-in (canary_opted_in, boot-arg navi48-quarcanary=1).
+inline bool canary_opted_in(bool present, uint32_t value) { return present && value == 1u; }
 inline void canary_fill(void *p, uint64_t size) {
-    volatile uint64_t *w = static_cast<volatile uint64_t *>(p);
+    uint64_t *w = static_cast<uint64_t *>(p);
     for (uint64_t i = 0; i < size / 8u; i++) w[i] = kCanary ^ i;
 }
 // Words that no longer hold the canary; *first = byte offset of the first one.
 inline uint64_t canary_changed(const void *p, uint64_t size, uint64_t *first) {
-    const volatile uint64_t *w = static_cast<const volatile uint64_t *>(p);
+    const uint64_t *w = static_cast<const uint64_t *>(p);
     uint64_t bad = 0;
     for (uint64_t i = 0; i < size / 8u; i++) if (w[i] != (kCanary ^ i)) { if (bad == 0u && first != nullptr) *first = i * 8u; bad++; }
     return bad;

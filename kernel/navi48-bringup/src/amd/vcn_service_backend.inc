@@ -268,6 +268,47 @@ static void decReport(){
   decDiag.status[0],decDiag.status[1],decDiag.status[2],decDiag.status[3],decDiag.wptr,decStop==1u?"proven":decStop==2u?"NOT proven":"not tried");
  decStop=0;
 }
+// 0.1.174: the fence wait of a decoder / encoder job (was: HDP flush + IODelay(100) for up to 1 s, a CPU core busy the whole time).
+// Stage 1: kFenceSpinPolls polls 10 us apart (100 us) reading the fence word only (BAR0 reads need no HDP flush). Stage 2: 250 us timed
+// naps on a lock of its own (nobody wakes it: a nap ends at its deadline; the core is free meanwhile), each followed by an HDP flush
+// and a read. At the 1 s deadline: one more HDP flush and read before giving up. The caller holds only mutexes (native session, turn,
+// runtime busy, PSP), so blocking here is no new context: the service turn queue already naps on the same path.
+static const uint32_t kFenceSpinPolls=10u,kFenceSpinUs=10u,kFenceWaitUs=1000000u;
+static const uint64_t kFenceNapNs=250000ull;
+static IOLock*fenceLock=nullptr;   // made on the first stage-2 nap, never freed
+static uint32_t fenceEvent=0;
+static void fenceNap(){
+ IOLock*l=__atomic_load_n(&fenceLock,__ATOMIC_ACQUIRE);
+ if(!l){
+  IOLock*made=IOLockAlloc();IOLock*seen=nullptr;
+  if(made&&!__atomic_compare_exchange_n(&fenceLock,&seen,made,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){IOLockFree(made);made=seen;}
+  l=made;
+ }
+ if(!l){IODelay(unsigned(kFenceNapNs/1000ull));return;}   // no lock (allocation failed): the old busy wait
+ uint64_t now=0,nap=0;clock_get_uptime(&now);nanoseconds_to_absolutetime(kFenceNapNs,&nap);
+ IOLockLock(l);(void)IOLockSleepDeadline(l,&fenceEvent,now+nap,THREAD_UNINT);IOLockUnlock(l);
+}
+// fenceAt = the fence word's BAR0 offset. True once it reads seq; false on a foreign value, a lost owner, an emergency stop or the deadline.
+static bool fenceWait(n48vcnrt::Backend&b,uint64_t fenceAt,uint32_t seq,uint32_t&seen,uint32_t&waited){
+ using namespace n48vcnrt;
+ const uint64_t submittedUs=time46(nullptr);
+ for(uint32_t polls=0;;++polls){
+  if(polls<kFenceSpinPolls?!current(&b):!flush(&b))return false;
+  uint32_t value=amdgpu::RBAR0_32(b.dev,fenceAt);
+  seen=value;waited=uint32_t(time46(nullptr)-submittedUs);
+  if(value==seq)return true;
+// VCN50-BEGIN
+  if(n48vcn50::fenceExpired())return false;
+// VCN50-END
+  if(value)return false;
+  if(waited>=kFenceWaitUs){
+   if(!flush(&b))return false;
+   value=amdgpu::RBAR0_32(b.dev,fenceAt);seen=value;
+   return value==seq;
+  }
+  if(polls<kFenceSpinPolls)delay(nullptr,kFenceSpinUs);else fenceNap();
+ }
+}
 static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,const n48v_decode*d,const Transfer&t,n48v_reply&o,n48vcnrt::Report&r){
  using namespace n48vcnrt;
  Backend b{*ctx.dev,ctx.psp,r};auto&dev=b.dev;const auto l=layout(s.config);
@@ -421,17 +462,9 @@ static bool jobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind,co
 // VCN50-BEGIN
  // VCN50 flight is armed below before WPTR; its destructor retires the CPU poll.
 // VCN50-END
- const uint64_t submittedUs=time46(nullptr);uint32_t waited=0;
- for(;;){
-  if(!flush(&b))return false;value=amdgpu::RBAR0_32(dev,rr.control-dev.vramMcBase+0x800);
-  decDiag.seen=value;decDiag.waited=uint32_t(time46(nullptr)-submittedUs);
-  if(value==seq)break;
-// VCN50-BEGIN
-  if(n48vcn50::fenceExpired())return false;
-// VCN50-END
-  if(value||waited>=1000000||time46(nullptr)-submittedUs>2000000)return false;
-  delay(nullptr,100);waited+=100;
- }
+ uint32_t waited=0;
+ if(!fenceWait(b,rr.control-dev.vramMcBase+0x800,seq,decDiag.seen,waited)){decDiag.waited=waited;return false;}   // 0.1.174
+ decDiag.waited=waited;
  decDiag.stage=6;
 // VCN50-BEGIN
  n48vcn50::flightEnd();
@@ -525,17 +558,9 @@ static bool encJobRun(amdgpu::BringupContext&ctx,Session&s,unsigned idx,int kind
 // VCN50-END
  if(!n48vcn::registerAddress(resource.bases[regUVD_RB_WPTR_BASE_IDX],regUVD_RB_WPTR,resource.mmioBytes,reg)||!write(&b,reg,wptr))return false;
  encDiag.stage=5;
- const uint64_t submittedUs=time46(nullptr);uint32_t waited=0;
- for(;;){
-  if(!flush(&b))return false;value=amdgpu::RBAR0_32(dev,control.gpu_va-dev.vramMcBase+0x800);
-  encDiag.seen=value;encDiag.waited=uint32_t(time46(nullptr)-submittedUs);
-  if(value==seq)break;
-// VCN50-BEGIN
-  if(n48vcn50::fenceExpired())return false;
-// VCN50-END
-  if(value||waited>=1000000||time46(nullptr)-submittedUs>2000000)return false;
-  delay(nullptr,100);waited+=100;
- }
+ uint32_t waited=0;
+ if(!fenceWait(b,control.gpu_va-dev.vramMcBase+0x800,seq,encDiag.seen,waited)){encDiag.waited=waited;return false;}   // 0.1.174
+ encDiag.waited=waited;
  encDiag.stage=6;
 // VCN50-BEGIN
  n48vcn50::flightEnd();

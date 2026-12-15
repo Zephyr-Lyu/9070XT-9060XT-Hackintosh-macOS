@@ -269,7 +269,8 @@ constexpr bool fault_changed(uint64_t before, uint64_t now) { return before != n
 struct SessView { uint8_t state; bool ws, hello, poisoned; uint32_t vmid, id; uint64_t vram, gtt, imported, ptBytes, lastSeq; uint32_t nBos; uint64_t faultAtOpen; bool app = false; uint64_t vmFaults = 0; uint32_t uq = 0; };   /* 0.0.817 (C3d): vmFaults */
 struct GlobalView { uint32_t open; bool hung; uint64_t emitted, retired, othersVram, othersCap, recoveries, lastGuiltySeq, collateralTotal; uint32_t lastGuiltySlot, dead; uint64_t faultNow, faultPrev; uint32_t mappedLeakBos = 0; uint64_t appVisBytes = 0; uint32_t appVisCapMiB = 0; };
 // (G4 review) sessstat 4 o[2] bits 36..55 = visible-VRAM KiB held by non-WindowServer sessions (user applications' pool, apps ON), bits 56..63 = its cap in MiB (navi48-appvis, default 64). Both 0 with apps OFF.
-constexpr uint64_t appvis_bits(uint64_t visBytes, uint32_t capMiB) { return (((visBytes >> 10) & 0xFFFFFull) << 36) | ((uint64_t)(capMiB & 0xFFu) << 56); }
+// 0.1.174: caps of 255 MiB and above (navi48-appvis up to 512, the 1 GiB ReBAR default 256) read 255 ("255 or more") instead of wrapping to 0 (= apps OFF).
+constexpr uint64_t appvis_bits(uint64_t visBytes, uint32_t capMiB) { return (((visBytes >> 10) & 0xFFFFFull) << 36) | ((uint64_t)(capMiB < 0xFFu ? capMiB : 0xFFu) << 56); }
 constexpr uint64_t sess_flags(const SessView &v) { return (uint64_t)v.state | (v.ws ? 0x100ull : 0ull) | (v.hello ? 0x200ull : 0ull) | (v.poisoned ? 0x400ull : 0ull) | (v.app ? 0x800ull : 0ull) | n48uqs::stat_flags(v.uq); }   /* 0.0.640 (G4): 0x800 = an allow-listed user application (APP) */
 inline void sess_out(uint32_t slot, const SessView &v, uint64_t *o) {
     o[0] = kStatOk; o[1] = slot; o[2] = sess_flags(v); o[3] = v.vmid; o[4] = v.id; o[5] = v.vram; o[6] = v.gtt; o[7] = v.imported; o[8] = v.ptBytes;

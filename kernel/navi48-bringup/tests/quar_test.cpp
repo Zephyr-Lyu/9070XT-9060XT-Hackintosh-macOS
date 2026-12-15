@@ -22,6 +22,8 @@ int main() {
     // canary size limit
     CHECK(!canary_wanted(true, true, 1u, 20ull << 20) && canary_wanted(true, true, 1u, 20ull << 20, canary_max(true)));
     CHECK(!canary_wanted(true, true, 1u, 40ull << 20, canary_max(true)) && !canary_wanted(true, true, 2u, 4096, canary_max(true)));
+    // 0.1.174: the canary sweep is opt-in (boot-arg navi48-quarcanary=1 only)
+    CHECK(!canary_opted_in(false, 0u) && !canary_opted_in(false, 1u) && !canary_opted_in(true, 0u) && !canary_opted_in(true, 2u) && canary_opted_in(true, 1u));
     // canary detects one changed word and where
     std::vector<uint64_t> buf(1024);
     canary_fill(buf.data(), buf.size() * 8u);

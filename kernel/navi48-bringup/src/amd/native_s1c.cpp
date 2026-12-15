@@ -1585,6 +1585,19 @@ static volatile UInt32 gQuarNarrow = 0;
 void n1c_set_quar_narrow(bool narrow) { gQuarNarrow = narrow ? 1u : 0u; }
 static inline bool quar_wide() { return gQuarNarrow == 0u; }
 static inline uint32_t quar_cap() { return n48quar::kMaxEntWide; }   // the ring's storage; the narrow switch only lowers the room() limit, so a late switch never re-indexes it
+// 0.1.174: the canary sweep (each held GTT buffer up to 16 / 32 MiB written, then read back by the CPU) is opt-in: boot-arg navi48-quarcanary=1, latched once.
+// Default: the hold alone (the wired deferral that keeps a late GPU write in memory that is still ours stays exactly as it was); no CPU sweep.
+static uint32_t gQuarCanaryLatch;   // 0 = unread, 1 = off, 2 = on
+static bool quar_canary_on() {
+    uint32_t l = __atomic_load_n(&gQuarCanaryLatch, __ATOMIC_ACQUIRE);
+    if (l == 0u) {
+        uint32_t v = 0;
+        const bool present = PE_parse_boot_argn("navi48-quarcanary", &v, sizeof(v));
+        l = n48quar::canary_opted_in(present, v) ? 2u : 1u;   // idempotent: every racing first reader computes the same value
+        __atomic_store_n(&gQuarCanaryLatch, l, __ATOMIC_RELEASE);
+    }
+    return l == 2u;
+}
 // What the quarantine could not vouch for (under gCliLock): released at once (narrow WindowServer), early by the cap, host imports (no canary
 // possible: the application owns the pages), GTT buffers held without a canary (shared or above the canary size), and WindowServer's held ones.
 static uint64_t gQuarBypassN, gQuarBypassBytes, gQuarEarlyBytes, gQuarHostN, gQuarHostBytes, gQuarNoCanaryN, gQuarNoCanaryBytes, gQuarWsN, gQuarWsBytes;
@@ -1648,7 +1661,7 @@ static void quar_push(Session *s, Bo &b) {
     if (b.kind == kBoGtt) {
         e.gtt = 1u; e.smMd = b.sm.md; e.smCpu = b.sm.cpu; e.smBus = b.sm.bus; e.smSize = b.sm.size; b.sm = amdgpu::SysMem{};
         const uint64_t n = e.size <= e.smSize ? e.size : e.smSize;
-        if (n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) {
+        if (quar_canary_on() && n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) {
             e.size = n; e.canary = 1u; IOLockUnlock(gCliLock); n48quar::canary_fill(e.smCpu, n); IOLockLock(gCliLock);
         } else { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
     } else { e.hmd = b.hmd; b.hmd = nullptr; gQuarHostN++; gQuarHostBytes += e.size; }
@@ -2500,6 +2513,9 @@ static Session *dp_submit_lock(const N1cRef &ref,IOReturn *rc) {
     n48dp_msg expected{}; bool waiting=false;
     for (;;) {
         Session *s=sess_lock(ref,true); if (!s) { *rc=kIOReturnNotReady; return nullptr; }
+        // 0.1.174: a non-WindowServer session with no producer attached (attach takes this session lock, which we hold) passes below on
+        // its first look without waiting (not ACKED), so it skips the global gCliLock. Returns with the session lock only, as every path.
+        if (!waiting && !s->ws && !__atomic_load_n(&s->dpPause.attached, __ATOMIC_ACQUIRE)) return s;
         IOLockLock(gCliLock);
         if (waiting && (!s->dpPause.attached || !n48dp_token(&s->dpPause.m,&expected))) {
             IOLockUnlock(gCliLock); sess_unlock(s); *rc=kIOReturnNotReady; return nullptr;
@@ -3783,16 +3799,19 @@ IOReturn n1c_g5_stat(uint64_t *o) {
 bool n1c_ws_is_open() { return __atomic_load_n(&gSessWs, __ATOMIC_SEQ_CST) != 0u; }
 bool n1c_ws_active() { return n1c_ws_is_open() && __atomic_load_n(&gWsClosing, __ATOMIC_ACQUIRE) == 0u; }
 bool n1c_ws_ever_opened() { return __atomic_load_n(&gSessWsEver, __ATOMIC_SEQ_CST) != 0u; }   // roadmap-4k160: sticky   // 0.0.641: a WindowServer session is open (the open policy's alreadyOpen input with apps ON)
-// The non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..128; default 64), read once.
+// The non-WindowServer visible-pool cap, boot-arg navi48-appvis=<MiB> (16..512; default 64, 256 on a visible pool of 512 MiB or more), read once the pool is known.
 static volatile UInt32 gAppVisLatch;   // 0 = unread, 1 = latched
 static uint64_t gAppVisCap;
 static uint64_t appvis_cap() {
     if (__atomic_load_n(&gAppVisLatch, __ATOMIC_ACQUIRE) == 0u) {
         uint32_t v = 0;
         const bool present = PE_parse_boot_argn("navi48-appvis", &v, sizeof(v));
-        gAppVisCap = n48native::g4::appvis_cap_bytes(present, v);   // idempotent: every racing first reader computes the same value
+        const uint64_t visTotal = (gCtx != nullptr && gCtx->gmc.vram_alloc.is_inited()) ? gCtx->gmc.vram_alloc.size() : 0ull;   // 0.1.174: the default follows the pool
+        const uint64_t cap = n48native::g4::appvis_cap_bytes(present, v, visTotal);
+        if (visTotal == 0ull) return cap;   // pool not known yet: the old rule, not latched
+        gAppVisCap = cap;   // idempotent: every racing first reader computes the same value
         __atomic_store_n(&gAppVisLatch, 1u, __ATOMIC_RELEASE);
-        N1C_LOG("boot-arg navi48-appvis %s: non-WindowServer sessions may hold %llu MiB of the visible VRAM pool together (apps ON only)", !present ? "absent" : (v >= n48native::g4::kAppVisMinMiB && v <= n48native::g4::kAppVisMaxMiB) ? "read" : "out of range 16..128 (default used)", (unsigned long long)(gAppVisCap >> 20));
+        N1C_LOG("boot-arg navi48-appvis %s: non-WindowServer sessions may hold %llu MiB of the %llu MiB visible VRAM pool together (apps ON only)", !present ? "absent" : n48native::g4::appvis_arg_in_range(present, v) ? "read" : "out of range 16..512 (default used)", (unsigned long long)(gAppVisCap >> 20), (unsigned long long)(visTotal >> 20));
     }
     return gAppVisCap;
 }

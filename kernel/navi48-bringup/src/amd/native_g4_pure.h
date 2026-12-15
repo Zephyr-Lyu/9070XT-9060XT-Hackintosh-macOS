@@ -20,7 +20,7 @@
 //      removeMappingForDescriptor, unmap_attempts below), so a normal exit or a kill -9 no longer leaves a mapping that pins the range. A visible-VRAM BO whose CPU mapping STILL outlives
 //      the closing session after that is NOT returned to the shared pool (close_vram_return_ok): its range is leaked until reboot and stays counted against the budget, so another
 //      process can never be handed memory a client can still read and write.
-//    * 0.0.641 (review): non-WindowServer sessions together hold at most a cap of the VISIBLE pool (navi48-appvis=<MiB> 16..128, default 64) and a NO_CPU_ACCESS BO is placed in the hi
+//    * 0.0.641 (review): non-WindowServer sessions together hold at most a cap of the VISIBLE pool (navi48-appvis=<MiB> 16..512, default 64; 0.1.174: 256 on a visible pool of 512 MiB or more) and a NO_CPU_ACCESS BO is placed in the hi
 //      pool first; one slot is reserved for WindowServer (open_pick); an executable name whose session was blamed for 3 automatic recoveries is refused (strike table).
 //
 #pragma once
@@ -221,9 +221,28 @@ constexpr uint32_t unmap_attempts(bool appsOn, bool isVisVram, bool hasDescripto
 // ---- 0.0.641 (G4 review): the visible-VRAM pool -------------------------------------------------------------------------------------------------------------
 // The visible pool (BAR0, about 217 MiB after the carve-outs) is what WindowServer's scanout and CPU-mapped BOs need. With apps ON a non-WindowServer session (an APP, a root tool) may hold at
 // most kAppVis*MiB of it TOGETHER (a cap on top of the 25 % budget, which is measured against visible + hi VRAM), and a NO_CPU_ACCESS BO (place_decide's hiOk) is tried in the hi pool first.
-constexpr uint32_t kAppVisDefaultMiB = 64u, kAppVisMinMiB = 16u, kAppVisMaxMiB = 128u;
-// boot-arg navi48-appvis=<MiB>: in range 16..128 it is the cap; absent or out of range, the default (64 MiB).
-constexpr uint64_t appvis_cap_bytes(bool present, uint32_t mib) { return (uint64_t)((present && mib >= kAppVisMinMiB && mib <= kAppVisMaxMiB) ? mib : kAppVisDefaultMiB) << 20; }
+constexpr uint32_t kAppVisDefaultMiB = 64u, kAppVisMinMiB = 16u, kAppVisMaxMiB = 512u;
+// 0.1.174: the default follows the visible pool. A 256 MiB BAR leaves ~217 MiB visible: 64 MiB as before. A 1 GiB ReBAR leaves ~968 MiB visible: 256 MiB
+// (apps no longer spill to GTT at 64 MiB on a card with room). An explicit boot-arg above the old 128 MiB maximum still leaves WindowServer kAppVisWsKeepBytes
+// of the pool (never less than 128 MiB of cap): on a ~217 MiB pool the reachable maximum stays 128 MiB, exactly as before. visTotal 0 = unknown: the old rule.
+constexpr uint32_t kAppVisLegacyMaxMiB = 128u, kAppVisLargeDefaultMiB = 256u;
+constexpr uint64_t kAppVisLargePoolBytes = 512ull << 20, kAppVisWsKeepBytes = 256ull << 20;
+constexpr uint32_t appvis_default_mib(uint64_t visTotal) { return visTotal >= kAppVisLargePoolBytes ? kAppVisLargeDefaultMiB : kAppVisDefaultMiB; }
+constexpr uint64_t appvis_ceiling_bytes(uint64_t visTotal) {
+    return visTotal > kAppVisWsKeepBytes + ((uint64_t)kAppVisLegacyMaxMiB << 20) ? visTotal - kAppVisWsKeepBytes : (uint64_t)kAppVisLegacyMaxMiB << 20;
+}
+constexpr bool appvis_arg_in_range(bool present, uint32_t mib) { return present && mib >= kAppVisMinMiB && mib <= kAppVisMaxMiB; }
+// boot-arg navi48-appvis=<MiB>: in range 16..512 it is the cap (at most appvis_ceiling_bytes); absent or out of range, appvis_default_mib(visTotal).
+constexpr uint64_t appvis_cap_bytes(bool present, uint32_t mib, uint64_t visTotal = 0ull) {
+    return !appvis_arg_in_range(present, mib) ? (uint64_t)appvis_default_mib(visTotal) << 20
+         : ((uint64_t)mib << 20) <= appvis_ceiling_bytes(visTotal) ? (uint64_t)mib << 20 : appvis_ceiling_bytes(visTotal);
+}
+static_assert(appvis_cap_bytes(false, 0u) == (64ull << 20) && appvis_cap_bytes(true, 128u) == (128ull << 20) && appvis_cap_bytes(true, 129u) == (128ull << 20),
+              "pool unknown: the 0.0.641 rule (default 64, at most 128)");
+static_assert(appvis_cap_bytes(false, 0u, 217ull << 20) == (64ull << 20) && appvis_cap_bytes(true, 512u, 217ull << 20) == (128ull << 20), "256 MiB BAR: as before");
+static_assert(appvis_cap_bytes(false, 0u, 968ull << 20) == (256ull << 20) && appvis_cap_bytes(true, 512u, 968ull << 20) == (512ull << 20) &&
+              appvis_cap_bytes(true, 513u, 968ull << 20) == (256ull << 20), "1 GiB ReBAR: default 256, boot-arg up to 512");
+static_assert(appvis_cap_bytes(false, 0u, 512ull << 20) <= (512ull << 20) - kAppVisWsKeepBytes, "the large default always leaves WindowServer its share");
 constexpr bool appvis_ok(bool appsOn, bool isWs, uint64_t held, uint64_t add, uint64_t cap) { return !appsOn || isWs || !s1c::would_exceed(held, add, cap); }
 // (card) WindowServer's LARGE device-only BOs go to the hi pool first too. Since the IOSurface shadows (0.0.963 / Metal 132)
 // WindowServer makes one fresh device-only VRAM BO of the surface's size (60 - 77 MiB) for every big window surface an application shows it. With the
