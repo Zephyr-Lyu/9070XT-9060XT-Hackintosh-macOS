@@ -120,9 +120,13 @@ VkResult n48_imp_get(IOSurfaceRef s, void *base, size_t ialloc, const VkMemoryAl
         pthread_mutex_lock(&N48IC.mu); size_t k = n48ic_flush_some(&N48IC.c, st, want); pthread_mutex_unlock(&N48IC.mu);
         if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }   // Synchronous here (the room is needed now)
         if (r != VK_SUCCESS) {
-            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); pthread_mutex_unlock(&N48IC.mu);
+            pthread_mutex_lock(&N48IC.mu); k = n48ic_flush(&N48IC.c, st); const size_t qn = N48IC.c.nrl; pthread_mutex_unlock(&N48IC.mu);
+            if (qn) {   // Wait up to 200 ms for in-flight fence completions so queued unused imports can be freed before F1 fallback
+                if (N48P.on) { for (int w = 0; w < 200; w++) { uint64_t s2, c2; n48_imp_fence(&s2, &c2); if (c2 >= st) break; usleep(1000); } }
+                k |= qn;
+            }
             if (k) { n48_imp_drain_now(); r = n48_import_alloc(ma, &mem); }
-            N48LOG("P4 impcache: an import of %zu bytes was refused twice (VkResult %d after giving back every unused import)", ialloc, (int)r);
+            N48LOG("P4 impcache: an import of %zu bytes %s after giving back every unused import (VkResult %d)", ialloc, r == VK_SUCCESS ? "recovered" : "was refused twice", (int)r);
         }
     }
     if (r != VK_SUCCESS) { *out = VK_NULL_HANDLE; return r; }

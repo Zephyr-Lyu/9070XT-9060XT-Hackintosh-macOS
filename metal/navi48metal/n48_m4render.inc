@@ -7,7 +7,7 @@ static n48m4render_texture n48_m4_render_texture(N48Texture *texture) {
     return (n48m4render_texture){(uint64_t)(uintptr_t)(__bridge void *)[texture n48Base],texture.width,texture.height,texture.mipmapLevelCount,[texture n48Layers],[texture n48Samples],texture.pixelFormat,dimension,[texture n48IsView]};
 }
 static BOOL n48_m4_render_texture_valid(id texture,id device) {
-    return !texture || ([texture isKindOfClass:[N48Texture class]] && [texture device]==device && ([(N48Texture *)texture n48OwnMemory] || [(N48Texture *)texture n48IsIOS]) && n48_fmt([texture pixelFormat])!=NULL);
+    return !texture || ([texture isKindOfClass:[N48Texture class]] && [texture device]==device && ([(N48Texture *)texture n48OwnMemory] || [[(N48Texture *)texture n48Base] n48IsIOS]) && n48_fmt([texture pixelFormat])!=NULL);
 }
 API_AVAILABLE(macos(26.0))
 static MTLRenderPassDescriptor *n48_m4_render_pass(MTL4RenderPassDescriptor *input,id device,n48m4render_info *info,NSString **reason) {

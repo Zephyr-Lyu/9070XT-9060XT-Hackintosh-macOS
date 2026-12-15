@@ -632,7 +632,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
         if (v == 1) {
             static _Atomic uint64_t nCanon;
             for (N48Texture *t in _canon) {
-                if (!([t usage] & MTLTextureUsageShaderRead) || [t n48IsIOS]) continue;
+                if (!([t usage] & MTLTextureUsageShaderRead) || [[t n48Base] n48IsIOS]) continue;
                 const VkImageLayout l = [t layout];
                 if (l != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && l != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) continue;
                 n48_tex_to(_vk, t, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

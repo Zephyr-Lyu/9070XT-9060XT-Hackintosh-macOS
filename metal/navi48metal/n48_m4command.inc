@@ -393,7 +393,7 @@ static n48m4blit_xyz n48_m4_size(MTLSize s) { return (n48m4blit_xyz){s.width,s.h
     // stronger proof than object identity. Restrict this adapter to owned colour
     // images in the existing uncompressed format table, with known transfer usage.
     return [texture isKindOfClass:[N48Texture class]] && [texture device]==_record->_context->_device &&
-        ([(N48Texture *)texture n48OwnMemory] || [(N48Texture *)texture n48IsIOS]) && ![(N48Texture *)texture n48IsBC] && n48_fmt([texture pixelFormat])!=NULL;
+        ([(N48Texture *)texture n48OwnMemory] || [[(N48Texture *)texture n48Base] n48IsIOS]) && ![(N48Texture *)texture n48IsBC] && n48_fmt([texture pixelFormat])!=NULL;
 }
 - (void)n48Append:(void (^)(N48CommandBuffer *,id<MTLBlitCommandEncoder>))block selector:(SEL)selector {
     [self n48Append:block stage:MTLStageBlit selector:selector];

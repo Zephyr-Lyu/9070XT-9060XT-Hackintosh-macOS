@@ -189,7 +189,7 @@ static VkResult n48io_wait_gpu(void) {
 - (void)loadTexture:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level size:(MTLSize)z sourceBytesPerRow:(NSUInteger)row sourceBytesPerImage:(NSUInteger)image destinationOrigin:(MTLOrigin)origin sourceHandle:(id<MTLIOFileHandle>)h sourceHandleOffset:(NSUInteger)o {
     N48Texture *t=(id)texture; uint64_t span=0; BOOL valid=[(id)t isKindOfClass:[N48Texture class]] && [t device]==queue->dev;
     if(valid) {
-        valid=level<[t mipmapLevelCount] && level<64 && slice<[t n48Layers] && [t n48Samples]==1 && [t n48CopyAspect] && ![t n48IsIOS];
+        valid=level<[t mipmapLevelCount] && level<64 && slice<[t n48Layers] && [t n48Samples]==1 && [t n48CopyAspect] && ![[t n48Base] n48IsIOS];
         if(valid)valid=n48io_range(MAX((NSUInteger)1,t.width>>level),origin.x,z.width) && n48io_range(MAX((NSUInteger)1,t.height>>level),origin.y,z.height) && n48io_range(MAX((NSUInteger)1,t.depth>>level),origin.z,z.depth);
         if(valid && [t n48IsBC]) {
             n48bc_pitch p; const uint64_t dims[3]={MAX((NSUInteger)1,t.width>>level),MAX((NSUInteger)1,t.height>>level),MAX((NSUInteger)1,t.depth>>level)}, org[3]={origin.x,origin.y,origin.z}, sz[3]={z.width,z.height,z.depth};

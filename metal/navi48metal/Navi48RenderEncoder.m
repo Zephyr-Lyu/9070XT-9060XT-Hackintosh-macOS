@@ -295,7 +295,29 @@ N48_DNR(N48RenderEncoder)
             .extent = { (uint32_t)MAX((NSUInteger)1, src.width >> _slvl[i]), (uint32_t)MAX((NSUInteger)1, src.height >> _slvl[i]), 1 } };
         rg.srcSubresource.mipLevel += [src n48ViewLevel]; rg.srcSubresource.baseArrayLayer += [src n48ViewSlice];
         rg.dstSubresource.mipLevel += [dst n48ViewLevel]; rg.dstSubresource.baseArrayLayer += [dst n48ViewSlice];
-        vkCmdResolveImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [dst vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+        if ([[dst n48Base] n48IOSLinear]) {
+            // RADV forces radv_compute_resolve_image (STORAGE_IMAGE store) whenever dst is VK_IMAGE_TILING_LINEAR,
+            // which drops writes when the linear IOSurface image lacks VK_IMAGE_USAGE_STORAGE_BIT or uses sRGB.
+            // Resolve into a pooled 1x OPTIMAL staging image (radv_gfx_resolve_image) and copy to the linear IOSurface.
+            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:[src pixelFormat] width:rg.extent.width height:rg.extent.height mipmapped:NO];
+            td.storageMode = MTLStorageModePrivate; td.usage = MTLTextureUsageRenderTarget;
+            NSError *re = nil;
+            N48Texture *stg = [[N48Texture alloc] initWithDevice:_devU descriptor:td error:&re];
+            if (!stg) { [_cb n48Fail:[NSString stringWithFormat:@"attachment %u: linear IOSurface resolve staging failed (%@)", i, re.localizedDescription]]; continue; }
+            [_cb n48Retain:stg];
+            VkImageMemoryBarrier sb0 = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = [stg vkImage], .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &sb0);
+            [stg setLayout:VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL];
+            VkImageResolve rg0 = { .srcSubresource = rg.srcSubresource, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = rg.extent };
+            vkCmdResolveImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [stg vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg0);
+            n48_tex_to(cmd, stg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkImageCopy icp = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstSubresource = rg.dstSubresource, .extent = rg.extent };
+            vkCmdCopyImage(cmd, [stg vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [dst vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &icp);
+        } else {
+            vkCmdResolveImage(cmd, [src vkImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, [dst vkImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+        }
         N48LOGR("render pass: attachment %u (%lu samples) resolved into texture %p level %u slice %u", i, (unsigned long)[src n48Samples], (__bridge void *)dst, rg.dstSubresource.mipLevel, rg.dstSubresource.baseArrayLayer);
     }
 }
@@ -664,7 +686,7 @@ N48_ENCODER_NOOPS
             N48Texture *src = nil;   // the first IOSurface texture this draw samples in the fragment stage
             const N48PB *pbf = [_pso pbF]; uint32_t npf = [_pso npbF];
             for (uint32_t i = 0; i < npf && !src; i++) if (pbf[i].type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && pbf[i].binding >= 32 && pbf[i].binding < 160)
-                for (uint32_t k = 0; k < pbf[i].count && !src; k++) { uint32_t ix = pbf[i].binding - 32 + k; N48Texture *tt = ix < 128 ? _sf.tex[ix] : nil; if (tt && [tt n48IsIOS]) src = tt; }
+                for (uint32_t k = 0; k < pbf[i].count && !src; k++) { uint32_t ix = pbf[i].binding - 32 + k; N48Texture *tt = ix < 128 ? _sf.tex[ix] : nil; if (tt && [[tt n48Base] n48IsIOS]) src = [tt n48Base]; }
             uint32_t bits = n48df_draw_bits([_pso n48FName]);
             n48df_rect_t rc = n48df_draw_rect(_vp.originX, _vp.originY, _vp.width, _vp.height, (int64_t)_sr.x, (int64_t)_sr.y, (int64_t)_sr.width, (int64_t)_sr.height, _w, _h);
             for (uint32_t i = 0; i < _na; i++) if ([_tex[i] n48IsDisp]) {
