@@ -239,9 +239,9 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
 
-    struct stat dst;
-    if (lstat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) || S_ISLNK(dst.st_mode) || dst.st_uid != geteuid()) {
-        fprintf(stderr, "error: --dir '%s' is not an accessible directory owned by current user\n", dir);
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
+        fprintf(stderr, "error: --dir '%s' is not an accessible non-symlink directory owned by current user\n", dir);
         goto cleanup;
     }
 
@@ -279,14 +279,14 @@ int main(int argc, char **argv) {
 
     char err[512]; err[0] = 0;
     uint64_t pubGen = 0;
-    const int rc = n48x_reverify_one_real_verified(dir, sha, name, stage, air, airLen, ld, nld, nld > 0 ? 1 : 0,
+    const int rc = n48x_reverify_one_real_verified(canonDir, sha, name, stage, air, airLen, ld, nld, nld > 0 ? 1 : 0,
                                                    sampleCount, sampleCountExplicit,
                                                    N48X_GPUC_BASE, reader, dylib,
                                                    osVersion, expectedDirKey, verifyDirKey,
                                                    spirvVal, &pubGen, err, sizeof err);
 
     char crashP[N48X_PATH_MAX];
-    const int crashExists = n48x_file_path(crashP, sizeof crashP, dir, sha, N48X_EXT_CRASH) && n48x_exists(crashP);
+    const int crashExists = n48x_file_path(crashP, sizeof crashP, canonDir, sha, N48X_EXT_CRASH) && n48x_exists(crashP);
 
     if (rc != N48X_OK) {
         fprintf(stderr, "FAIL sha=%s code=%d quarantine=%s reason=%s\n",
@@ -296,7 +296,7 @@ int main(int argc, char **argv) {
     }
 
     n48x_cache_pair_t pair; char rwhy[256] = "";
-    const int rrc = n48x_user_cache_read_pair_timed(dir, sha, -1, &pair, rwhy, sizeof rwhy);
+    const int rrc = n48x_user_cache_read_pair_timed(canonDir, sha, -1, &pair, rwhy, sizeof rwhy);
     if (rrc != N48X_READ_OK) {
         fprintf(stderr, "FAIL sha=%s code=%d quarantine=%s reason=post-publish readback failed: %s\n",
                 sha, rrc, crashExists ? "preserved" : "absent", rwhy[0] ? rwhy : "unreadable");

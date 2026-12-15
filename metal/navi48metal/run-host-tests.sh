@@ -167,6 +167,25 @@ EOF
       if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$real_sha.crash" ] || [ -f "$work/1111111111111111/$real_sha.pub" ]; then
         printf 'FAIL        n48-reverify-one.c (dir key mismatch did not fail)\n'; fail=$((fail + 1)); return 0
       fi
+      # 3c-2. Path-canonicalization bypasses under com.navi48.xlate-v2/1111111111111111 (absolute, relative ./<ver>, '.', trailing '/.', parent symlink, symlink leaf + '/.') MUST ALL fail and preserve quarantine!
+      mkdir -p "$work/com.navi48.xlate-v2/1111111111111111"
+      ln -s "$work/com.navi48.xlate-v2" "$work/alias-parent"
+      ln -s "$work/1111111111111111" "$work/sym-leaf"
+      printf 'stopped automatic retries after 3 unexplained terminations under this key\n' > "$work/com.navi48.xlate-v2/1111111111111111/$real_sha.crash"
+      for mode in abs rel dot traildot alias symdot; do
+        rc=0
+        case "$mode" in
+          abs)      "$cli" --dir "$work/com.navi48.xlate-v2/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$? ;;
+          rel)      (cd "$work/com.navi48.xlate-v2" && "$cli" --dir "./1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0) >> "$log" 2>&1 || rc=$? ;;
+          dot)      (cd "$work/com.navi48.xlate-v2/1111111111111111" && "$cli" --dir "." --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0) >> "$log" 2>&1 || rc=$? ;;
+          traildot) "$cli" --dir "$work/com.navi48.xlate-v2/1111111111111111/." --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$? ;;
+          alias)    "$cli" --dir "$work/alias-parent/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$? ;;
+          symdot)   "$cli" --dir "$work/sym-leaf/." --sha "$real_sha" --air "$work/ok.air" --name test_add --stage kernel --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$? ;;
+        esac
+        if [ "$rc" = 0 ] || [ ! -f "$work/com.navi48.xlate-v2/1111111111111111/$real_sha.crash" ] || [ -f "$work/com.navi48.xlate-v2/1111111111111111/$real_sha.pub" ] || [ -f "$work/1111111111111111/$real_sha.pub" ]; then
+          printf 'FAIL        n48-reverify-one.c (path-canonicalization bypass mode=%s rc=%s)\n' "$mode" "$rc"; fail=$((fail + 1)); return 0
+        fi
+      done
       # 3d. Stage mismatch with matching --sha MUST preserve quarantine!
       rc=0
       "$cli" --dir "$work/1111111111111111" --sha "$real_sha" --air "$work/ok.air" --name test_add --stage vertex \

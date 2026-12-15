@@ -24,15 +24,19 @@ int main(int argc, char **argv) {
     rc = n48x_translate_job_x(&dp, d, key, "fs", entry, na, ld, 1, err, sizeof err);
     CHECK("the entry WITH its dependency translates", rc == N48X_OK);
     if (rc != N48X_OK) printf("     refusal: %s\n", err);
-    char p[1100]; size_t sl = 0; uint8_t *spv = NULL;
-    if (rc == N48X_OK && n48x_file_path(p, sizeof p, d, key, N48X_EXT_SPV)) spv = slurp(p, &sl);
+    n48x_cache_pair_t pair; memset(&pair, 0, sizeof pair); char rwhy[256] = "";
+    const int rrc = (rc == N48X_OK) ? n48x_user_cache_read_pair(d, key, &pair, rwhy, sizeof rwhy) : N48X_READ_MISS;
+    const uint8_t *spv = (rrc == N48X_READ_OK) ? pair.spv : NULL;
+    const size_t sl = (rrc == N48X_READ_OK) ? pair.spvLen : 0;
     CHECK("the SPIR-V is a module", spv && sl >= 20 && spv[0] == 3 && spv[1] == 2 && spv[2] == 0x23 && spv[3] == 7);
     int fmul = 0, fadd = 0;   // OpFMul = 133, OpFAdd = 129: the dependency computes c * 0.5 + 0.25
-    for (size_t pw = 5; spv && pw < sl / 4;) { uint32_t w = ((uint32_t *)spv)[pw]; uint32_t op = w & 0xffff, wc = w >> 16; if (!wc) break; if (op == 133) fmul++; if (op == 129) fadd++; pw += wc; }
+    for (size_t pw = 5; spv && pw < sl / 4;) { uint32_t w; memcpy(&w, spv + 4 * pw, 4); uint32_t op = w & 0xffff, wc = w >> 16; if (!wc) break; if (op == 133) fmul++; if (op == 129) fadd++; pw += wc; }
     CHECK("the dependency's arithmetic (OpFMul and OpFAdd) is in the fragment shader", fmul >= 1 && fadd >= 1);
     sha2[0] = 0; (void)sha2;
-    char meta[1100]; size_t ml = 0; uint8_t *mj = NULL; if (n48x_file_path(meta, sizeof meta, d, key, N48X_EXT_META)) mj = slurp(meta, &ml);
+    const uint8_t *mj = (rrc == N48X_READ_OK) ? pair.meta : NULL;
+    const size_t ml = (rrc == N48X_READ_OK) ? pair.metaLen : 0;
     CHECK("the reflection names a Fragment stage", mj && ml > 2 && memmem(mj, ml, "Fragment", 8) != NULL);
+    n48x_cache_pair_free(&pair);
     rc = n48x_translate_job_x(&dp, d, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "shade", dep, nd, NULL, 0, err, sizeof err);
     CHECK("the dependency's own bitcode is not a stage and is refused", rc == N48X_E_REFUSED);
     char junk[600]; snprintf(junk, sizeof junk, "%s", d);

@@ -22,6 +22,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -291,28 +292,107 @@ static inline int n48x_mkdir_checked(const char *path) {
     if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode) || st.st_uid != geteuid()) return -1;
     return 0;
 }
+// Canonicalizes an existing, non-symlink, euid-owned directory path into canonOut.
+// Strips trailing '/' and '/.' BEFORE leaf lstat so a symlinked leaf with trailing '/' or '/.'
+// is rejected as S_ISLNK, while real directories accessed via relative paths, trailing '/.',
+// '..', or symlinked parents resolve to their canonical path and match (st_dev, st_ino).
+static inline int n48x_canonical_dir(const char *dir, char canonOut[N48X_PATH_MAX]) {
+    if (canonOut) canonOut[0] = 0;
+    if (!dir || !dir[0] || n48xm_is(dir)) { errno = EINVAL; return 0; }
+    const size_t rawLen = strlen(dir);
+    if (rawLen >= N48X_PATH_MAX) { errno = ENAMETOOLONG; return 0; }
+    char leafCheck[N48X_PATH_MAX];
+    memcpy(leafCheck, dir, rawLen + 1);
+    size_t len = rawLen;
+    for (;;) {
+        while (len > 1 && leafCheck[len - 1] == '/') len--;
+        if (len > 2 && leafCheck[len - 2] == '/' && leafCheck[len - 1] == '.') {
+            len -= 2;
+            continue;
+        }
+        break;
+    }
+    leafCheck[len] = 0;
+    struct stat orig;
+    if (lstat(leafCheck, &orig) != 0) return 0;
+    if (!S_ISDIR(orig.st_mode) || S_ISLNK(orig.st_mode) || orig.st_uid != geteuid()) {
+        errno = S_ISLNK(orig.st_mode) ? ELOOP : (!S_ISDIR(orig.st_mode) ? ENOTDIR : EACCES);
+        return 0;
+    }
+    char rp[PATH_MAX];
+    if (!realpath(leafCheck, rp)) return 0;
+    const size_t rlen = strlen(rp);
+    if (rlen == 0 || rlen >= N48X_PATH_MAX) { errno = ENAMETOOLONG; return 0; }
+    struct stat cst;
+    if (lstat(rp, &cst) != 0 || !S_ISDIR(cst.st_mode) || S_ISLNK(cst.st_mode) ||
+        cst.st_uid != geteuid() || cst.st_dev != orig.st_dev || cst.st_ino != orig.st_ino) {
+        errno = EACCES;
+        return 0;
+    }
+    if (canonOut) memcpy(canonOut, rp, rlen + 1);
+    return 1;
+}
+static inline int n48x_split_canonical_ver_path(const char *canon, char parentOut[N48X_PATH_MAX], char verOut[17]) {
+    if (parentOut) parentOut[0] = 0;
+    if (verOut) verOut[0] = 0;
+    if (!canon || canon[0] != '/') return 0;
+    size_t len = strlen(canon);
+    while (len > 1 && canon[len - 1] == '/') len--;
+    if (len >= N48X_PATH_MAX) return 0;
+    const char *sl = NULL;
+    for (size_t i = len; i > 0; i--) { if (canon[i - 1] == '/') { sl = canon + (i - 1); break; } }
+    if (!sl || sl == canon) return 0;
+    const size_t vlen = (size_t)((canon + len) - (sl + 1));
+    if (vlen != 16) return 0;
+    char vbuf[17]; memcpy(vbuf, sl + 1, 16); vbuf[16] = 0;
+    if (!n48x_key_ok(vbuf)) return 0;
+    const size_t plen = (size_t)(sl - canon);
+    if (plen == 0 || plen >= N48X_PATH_MAX) return 0;
+    char pbuf[N48X_PATH_MAX]; memcpy(pbuf, canon, plen); pbuf[plen] = 0;
+    if (!strcmp(pbuf, "/") || !strcmp(pbuf, "/tmp") || !strcmp(pbuf, "/private/tmp")) return 0;
+    struct stat pst;
+    if (lstat(pbuf, &pst) != 0 || !S_ISDIR(pst.st_mode) || S_ISLNK(pst.st_mode) || pst.st_uid != geteuid()) return 0;
+    if (parentOut) memcpy(parentOut, pbuf, plen + 1);
+    if (verOut) memcpy(verOut, vbuf, 17);
+    return 1;
+}
 // Splits "<parent>/<16-hex-ver>" when parent is a real euid-owned directory (never "/", "/tmp", "/private/tmp").
+// Canonicalizes existing directories so relative paths ("./<ver>", "<ver>", "."), trailing "/.", "..", and
+// symlinked parents all resolve to their canonical parent and acquire Level-1 .ver-locks/<ver>.lock.
+// When dir does not exist yet (ENOENT, e.g. hot-deploy recovery recreating a pruned dir), canonicalizes its parent.
 static inline int n48x_split_ver_dir(const char *dir, char parentOut[N48X_PATH_MAX], char verOut[17]) {
     if (parentOut) parentOut[0] = 0;
     if (verOut) verOut[0] = 0;
     if (!dir || !dir[0] || n48xm_is(dir)) return 0;
+    char canon[N48X_PATH_MAX];
+    if (n48x_canonical_dir(dir, canon)) {
+        return n48x_split_canonical_ver_path(canon, parentOut, verOut);
+    }
+    if (errno != ENOENT) return 0;
     size_t len = strlen(dir);
     while (len > 1 && dir[len - 1] == '/') len--;
     if (len >= N48X_PATH_MAX) return 0;
     const char *sl = NULL;
     for (size_t i = len; i > 0; i--) { if (dir[i - 1] == '/') { sl = dir + (i - 1); break; } }
-    if (!sl || sl == dir) return 0;
-    const size_t vlen = (size_t)((dir + len) - (sl + 1));
+    const char *vstart = sl ? (sl + 1) : dir;
+    const size_t vlen = (size_t)((dir + len) - vstart);
     if (vlen != 16) return 0;
-    char vbuf[17]; memcpy(vbuf, sl + 1, 16); vbuf[16] = 0;
+    char vbuf[17]; memcpy(vbuf, vstart, 16); vbuf[16] = 0;
     if (!n48x_key_ok(vbuf)) return 0;
-    const size_t plen = (size_t)(sl - dir);
-    if (plen == 0 || plen >= N48X_PATH_MAX) return 0;
-    char pbuf[N48X_PATH_MAX]; memcpy(pbuf, dir, plen); pbuf[plen] = 0;
-    if (!strcmp(pbuf, "/") || !strcmp(pbuf, "/tmp") || !strcmp(pbuf, "/private/tmp")) return 0;
-    struct stat pst;
-    if (lstat(pbuf, &pst) != 0 || !S_ISDIR(pst.st_mode) || S_ISLNK(pst.st_mode) || pst.st_uid != geteuid()) return 0;
-    if (parentOut) memcpy(parentOut, pbuf, plen + 1);
+    char rawPar[N48X_PATH_MAX];
+    if (!sl) {
+        rawPar[0] = '.'; rawPar[1] = 0;
+    } else if (sl == dir) {
+        return 0;
+    } else {
+        const size_t plen = (size_t)(sl - dir);
+        if (plen == 0 || plen >= N48X_PATH_MAX) return 0;
+        memcpy(rawPar, dir, plen); rawPar[plen] = 0;
+    }
+    char canonPar[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(rawPar, canonPar)) return 0;
+    if (!strcmp(canonPar, "/") || !strcmp(canonPar, "/tmp") || !strcmp(canonPar, "/private/tmp")) return 0;
+    if (parentOut) snprintf(parentOut, N48X_PATH_MAX, "%s", canonPar);
     if (verOut) memcpy(verOut, vbuf, 17);
     return 1;
 }
@@ -766,18 +846,29 @@ static inline int n48x_klock_untrack(int key_fd) {
 // Two-level lock acquisition (STRICT lock order: Level 1 <parent>/.ver-locks/<ver>.lock LOCK_SH -> Level 2 <dir>/<sha>.lock LOCK_EX/LOCK_SH).
 // Includes fstat(fd) vs lstat(path) + st_nlink > 0 inode-identity verification loop so an unlinked lock file is never silently treated as live.
 static inline int n48x_key_lock_mode(const char *dir, const char *sha, int shared, int timeoutMs) {
+    char canonDir[N48X_PATH_MAX];
+    const char *useDir = dir;
+    int haveCanon = 0;
+    if (n48x_canonical_dir(dir, canonDir)) {
+        useDir = canonDir;
+        haveCanon = 1;
+    } else if (errno != ENOENT) {
+        return -1;
+    }
     char lp[N48X_PATH_MAX];
-    if (!n48x_file_path(lp, sizeof lp, dir, sha, N48X_EXT_LOCK)) { errno = EINVAL; return -1; }
+    if (!n48x_file_path(lp, sizeof lp, useDir, sha, N48X_EXT_LOCK)) { errno = EINVAL; return -1; }
     n48x_ensure_hooks();
     int ver_fd = -1;
     char vpar[N48X_PATH_MAX], vkey[17];
-    if (n48x_split_ver_dir(dir, vpar, vkey)) {
+    const int hasVer = haveCanon ? n48x_split_canonical_ver_path(canonDir, vpar, vkey)
+                                 : n48x_split_ver_dir(useDir, vpar, vkey);
+    if (hasVer) {
         ver_fd = n48x_ver_lock_acquire(vpar, vkey, 0, timeoutMs);
         if (ver_fd < 0) return -1;
     }
     for (int attempt = 0; attempt < 32; attempt++) {
         int fd = open(lp, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0 && errno == ENOENT && n48x_mkdir_checked(dir) == 0)
+        if (fd < 0 && errno == ENOENT && n48x_mkdir_checked(useDir) == 0)
             fd = open(lp, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
         if (fd < 0) {
             const int e = errno;
@@ -3150,16 +3241,23 @@ static inline int n48x_verify_dir_key(const char *dir, const char *xlPath, const
                                       int forceVerify, char computedKeyOut[17], char *why, size_t whyn) {
     if (computedKeyOut) computedKeyOut[0] = 0;
     if (why && whyn) why[0] = 0;
-    char rawPar[N48X_PATH_MAX], vpar[N48X_PATH_MAX], vkey[17];
-    const int hasPar = n48x_extract_parent_dir(dir, rawPar);
-    const int splitOk = n48x_split_ver_dir(dir, vpar, vkey);
-    const int autoVerify = hasPar && n48x_parent_is_cache_root(rawPar);
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
+        if (why && whyn) snprintf(why, whyn, "cache directory '%s' is not an accessible non-symlink directory owned by current user", dir ? dir : "");
+        return N48X_E_IO;
+    }
+    char canonPar[N48X_PATH_MAX], rawPar[N48X_PATH_MAX], vpar[N48X_PATH_MAX], vkey[17];
+    const int hasCanonPar = n48x_extract_parent_dir(canonDir, canonPar);
+    const int hasRawPar = n48x_extract_parent_dir(dir, rawPar);
+    const int splitOk = n48x_split_canonical_ver_path(canonDir, vpar, vkey);
+    const int autoVerify = (hasCanonPar && n48x_parent_is_cache_root(canonPar)) ||
+                           (hasRawPar && n48x_parent_is_cache_root(rawPar));
     const int mustVerify = forceVerify || autoVerify ||
                            (osVersionOverride && osVersionOverride[0]) ||
                            (expectedDirKeyOpt && expectedDirKeyOpt[0]);
     if (!mustVerify) return N48X_OK;
     if (!splitOk) {
-        if (why && whyn) snprintf(why, whyn, "cache directory '%s' does not end in a valid 16-hex version key", dir ? dir : "");
+        if (why && whyn) snprintf(why, whyn, "cache directory '%s' does not end in a valid 16-hex version key", canonDir);
         return N48X_E_REFUSED;
     }
     char expected[17];
@@ -3197,8 +3295,8 @@ static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, 
     if (!dp || !dp->air_to_text || !dp->translate || !dp->free_text || !dp->release) return N48X_E_UNAVAILABLE;
     if (!n48x_air_size_ok(airLen) || !air) { n48x_set_err(err, errn, "bitcode size outside 4 bytes .. 4 MiB%s", ""); return N48X_E_CAP; }
     if (!n48x_sha_ok(sha) || !dir || !dir[0] || n48xm_is(dir)) { n48x_set_err(err, errn, "bad sha or directory%s", ""); return N48X_E_IO; }
-    struct stat dst;
-    if (lstat(dir, &dst) != 0 || !S_ISDIR(dst.st_mode) || S_ISLNK(dst.st_mode) || dst.st_uid != geteuid()) {
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
         n48x_set_err(err, errn, "cache directory unavailable%s", "");
         return N48X_E_IO;
     }
@@ -3206,7 +3304,7 @@ static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, 
 
     int targetVerFd = -1;
     char vpar[N48X_PATH_MAX], vkey[17];
-    if (n48x_split_ver_dir(dir, vpar, vkey)) {
+    if (n48x_split_canonical_ver_path(canonDir, vpar, vkey)) {
         targetVerFd = n48x_ver_lock_sh(vpar, vkey);
         if (targetVerFd < 0) {
             n48x_set_err(err, errn, "cannot lock target cache version directory%s", "");
@@ -3217,14 +3315,14 @@ static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, 
     // Snapshot currently published generation under LOCK_SH so an older reverify can never overwrite a newer published generation.
     uint64_t baseGen = 0;
     {
-        const int rlock = n48x_key_lock_sh(dir, sha);
+        const int rlock = n48x_key_lock_sh(canonDir, sha);
         if (rlock < 0) {
             n48x_ver_unlock(targetVerFd);
             n48x_set_err(err, errn, "cannot lock target shader key%s", "");
             return N48X_E_IO;
         }
         char pubP[N48X_PATH_MAX]; n48x_pub_t curPub;
-        if (n48x_file_path(pubP, sizeof pubP, dir, sha, N48X_EXT_PUB) && n48x_parse_pub_file(pubP, &curPub, NULL) == 1)
+        if (n48x_file_path(pubP, sizeof pubP, canonDir, sha, N48X_EXT_PUB) && n48x_parse_pub_file(pubP, &curPub, NULL) == 1)
             baseGen = curPub.gen;
         n48x_key_unlock(rlock);
     }
@@ -3280,16 +3378,16 @@ static inline int n48x_reverify_one_stage(const n48x_deps *dp, const char *dir, 
     n48x_fire_rv_hook(N48X_RV_STAGE_PRE_PUBLISH);
 
     {
-        const int klock = n48x_key_lock(dir, sha);
+        const int klock = n48x_key_lock(canonDir, sha);
         if (klock < 0) { snprintf(why, sizeof why, "cannot lock target shader key"); rc = N48X_E_IO; goto out; }
         uint64_t pubGen = 0; int64_t pubDelta = 0;
-        rc = n48x_publish_pair_locked_ex(dir, sha, stPair.meta, stPair.metaLen, stPair.spv, stPair.spvLen,
+        rc = n48x_publish_pair_locked_ex(canonDir, sha, stPair.meta, stPair.metaLen, stPair.spv, stPair.spvLen,
                                          baseGen, /*checkBaseGen=*/1, /*liftQuarantine=*/1, /*fireRvHooks=*/1,
                                          &pubGen, &pubDelta, why, sizeof why);
         n48x_key_unlock(klock);
         if (rc == N48X_OK) {
             if (genOut) *genOut = pubGen;
-            (void)n48x_trim_maybe_delta(dir, N48X_CACHE_CAP, pubDelta);
+            (void)n48x_trim_maybe_delta(canonDir, N48X_CACHE_CAP, pubDelta);
         }
     }
 out:
@@ -3730,15 +3828,20 @@ static inline int n48x_reverify_one_real_verified(const char *dir, const char *e
                                                   const char *gpucBase, const char *readerOverride, const char *xlPath,
                                                   const char *osVersionOverride, const char *expectedDirKey, int forceVerifyDirKey,
                                                   const char *spirvValPath, uint64_t *genOut, char *err, size_t errn) {
+    char canonDir[N48X_PATH_MAX];
+    if (!n48x_canonical_dir(dir, canonDir)) {
+        n48x_set_err(err, errn, "cache directory unavailable%s", "");
+        return N48X_E_IO;
+    }
     char computed[65]; uint32_t effRsc = 0;
     int rc = n48x_verify_reverify_key(expectedSha, air, airLen, ld, nld, linkedMode, sampleCount, sampleCountExplicit,
                                       expectedStage, computed, &effRsc, err, errn);
     if (rc != N48X_OK) return rc;
-    rc = n48x_verify_dir_key(dir, xlPath, readerOverride, osVersionOverride, expectedDirKey, forceVerifyDirKey, NULL, err, errn);
+    rc = n48x_verify_dir_key(canonDir, xlPath, readerOverride, osVersionOverride, expectedDirKey, forceVerifyDirKey, NULL, err, errn);
     if (rc != N48X_OK) return rc;
     n48x_real r; n48x_deps dp; memset(&dp, 0, sizeof dp);
     if (n48x_real_open(&r, &dp, gpucBase ? gpucBase : N48X_GPUC_BASE, readerOverride, xlPath, err, errn) != 0) return N48X_E_UNAVAILABLE;
-    return n48x_reverify_one_stage(&dp, dir, computed, fname, expectedStage, air, airLen, ld, nld, effRsc, spirvValPath, genOut, err, errn);
+    return n48x_reverify_one_stage(&dp, canonDir, computed, fname, expectedStage, air, airLen, ld, nld, effRsc, spirvValPath, genOut, err, errn);
 }
 
 // ======================================================================================================================================================================

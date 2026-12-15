@@ -2021,6 +2021,91 @@ int main(int argc, char **argv) {
                   n48x_verify_dir_key(nonHexDir, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
                   n48x_verify_dir_key(goodDir, exe, NULL, "99Z999", NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
                   n48x_verify_dir_key(goodDir, "/nonexistent/libn48xlate.dylib", NULL, NULL, NULL, 1, NULL, err, sizeof err) == N48X_E_REFUSED);
+
+            // Path-canonicalization bypass regressions: trailing '/.', '..', relative './<ver>'/'<ver>'/'.', parent symlinks, and symlinked leaf + '/.'
+            char badDot[1200], goodDot[1200], badDotDot[1200], aliasPar[1100], aliasBad[1200], aliasGood[1200], aliasNonHex[1200];
+            char symLeaf[1100], symLeafSlash[1120], symLeafDot[1120];
+            char vp[N48X_PATH_MAX], vk[17], canonV2[N48X_PATH_MAX];
+            snprintf(badDot, sizeof badDot, "%s/.", badDir);
+            snprintf(goodDot, sizeof goodDot, "%s/.", goodDir);
+            snprintf(badDotDot, sizeof badDotDot, "%s/../1111111111111111", goodDir);
+            snprintf(aliasPar, sizeof aliasPar, "%s/alias-parent", kd);
+            snprintf(aliasBad, sizeof aliasBad, "%s/1111111111111111", aliasPar);
+            snprintf(aliasGood, sizeof aliasGood, "%s/%s", aliasPar, dirKey);
+            snprintf(aliasNonHex, sizeof aliasNonHex, "%s/nothex", aliasPar);
+            snprintf(symLeaf, sizeof symLeaf, "%s/sym-leaf", kd);
+            snprintf(symLeafSlash, sizeof symLeafSlash, "%s/", symLeaf);
+            snprintf(symLeafDot, sizeof symLeafDot, "%s/.", symLeaf);
+            CHECK("T7.2 canonicalization fixtures setup",
+                  symlink(v2root, aliasPar) == 0 && symlink(goodDir, symLeaf) == 0 &&
+                  n48x_canonical_dir(v2root, canonV2) == 1);
+            CHECK("T7.2 trailing '/.' and '..' cannot bypass v2 dir-key auto-verification or split_ver_dir",
+                  n48x_verify_dir_key(badDot, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(badDotDot, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(goodDot, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_OK &&
+                  n48x_split_ver_dir(badDot, vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, "1111111111111111") == 0 &&
+                  n48x_split_ver_dir(goodDot, vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, dirKey) == 0);
+            CHECK("T7.2 symlinked parent alias cannot bypass v2 dir-key auto-verification or canonical Level-1 lock parent",
+                  n48x_verify_dir_key(aliasBad, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(aliasNonHex, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                  n48x_verify_dir_key(aliasGood, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_OK &&
+                  n48x_split_ver_dir(aliasBad, vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, "1111111111111111") == 0 &&
+                  n48x_split_ver_dir(aliasGood, vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, dirKey) == 0);
+            CHECK("T7.2 symlinked leaf (bare, trailing '/', or trailing '/.') is rejected by canonical_dir, verify_dir_key, and key_lock",
+                  n48x_canonical_dir(symLeaf, vp) == 0 && n48x_canonical_dir(symLeafSlash, vp) == 0 && n48x_canonical_dir(symLeafDot, vp) == 0 &&
+                  n48x_verify_dir_key(symLeaf, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_IO &&
+                  n48x_verify_dir_key(symLeafDot, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_IO &&
+                  n48x_key_lock(symLeafDot, sha1) < 0);
+
+            char origCwd[PATH_MAX];
+            int relOk = 0;
+            if (getcwd(origCwd, sizeof origCwd) != NULL && chdir(v2root) == 0) {
+                char relGood[64]; snprintf(relGood, sizeof relGood, "./%s", dirKey);
+                int r1 = (n48x_verify_dir_key("./1111111111111111", exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED);
+                int r2 = (n48x_verify_dir_key("1111111111111111", exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED);
+                int r3 = (n48x_verify_dir_key(relGood, exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_OK);
+                int r4 = (n48x_split_ver_dir("./1111111111111111", vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, "1111111111111111") == 0);
+                int r5 = (n48x_split_ver_dir("1111111111111111", vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, "1111111111111111") == 0);
+                int r6 = 0;
+                if (chdir(badDir) == 0) {
+                    r6 = (n48x_verify_dir_key(".", exe, NULL, NULL, NULL, 0, NULL, err, sizeof err) == N48X_E_REFUSED &&
+                          n48x_split_ver_dir(".", vp, vk) == 1 && strcmp(vp, canonV2) == 0 && strcmp(vk, "1111111111111111") == 0);
+                }
+                (void)chdir(origCwd);
+                relOk = r1 && r2 && r3 && r4 && r5 && r6;
+            }
+            CHECK("T7.2 relative './<ver>', bare '<ver>', and '.' cannot bypass v2 dir-key auto-verification or split_ver_dir", relOk);
+
+            // Prove Level-1 .ver-locks/<ver>.lock is STILL enforced for trailing '/.', parent symlink, and relative './<ver>'!
+            int lp1[2], lp2[2];
+            CHECK("T7.2 ver-lock canonicalization pipes", pipe(lp1) == 0 && pipe(lp2) == 0);
+            pid_t vholder = fork();
+            if (vholder == 0) {
+                close(lp1[0]); close(lp2[1]);
+                int vex = n48x_ver_lock_ex_nb(canonV2, dirKey);
+                char ok = (vex >= 0) ? '1' : '0';
+                (void)write(lp1[1], &ok, 1); close(lp1[1]);
+                char stp = 0; (void)read(lp2[0], &stp, 1); close(lp2[0]);
+                n48x_ver_unlock(vex);
+                _exit(0);
+            }
+            close(lp1[1]); close(lp2[0]);
+            char vheld = '0'; (void)read(lp1[0], &vheld, 1); close(lp1[0]);
+            int blkDot = n48x_key_lock_timed(goodDot, sha1, 0, 20);
+            int blkAlias = n48x_key_lock_timed(aliasGood, sha1, 0, 20);
+            int blkRel = 99;
+            if (getcwd(origCwd, sizeof origCwd) != NULL && chdir(v2root) == 0) {
+                char relGood[64]; snprintf(relGood, sizeof relGood, "./%s", dirKey);
+                blkRel = n48x_key_lock_timed(relGood, sha1, 0, 20);
+                (void)chdir(origCwd);
+            }
+            (void)write(lp2[1], "x", 1); close(lp2[1]);
+            int vst = 0; waitpid(vholder, &vst, 0);
+            if (blkDot >= 0) n48x_key_unlock(blkDot);
+            if (blkAlias >= 0) n48x_key_unlock(blkAlias);
+            if (blkRel >= 0) n48x_key_unlock(blkRel);
+            CHECK("T7.2 Level-1 .ver-locks/<ver>.lock blocks trailing '/.', parent-symlink, and relative './<ver>' key locks",
+                  vheld == '1' && blkDot < 0 && blkAlias < 0 && blkRel < 0);
         }
 
         // Concurrent newer-gen publish race (STALE_GEN) through n48x_reverify_one_verified
