@@ -1,7 +1,7 @@
 // Host unit tests for framebuffer/rdna4fb/src/dpms.hpp & Navi48DpCoord.h
 // (active DIG DP_VID_STREAM_CNTL resolution, high-Hz DPMS admission, and kernel DP lock ABI).
 #include "dpms.hpp"
-#include "../../kernel/navi48-bringup/src/Navi48DpCoord.h"
+#include "../../../kernel/navi48-bringup/src/Navi48DpCoord.h"
 #include <cstdio>
 
 static int gChecks = 0, gFails = 0;
