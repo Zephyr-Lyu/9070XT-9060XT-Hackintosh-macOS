@@ -22,6 +22,20 @@
 #include <sys/mman.h>
 #include <stdatomic.h>
 #include <mach-o/dyld.h>
+#define N48S_NO_VULKAN_H
+typedef enum { VK_FORMAT_R8_UINT = 13, VK_FORMAT_R8G8_UINT = 20, VK_FORMAT_R8G8B8_UINT = 27, VK_FORMAT_R8G8B8A8_UINT = 41, VK_FORMAT_R16_UINT = 74,
+   VK_FORMAT_R16_SFLOAT = 76, VK_FORMAT_R16G16_UINT = 81, VK_FORMAT_R16G16_SFLOAT = 83, VK_FORMAT_R16G16B16_UINT = 88, VK_FORMAT_R16G16B16_SFLOAT = 90,
+   VK_FORMAT_R16G16B16A16_UINT = 95, VK_FORMAT_R16G16B16A16_SFLOAT = 97, VK_FORMAT_R32_UINT = 98, VK_FORMAT_R32_SFLOAT = 100, VK_FORMAT_R32G32_UINT = 101,
+   VK_FORMAT_R32G32_SFLOAT = 103, VK_FORMAT_R32G32B32_UINT = 104, VK_FORMAT_R32G32B32_SFLOAT = 106, VK_FORMAT_R32G32B32A32_UINT = 107,
+   VK_FORMAT_R32G32B32A32_SFLOAT = 109, VK_FORMAT_R64_SFLOAT = 112, VK_FORMAT_R64G64_SFLOAT = 115, VK_FORMAT_R64G64B64_SFLOAT = 118,
+   VK_FORMAT_R64G64B64A64_SFLOAT = 121 } VkFormat;
+typedef enum { VK_DESCRIPTOR_TYPE_SAMPLER = 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER = 1, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE = 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE = 3,
+   VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER = 4, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER = 5, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7,
+   VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT = 10, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR = 1000150000 } VkDescriptorType;
+typedef enum { VK_VERTEX_INPUT_RATE_VERTEX = 0 } VkVertexInputRate;
+typedef struct { uint32_t location, binding; VkFormat format; uint32_t offset; } VkVertexInputAttributeDescription;
+typedef struct { uint32_t binding, stride; VkVertexInputRate inputRate; } VkVertexInputBindingDescription;
+#include "n48_spvrefl.h"
 #include "n48_xlate.h"
 #include "n48_hotswap.h"
 #include "n48_test_source.h"
@@ -62,7 +76,7 @@ static const char SHA_D[] = "ddddddddddddddddddddddddddddddddddddddddddddddddddd
 static const char SHA_E[] = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 static const char SHA_F[] = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
 
-// A minimal Vulkan 1.2 GLCompute SPIR-V module that passes both n48_spv_valid and SPIRV-Tools `spirv-val --target-env vulkan1.2`.
+// Minimal Vulkan 1.2 SPIR-V modules (Compute, Vertex, Fragment — Gen 1 & Gen 2) passing both n48_spv_valid and `spirv-val --target-env vulkan1.2`.
 static const uint32_t VK12_VALID_SPV[] = {
     0x07230203u, 0x00010500u, 0u, 5u, 0u,
     (2u << 16) | 17u, 1u,                           // OpCapability Shader
@@ -76,12 +90,77 @@ static const uint32_t VK12_VALID_SPV[] = {
     (1u << 16) | 253u,                              // OpReturn
     (1u << 16) | 56u,                               // OpFunctionEnd
 };
+static const uint32_t VK12_VALID_SPV_CS2[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,
+    (3u << 16) | 14u, 0u, 1u,
+    (5u << 16) | 15u, 5u, 4u, 0x6e69616du, 0u,
+    (6u << 16) | 16u, 4u, 17u, 8u, 8u, 1u,          // OpExecutionMode %4 LocalSize 8 8 1 (Gen 2)
+    (2u << 16) | 19u, 2u,
+    (3u << 16) | 33u, 3u, 2u,
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,
+    (2u << 16) | 248u, 1u,
+    (1u << 16) | 253u,
+    (1u << 16) | 56u,
+};
+static const uint32_t VK12_VALID_SPV_VS1[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,
+    (3u << 16) | 14u, 0u, 1u,
+    (5u << 16) | 15u, 0u, 4u, 0x675f7376u, 0x00000031u,   // OpEntryPoint Vertex %4 "vs_g1"
+    (2u << 16) | 19u, 2u,
+    (3u << 16) | 33u, 3u, 2u,
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,
+    (2u << 16) | 248u, 1u,
+    (1u << 16) | 253u,
+    (1u << 16) | 56u,
+};
+static const uint32_t VK12_VALID_SPV_VS2[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,
+    (3u << 16) | 14u, 0u, 1u,
+    (5u << 16) | 15u, 0u, 4u, 0x675f7376u, 0x00000032u,   // OpEntryPoint Vertex %4 "vs_g2"
+    (2u << 16) | 19u, 2u,
+    (3u << 16) | 33u, 3u, 2u,
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,
+    (2u << 16) | 248u, 1u,
+    (1u << 16) | 253u,
+    (1u << 16) | 56u,
+};
+static const uint32_t VK12_VALID_SPV_FS1[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,
+    (3u << 16) | 14u, 0u, 1u,
+    (5u << 16) | 15u, 4u, 4u, 0x675f7366u, 0x00000031u,   // OpEntryPoint Fragment %4 "fs_g1"
+    (3u << 16) | 16u, 4u, 7u,                             // OpExecutionMode %4 OriginUpperLeft
+    (2u << 16) | 19u, 2u,
+    (3u << 16) | 33u, 3u, 2u,
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,
+    (2u << 16) | 248u, 1u,
+    (1u << 16) | 253u,
+    (1u << 16) | 56u,
+};
+static const uint32_t VK12_VALID_SPV_FS2[] = {
+    0x07230203u, 0x00010500u, 0u, 5u, 0u,
+    (2u << 16) | 17u, 1u,
+    (3u << 16) | 14u, 0u, 1u,
+    (5u << 16) | 15u, 4u, 4u, 0x675f7366u, 0x00000032u,   // OpEntryPoint Fragment %4 "fs_g2"
+    (3u << 16) | 16u, 4u, 7u,                             // OpExecutionMode %4 OriginUpperLeft
+    (2u << 16) | 19u, 2u,
+    (3u << 16) | 33u, 3u, 2u,
+    (5u << 16) | 54u, 2u, 4u, 0u, 3u,
+    (2u << 16) | 248u, 1u,
+    (1u << 16) | 253u,
+    (1u << 16) | 56u,
+};
 
 // ---- fake dependencies ----
 static struct {
     int airCalls, xlCalls, linkedCalls, relCalls, freeCalls;
     int readerFails, translateRc, bigText, bigSpv, badSpv, useVk12Spv, killInReader, delayMs, markerSeenInReader, markerSeenInXlate;
     const char *customMeta;
+    const uint32_t *customSpv;
+    size_t customSpvBytes;
     uint32_t lastRsc, maxNonZeroRsc;
     char lastAirHead[24], lastDepSym[32], lastDepLl[32];
     const char *dir, *sha; size_t stackSeen;
@@ -113,8 +192,8 @@ static int fk_xl(void *c, const char *ll, size_t llLen, const uint32_t *local, u
     (void)c; (void)ll; (void)llLen; (void)local; FK.xlCalls++;
     if (FK.dir && FK.sha) { char p[1100]; n48x_file_path(p, sizeof p, FK.dir, FK.sha, N48X_EXT_INFLIGHT); if (n48x_exists(p)) FK.markerSeenInXlate = 1; }
     if (FK.translateRc) { snprintf(e, en, "fake translator rc %d", FK.translateRc); return FK.translateRc; }
-    const uint32_t *srcSpv = FK.useVk12Spv ? VK12_VALID_SPV : FK_SPV;
-    const size_t srcBytes = FK.useVk12Spv ? sizeof VK12_VALID_SPV : sizeof FK_SPV;
+    const uint32_t *srcSpv = FK.customSpv ? FK.customSpv : (FK.useVk12Spv ? VK12_VALID_SPV : FK_SPV);
+    const size_t srcBytes = FK.customSpv ? FK.customSpvBytes : (FK.useVk12Spv ? sizeof VK12_VALID_SPV : sizeof FK_SPV);
     *sl = FK.bigSpv ? (size_t)N48X_MAX_SPV + 4 : srcBytes; *spv = calloc(1, *sl);
     memcpy(*spv, srcSpv, FK.badSpv ? 4 : srcBytes);   // badSpv: the magic and nothing else (the right size, no instructions)
     const char *m = FK.customMeta ? FK.customMeta : "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[1,1,1]}";
@@ -155,6 +234,97 @@ static void rv_pipe_hook(int stage, void *ctx) {
     const char ch = (char)('0' + stage);
     (void)write(h->pfd, &ch, 1);
     for (;;) pause();
+}
+typedef struct { const char *dir; const char *sha; const uint32_t *spv; size_t spvBytes; const char *meta; int triggered; } rv_race_pub_t;
+static void rv_race_publish_hook(int stage, void *ctx) {
+    rv_race_pub_t *r = (rv_race_pub_t *)ctx;
+    if (!r || stage != N48X_RV_STAGE_PRE_PUBLISH || r->triggered) return;
+    r->triggered = 1;
+    const int lk = n48x_key_lock(r->dir, r->sha);
+    if (lk >= 0) {
+        char why[128] = "";
+        (void)n48x_publish_pair_locked(r->dir, r->sha, (const uint8_t *)r->meta, strlen(r->meta),
+                                       (const uint8_t *)r->spv, r->spvBytes, 0, 0, 1, 0, NULL, why, sizeof why);
+        n48x_key_unlock(lk);
+    }
+}
+// Reads OpExecutionMode LocalSize x,y,z directly from a SPIR-V module (0 if absent).
+static int spv_read_local_size(const uint8_t *spv, size_t len, uint32_t xyz[3]) {
+    if (!spv || len < 20 || (len & 3u)) return 0;
+    const size_t nw = len / 4u; size_t i = 5;
+    while (i < nw) {
+        uint32_t w = 0; memcpy(&w, spv + 4 * i, 4);
+        const uint32_t op = w & 0xffffu, wc = w >> 16;
+        if (!wc || i + wc > nw) return 0;
+        if (op == 16u && wc >= 6u) {
+            uint32_t mode = 0; memcpy(&mode, spv + 4 * (i + 2), 4);
+            if (mode == 17u) {
+                memcpy(&xyz[0], spv + 4 * (i + 3), 4);
+                memcpy(&xyz[1], spv + 4 * (i + 4), 4);
+                memcpy(&xyz[2], spv + 4 * (i + 5), 4);
+                return 1;
+            }
+        }
+        i += wc;
+    }
+    return 0;
+}
+// Real Render stage reader path: atomic user-cache pair read + SPIR-V reflection (stage 0=Vertex, 1=Fragment) + entry_point cross-gen consistency check.
+static int read_render_stage_strict(const char *dir, const char *sha, int stage, uint64_t *genOut, char epOut[64]) {
+    if (genOut) *genOut = 0;
+    if (epOut) epOut[0] = 0;
+    n48x_cache_pair_t pair; char why[256] = "";
+    const int rrc = n48x_user_cache_read_pair(dir, sha, &pair, why, sizeof why);
+    if (rrc != N48X_READ_OK) return rrc;
+    N48sMod m; memset(&m, 0, sizeof m);
+    N48sRefl *r = (N48sRefl *)calloc(1, sizeof *r);
+    const uint32_t wantModel = (stage == 0) ? 0u : 4u;
+    const char *wantStageStr = (stage == 0) ? "\"stage\":\"Vertex\"" : "\"stage\":\"Fragment\"";
+    int ok = 0;
+    if (r && n48s_parse((const uint32_t *)pair.spv, pair.spvLen / 4u, &m, why, sizeof why) == 0 &&
+        m.has_ep && m.ep_model == wantModel && n48s_reflect(&m, stage, r) == 0) {
+        char *mstr = (char *)malloc(pair.metaLen + 1);
+        if (mstr) {
+            memcpy(mstr, pair.meta, pair.metaLen); mstr[pair.metaLen] = 0;
+            char epNeedle[128]; snprintf(epNeedle, sizeof epNeedle, "\"entry_point\":\"%s\"", m.ep_name);
+            if (strstr(mstr, wantStageStr) && strstr(mstr, epNeedle)) {
+                ok = 1;
+                if (genOut) *genOut = pair.gen;
+                if (epOut) snprintf(epOut, 64, "%s", m.ep_name);
+            }
+            free(mstr);
+        }
+    }
+    n48s_free(&m); free(r); n48x_cache_pair_free(&pair);
+    return ok ? N48X_READ_OK : N48X_READ_CORRUPT;
+}
+// Real Compute stage reader path: atomic user-cache pair read + SPIR-V reflection (ep_model==5, stage 2) + meta kernel_dispatch/local_size matching SPV LocalSize!
+static int read_compute_stage_strict(const char *dir, const char *sha, uint64_t *genOut, uint32_t localOut[3]) {
+    if (genOut) *genOut = 0;
+    if (localOut) { localOut[0] = localOut[1] = localOut[2] = 0; }
+    n48x_cache_pair_t pair; char why[256] = "";
+    const int rrc = n48x_user_cache_read_pair(dir, sha, &pair, why, sizeof why);
+    if (rrc != N48X_READ_OK) return rrc;
+    N48sMod m; memset(&m, 0, sizeof m);
+    N48sRefl *r = (N48sRefl *)calloc(1, sizeof *r);
+    uint32_t xyz[3] = { 0, 0, 0 };
+    int ok = 0;
+    if (r && n48s_parse((const uint32_t *)pair.spv, pair.spvLen / 4u, &m, why, sizeof why) == 0 &&
+        m.has_ep && m.ep_model == 5u && n48s_reflect(&m, 2, r) == 0 && spv_read_local_size(pair.spv, pair.spvLen, xyz)) {
+        char *mstr = (char *)malloc(pair.metaLen + 1);
+        if (mstr) {
+            memcpy(mstr, pair.meta, pair.metaLen); mstr[pair.metaLen] = 0;
+            char lsNeedle[64]; snprintf(lsNeedle, sizeof lsNeedle, "\"local_size\":[%u,%u,%u]", xyz[0], xyz[1], xyz[2]);
+            if (strstr(mstr, "\"stage\":\"Kernel\"") && strstr(mstr, "\"kernel_dispatch\"") && strstr(mstr, lsNeedle)) {
+                ok = 1;
+                if (genOut) *genOut = pair.gen;
+                if (localOut) { localOut[0] = xyz[0]; localOut[1] = xyz[1]; localOut[2] = xyz[2]; }
+            }
+            free(mstr);
+        }
+    }
+    n48s_free(&m); free(r); n48x_cache_pair_free(&pair);
+    return ok ? N48X_READ_OK : N48X_READ_CORRUPT;
 }
 
 // ---- the worker-stack probe (T1: the real engine must hand its worker 64 MiB) ----
@@ -380,20 +550,29 @@ int main(int argc, char **argv) {
         CHECK("trim_dir: within the cap it removes nothing", n48x_trim_dir(td, 1u << 20) == 0 && file_exists(td, SHA_C, N48X_EXT_SPV));
     }
 
-    // ===== T1.8 directory preparation and old keys =====
+    // ===== T1.8 directory preparation, non-destructive init, and safe version-locked GC =====
     {
-        char par[1024], k1[1100], k2[1100], other[1100]; snprintf(par, sizeof par, "%s/cache/" N48X_CACHE_SUB, TMP);
+        char par[1024], k1[1100], k2[1100], other[1100], vlocks[1100]; snprintf(par, sizeof par, "%s/cache/" N48X_CACHE_SUB, TMP);
         char ucd[1024]; snprintf(ucd, sizeof ucd, "%s/cache", TMP); mkd(ucd);
         snprintf(k1, sizeof k1, "%s/1111111111111111", par); snprintf(k2, sizeof k2, "%s/2222222222222222", par);
-        CHECK("prepare: creates parent and key dir (0700)", n48x_prepare_dirs(par, k1, "1111111111111111") == 0 && ({ struct stat st; stat(k1, &st); (st.st_mode & 0777) == 0700; }));
+        snprintf(vlocks, sizeof vlocks, "%s/" N48X_VER_LOCKS_DIR, par);
+        CHECK("prepare: creates parent, .ver-locks, and key dir (0700)",
+              n48x_prepare_dirs(par, k1, "1111111111111111") == 0 &&
+              ({ struct stat st, vst; stat(k1, &st) == 0 && (st.st_mode & 0777) == 0700 && stat(vlocks, &vst) == 0 && (vst.st_mode & 0777) == 0700; }));
         char f[1200]; snprintf(f, sizeof f, "%s/%s.spv", k1, SHA_A); touch_file(f, "old");
-        CHECK("prepare: a new key removes the old key directory with its files", n48x_prepare_dirs(par, k2, "2222222222222222") == 0 && !n48x_exists(k1) && n48x_exists(k2));
-        // An already-running process (e.g. V2Mac / BetterDisplay) still latched to k1 must recover k1 (0700) on ENOENT instead of failing with code 7:
+        CHECK("prepare (3.2): initializing a new key K2 NEVER deletes sibling key K1 during app init",
+              n48x_prepare_dirs(par, k2, "2222222222222222") == 0 && n48x_exists(k1) && n48x_exists(f) && n48x_exists(k2));
+        CHECK("gc (3.2): explicit GC reclaims inactive sibling key K1 when no process holds LOCK_SH",
+              n48x_gc_stale_versions(par, "2222222222222222", 0) == 1 && !n48x_exists(k1) && n48x_exists(k2));
+        // An already-running process latched to an inactive pruned k1 still recovers k1 (0700) on ENOENT instead of failing with code 7:
         CHECK("hot-deploy recovery: live process latched to pruned k1 recreates k1 (0700) on marker_create + write_atomic",
               n48x_marker_create(k1, SHA_A) == 0 && n48x_write_atomic(f, "recovered", 9) == 0 &&
               ({ struct stat st; lstat(k1, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700; }));
+        CHECK("gc (3.2): while k1 holds an active marker (LOCK_SH), GC skips k1 completely",
+              n48x_gc_stale_versions(par, "2222222222222222", 0) == 0 && n48x_exists(k1) && n48x_exists(f));
         n48x_marker_remove(k1, SHA_A);
-        (void)n48x_remove_old_keys(par, "2222222222222222");
+        CHECK("gc (3.2): once k1 marker releases LOCK_SH, GC safely reclaims k1",
+              n48x_remove_old_keys(par, "2222222222222222") == 1 && !n48x_exists(k1));
         snprintf(f, sizeof f, "%s/%s.spv", k2, SHA_A); touch_file(f, "current");
         CHECK("prepare: the current key's files survive a second prepare", n48x_prepare_dirs(par, k2, "2222222222222222") == 0 && n48x_exists(f));
         // a symlink planted as an old key, pointing at a directory with a file: never followed
@@ -1246,6 +1425,367 @@ int main(int argc, char **argv) {
         n48x_test_clear_clock();
     }
 
+    // ===== T6.1 Section 3.2 Remediation: Cross-Version Lock Invalidation (rotate.c + 2-Process fork + Inode Identity + Bounded GC) =====
+    {
+        char xpar[1024], xk1[1100], xk2[1100], xvl1[1100];
+        snprintf(xpar, sizeof xpar, "%s/xver_parent", TMP); mkd(xpar);
+        const char *K1 = "1111111111111111", *K2 = "2222222222222222";
+        snprintf(xk1, sizeof xk1, "%s/%s", xpar, K1);
+        snprintf(xk2, sizeof xk2, "%s/%s", xpar, K2);
+        n48x_ver_lock_path(xvl1, sizeof xvl1, xpar, K1);
+
+        // 1. Direct rotate.c counterexample sequence: K1 active holder + K2 init + explicit GC -> K1 lock nlink==1 & dir survives!
+        CHECK("T6.1 rotate.c scenario: K1 prepare + marker + key_lock + K2 prepare + GC preserves K1 lock (nlink==1) and directory",
+              ({ int ok_ = 0;
+                 if (n48x_prepare_dirs(xpar, xk1, K1) == 0 && n48x_marker_create(xk1, SHA_A) == 0) {
+                     int first = n48x_key_lock(xk1, SHA_A);
+                     struct stat st1;
+                     if (first >= 0 && n48x_prepare_dirs(xpar, xk2, K2) == 0 &&
+                         n48x_gc_stale_versions(xpar, K2, 0) == 0 &&
+                         fstat(first, &st1) == 0 && st1.st_nlink == 1 && access(xk1, F_OK) == 0 &&
+                         file_exists(xk1, SHA_A, N48X_EXT_INFLIGHT)) ok_ = 1;
+                     n48x_key_unlock(first);
+                     n48x_marker_remove(xk1, SHA_A);
+                 }
+                 ok_; }));
+
+        // 2. Two-process fork() sharing one parent dir:
+        //    Process 1 holds K1 active (with .lock, .inflight, and sibling .crash); Process 2 initializes K2, tries GC,
+        //    and returns to K1 same SHA -> K1 lock/inode/.inflight/.crash survive, ONLY 1 writer allowed; after P1 releases K1, GC reclaims K1!
+        typedef struct {
+            _Atomic int phase;       // 0=init, 1=p1_holding_klock+inflight, 2=p2_checked_phase1, 3=p1_holding_inflight_only, 4=p2_checked_phase2
+            _Atomic uint64_t k1_dev, k1_ino;
+            _Atomic int k1_nlink_after_p2;
+        } xver_shm_t;
+        xver_shm_t *xshm = (xver_shm_t *)mmap(NULL, sizeof *xshm, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+        CHECK("T6.1 2-process shared memory mapped", xshm != MAP_FAILED);
+        if (xshm != MAP_FAILED) {
+            memset(xshm, 0, sizeof *xshm);
+            char crB[1100], lkA[1100];
+            n48x_file_path(crB, sizeof crB, xk1, SHA_B, N48X_EXT_CRASH);
+            n48x_file_path(lkA, sizeof lkA, xk1, SHA_A, N48X_EXT_LOCK);
+            touch_file(crB, N48X_CRASH_MSG_3TOK "\n");
+
+            pid_t p1 = fork();
+            if (p1 == 0) {
+                if (n48x_prepare_dirs(xpar, xk1, K1) != 0) _exit(11);
+                if (n48x_marker_create(xk1, SHA_A) != 0) _exit(12);
+                int kfd = n48x_key_lock(xk1, SHA_A);
+                if (kfd < 0) _exit(13);
+                struct stat st1;
+                if (fstat(kfd, &st1) != 0) _exit(14);
+                atomic_store(&xshm->k1_dev, (uint64_t)st1.st_dev);
+                atomic_store(&xshm->k1_ino, (uint64_t)st1.st_ino);
+                atomic_store(&xshm->phase, 1);
+                while (atomic_load(&xshm->phase) < 2) usleep(1000);
+                struct stat stAfter;
+                if (fstat(kfd, &stAfter) == 0) atomic_store(&xshm->k1_nlink_after_p2, (int)stAfter.st_nlink);
+                n48x_key_unlock(kfd);
+                atomic_store(&xshm->phase, 3);
+                while (atomic_load(&xshm->phase) < 4) usleep(1000);
+                n48x_marker_remove(xk1, SHA_A);
+                _exit(0);
+            }
+            while (atomic_load(&xshm->phase) < 1) usleep(1000);
+            // Process 2 switches to K2, tries GC while P1 holds K1 key_lock + .inflight, and tries timed key_lock on K1 SHA_A:
+            const int prep2 = n48x_prepare_dirs(xpar, xk2, K2);
+            const int gc1 = n48x_gc_stale_versions(xpar, K2, 0);
+            const int contendedFd = n48x_key_lock_timed(xk1, SHA_A, 0, 35);
+            const int contendedErr = errno;
+            struct stat diskLk;
+            const int sameIno1 = (lstat(lkA, &diskLk) == 0 && (uint64_t)diskLk.st_dev == atomic_load(&xshm->k1_dev) && (uint64_t)diskLk.st_ino == atomic_load(&xshm->k1_ino) && diskLk.st_nlink == 1);
+            CHECK("T6.1 2-process phase 1: K2 init + GC skips active K1, K1 .lock inode/.inflight/.crash survive, P2 timed lock sees contention",
+                  prep2 == 0 && gc1 == 0 && contendedFd < 0 && (contendedErr == ETIMEDOUT || contendedErr == EWOULDBLOCK) &&
+                  sameIno1 && file_exists(xk1, SHA_A, N48X_EXT_INFLIGHT) && file_exists(xk1, SHA_B, N48X_EXT_CRASH));
+            atomic_store(&xshm->phase, 2);
+
+            while (atomic_load(&xshm->phase) < 3) usleep(1000);
+            // Process 1 released key_lock, STILL actively holds .inflight (and enclosing K1 version LOCK_SH):
+            const int gc2 = n48x_gc_stale_versions(xpar, K2, 0);
+            const int mk2 = n48x_marker_create(xk1, SHA_A);
+            char jerr[128]; fk_reset();
+            const int jrc2 = fk_job(xk1, SHA_A, "k", jerr, sizeof jerr);
+            CHECK("T6.1 2-process phase 2: K1 still protected while .inflight active, P2 cannot become 2nd writer (mk==1, E_SKIP_LIVE, 0 xlate)",
+                  gc2 == 0 && mk2 == 1 && jrc2 == N48X_E_SKIP_LIVE && FK.xlCalls == 0 &&
+                  file_exists(xk1, SHA_A, N48X_EXT_INFLIGHT) && file_exists(xk1, SHA_B, N48X_EXT_CRASH));
+            atomic_store(&xshm->phase, 4);
+            int p1st = 0; waitpid(p1, &p1st, 0);
+            CHECK("T6.1 2-process P1 exited cleanly with held lock nlink==1 throughout",
+                  WIFEXITED(p1st) && WEXITSTATUS(p1st) == 0 && atomic_load(&xshm->k1_nlink_after_p2) == 1);
+            // Process 1 released K1 -> GC now safely reclaims BOTH K1 and .ver-locks/K1.lock!
+            const int gc3 = n48x_gc_stale_versions(xpar, K2, 0);
+            CHECK("T6.1 2-process phase 3: after P1 releases K1, GC cleanly reclaims K1 and .ver-locks/K1.lock",
+                  gc3 == 1 && !n48x_exists(xk1) && !n48x_exists(xvl1) && n48x_exists(xk2));
+            munmap(xshm, sizeof *xshm);
+        }
+
+        // 3. Inode-identity verification loop in n48x_key_lock: externally unlinking lock file while waited on never yields an nlink==0 lock!
+        {
+            char ind[1024], lp[1100]; snprintf(ind, sizeof ind, "%s/inoverify", TMP); mkd(ind);
+            n48x_file_path(lp, sizeof lp, ind, SHA_A, N48X_EXT_LOCK);
+            int pfd1[2], pfd2[2];
+            CHECK("T6.1 inode-loop pipes", pipe(pfd1) == 0 && pipe(pfd2) == 0);
+            pid_t ch = fork();
+            if (ch == 0) {
+                close(pfd1[1]); close(pfd2[0]);
+                char go = 0; (void)read(pfd1[0], &go, 1); close(pfd1[0]);
+                int fd2 = n48x_key_lock(ind, SHA_A);
+                struct stat fst, lst;
+                int ok = (fd2 >= 0 && fstat(fd2, &fst) == 0 && fst.st_nlink > 0 &&
+                          lstat(lp, &lst) == 0 && fst.st_dev == lst.st_dev && fst.st_ino == lst.st_ino);
+                n48x_key_unlock(fd2);
+                char res = ok ? '1' : '0'; (void)write(pfd2[1], &res, 1); close(pfd2[1]);
+                _exit(ok ? 0 : 1);
+            }
+            close(pfd1[0]); close(pfd2[1]);
+            int fd1 = n48x_key_lock(ind, SHA_A);
+            (void)write(pfd1[1], "g", 1); close(pfd1[1]);
+            usleep(30000);   // let child open old inode and block in flock(LOCK_EX)
+            (void)unlink(lp);   // simulate rogue unlink of the lock file while child waits on it
+            n48x_key_unlock(fd1);
+            char res = '0'; (void)read(pfd2[0], &res, 1); close(pfd2[0]);
+            int cst = 0; waitpid(ch, &cst, 0);
+            CHECK("T6.1 inode-identity loop: waiter rejects unlinked inode (nlink==0) and re-locks live path inode",
+                  WIFEXITED(cst) && WEXITSTATUS(cst) == 0 && res == '1');
+        }
+
+        // 4. Bounded version retention (max_keep): GC skips active oldest version, reclaims inactive oldest, and bounds count once released.
+        {
+            char gpar[1024]; snprintf(gpar, sizeof gpar, "%s/gc_bound", TMP); mkd(gpar);
+            const char *ks[5] = { "0000000000000001", "0000000000000002", "0000000000000003", "0000000000000004", "0000000000000005" };
+            char kd[5][1100];
+            for (int i = 0; i < 5; i++) {
+                snprintf(kd[i], sizeof kd[i], "%s/%s", gpar, ks[i]);
+                (void)n48x_prepare_dirs(gpar, kd[i], ks[i]);
+                set_mtime(kd[i], 20000 + i * 10);
+            }
+            int hold0 = n48x_ver_lock_sh(gpar, ks[0]);   // pin oldest version active
+            const int r1 = n48x_gc_stale_versions(gpar, ks[4], 3);   // keep 3 total: ks[4] + 2 others; ks[0] busy so ks[1], ks[2] go!
+            CHECK("T6.1 GC max_keep=3 with oldest pinned: skips active ks[0], reclaims inactive ks[1..2], keeps ks[3..4]",
+                  hold0 >= 0 && r1 == 2 && n48x_exists(kd[0]) && !n48x_exists(kd[1]) && !n48x_exists(kd[2]) && n48x_exists(kd[3]) && n48x_exists(kd[4]));
+            n48x_ver_unlock(hold0);
+            const int r2 = n48x_gc_stale_versions(gpar, ks[4], 2);   // now ks[0] is released -> reclaimed, leaving only ks[3] & ks[4] (total 2)
+            CHECK("T6.1 GC max_keep=2 after release: reclaims ks[0], leaving strictly 2 version dirs",
+                  r2 == 1 && !n48x_exists(kd[0]) && n48x_exists(kd[3]) && n48x_exists(kd[4]));
+        }
+    }
+
+    // ===== T6.2 Section 3.2 Remediation: Unified Same-Gen Atomic Read/Publish + SIGKILL Interruptions on Real Render & Compute Readers =====
+    {
+        char upar[1024], ud[1100]; snprintf(upar, sizeof upar, "%s/atomic_pair", TMP); mkd(upar);
+        snprintf(ud, sizeof ud, "%s/aaaaaaaaaaaaaaaa", upar);
+        CHECK("T6.2 prepare version dir", n48x_prepare_dirs(upar, ud, "aaaaaaaaaaaaaaaa") == 0);
+        static const uint8_t air[16] = "BC\xc0\xde-----------";
+        const char *metaVs1 = "{\"stage\":\"Vertex\",\"entry_point\":\"vs_g1\"}";
+        const char *metaVs2 = "{\"stage\":\"Vertex\",\"entry_point\":\"vs_g2\"}";
+        const char *metaFs1 = "{\"stage\":\"Fragment\",\"entry_point\":\"fs_g1\"}";
+        const char *metaFs2 = "{\"stage\":\"Fragment\",\"entry_point\":\"fs_g2\"}";
+        const char *metaCs1 = "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[1,1,1]}";
+        const char *metaCs2 = "{\"stage\":\"Kernel\",\"kernel_dispatch\":\"Workgroups\",\"local_size\":[8,8,1]}";
+
+        // 1. Quarantined fresh keys (Render VS=SHA_A, Render FS=SHA_B, Compute CS=SHA_C):
+        //    SIGKILL reverify AFTER_META, AFTER_SPV, and BEFORE_UNQUARANTINE -> real Render & Compute readers MUST refuse (never read half-pair or quarantined)!
+        const char *qShas[3] = { SHA_A, SHA_B, SHA_C };
+        const uint32_t *qSpvs[3] = { VK12_VALID_SPV_VS1, VK12_VALID_SPV_FS1, VK12_VALID_SPV };
+        const size_t qSpvSz[3] = { sizeof VK12_VALID_SPV_VS1, sizeof VK12_VALID_SPV_FS1, sizeof VK12_VALID_SPV };
+        const char *qMetas[3] = { metaVs1, metaFs1, metaCs1 };
+        static const int pubKillStages[3] = { N48X_RV_STAGE_AFTER_META, N48X_RV_STAGE_AFTER_SPV, N48X_RV_STAGE_BEFORE_UNQUARANTINE };
+        static const char *const pubKillNames[3] = { "after-meta", "after-spv", "before-crash-unlink" };
+
+        for (int k = 0; k < 3; k++) {
+            char cr[1100]; n48x_file_path(cr, sizeof cr, ud, qShas[k], N48X_EXT_CRASH);
+            touch_file(cr, N48X_CRASH_MSG_3TOK "\n");
+        }
+        for (int s = 0; s < 3; s++) {
+            int allRefused = 1;
+            for (int k = 0; k < 3; k++) {
+                int pfd[2] = { -1, -1 };
+                if (pipe(pfd) != 0) { allRefused = 0; break; }
+                pid_t wk = fork();
+                if (wk == 0) {
+                    close(pfd[0]);
+                    fk_reset(); FK.customSpv = qSpvs[k]; FK.customSpvBytes = qSpvSz[k]; FK.customMeta = qMetas[k];
+                    rv_hook_pipe_t h = { pfd[1], pubKillStages[s] };
+                    n48x_test_set_reverify_hook(rv_pipe_hook, &h);
+                    char e2[256];
+                    (void)n48x_reverify_one(&FDEPS, ud, qShas[k], "main", air, sizeof air, e2, sizeof e2);
+                    _exit(0);
+                }
+                close(pfd[1]);
+                char ch = 0; const ssize_t nr = read(pfd[0], &ch, 1); close(pfd[0]);
+                (void)kill(wk, SIGKILL);
+                int wst = 0; waitpid(wk, &wst, 0);
+                if (nr != 1 || ch != (char)('0' + pubKillStages[s]) || !WIFSIGNALED(wst) || WTERMSIG(wst) != SIGKILL) allRefused = 0;
+                uint64_t g = 99; char ep[64]; uint32_t ls[3];
+                const int rrc = (k < 2) ? read_render_stage_strict(ud, qShas[k], k, &g, ep)
+                                        : read_compute_stage_strict(ud, qShas[k], &g, ls);
+                const int prb = n48x_user_cache_probe_pair(ud, qShas[k], 1, NULL, NULL);
+                if (rrc != N48X_READ_QUARANTINED || prb != 0 || !file_exists(ud, qShas[k], N48X_EXT_CRASH)) allRefused = 0;
+            }
+            char msg[180];
+            snprintf(msg, sizeof msg, "T6.2 SIGKILL quarantined reverify %s: Render (VS+FS) and Compute (CS) readers refuse (QUARANTINED), probe==0, .crash intact", pubKillNames[s]);
+            CHECK(msg, allRefused);
+        }
+
+        // 2. Normal unquarantined job interrupted after g1.meta.json (exit 81) and after g1.spv (exit 82) -> Render & Compute readers see MISS (never half-pair)!
+        {
+            for (int mode = 0; mode < 2; mode++) {
+                const char *tsha = mode == 0 ? SHA_D : SHA_E;
+                pid_t ch = fork();
+                if (ch == 0) {
+                    setenv(mode == 0 ? "N48X_TEST_EXIT_AFTER_GEN_META" : "N48X_TEST_EXIT_AFTER_GEN_SPV", "1", 1);
+                    fk_reset(); FK.customSpv = VK12_VALID_SPV; FK.customSpvBytes = sizeof VK12_VALID_SPV; FK.customMeta = metaCs1;
+                    char e2[128]; (void)fk_job(ud, tsha, "main", e2, sizeof e2);
+                    _exit(0);
+                }
+                int st = 0; waitpid(ch, &st, 0);
+                uint64_t g = 0; uint32_t ls[3];
+                const int rrc = read_compute_stage_strict(ud, tsha, &g, ls);
+                const int prb = n48x_user_cache_probe_pair(ud, tsha, 1, NULL, NULL);
+                CHECK(mode == 0 ? "T6.2 normal job killed after g1.meta.json: Compute reader returns MISS (no half-pair)"
+                                : "T6.2 normal job killed after g1.spv (before .pub): Compute reader returns MISS (no half-pair)",
+                      WIFEXITED(st) && WEXITSTATUS(st) == (mode == 0 ? 81 : 82) && rrc == N48X_READ_MISS && prb == 0);
+            }
+        }
+
+        // 3. Complete reverify of VS, FS, CS -> monotonic gen advances past interrupted pre-unquarantine gen 1, lifts .crash, and readers see exact V1 pairs!
+        uint64_t baseGen[3] = { 0, 0, 0 };
+        {
+            char err[256];
+            int ok1 = 1;
+            for (int k = 0; k < 3; k++) {
+                fk_reset(); FK.customSpv = qSpvs[k]; FK.customSpvBytes = qSpvSz[k]; FK.customMeta = qMetas[k];
+                if (n48x_reverify_one(&FDEPS, ud, qShas[k], "main", air, sizeof air, err, sizeof err) != N48X_OK) ok1 = 0;
+            }
+            char epv[64], epf[64]; uint32_t lsc[3];
+            const int rv = read_render_stage_strict(ud, SHA_A, 0, &baseGen[0], epv);
+            const int rf = read_render_stage_strict(ud, SHA_B, 1, &baseGen[1], epf);
+            const int rc = read_compute_stage_strict(ud, SHA_C, &baseGen[2], lsc);
+            CHECK("T6.2 V1 published after interrupted reverify: monotonic gen >= 2, Render (vs_g1 + fs_g1) & Compute (1,1,1) load exact pairs, .crash lifted",
+                  ok1 && rv == N48X_READ_OK && rf == N48X_READ_OK && rc == N48X_READ_OK &&
+                  baseGen[0] >= 2 && baseGen[1] >= 2 && baseGen[2] >= 2 && !strcmp(epv, "vs_g1") && !strcmp(epf, "fs_g1") &&
+                  lsc[0] == 1 && lsc[1] == 1 && lsc[2] == 1 &&
+                  !file_exists(ud, SHA_A, N48X_EXT_CRASH) && !file_exists(ud, SHA_B, N48X_EXT_CRASH) && !file_exists(ud, SHA_C, N48X_EXT_CRASH));
+        }
+
+        // 4. Upgrade V1 -> V2 interrupted by SIGKILL after next-gen .meta.json AND after next-gen .spv:
+        //    Render & Compute readers MUST continue seeing EXACT baseGen V1 pairs (NEVER cross-gen V2 meta + V1 spv or vice versa)!
+        const uint32_t *qSpvs2[3] = { VK12_VALID_SPV_VS2, VK12_VALID_SPV_FS2, VK12_VALID_SPV_CS2 };
+        const size_t qSpvSz2[3] = { sizeof VK12_VALID_SPV_VS2, sizeof VK12_VALID_SPV_FS2, sizeof VK12_VALID_SPV_CS2 };
+        const char *qMetas2[3] = { metaVs2, metaFs2, metaCs2 };
+        for (int s = 0; s < 2; s++) {
+            int allV1Intact = 1;
+            for (int k = 0; k < 3; k++) {
+                int pfd[2] = { -1, -1 };
+                if (pipe(pfd) != 0) { allV1Intact = 0; break; }
+                pid_t wk = fork();
+                if (wk == 0) {
+                    close(pfd[0]);
+                    fk_reset(); FK.customSpv = qSpvs2[k]; FK.customSpvBytes = qSpvSz2[k]; FK.customMeta = qMetas2[k];
+                    rv_hook_pipe_t h = { pfd[1], pubKillStages[s] };
+                    n48x_test_set_reverify_hook(rv_pipe_hook, &h);
+                    char e2[256];
+                    (void)n48x_reverify_one(&FDEPS, ud, qShas[k], "main", air, sizeof air, e2, sizeof e2);
+                    _exit(0);
+                }
+                close(pfd[1]);
+                char ch = 0; const ssize_t nr = read(pfd[0], &ch, 1); close(pfd[0]);
+                (void)kill(wk, SIGKILL);
+                int wst = 0; waitpid(wk, &wst, 0);
+                if (nr != 1 || !WIFSIGNALED(wst) || WTERMSIG(wst) != SIGKILL) allV1Intact = 0;
+                uint64_t g = 0; char ep[64]; uint32_t ls[3];
+                if (k < 2) {
+                    if (read_render_stage_strict(ud, qShas[k], k, &g, ep) != N48X_READ_OK || g != baseGen[k] ||
+                        strcmp(ep, k == 0 ? "vs_g1" : "fs_g1") != 0) allV1Intact = 0;
+                } else {
+                    if (read_compute_stage_strict(ud, qShas[k], &g, ls) != N48X_READ_OK || g != baseGen[k] ||
+                        ls[0] != 1 || ls[1] != 1 || ls[2] != 1) allV1Intact = 0;
+                }
+            }
+            CHECK(s == 0 ? "T6.2 V1->V2 SIGKILL after next-gen .meta.json: Render & Compute readers still read exact V1 (zero cross-gen mix)"
+                         : "T6.2 V1->V2 SIGKILL after next-gen .spv: Render & Compute readers still read exact V1 (zero cross-gen mix)",
+                  allV1Intact);
+        }
+
+        // 5. Older-generation reverify CANNOT overwrite a newer published generation (N48X_E_STALE_GEN)!
+        {
+            rv_race_pub_t raceCtx = { ud, SHA_C, VK12_VALID_SPV_CS2, sizeof VK12_VALID_SPV_CS2, metaCs2, 0 };
+            n48x_test_set_reverify_hook(rv_race_publish_hook, &raceCtx);
+            fk_reset(); FK.customSpv = VK12_VALID_SPV; FK.customSpvBytes = sizeof VK12_VALID_SPV; FK.customMeta = metaCs1;
+            char err[256];
+            const int staleRc = n48x_reverify_one(&FDEPS, ud, SHA_C, "main", air, sizeof air, err, sizeof err);
+            n48x_test_set_reverify_hook(NULL, NULL);
+            uint64_t gc = 0; uint32_t lsc[3];
+            const int rrc = read_compute_stage_strict(ud, SHA_C, &gc, lsc);
+            CHECK("T6.2 older reverify refused with E_STALE_GEN when newer gen was published mid-flight; newer gen (8,8,1) stays intact",
+                  raceCtx.triggered == 1 && staleRc == N48X_E_STALE_GEN && rrc == N48X_READ_OK && gc > baseGen[2] &&
+                  lsc[0] == 8 && lsc[1] == 8 && lsc[2] == 1);
+        }
+
+        // 6. Complete V2 upgrade for Render VS & FS -> verify atomic switch to newer gen + superseded baseGen files cleaned!
+        {
+            char err[256];
+            int ok2 = 1;
+            for (int k = 0; k < 2; k++) {
+                fk_reset(); FK.customSpv = qSpvs2[k]; FK.customSpvBytes = qSpvSz2[k]; FK.customMeta = qMetas2[k];
+                if (n48x_reverify_one(&FDEPS, ud, qShas[k], "main", air, sizeof air, err, sizeof err) != N48X_OK) ok2 = 0;
+            }
+            uint64_t gv = 0, gf = 0; char epv[64], epf[64];
+            const int rv = read_render_stage_strict(ud, SHA_A, 0, &gv, epv);
+            const int rf = read_render_stage_strict(ud, SHA_B, 1, &gf, epf);
+            char oldVs[1100], oldFs[1100];
+            n48x_gen_file_path(oldVs, sizeof oldVs, ud, SHA_A, baseGen[0], N48X_EXT_SPV);
+            n48x_gen_file_path(oldFs, sizeof oldFs, ud, SHA_B, baseGen[1], N48X_EXT_META);
+            CHECK("T6.2 Render V2 completed: readers see vs_g2 & fs_g2 (gen > baseGen) and superseded prior gen files are cleaned",
+                  ok2 && rv == N48X_READ_OK && rf == N48X_READ_OK && gv > baseGen[0] && gf > baseGen[1] &&
+                  !strcmp(epv, "vs_g2") && !strcmp(epf, "fs_g2") && !n48x_exists(oldVs) && !n48x_exists(oldFs));
+
+            // 7. Integrity tamper detection (1-byte flip in g<gen>.meta.json) & corrupt .pub refusal (never falls back to compat files)
+            char gMetaP[1100], pubP[1100];
+            n48x_gen_file_path(gMetaP, sizeof gMetaP, ud, SHA_A, gv, N48X_EXT_META);
+            n48x_file_path(pubP, sizeof pubP, ud, SHA_B, N48X_EXT_PUB);
+            {
+                int fd = open(gMetaP, O_RDWR);
+                if (fd >= 0) { (void)pwrite(fd, " ", 1, 0); close(fd); }   // valid JSON leading space, same length, SHA-256 mismatch!
+                uint64_t gtmp = 0; char eptmp[64];
+                CHECK("T6.2 tampered generation meta (SHA-256 mismatch) is refused with N48X_READ_CORRUPT",
+                      read_render_stage_strict(ud, SHA_A, 0, &gtmp, eptmp) == N48X_READ_CORRUPT);
+            }
+            touch_file(pubP, "v1 corrupt manifest\n");
+            {
+                uint64_t gtmp = 0; char eptmp[64];
+                CHECK("T6.2 corrupt .pub manifest is refused with N48X_READ_CORRUPT (never silently falls back to compat files)",
+                      read_render_stage_strict(ud, SHA_B, 1, &gtmp, eptmp) == N48X_READ_CORRUPT);
+            }
+        }
+
+        // 8. Bounded foreground contention backoff: child holds LOCK_EX on SHA_C, parent timed read returns N48X_READ_CONTENDED promptly!
+        {
+            int pfd1[2], pfd2[2];
+            CHECK("T6.2 contention pipes", pipe(pfd1) == 0 && pipe(pfd2) == 0);
+            pid_t ch = fork();
+            if (ch == 0) {
+                close(pfd1[0]); close(pfd2[1]);
+                int lk = n48x_key_lock(ud, SHA_C);
+                (void)write(pfd1[1], lk >= 0 ? "1" : "0", 1); close(pfd1[1]);
+                char done = 0; (void)read(pfd2[0], &done, 1); close(pfd2[0]);
+                n48x_key_unlock(lk);
+                _exit(0);
+            }
+            close(pfd1[1]); close(pfd2[0]);
+            char locked = '0'; (void)read(pfd1[0], &locked, 1); close(pfd1[0]);
+            struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+            n48x_cache_pair_t ptmp; char rwhy[128];
+            const int crc = n48x_user_cache_read_pair_timed(ud, SHA_C, 40, &ptmp, rwhy, sizeof rwhy);
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            (void)write(pfd2[1], "d", 1); close(pfd2[1]);
+            int cst = 0; waitpid(ch, &cst, 0);
+            const double ms = (double)(t1.tv_sec - t0.tv_sec) * 1000.0 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6;
+            CHECK("T6.2 foreground bounded backoff on lock contention returns N48X_READ_CONTENDED promptly without hanging",
+                  locked == '1' && crc == N48X_READ_CONTENDED && ms >= 30.0 && ms < 1000.0);
+        }
+    }
+
     // ===== G source pins on the bundle sources =====
     {
         char *src = n48_bundle_source(dir);
@@ -1312,6 +1852,16 @@ int main(int argc, char **argv) {
                   has(hta, htaEnd, "n48x_rq_status(&N48XL.rq") &&
                   has(hta, htaEnd, "N48_RSC_SCOPE(e->savedRsc); ok = e->build(o);") &&
                   has(src, NULL, "e->savedRsc = n48_tl_rsc;"));
+            const char *sl = fn_start(src, "static NSData *n48_spv_lookup_impl(id fn, const char *role, NSError **err, NSString **fname, NSDictionary **meta) {");
+            const char *slEnd = sl ? strstr(sl, "\n}\n") : NULL;
+            const char *hst = fn_start(src, "static n48hs_obs n48hs_stat(NSString *sha, const char *ext, BOOL spv) {");
+            const char *hstEnd = hst ? strstr(hst, "\n}\n") : NULL;
+            CHECK("G (3.2): Navi48Pipelines.m holds process version LOCK_SH and routes user-cache fast-hit, lookup, meta, and hot-swap stat through unified atomic pair API (read-only cache kept separate)",
+                  has(su, suEnd, "N48XL.verLockFd = n48x_ver_lock_sh(parent, key);") &&
+                  has(tf, tfEnd, "n48x_user_cache_read_pair(dir.fileSystemRepresentation, sha.UTF8String, NULL, NULL, 0) == N48X_READ_OK") &&
+                  has(sl, slEnd, "n48x_user_cache_read_pair(dir.fileSystemRepresentation, cs.UTF8String, &pair, why, sizeof why)") &&
+                  has(sl, slEnd, "if (meta) *meta = hitFromUser ? hitMeta : (hitDir ? n48_meta_from_dir(hitDir, sha) : n48_meta_for(sha));") &&
+                  has(hst, hstEnd, "n48x_user_cache_probe_pair(dir.fileSystemRepresentation, sha.UTF8String, spv ? 1 : 0, &sz, &mtNs)"));
             free(src);
         }
         char *hdr = slurp(dir, "n48_xlate.h");
@@ -1320,11 +1870,18 @@ int main(int argc, char **argv) {
             const char *tj = fn_start(hdr, "static inline int n48x_translate_job_x(");
             const char *tjEnd = tj ? strstr(tj, "\n}\n") : NULL;
             const char *m1 = tj ? strstr(tj, "n48x_probe(dir, sha)") : NULL, *m2 = tj ? strstr(tj, "n48x_marker_create(dir, sha)") : NULL, *m3 = tj ? strstr(tj, "dp->air_to_text(") : NULL, *m4 = tj ? strstr(tj, "dp->translate(") : NULL;
-            const char *w1 = tj ? strstr(tj, "N48X_EXT_META) || n48x_write_atomic") : NULL, *w2 = tj ? strstr(tj, "N48X_EXT_SPV) || n48x_write_atomic") : NULL, *rm = tj ? strstr(tj, "n48x_marker_remove(dir, sha);") : NULL;
-            CHECK("G: job order in the header: probe, marker, reader, translator, meta, spv, marker removed", before(m1, m2) && before(m2, m3) && before(m3, m4) && before(m4, w1) && before(w1, w2) && before(w2, rm) && rm < tjEnd);
-            CHECK("G (1E): switch(n48x_probe) explicitly returns N48X_E_SKIP_BACKOFF on N48X_PL_SKIP_BACKOFF, persistent .lock + flock and quarantine-preserving n48x_reverify_one exist",
+            const char *pub = tj ? strstr(tj, "n48x_publish_pair_locked(") : NULL, *rm = tj ? strstr(tj, "n48x_marker_remove(dir, sha);") : NULL;
+            CHECK("G: job order in the header: probe, marker, reader, translator, atomic publish_pair, marker removed", before(m1, m2) && before(m2, m3) && before(m3, m4) && before(m4, pub) && before(pub, rm) && rm < tjEnd);
+            const char *pd = fn_start(hdr, "static inline int n48x_prepare_dirs(");
+            const char *pdEnd = pd ? strstr(pd, "\n}\n") : NULL;
+            CHECK("G (1E/3.2): prepare_dirs never removes sibling keys; two-level ver-locks + GC + inode loop + unified atomic .pub publish/read + n48x_reverify_one exist",
                   has(tj, tjEnd, "case N48X_PL_SKIP_BACKOFF:") && has(tj, tjEnd, "return N48X_E_SKIP_BACKOFF;") &&
-                  has(hdr, NULL, "N48X_EXT_LOCK") && has(hdr, NULL, "flock(fd, LOCK_EX)") && has(hdr, NULL, "n48x_reverify_one("));
+                  pd && pdEnd && !has(pd, pdEnd, "n48x_remove_old_keys") && !has(pd, pdEnd, "n48x_gc_stale_versions") &&
+                  has(hdr, NULL, "N48X_VER_LOCKS_DIR") && has(hdr, NULL, "n48x_ver_lock_acquire(") &&
+                  has(hdr, NULL, "n48x_gc_stale_versions(") && has(hdr, NULL, "N48X_EXT_LOCK") &&
+                  has(hdr, NULL, "N48X_EXT_PUB") && has(hdr, NULL, "n48x_publish_pair_locked(") &&
+                  has(hdr, NULL, "n48x_user_cache_read_pair(") && has(hdr, NULL, "N48X_E_STALE_GEN") &&
+                  has(hdr, NULL, "n48x_reverify_one("));
             // The reader's body is n48x_reader_print_x (it can also run passes); n48x_reader_print is the plain call of it.
             const char *rp = fn_start(hdr, "static inline int n48x_reader_print_x(");
             const char *rpEnd = rp ? strstr(rp, "\n}\n") : NULL;

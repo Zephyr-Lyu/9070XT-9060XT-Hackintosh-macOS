@@ -71,5 +71,98 @@ if [ "$ALL" = 1 ]; then
   echo "--- stale tests (known failures) ---"
   for t in ${STALE[@]+"${STALE[@]}"}; do run_one "$t"; done
 fi
+
+run_reverify_cli() {
+  local cli="$OUT/n48-reverify-one" log="$OUT/n48-reverify-one.log" work="$OUT/reverify-e2e"
+  if ! cc -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -pthread -I. -o "$cli" n48-reverify-one.c > "$log" 2>&1; then
+    printf 'BUILD FAIL  n48-reverify-one.c\n'; sed 's/^/    /' "$log" | head -20; fail=$((fail + 1)); return 0
+  fi
+  mkdir -p "$work/1111111111111111"
+  local sha_a="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  local sha_b="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  # 1. --help must succeed and include required flags + isolated example
+  if ! "$cli" --help >> "$log" 2>&1 || ! /usr/bin/grep -q -- '--sample-count' "$log" || ! /usr/bin/grep -q -- '--spirv-val' "$log"; then
+    printf 'FAIL        n48-reverify-one.c (--help)\n'; fail=$((fail + 1)); return 0
+  fi
+  # 2. Invalid CLI args must exit 2
+  local rc=0; "$cli" --sha bad --dir "$work/1111111111111111" --air "$work/missing.air" >> "$log" 2>&1 || rc=$?
+  if [ "$rc" != 2 ]; then
+    printf 'FAIL        n48-reverify-one.c (bad args rc=%s)\n' "$rc"; fail=$((fail + 1)); return 0
+  fi
+  # 3. End-to-end against real libn48xlate.dylib + spirv-val when installed on host (read-only invocation)
+  if [ -f /usr/local/navi48/libn48xlate.dylib ] && [ -x /usr/local/navi48/spirv-val ]; then
+    printf 'stopped automatic retries after 3 unexplained terminations under this key\n' > "$work/1111111111111111/$sha_a.crash"
+    printf 'stopped automatic retries after 3 unexplained terminations under this key\n' > "$work/1111111111111111/$sha_b.crash"
+    printf 'CORRUPT_AIR_INPUT' > "$work/bad.air"
+    rc=0
+    "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/bad.air" --name test_add --stage kernel \
+      --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$sha_a.crash" ] || [ -f "$work/1111111111111111/$sha_a.pub" ]; then
+      printf 'FAIL        n48-reverify-one.c (bad AIR did not preserve quarantine)\n'; fail=$((fail + 1)); return 0
+    fi
+    # Assemble real AIR bitcode using OS GPUCompiler libLLVM (read-only) and verify failure (stage mismatch) + success (quarantine lifted)
+    cat > "$OUT/gen_air.c" <<'EOF'
+#define _DARWIN_C_SOURCE
+#include <stdio.h>
+#include <string.h>
+#include <dlfcn.h>
+#include "n48_xlate.h"
+static const char *KLL =
+"target triple = \"air64_v28-apple-macosx15.0.0\"\n"
+"define void @test_add(ptr addrspace(1) %out) {\n"
+"entry:\n"
+"  store i32 42, ptr addrspace(1) %out, align 4\n"
+"  ret void\n"
+"}\n"
+"!air.kernel = !{!0}\n"
+"!0 = !{ptr @test_add, !1, !2}\n"
+"!1 = !{}\n"
+"!2 = !{!3}\n"
+"!3 = !{i32 0, !\"air.buffer\", !\"air.buffer_size\", i32 4, !\"air.location_index\", i32 0, i32 1, !\"air.read_write\", !\"air.arg_type_name\", !\"uint\", !\"air.arg_name\", !\"out\"}\n";
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    n48x_reader rd; char err[256] = "";
+    if (n48x_reader_load(&rd, N48X_GPUC_BASE, NULL, err, sizeof err) != 0) return 3;
+    int (*ParseIR)(void *, void *, void **, char **) = dlsym(rd.h, "LLVMParseIRInContext");
+    void *(*WriteBC)(void *) = dlsym(rd.h, "LLVMWriteBitcodeToMemoryBuffer");
+    const char *(*BufStart)(void *) = dlsym(rd.h, "LLVMGetBufferStart");
+    size_t (*BufSize)(void *) = dlsym(rd.h, "LLVMGetBufferSize");
+    if (!ParseIR || !WriteBC || !BufStart || !BufSize) return 4;
+    void *ctx = rd.ContextCreate();
+    if (rd.SetOpaquePointers) rd.SetOpaquePointers(ctx, 1);
+    void *mb = rd.CreateMemoryBufferWithMemoryRangeCopy(KLL, strlen(KLL), "k.ll");
+    void *mod = NULL; char *msg = NULL;
+    if (ParseIR(ctx, mb, &mod, &msg) != 0) return 5;
+    void *bc = WriteBC(mod);
+    FILE *f = fopen(argv[1], "wb");
+    if (!f) return 6;
+    fwrite(BufStart(bc), 1, BufSize(bc), f);
+    fclose(f);
+    rd.DisposeMemoryBuffer(bc); rd.DisposeModule(mod); rd.ContextDispose(ctx);
+    return 0;
+}
+EOF
+    if cc -O1 -I. -o "$OUT/gen_air" "$OUT/gen_air.c" >> "$log" 2>&1 && "$OUT/gen_air" "$work/ok.air" >> "$log" 2>&1; then
+      rc=0
+      "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/ok.air" --name test_add --stage vertex \
+        --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1 || rc=$?
+      if [ "$rc" = 0 ] || [ ! -f "$work/1111111111111111/$sha_a.crash" ] || [ -f "$work/1111111111111111/$sha_a.pub" ]; then
+        printf 'FAIL        n48-reverify-one.c (stage mismatch did not preserve quarantine)\n'; fail=$((fail + 1)); return 0
+      fi
+      if ! "$cli" --dir "$work/1111111111111111" --sha "$sha_a" --air "$work/ok.air" --name test_add --stage kernel \
+        --dylib /usr/local/navi48/libn48xlate.dylib --spirv-val /usr/local/navi48/spirv-val --sample-count 0 >> "$log" 2>&1; then
+        printf 'FAIL        n48-reverify-one.c (real kernel AIR failed)\n'; fail=$((fail + 1)); return 0
+      fi
+      if [ -f "$work/1111111111111111/$sha_a.crash" ] || [ ! -f "$work/1111111111111111/$sha_b.crash" ] || [ ! -f "$work/1111111111111111/$sha_a.pub" ]; then
+        printf 'FAIL        n48-reverify-one.c (post-success quarantine/pub state invalid)\n'; fail=$((fail + 1)); return 0
+      fi
+    fi
+  fi
+  printf 'pass        n48-reverify-one.c\n'; pass=$((pass + 1))
+  [ "$VERBOSE" = 1 ] && sed 's/^/    /' "$log"
+  return 0
+}
+run_reverify_cli
+
 echo "metal host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]
