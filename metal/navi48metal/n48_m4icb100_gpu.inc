@@ -90,6 +90,7 @@ N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger inde
     if (!g[0] || !g[1] || !g[2]) return;
     if (!n48_rt_check(_pso,&_st,2,_cb)) return; // M72
     if (![_cb n48ResolveEmbedded:[_pso pb] count:[_pso npb] state:&_st]) return;
+    [self n48CHFlush];
     id dev = [_cb device];
     if (n48_m3_status() == N48M3_ENABLED && ([_pso n48Heap] || _m3Uses.count)) {
         n48_full_barrier([_cb vk]);
@@ -127,7 +128,7 @@ N48Buffer *n48_m100_select(N48CommandBuffer *cb,N48Buffer *range,NSUInteger inde
         }
         N48LOGR("compute dispatch: threads %u,%u,%u local %u,%u,%u -> %d region(s)", threads[0], threads[1], threads[2], nom[0], nom[1], nom[2], nr);
     }
-    n48_full_barrier(cmd);
+    n48_full_barrier(cmd); n48ch_reset(&_ch);
 }
 - (void)n48M100Execute:(N48IndirectCommandBuffer *)icb range:(N48Buffer *)input offset:(NSUInteger)offset {
     NSRange r=NSMakeRange(0,icb->_count);

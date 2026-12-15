@@ -138,6 +138,22 @@ int main(void) {
       CHECK("ring: touched entry 0 survived eviction", n48dc_stage_lookup_p(&r->st[0], &ps, &got, &ab) && got == 0x2000, "got=%#llx", (unsigned long long)got);
       free(r); }
 
+    // ---- 7. 8-entry compute descriptor-set LRU ring (n48cdc_ring) ----
+    { n48cdc_ring cr; memset(&cr, 0, sizeof cr);
+      uint64_t s1[5] = { 1, 10, 0xB0, 0, 4096 }, s2[5] = { 1, 10, 0xB0, 256, 4096 };
+      CHECK("cdc: initial miss", n48cdc_find(&cr, s1, 5) == 0 && cr.misses == 1, "misses=%llu", (unsigned long long)cr.misses);
+      n48cdc_put(&cr, s1, 5, 0xC001);
+      CHECK("cdc: exact hit", n48cdc_find(&cr, s1, 5) == 0xC001 && cr.hits == 1, "hits=%llu", (unsigned long long)cr.hits);
+      CHECK("cdc: buffer offset mutation misses", n48cdc_find(&cr, s2, 5) == 0, "miss");
+      n48cdc_put(&cr, s2, 5, 0xC002);
+      CHECK("cdc: alternating back to s1 hits", n48cdc_find(&cr, s1, 5) == 0xC001, "hit");
+      memset(&cr, 0, sizeof cr);
+      for (uint64_t i = 0; i < N48CDC_SLOTS; i++) { uint64_t w[3] = { 1, 20, i }; n48cdc_put(&cr, w, 3, 0xD000 + i); }
+      { uint64_t w0[3] = { 1, 20, 0 }; CHECK("cdc: touch slot 0 refreshes LRU", n48cdc_find(&cr, w0, 3) == 0xD000, "hit"); }
+      { uint64_t w8[3] = { 1, 20, 8 }; n48cdc_put(&cr, w8, 3, 0xD008); }
+      { uint64_t w1[3] = { 1, 20, 1 }, w0[3] = { 1, 20, 0 };
+        CHECK("cdc: LRU slot 1 evicted, slot 0 kept", n48cdc_find(&cr, w1, 3) == 0 && n48cdc_find(&cr, w0, 3) == 0xD000, "ok"); } }
+
     printf("%s: %d failure(s)\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;
 }

@@ -673,14 +673,39 @@ struct N48P_s N48P = { .mu = PTHREAD_MUTEX_INITIALIZER };
 // above N48P_REC_MAX, so every frame was a kernel BoCreate + GPU VA map and a free + unmap on Premiere's render thread (21 % of it, measured
 // 22 Nov 09:10). Adobe media applications recycle whole allocations up to 256 MiB, keeping up to 3 GiB cleared by the fence (released after
 // 2 s unused, as every recycled allocation). Off: /private/tmp/n48m-nobigpool.
-static BOOL n48_bigpool(void) { static int v = -1; if (v < 0) v = (n48_adobe_media_app() && access("/private/tmp/n48m-nobigpool", F_OK) != 0) ? 1 : 0; return v == 1; }
+// >= 16 GiB VRAM host detection: uses max(VRAM,totalMB, RADV DEVICE_LOCAL heap sum) rounded up to GiB so 16 GB cards
+// whose VBIOS/PSP reserves ~80 MiB (16304 MiB total, ~15480 MiB pool) qualify while 8 / 12 GB cards stay on default caps.
+static BOOL n48_vram_16g(void) {
+    uint64_t b = atomic_load(&n48_card_bytes), devLocal = 0;
+    for (uint32_t h = 0; h < N48R.mp.memoryHeapCount; h++)
+        if (N48R.mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            devLocal += N48R.mp.memoryHeaps[h].size;
+    if (devLocal > b) b = devLocal;
+    return ((b + (1ULL << 30) - 1ULL) >> 30) >= 16ULL;
+}
+static BOOL n48_bigpool(void) {
+    static _Atomic int v = -1;
+    int x = atomic_load_explicit(&v, memory_order_relaxed);
+    if (x < 0) {
+        const BOOL ok = (n48_adobe_media_app() || n48_is_ws() || n48_vram_16g()) && access("/private/tmp/n48m-nobigpool", F_OK) != 0;
+        if (N48R.mp.memoryHeapCount == 0 && !n48_adobe_media_app() && !n48_is_ws()) return ok;
+        x = ok ? 1 : 0;
+        atomic_store_explicit(&v, x, memory_order_relaxed);
+    }
+    return x == 1;
+}
 static void n48_pool_latch(void) {
     static int done; if (done) return; done = 1;
     N48P.on = access(N48_POOL_FILE, F_OK) == 0 || access(N48_POOL_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-pool-off disables
     n48p_init(&N48P.p, N48P.on);
-    if (N48P.on && n48_bigpool()) { N48P.p.recMax = 256ULL << 20; N48P.p.recCap = 3ULL << 30; N48P.p.deferMax = 3ULL << 30;
-        N48LOG("Metal 204: big recycling ON for this Adobe application: whole allocations up to %llu MiB, %llu MiB cached / deferred (/private/tmp/n48m-nobigpool turns it off)",
-               (unsigned long long)(N48P.p.recMax >> 20), (unsigned long long)(N48P.p.recCap >> 20)); }
+    if (N48P.on && n48_bigpool()) {
+        const BOOL adobe = n48_adobe_media_app();
+        N48P.p.recMax = 256ULL << 20;
+        N48P.p.recCap = adobe ? (3ULL << 30) : (768ULL << 20);
+        N48P.p.deferMax = adobe ? (3ULL << 30) : (768ULL << 20);
+        N48LOG("Metal 204: big recycling ON (%s): whole allocations up to %llu MiB, %llu MiB cached / deferred (/private/tmp/n48m-nobigpool turns it off)",
+               n48_is_ws() ? "WindowServer" : (adobe ? "Adobe media" : ">=16 GiB VRAM host"), (unsigned long long)(N48P.p.recMax >> 20), (unsigned long long)(N48P.p.recCap >> 20));
+    }
     if (!N48P.on) { N48LOG("T1 pool: OFF (no %s at device creation; latched for the life of this process)", N48_POOL_FILE); return; }
     N48P.bmr2 = (PFN_vkGetBufferMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetBufferMemoryRequirements2");
     N48P.imr2 = (PFN_vkGetImageMemoryRequirements2)vkGetDeviceProcAddr(N48R.dev, "vkGetImageMemoryRequirements2");
@@ -700,6 +725,7 @@ static void n48_pool_drain(void) {
     }
 }
 static void n48_pool_tick(void) {
+    n48_tq_drain();
     n48rw_poll_tick();
     n48_fb_drain();
     if (!N48P.on) return;
@@ -803,6 +829,46 @@ uint64_t n48_fence_open(void) {
     return s;
 }
 void n48_fence_close(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_done(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+// Per-device 64-slot recycled VkFence pool: signaled fences are reset via vkResetFences outside N48FP.mu before reuse.
+// Off: /private/tmp/n48m-nofencepool (latched once).
+#define N48FP_CAP 64u
+static struct {
+    pthread_mutex_t mu;
+    VkFence f[N48FP_CAP];
+    uint32_t n;
+    _Atomic int state;   // 0 = unlatched, 1 = ON, 2 = OFF
+} N48FP = { .mu = PTHREAD_MUTEX_INITIALIZER };
+static BOOL n48_fp_on(void) {
+    int s = atomic_load_explicit(&N48FP.state, memory_order_relaxed);
+    if (!s) {
+        s = (vkResetFences != NULL && access("/private/tmp/n48m-nofencepool", F_OK) != 0) ? 1 : 2;
+        atomic_store_explicit(&N48FP.state, s, memory_order_relaxed);
+    }
+    return s == 1;
+}
+VkResult n48_fence_take(VkFence *out) {
+    *out = VK_NULL_HANDLE;
+    if (n48_fp_on()) {
+        pthread_mutex_lock(&N48FP.mu);
+        if (N48FP.n) *out = N48FP.f[--N48FP.n];
+        pthread_mutex_unlock(&N48FP.mu);
+        if (*out != VK_NULL_HANDLE) return VK_SUCCESS;
+    }
+    VkFenceCreateInfo fc = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    return vkCreateFence(N48R.dev, &fc, NULL, out);
+}
+void n48_fence_give(VkFence f) {
+    if (!f || !N48R.ok) return;
+    if (!n48_fp_on() || vkResetFences(N48R.dev, 1, &f) != VK_SUCCESS) {
+        vkDestroyFence(N48R.dev, f, NULL);
+        return;
+    }
+    pthread_mutex_lock(&N48FP.mu);
+    if (N48FP.n < N48FP_CAP) { N48FP.f[N48FP.n++] = f; f = VK_NULL_HANDLE; }
+    pthread_mutex_unlock(&N48FP.mu);
+    if (f != VK_NULL_HANDLE) vkDestroyFence(N48R.dev, f, NULL);
+}
 void n48_pool_fence_snap(uint64_t *submitted, uint64_t *completed) {
     pthread_mutex_lock(&N48P.mu);
     if (submitted) *submitted = N48P.p.submitted;
@@ -887,11 +953,8 @@ VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h,
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;
-    // Applications keep up to 4096 pools (was 32, still 32 in WindowServer). A game with thousands of draws a frame uses hundreds of
-    // pools (256 sets each) across the command buffers in flight; beyond 32 each one was destroyed at -dealloc and created again at the next draw
-    // that needed one, a kernel buffer create + map and a destroy + unmap every time: measured (sample, Rise of the Tomb Raider's benchmark) at
-    // 50 - 67 % of both render threads in vkCreateDescriptorPool and 87 - 90 % of the completion queue in vkDestroyDescriptorPool.
-    static size_t cap; if (!cap) cap = n48_is_ws() ? 32 : 4096;
+    // Applications keep up to 4096 pools; WindowServer keeps up to 256 (was 32, which churned pools across multi-monitor/multi-pass frames).
+    static size_t cap; if (!cap) cap = n48_is_ws() ? 256 : 4096;
     pthread_mutex_lock(&N48P.mu); int ok = n48p_h_push(&N48P.p, (uint64_t)(uintptr_t)dp, cap); pthread_mutex_unlock(&N48P.mu); return ok ? YES : NO;
 }
 void n48_dp_created(void) { if (!N48P.on) return; pthread_mutex_lock(&N48P.mu); N48P.p.dpCreate++; pthread_mutex_unlock(&N48P.mu); }

@@ -29,7 +29,7 @@
 @interface N48CommandBuffer : _MTLCommandBuffer {
     NSMutableArray *_wb210;   // Aligned copies of misaligned compute buffer bindings, written back after the dispatch
     uint64_t _m77Encoders; BOOL _m77Dispatched; // M77 conservative CPU snapshot provenance
-    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
+    VkCommandBuffer _vk; VkFence _fence; id _fbox; /* Metal 178: _fbox owns _fence when a batch shares it */ BOOL _gpuDone; /* Metal 179: the GPU finished it (n48PoolDone) */ BOOL _timedOut; /* fence timed out / uncertain: quarantined until fence retires */ BOOL _schedH; /* Metal 180: a scheduled handler was added */ BOOL _ended; NSMutableArray *_rps; NSMutableArray *_fbs; N48CommandQueue *_nq;
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
     NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
@@ -74,6 +74,7 @@
 - (BOOL)n48LateSchedule;
 - (uint32_t)n48RwLeft; - (void)n48RwCharge:(uint32_t)us;
 - (void)n48PoolDone;
+- (void)n48PoolTimeout:(VkResult)r;
 - (void)n48AfterComplete:(VkResult)r;
 - (BOOL)n48DpUncertain:(VkResult)r;
 - (void)n48DpRetainUnknown:(VkResult)r;
@@ -114,7 +115,9 @@
 - (void)n48Ser243;   // Takes the fence serial at the first use
 - (void)keepRenderPass:(VkRenderPass)rp framebuffer:(VkFramebuffer)fb;
 - (BOOL)n48Finish:(NSError **)err;      // vkEndCommandBuffer
-- (BOOL)n48DispSeq;
+- (BOOL)n48DispAdmit;                // BEFORE n48_qlock: records DP writer attempt under N48S.mu (never nests N48R.qlock -> N48S.mu)
+- (void)n48DispTakeSeq;              // INSIDE n48_qlock: lock-free monotonic frame sequence assignment
+- (void)n48DispPostSubmit;           // AFTER n48_qlock: supersedes earlier frames / notes CRC under N48S.mu/N48CU.mu/N48C.mu
 - (void)n48DispDone:(VkResult)r;     // S5.2a: the appended copy ended (r) or never ran; presents on VK_SUCCESS only; idempotent
 // Metal 54 BEGIN catchup_api
 - (void)n48CatchUp:(N48Texture *)t inst:(int)inst seq:(uint64_t)seq t0:(uint64_t)t0 mask:(uint32_t)mask tries:(uint32_t)tries;
@@ -130,11 +133,13 @@
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
 - (void)n48WB210Flush;
+- (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
 #define N48B_MAX 32
 #define N48B_DELAY_NS 150000ull   // 0.5 ms -> 0.15 ms (Apple's OpenGL layer waits on its own counters, not on -waitUntilCompleted)
-@interface N48FenceBox : NSObject { @public VkFence f; }
+@interface N48FenceBox : NSObject { @public VkFence f; BOOL timedOut, gpuDone; }
 @end
+N48_SHARED void n48_tq_drain(void);
 enum { N48B_FULL, N48B_OTHER, N48B_WAIT, N48B_TIMER, N48B_QUEUE };
 // ---- defined in Navi48CommandBuffer.m
 @interface N48CommandQueue (N48Shared)   // methods of the class that other parts call
@@ -287,8 +292,11 @@ N48_SHARED BOOL n48cl219_mode(MTLComputePipelineDescriptor *d);
 N48_SHARED void n48cl219_mark(id dev, MTLComputePipelineDescriptor *d, id p, void *r);
 @interface N48ComputeEncoder : _MTLCommandEncoder { NSMapTable *_m3Uses; BOOL _m3Write, _m3Dirty; N48CommandBuffer *_cb; BOOL _ended; NSString *_lbl; N48ComputePipelineState *_pso; N48StageState _st; uint32_t _ptq;
     MTLStageInputOutputDescriptor *_sin; MTLRegion _sinRegion; BOOL _sinRegionSet, _sinActive;
-    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219; }   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+    uint32_t _tg195[31]; BOOL _tg195Any; N48ComputePipelineState *_tg195User; uint32_t _cl219;   // Dynamic threadgroup memory; Metal 219: OpenCL buffer shift
+    N48ComputeHazardTracker _ch; BOOL _sinGpu;   // write-hazard tracking between dispatches (n48_computehazard.h); a stage-in GPU gather ran for this dispatch
+    n48cdc_ring _cdc; }                          // the 8 descriptor sets this encoder filled last (n48_drawcache.h (D))
 - (instancetype)initWithCommandBuffer:(id)cb compute:(int)dummy;
+- (void)n48CHFlush;   // records n48_full_barrier when a tracked dispatch ran since the last one (call before recording anything else)
 @end
 // ---- defined in Navi48ComputeBlit.m
 N48_SHARED extern const char n48_m101_descriptor_key;

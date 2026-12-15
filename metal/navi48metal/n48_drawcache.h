@@ -175,4 +175,36 @@ static inline int n48dc_rp_add(n48dc_rpcache *c, const n48dc_rpkey *k, uint64_t 
     if (c->n >= N48DC_RP_CAP || !h) { c->uncached++; return 0; }
     c->k[c->n] = *k; c->h[c->n] = h; c->n++; c->created++; return 1;
 }
+
+//  (D) COMPUTE DESCRIPTOR-SET RING (per compute encoder): the 8 sets this encoder filled last, keyed by the exact signature n48FillSet
+//      reads (pipeline layout, set layout, then per binding: buffer VkBuffer + offset, texture object + VkImageView + layout, sampler
+//      static handle + VkSampler, texel-buffer view). FNV-1a over the words picks the candidate; a full compare decides. LRU eviction.
+//      A signature the encoder cannot express exactly (address table, ray-tracing tables, misaligned buffer bindings that are copied per
+//      dispatch, unknown descriptor types, longer than N48CDC_MAXW words) is never cached: a fresh set is filled as before.
+//      The sets live in the command buffer's descriptor pools, which outlive the encoder; the ring dies with the encoder.
+#define N48CDC_SLOTS 8u
+#define N48CDC_MAXW  128u
+typedef struct { uint64_t hash, set, use; uint32_t n; uint64_t w[N48CDC_MAXW]; } n48cdc_ent;
+typedef struct { uint32_t n; uint64_t clk, hits, misses, uncached; n48cdc_ent e[N48CDC_SLOTS]; } n48cdc_ring;
+// The set filled for exactly these words, or 0.
+static inline uint64_t n48cdc_find(n48cdc_ring *r, const uint64_t *w, uint32_t n) {
+    if (!n || n > N48CDC_MAXW) return 0;
+    const uint64_t h = n48dc_hash_words(w, n);
+    for (uint32_t i = 0; i < r->n; i++)
+        if (r->e[i].hash == h && r->e[i].n == n && memcmp(r->e[i].w, w, (size_t)n * sizeof w[0]) == 0) { r->e[i].use = ++r->clk; r->hits++; return r->e[i].set; }
+    r->misses++;
+    return 0;
+}
+// Remembers a freshly filled set (replacing the least recently used slot when all 8 are taken).
+static inline void n48cdc_put(n48cdc_ring *r, const uint64_t *w, uint32_t n, uint64_t set) {
+    if (!set || !n || n > N48CDC_MAXW) return;
+    const uint64_t h = n48dc_hash_words(w, n);
+    uint32_t slot = r->n;
+    for (uint32_t i = 0; i < r->n; i++)
+        if (r->e[i].hash == h && r->e[i].n == n && memcmp(r->e[i].w, w, (size_t)n * sizeof w[0]) == 0) { r->e[i].set = set; r->e[i].use = ++r->clk; return; }
+    if (slot < N48CDC_SLOTS) r->n++;
+    else { slot = 0; for (uint32_t i = 1; i < N48CDC_SLOTS; i++) if (r->e[i].use < r->e[slot].use) slot = i; }
+    r->e[slot].hash = h; r->e[slot].set = set; r->e[slot].use = ++r->clk; r->e[slot].n = n;
+    memcpy(r->e[slot].w, w, (size_t)n * sizeof w[0]);
+}
 #endif

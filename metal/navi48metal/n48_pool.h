@@ -24,9 +24,11 @@
 #define N48P_REC_CAP     (256ULL << 20)
 #define N48P_IDLE_NS     2000000000ULL
 #define N48P_DEFER_MAX   (512ULL << 20)   // whole allocations waiting for the fence beyond this are freed at once (the kernel's idle wait protects them, as today)
+#define N48P_BUCKETS     16u              // O(1) direct slab bucket per key = mt * 2 + map (mt < 8 -> keys 0..15)
 
 typedef struct { uint64_t off, size; } n48p_rng;
-typedef struct {
+typedef struct n48p_slab {
+    struct n48p_slab *bprev, *bnext;
     uint64_t id, size, nlive, emptySince; uint32_t key; int empty;
     void *mem, *map; n48p_rng *fr; size_t nfr, cfr;
 } n48p_slab;
@@ -37,13 +39,14 @@ typedef struct { void *mem, *map; uint64_t size; uint32_t key; int slab; } n48p_
 typedef struct {
     int on;                                                                  // the P1 switch, latched once by the caller: when 0 every entry point below is a no-op / "not pooled"
     uint64_t submitted, completed; uint64_t *pend; size_t npend, cpend;     // (a)
-    n48p_slab **sl; size_t nsl, csl; uint64_t slabCtr;                       // (b)
+    n48p_slab **sl; size_t nsl, csl; uint64_t slabCtr;                       // (b) all slabs + O(1) 16-bucket heads/tails keyed by mt * 2 + map
+    n48p_slab *bhead[N48P_BUCKETS], *btail[N48P_BUCKETS];
     n48p_rec *rc; size_t nrc, crc; uint64_t recBytes;                        // (c)
     n48p_def *df; size_t hd, nd, cd; uint64_t deferWhole;                    // deferred frees: FIFO, stamps non-decreasing
     n48p_rel *rl; size_t nrl, crl;                                           // release queue
     uint64_t *hv, *hs; size_t hh, hn, hc;                                    // (d) handle FIFO
     // statistics
-    uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc;
+    uint64_t subAlloc, subFree, subHit, slabNew, slabRel, recHit, recMiss, recRel, dpReuse, dpCreate, avoided, directAlloc, timeoutCloses;
     uint64_t recMax, recCap, deferMax;   // The recycle / defer limits (N48P_REC_MAX / N48P_REC_CAP / N48P_DEFER_MAX unless the caller raises them)
 } n48p_pool;
 
@@ -65,15 +68,37 @@ static inline void n48p_done(n48p_pool *p, uint64_t serial) {   // idempotent
     for (size_t i = 0; i < p->npend; i++) if (p->pend[i] == serial) { memmove(&p->pend[i], &p->pend[i + 1], (p->npend - i - 1) * sizeof *p->pend); p->npend--; break; }
     n48p_fence_recompute(p);
 }
+// Closes a timed-out or uncertain command buffer's serial so `completed` is never permanently pinned.
+// The caller MUST quarantine that command buffer's own GPU handles until its VkFence retires.
+static inline void n48p_timeout_close(n48p_pool *p, uint64_t serial) {
+    if (!p->on || !serial) return;
+    for (size_t i = 0; i < p->npend; i++) if (p->pend[i] == serial) {
+        memmove(&p->pend[i], &p->pend[i + 1], (p->npend - i - 1) * sizeof *p->pend); p->npend--; p->timeoutCloses++; break;
+    }
+    n48p_fence_recompute(p);
+}
 
 // ---- (b) slabs ------------------------------------------------------------------------------------------------------------------
+static inline uint32_t n48p_bkt(uint32_t key) { return key & (N48P_BUCKETS - 1u); }
+static inline void n48p_bkt_link(n48p_pool *p, n48p_slab *s) {
+    const uint32_t b = n48p_bkt(s->key);
+    s->bprev = p->btail[b]; s->bnext = NULL;
+    if (p->btail[b]) p->btail[b]->bnext = s; else p->bhead[b] = s;
+    p->btail[b] = s;
+}
+static inline void n48p_bkt_unlink(n48p_pool *p, n48p_slab *s) {
+    const uint32_t b = n48p_bkt(s->key);
+    if (s->bprev) s->bprev->bnext = s->bnext; else p->bhead[b] = s->bnext;
+    if (s->bnext) s->bnext->bprev = s->bprev; else p->btail[b] = s->bprev;
+    s->bprev = s->bnext = NULL;
+}
 static inline uint64_t n48p_alup(uint64_t v, uint64_t a) { if (a <= 1) return v; if (!(a & (a - 1))) return (v + a - 1) & ~(a - 1); return ((v + a - 1) / a) * a; }
 static inline n48p_slab *n48p_find_slab(n48p_pool *p, uint64_t id) { for (size_t i = 0; i < p->nsl; i++) if (p->sl[i]->id == id) return p->sl[i]; return NULL; }
 static inline uint64_t n48p_add_slab(n48p_pool *p, uint32_t key, uint64_t size, void *mem, void *map, uint64_t now) {
     n48p_slab *s = (n48p_slab *)calloc(1, sizeof *s);
     s->id = ++p->slabCtr; s->key = key; s->size = size; s->mem = mem; s->map = map; s->fr = (n48p_rng *)malloc(4 * sizeof *s->fr); s->cfr = 4; s->nfr = 1; s->fr[0] = (n48p_rng){ 0, size };
     s->empty = 1; s->emptySince = now;
-    N48P_GROW(p->sl, p->nsl, p->csl, n48p_slab *); p->sl[p->nsl++] = s; p->slabNew++; return s->id;
+    N48P_GROW(p->sl, p->nsl, p->csl, n48p_slab *); p->sl[p->nsl++] = s; n48p_bkt_link(p, s); p->slabNew++; return s->id;
 }
 // First fit inside one slab. Returns 1 and the offset, or 0.
 static inline int n48p_slab_take(n48p_slab *s, uint64_t size, uint64_t align, uint64_t *off) {
@@ -154,8 +179,8 @@ static inline int n48p_alloc(n48p_pool *p, uint32_t key, uint64_t size, uint64_t
     n48p_reap(p, now);
     if (!size) { r->kind = N48P_R_DIRECT; p->directAlloc++; return r->kind; }
     if (size <= N48P_SUB_MAX && align <= N48P_SLAB_SIZE) {
-        for (size_t i = 0; i < p->nsl; i++) {
-            n48p_slab *s = p->sl[i]; uint64_t off;
+        for (n48p_slab *s = p->bhead[n48p_bkt(key)]; s; s = s->bnext) {
+            uint64_t off;
             if (s->key == key && n48p_slab_take(s, size, align, &off)) { r->kind = N48P_R_SUB; r->slab = s->id; r->off = off; r->mem = s->mem; r->map = s->map; p->subAlloc++; p->subHit++; p->avoided++; return r->kind; }
         }
         r->kind = N48P_R_NEED_SLAB; return r->kind;
@@ -201,6 +226,7 @@ static inline void n48p_trim_x(n48p_pool *p, uint64_t now, int flushAll) {
     for (size_t i = 0; i < p->nsl;) {
         n48p_slab *s = p->sl[i];
         if (s->empty && (flushAll || (now >= s->emptySince && now - s->emptySince >= N48P_IDLE_NS))) {
+            n48p_bkt_unlink(p, s);
             n48p_release(p, s->mem, s->map, s->size, s->key, 1); p->slabRel++; free(s->fr); free(s);
             memmove(&p->sl[i], &p->sl[i + 1], (p->nsl - i - 1) * sizeof *p->sl); p->nsl--;
         } else i++;
@@ -232,9 +258,9 @@ static inline int n48p_fmt(const n48p_pool *p, char *out, size_t cap) {
         seen[ns++] = k; unsigned n = 0; for (size_t q = 0; q < p->nsl; q++) n += p->sl[q]->key == k;
         int w = snprintf(sk + o, sizeof sk - o, "%s%u:%u", o ? "," : "", (unsigned)k, n); if (w < 0 || (size_t)w >= sizeof sk - o) break; o += (size_t)w;
     }
-    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu",
+    return snprintf(out, cap, "T1 pool ON slabs(key:n)=[%s] new=%llu released=%llu live_sub=%llu recycle hit/miss=%llu/%llu (cached %zu, %llu KiB) descpool reuse/create=%llu/%llu (free %zu) deferred_waiting=%zu kernel_allocs_avoided=%llu fence submitted/completed=%llu/%llu timeout_closes=%llu",
         sk, (unsigned long long)p->slabNew, (unsigned long long)p->slabRel, (unsigned long long)(p->subAlloc - p->subFree), (unsigned long long)p->recHit, (unsigned long long)p->recMiss,
         p->nrc, (unsigned long long)(p->recBytes >> 10), (unsigned long long)p->dpReuse, (unsigned long long)p->dpCreate, n48p_h_count(p), n48p_waiting(p), (unsigned long long)p->avoided,
-        (unsigned long long)p->submitted, (unsigned long long)p->completed);
+        (unsigned long long)p->submitted, (unsigned long long)p->completed, (unsigned long long)p->timeoutCloses);
 }
 #endif

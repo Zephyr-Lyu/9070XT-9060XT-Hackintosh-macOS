@@ -210,7 +210,7 @@ void n48ctr_complete(id obj) {
 - (void)sampleCountersInBuffer:(id)b atSampleIndex:(NSUInteger)i withBarrier:(BOOL)barrier { (void)barrier;n48ctr_sample(_cb,b,i,_ended,_inPass); }
 @end
 @implementation N48ComputeEncoder (Metal77Counters)
-- (void)sampleCountersInBuffer:(id)b atSampleIndex:(NSUInteger)i withBarrier:(BOOL)barrier { (void)barrier;n48ctr_sample(_cb,b,i,_ended,NO); }
+- (void)sampleCountersInBuffer:(id)b atSampleIndex:(NSUInteger)i withBarrier:(BOOL)barrier { if (barrier) [self n48CHFlush]; n48ctr_sample(_cb,b,i,_ended,NO); }
 @end
 static BOOL n48ctr_resolver(void) {
     @synchronized([N48CounterBuffer class]) {

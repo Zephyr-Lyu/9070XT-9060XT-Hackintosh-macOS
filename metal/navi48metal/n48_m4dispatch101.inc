@@ -105,7 +105,7 @@ static id n48_m101_converter(id device,NSError **error) {
     }
     [_cb n48M77DidDispatch];
     n48_DispatchIndirect(cmd,[(N48Buffer *)buffer vkBuffer],offset);
-    n48_full_barrier(cmd);
+    n48_full_barrier(cmd); n48ch_reset(&_ch);
 }
 - (void)n48M101Threads:(N48Buffer *)buffer offset:(NSUInteger)offset {
     if(_ended || [_cb n48Error])return;
@@ -157,7 +157,7 @@ static id n48_m101_converter(id device,NSError **error) {
         if([_pso pcSize]){uint64_t address=[records n48M3Address]+i*64+16;vkCmdPushConstants(cmd,[_pso layout],VK_SHADER_STAGE_COMPUTE_BIT,[_pso pcOffset],8,&address);}
         n48_DispatchIndirect(cmd,[records vkBuffer],i*64);
     }
-    [_cb n48M77DidDispatch];n48_full_barrier(cmd);
+    [_cb n48M77DidDispatch];n48_full_barrier(cmd);n48ch_reset(&_ch);
 }
 @end
 
