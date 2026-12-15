@@ -6,7 +6,7 @@
 
 @implementation N48ArgumentEncoder
 - (instancetype)initWithDevice:(id)device text:(NSData *)text function:(NSString *)name buffer:(NSUInteger)index node:(uint32_t)node {
-    if (n48_m3_status() != N48M3_ENABLED) return nil;
+    if (n48_is_ws()) return nil;
     self = [super init]; if (!self) return nil;
     if (node == N48AE_NONE && index > UINT32_MAX) { N48_ONCE("Metal 56 buffer index overflow"); return nil; }
     _dev = device; _airText = text;
@@ -21,7 +21,7 @@
 }
 // Metal 295: an encoder of -[MTLDevice newArgumentEncoderWithArguments:] (MoltenVK): the layout is given, no shader text.
 - (instancetype)initWithDevice:(id)device layout:(const n48ae_layout *)layout {
-    if (n48_m3_status() != N48M3_ENABLED || !layout || !layout->count) return nil;
+    if (n48_is_ws() || !layout || !layout->count) return nil;
     self = [super init]; if (!self) return nil;
     _dev = device; _airText = nil; _workspace = NULL; _layout = *layout;
     return self;
@@ -177,7 +177,7 @@ static id n48ae_new_encoder(id fn, NSUInteger index) {
 static n48ae_original_one n48ae_saved_one;
 static n48ae_original_reflection n48ae_saved_reflection;
 static BOOL n48ae_owns_function(id fn) {
-    return n48_m3_status() == N48M3_ENABLED && [[fn device] isKindOfClass:[Navi48Device class]];
+    return !n48_is_ws() && [[fn device] isKindOfClass:[Navi48Device class]];
 }
 static id n48ae_hook_one(id fn, SEL cmd, NSUInteger index) NS_RETURNS_RETAINED;
 static id n48ae_hook_one(id fn, SEL cmd, NSUInteger index) {
@@ -220,7 +220,7 @@ static void n48cl219_install_hook(void) {
     });
 }
 static void n48ae_install_hooks(void) {
-    if (n48_m3_status() != N48M3_ENABLED) return;
+    if (n48_is_ws()) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         Class cls = NSClassFromString(@"_MTLFunction");
@@ -246,8 +246,14 @@ static void n48ae_install_hooks(void) {
 // Apple's _MTLDevice turns the list into a layout object and asks -newIndirectArgumentEncoderWithLayout:, which the IOAccel base
 // class answers with abort(). The layout here is the plain Tier 2 struct of n48ae_layout_descs. WindowServer and a process with
 // Metal 3 off keep the base class's path, exactly as before.
+typedef id (*n48ae_super_args_fn)(struct objc_super *, SEL, id, MTLStructType * __autoreleasing *) NS_RETURNS_RETAINED;
+- (id)newIndirectArgumentEncoderWithLayout:(id)layout {
+    if (layout) N48_ONCE("Metal 56 newIndirectArgumentEncoderWithLayout: unsupported framework layout; returning nil instead of abort");
+    return nil;
+}
+- (id)newArgumentEncoderWithLayout:(id)layout { return [self newIndirectArgumentEncoderWithLayout:layout]; }
 - (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments {
-    if (n48_m3_status() != N48M3_ENABLED) {
+    if (n48_is_ws()) {
         struct objc_super sup = { self, class_getSuperclass([Navi48Device class]) };
         return ((id (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&sup, _cmd, arguments);
     }
@@ -273,6 +279,19 @@ static void n48ae_install_hooks(void) {
     }
     N48_ONCE("Metal 295 argument encoder from %lu descriptors: %u bytes, alignment %u", (unsigned long)n, layout.length, layout.alignment);
     return [[N48ArgumentEncoder alloc] initWithDevice:self layout:&layout];
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments
+                                               structType:(MTLStructType * __autoreleasing *)structType {
+    if (structType) *structType = nil;
+    if (n48_is_ws()) return nil;
+    id<MTLArgumentEncoder> enc = [self newArgumentEncoderWithArguments:arguments];
+    if (enc && structType) {
+        // Populate *structType via Metal.framework; super's final layout->encoder hop hits our safe nil guard above.
+        struct objc_super sup = { self, [MTLIOAccelDevice class] };
+        SEL s = sel_registerName("newArgumentEncoderWithArguments:structType:");
+        (void)((n48ae_super_args_fn)objc_msgSendSuper)(&sup, s, arguments, structType);
+    }
+    return enc;
 }
 // S5.2a: scanout stats / release for `mtlprobe dispflip` (root test path; absent on every other Metal device).
 - (NSDictionary *)n48ScanoutStats { return n48s_stats(); }
@@ -697,8 +716,8 @@ static __thread int n48pc217_desc;   // Set while a descriptor entry point creat
         return nil;
     }
     os_log(OS_LOG_DEFAULT, "Navi48Metal: initWithAcceleratorPort 0x%x -> %{public}s", port, self ? "ok" : "nil");
-    // Metal 56 BEGIN hook_init: no runtime mutation or log with the switch off.
-    if (self && n48_m3_status() == N48M3_ENABLED) n48ae_install_hooks();
+    // Metal 56 BEGIN hook_init: never in WindowServer.
+    if (self && !n48_is_ws()) n48ae_install_hooks();
     if (self && !n48_is_ws()) n48cl219_install_hook();   // never in WindowServer
     // Metal 56 END hook_init
     if (self) n48_census_log();   // build 18: once per process that got a device
