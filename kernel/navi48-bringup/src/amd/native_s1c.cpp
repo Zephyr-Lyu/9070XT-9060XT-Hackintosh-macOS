@@ -1172,7 +1172,8 @@ IOReturn n1c_open(BringupContext &ctx, bool ws, N1cRef *out, bool app) {
 
 enum RelMode : uint32_t { kRelNormal = 0, kRelLeak = 1, kRelClosing = 2 };
 static_assert(kRelNormal == kHostRelNormal && kRelLeak == kHostRelLeak && kRelClosing == kHostRelClosing, "the pure header's release modes are RelMode");
-static void bo_release(Session *s, uint32_t h, RelMode mode);
+struct QuarEnt;
+static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut = nullptr, bool *hasDefer = nullptr);
 
 // ---- the scanout pins -------------------------------------------------------------------------------------------------
 // A BO that hosts scanout slots (ScanoutRegister) carries pinMask / pinGen, written ONLY under gCliLock. The console plane goes back BEFORE
@@ -1653,18 +1654,28 @@ static void quar_drain() {
                 (unsigned long long)gQuarBypassN, (unsigned long long)(gQuarBypassBytes >> 20));
     }
 }
-static void quar_push(Session *s, Bo &b) {
-    quar_drain();
+static void quar_detach(Session *s, Bo &b, QuarEnt &e) {
     const bool wide = quar_wide();
-    QuarEnt e {}; e.size = b.size; e.slot = s->slot; e.sid = s->id; e.ws = s->ws ? 1u : 0u;
+    e = QuarEnt{}; e.size = b.size; e.slot = s->slot; e.sid = s->id; e.ws = s->ws ? 1u : 0u;
     e.hpages = b.hpages; e.hpageCount = b.hpageCount; b.hpages = nullptr; b.hpageCount = 0;
     if (b.kind == kBoGtt) {
         e.gtt = 1u; e.smMd = b.sm.md; e.smCpu = b.sm.cpu; e.smBus = b.sm.bus; e.smSize = b.sm.size; b.sm = amdgpu::SysMem{};
         const uint64_t n = e.size <= e.smSize ? e.size : e.smSize;
         if (quar_canary_on() && n48quar::canary_wanted(true, e.smCpu != nullptr, e.smMd != nullptr ? (uint32_t)e.smMd->getRetainCount() : 0u, n, n48quar::canary_max(wide))) {
-            e.size = n; e.canary = 1u; IOLockUnlock(gCliLock); n48quar::canary_fill(e.smCpu, n); IOLockLock(gCliLock);
-        } else { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
-    } else { e.hmd = b.hmd; b.hmd = nullptr; gQuarHostN++; gQuarHostBytes += e.size; }
+            e.size = n; e.canary = 1u;
+        }
+    } else {
+        e.hmd = b.hmd; b.hmd = nullptr;
+    }
+}
+static void quar_enqueue_locked(QuarEnt &e) {
+    quar_drain();
+    const bool wide = quar_wide();
+    if (e.gtt != 0u) {
+        if (e.canary == 0u) { gQuarNoCanaryN++; gQuarNoCanaryBytes += e.size; }
+    } else {
+        gQuarHostN++; gQuarHostBytes += e.size;
+    }
     uint64_t now = now_ns();
     while (!n48quar::room(gQuarN, gQuarBytes, e.size, n48quar::max_ent(wide), n48quar::max_bytes(wide))) {
         quar_pop_free(now, true); now = now_ns();
@@ -1674,9 +1685,26 @@ static void quar_push(Session *s, Bo &b) {
     gQuar[n48quar::ring_tail(gQuarHead, gQuarN, quar_cap())] = e;
     gQuarN++; gQuarBytes += e.size; gQuarTotal++; gQuarTotalBytes += e.size;
 }
+static void quar_ingest_unlocked(QuarEnt &e) {
+    if (e.canary != 0u && e.smCpu != nullptr) n48quar::canary_fill(e.smCpu, e.size);
+    IOLockLock(gCliLock);
+    quar_enqueue_locked(e);
+    IOLockUnlock(gCliLock);
+}
+static void quar_push(Session *s, Bo &b) {
+    QuarEnt e {};
+    quar_detach(s, b, e);
+    if (e.canary != 0u && e.smCpu != nullptr) {
+        IOLockUnlock(gCliLock); n48quar::canary_fill(e.smCpu, e.size); IOLockLock(gCliLock);
+    }
+    quar_enqueue_locked(e);
+}
 // The ONE place a BO's system memory goes back after its GPU mappings are gone.
-static void sys_give_back(Session *s, Bo &b) {
-    if (n48quar::wanted(apps_on(), s->ws, quar_wide())) quar_push(s, b);
+static void sys_give_back(Session *s, Bo &b, QuarEnt *deferOut = nullptr, bool *hasDefer = nullptr) {
+    if (n48quar::wanted(apps_on(), s->ws, quar_wide())) {
+        if (deferOut != nullptr && hasDefer != nullptr) { quar_detach(s, b, *deferOut); *hasDefer = true; }
+        else quar_push(s, b);
+    }
     else { gQuarBypassN++; gQuarBypassBytes += b.size; if (b.kind == kBoGtt) gtt_release(b); else host_release(b); }
 }
 // The VRAM a BO held goes back to its pool: take it off the budget too. Caller holds gCliLock.
@@ -1720,7 +1748,7 @@ static void shadow_put(uint32_t rid) {
                 (unsigned long long)gShadowFreed, (unsigned long long)(gShadowBytes >> 10));
     memset(r, 0, sizeof(*r));
 }
-static void bo_release(Session *s, uint32_t h, RelMode mode) {
+static void bo_release(Session *s, uint32_t h, RelMode mode, QuarEnt *deferOut, bool *hasDefer) {
     Bo &b = s->bo[h];
     const bool dpRetain=n48retain::bo_frozen(s->dpPause.attached, b.pinMask!=0u, b.pinLeak!=0u);   // Was attached && (retained || pinMask)
     if (dpRetain) {
@@ -1774,10 +1802,10 @@ static void bo_release(Session *s, uint32_t h, RelMode mode) {
         if (slotCleared) { amdgpu_hdp_flush(*gCtx->dev); memOk = memory_may_free_after_flush(flush_vmid(0)) && memOk; }
         if (b.vmd != nullptr) { b.vmd->release(); b.vmd = nullptr; }   // the descriptor is released once, before the range it names is freed
         if (b.shadowRid != 0u) { if (memOk) shadow_put(b.shadowRid); }   // A flush that did not acknowledge leaks the holder's reference (the shadow stays)
-        else if (b.kind == kBoGtt) { if (memOk) { sys_give_back(s, b); sys_release(b); } }   // review item D: a flush that did not acknowledge leaks the GTT pages (they stay counted, R4)
+        else if (b.kind == kBoGtt) { if (memOk) { sys_give_back(s, b, deferOut, hasDefer); sys_release(b); } }   // review item D: a flush that did not acknowledge leaks the GTT pages (they stay counted, R4)
         else if (b.kind == kBoHi) { gCtx->gmc.vram_alloc_hi.free(b.a); budget_release(b); }
         else if (b.kind == kBoVis) { gCtx->gmc.vram_alloc.free(b.a); budget_release(b); }
-        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b); sys_release(b); }   // AFTER pt_unmap and flush_vmid above (unmap before complete)
+        else if (b.kind == kBoHost && host_may_release(kHostRelNormal) && memOk) { sys_give_back(s, b, deferOut, hasDefer); sys_release(b); }   // AFTER pt_unmap and flush_vmid above (unmap before complete)
     } else {
         // Leak: the memory, the PTEs and any fence-slot PTE stay; only the software records go.
         for (uint32_t i = 0; i < N48N_FENCE_SLOTS; i++) if (s->fslot[i].used && s->fslot[i].handle == h) s->fslot[i].used = 0;
@@ -2146,6 +2174,8 @@ IOReturn n1c_bo_free(const N1cRef &ref, uint64_t handle) {
     Session *s = sess_lock(ref, true);
     if (s == nullptr) return kIOReturnNotReady;   // closed while we waited for the lock
     IOReturn rc = kIOReturnSuccess;
+    QuarEnt defer {};
+    bool hasDefer = false;
     if (handle > 0xFFFFFFFFull || !id_live(s->boUsed, N48N_MAX_BOS - 1, (uint32_t)handle)) rc = kIOReturnNotFound;
     else {
         const uint32_t h = (uint32_t)handle;
@@ -2173,12 +2203,13 @@ IOReturn n1c_bo_free(const N1cRef &ref, uint64_t handle) {
                 N1C_LOG("BoFree: slot %u BO %u: own work not retired within 2 s while the GPU is progressing: Timeout, the BO is kept (no blame)", s->slot, h);
             } else {
                 IOLockLock(gCliLock);
-                bo_release(s, h, m);
+                bo_release(s, h, m, &defer, &hasDefer);
                 IOLockUnlock(gCliLock);
             }
         }
     }
     sess_unlock(s);
+    if (hasDefer) quar_ingest_unlocked(defer);   // 0.1.174: canary fill/check + unwire drain run outside sess_lock(s)
     return rc;
 }
 
