@@ -1,41 +1,23 @@
 <div align="center">
 
+<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
+
+**English** · [Türkçe](README.tr.md) · [中文](README.zh-CN.md)
+
 # RDNA4 driver for macOS
 
-**AMD Radeon RX 9070 · RX 9070 XT · RX 9060 XT on macOS Tahoe (Hackintosh / OpenCore)**
+An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT on macOS Tahoe 26 with OpenCore.
 
-Kernel driver · Display · Metal · Video decode & encode · One-click installer
+**[Download DMG](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) &nbsp; · &nbsp; [Install or update](#install-or-update) &nbsp; · &nbsp; [Known issues](docs/KNOWN_ISSUES.md) &nbsp; · &nbsp; [Documentation](#documentation)**
 
 [![Latest release](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/ekremx25/9070XT-9060XT-Hackintosh-macOS/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20third--party-blue?style=flat-square)](THIRD-PARTY.md)
 
-**English** · [Türkçe](README.tr.md) · [中文](README.zh-CN.md)
-
 </div>
 
-![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
-*League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285). This is a result from that build and setup.*
-
-<table>
-<tr>
-<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="Rise of the Tomb Raider on an RX 9070 XT, 144 fps"></td>
-<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="Euro Truck Simulator 2 on an RX 9070 XT, 160 fps"></td>
-</tr>
-<tr>
-<td>Rise of the Tomb Raider on an RX 9070 XT: 144 fps in this scene (kernel driver of 0.10.10)</td>
-<td>Euro Truck Simulator 2 on an RX 9070 XT, 2560×1440: 160 fps in this scene (kernel driver of 0.10.10)</td>
-</tr>
-</table>
-
-<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal score 181335" width="420">
-
-*Geekbench 7.1.2 Metal on an RX 9070 XT: 181,335, with a test build of 0.10.10
-
 ## Overview
-
-An open driver stack that runs the macOS 26 (Tahoe) desktop on an AMD RDNA4 graphics card in an OpenCore PC.
 
 | Card | Status |
 |---|---|
@@ -51,6 +33,9 @@ Download **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** and **SHA256S
 
 > **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, set **Busy boost** to **Smart** and leave **Minimum GPU Clock** at its lowest value (off) in RDNA4 Control → Overclocking.
 
+<details>
+<summary>Release highlights and changes by GPU</summary>
+
 <img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5, Overclocking page: live readings, power limit in percent and watts, busy boost, clocks and voltage" width="860">
 
 *The Overclocking page. The values are the developer's own for one card, not a recommendation.*
@@ -65,6 +50,8 @@ Download **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** and **SHA256S
 - **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
 
 **The full list of what is new in 0.10.10 is in the [changelog](CHANGELOG.md#01010).** What came with 0.10.9 (OpenGL with far less work per draw, HDMI on XFX cards) and 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) is in the [changelog](CHANGELOG.md).
+
+</details>
 
 ## Requirements
 
@@ -95,6 +82,8 @@ When macOS starts, open **Applications -> RDNA4 -> RDNA4 Uninstall** to remove t
 
 ## Features and recorded validation
 
+![Metal, 4K HiDPI, video acceleration, HDR, multiple displays and fan control. RX 9060 XT support is experimental.](docs/images/rdna4-features.jpg)
+
 These results cover specific releases and hardware layouts; the [changelog](CHANGELOG.md) says what was tested in each release.
 
 | Area | Recorded behavior |
@@ -112,6 +101,29 @@ These results cover specific releases and hardware layouts; the [changelog](CHAN
 | Sensors | Accelerator statistics and optional VirtualSMC integration; RX 9060 XT telemetry has its own settings |
 
 Settings for HDR, VRR, fans, video and sensors are documented in the settings guide. [Settings](docs/SETTINGS.md)
+
+<details>
+<summary>RX 9070 XT • Game screenshots and Geekbench Metal results</summary>
+
+![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
+*League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285). This is a result from that build and setup.*
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="Rise of the Tomb Raider on an RX 9070 XT, 144 fps"></td>
+<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="Euro Truck Simulator 2 on an RX 9070 XT, 160 fps"></td>
+</tr>
+<tr>
+<td>Rise of the Tomb Raider on an RX 9070 XT: 144 fps in this scene (kernel driver of 0.10.10)</td>
+<td>Euro Truck Simulator 2 on an RX 9070 XT, 2560×1440: 160 fps in this scene (kernel driver of 0.10.10)</td>
+</tr>
+</table>
+
+<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal score 181335" width="420">
+
+*Geekbench 7.1.2 Metal on an RX 9070 XT: 181,335, with a test build of 0.10.10*
+
+</details>
 
 ## Cards it has run on
 

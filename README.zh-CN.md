@@ -1,41 +1,23 @@
 <div align="center">
 
+<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
+
+[English](README.md) · [Türkçe](README.tr.md) · **中文**
+
 # macOS RDNA4 驱动
 
-**在 macOS Tahoe 上运行 AMD Radeon RX 9070 · RX 9070 XT · RX 9060 XT（黑苹果 / OpenCore）**
+适用于通过 OpenCore 运行 macOS Tahoe 26 的开源显卡驱动，面向 AMD Radeon RX 9070、RX 9070 XT 和 RX 9060 XT。
 
-内核驱动 · 显示 · Metal · 视频解码与编码 · 一键安装
+**[下载 DMG](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) &nbsp; · &nbsp; [安装或更新](#安装或更新) &nbsp; · &nbsp; [已知问题](docs/KNOWN_ISSUES.md) &nbsp; · &nbsp; [文档](#文档)**
 
 [![最新版本](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/ekremx25/9070XT-9060XT-Hackintosh-macOS/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/actions/workflows/ci.yml)
 [![许可证](https://img.shields.io/badge/license-MIT%20%2B%20third--party-blue?style=flat-square)](THIRD-PARTY.md)
 
-[English](README.md) · [Türkçe](README.tr.md) · **中文**
-
 </div>
 
-![RX 9070 XT 在 macOS Tahoe 26.7.3 上运行英雄联盟，4K，196 FPS](docs/images/lol-rx9070xt.jpg)
-*RX 9070 XT，macOS Tahoe 26.7.3，4K，196 FPS（rc7m，Metal 285）。此结果对应当时的版本和硬件配置。*
-
-<table>
-<tr>
-<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="RX 9070 XT 运行《古墓丽影：崛起》，144 fps"></td>
-<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="RX 9070 XT 运行 Euro Truck Simulator 2，160 fps"></td>
-</tr>
-<tr>
-<td>RX 9070 XT 运行《古墓丽影：崛起》：此场景 144 fps（0.10.10 的内核驱动）</td>
-<td>RX 9070 XT 运行 Euro Truck Simulator 2，2560×1440：此场景 160 fps（0.10.10 的内核驱动）</td>
-</tr>
-</table>
-
-<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal 得分 181335" width="420">
-
-*RX 9070 XT，Geekbench 7.1.2 Metal：181,335；使用 0.10.10 的测试版本、降低的电压和 2650 MHz 显存（非出厂设置）。*
-
 ## 概述
-
-在使用 OpenCore 的 PC 上，用 AMD RDNA4 显卡运行 macOS 26（Tahoe）桌面的开源驱动。
 
 | 显卡 | 状态 |
 |---|---|
@@ -48,6 +30,9 @@
 
 从版本页面下载 **RDNA4-macOS-0.10.10.dmg**、**RDNA4-Control-1.18.5.dmg** 和 **SHA256SUMS-0.10.10.txt**。
 [版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
+
+<details>
+<summary>版本亮点与各型号显卡的更新</summary>
 
 <img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5 的 Overclocking 页面：实时读数、以百分比和瓦特表示的功耗上限、busy boost、频率和电压" width="860">
 
@@ -63,6 +48,8 @@
 - **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-0.10.10.txt` 校验下载文件，打开 `RDNA4-macOS-0.10.10.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
 
 **0.10.10 全部新内容见[更新日志](CHANGELOG.md#01010)。** 0.10.9（每次绘制工作量大幅减少的 OpenGL、XFX 显卡的 HDMI）和 0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）带来的改进见[更新日志](CHANGELOG.md)。
+
+</details>
 
 ## 安装要求
 
@@ -91,6 +78,8 @@ macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](ht
 
 ## 功能与验证记录
 
+![Metal、4K HiDPI、视频加速、HDR、多显示器与风扇控制。RX 9060 XT 支持仍处于实验阶段。](docs/images/rdna4-features.jpg)
+
 下列记录对应特定版本和硬件配置；各版本测试了哪些内容见[更新日志](CHANGELOG.md)。
 
 | 项目 | 已记录的行为 |
@@ -108,6 +97,29 @@ macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](ht
 | 传感器 | 加速器统计和可选 VirtualSMC 集成；RX 9060 XT 遥测有独立设置 |
 
 HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SETTINGS.md)
+
+<details>
+<summary>RX 9070 XT • 游戏截图与 Geekbench Metal 测试结果</summary>
+
+![RX 9070 XT 在 macOS Tahoe 26.7.3 上运行英雄联盟，4K，196 FPS](docs/images/lol-rx9070xt.jpg)
+*RX 9070 XT，macOS Tahoe 26.7.3，4K，196 FPS（rc7m，Metal 285）。此结果对应当时的版本和硬件配置。*
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/tomb-raider-rx9070xt.jpg" alt="RX 9070 XT 运行《古墓丽影：崛起》，144 fps"></td>
+<td width="50%"><img src="docs/images/ets2-rx9070xt.jpg" alt="RX 9070 XT 运行 Euro Truck Simulator 2，160 fps"></td>
+</tr>
+<tr>
+<td>RX 9070 XT 运行《古墓丽影：崛起》：此场景 144 fps（0.10.10 的内核驱动）</td>
+<td>RX 9070 XT 运行 Euro Truck Simulator 2，2560×1440：此场景 160 fps（0.10.10 的内核驱动）</td>
+</tr>
+</table>
+
+<img src="docs/images/geekbench7-rx9070xt.png" alt="Geekbench 7.1.2 Metal 得分 181335" width="420">
+
+*RX 9070 XT，Geekbench 7.1.2 Metal：181,335；使用 0.10.10 的测试版本、降低的电压和 2650 MHz 显存（非出厂设置）。*
+
+</details>
 
 ## 运行过的板卡
 
