@@ -137,6 +137,12 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 
 ## Documentation
 
+| [![Display and HDR settings](docs/images/dual-display.png)](docs/SETTINGS.md) | [![Driver components and build guide](docs/images/gpu-layers.png)](docs/BUILDING.md) |
+|:---:|:---:|
+| **[Display and HDR settings](docs/SETTINGS.md)** | **[Driver components and build guide](docs/BUILDING.md)** |
+
+<small><em>Concept illustrations</em></small>
+
 | Document | Read it when |
 |---|---|
 | [Install and first start](docs/INSTALL.md) | Before installing or updating |

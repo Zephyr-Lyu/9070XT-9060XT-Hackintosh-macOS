@@ -133,6 +133,12 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 
 ## 文档
 
+| [![显示器与 HDR 设置](docs/images/dual-display.png)](docs/SETTINGS.md) | [![驱动组件与编译指南](docs/images/gpu-layers.png)](docs/BUILDING.md) |
+|:---:|:---:|
+| **[显示器与 HDR 设置](docs/SETTINGS.md)** | **[驱动组件与编译指南](docs/BUILDING.md)** |
+
+<small><em>概念示意图</em></small>
+
 | 文档 | 适用场景 |
 |---|---|
 | [安装与首次启动](docs/INSTALL.md) | 安装或更新之前 |

@@ -137,6 +137,12 @@ RDNA4 Control -> Overclocking sayfasında normal kullanım için **Busy boost**'
 
 ## Belgeler
 
+| [![Ekran ve HDR ayarları](docs/images/dual-display.png)](docs/SETTINGS.md) | [![Sürücü bileşenleri ve derleme rehberi](docs/images/gpu-layers.png)](docs/BUILDING.md) |
+|:---:|:---:|
+| **[Ekran ve HDR ayarları](docs/SETTINGS.md)** | **[Sürücü bileşenleri ve derleme rehberi](docs/BUILDING.md)** |
+
+<small><em>Temsili görseller</em></small>
+
 | Belge | Ne zaman okunmalı |
 |---|---|
 | [Kurulum ve ilk açılış](docs/INSTALL.md) | Kurmadan veya güncellemeden önce |
