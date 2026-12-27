@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-236 names: 21 settings, 26 named in the notes, 189 for development.
+238 names: 21 settings, 26 named in the notes, 191 for development.
 
 ## Settings (21): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -72,7 +72,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (189): no user document
+## Development (191): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -174,7 +174,9 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-noaspm` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` | services/navi48 |
 | `navi48-nod2cur` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nodefaults` | boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp`, `kernel/navi48-bringup/src/amd/n48_bootarg_cache.cpp` |  |
+| `navi48-nodp2park` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmi3c` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-nohdmi3slot` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmib` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmibrates` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-nohdmic` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
