@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
-
 **English** · [Türkçe](README.tr.md) · [中文](README.zh-CN.md)
+
+<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
 
 # RDNA4 driver for macOS
 
 An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT on macOS Tahoe 26 with OpenCore.
 
-**[Download DMG](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) &nbsp; · &nbsp; [Install or update](#install-or-update) &nbsp; · &nbsp; [Known issues](docs/KNOWN_ISSUES.md) &nbsp; · &nbsp; [Documentation](#documentation)**
+**[Downloads](#downloads) &nbsp; · &nbsp; [Install or update](#install-or-update) &nbsp; · &nbsp; [Features](#features-and-recorded-validation) &nbsp; · &nbsp; [Tested cards](#cards-it-has-run-on) &nbsp; · &nbsp; [Documentation](#documentation)**
 
 [![Latest release](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
@@ -21,17 +21,24 @@ An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT
 
 | Card | Status |
 |---|---|
-| RX 9070 / RX 9070 XT (Navi 48) | RX 9070 XT validated on the developer's machine; board-specific reports below |
-| RX 9060 XT (Navi 44) | Testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
+| **RX 9070 XT** (Navi 48) | Tested on the developer’s system with 4K at 160 Hz and 1080p at 165 Hz over DisplayPort. |
+| **RX 9070** (Navi 48) | The board reports below cover the XT model. No separate RX 9070 result is listed. |
+| **RX 9060 XT** (Navi 44) | **Experimental** · Testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
 
 Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
 
-## Current release — 0.10.10
+## Downloads
 
-Download **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** and **SHA256SUMS-0.10.10.txt** from the release page.
-[Release notes and downloads](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
+**v0.10.10**
 
-> **After installation:** Restart. From 0.10.6 on RDNA4 Install sets OpenCore `UEFI → Output → Resolution` to `Max` by itself where it was empty or small, so 4K and 1440p monitors start in their own resolution (with 0.10.5 and older set it by hand). Set desktop resolution and refresh rate separately in macOS System Settings → Displays. For normal use, set **Busy boost** to **Smart** and leave **Minimum GPU Clock** at its lowest value (off) in RDNA4 Control → Overclocking.
+| File | Purpose |
+|---|---|
+| [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Driver installer** for a first install or update |
+| [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Verify the driver DMG before opening it |
+| [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
+| [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
+
+[Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
 <details>
 <summary>Release highlights and changes by GPU</summary>
@@ -60,21 +67,22 @@ Download **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** and **SHA256S
 - About 2 GB of free disk space, an administrator account and a working EFI backup on a USB stick.
 - OpenCore `Misc -> Security -> Vault` set to `Optional` and `csr-active-config` set to `03000000`.
 
-AMFI stays enabled. The SIP setting disables two protections, allowing untrusted kexts and writes to protected filesystem locations. Review the security changes before installing. [Security details](SECURITY.md)
+> [!WARNING]
+> AMFI stays enabled. The SIP setting disables two protections, allowing untrusted kexts and writes to protected filesystem locations. Review the security changes before installing. [Security details](SECURITY.md)
 
 The macOS 27 port has its own release history and installation instructions. [macOS 27 repository](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
 ## Install or update
 
+The installer modifies your OpenCore `config.plist`, keeps a backup and adds a recovery entry to the boot menu. Disable conflicting RDNA4 drivers or GPU patches before installing. [Installation guide](docs/INSTALL.md) · [Manual installation](installer/README-INSTALL.md#manual-install-for-experts)
+
 1. Download the DMG and its versioned checksum file from the release page. Check the DMG's SHA-256 against that file.
 2. Read `READ FIRST.txt` in the DMG and back up your EFI folder to a USB stick.
 3. Open **RDNA4 Install**. If macOS blocks it, use the steps in the installation guide. For an existing installation, choose **Update**.
 4. Review the changes, enter your password in macOS's dialog and restart. If macOS requests approval for RDNA4FB, allow it in **System Settings -> Privacy & Security**.
-5. Nothing to do for the boot resolution: RDNA4 Install (0.10.6 and later) sets OpenCore `UEFI -> Output -> Resolution` to `Max` where it was empty or below 2560 pixels wide. If the monitor does not show a picture at start with `Max`, set a resolution it supports, e.g. `3840x2160` or `2560x1440`; the installer leaves such a value alone. This is the OpenCore boot display setting; set the desktop resolution and refresh rate separately in macOS System Settings -> Displays.
-6. In RDNA4 Control -> Overclocking, set **Busy boost** to **Smart** for normal use and leave **Minimum GPU Clock** at its lowest value (off). A lowest clock holds the GPU at a minimum frequency and raises idle power.
-7. After the first boot, wait about three minutes before opening applications. [First-boot details](docs/INSTALL.md#good-to-know-before-you-start)
-
-The installer modifies your OpenCore `config.plist`, keeps a backup and adds a recovery entry to the boot menu. Disable conflicting RDNA4 drivers or GPU patches before installing. [Installation guide](docs/INSTALL.md) · [Manual installation](installer/README-INSTALL.md#manual-install-for-experts)
+5. After the first boot, wait about three minutes before opening applications. [First-boot details](docs/INSTALL.md#good-to-know-before-you-start)
+6. Nothing to do for the boot resolution: RDNA4 Install (0.10.6 and later) sets OpenCore `UEFI -> Output -> Resolution` to `Max` where it was empty or below 2560 pixels wide. If the monitor does not show a picture at start with `Max`, set a resolution it supports, e.g. `3840x2160` or `2560x1440`; the installer leaves such a value alone. This is the OpenCore boot display setting; set the desktop resolution and refresh rate separately in macOS System Settings -> Displays.
+7. In RDNA4 Control -> Overclocking, set **Busy boost** to **Smart** for normal use and leave **Minimum GPU Clock** at its lowest value (off). A lowest clock holds the GPU at a minimum frequency and raises idle power.
 
 ### Going back
 
@@ -141,7 +149,7 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 |:---:|:---:|
 | **[Display and HDR settings](docs/SETTINGS.md)** | **[Driver components and build guide](docs/BUILDING.md)** |
 
-<small><em>Concept illustrations</em></small>
+<em>Concept illustrations</em>
 
 | Document | Read it when |
 |---|---|

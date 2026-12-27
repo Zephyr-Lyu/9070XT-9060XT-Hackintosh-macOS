@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
-
 [English](README.md) · **Türkçe** · [中文](README.zh-CN.md)
+
+<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
 
 # macOS için RDNA4 sürücüsü
 
 OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, RX 9070 XT ve RX 9060 XT için açık kaynaklı grafik sürücüsü.
 
-**[DMG indir](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) &nbsp; · &nbsp; [Kurulum veya güncelleme](#kurulum-veya-güncelleme) &nbsp; · &nbsp; [Bilinen sorunlar](docs/KNOWN_ISSUES.md) &nbsp; · &nbsp; [Belgeler](#belgeler)**
+**[İndir](#sürüm-dosyaları) &nbsp; · &nbsp; [Kurulum veya güncelleme](#kurulum-veya-güncelleme) &nbsp; · &nbsp; [Özellikler](#özellikler-ve-kayıtlı-doğrulamalar) &nbsp; · &nbsp; [Test edilen kartlar](#çalıştırıldığı-kartlar) &nbsp; · &nbsp; [Belgeler](#belgeler)**
 
 [![Son sürüm](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
 [![İndirmeler](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
@@ -21,15 +21,24 @@ OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, R
 
 | Kart | Durum |
 |---|---|
-| RX 9070 / RX 9070 XT (Navi 48) | RX 9070 XT geliştiricinin bilgisayarında doğrulandı; kart modeline göre kayıtlar aşağıdadır |
-| RX 9060 XT (Navi 44) | Belirli kartlarda masaüstü, Metal, donanımla video ve DisplayPort + HDMI çalıştırıldı. Ekran yönlendirmesi ve yenileme hızı sınırları kart modeline bağlıdır |
+| **RX 9070 XT** (Navi 48) | Geliştiricinin sisteminde DisplayPort üzerinden 4K 160 Hz ve 1080p 165 Hz birlikte test edildi. |
+| **RX 9070** (Navi 48) | Aşağıdaki testler XT modeline ait. RX 9070 için ayrı bir sonuç listelenmiyor. |
+| **RX 9060 XT** (Navi 44) | **Deneysel** · Belirli kartlarda masaüstü, Metal, donanımla video ve DisplayPort + HDMI çalıştırıldı. Ekran yönlendirmesi ve yenileme hızı sınırları kart modeline bağlıdır |
 
 Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen sorunları okuyun. [Bilinen sorunlar](docs/KNOWN_ISSUES.md)
 
-## Güncel sürüm — 0.10.10
+## Sürüm dosyaları
 
-Sürüm sayfasından **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** ve **SHA256SUMS-0.10.10.txt** dosyalarını indirin.
-[Sürüm notları ve indirmeler](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
+**v0.10.10**
+
+| Dosya | Kullanım amacı |
+|---|---|
+| [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Sürücü** kurulumu veya güncellemesi |
+| [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Açmadan önce sürücü DMG’sini doğrulama |
+| [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | İsteğe bağlı · GPU izleme ve ayarlama |
+| [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | İsteğe bağlı · Ryzen sistemlerde Adobe uygulamaları |
+
+[Sürüm notları](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
 <details>
 <summary>Sürüm yenilikleri ve kartlara göre değişiklikler</summary>
@@ -58,19 +67,20 @@ Sürüm sayfasından **RDNA4-macOS-0.10.10.dmg**, **RDNA4-Control-1.18.5.dmg** v
 - Yaklaşık 2 GB boş disk alanı, yönetici hesabı ve USB bellekte çalışan EFI klasörünüzün yedeği.
 - OpenCore'da `Misc -> Security -> Vault` için `Optional`, `csr-active-config` için `03000000` değeri.
 
-AMFI açık kalır. SIP ayarı, güvenilmeyen kext'lere ve korumalı dosya sistemi konumlarına yazmaya izin veren iki korumayı kapatır. Kurmadan önce güvenlik değişikliklerini inceleyin. [Güvenlik ayrıntıları](SECURITY.md)
+> [!WARNING]
+> AMFI açık kalır. SIP ayarı, güvenilmeyen kext'lere ve korumalı dosya sistemi konumlarına yazmaya izin veren iki korumayı kapatır. Kurmadan önce güvenlik değişikliklerini inceleyin. [Güvenlik ayrıntıları](SECURITY.md)
 
 macOS 27 portunun sürümleri ve kurulum talimatları ayrı depoda bulunur. [macOS 27 deposu](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
 ## Kurulum veya güncelleme
+
+Kurucu OpenCore `config.plist` dosyanızı düzenler, yedek alır ve açılış menüsüne bir kurtarma girdisi ekler. Kurmadan önce çakışan RDNA4 sürücülerini veya GPU yamalarını devre dışı bırakın. [Kurulum kılavuzu](docs/INSTALL.md) · [Elle kurulum](installer/README-INSTALL.md#manual-install-for-experts)
 
 1. Sürüm sayfasından DMG'yi ve sürüm numaralı sağlama toplamı dosyasını indirin. DMG'nin SHA-256 değerini bu dosyayla karşılaştırın.
 2. DMG'deki `READ FIRST.txt` dosyasını okuyun ve EFI klasörünüzü USB belleğe yedekleyin.
 3. **RDNA4 Install** uygulamasını açın. macOS engellerse kurulum kılavuzundaki adımları izleyin. Mevcut kurulum için **Update** seçin.
 4. Değişiklikleri inceleyin, parolanızı macOS'un penceresine girin ve yeniden başlatın. macOS RDNA4FB için izin isterse **Sistem Ayarları -> Gizlilik ve Güvenlik** bölümünden izin verin.
 5. İlk açılışta uygulamaları açmadan önce yaklaşık üç dakika bekleyin. [İlk açılış ayrıntıları](docs/INSTALL.md#good-to-know-before-you-start)
-
-Kurucu OpenCore `config.plist` dosyanızı düzenler, yedek alır ve açılış menüsüne bir kurtarma girdisi ekler. Kurmadan önce çakışan RDNA4 sürücülerini veya GPU yamalarını devre dışı bırakın. [Kurulum kılavuzu](docs/INSTALL.md) · [Elle kurulum](installer/README-INSTALL.md#manual-install-for-experts)
 
 ### Geri dönüş
 
@@ -141,7 +151,7 @@ RDNA4 Control -> Overclocking sayfasında normal kullanım için **Busy boost**'
 |:---:|:---:|
 | **[Ekran ve HDR ayarları](docs/SETTINGS.md)** | **[Sürücü bileşenleri ve derleme rehberi](docs/BUILDING.md)** |
 
-<small><em>Temsili görseller</em></small>
+<em>Temsili görseller</em>
 
 | Belge | Ne zaman okunmalı |
 |---|---|

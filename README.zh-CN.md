@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
-
 [English](README.md) · [Türkçe](README.tr.md) · **中文**
+
+<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
 
 # macOS RDNA4 驱动
 
 适用于通过 OpenCore 运行 macOS Tahoe 26 的开源显卡驱动，面向 AMD Radeon RX 9070、RX 9070 XT 和 RX 9060 XT。
 
-**[下载 DMG](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest) &nbsp; · &nbsp; [安装或更新](#安装或更新) &nbsp; · &nbsp; [已知问题](docs/KNOWN_ISSUES.md) &nbsp; · &nbsp; [文档](#文档)**
+**[下载](#下载) &nbsp; · &nbsp; [安装或更新](#安装或更新) &nbsp; · &nbsp; [功能](#功能与验证记录) &nbsp; · &nbsp; [实测显卡](#运行过的板卡) &nbsp; · &nbsp; [文档](#文档)**
 
 [![最新版本](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
@@ -21,14 +21,23 @@
 
 | 显卡 | 状态 |
 |---|---|
-| RX 9070 / RX 9070 XT（Navi 48） | RX 9070 XT 已在开发者的机器上验证；具体板卡记录见下文 |
-| RX 9060 XT（Navi 44） | 测试者在特定板卡上运行过桌面、Metal、硬件视频及 DP + HDMI。显示输出和刷新率限制取决于板卡 |
+| **RX 9070 XT** (Navi 48) | 开发者已通过 DisplayPort 同时测试 4K 160 Hz 和 1080p 165 Hz。 |
+| **RX 9070** (Navi 48) | 下方测试记录来自 XT 型号，尚未列出 RX 9070 的独立结果。 |
+| **RX 9060 XT**（Navi 44） | **实验性支持** · 测试者在特定板卡上运行过桌面、Metal、硬件视频及 DP + HDMI。显示输出和刷新率限制取决于板卡 |
 
 请根据显卡和显示器连接方式阅读当前版本说明与已知问题。[已知问题](docs/KNOWN_ISSUES.md)
 
-## 当前版本 — 0.10.10
+## 下载
 
-从版本页面下载 **RDNA4-macOS-0.10.10.dmg**、**RDNA4-Control-1.18.5.dmg** 和 **SHA256SUMS-0.10.10.txt**。
+**v0.10.10**
+
+| 文件 | 用途 |
+|---|---|
+| [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **驱动程序**首次安装或更新 |
+| [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | 打开前校验驱动 DMG |
+| [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | 可选 · GPU 监控与调节 |
+| [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | 可选 · Ryzen 系统上的 Adobe 应用 |
+
 [版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
 <details>
@@ -58,19 +67,20 @@
 - 约 2 GB 可用磁盘空间、管理员账户，以及 U 盘中的可用 EFI 备份。
 - OpenCore 的 `Misc -> Security -> Vault` 设置为 `Optional`，`csr-active-config` 设置为 `03000000`。
 
-AMFI 保持启用。上述 SIP 配置关闭了允许不受信任 kext 和写入受保护文件系统位置的两项保护。安装前请阅读安全变更说明。[安全说明](SECURITY.md)
+> [!WARNING]
+> AMFI 保持启用。上述 SIP 配置关闭了允许不受信任 kext 和写入受保护文件系统位置的两项保护。安装前请阅读安全变更说明。[安全说明](SECURITY.md)
 
 macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
 ## 安装或更新
+
+安装程序修改 OpenCore 的 `config.plist`，保存备份并添加恢复启动菜单项。安装前请停用冲突的 RDNA4 驱动或 GPU 补丁。[安装指南](docs/INSTALL.md) · [手动安装](installer/README-INSTALL.md#manual-install-for-experts)
 
 1. 从版本页面下载 DMG 和带版本号的校验文件，核对 DMG 的 SHA-256。
 2. 阅读 DMG 中的 `READ FIRST.txt`，把 EFI 文件夹备份到 U 盘。
 3. 打开 **RDNA4 Install**。如 macOS 阻止打开，请按安装指南操作。已有安装选择 **Update**。
 4. 查看变更，在 macOS 自己的对话框中输入密码，然后重启。如系统要求允许 RDNA4FB，请在 **系统设置 -> 隐私与安全性** 中允许。
 5. 首次启动后，等待约三分钟再打开应用。[首次启动说明](docs/INSTALL.md#good-to-know-before-you-start)
-
-安装程序修改 OpenCore 的 `config.plist`，保存备份并添加恢复启动菜单项。安装前请停用冲突的 RDNA4 驱动或 GPU 补丁。[安装指南](docs/INSTALL.md) · [手动安装](installer/README-INSTALL.md#manual-install-for-experts)
 
 ### 恢复或卸载
 
@@ -137,7 +147,7 @@ HDR、VRR、风扇、视频和传感器设置见指南。[设置指南](docs/SET
 |:---:|:---:|
 | **[显示器与 HDR 设置](docs/SETTINGS.md)** | **[驱动组件与编译指南](docs/BUILDING.md)** |
 
-<small><em>概念示意图</em></small>
+<em>概念示意图</em>
 
 | 文档 | 适用场景 |
 |---|---|
