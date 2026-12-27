@@ -65,10 +65,10 @@
 - 使用 OpenCore 的 PC，安装 AMD Radeon RX 9070、RX 9070 XT 或 RX 9060 XT。
 - macOS 26 Tahoe；已记录的测试系统使用 26.7.2 至 26.7.5。
 - 约 2 GB 可用磁盘空间、管理员账户，以及 U 盘中的可用 EFI 备份。
-- OpenCore 的 `Misc -> Security -> Vault` 设置为 `Optional`，`csr-active-config` 设置为 `03000000`。
+- 使用 RDNA4 Install 安装或更新时，OpenCore 的 `Misc → Security → Vault` 必须设为 `Optional`。
 
 > [!WARNING]
-> AMFI 保持启用。上述 SIP 配置关闭了允许不受信任 kext 和写入受保护文件系统位置的两项保护。安装前请阅读安全变更说明。[安全说明](SECURITY.md)
+> AMFI 保持启用。首次安装时，安装程序会检查能否写入 `/Library/GPUBundles`，并不要求 `csr-active-config` 为某个固定值。[安装指南](installer/README-INSTALL.md)中的配置会降低 SIP 对内核扩展签名和文件系统的保护。无需仅为播放视频而修改 SIP 设置。 [安全说明](SECURITY.md)
 
 macOS 27 移植版有独立的版本记录与安装步骤。[macOS 27 仓库](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 

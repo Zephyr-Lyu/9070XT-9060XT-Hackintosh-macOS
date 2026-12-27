@@ -65,10 +65,10 @@ Kartınız ve ekran düzeniniz için güncel sürüm notlarını ve bilinen soru
 - AMD Radeon RX 9070, RX 9070 XT ya da RX 9060 XT takılı, OpenCore kullanan bir PC.
 - macOS 26 Tahoe. Kayıtlı test sistemleri 26.7.2 ile 26.7.5 arasındaki sürümleri kullanır.
 - Yaklaşık 2 GB boş disk alanı, yönetici hesabı ve USB bellekte çalışan EFI klasörünüzün yedeği.
-- OpenCore'da `Misc -> Security -> Vault` için `Optional`, `csr-active-config` için `03000000` değeri.
+- RDNA4 Install, kurulum ve güncelleme için OpenCore’da `Misc → Security → Vault` ayarının `Optional` olmasını gerektirir.
 
 > [!WARNING]
-> AMFI açık kalır. SIP ayarı, güvenilmeyen kext'lere ve korumalı dosya sistemi konumlarına yazmaya izin veren iki korumayı kapatır. Kurmadan önce güvenlik değişikliklerini inceleyin. [Güvenlik ayrıntıları](SECURITY.md)
+> AMFI açık kalır. Kurucu ilk kurulumda `/Library/GPUBundles` klasörüne yazabilmeyi denetler. `csr-active-config` için tek bir değer aramaz. [Kurulum kılavuzundaki ayarlar](installer/README-INSTALL.md) kext imzası ve dosya sistemiyle ilgili SIP korumalarını azaltır. Sırf video oynatmak için SIP ayarlarını değiştirmeyin. [Güvenlik ayrıntıları](SECURITY.md)
 
 macOS 27 portunun sürümleri ve kurulum talimatları ayrı depoda bulunur. [macOS 27 deposu](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 

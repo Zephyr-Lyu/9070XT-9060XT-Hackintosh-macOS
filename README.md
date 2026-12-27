@@ -65,10 +65,10 @@ Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your
 - An OpenCore PC with an AMD Radeon RX 9070, RX 9070 XT or RX 9060 XT.
 - macOS 26 Tahoe. The recorded test systems use 26.7.2 to 26.7.5.
 - About 2 GB of free disk space, an administrator account and a working EFI backup on a USB stick.
-- OpenCore `Misc -> Security -> Vault` set to `Optional` and `csr-active-config` set to `03000000`.
+- RDNA4 Install requires OpenCore `Misc → Security → Vault` to be `Optional` for installation and updates.
 
 > [!WARNING]
-> AMFI stays enabled. The SIP setting disables two protections, allowing untrusted kexts and writes to protected filesystem locations. Review the security changes before installing. [Security details](SECURITY.md)
+> AMFI stays enabled. For a fresh install, the installer checks write access to `/Library/GPUBundles`. It does not require an exact `csr-active-config` value. The [documented configuration](installer/README-INSTALL.md) relaxes SIP protections for kext signing and filesystem access. Do not change SIP just to play videos. [Security details](SECURITY.md)
 
 The macOS 27 port has its own release history and installation instructions. [macOS 27 repository](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
