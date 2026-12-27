@@ -13,6 +13,8 @@
 #include "Navi48Bringup.hpp"
 #include "Navi48DisplayOps.h"
 #include "amd/native_fb_pure.h"
+#include "amd/display_identity.h"
+#include "amd/amdgpu_regs.h"
 #include "dcn/navi48_dp2_i2c_pure.h"
 #include "amd/native_disp.h"          // n48disp_pipe_adopted
 #include "amd/card_profile.h"         // Amdgpu::tester_desktop()
@@ -389,6 +391,8 @@ const N48DispOps4 gDp2Ops4 = {
 
 // HDMI40-END
 // RDNA4FB's "EDID,DDC<line>" property (the monitor B: EDID,DDC3, the monitor A: EDID,DDC2): the framebuffer child of OUR PCI function that carries Console,* (the node scanout_geometry in Navi48Bringup.cpp finds) publishes it as 128 bytes of OSData.
+static uint8_t primaryIdentity[128];
+static uint32_t identityReady;
 bool rdna4fb_edid_prop(const char *name, uint8_t out[128]) {
 	IOService *pci = navi48_bringup_pci();
 	if (!pci || !name) return false;
@@ -420,6 +424,8 @@ void n48fb_dp2_notify(uint32_t generation, uint32_t flags) {
 void n48fb_dp2_snap_update(const uint8_t edid[256], uint32_t edidLen, uint32_t refresh1616, uint64_t pixHz) {
 	if (!edid || (edidLen != 128u && edidLen != 256u) || __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) == 0u) return;
 	memcpy(gSnap[1].edid, edid, 256u);
+    if (__atomic_load_n(&identityReady, __ATOMIC_ACQUIRE))
+        n48identity::distinct(primaryIdentity,gSnap[1].edid,1);
 	gSnap[1].edidLen = edidLen; gSnap[1].refresh1616 = refresh1616; gSnap[1].pixHz = pixHz;
 	n48dcn::dp2HdrWant(false, nullptr); n48disp_m6_hdr2_off();   // Another display starts in SDR (macOS selects its HDR10 row again if it wants)
 	FBLOG("second DisplayPort display: the snapshot now carries another display (EDID %u bytes, mode 1 refresh %#x, %llu Hz pixel clock); the plane is unchanged", edidLen, refresh1616, (unsigned long long)pixHz);
@@ -545,6 +551,12 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		// ---- the snapshot, judged before the nub exists
 		N48DispSnap snap;
 		n48fb::snap_build_idx(&snap, index, v.bar0Phys, v.offA, v.mc[0], v.mc[1], edid);
+        if (!__atomic_load_n(&identityReady, __ATOMIC_ACQUIRE) &&
+            rdna4fb_edid_prop(amdgpu::dp_edid_key(), primaryIdentity) && n48identity::valid(primaryIdentity))
+            __atomic_store_n(&identityReady,1u,__ATOMIC_RELEASE);
+        if (!idleSrc && __atomic_load_n(&identityReady, __ATOMIC_ACQUIRE) &&
+            n48identity::distinct(primaryIdentity,snap.edid,index))
+            FBLOG("fbpublish: duplicate EDID, distinct serial on slot %u", (unsigned)index);
 		n48fbg::snap_apply(&snap, geom);
 		const uint32_t sv = n48fbg::snap_verdict(&snap, geom);
 		if (sv != N48_DSV_OK) { FBLOG("fbpublish: the snapshot failed validation (verdict %u)", sv); st = n48fb::kSnapshot; break; }

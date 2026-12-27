@@ -90,6 +90,7 @@ TESTS=(
   "tests/wsreserve_test.cpp|"
   "tests/sysscale_test.cpp|"
   "tests/g1/main_rates_abi_test.cpp|"
+  "tests/display_identity_test.cpp|"
   "tests/mainhdmi/mainhdmi_test.cpp|"
   "tests/ports/ports_test.cpp|"
   "tests/ports/hdmi_pick_test.cpp|"

@@ -100,7 +100,16 @@ static enum dcn41_aux1_result attempt(const struct dcn41_aux1_io *io,struct dcn4
  if(s->reply==2)return DCN41_AUX_DEFER;
  if(s->reply==1)return DCN41_AUX_NACK;
  if(s->reply)return DCN41_AUX_REPLY;
- if(writing)return count==1?DCN41_AUX_OK:DCN41_AUX_REPLY; /* ACKM: not handled */
+ if(writing){
+  if(count==1)return DCN41_AUX_OK;
+  /* #29 (haxnz-commits): a padded ACK can carry the accepted byte count.
+   * Never accept a partial write, extra payload or transport failure. */
+  if(count!=2)return DCN41_AUX_REPLY;
+  *io_fault=true;
+  if(!rd(io,DATA,&v))return DCN41_AUX_IO;
+  *io_fault=false;
+  return (uint8_t)(v>>8)==size?DCN41_AUX_OK:DCN41_AUX_PARTIAL;
+ }
  if(count!=size+1)return DCN41_AUX_PARTIAL;
  *io_fault=true;
  for(i=0;i<size;i++){

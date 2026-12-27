@@ -71,6 +71,8 @@ struct Session {
             if(code==0) {
                 // AMD ACK with no M byte means the full write was accepted.
                 // ACK+M is the accepted write-byte count, not read payload.
+                // #29: address-only START/STOP may carry one padding byte.
+                if(length==0 && count==1) { *actual=0; return Status::Ok; }
                 if(write) {
                     if(count>1 || (count==1 && (!reply || reply[0]!=length)))
                         return Status::ReplyShape;

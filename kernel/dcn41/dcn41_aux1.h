@@ -44,7 +44,7 @@ struct dcn41_aux1_state {
  * (Linux release_engine). Retries follow Linux dce_aux_transfer_with_retries:
  * DEFER (not consumed, writes included), reply timeout x3 at 400 us, invalid
  * reply x2 at 400 us, short read ACK at 300 us, 7 attempts in total. NACK,
- * HPD disconnect, non-AUX pad mode, ACKM and every MMIO/guard failure are
+ * HPD disconnect, non-AUX pad mode, incomplete ACKM and every MMIO/guard failure are
  * terminal and poison this state, as does a spent budget. */
 enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *,
  struct dcn41_aux1_state *,bool qualified,bool write,uint32_t address,

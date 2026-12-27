@@ -5,6 +5,12 @@
 
 IOReturn RDNA4FB::getAttribute(IOSelect attribute, uintptr_t *value) {
 	switch (attribute) {
+        // #29 (haxnz-commits): each pipe owns a separate scanout surface.
+        case kIOMirrorDefaultAttribute:
+            if (value) *value = 0;
+            return kIOReturnSuccess;
+        case kIOMirrorAttribute:
+            return kIOReturnUnsupported;
 		case kIOHardwareCursorAttribute:
 			// Report the DCN cursor plane when armed; otherwise force the
 			// software cursor.
@@ -30,6 +36,7 @@ void RDNA4FB::fbWakeSend() {
 }
 
 IOReturn RDNA4FB::setAttribute(IOSelect attribute, uintptr_t value) {
+    if (attribute == kIOMirrorAttribute) return kIOReturnUnsupported;
 	// (S3 resume) in a boot armed for the kernel driver's S3 resume, the SYSTEM sleep request (0) and the wake that follows it touch
 	// no hardware here: the kernel driver saves the card before the sleep and re-creates the display after it (this path's AUX and stream
 	// writes would run on a card that is not set up yet, next to that driver's own link training). IOFramebuffer still gets its events:
