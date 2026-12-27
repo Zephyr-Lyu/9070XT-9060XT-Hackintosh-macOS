@@ -24,16 +24,16 @@ OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, R
 
 ## 📦 Sürüm dosyaları
 
-**v0.10.10** · RDNA4 Control ile uygulamaya özel profiller, Smart busy boost ve GPU ayarları.
+**v1.0** · Çoklu ekran düzeltmeleri, DisplayPort uyanışı ve deneysel HDMI desteği.
 
 | Dosya | Kullanım amacı |
 |---|---|
-| 📥 [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Sürücü** kurulumu veya güncellemesi |
-| 🔐 [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Açmadan önce sürücü DMG’sini doğrulama |
-| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | İsteğe bağlı · GPU izleme ve ayarlama |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | İsteğe bağlı · Ryzen sistemlerde Adobe uygulamaları |
+| 📥 [RDNA4-macOS-1.0.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-macOS-1.0.dmg) | **Sürücü** kurulumu veya güncellemesi |
+| 🔐 [SHA256SUMS-1.0.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/SHA256SUMS-1.0.txt) | Açmadan önce sürücü DMG’sini doğrulama |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-Control-1.18.5.dmg) | İsteğe bağlı · GPU izleme ve ayarlama |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/Adobe-AMD-Fix-1.2.dmg) | İsteğe bağlı · Ryzen sistemlerde Adobe uygulamaları |
 
-[Sürüm notları](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
+[Sürüm notları](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0)
 
 <details>
 <summary>Sürüm yenilikleri ve kartlara göre değişiklikler</summary>
@@ -45,7 +45,7 @@ OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, R
 - **Tarayıcıda 3B sayfalar (26 Aralık düzeltmesi, Metal 312)** — Işıklı sahnesi ve tek gölge haritası olan WebGL oyunları siyah kalıyor ve bütün masaüstünü yavaşlatıyordu. Aynı sürüm numarasıyla düzeltildi: indirdiğiniz dosyada düzeltme varsa RDNA4 Install, Metal 312 gösterir.
 - **RDNA4 Control 1.18.5** — Yeni pencere, seçtiğiniz değerleri gösteren menü çubuğu paneli, Zero RPM düğmesi ve İngilizcenin yanında Türkçe, Japonca ve Çince. Fan değişiklikleri yeniden başlatınca geçerli olur.
 - **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-0.10.10.txt` ile doğrulayın, `RDNA4-macOS-0.10.10.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-1.0.txt` ile doğrulayın, `RDNA4-macOS-1.0.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
 
 **0.10.10 ile gelen yeniliklerin tam listesi [değişiklik günlüğünde](CHANGELOG.md#01010).** 0.10.9 (çizim başına çok daha az iş yapan OpenGL, XFX kartlarda HDMI) ve 0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
 

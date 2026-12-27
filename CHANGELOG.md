@@ -3,6 +3,18 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## 1.0
+
+
+RDNA4 1.0 improves how macOS Tahoe identifies identical monitors and reconnects slow DisplayPort displays. The driver handles padded AUX replies and leaves mirroring to macOS.
+
+- **Tested on RX 9070 XT** · Two DisplayPort displays at 160 and 165 Hz, both 10-bit. HDR was active on the 160 Hz display. Hardware VP9 playback was active after two sleep cycles.
+- **HDMI** · #30 reports the measured firmware refresh rate when it matches EDID. Switching 60–75 Hz on primary HDMI remains unsupported. #35 adds an experimental secondary HDMI-D path for boards with reordered AUX lines. The reported 300 MHz limit prevents 4K60 RGB.
+- **Known limitations** · RX 9060 XT and the new HDMI path need hardware validation. Scrolling in Safari with HDR can briefly show older content.
+
+Keep a bootable EFI USB drive available. Verify the DMG against the checksums before updating.
+
+
 ## 0.10.10
 
 ### English

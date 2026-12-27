@@ -3938,6 +3938,9 @@ IOReturn RDNA4FB::getInformationForDisplayMode(IODisplayModeID displayMode,
 	// With two modes each mode reports its own fixed rate (src/modelist.hpp); one mode: the 0.0.9 rule.
 	uint32_t reportedMilliHz = rdna4modes::milli_hz(two, rdna4modes::rate_id(static_cast<uint32_t>(displayMode)), dpLabelMilliHz,
 	                                               __atomic_load_n(&dpPublishedMilliHz, __ATOMIC_ACQUIRE));
+    // A single measured HDMI row corrects the fixed label, never creates a selectable mode.
+    if (!two && !mainL && __atomic_load_n(&mainRowCount,__ATOMIC_ACQUIRE)==1u)
+        reportedMilliHz=mainRows[0].milliHz;
 	if (mainL) { const n48mainrates::Row *row = mainRow(rdna4modes::rate_id(static_cast<uint32_t>(displayMode))); reportedMilliHz = row ? row->milliHz : 0u; }   // The row's own rate
 	info->refreshRate   = static_cast<IOFixed1616>((uint64_t(reportedMilliHz) << 16) / 1000u);
 	info->maxDepthIndex = allow30() ? 1 : 0;

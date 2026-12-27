@@ -1,3 +1,4 @@
+#include "../amd/hdmi_limits.h"
 // DP51-BEGIN
 #include "dp51_policy.h"
 #include "n48_auto_depth.h"

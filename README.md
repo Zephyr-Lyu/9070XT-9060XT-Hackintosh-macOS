@@ -24,16 +24,16 @@ An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT
 
 ## 📦 Downloads
 
-**v0.10.10** · App profiles, Smart busy boost and GPU tuning in RDNA4 Control.
+**v1.0** · Multi-display fixes, DisplayPort wake and experimental HDMI updates.
 
 | File | Purpose |
 |---|---|
-| 📥 [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Driver installer** for a first install or update |
-| 🔐 [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Verify the driver DMG before opening it |
-| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
+| 📥 [RDNA4-macOS-1.0.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-macOS-1.0.dmg) | **Driver installer** for a first install or update |
+| 🔐 [SHA256SUMS-1.0.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/SHA256SUMS-1.0.txt) | Verify the driver DMG before opening it |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
 
-[Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
+[Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0)
 
 <details>
 <summary>Release highlights and changes by GPU</summary>
@@ -45,7 +45,7 @@ An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT
 - **3D pages in the browser (fix of 26 December, Metal 312)** — WebGL games with a lit scene and one shadow map stayed black and slowed the whole desktop down. Fixed under the same version number: RDNA4 Install shows Metal 312 when your download has it.
 - **RDNA4 Control 1.18.5** — New window, a panel in the menu bar with the readings you choose, a Zero RPM switch, and Turkish, Japanese and Chinese texts beside English. Fan changes apply after a restart.
 - **Known issues** — Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there. Too low a voltage or too high a clock can freeze the Mac; it froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps. The screen can go black for a moment when HDR is turned on.
-- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-0.10.10.txt`, open `RDNA4-macOS-0.10.10.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
+- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-1.0.txt`, open `RDNA4-macOS-1.0.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
 
 **The full list of what is new in 0.10.10 is in the [changelog](CHANGELOG.md#01010).** What came with 0.10.9 (OpenGL with far less work per draw, HDMI on XFX cards) and 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) is in the [changelog](CHANGELOG.md).
 

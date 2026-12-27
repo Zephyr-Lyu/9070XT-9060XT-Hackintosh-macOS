@@ -92,6 +92,7 @@ TESTS=(
   "tests/g1/main_rates_abi_test.cpp|"
   "tests/dp2_wake_test.cpp|-I../dcn41"
   "tests/dual_identity_test.cpp|"
+  "tests/hdmi_limits_test.cpp|"
   "tests/display_identity_test.cpp|"
   "tests/mainhdmi/mainhdmi_test.cpp|"
   "tests/ports/ports_test.cpp|"

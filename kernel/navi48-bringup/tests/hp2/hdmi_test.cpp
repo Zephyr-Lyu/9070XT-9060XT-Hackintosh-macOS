@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     CHECK(count(hp, "if ((gLinkLive || gHdmiLive) && gLiveWant != 0u) {") == 1u);
     CHECK(count(hp, "if (gHdmiLive) { gLive.absent = 0u; gLive.slept = 0u; }") == 1u);
     CHECK(count(hp, "else if (n48dp2l::tick(gLive, gLinkLive != 0u, ::n48fb_dp2_power_on(), live_offline_on()))") == 1u);
-    CHECK(count(live, "if (gBaseOnly) n48dp2r::fixed_table(w->next, base);") == 1u);      // hp3: HDMI takes its EDID's modes
+    CHECK(count(live, "if (gBaseOnly && !(hdmi && gDedicatedD)) n48dp2r::fixed_table(w->next, base);") == 1u);      // hp3: HDMI takes its EDID's modes
     CHECK(count(live, "n48dp2hr::link_khz_for(") == 1u && count(live, "pick_plane_base(e, el, pw, ph, lk,") == 1u);
     CHECK(count(live, "n48dp2l::pipe_action(base, hrun) != n48dp2l::Pipe::Keep") == 1u);
     CHECK(count(edid, "uint32_t hdmiEdidReadNow(uint8_t out[256], uint32_t *len, uint32_t line = 3u) {") == 1u);

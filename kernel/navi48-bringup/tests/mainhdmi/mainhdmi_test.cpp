@@ -123,7 +123,8 @@ int main(int argc, char **argv) {
         const size_t rps = at("void Navi48Bringup::resolvePortSwap()"), disc = at("n48port::discover(be, hpd)", rps), mask = at("gBootBeLit |= 1u << i;", rps), rpsEnd = at("dcn41_dmub_set_port(found);", rps);
         EXPECT(rps != std::string::npos && rps < disc && disc < mask && mask < rpsEnd);
         size_t n = 0; for (size_t p = nb.find("gBootBeLit"); p != std::string::npos; p = nb.find("gBootBeLit", p + 1)) ++n;
-        EXPECT(n == 7u);                                                          // definition, the one write, the two rules' arguments, the log line's argument, (issue #15) route B's argument and log argument: no other writer
+        EXPECT(n == 8u && nb.find("spare<3 && gBootBeLit==active") != std::string::npos); // #35 adds one read.
+                                                          // definition, the one write, the two rules' arguments, the log line's argument, (issue #15) route B's argument and log argument: no other writer
         EXPECT(nb.find("gBootBeLit =") == nb.find("gBootBeLit = 0u;") && nb.find("gBootBeLit = 0u;", nb.find("gBootBeLit = 0u;") + 1) == std::string::npos);   // still ONE plain assignment
         // 0.1.130: the fourth-transmitter rule only after the first one failed, behind its own switch, before the off switch and the set
         const size_t r1 = at("n48mainhdmi::ddc_line(table, real, gBootBeLit, hpdY)", res), off4 = at("nb_nvram_u32(\"navi48-nohdmid\") != 1u", res),

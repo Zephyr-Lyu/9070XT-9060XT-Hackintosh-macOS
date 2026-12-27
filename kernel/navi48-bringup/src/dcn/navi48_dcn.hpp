@@ -363,6 +363,8 @@ void dp2RateSet(uint32_t mode, uint32_t waitMs, struct ::Navi48Dp2Report *out);
 uint32_t dp2RateMode();   // the verified mode (0 = unknown after a failed change)
 uint32_t dp2LinkKhz();    // 865: the link rate `up` trained (0 = the link is down)
 // 866: the connector of the second link (the card's own number, 0..2). Set BEFORE `up`; the hot-plug watcher moves it when the cable moves.
+bool hdmiMainMeasured(const uint8_t *, uint32_t);
+bool reserveHdmiD(unsigned);
 bool dp2SetConnector(uint32_t real);
 // 869 (S3b): the second display's run-time mode table (built from its EDID with the display model when the link comes up)
 bool dp2ModeRow(const struct N48DispSnap *s, uint32_t ordinal, struct N48DispMode4 *out);

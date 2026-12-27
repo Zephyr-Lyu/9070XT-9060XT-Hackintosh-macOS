@@ -57,6 +57,41 @@ bool hdmic_raster(uint32_t pipe, uint32_t frameReg, n48dp2r::Image &v, uint32_t 
 }
 }   // namespace dp2e
 
+// #30. Do not infer an HDMI scan rate from DP M/N or from EDID preference.
+bool hdmiMainMeasured(const uint8_t *ed, uint32_t len) {
+    using namespace dp2e;
+    if (!amdgpu::main_hdmi() || !gDcn.dev || !gDcn.armed || !ed || len<128) return false;
+    n48dp2r::Image img{};
+    uint32_t hz=0;
+    Edid::DetailedTiming live{}, chosen{};
+    if (!hdmic_raster(0,abs2(kOtg0Frame),img,hz) || !n48hdmic::timing_from_image(img,hz,live)) return false;
+    bool ambiguous=false;
+    n48mainwhy::for_each_size_timing(ed,len,live.hActive,live.vActive,true,[&](const Edid::DetailedTiming &t){
+        if (t.interlaced || !n48hdlim::matches(hz,t.refreshMilliHz(),live.hTotal(),live.vTotal(),t.hTotal(),t.vTotal())) return;
+        if(chosen.pixelClockKHz && chosen.pixelClockKHz!=t.pixelClockKHz) ambiguous=true;
+        chosen=t;
+    });
+    if(ambiguous || !chosen.pixelClockKHz) return false;
+    n48mainrates::Msg q{},r{};
+    q.op=n48mainrates::OpTable; q.count=1;
+    q.rows[0]={1u,chosen.refreshMilliHz(),chosen.pixelClockKHz,chosen.hTotal(),chosen.vTotal(),chosen.hActive,chosen.vActive};
+    return n48mainrates::table_ok(q) && main_call(q,r) && r.accepted;
+}
+// #35. Model a fixed firmware DP primary with its actual raster and clocks.
+// The spare index is only for the idle pipe. Keep conn_allowed false for DP.
+bool reserveHdmiD(unsigned spare) {
+    using namespace dp2e;
+    if (!amdgpu::gPortsIrregular || !gDcn.dev || !gDcn.armed || gBusy || gUp || gDedicatedD ||
+        spare>=3 || !conn_ok(spare,amdgpu::gPortSwap.on!=0,amdgpu::gPortSwap.port) ||
+        spare==amdgpu::main_aux_real() || gHdmiRoute!=&n48dp2h::kRouteD) return false;
+    n48dp2r::Image v{}; uint32_t hz=0;
+    if (!hdmic_raster(0,abs2(kOtg0Frame),v,hz) || !n48hdmic::timing_from_image(v,hz,gHdmicMain) ||
+        !mainClocks(gHdmicDisp,gHdmicDpp) || !n48dp2hr::disp_carries(148500u,true,gHdmicDisp)) return false;
+    n48dp2r::Image check{};
+    if (!hdmic_plan(n48dp2r::kBootTiming,check)) return false;
+    set_connector(spare); gDedicatedD=true;
+    return true;
+}
 bool dp2SlotNub() { return dp2e::slot_up(); }
 // Called by the native boot BEFORE `disp2c-plane` (the plane's buffers are allocated there, from the geometry's buf_bytes). Only the
 // buffers' size moves: the raster, the plane and every register stay the typed 1920x1080@60 bring-up's (as the idle slot's 4K buffers, 0.1.105).

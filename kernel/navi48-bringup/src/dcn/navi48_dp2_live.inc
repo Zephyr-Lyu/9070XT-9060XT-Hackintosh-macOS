@@ -8,6 +8,7 @@
 //   stage L1's mode change (gSwapWant) is what remains for it.
 // Called from the hot-plug watcher thread only. Without an aux framebuffer that watches (aux < 0.0.13) nothing here runs.
 namespace dp2e {
+bool hdmic_plan(const Edid::DetailedTiming &, n48dp2r::Image &);
 bool live_swap_on() { return (gLiveOff & n48dp2l::kOffNoSwap) == 0u && ::n48fb_dp2_watched(); }
 bool live_offline_on() { return (gLiveOff & n48dp2l::kOffNoOffline) == 0u && ::n48fb_dp2_watched(); }
 void live_publish(const char *what) {
@@ -53,7 +54,8 @@ void live_adopt(Navi48Dp2Report *out) {
     n48dp2r::Image baseImg{};
     gModelRuns = 0; gModelFails = 0;
     const uint32_t lk = hdmi ? n48dp2hr::link_khz_for(gHdmiLimitKhz > n48dp2h::kMaxDviKhz ? gHdmiLimitKhz : n48dp2h::kMaxDviKhz) : gLinkKhz;      // 966 / hp3: the HDMI row's limit (the monitor's HDMI 2.0 promise) in the form the timing rules take
-    const bool picked = hdmi ? n48dp2l::pick_plane_base(e, el, pw, ph, lk, model_plan, base, baseImg) : n48dp2l::pick_plane_base(e, el, pw, ph, gLinkKhz, model_plan, base, baseImg);
+    auto &sinkPlan = hdmi && gDedicatedD ? hdmic_plan : model_plan;
+    const bool picked = hdmi ? n48dp2l::pick_plane_base(e, el, pw, ph, lk, sinkPlan, base, baseImg) : n48dp2l::pick_plane_base(e, el, pw, ph, gLinkKhz, model_plan, base, baseImg);
     if (!picked) {
         out->rc = N48DP2_CAPS; out->reason = 96; out->value = pw; out->expect = ph;
         N48LOG("DP2 live: the display on the link lists no timing of the plane's size (%ux%u) that the pipe can scan: macOS keeps the display it knows (stage L1 decides the mode)", pw, ph);
@@ -65,8 +67,8 @@ void live_adopt(Navi48Dp2Report *out) {
         N48LOG("DP2 live: the HDMI monitor's base timing on this plane (%u kHz) is not the raster the slot scans: not adopted in stage H1 (picture stays, macOS is not told)", base.pixelClockKHz);
         return;
     }
-    if (gBaseOnly) n48dp2r::fixed_table(w->next, base);                                                             // 879: beside a foreign main the table is the base mode alone (hp3: HDMI takes its EDID's modes)
-    else n48dp2m::build_modes_base(e, el, base, lk, model_plan, w->next, (hdmi && gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull);      // HDMI also lists the sizes the buffers hold (4K60)
+    if (gBaseOnly && !(hdmi && gDedicatedD)) n48dp2r::fixed_table(w->next, base);                                                             // 879: beside a foreign main the table is the base mode alone (hp3: HDMI takes its EDID's modes)
+    else n48dp2m::build_modes_base(e, el, base, lk, sinkPlan, w->next, (hdmi && gHdmiSizes) ? (uint64_t)gD1Geom.surf.buf_bytes : 0ull);      // HDMI also lists the sizes the buffers hold (4K60)
     if (w->next.n == 0u || !n48dp2r::timing(gModes, gRateMode, run)) { out->rc = N48DP2_STATE; out->reason = 97; return; }
     const n48dp2l::Pipe act = n48dp2l::pipe_action(base, run);
     N48LOG("DP2 live: the display on the link is not the one macOS knows; its base timing on this plane: %ux%u %u.%03u Hz, %u kHz (totals %ux%u); %u mode(s), %u model run(s); the pipe scans mode %u (%u kHz) -> %s",

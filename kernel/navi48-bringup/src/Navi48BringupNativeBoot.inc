@@ -11,6 +11,7 @@
 // in a safe boot. Every wait is bounded. A failed step stops the sequence and leaves what was already published (there is no
 // withdraw); the property Navi48,NativeBoot tells the service which case it is ("active" = verify only; "failed:<step>" = nothing
 // more can be done on this boot).
+#include "amd/hdmi_limits.h"
 #include "amd/m6_order.h"
 namespace {
 // 845: read ONCE and kept (the one-trial guard removes the NVRAM variable while this start() is still running: 844's second read
@@ -510,7 +511,30 @@ void Navi48Bringup::nativeBoot() {
 	// An HDMI display at boot and no second DisplayPort sink: not the boot HDMI stage (pipe 2 at 1920x1080@60 only, the main display held at
 	// 60 Hz) but the second display's slot, idle, which the hot-plug watcher lights over its HDMI row - the display then has the rates and sizes of its
 	// EDID (165 Hz) as after a hot-plug. NVRAM navi48-hdmiboot=1 = the boot HDMI stage of before.
-	bool hdmiSlot = false;
+    // Only the reference HDMI-D transmitter and an unambiguous DP permutation.
+    bool dedicatedD=false;
+    if (hdmi && foreignHdmi && !mainHdmi && amdgpu::gPortsIrregular && nb_dp2_on() &&
+        portTable.ok && portTable.count==4 && hpdY!=0xffffffffu && nb_nvram_u32("navi48-hdmiboot")!=1u &&
+        nb_nvram_u32("navi48-dp2idle")==1u && nb_nvram_u32("navi48-dp2hdmi")==1u &&
+        nb_nvram_u32("navi48-nohdmisizes")!=1u && nb_nvram_u32("navi48-nohdmi3slot")!=1u) {
+        unsigned map=0, phys=0, active=0;
+        bool route=false;
+        for(unsigned i=0;i<4;i++){
+            const auto &q=portTable.port[i];
+            if(q.kind==n48ports::Kind::HDMI && q.link==3 && q.ddc==3 && q.hpdPin==4 &&
+               q.connObj==0x340c && q.encObj==0x2220 && n48ports::plugged(q,hpdY)) route=true;
+            if(q.kind!=n48ports::Kind::DP || q.link<0 || q.link>=3 || q.ddc>=3) continue;
+            map|=unsigned(q.ddc)<<(2*q.link); phys|=1u<<q.link;
+            if(n48ports::plugged(q,hpdY)) active|=1u<<q.link;
+        }
+        unsigned spare=n48hdlim::spare(amdgpu::gPortSwap.on?amdgpu::gPortSwap.port:n48port::kHome,amdgpu::main_aux_real(),active,map);
+        if(route && phys==7 && spare<3 && gBootBeLit==active) {
+            (void)n48dcn::bind(this);
+            dedicatedD=n48dcn::reserveHdmiD(spare);
+            if(dedicatedD){dp2Conn=spare;hdmi=false;dp2=true;}
+        }
+    }
+	bool hdmiSlot = dedicatedD;
 	if (n48dcn::dp2HdmiOnSlot(hdmi, hdmiSearched, dp2, nb_nvram_u32("navi48-dp2idle"), dp2Allowed, foreign, nb_nvram_u32("navi48-dp2hdmi") == 1u,
 	                          amdgpu::card_profile_for_device(0x7550) == &amdgpu::card(), nb_nvram_u32("navi48-hdmiboot") == 1u)) {
 		hdmi = false; hdmiSlot = true;
@@ -532,7 +556,7 @@ void Navi48Bringup::nativeBoot() {
 	// hp1 (live hot-plug, stage P1; dcn/navi48_dp2_idle_pure.h): NO second display at boot and the trial switch NVRAM navi48-dp2idle=1: the second display's slot
 	// comes up anyway - pipe 1 without a link, its plane, the nub published OFFLINE - so that a monitor plugged into a free DisplayPort connector later is lit and
 	// adopted by the hot-plug watcher (866 / 917). Absent / 0 = as before: one display, no slot, a later monitor needs a restart.
-	bool dp2Idle = false;
+	bool dp2Idle = dedicatedD;
 	if (n48dcn::dp2IdleWanted(nb_nvram_u32("navi48-dp2idle"), dp2Allowed, foreign, hdmi, dp2)) {
 		const uint32_t k = n48dcn::dp2IdleConnector();
 		if (k != n48dcn::kDp2NoConnector) { dp2 = true; dp2Idle = true; dp2Conn = k; }
@@ -823,7 +847,7 @@ void Navi48Bringup::nativeBoot() {
 			fail("dp2-firmware-start", d3r.stage, d3r.rc, 0); return;
 		}
 		N48LOG("native-boot: DAL firmware loaded and started after %llu ms", ms());
-		if (foreign && !mainHdmi && dp2 && !third && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
+		if (!dedicatedD && foreign && !mainHdmi && dp2 && !third && !hdmic && n48dcn::dp4kLevel() >= 1u && pci && amdgpu::card_profile_for_device(0x7550) == &amdgpu::card()) {
 			uint8_t *ped = (uint8_t *)IOMalloc(1024);
 			if (ped) {
 				uint32_t pn = nb_framebuffer_edid(pci, amdgpu::dp_edid_key(), ped, 1024u);
@@ -1154,11 +1178,19 @@ void Navi48Bringup::nativeBoot() {
 	// since 0.1.94 (60 <-> 75 Hz). NVRAM navi48-nomainrates=1 = off (the name RDNA4FB reads too); navi48-mainrates=1 still means on.
 	const bool mainRates = nb_nvram_u32("navi48-nomainrates") != 1u || nb_nvram_u32("navi48-mainrates") == 1u;
 	if (foreign && !mainRates) setProperty("Navi48,MainRates", "off (NVRAM navi48-nomainrates=1)");
-	if (foreign && mainRates && mainHdmi) setProperty("Navi48,MainRates", "off: the main display is an HDMI monitor (its firmware mode stays; the rate list drives a DisplayPort link)");
+	if (foreign && mainRates && mainHdmi && pci) {
+        uint8_t ed[1024];
+        char key[48]; snprintf(key,sizeof key,"%s-Full",amdgpu::dp_edid_key());
+        uint32_t n=nb_framebuffer_edid(pci,key,ed,sizeof ed);
+        if(n<128) n=nb_framebuffer_edid(pci,amdgpu::dp_edid_key(),ed,sizeof ed);
+        (void)n48dcn::bind(this);
+        setProperty("Navi48,MainRates",n48dcn::hdmiMainMeasured(ed,n)?"HDMI: measured firmware rate published, fixed":"HDMI: firmware timing unverified, unchanged");
+    }
 	// (issue #27) beside the boot HDMI stage (pipe 2, 1920x1080@60) the main display lists its rates too: the model runs both displays and the rate change
 	// writes pipe 0 only. NVRAM navi48-nohdmimainrates=1 = the main display keeps its firmware mode, as in 0.1.175 to 0.1.179.
-	const bool hdmiMainOff = foreign && hdmi && nb_nvram_u32("navi48-nohdmimainrates") == 1u;
-	if (foreign && mainRates && !mainHdmi && hdmiMainOff) setProperty("Navi48,MainRates", "off: an HDMI second display beside the foreign main display with NVRAM navi48-nohdmimainrates=1");
+	const bool hdmiMainOff = dedicatedD || (foreign && hdmi && nb_nvram_u32("navi48-nohdmimainrates") == 1u);
+	if (dedicatedD) setProperty("Navi48,MainRates","fixed: HDMI-D using the measured main display raster");
+    else if (foreign && mainRates && !mainHdmi && hdmiMainOff) setProperty("Navi48,MainRates", "off: an HDMI second display beside the foreign main display with NVRAM navi48-nohdmimainrates=1");
 	if (n48mainhdmi::main_rates(foreign, mainRates, mainHdmi) && !hdmiMainOff && pci) {      // (global monitor modes) the foreign monitor's own rates (Navi48MainRates.h)
 		uint8_t *ed = (uint8_t *)IOMalloc(1024);
 		if (ed) {

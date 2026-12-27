@@ -47,6 +47,7 @@ uint32_t gIdleStart = 0;
 inline bool slot_known() { return gEdidPubValid != 0u || gIdleStart == 0u; }
 // hp2 (live hot-plug, stage P3 / H1; navi48_dp2_hdmi.inc): the slot's HDMI row. gHdmiAllowed: NVRAM navi48-dp2hdmi=1; gHdmiLive: OTG1 drives the HDMI connector now
 // (the slot has no DisplayPort link then); gHdmiEdid: the HDMI monitor's EDID read at the last HDMI up.
+bool gDedicatedD = false; // No DisplayPort training on non-identity AUX layouts.
 uint32_t gHdmiAllowed = 0, gHdmiLive = 0, gHdmiUps = 0, gHdmiDowns = 0;
 // hp3 (H2): the HDMI monitor's capabilities read at the last HDMI up (EDID HF-VSDB) and the back end's atom digmode now (2 DVI after an up, 3 HDMI after a rate change)
 uint32_t gHdmiScdc = 0, gHdmiLimitKhz = n48dp2h::kMaxDviKhz, gHdmiMode = n48dp2h::kDviMode;
@@ -639,7 +640,7 @@ bool restoring_hdmi_slot(){
 bool run_up_idle(Ctx &c) {
     c.r->stage = 1;
     if (gUp && !restoring_hdmi_slot()) return stop(c, N48DP2_STATE, 80, 0, gUp);
-    if (!conn_allowed(gConnReal)) return stop(c, N48DP2_LAYOUT, 1, 0, gConnReal, amdgpu::gPortSwap.port);      // never the main display's connector
+    if (!gDedicatedD && !conn_allowed(gConnReal)) return stop(c, N48DP2_LAYOUT, 1, 0, gConnReal, amdgpu::gPortSwap.port);      // never the main display's connector
     const uint32_t be = rd(abs2(R.kBeEn)), otg = rd(abs2(kOtgControl));
     if (be == 0xffffffffu || (be & 1u)) return stop(c, N48DP2_NOT_IDLE, 1, abs2(R.kBeEn), be);
     if (otg == 0xffffffffu || (otg & 1u)) return stop(c, N48DP2_NOT_IDLE, 2, abs2(kOtgControl), otg);
@@ -790,7 +791,7 @@ void dp2ModelRun(uint32_t mode, struct ::Navi48Dp2Report *out);   // navi48_dp2_
 void dp2ModesBuild();     // navi48_dp2_model.inc (869)
 void dp2HotplugPause(bool paused);
 // 866: which connector the second link is brought up on (the boot path names it before `up`). Refused while the link exists
-bool dp2SetConnector(uint32_t real) { if (dp2e::gUp || !dp2e::conn_allowed(real) || __atomic_load_n(&dp2e::gBusy, __ATOMIC_ACQUIRE)) return false; dp2e::set_connector(real); return true; }
+bool dp2SetConnector(uint32_t real) { if (dp2e::gUp || (!(dp2e::gDedicatedD && real==dp2e::gConnReal) && !dp2e::conn_allowed(real)) || __atomic_load_n(&dp2e::gBusy, __ATOMIC_ACQUIRE)) return false; dp2e::set_connector(real); return true; }
 uint32_t dp2Connector() { return dp2e::gConnReal; }
 // 873 (S3c step 3): the base-timing trial switch; read by the next `up` (stage_base). 0 = the EDID's preferred timing.
 // 876: a mode the user chose through macOS is the mode to keep: nothing is restored over it when the boot display returns
