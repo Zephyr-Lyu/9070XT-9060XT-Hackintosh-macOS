@@ -18,6 +18,9 @@ test: test-kernel test-framebuffer test-xlat12 test-metal test-accel test-va tes
 	@echo "all host tests passed"
 
 test-kernel:
+	@mkdir -p $(TMP)
+	clang -std=c11 -Wall -Wextra -Werror kernel/dcn41/tests/aux_ack_test.c kernel/dcn41/dcn41_aux1.c -o $(TMP)/aux_ack_test
+	$(TMP)/aux_ack_test
 	kernel/navi48-bringup/tests/run_tests.sh
 
 test-framebuffer:

@@ -33,18 +33,20 @@ struct dcn41_aux1_state {
  /* 786 diagnostics; never consulted by the protocol except engine_held. */
  bool engine_held;            /* SW_USE_AUX_REG_REQ set and not yet released */
  bool last_write;
+ uint8_t first_m;             /* the count of the first write ACK that carried one (have_m) */
  unsigned last_attempts;      /* attempts of the latest transfer */
  uint32_t last_address,last_size;
  enum dcn41_aux1_result last_class; /* class of the latest attempt */
  unsigned transfers,retried,retries,defers,timeouts,invalids,partials;
- uint32_t fail_status;uint8_t fail_reply;unsigned fail_stage;
+ uint32_t fail_status;uint8_t fail_reply;bool have_m;unsigned fail_stage;
 };
 /* 1..16 bytes, 20-bit DPCD address. Reads copy into data ONLY on an exact ACK
  * and a completed release. Every attempt that acquired the engine releases it
  * (Linux release_engine). Retries follow Linux dce_aux_transfer_with_retries:
  * DEFER (not consumed, writes included), reply timeout x3 at 400 us, invalid
- * reply x2 at 400 us, short read ACK at 300 us, 7 attempts in total. NACK,
- * HPD disconnect, non-AUX pad mode, incomplete ACKM and every MMIO/guard failure are
+ * reply x2 at 400 us, short read ACK at 300 us, 7 attempts normally. A native write with
+ * a mismatching M count may retry up to 32 total attempts. NACK,
+ * HPD disconnect, non-AUX pad mode, malformed reply length and every MMIO/guard failure are
  * terminal and poison this state, as does a spent budget. */
 enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *,
  struct dcn41_aux1_state *,bool qualified,bool write,uint32_t address,

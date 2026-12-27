@@ -390,9 +390,22 @@ const N48DispOps4 gDp2Ops4 = {
 #include "dcn/navi48_hdmiedid_nub.inc"
 
 // HDMI40-END
+// (issue #29, haxnz-commits) macOS tells monitors apart by vendor, product and serial. Two monitors of one model often carry the same serial: the copy macOS
+// gets of the SECOND one then has another serial (amd/display_identity.h). gMainId: the main display's base block, read once (written under gLock, before
+// gMainIdReady). gPubKey: what the two auxiliary displays (index 1 / 2) were published with. The EDID used on the link is never changed.
+static uint8_t  gMainId[128];
+static uint32_t gMainIdReady;
+static uint64_t gPubKey[2];
+static void identify(uint8_t *copy, unsigned index) {
+	if (index != N48_DISP_INDEX && index != N48_DISPA_INDEX) return;
+	const uint64_t peer = __atomic_load_n(&gPubKey[2u - index], __ATOMIC_ACQUIRE);
+	const uint8_t *const mainId = __atomic_load_n(&gMainIdReady, __ATOMIC_ACQUIRE) ? gMainId : nullptr;
+	if (n48identity::distinct(mainId, copy, index, peer))
+		FBLOG("display %u is the same model with the same serial as another display: macOS gets it with serial %#x", index,
+		      (unsigned)(copy[12] | copy[13] << 8 | copy[14] << 16) | (unsigned)copy[15] << 24);
+	__atomic_store_n(&gPubKey[index - 1u], n48identity::key(copy), __ATOMIC_RELEASE);
+}
 // RDNA4FB's "EDID,DDC<line>" property (the monitor B: EDID,DDC3, the monitor A: EDID,DDC2): the framebuffer child of OUR PCI function that carries Console,* (the node scanout_geometry in Navi48Bringup.cpp finds) publishes it as 128 bytes of OSData.
-static uint8_t primaryIdentity[128];
-static uint32_t identityReady;
 bool rdna4fb_edid_prop(const char *name, uint8_t out[128]) {
 	IOService *pci = navi48_bringup_pci();
 	if (!pci || !name) return false;
@@ -424,8 +437,7 @@ void n48fb_dp2_notify(uint32_t generation, uint32_t flags) {
 void n48fb_dp2_snap_update(const uint8_t edid[256], uint32_t edidLen, uint32_t refresh1616, uint64_t pixHz) {
 	if (!edid || (edidLen != 128u && edidLen != 256u) || __atomic_load_n(&gHaveSnap[1], __ATOMIC_ACQUIRE) == 0u) return;
 	memcpy(gSnap[1].edid, edid, 256u);
-    if (__atomic_load_n(&identityReady, __ATOMIC_ACQUIRE))
-        n48identity::distinct(primaryIdentity,gSnap[1].edid,1);
+	identify(gSnap[1].edid, N48_DISPA_INDEX);      // the display INDEX, as at the publication: the same monitor keeps its identity
 	gSnap[1].edidLen = edidLen; gSnap[1].refresh1616 = refresh1616; gSnap[1].pixHz = pixHz;
 	n48dcn::dp2HdrWant(false, nullptr); n48disp_m6_hdr2_off();   // Another display starts in SDR (macOS selects its HDR10 row again if it wants)
 	FBLOG("second DisplayPort display: the snapshot now carries another display (EDID %u bytes, mode 1 refresh %#x, %llu Hz pixel clock); the plane is unchanged", edidLen, refresh1616, (unsigned long long)pixHz);
@@ -496,7 +508,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		const uint32_t edidLine = routeB ? 1u : (index == N48_DISP_INDEX && ::n48d2_monb_on_c) ? 2u : geom.ddcLine;
 		const char *const propName = dpSrc ? kAuxKey[n48dcn::dp2Connector() < 3u ? n48dcn::dp2Connector() : 2u] : routeB ? "EDID,DDC1" : n48fb::edid_prop_name(edidLine);
 		uint32_t es;
-		bool dpFull = false;
+		bool dpFull = false, standIn = false;
 		// hp1 (live hot-plug, stage P1): the slot came up WITHOUT a display (op UPIDLE). There is no EDID to read or to compare: the snapshot carries the stand-in
 		// block (n48dp2i::idle_edid over the raster the pipe scans) and the aux framebuffer is told OFFLINE from its start; the first display's adoption replaces both.
 		const bool idleSrc = dpSrc && n48dcn::dp2IdleSlot();
@@ -512,7 +524,14 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 				// 863 (S2): the display's REAL first two blocks when the link read them over AUX2 (block 0 then equals the property byte for
 				// byte, unless the display announces more than one extension: only one is carried, so the count becomes 1). Otherwise 858's
 				// one-block form.
-				if (n48dcn::dp2Edid256(edid)) { dpFull = edid[126] == 1u; if (!dpFull) { edid[127] = (uint8_t)(edid[127] + edid[126] - 1u); edid[126] = 1u; } }
+				if (n48dcn::dp2Edid256(edid)) {
+					// (issue #29) RDNA4FB read the monitor while it slept: a Novatek scaler answers with its own 1080p stand-in (vendor 3a d4) then. The link's later
+					// read is the monitor itself, with every checksum right: that difference is expected.
+					standIn = n48identity::valid(prop) && prop[8] == 0x3au && prop[9] == 0xd4u && n48identity::valid(edid) && !(edid[8] == 0x3au && edid[9] == 0xd4u) &&
+					          edid[126] != 0u && n48disp_edid_sum_ok(edid + 128);
+					dpFull = edid[126] == 1u;
+					if (!dpFull) { edid[127] = (uint8_t)(edid[127] + edid[126] - 1u); edid[126] = 1u; }
+				}
 				else { memcpy(edid, prop, 128u); edid[127] = (uint8_t)(edid[127] + edid[126]); edid[126] = 0u; }
 			}
 		} else es = n48dcn::fbEdid(edidLine, edid);
@@ -526,7 +545,8 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		d.edidStatus = es;
 		d.block0Sum = n48disp_edid_sum_ok(edid); d.block0Hdr = n48disp_edid_header_ok(edid); d.block1Sum = n48disp_edid_sum_ok(edid + 128);
 		d.propPresent = idleSrc || rdna4fb_edid_prop(propName, prop);      // hp1: the idle slot has no display, hence no property (prop = the stand-in block)
-		d.block0EqProp = d.propPresent && memcmp(edid, prop, (dpSrc && !dpFull) ? 126u : 128u) == 0;
+		d.block0EqProp = d.propPresent && (standIn || memcmp(edid, prop, (dpSrc && !dpFull) ? 126u : 128u) == 0);
+		if (standIn) FBLOG("fbpublish: %s is the stand-in of a sleeping monitor; the link's own EDID is published", propName);
 // HDMI40-BEGIN
 		if (index == N48_DISP_INDEX && n48dcn::hdmiEdidOn())
 			d.block0EqProp = d.propPresent && n48dcn::hdmiEdidMatchesBase(prop);
@@ -551,12 +571,10 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 		// ---- the snapshot, judged before the nub exists
 		N48DispSnap snap;
 		n48fb::snap_build_idx(&snap, index, v.bar0Phys, v.offA, v.mc[0], v.mc[1], edid);
-        if (!__atomic_load_n(&identityReady, __ATOMIC_ACQUIRE) &&
-            rdna4fb_edid_prop(amdgpu::dp_edid_key(), primaryIdentity) && n48identity::valid(primaryIdentity))
-            __atomic_store_n(&identityReady,1u,__ATOMIC_RELEASE);
-        if (!idleSrc && __atomic_load_n(&identityReady, __ATOMIC_ACQUIRE) &&
-            n48identity::distinct(primaryIdentity,snap.edid,index))
-            FBLOG("fbpublish: duplicate EDID, distinct serial on slot %u", (unsigned)index);
+		if (!__atomic_load_n(&gMainIdReady, __ATOMIC_ACQUIRE)) {
+			if (rdna4fb_edid_prop(amdgpu::dp_edid_key(), gMainId) && n48identity::valid(gMainId)) __atomic_store_n(&gMainIdReady, 1u, __ATOMIC_RELEASE);
+			else FBLOG("fbpublish: the main display's EDID (%s) is not there: only the other two displays are compared", amdgpu::dp_edid_key());
+		}
 		n48fbg::snap_apply(&snap, geom);
 		const uint32_t sv = n48fbg::snap_verdict(&snap, geom);
 		if (sv != N48_DSV_OK) { FBLOG("fbpublish: the snapshot failed validation (verdict %u)", sv); st = n48fb::kSnapshot; break; }
@@ -587,6 +605,7 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 					__atomic_store_n(&gConnFlags, 0u, __ATOMIC_RELEASE); __atomic_store_n(&gConnGen, 1u, __ATOMIC_RELEASE);
 					FBLOG("second DisplayPort display: the slot has NO display yet: stand-in EDID, published OFFLINE (generation 1); the first display on a free DisplayPort connector is adopted by the hot-plug watcher");
 				}
+				if (!idleSrc) identify(snap.edid, index);
 				gSnap[slot] = snap;
 				__atomic_store_n(&gHaveSnap[slot], 1u, __ATOMIC_RELEASE);
 				if (nub->attach(pci)) {
@@ -596,7 +615,10 @@ uint32_t Navi48DisplayNub::publishVerb(Navi48Bringup *owner, uint64_t arg, uint6
 					gNub[slot] = nub;                                                 // our reference (from alloc) is kept for the rest of the boot
 					__atomic_store_n(&gExists[slot], 1u, __ATOMIC_RELEASE);
 					st = n48fb::kOk;
-				} else __atomic_store_n(&gHaveSnap[slot], 0u, __ATOMIC_RELEASE);
+				} else {
+					__atomic_store_n(&gHaveSnap[slot], 0u, __ATOMIC_RELEASE);
+					__atomic_store_n(&gPubKey[slot], 0ull, __ATOMIC_RELEASE);
+				}
 			}
 			if (idx) idx->release();
 			if (abi) abi->release();

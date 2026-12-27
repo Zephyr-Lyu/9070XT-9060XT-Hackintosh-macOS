@@ -910,14 +910,37 @@ void Navi48Bringup::nativeBoot() {
 		Navi48Dp2Report *lr = IONew(Navi48Dp2Report, 1);
 		if (!lr) { fail("dp2-link", 0, 0, 0); return; }
 		// hp1: the idle slot has no link to train (op UPIDLE); with a display it is `up`, as before
-		const uint32_t lbad = dp2Idle ? n48dcn::dp2(N48DP2_OP_UPIDLE, N48DP2_MAGIC, lr, bringupContext()) : n48dcn::dp2(N48DP2_OP_UP, N48DP2_MAGIC, lr, bringupContext());
+		uint32_t lbad = dp2Idle ? n48dcn::dp2(N48DP2_OP_UPIDLE, N48DP2_MAGIC, lr, bringupContext()) : n48dcn::dp2(N48DP2_OP_UP, N48DP2_MAGIC, lr, bringupContext());
 		{   // 873 (S3c step 3): what `up` decided about the base timing, readable without the driver log: "<w>x<h> <kHz> kHz, source <0..3>, verdict <BaseWhy>, <n> model fields"
 			uint32_t bi[6] = { 0, 0, 0, 0, 0, 0 }; char bs[96];
 			n48dcn::dp2BaseInfo(bi);
 			snprintf(bs, sizeof bs, "%ux%u %u kHz, source %u, verdict %u, %u model fields", bi[0], bi[1], bi[2], bi[3], bi[4], bi[5]);
 			setProperty("Navi48,NativeBootSecondGeometry", bs);
 		}
-		const uint32_t lrc = lr->rc, lstage = lr->stage, lreason = lr->reason;
+		uint32_t lrc = lr->rc, lstage = lr->stage, lreason = lr->reason;
+		// (issue #29, haxnz-commits) the monitor did not answer or did not train: the slot is parked (the state of a boot without a second display) and the hot-plug
+		// watcher lights the monitor later. The main display keeps its acceleration. NVRAM navi48-nodp2park=1 = off (as before: no native boot).
+		const n48dp2w::Park parkIt = dp2Idle || lbad ? n48dp2w::Park::No : n48dp2w::park(dp2Allowed && !foreign && nb_nvram_u32("navi48-nodp2park") != 1u, lrc, lstage, lreason,
+		                                                                                   { N48DP2_AUX, N48DP2_TRAINING, N48DP2_STREAM, N48DP2_WHY_ASLEEP });
+		if (parkIt != n48dp2w::Park::No) {
+			N48LOG("native-boot: the second DisplayPort monitor is not ready (stage %u rc %u reason %u): its slot is parked, the hot-plug watcher lights it when it answers", lstage, lrc, lreason);
+			bool clean = true;
+			if (parkIt == n48dp2w::Park::DownThenIdle) {
+				for (unsigned i = 0; i < 4u; ++i) {      // a monitor that is waking up may drop its hot-plug line for a moment: `down` asks for it
+					if (i) IOSleep(500);
+					clean = n48dcn::dp2(N48DP2_OP_DOWN, N48DP2_MAGIC, lr, bringupContext()) == 0u && lr->rc == 0u;
+					if (clean || lr->rc != N48DP2_NO_SINK) break;
+				}
+				N48LOG("native-boot: the half-lit link is taken down: rc %u stage %u reason %u", lr->rc, lr->stage, lr->reason);
+			}
+			if (clean) {
+				lbad = n48dcn::dp2(N48DP2_OP_UPIDLE, N48DP2_MAGIC, lr, bringupContext());
+				if (!lbad && lr->rc == 0u) {
+					dp2Idle = true; lrc = 0u;
+					setProperty("Navi48,SecondSlot", "idle: the monitor did not answer at boot; published offline, lit by the hot-plug watcher");
+				} else N48LOG("native-boot: the slot could not be parked: rc %u stage %u reason %u", lr->rc, lr->stage, lr->reason);
+			}
+		}
 		IODelete(lr, Navi48Dp2Report, 1);
 		if (lbad || lrc != 0u) { fail("dp2-link", lstage, lrc, lreason); return; }
 		N48LOG("native-boot: second DisplayPort link up after %llu ms", ms());

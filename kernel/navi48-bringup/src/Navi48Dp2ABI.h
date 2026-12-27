@@ -27,6 +27,7 @@ enum { N48DP2_OK = 0, N48DP2_BAD_ARG = 1, N48DP2_OFF = 2, N48DP2_NO_DEVICE = 3, 
        N48DP2_NOT_IDLE = 7, N48DP2_PAD = 8, N48DP2_AUX = 9, N48DP2_CAPS = 10, N48DP2_CLOCK = 11, N48DP2_TIMING = 12, N48DP2_ROUTE = 13,
        N48DP2_FIRMWARE = 14, N48DP2_SINK_SETUP = 15, N48DP2_TRAINING = 16, N48DP2_STREAM = 17, N48DP2_ALLOW = 18, N48DP2_STATE = 19, N48DP2_PLANE = 20,
        N48DP2_RATE = 21 };       // 864: a rate change stopped (stage 50..59; rate_* say where and what the display scans now)
+enum { N48DP2_WHY_ASLEEP = 190 };      // reason of rc N48DP2_AUX: the monitor did not answer within the time it is given to wake up (dcn/navi48_dp2_wake_pure.h)
 // stage: 1 preconditions, 2 pad, 3 caps, 4 pixel clock, 5 timing (disp2), 6 route / encoder clocks, 7 transmitter enable, 8 sink setup,
 //        9 training, 10 training exit, 11 stream attributes, 12 unblank, 13 verify, 20.. the same steps of `down` in reverse order
 struct Navi48Dp2Report {

@@ -44,6 +44,7 @@ void navi48_gva_alias_withdraw();   // REVIEW 957: Navi48UserClient.cpp
 #include "Navi48DmubPsp.h"            // (C3 M-B2) the native boot starts the DAL firmware itself before the second DisplayPort link
 #include "Navi48DmubBoot.h"
 #include "Navi48Dp2ABI.h"
+#include "dcn/navi48_dp2_wake_pure.h"   // (issue #29) n48dp2w::park: a second monitor that does not answer at boot
 #include "amd/display_memory_observer.h"
 #include <libkern/c++/OSData.h>
 #include "amd/native_s1b.h"   // (native S1b) navi48-native=1, default OFF

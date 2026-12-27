@@ -33,7 +33,7 @@ static kern_return_t rdna4_kmod_stop(kmod_info_t *ki, void *data) {
 	return KERN_SUCCESS;
 }
 
-KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.65", _start, _stop)
+KMOD_EXPLICIT_DECL(com.hackintosh.RDNA4FB, "0.0.70", _start, _stop)
 
 __private_extern__ kmod_start_func_t *_realmain = rdna4_kmod_start;
 __private_extern__ kmod_stop_func_t  *_antimain = rdna4_kmod_stop;

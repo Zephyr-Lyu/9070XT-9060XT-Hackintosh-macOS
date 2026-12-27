@@ -163,9 +163,16 @@ bool dpcd_read(Ctx &c, uint32_t address, uint8_t *out, unsigned n) {
     const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, false, address, out, n);
     return rc == DCN41_AUX_OK || stop(c, N48DP2_AUX, 100u + (uint32_t)rc, 0x80000000u | address);
 }
+// (issue #29) an MSI monitor pads every other ACK of a write with one byte. Its value was never recorded: the first one of an op is written to the log.
+void note_ackm(Ctx &c, bool before, const dcn41_aux1_state &s, uint32_t address, int rc) {
+    if (before || !s.have_m) return;
+    c.link.aux.have_m = true; c.link.aux.first_m = s.first_m;
+    N48LOG("DP2 AUX: the monitor's ACK of a write carries a byte count: %u (DPCD 0x%05x, try %u, result %d)", (unsigned)s.first_m, address, s.last_attempts, rc);
+}
 bool dpcd_write(Ctx &c, uint32_t address, uint8_t v) {
-    uint8_t b = v;
+    uint8_t b = v; const bool had = c.link.aux.have_m;
     const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &c.link.aux, true, true, address, &b, 1);
+    note_ackm(c, had, c.link.aux, address, rc);
     return rc == DCN41_AUX_OK || stop(c, N48DP2_AUX, 120u + (uint32_t)rc, 0x80000000u | address, v);
 }
 bool dpcd_set(Ctx &c, uint32_t address, uint8_t v) {       // write and read back
@@ -385,11 +392,44 @@ bool stage_pad(Ctx &c) {
     }
     return true;
 }
+// (issue #29, haxnz-commits) a monitor that sleeps when its link is due: navi48_dp2_wake_pure.h. Waits are IOSleep, inside the op's own deadline.
+struct WakeEnv {
+    Ctx &c;
+    int xfer(dcn41_aux1_state &s, bool write, uint32_t address, uint8_t *buf, unsigned n) {
+        const bool had = c.link.aux.have_m;
+        const int rc = (int)dcn41_aux1_transfer(&c.link.aux_io, &s, true, write, address, buf, n);
+        c.link.aux.transfers += s.transfers;
+        note_ackm(c, had, s, address, rc);
+        return rc;
+    }
+    bool plugged() { return trainHealthy(&c); }
+    bool left(uint32_t us) { return alive(c) && c.deadline > us_now() + us; }
+    void sleep(uint32_t us) { pause_us(us); }
+};
+// The failed try's AUX state becomes the link's (poisoned, perhaps still holding the engine): nothing of this op uses the channel after it.
+bool wake_stop(Ctx &c, const dcn41_aux1_state &s, bool asleep, uint32_t base, uint32_t address, uint8_t v = 0) {
+    c.link.aux = s;
+    return stop(c, N48DP2_AUX, asleep ? (uint32_t)N48DP2_WHY_ASLEEP : base + (uint32_t)(s.poisoned ? s.first_error : DCN41_AUX_REFUSED), 0x80000000u | address, v);
+}
+bool stage_wake(Ctx &c) {
+    c.r->stage = 3;
+    WakeEnv e{ c }; dcn41_aux1_state s{}; unsigned tries = 0;
+    const uint64_t t0 = us_now();
+    const n48dp2w::Got g = n48dp2w::wake(e, s, tries);
+    if (g != n48dp2w::Got::Ok || tries > 1u) N48LOG("DP2 sink: %s after %u tries, %llu us", g == n48dp2w::Got::Ok ? "awake" : g == n48dp2w::Got::Asleep ? "still asleep" : "AUX fault", tries, (unsigned long long)(us_now() - t0));
+    return g == n48dp2w::Got::Ok || wake_stop(c, s, g == n48dp2w::Got::Asleep, 100u, 0x000u);
+}
+bool caps_block(Ctx &c, uint32_t address, uint8_t *out, unsigned n) {
+    WakeEnv e{ c }; dcn41_aux1_state s{}; bool bytes = false;
+    const n48dp2w::Got g = n48dp2w::block(e, s, address, out, n, bytes);
+    if (bytes) N48LOG("DP2 sink: DPCD 0x%05x x%u timed out as one read; byte by byte: %s", address, n, g == n48dp2w::Got::Ok ? "ok" : "failed");
+    return g == n48dp2w::Got::Ok || wake_stop(c, s, g == n48dp2w::Got::Asleep, 100u, address);
+}
 bool stage_caps(Ctx &c) {
     c.r->stage = 3;
-    if (!dpcd_read(c, 0x000, c.r->dpcd, 16)) return false;
+    if (!caps_block(c, 0x000, c.r->dpcd, 16)) return false;
     Caps caps = decode(c.r->dpcd);
-    if (caps.extended) { if (!dpcd_read(c, 0x2200, c.r->ext, 16)) return false; c.r->have_ext = 1; caps = decode(c.r->ext); }
+    if (caps.extended) { if (!caps_block(c, 0x2200, c.r->ext, 16)) return false; c.r->have_ext = 1; caps = decode(c.r->ext); }
     if (!dpcd_read(c, 0x202, c.r->status, 6) || !dpcd_read(c, 0x600, &c.r->sink_power, 1)) return false;
     c.plan = plan(caps);
     c.r->link_khz = c.plan.link_khz; c.r->lanes = caps.lanes; c.r->eq_pattern = c.plan.eq_pattern; c.r->cr_us = caps.cr_us; c.r->eq_us = caps.eq_us;
@@ -450,16 +490,26 @@ bool stage_enable(Ctx &c) {
     if (!(sc & kSymclkRootEnable)) { N48LOG("DP2: SYMCLKC root enable was 0 after the transmitter ENABLE (0x%08x): setting it", sc); if (!upd(c, abs1(R.kSymclk), kSymclkRootEnable, kSymclkRootEnable)) return false; }
     return true;
 }
+bool sink_set(Ctx &c, uint32_t address, uint8_t v, uint32_t &slow) {
+    WakeEnv e{ c }; dcn41_aux1_state s{}; unsigned tries = 0; uint8_t back = 0;
+    const n48dp2w::Set r = n48dp2w::set(e, s, address, v, tries, back);
+    if (r == n48dp2w::Set::Confirmed && tries == 1u) return true;
+    ++slow;
+    N48LOG("DP2 sink setup 0x%03x = 0x%02x: %s after %u tries (reads back 0x%02x)", address, v,
+           r == n48dp2w::Set::Confirmed ? "confirmed" : r == n48dp2w::Set::Unconfirmed ? "ACKed but not confirmed, the training decides" : r == n48dp2w::Set::Asleep ? "no answer" : "AUX fault", tries, back);
+    return r == n48dp2w::Set::Confirmed || r == n48dp2w::Set::Unconfirmed || wake_stop(c, s, r == n48dp2w::Set::Asleep, 120u, address, v);
+}
 bool stage_sink(Ctx &c) {
     c.r->stage = 8;
-    if (!dpcd_set(c, 0x600, 1)) return false;                    // D0
-    IOSleep(2);
-    if (!dpcd_set(c, 0x102, 0)) return false;                    // no training pattern
-    if ((c.r->have_ext ? c.r->ext[0] : c.r->dpcd[0]) >= 0x14u && !dpcd_set(c, 0x120, 0)) return false;      // FEC not ready (DP 1.4 register)
-    if (!dpcd_set(c, 0x108, 1)) return false;                    // 8b/10b channel coding
-    if (!dpcd_set(c, 0x107, (uint8_t)c.plan.downspread_ctrl)) return false;
-    if (!dpcd_set(c, 0x101, (uint8_t)c.plan.lane_count_set)) return false;
-    return dpcd_set(c, 0x100, (uint8_t)c.plan.bw);
+    uint32_t slow = 0;
+    if (!sink_set(c, 0x600, 1, slow)) return false;                    // D0
+    pause_us(slow ? n48dp2w::kSlowPowerUs : 2000u);                    // a receiver that did not take D0 at once gets time to power up
+    if (!sink_set(c, 0x102, 0, slow)) return false;                    // no training pattern
+    if ((c.r->have_ext ? c.r->ext[0] : c.r->dpcd[0]) >= 0x14u && !sink_set(c, 0x120, 0, slow)) return false;      // FEC not ready (DP 1.4 register)
+    if (!sink_set(c, 0x108, 1, slow)) return false;                    // 8b/10b channel coding
+    if (!sink_set(c, 0x107, (uint8_t)c.plan.downspread_ctrl, slow)) return false;
+    if (!sink_set(c, 0x101, (uint8_t)c.plan.lane_count_set, slow)) return false;
+    return sink_set(c, 0x100, (uint8_t)c.plan.bw, slow);
 }
 bool stage_train(Ctx &c) {
     c.r->stage = 9;
@@ -573,7 +623,7 @@ bool stage_base(Ctx &c) {
     return ctx_mode(c, 1u) || stop(c, N48DP2_STATE, 63);
 }
 bool run_up(Ctx &c) {
-    if (!(preconditions(c, true) && stage_pad(c) && stage_caps(c))) return false;
+    if (!(preconditions(c, true) && stage_pad(c) && stage_wake(c) && stage_caps(c))) return false;
     (void)read_edid(c);          // 863: the complete EDID while nothing else uses the AUX channel; never fatal
     if (c.faulted || c.link.aux.poisoned) return stop(c, N48DP2_AUX, 150, 0x80000050u);      // a poisoned AUX engine could not train either
     return stage_base(c) && stage_clock(c) && stage_timing(c) && stage_route(c) && stage_enable(c) &&
@@ -658,7 +708,7 @@ bool run_relink(Ctx &c, uint32_t real) {
     if (!preconditions(c, false)) return false;
     const uint32_t be = rd(abs2(R.kBeEn));
     if (be == 0xffffffffu || (be & 1u)) return stop(c, N48DP2_NOT_IDLE, 3, abs2(R.kBeEn), be);                     // an encoder someone else lit is never taken
-    if (!(stage_pad(c) && stage_caps(c))) return false;
+    if (!(stage_pad(c) && stage_wake(c) && stage_caps(c))) return false;
     (void)read_edid(c);
     c.r->edid_same = (gEdidBootValid && gEdidLen >= 128u && !memcmp(gEdid, gEdidBoot, 128u)) ? 1u : 0u;
     // 876 (live swap, stage L1): which display is this, and does it list the mode the pipe scans? Decided here, taken only if the link comes up. An EDID that could not

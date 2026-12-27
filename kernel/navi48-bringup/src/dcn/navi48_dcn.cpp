@@ -119,6 +119,7 @@ extern "C" {
 #include "navi48_dp2_modes_pure.h"   // (S3b) the second display's mode table from its EDID
 #include "navi48_mainmove_pure.h"   // H-B
 #include "navi48_dp2_live_pure.h"   // live swap, stage L2
+#include "navi48_dp2_wake_pure.h"      // (issue #29) a second monitor that sleeps when its link is due
 #include "navi48_dp2_idle_pure.h"      // hp1: the second display's slot without a display at boot
 #include "navi48_dp2_hdmi_pure.h"     // hp2: the slot's HDMI row
 #include "navi48_dp2_hdmi_rate_pure.h" // hp3: its rate change

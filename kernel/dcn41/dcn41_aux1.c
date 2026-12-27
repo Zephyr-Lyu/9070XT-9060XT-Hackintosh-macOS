@@ -108,6 +108,7 @@ static enum dcn41_aux1_result attempt(const struct dcn41_aux1_io *io,struct dcn4
   *io_fault=true;
   if(!rd(io,DATA,&v))return DCN41_AUX_IO;
   *io_fault=false;
+  if(!s->have_m){s->first_m=(uint8_t)(v>>8);s->have_m=true;}
   return (uint8_t)(v>>8)==size?DCN41_AUX_OK:DCN41_AUX_PARTIAL;
  }
  if(count!=size+1)return DCN41_AUX_PARTIAL;
@@ -143,7 +144,7 @@ enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *io,
   switch(r){
   case DCN41_AUX_DEFER:s->defers++;timeouts=invalids=0;wait_us=1000;break;
   case DCN41_AUX_PARTIAL:s->partials++;timeouts=invalids=0;wait_us=300;
-   if(++partials>=DCN41_AUX_MAX_ATTEMPTS)return fault(s,r);break;
+   if(++partials>=(writing?32u:DCN41_AUX_MAX_ATTEMPTS))return fault(s,r);break;
   case DCN41_AUX_TIMEOUT:s->timeouts++;wait_us=400;
    if(++timeouts>=DCN41_AUX_MAX_TIMEOUT)return fault(s,r);break;
   case DCN41_AUX_INVALID:s->invalids++;wait_us=400;
@@ -153,7 +154,7 @@ enum dcn41_aux1_result dcn41_aux1_transfer(const struct dcn41_aux1_io *io,
   case DCN41_AUX_HPD:wait_us=2000;if(++hpds>=3)return fault(s,r);break;
   default:return fault(s,r);
   }
-  if(n>=DCN41_AUX_MAX_ATTEMPTS)return fault(s,r);
+  if(n>=((writing && r==DCN41_AUX_PARTIAL)?32u:DCN41_AUX_MAX_ATTEMPTS))return fault(s,r);
   if(n==1)s->retried++;
   s->retries++;
   io->delay_us(io->ctx,wait_us);

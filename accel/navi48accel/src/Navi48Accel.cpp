@@ -1461,6 +1461,10 @@ bool Navi48Framebuffer::rotCursorOff() {
 }
 IOReturn Navi48Framebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
 	N48_AUX_ENTER(kIOReturnNotReady);
+	// (issue #29, haxnz-commits; RDNA4FB answers the same for the main display) no mirroring by default and none in hardware: no pipe scans another pipe's plane.
+	// A mirror the user picks is drawn by macOS.
+	if (attribute == kIOMirrorAttribute) return kIOReturnUnsupported;
+	if (attribute == kIOMirrorDefaultAttribute) { if (value) *value = 0; return kIOReturnSuccess; }
 	if ((uint32_t)attribute == kFbAttrCursor && !(rotGate && rotTransform()) && cursorOffer()) { if (value) *value = 1; return kIOReturnSuccess; }   // Not while rotated   // 0.0.21: the kernel draws this display's pointer
 	const FbAttr a = fb_attr((uint32_t)attribute);              // 'crsr' = 0: the software cursor (no hardware cursor plane in M5)
 	if (a.rc == kFbRcSuper) return IOFramebuffer::getAttribute(attribute, value);
@@ -1469,6 +1473,7 @@ IOReturn Navi48Framebuffer::getAttribute(IOSelect attribute, uintptr_t *value) {
 }
 IOReturn Navi48Framebuffer::setAttribute(IOSelect attribute, uintptr_t value) {
 	N48_AUX_ENTER(kIOReturnNotReady);
+	if (attribute == kIOMirrorAttribute) return kIOReturnUnsupported;
 	if (!fb_power_attr((uint32_t)attribute)) return IOFramebuffer::setAttribute(attribute, value);
 	powerState = (uint32_t)value;                                // RECORDED only: no hardware action in M5 (the monitor B keeps its last image)
 	// (S3 resume) IOFramebuffer clears its paging state at a system sleep and sets it again only when the driver reports the
