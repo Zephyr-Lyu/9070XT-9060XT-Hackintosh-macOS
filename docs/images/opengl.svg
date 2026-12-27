@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 182" font-family="system-ui,sans-serif" fill="#F0F6FC" font-size="20">
+<title>RX 9070 XT · OpenGL · 4000 draws/frame · ~70 → 128 FPS</title>
+<rect width="840" height="182" rx="16" fill="#0D1117"/>
+<text x="26" y="38" font-weight="bold">OpenGL · RX 9070 XT</text>
+<text x="810" y="38" text-anchor="end">4 000 draws / frame</text>
+<text x="27" y="88">Baseline</text><rect x="148" y="66" width="308" height="29" rx="5" fill="#8957E5"/><text x="470" y="88">~70 FPS</text>
+<text x="27" y="144">0.10.9</text><rect x="148" y="122" width="563" height="29" rx="5" fill="#007AFF"/><text x="725" y="144">128 FPS</text>
+</svg>

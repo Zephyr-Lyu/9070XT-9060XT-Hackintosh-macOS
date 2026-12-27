@@ -1,51 +1,42 @@
+<a id="top"></a>
+
 <div align="center">
 
 **English** · [Türkçe](README.tr.md) · [中文](README.zh-CN.md)
 
-<img src="docs/images/rdna4-macos.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
+<img src="docs/images/cover.jpg" width="100%" alt="AMD Radeon RDNA 4 · macOS Tahoe · OpenCore">
 
-# RDNA4 driver for macOS
+# <img src="docs/images/mark.svg" width="34" alt=""> RDNA 4 for macOS
 
 An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT on macOS Tahoe 26 with OpenCore.
 
-**[Downloads](#downloads) &nbsp; · &nbsp; [Install or update](#install-or-update) &nbsp; · &nbsp; [Features](#features-and-recorded-validation) &nbsp; · &nbsp; [Tested cards](#cards-it-has-run-on) &nbsp; · &nbsp; [Documentation](#documentation)**
+**[Downloads](#downloads) &nbsp; · &nbsp; [Install or update](#install) &nbsp; · &nbsp; [Features](#features) &nbsp; · &nbsp; [Tested cards](#boards) &nbsp; · &nbsp; [Documentation](#docs)**
 
-[![Latest release](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
+[![Latest release](https://img.shields.io/github/v/release/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&color=ED1C24&label=release)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/ekremx25/9070XT-9060XT-Hackintosh-macOS/total?style=flat-square&color=007AFF)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases)
+[![Stars](https://img.shields.io/github/stars/ekremx25/9070XT-9060XT-Hackintosh-macOS?style=flat-square&logo=github&color=8957E5)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/stargazers)
 [![CI](https://img.shields.io/github/actions/workflow/status/ekremx25/9070XT-9060XT-Hackintosh-macOS/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20third--party-blue?style=flat-square)](THIRD-PARTY.md)
 
 </div>
 
-## Overview
+<a id="downloads"></a>
 
-| Card | Status |
-|---|---|
-| **RX 9070 XT** (Navi 48) | Tested on the developer’s system with 4K at 160 Hz and 1080p at 165 Hz over DisplayPort. |
-| **RX 9070** (Navi 48) | The board reports below cover the XT model. No separate RX 9070 result is listed. |
-| **RX 9060 XT** (Navi 44) | **Experimental** · Testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
+## 📦 Downloads
 
-Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
-
-## Downloads
-
-**v0.10.10**
+**v0.10.10** · App profiles, Smart busy boost and GPU tuning in RDNA4 Control.
 
 | File | Purpose |
 |---|---|
-| [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Driver installer** for a first install or update |
-| [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Verify the driver DMG before opening it |
-| [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
-| [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
+| 📥 [RDNA4-macOS-0.10.10.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-macOS-0.10.10.dmg) | **Driver installer** for a first install or update |
+| 🔐 [SHA256SUMS-0.10.10.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/SHA256SUMS-0.10.10.txt) | Verify the driver DMG before opening it |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v0.10.10/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
 
 [Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v0.10.10)
 
 <details>
 <summary>Release highlights and changes by GPU</summary>
-
-<img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5, Overclocking page: live readings, power limit in percent and watts, busy boost, clocks and voltage" width="860">
-
-*The Overclocking page. The values are the developer's own for one card, not a recommendation.*
 
 - **Overclocking page in RDNA4 Control** — Set the card's power limit (in percent or watts), highest GPU clock, highest VRAM clock (RX 9070 family) and a lower voltage, and see clocks, voltage, watts and temperatures on the same page. The driver takes nothing outside the card's own limits. The power limit applies at once; voltage, clocks and VRAM after a restart. If the Mac freezes or is forced off, the card starts at its stock values next time.
 - **Profiles that switch with the app** — Up to eight profiles, each with its own power limit, highest and lowest GPU clock and busy boost. A profile takes over when its app starts and ends with it. With a DisplayPort main monitor above 60 Hz this also works while a video plays, and the video goes on; at 60 Hz the change can wait for the video. RDNA4 Control must be running. The idea and the layout come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux; the code is our own.
@@ -60,7 +51,25 @@ Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your
 
 </details>
 
-## Requirements
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="gpu"></a>
+
+## 🖥️ Overview
+
+| Card | Status |
+|---|---|
+| 🟢 **RX 9070 XT** (Navi 48) | Tested on the developer’s system with 4K at 160 Hz and 1080p at 165 Hz over DisplayPort. |
+| ⚪ **RX 9070** (Navi 48) | The board reports below cover the XT model. No separate RX 9070 result is listed. |
+| 🟠 **RX 9060 XT** (Navi 44) | **Experimental** · Testers have run desktop, Metal, hardware video and DisplayPort + HDMI on specific boards. Monitor routing and refresh-rate limits remain board-dependent |
+
+Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your card and display layout.
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="requirements"></a>
+
+## 📋 Requirements
 
 - An OpenCore PC with an AMD Radeon RX 9070, RX 9070 XT or RX 9060 XT.
 - macOS 26 Tahoe. The recorded test systems use 26.7.2 to 26.7.5.
@@ -72,7 +81,13 @@ Read the current release notes and [known issues](docs/KNOWN_ISSUES.md) for your
 
 The macOS 27 port has its own release history and installation instructions. [macOS 27 repository](https://github.com/ekremx25/9070XT-Hackintosh-macOS27)
 
-## Install or update
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="install"></a>
+
+## 🛠️ Install or update
+
+![Check the DMG, back up EFI, install and restart](docs/images/install-en.svg)
 
 The installer modifies your OpenCore `config.plist`, keeps a backup and adds a recovery entry to the boot menu. Disable conflicting RDNA4 drivers or GPU patches before installing. [Installation guide](docs/INSTALL.md) · [Manual installation](installer/README-INSTALL.md#manual-install-for-experts)
 
@@ -88,30 +103,64 @@ The installer modifies your OpenCore `config.plist`, keeps a backup and adds a r
 
 When macOS starts, open **Applications -> RDNA4 -> RDNA4 Uninstall** to remove the driver and restore your original OpenCore configuration. If the desktop does not appear, choose **RDNA4: Remove the driver (restore the pre-install config)** in the OpenCore menu, or boot from your EFI backup. [Manual uninstall](installer/README-INSTALL.md#manual-uninstall)
 
-## Features and recorded validation
+<p align="right"><a href="#top">↑ Back to top</a></p>
 
-![Metal, 4K HiDPI, video acceleration, HDR, multiple displays and fan control. RX 9060 XT support is experimental.](docs/images/rdna4-features.jpg)
+<a id="features"></a>
+
+## ⚡ Features and recorded validation
 
 These results cover specific releases and hardware layouts; the [changelog](CHANGELOG.md) says what was tested in each release.
+
+<p align="center"><img src="docs/images/metal.jpg" width="44%" alt="Metal"> <img src="docs/images/video.jpg" width="55%" alt="VCN"></p>
+
+### ⚡ Metal · OpenGL · Vulkan
 
 | Area | Recorded behavior |
 |---|---|
 | Desktop and Metal | WindowServer and applications use Metal |
 | OpenGL | Runs through Apple's GL-on-Metal renderer; with 4,000 draws per frame 0.10.9 went from about 70 to 128 fps in our test program (RX 9070 XT) |
 | Vulkan games | Games switched in **RDNA4 Vulkan Games** use RDNA4's own Vulkan driver; Euro Truck Simulator 2 at 2560×1440 ran at 110–120 fps (0.10.8, RX 9070 XT) and at 160 fps in the scene shown above (0.10.10) |
+| Web graphics | WebGL, Safari WebGPU compute and PNG readback; see release notes for version-specific checks |
+
+### 🎬 Hardware video
+
+H.264/HEVC decode and encode, VP9 and AV1 paths; hardware availability depends on codec, resolution, application and release validation
+
+### 🌈 Displays and HDR
+
+| Area | Recorded behavior |
+|---|---|
 | Displays | A reference 4K DisplayPort monitor at 160 Hz with a second display at 165 Hz; EDID-based mode lists and layout-dependent HDMI modes |
 | Hot-plug | Second-display plug, unplug and move tests, including video playback; main-display moves are opt-in |
-| Web graphics | WebGL, Safari WebGPU compute and PNG readback; see release notes for version-specific checks |
 | Scaled HiDPI | Scaled drawing modes on the reference 4K monitor |
-| Video | H.264/HEVC decode and encode, VP9 and AV1 paths; hardware availability depends on codec, resolution, application and release validation |
+
+### 🎛️ RDNA4 Control
+
+| Area | Recorded behavior |
+|---|---|
 | Overclocking and profiles | Power limit, clocks, VRAM and a lower voltage inside the card's own limits; profiles that switch with the app (0.10.10, RX 9070 XT; not tested on an RX 9060 XT) |
 | Fans | Automatic card curve, Quiet/Cool presets, fans always on and a custom five-point curve |
 | Sensors | Accelerator statistics and optional VirtualSMC integration; RX 9060 XT telemetry has its own settings |
 
+<img src="docs/images/rdna4-control-overclocking.png" alt="RDNA4 Control 1.18.5, Overclocking page: live readings, power limit in percent and watts, busy boost, clocks and voltage" width="860">
+
+*The Overclocking page. The values are the developer's own for one card, not a recommendation.*
+
+
 Settings for HDR, VRR, fans, video and sensors are documented in the settings guide. [Settings](docs/SETTINGS.md)
+
+### 🎮 Gaming and benchmarks
+
+*RX 9070 XT · Individual scenes, not averages*
+
+| League of Legends | Rise of the Tomb Raider | Euro Truck Simulator 2 |
+|:---:|:---:|:---:|
+| [**196 FPS**](docs/images/lol-rx9070xt.jpg) | [**144 FPS**](docs/images/tomb-raider-rx9070xt.jpg) | [**160 FPS**](docs/images/ets2-rx9070xt.jpg) |
 
 <details>
 <summary>RX 9070 XT • Game screenshots and Geekbench Metal results</summary>
+
+![OpenGL · RX 9070 XT · ~70 → 128 FPS](docs/images/opengl.svg)
 
 ![League of Legends on an RX 9070 XT under macOS Tahoe 26.7.3 (4K, 196 FPS)](docs/images/lol-rx9070xt.jpg)
 *League of Legends on an RX 9070 XT, macOS Tahoe 26.7.3, 4K: 196 FPS (rc7m, Metal 285). This is a result from that build and setup.*
@@ -133,7 +182,11 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 
 </details>
 
-## Cards it has run on
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="boards"></a>
+
+## 🔎 Cards it has run on
 
 | Card | Board | Recorded use | Reported with |
 |---|---|---|---|
@@ -143,7 +196,11 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 | RX 9060 XT | Sapphire Nitro+ 16 GB | A user reported HDMI dark when DisplayPort was on, plus a 240 Hz ceiling on a 310 Hz monitor. HDMI second display and 120/240 Hz switching confirmed by tester with hdmi trials; 310 Hz was not confirmed | 0.1.9, issue [#15](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/15) |
 | RX 9070 XT | Sapphire PURE 16 GB | Tester confirmed HDMI second display and 2560×1440 at 165 Hz on DisplayPort with a 1080p HDMI display connected (#27) | 0.10.2-hdmi7 |
 
-## Documentation
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="docs"></a>
+
+## 📚 Documentation
 
 | [![Display and HDR settings](docs/images/dual-display.png)](docs/SETTINGS.md) | [![Driver components and build guide](docs/images/gpu-layers.png)](docs/BUILDING.md) |
 |:---:|:---:|
@@ -162,11 +219,51 @@ Settings for HDR, VRR, fans, video and sensors are documented in the settings gu
 | [Contributing](CONTRIBUTING.md) | Reporting a problem or submitting a change |
 | [Security](SECURITY.md) | Understanding installation security changes |
 
-## Reporting a problem
+<details>
+<summary>Driver components</summary>
+
+```mermaid
+flowchart TD
+    A[RDNA 4] --- B[Metal]
+    A --- C[VideoToolbox]
+    A --- D[Kernel]
+    B --- E[Navi48Metal.bundle]
+    C --- F[Navi48VADriver.bundle]
+    C --- G[Navi48AV1Decoder.bundle]
+    D --- H[Navi48Bringup.kext]
+    D --- I[RDNA4FB.kext]
+```
+
+</details>
+
+### 🗺️ [Roadmap](docs/ROADMAP.md) · [Brand guide](docs/BRAND.md)
+
+<details>
+<summary>Project posters</summary>
+
+![RDNA 4](docs/images/rdna4-macos.jpg)
+
+![Metal, 4K HiDPI, video acceleration, HDR, multiple displays and fan control. RX 9060 XT support is experimental.](docs/images/rdna4-features.jpg)
+
+</details>
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="issues"></a>
+
+## 🐞 Reporting a problem
 
 Open an issue with your release, card model, macOS version, monitors and connections, and attach the zip from **RDNA4 Report**. [Issue form](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/issues/new/choose) · [Contributing](CONTRIBUTING.md)
 
-## Credits
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="credits"></a>
+
+## 🤝 Credits
+
+<a href="https://github.com/ekremx25"><img src="https://github.com/ekremx25.png?size=96" width="44" alt="ekremx25"></a> <a href="https://github.com/Zephyr-Lyu"><img src="https://github.com/Zephyr-Lyu.png?size=96" width="44" alt="Zephyr-Lyu"></a> <a href="https://github.com/moka12579"><img src="https://github.com/moka12579.png?size=96" width="44" alt="moka12579"></a>
+
+[All contributors](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/graphs/contributors)
 
 This work builds on the Navi48 / Cobalt64 bases, RDNA4FB (Sunneva N. Mariu), Mesa RADV, metal2vulkan (Anees Iqbal) with NullMoth Systems' changes, AMD's Linux amdgpu code and firmware, Lilu, OpenCore, AMFIAnchor (acidanthera, b00t0x), and rcodesign (Gregory Szorc).
 
@@ -176,14 +273,31 @@ AV1/VP9 parser and plug-in structure, and the YouTube userscript, use work from 
 
 Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, and **moka12579** for #16, #36 (OpenGL) and the ETS2 and sensor work. Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
 
-## License
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="license"></a>
+
+## 📄 License
 
 The project's own code uses the MIT License. Components from other projects retain their licences, including LGPL-3.0-or-later, BSD-3-Clause, MIT and AMD's firmware terms. The repository includes their notices and licence texts. [Project license](LICENSE) · [Third-party components](THIRD-PARTY.md) · [License texts](LICENSES/)
 
-## Support the project
+<p align="right"><a href="#top">↑ Back to top</a></p>
+
+<a id="support"></a>
+
+## ❤️ Support the project
 
 If this project helps you, a small donation would mean a lot: I'd like to buy a plane ticket to spend New Year's with my family. Thank you! 🙂
 
 - **PayPal:** [$5](https://paypal.me/EdenEko/5USD) · [$10](https://paypal.me/EdenEko/10USD) · [$15](https://paypal.me/EdenEko/15USD) · [$20](https://paypal.me/EdenEko/20USD) · [any amount](https://paypal.me/EdenEko)
 - **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM` (TRC20 network only)
 - **YouTube:** [LinuxLifeX](https://www.youtube.com/@LinuxLifeX)
+
+<details>
+<summary>⭐ Star History</summary>
+
+[![Star History](https://api.star-history.com/svg?repos=ekremx25/9070XT-9060XT-Hackintosh-macOS&type=Date)](https://www.star-history.com/#ekremx25/9070XT-9060XT-Hackintosh-macOS&Date)
+
+</details>
+
+<p align="right"><a href="#top">↑ Back to top</a></p>
