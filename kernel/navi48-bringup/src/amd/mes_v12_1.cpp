@@ -108,6 +108,7 @@
 #include "amdgpu_log.h"
 #include "../fw/fw_table.h"
 #include "n48_idlex_pure.h"   // roadmap-4k160 893
+#include "n48_idle_detail_pure.h"
 #include "n48_boost_pure.h"   // 0.0.988
 #include "card_profile.h"     // Amdgpu::tester_desktop()
 
@@ -436,6 +437,12 @@ void idle_window(const DeviceContext &dev, const char *tag, uint32_t samples, ui
             tag ? tag : "?", samples, gapUs, n[0], n[1], n[2], n[3], n[4], lastCpf, lastGrbm2);
 }
 
+// 0.1.214 (issue #37), n48_idle_detail_pure.h: reads only
+static void idle_detail_take(const DeviceContext &dev, n48idledet::Sample &d)
+{
+    n48idledet::take(d, [&](uint32_t off, uint32_t bidx) { return RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, bidx, off)); });
+}
+
 void idle_trace(const DeviceContext &dev, const char *tag)
 {
     if (!dev.ip.isResolved(IPBlock::GC) || !dev.rmmio) return;
@@ -448,6 +455,11 @@ void idle_trace(const DeviceContext &dev, const char *tag)
             "CP_CPF_BUSY_STAT %#010x CP_MES_CNTL %#010x RLC_CP_SCHEDULERS %#010x -> %s",
             tag ? tag : "?", s.grbm, s.grbm2, s.cpStat, s.cpBusyStat, s.cpc, s.cpf, s.cpfBusyStat,
             RREG32(dev, MES_REG(dev, CP_MES_CNTL)), RREG32(dev, MES_REG(dev, RLC_CP_SCHEDULERS)), n48idlex::verdict(s));
+    if (n48idlex::idle(s)) return;
+    // 0.1.214 (issue #37): not idle: the words behind the summary bits (reads only)
+    n48idledet::Sample d;
+    idle_detail_take(dev, d);
+    n48idledet::print(d, snprintf, [&](const char *t) { MES_LOG("idle-detail [%s]:%s", tag ? tag : "?", t); });
 }
 
 kern_return_t
@@ -1892,6 +1904,8 @@ static uint64_t gPokeCpf80Sent = 0, gCpf80EndIdle = 0, gCpf80EndWork = 0, gCpf80
 static uint32_t gCpf80Run = 0, gCpf80RunMs = 0, gCpf80RunMsMax = 0, gCpf80Pokes = 0, gIdleRun = 0, gIdleRunMs = 0, gIdleRunMsMax = 0;
 static uint32_t gPokeLastTickMs = n48idlex::kPokeTickMs;
 static n48idlex::St gPokePrev = n48idlex::St::Other;
+static n48idledet::Record gIdleDetail;      // 0.1.214 (issue #37): the tick's thread only
+static uint32_t gIdleDetailReports = 0;
 // 902 (bit 9): the kick (its own thread call; counters written by that one thread, the request counter by the interrupt work loop)
 static thread_call_t gKickCall = nullptr;
 static volatile uint32_t gKickOn = 0, gKickPending = 0;
@@ -2051,6 +2065,12 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
     if (st == n48idlex::St::Cpf80) { gCpf80Run++; gCpf80RunMs += gPokeLastTickMs; if (gCpf80RunMs > gCpf80RunMsMax) gCpf80RunMsMax = gCpf80RunMs; } else { gCpf80Run = 0; gCpf80RunMs = 0; gCpf80Pokes = 0; }
     if (st == n48idlex::St::Idle) { gIdleRun++; gIdleRunMs += gPokeLastTickMs; if (gIdleRunMs > gIdleRunMsMax) gIdleRunMsMax = gIdleRunMs; } else { gIdleRun = 0; gIdleRunMs = 0; }
     gPokePrev = st;
+    if (st == n48idlex::St::Cpf80 && gIdleDetailReports < n48idledet::kMaxReports && n48idledet::due(gIdleDetail)) {
+        n48idledet::Sample d;
+        idle_detail_take(dev, d);
+        // the state can end between the two reads: only a sample that is still in it at the end counts
+        if (rd(n48idlex::kRegCpCpfStatus) == n48idlex::kCpfBusy) n48idledet::add(gIdleDetail, d);
+    }
     const bool boost = idle_boost_active();   // No poke while applications keep the GPU busy
     const bool wsWaiting = boost && idle_boost_ws_waiting();
     if (boost) {
@@ -2077,6 +2097,11 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
                 gCpf80RunMsMax, (unsigned long long)gCpf80EndIdle, (unsigned long long)gCpf80EndWork,
                 (unsigned long long)gCpf80EndStuck, gIdleRunMsMax,
                 (unsigned long long)gPokeSent, (unsigned long long)gPokeFailed, (unsigned long long)gPokeTicks);
+        if (n48idledet::report_now(gIdleDetail, gIdleDetailReports)) {      // 0.1.214 (issue #37)
+            gIdleDetailReports++;
+            n48idledet::print(gIdleDetail, snprintf, [&](const char *t) { MES_LOG("idle-detail [cpf80, %u samples, all/any]:%s", gIdleDetail.n, t); });
+        }
+        n48idledet::clear(gIdleDetail);
         if (__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE))      // 902: totals since the boot (subtract the line before for an interval)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);
