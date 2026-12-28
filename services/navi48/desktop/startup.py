@@ -59,8 +59,8 @@ def require(ok, message):
         raise Refused(message)
 
 
-# A `pgrep -x WindowServer` that times out while the Mac is busy (login items, a compiler) is no evidence that WindowServer changed;
-# watcher.py has the same rule. It is asked again, inside the unchanged startup deadline.
+# A `pgrep` or `ioreg` that times out while the Mac is busy (login items, a compiler) is no evidence that WindowServer or the driver
+# changed; watcher.py has the same rule. It is asked again, inside the unchanged startup deadline.
 SLOW_LOOKUPS = 3
 
 
@@ -544,6 +544,16 @@ class Host:
                 'command failed: ' + repr(args) + ': ' + ((result.stderr or '') + result.stdout)[-1600:])
         return result.stdout
 
+    def lookup(self, args, accepted=(0,)):
+        # For questions that change nothing: a timeout is asked again (SLOW_LOOKUPS), every real answer counts at once.
+        for left in reversed(range(SLOW_LOOKUPS)):
+            try:
+                return self.command(args, accepted=accepted)
+            except subprocess.TimeoutExpired as exc:
+                if not left:
+                    raise
+                self.log('slow observation (asked again): %s' % exc)
+
     def session_state(self):
         # PENDING never permits an operation. It may be waited out only before
         # claim; all later guards require exactly the same READY predicate.
@@ -641,7 +651,7 @@ class Host:
 
     def boot_switches(self):
         # "Navi48,BootSwitches" of the bring-up kext (0.0.991+): "name=value name=value ..."; empty for older kernels
-        out = self.command(['/usr/sbin/ioreg', '-r', '-c', 'Navi48Bringup', '-d', '1', '-w', '0'], accepted=(0, 1))
+        out = self.lookup(['/usr/sbin/ioreg', '-r', '-c', 'Navi48Bringup', '-d', '1', '-w', '0'], accepted=(0, 1))
         m = re.search(r'"Navi48,BootSwitches" = "([^"]*)"', out)
         return m.group(1).split() if m else []
 
@@ -793,7 +803,7 @@ class Host:
         return found
 
     def registry(self, cls):
-        return self.command(['/usr/sbin/ioreg', '-r', '-c', cls, '-d1', '-l', '-w0'])
+        return self.lookup(['/usr/sbin/ioreg', '-r', '-c', cls, '-d1', '-l', '-w0'])
 
     def snapshot(self):
         b = self.registry('Navi48Bringup')
@@ -822,14 +832,7 @@ class Host:
                 'auto_disarmed': number(n, 'Navi48,AutoDisarmed') not in ([], ['0'])}
 
     def ws_pid(self):
-        for left in reversed(range(SLOW_LOOKUPS)):
-            try:
-                out = self.command(['/usr/bin/pgrep', '-x', 'WindowServer'], accepted=(0, 1)).split()
-                break
-            except subprocess.TimeoutExpired as exc:
-                if not left:
-                    raise
-                self.log('slow observation (asked again): %s' % exc)
+        out = self.lookup(['/usr/bin/pgrep', '-x', 'WindowServer'], accepted=(0, 1)).split()
         require(len(out) <= 1 and all(p.isdecimal() for p in out), 'ambiguous WindowServer process')
         return int(out[0]) if out else None
 

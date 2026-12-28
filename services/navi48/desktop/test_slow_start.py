@@ -31,7 +31,50 @@ check(lookup([None, "163\n"]), (163, 2), "another PID is reported")
 check(lookup([""]), (None, 1), "no WindowServer is reported")
 check(lookup(["162\n170\n"])[1], 1, "two PIDs are not asked again")
 
-# 2. the evidence: records of two reads are judged together, by the unchanged rules
+# 2. the driver's registry entries: the same rule, for each of the five reads of one health check
+def registry(slow, fails="", again=1):   # the class whose first `again` reads time out, the class whose read fails; returns the snapshot or the error, and the reads
+    h, asked = host(), []
+    def command(args, **kw):
+        cls = args[args.index("-c") + 1]; asked.append(cls)
+        if cls == slow and asked.count(cls) <= again: raise subprocess.TimeoutExpired(args, 12)
+        st.require(cls != fails, "command failed: " + cls)
+        return "+-o %s  <class %s, id 0x100000%d00, registered>\n" % (cls, cls, len(cls))
+    h.command = command
+    try: s = h.snapshot(); return [s[k] for k in ("nub", "accel", "display_nub", "secondary")], len(asked)
+    except subprocess.TimeoutExpired: return "timeout", len(asked)
+    except RuntimeError as e: return str(e), len(asked)
+check(registry(None), ([1, 1, 1, 1], 5), "a normal health check")
+for cls in ("Navi48Bringup", "Navi48MetalNub", "Navi48Accelerator", "Navi48DisplayNub", "Navi48Framebuffer"):
+    check(registry(cls), ([1, 1, 1, 1], 6), "one slow read of " + cls)
+check(registry("Navi48DisplayNub", again=2), ([1, 1, 1, 1], 7), "two slow reads")
+check(registry("Navi48DisplayNub", again=3), ("timeout", 6), "a read that is always slow stops")
+check(registry(None, "Navi48MetalNub"), ("command failed: Navi48MetalNub", 2), "a read that fails is not asked again")
+h, asked = host(), []
+def switches(args, **kw):
+    asked.append(args)
+    if len(asked) == 1: raise subprocess.TimeoutExpired(args, 12)
+    return '"Navi48,BootSwitches" = "a=1 b=2"\n'
+h.command = switches
+try: got = h.boot_switches()
+except subprocess.TimeoutExpired: got = "timeout"
+check((got, len(asked)), (["a=1", "b=2"], 2), "one slow read of the boot switches")
+
+# 3. the startup deadline does not move: every lookup is slow, the clock runs, and the last one ends with the deadline
+def clock(deadline):
+    h, t = host(), [0.0]
+    h.deadline = deadline; h.now = lambda: t[0]
+    def run(args, timeout=None, **kw):
+        t[0] += timeout; raise subprocess.TimeoutExpired(args, timeout)
+    real, st.subprocess.run = st.subprocess.run, run
+    try: h.registry("Navi48DisplayNub"); return "answer", t[0]
+    except subprocess.TimeoutExpired: return "timeout", t[0]
+    except RuntimeError as e: return str(e), t[0]
+    finally: st.subprocess.run = real
+check(clock(120), ("timeout", 36.0), "three slow lookups")
+check(clock(30), ("timeout", 30), "the last lookup ends with the deadline")
+check(clock(20), ("startup deadline reached", 20), "no lookup after the deadline")
+
+# 4. the evidence: records of two reads are judged together, by the unchanged rules
 T0 = 1798341266.0
 def rec(t, n, pid=162, fail=0):
     m = ("Navi48Metal: scanout: counters: presents %d (kernel presents %d) latched %d replaced 0 repeats 0 refused 0 watchdog_restores 0 drops 0 "
