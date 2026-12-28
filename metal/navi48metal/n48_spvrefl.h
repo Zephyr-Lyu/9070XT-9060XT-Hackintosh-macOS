@@ -377,3 +377,18 @@ static void n48s_free(N48sMod *m)
    for (uint32_t k = 0; k <= m->bound; k++) { free(m->id[k].mem); free(m->id[k].moff); free(m->id[k].mstride); }
    free(m->id); m->id = NULL;
 }
+
+/* n48_setcache.h: the buffer slots X-Plane moves from draw to draw (measured: 99.6 % of its changed offsets), most moved first, become dynamic
+ * descriptors that hold the whole buffer. rv = vertex stage (set 0), rf = fragment stage (set 1); both share `left`, the device's limit. */
+#define N48S_WHOLE UINT32_MAX   /* glRange: the whole buffer */
+static inline uint32_t n48s_moving_slots(N48sRefl *rv, N48sRefl *rf, uint32_t left)
+{
+   static const struct { uint8_t f, b; } sl[] = { { 0, 4 }, { 0, 2 }, { 0, 3 }, { 1, 2 }, { 1, 4 }, { 1, 3 } };
+   uint32_t n = 0;
+   for (size_t i = 0; i < sizeof sl / sizeof sl[0] && n < left; i++) {
+      N48sRefl *r = sl[i].f ? rf : rv; const N48sBind *a = &r->bind[sl[i].f][sl[i].b];
+      if (!a->used || a->count != 1 || a->type != 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */) continue;
+      r->glRange[sl[i].b] = N48S_WHOLE; n++;
+   }
+   return n;
+}

@@ -139,9 +139,11 @@ VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err) {
     if (d.maxAnisotropy > 1 && !n48m145_aniso) N48_ONCE("sampler: maxAnisotropy %lu ignored (samplerAnisotropy not enabled in this process)", (unsigned long)d.maxAnisotropy);
     _s = n48_make_sampler(&c, err);
     if (!_s) return nil;
+    _uid = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
     N48LOGR("N48SamplerState %p: vk %p (min %d mag %d mip %d addr %d/%d/%d cmp %d %s)", (__bridge void *)self, (void *)_s, c.minF, c.magF, c.mipF, c.as, c.at, c.ar, c.cmp, c.unnorm ? "unnormalized" : "normalized");
     return self;
 }
+- (uint64_t)n48KeyId { return _uid; }
 - (void)dealloc { if (N48R.ok && _s) vkDestroySampler(N48R.dev, _s, NULL); }
 N48_DNR(N48SamplerState)
 - (VkSampler)vkSampler { return _s; }

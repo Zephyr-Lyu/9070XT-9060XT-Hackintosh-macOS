@@ -195,7 +195,7 @@ N48_SHARED extern _Atomic uint64_t n48_alloc_total;
 - (void)n48Free:(uint64_t)bid;
 @end
 #include "n48_heap_memory.inc" // M65 declarations
-#define N48_RES_IVARS uint64_t _busySer230; NSUInteger _prot; int _respPid; BOOL _respSet; uint64_t _uid; N48Heap *_hpHeap; NSUInteger _hpOff, _hpSize; uint64_t _hpId; BOOL _hpAl;
+#define N48_RES_IVARS uint64_t _busySer230; NSUInteger _prot; int _respPid; BOOL _respSet; uint64_t _uid; N48Heap *_hpHeap; NSUInteger _hpOff, _hpSize; uint64_t _hpId, _hpSeen; BOOL _hpAl;
 // ---- defined in Navi48CommandBufferClass.m
 N48_SHARED BOOL n48_is_gl_client(void);
 // ---- defined in Navi48CommandBuffer.m

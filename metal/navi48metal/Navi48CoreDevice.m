@@ -619,6 +619,7 @@ static BOOL n48_radv_open_once(NSError **err) {
         n48_pool_latch();   // P1: reads /private/tmp/n48m-pool ONCE
         n48_imp_latch();    // P4: reads the kill file /private/tmp/n48m-noimpcache ONCE (build 16: the cache is ON by default)
         n48_drawopt_latch();   // P5b: reads /private/tmp/n48m-drawopt ONCE
+        n48ks_latch();   // n48_setcache.h: after the pool and the draw caches
         N48R.ok = YES;
         n48_t1_start();
         N48LOG("radv open: OK (queue family %u)", qfi);
@@ -965,7 +966,7 @@ VkFramebuffer n48_fb_get(VkRenderPass rp, BOOL rpCached, uint32_t w, uint32_t h,
     if (cached) *cached = YES;
     return fb;
 }
-void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }
+void n48_fence_timeout(uint64_t s) { if (!s) return; pthread_mutex_lock(&N48P.mu); atomic_store(&N48KS.dead, 1); n48p_timeout_close(&N48P.p, s); pthread_mutex_unlock(&N48P.mu); }   // N48KS: the kept sets it may still use are in pools it does not own
 // Descriptor pools: a command buffer's pools go back here at dealloc (after its fence) instead of being destroyed.
 BOOL n48_dp_give(VkDescriptorPool dp) {
     if (!N48P.on || !N48P.rdp) return NO;
@@ -980,6 +981,53 @@ VkDescriptorPool n48_dp_take(void) {   // VK_NULL_HANDLE: none cleared by the fe
     if (!dp) return VK_NULL_HANDLE;
     if (N48P.rdp(N48R.dev, dp, 0) != VK_SUCCESS) { vkDestroyDescriptorPool(N48R.dev, dp, NULL); return VK_NULL_HANDLE; }
     return dp;
+}
+// ---- n48_setcache.h ----
+struct N48KS_s N48KS = { .mu = PTHREAD_MUTEX_INITIALIZER };
+VkDescriptorPool n48_set_pool(VkResult *res) {
+    VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
+                                   { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
+    VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
+    if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Texture buffers for every application
+    if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,256};
+    // Pools can be recycled across command buffers, including ones created before GL initialises.
+    if (N48DO.glDynamic || N48KS.on) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,N48KS.on ? 1024 : 256};
+    VkDescriptorPool p = VK_NULL_HANDLE; *res = vkCreateDescriptorPool(N48R.dev, &pc, NULL, &p);
+    return *res == VK_SUCCESS ? p : VK_NULL_HANDLE;
+}
+// The caller's command buffer has opened its fence serial: the free list keeps the pool of any set found here until that buffer is done.
+VkDescriptorSet n48ks_find(const n48sc_key *k) {
+    if (k->over || atomic_load(&N48KS.dead)) return VK_NULL_HANDLE;
+    int old; pthread_mutex_lock(&N48KS.mu); const uint64_t s = n48sc_find(&N48KS.c, k, &old); pthread_mutex_unlock(&N48KS.mu);
+    return (VkDescriptorSet)(uintptr_t)s;
+}
+static int n48ks_give(uint64_t pool, void *ctx) {
+    (void)ctx; if (!atomic_load(&N48KS.dead) && n48_dp_give((VkDescriptorPool)(uintptr_t)pool)) return 1;
+    atomic_fetch_add_explicit(&N48KS.poolsHeld, 1, memory_order_relaxed); return 0;   // Never destroyed here: a command buffer may still use it
+}
+VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen) {   // An unwritten set of the current generation, VK_NULL_HANDLE = use the command buffer's own pool
+    if (atomic_load(&N48KS.dead)) return VK_NULL_HANDLE;
+    VkDescriptorSet s = VK_NULL_HANDLE; pthread_mutex_lock(&N48KS.mu); n48sc *c = &N48KS.c;
+    if (n48sc_full(c)) { n48sc_turn(c, n48ks_give, NULL); atomic_fetch_add_explicit(&N48KS.turns, 1, memory_order_relaxed); }
+    for (int i = 0; i < 2 && !s; i++) {
+        n48sc_gen *g = &c->g[c->cur];
+        if (!g->open) {
+            VkDescriptorPool p = n48_dp_take();
+            if (!p) { VkResult r = VK_SUCCESS; p = n48_set_pool(&r); if (!p) break; n48_dp_created(); atomic_fetch_add_explicit(&N48KS.poolsMade, 1, memory_order_relaxed); }
+            if (!n48sc_addpool(c, (uint64_t)(uintptr_t)p)) { vkDestroyDescriptorPool(N48R.dev, p, NULL); break; }
+        }
+        VkDescriptorSetAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = (VkDescriptorPool)(uintptr_t)g->open, .descriptorSetCount = 1, .pSetLayouts = &l };
+        if (vkAllocateDescriptorSets(N48R.dev, &ai, &s) != VK_SUCCESS) { s = VK_NULL_HANDLE; g->open = 0; }   // full: the next round opens another pool
+    }
+    *gen = c->id; pthread_mutex_unlock(&N48KS.mu); return s;
+}
+void n48ks_keep(const n48sc_key *k, uint64_t gen, VkDescriptorSet s) { pthread_mutex_lock(&N48KS.mu); n48sc_keep(&N48KS.c, k, gen, (uint64_t)(uintptr_t)s); pthread_mutex_unlock(&N48KS.mu); }
+void n48ks_latch(void) {   // Once per process, after the memory pool and the draw caches: it needs both
+    static int done; if (done) return; done = 1;
+    if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
+    N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
+    N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
+    N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)
@@ -1048,6 +1096,11 @@ static void n48_drawopt_report(unsigned tick) {
         if (atomic_load(&N48DO.texVisited))
             N48LOG("T1 texmemo: texture visits skipped %llu / done %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.texSkipped), (unsigned long long)atomic_load(&N48DO.texVisited), getprogname(), (int)getpid());
+        if (N48KS.on)
+            N48LOG("T1 setcache: sets found %llu / built %llu / not kept %llu, generations retired %llu, pools made %llu / held back %llu%s [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48KS.found), (unsigned long long)atomic_load(&N48KS.built), (unsigned long long)atomic_load(&N48KS.other),
+                   (unsigned long long)atomic_load(&N48KS.turns), (unsigned long long)atomic_load(&N48KS.poolsMade), (unsigned long long)atomic_load(&N48KS.poolsHeld),
+                   atomic_load(&N48KS.dead) ? ", STOPPED after a timed-out command buffer" : "", getprogname(), (int)getpid());
         N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
                (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
                (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());

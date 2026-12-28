@@ -33,7 +33,7 @@
     __unsafe_unretained id _devU;   // See N48RenderEncoder._devU
     uintptr_t *_rset; uint32_t _rcap, _rn;   // Pointers already in _refs
     uintptr_t _glRecent[32]; BOOL _glRefs; // non-owning; exact hits are already in _refs
-    NSMutableArray *_refs; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
+    NSMutableArray *_refs; BOOL _heapNoted; N48Buffer *_ring; NSUInteger _ringUsed; NSMutableArray *_pools; VkDescriptorPool _pool; NSError *_encErr;
     NSMutableArray *_iot, *_iow;   // 11h.6: IOSurface textures touched / written by this command buffer
     BOOL _headBarrier;   // An outside-of-pass full barrier has already been recorded in this CB (covers prior CBs & prior encoders)
     NSMutableArray *_lb213;   // Linear textures whose image copy is older than their buffer (the buffer was bound writable after the copy was made)
@@ -137,6 +137,7 @@
 - (BOOL)n48RingBytes:(const void *)p length:(NSUInteger)n slot:(N48BufSlot *)slot;
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
+- (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm moving:(BOOL)mv;   // mv: a moving slot is written from the start of its buffer when n48sc_moves says so
 - (void)n48WB210Flush;
 - (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
@@ -278,6 +279,9 @@ typedef struct {
     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
     BOOL _tmOn; uint64_t _tmSkipped, _tmVisited; __unsafe_unretained N48Texture *_tmDummy;   // n48_texmemo.h: 0 = vertex, 1 = fragment stage
     n48tm_ent _tm[2][N48TM_SLOTS];
+    BOOL _ksOn; uint64_t _ksFound, _ksBuilt, _ksOther;   // n48_setcache.h
+    BOOL _pdOn, _pbOn; uint8_t _attState;   // N48DO.plainDraw. _attState: 1 = no attachment is a shadowed or a display surface, 2 = one is
+    const N48PsoInfo *_pi; __unsafe_unretained N48RenderPipelineState *_piFor;
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder

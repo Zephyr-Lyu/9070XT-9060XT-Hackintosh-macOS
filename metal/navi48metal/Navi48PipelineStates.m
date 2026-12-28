@@ -127,6 +127,9 @@
             if (n48glrefl_is_gl(d.fragmentFunction))
                 n48s_gl_ranges(&mf, fsp.bytes, fsp.length / 4, 1, rf, &slots, N48R.lim.maxStorageBufferRange);
         }
+        else if (!bad && !_gl92 && N48KS.on && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_is_ray(d.vertexFunction) && !n48_rt_is_ray(d.fragmentFunction)) {
+            n48s_moving_slots(rv, rf, MIN(N48R.lim.maxDescriptorSetStorageBuffersDynamic, 8u));
+        }
         n48s_free(&mv); n48s_free(&mf);
         if (bad) { free(rv); free(rf); return nil; }
     }
@@ -427,6 +430,21 @@
     return n48ds_key(_dpf != MTLPixelFormatInvalid, _spf != MTLPixelFormatInvalid, di.cmp, di.write, &di.f, &di.b);
 }
 - (BOOL)n48GL92 { return _gl92; }
+- (const N48PsoInfo *)n48Info {   // Everything read here is set before the application gets the pipeline
+    if (atomic_load_explicit(&_info.ready, memory_order_acquire)) return &_info;
+    @synchronized (self) {
+        if (!atomic_load_explicit(&_info.ready, memory_order_relaxed)) {
+            _info.pb[0] = _pbV; _info.pb[1] = _pbF; _info.n[0] = _npbV; _info.n[1] = _npbF; _info.need = _need; _info.nneed = _nneed;
+            _info.hasDS = _dsVk != VK_FORMAT_UNDEFINED; _info.hasDepth = _dpf != MTLPixelFormatInvalid; _info.dsVk = _dsVk; _info.samples = _pc.samples;
+            _info.layout = _pl; _info.dsl[0] = _dsl[0]; _info.dsl[1] = _dsl[1];
+            for (int i = 0; i < 2; i++) _info.stage[i] = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
+            _info.plain = !_gl92 && !_fallback && !_fetch && !_m3Heap && !_b284 && !(_npbV && _pbV[0].embedded_head) && !(_npbF && _pbF[0].embedded_head) &&
+                n48_mesh_draw_allowed(nil, self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self);
+            atomic_store_explicit(&_info.ready, 1, memory_order_release);
+        }
+    }
+    return &_info;
+}
 - (const N48GLDrawInfo *)n48GLDrawInfo { return _glDrawInfo.layout ? &_glDrawInfo : NULL; }
 - (BOOL)n48HasDS { return _dsVk != VK_FORMAT_UNDEFINED; }
 - (BOOL)n48HasDepth { return _dpf != MTLPixelFormatInvalid; }

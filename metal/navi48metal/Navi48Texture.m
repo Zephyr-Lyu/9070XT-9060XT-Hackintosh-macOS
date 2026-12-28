@@ -101,7 +101,8 @@ void n48_fresh_counted(N48Texture *t, const char *how) {
 // Layout transition recorded into cmd; the texture object tracks the layout at RECORD time (command buffers execute in order).
 _Static_assert(VK_IMAGE_LAYOUT_GENERAL == 1 && VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL == 5, "M58 layout policy values");
 _Static_assert(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE == N48M3H_VK_STORAGE_IMAGE, "M58 storage descriptor type");
-VkImageLayout n48_m3_sample_layout(N48Texture *t) {
+VkImageLayout n48_m3_sample_layout(N48Texture *t) { return t && N48DO.plainDraw ? [t n48SampleLayout] : n48_m3_sample_layout_of(t); }
+VkImageLayout n48_m3_sample_layout_of(N48Texture *t) {
     if (n48_m3_status() != N48M3_ENABLED) return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     return (VkImageLayout)n48m3h_sample_layout(1, ([[t n48Base] usage] & MTLTextureUsageShaderWrite) != 0);
 }

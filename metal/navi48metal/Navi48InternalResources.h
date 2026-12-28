@@ -73,6 +73,7 @@ N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Video memory -> the CPU copy, recorded in cmd
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (VkBuffer)vkBuffer;
+- (uint64_t)n48KeyId;
 - (VkBuffer)n48GLStableBuffer;
 - (VkBuffer)n48GLStableLength:(NSUInteger *)length;
 @end
@@ -168,6 +169,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
     N48Mem _pm; BOOL _pooled;   // P1: _mem's role is played by _pm (slab range / recycled / own allocation through n48_mem_alloc); _mem is then NULL
     BOOL _impShared, _iosNoBase;   // P4: _imem is a shared import-cache entry (give it back with n48_imp_put, never vkFreeMemory); _iosNoBase = a protected IOSurface with no CPU mapping: a GPU-only texture (no _imem/_ibuf/_ibase, n48IsIOS is NO)
     BOOL _disp; VkBuffer _dbuf;   // S5.2a: CoreDisplay display surface (D-copy source); _dbuf = a VkBuffer over _imem when path (a) has no _ibuf
+    unsigned _smpLay;   // n48SampleLayout (0 = not worked out yet; no sampled layout is 0)
     uint64_t _chash;   // Metal 303: hash of the whole contents as the CPU last uploaded them (small sampled-only textures of WindowServer), 0 = not known
     BOOL _led;   // build 16 (P5 Step 0): entered in the live-import ledger (removed in -dealloc)
 }
@@ -180,6 +182,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (VkBufferView)n48StorageBufferView;
 - (VkImageView)n48StorageView;   // what a shader writes through (a 2D array: all its slices)
 - (VkBufferView)n48GLBufferView;
+- (VkImageLayout)n48SampleLayout;   // n48_m3_sample_layout, remembered by the texture
 - (uint32_t)n48ViewSlice;   // The root's layer this object names as its slice 0
 - (uint32_t)n48SliceCount;
 - (uint32_t)n48ViewLevel;   // The root's mip level this object names as its level 0
@@ -264,6 +267,7 @@ N48_SHARED BOOL n48_fresh_att_ok(N48Texture *t);
 N48_SHARED void n48_fresh_missed(N48Texture *t, int attachment, const char *how);
 N48_SHARED void n48_fresh_counted(N48Texture *t, const char *how);
 N48_SHARED VkImageLayout n48_m3_sample_layout(N48Texture *t);
+N48_SHARED VkImageLayout n48_m3_sample_layout_of(N48Texture *t);   // worked out anew
 // ---- defined in Navi48PipelineStates.m
 N48_SHARED void n48_m3_heap_retire(uint64_t handle, int sampler);
 // ---- defined in Navi48Texture.m
@@ -303,7 +307,7 @@ N48_SHARED BOOL n48_heap_tex_sa(MTLTextureDescriptor *d, NSUInteger *size, NSUIn
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLHeapDescriptor *)d;
 @end
 N48_SHARED MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger options, MTLTextureDescriptor *td);
-N48_SHARED void n48_heap_note_reference(id cb, id resource);
+N48_SHARED BOOL n48_heap_note_reference(id cb, id resource);   // YES = the command buffer is marked: it uses a resource of a memory heap
 N48_SHARED void n48_heap_keep_uncertain(id cb, VkResult result);
 N48_SHARED id<MTLBuffer> n48ps_new_buffer(id dev, NSUInteger length, MTLResourceOptions options, NSInteger ps);
 N48_SHARED NSString *n48ps_update_buffer(dispatch_queue_t schedule, dispatch_group_t pending, id<MTLBuffer> buffer, id<MTLHeap> heap, const MTL4UpdateSparseBufferMappingOperation *ops, NSUInteger count) API_AVAILABLE(macos(26.0));
@@ -329,9 +333,10 @@ typedef struct { int minF, magF, mipF, as, at, ar, border, cmp; BOOL unnorm; flo
 // ---- defined in Navi48HeapSampler.m
 N48_SHARED VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err);
 
-@interface N48SamplerState : NSObject { id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
+@interface N48SamplerState : NSObject { uint64_t _uid; id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLSamplerDescriptor *)d error:(NSError **)err;
 - (VkSampler)vkSampler;
+- (uint64_t)n48KeyId;   // n48_setcache.h
 - (id)n48GLMin:(float)lo max:(float)hi;
 @end
 

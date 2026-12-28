@@ -262,7 +262,8 @@ uint64_t n48_m3_buffer_address(id resource) {
         }
         if (_impFB) { memcpy([_impFB contents], _ptr, _len); return [_impFB vkBuffer]; }   // the failed import's stand-in: the client's bytes as of now
     }
-    if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); return _vkbuf; }
+    if (_hpHeap) n48_heap_touch_seen(_hpHeap, _hpId, &_hpSeen); return _vkbuf; }
+- (uint64_t)n48KeyId { return _impG ? 0 : [self uniqueIdentifier]; }   // n48_setcache.h: 0 = its Vulkan buffer can change (a background import)
 - (void *)contents { if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); return _ptr; }
 - (NSUInteger)length { return _len; }
 - (id)device { return _dev; }

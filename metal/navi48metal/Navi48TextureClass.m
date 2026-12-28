@@ -751,6 +751,11 @@ N48_DNR(N48Texture)
     if (!_img || _ios || _hostBuf || _disp || _hpHeap) return VK_IMAGE_LAYOUT_UNDEFINED;
     return n48_m3_sample_layout(self);
 }
+- (VkImageLayout)n48SampleLayout {   // The usage of the root and the Metal 3 state are fixed: worked out once
+    unsigned l = __atomic_load_n(&_smpLay, __ATOMIC_RELAXED);
+    if (!l) { l = (unsigned)n48_m3_sample_layout_of(self); __atomic_store_n(&_smpLay, l, __ATOMIC_RELAXED); }
+    return (VkImageLayout)l;
+}
 - (const VkImageLayout *)n48PlainSampleLayout:(VkImageLayout *)want {   // n48_texmemo.h. Every field read here is set at creation
     if (_ios || _hostBuf || _disp || _hpHeap) return NULL;
     if (_root) return [_root n48PlainSampleLayout:want];
@@ -934,7 +939,7 @@ N48_DNR(N48Texture)
 - (VkFormat)vkFormat { return _fmt->vk; }
 - (BOOL)n48IsBC { return (_fmt->flags & N48F_BC) != 0; }
 - (uint32_t)bytesPerPixel { return _fmt->bpp; }
-- (VkImageLayout)layout { if (_hpHeap && n48_heap_touch(_hpHeap, _hpId)) _layout = VK_IMAGE_LAYOUT_UNDEFINED; return _root ? [_root layout] : _layout; }
+- (VkImageLayout)layout { if (_hpHeap && n48_heap_touch_seen(_hpHeap, _hpId, &_hpSeen)) _layout = VK_IMAGE_LAYOUT_UNDEFINED; return _root ? [_root layout] : _layout; }
 - (uint64_t)n48CHash { return _root ? 0 : _chash; }
 - (void)setLayout:(VkImageLayout)l { if (l != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && l != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) { if (_root) _root->_chash = 0; else _chash = 0; }   // Metal 303: something may write it
     if (_hpHeap) n48_heap_touch(_hpHeap, _hpId); if (_root) [_root setLayout:l]; else _layout = l; }

@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-229 names.
+231 names.
 
 | Name | Read by |
 |---|---|
@@ -130,6 +130,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nopace274` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nopcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-nopieces223` | **metal/navi48metal**: `metal/navi48metal/Navi48Device.m` |
+| `/private/tmp/n48m-noplaindraw` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-noplanes` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDevice.h`, `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/Navi48TextureClass.m` |
 | `/private/tmp/n48m-noposorder` | **metal/navi48metal**: `metal/navi48metal/Navi48Pipelines.m` |
 | `/private/tmp/n48m-noprelink` | **metal/navi48metal**: `metal/navi48metal/n48_prelink210.inc` |
@@ -153,6 +154,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nosdr10277` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDisplay.m` |
 | `/private/tmp/n48m-noselfwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-noser243` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48CommandBufferClass.m` |
+| `/private/tmp/n48m-nosetcache` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-noshadow305` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-noshadow306` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreImport.m` |
 | `/private/tmp/n48m-nosigovertake` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBuffer.m`, `metal/navi48metal/Navi48InternalCommands.h` |
