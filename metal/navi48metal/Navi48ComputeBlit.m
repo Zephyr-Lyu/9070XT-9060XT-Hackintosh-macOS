@@ -754,7 +754,11 @@ static void n48r303_log_locked(uint64_t now) {
     [self n48TG195Prepare];
     N48ComputePipelineState *real=[_pso n48Real]; if (real) { _pso=real; [_cb n48Retain:real]; }
     if(!n48v_prepare(self,_pso,_cb,&_st,2))return;
-    if (n48i_dispatch([_pso mode],[_pso pcSize],[_pso noop],n48_DispatchIndirect!=NULL,1)!=N48I_GPU) {
+    // kernel_grid.rs uses NumWorkgroups for GPU-written indirect arguments.
+    const BOOL gpuGrid = [_pso mode] == 1 && ![_pso noop] && n48_DispatchIndirect &&
+        [_pso pcOffset] == 0 && [_pso pcSize] == 48 &&
+        [[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"];
+    if (!gpuGrid && n48i_dispatch([_pso mode],[_pso pcSize],[_pso noop],n48_DispatchIndirect!=NULL,1)!=N48I_GPU) {
         // Reviewer: every kernel the translator produces today is ThreadsDynamic (the grid reaches the shader in push constants), so a
         // refusal would make this call useless. Until the translator has a GPU-grid contract the threadgroup counts are read from the
         // buffer's CPU contents at encode time: right when the application wrote them on the CPU, STALE when a GPU pass writes them.
@@ -773,7 +777,8 @@ static void n48r303_log_locked(uint64_t now) {
         }
         [_cb n48Fail:@"indirect dispatch requires Workgroups metadata with no push constants; ThreadsDynamic needs a translator GPU-grid contract (no CPU argument snapshot)"]; return;
     }
-    const uint32_t *nom=[_pso nominalLocal];
+    uint32_t requested[3] = { (uint32_t)tpt.width, (uint32_t)tpt.height, (uint32_t)tpt.depth };
+    const uint32_t *nom=gpuGrid ? requested : [_pso nominalLocal];
     uint64_t local[3]={tpt.width,tpt.height,tpt.depth}, product=1;
     for (unsigned i=0;i<3;i++) {
         if (!local[i] || local[i]!=nom[i] || local[i]>N48R.lim.maxComputeWorkGroupSize[i] || local[i]>N48R.lim.maxComputeWorkGroupInvocations/product) {
@@ -813,6 +818,11 @@ static void n48r303_log_locked(uint64_t now) {
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
     if (s) vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,[_pso layout],0,1,&s,0,NULL);
     [_cb n48M77DidDispatch];
+    if (gpuGrid) {
+        uint32_t words[12];
+        n48i_grid_words(words, nom);
+        vkCmdPushConstants(cmd, [_pso layout], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof words, words);
+    }
     n48_DispatchIndirect(cmd,[(N48Buffer *)buffer vkBuffer],offset);
     [self n48CHPost:tracked cmd:cmd];
 }

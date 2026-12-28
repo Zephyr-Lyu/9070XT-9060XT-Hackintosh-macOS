@@ -14,10 +14,10 @@ enum { N48TD_MTL_1D = 0, N48TD_MTL_1DARRAY = 1, N48TD_MTL_2D = 2, N48TD_MTL_2DAR
 enum { N48TD_USE_SHADERWRITE = 2, N48TD_USE_RENDERTARGET = 4 };
 // VkImageType / VkImageViewType values and the create flag (asserted in Navi48Buffer.m)
 enum { N48TD_VK_IMAGE_1D = 0, N48TD_VK_IMAGE_2D = 1, N48TD_VK_IMAGE_3D = 2 };
-enum { N48TD_VK_VIEW_1D = 0, N48TD_VK_VIEW_2D = 1, N48TD_VK_VIEW_3D = 2, N48TD_VK_VIEW_CUBE = 3, N48TD_VK_VIEW_1D_ARRAY = 4, N48TD_VK_VIEW_2D_ARRAY = 5 };
+enum { N48TD_VK_VIEW_1D = 0, N48TD_VK_VIEW_2D = 1, N48TD_VK_VIEW_3D = 2, N48TD_VK_VIEW_CUBE = 3, N48TD_VK_VIEW_1D_ARRAY = 4, N48TD_VK_VIEW_2D_ARRAY = 5, N48TD_VK_VIEW_CUBE_ARRAY = 6 };
 #define N48TD_VK_CREATE_CUBE_COMPATIBLE 0x10u
 // texture kind stored by the texture object; 0 is the plain 2D texture so a zero-initialised object (IOSurface-, buffer-backed and view textures) stays 2D
-enum { N48TD_K_2D = 0, N48TD_K_1D = 1, N48TD_K_1DARRAY = 2, N48TD_K_3D = 3, N48TD_K_CUBE = 4, N48TD_K_2DARRAY = 5, N48TD_K_2DMS = 6, N48TD_K_CUBEARRAY = 7 };   // bundle 10: 2DMS
+enum { N48TD_K_2D = 0, N48TD_K_1D = 1, N48TD_K_1DARRAY = 2, N48TD_K_3D = 3, N48TD_K_CUBE = 4, N48TD_K_2DARRAY = 5, N48TD_K_2DMS = 6, N48TD_K_CUBEARRAY = 7, N48TD_K_2DMSARRAY = 8 };   // bundle 10: 2DMS; 2DMSARRAY: only as a view of a 2DMS texture (one slice)
 #define N48TD_CUBE_FACES 6u
 
 typedef struct {
@@ -94,7 +94,7 @@ static inline int n48td_map(unsigned long tt, unsigned long w, unsigned long h, 
 static inline unsigned n48td_nlayers(unsigned layersIvar) { return layersIvar ? layersIvar : 1; }
 // What textureType / arrayLength report.
 static inline unsigned n48td_mtl_type(unsigned kind) {
-    switch (kind) { case N48TD_K_CUBEARRAY: return N48TD_MTL_CUBEARRAY; case N48TD_K_1D: return N48TD_MTL_1D; case N48TD_K_1DARRAY: return N48TD_MTL_1DARRAY; case N48TD_K_3D: return N48TD_MTL_3D; case N48TD_K_CUBE: return N48TD_MTL_CUBE; case N48TD_K_2DARRAY: return N48TD_MTL_2DARRAY; case N48TD_K_2DMS: return N48TD_MTL_2DMS; default: return N48TD_MTL_2D; }
+    switch (kind) { case N48TD_K_2DMSARRAY: return N48TD_MTL_2DMSARRAY; case N48TD_K_CUBEARRAY: return N48TD_MTL_CUBEARRAY; case N48TD_K_1D: return N48TD_MTL_1D; case N48TD_K_1DARRAY: return N48TD_MTL_1DARRAY; case N48TD_K_3D: return N48TD_MTL_3D; case N48TD_K_CUBE: return N48TD_MTL_CUBE; case N48TD_K_2DARRAY: return N48TD_MTL_2DARRAY; case N48TD_K_2DMS: return N48TD_MTL_2DMS; default: return N48TD_MTL_2D; }
 }
 static inline unsigned long n48td_array_length(unsigned kind, unsigned layersIvar) {
     switch (kind) { case N48TD_K_CUBEARRAY: return layersIvar / 6; case N48TD_K_1D: case N48TD_K_1DARRAY: case N48TD_K_2DARRAY: return layersIvar; default: return 1; }   // the cube is one texture of 6 faces: arrayLength 1

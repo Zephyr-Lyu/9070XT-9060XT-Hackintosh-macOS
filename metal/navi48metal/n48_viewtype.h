@@ -5,7 +5,8 @@
 //   2D       one slice, a level range
 //   2DArray  a slice range, a level range
 //   Cube     exactly six slices of a parent whose IMAGE is cube-compatible (a cube root: Vulkan needs VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT at creation)
-// Refused: CubeArray views (no cube-array textures exist), a cube view of a 2D-array root, 1D / 3D / multisample parents.
+//   CubeArray  a multiple of six slices of such a parent
+// Refused: a cube / cube-array view of a 2D-array root that is not cube-compatible, 1D / 3D / multisample parents (n48_gl94.h has the rules for those).
 #ifndef N48_VIEWTYPE_H
 #define N48_VIEWTYPE_H
 #include "n48_texdesc.h"
@@ -23,11 +24,12 @@ static inline int n48vt_map(unsigned parentKind, unsigned long parentSlices, uns
     if (slLen < 1 || slLoc >= parentSlices || slLen > parentSlices - slLoc) return N48VT_SLICES;
     if (tt == N48TD_MTL_2D) { if (slLen != 1) return N48VT_2D_ONE; return N48VT_OK; }
     if (tt == N48TD_MTL_2DARRAY) { o->kind = N48TD_K_2DARRAY; o->layersIvar = (unsigned)slLen; o->vkViewType = N48TD_VK_VIEW_2D_ARRAY; o->layerCount = (unsigned)slLen; return N48VT_OK; }
-    // Only a GL-created cube-array parent opens this path; existing parents keep their old rules.
-    if (parentKind == N48TD_K_CUBEARRAY && tt == N48TD_MTL_CUBEARRAY) {
+    // Shadow of the Tomb Raider makes two 2D arrays (170 cubes with 7 levels, 341 cubes with one level) and asks for cube-array views of them.
+    // Until this rule only a cube-array PARENT had such views: the game got nil, and the shaders that read them an empty texture.
+    if (tt == N48TD_MTL_CUBEARRAY) {
+        if (slLen % N48TD_CUBE_FACES || (parentKind == N48TD_K_CUBEARRAY && slLoc % N48TD_CUBE_FACES)) return N48VT_CUBE_SIX;
         if (!rootCube) return N48VT_CUBE_IMAGE;
-        if (slLen % 6 || slLoc % 6) return N48VT_CUBE_SIX;
-        o->kind=N48TD_K_CUBEARRAY; o->layersIvar=(unsigned)slLen; o->vkViewType=6; o->layerCount=(unsigned)slLen; return N48VT_OK;
+        o->kind=N48TD_K_CUBEARRAY; o->layersIvar=(unsigned)slLen; o->vkViewType=N48TD_VK_VIEW_CUBE_ARRAY; o->layerCount=(unsigned)slLen; return N48VT_OK;
     }
     if (tt == N48TD_MTL_CUBE) {
         if (slLen != N48TD_CUBE_FACES) return N48VT_CUBE_SIX;
@@ -36,6 +38,12 @@ static inline int n48vt_map(unsigned parentKind, unsigned long parentSlices, uns
     }
     return N48VT_TYPE;
 }
+// Can a cube view be made of this root image? A cube, a cube array, or a 2D array whose image was created cube-compatible (n48_texdesc.h: square,
+// a multiple of six slices). ONE rule for every place that asks: -n48View: knew the third case and -initViewOf: (its path for a process that also
+// uses OpenGL) did not, so Shadow of the Tomb Raider got nil for a cube view of an RGBA32Float array and its light shaders read an empty texture.
+static inline int n48vt_cube_root(unsigned rootKind, int cubeCompatible) {
+    return rootKind == N48TD_K_CUBE || rootKind == N48TD_K_CUBEARRAY || (rootKind == N48TD_K_2DARRAY && cubeCompatible);
+}
 static inline const char *n48vt_why(int r) {
     switch (r) {
     case N48VT_OK: return "ok";
@@ -43,9 +51,9 @@ static inline const char *n48vt_why(int r) {
     case N48VT_LEVELS: return "the level range is outside the texture";
     case N48VT_SLICES: return "the slice range is outside the texture";
     case N48VT_2D_ONE: return "a 2D view names exactly one slice";
-    case N48VT_CUBE_SIX: return "a cube view names exactly six slices";
+    case N48VT_CUBE_SIX: return "a cube view names exactly six slices, a cube-array view a multiple of six";
     case N48VT_CUBE_IMAGE: return "a cube view needs a cube root (the image of a 2D-array texture is not cube-compatible)";
-    default: return "only 2D, 2D-array and cube views exist (no cube-array, 1D, 3D or multisample views)";
+    default: return "a texture of this type has no view of that type";
     }
 }
 // The slices addressable through a texture object: a view's own count, a root's layers when it is a cube / 2D array, else 1.

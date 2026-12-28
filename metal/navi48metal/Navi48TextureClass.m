@@ -91,7 +91,10 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     BOOL canRT = isDS ? ((ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) : (!is1D && (!is3D || rt3d) && !(_fmt->flags & N48F_A8) && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));   // + 3D render targets
     if ((d.usage & MTLTextureUsageRenderTarget) && !canRT) {
         if (err) *err = n48_err(39, [NSString stringWithFormat:@"pixel format %lu (vk %d) type %lu cannot be a render target on RADV (features 0x%x)", (unsigned long)_pf, _fmt->vk, (unsigned long)tt, ff]); return nil; }
-    BOOL wantSt = (d.usage & MTLTextureUsageShaderWrite) != 0 && !ti.noStorage;   // A multisample texture never gets storage usage
+    // A 2D array the application writes from shaders gets storage usage when its format allows it (until Metal 316 the usage was accepted and
+    // ignored: a texture2d_array<access::write> wrote through a view of slice 0 of an image without storage usage). Never a refusal, as before.
+    _arrSt = ti.noStorage && ti.kind == N48TD_K_2DARRAY && !isDS && !n48_is_ws() && !(_fmt->flags & N48F_BC) && (ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+    BOOL wantSt = (d.usage & MTLTextureUsageShaderWrite) != 0 && (!ti.noStorage || _arrSt);   // A multisample texture never gets storage usage
     if (wantSt && !(ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
         if (err) *err = n48_err(40, [NSString stringWithFormat:@"pixel format %lu (vk %d) has no storage-image support on RADV (features 0x%x)", (unsigned long)_pf, _fmt->vk, ff]); return nil; }
     VkImageUsageFlags iu = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -120,6 +123,10 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     VkResult qr = vkGetPhysicalDeviceImageFormatProperties ? vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, vit, VK_IMAGE_TILING_OPTIMAL, iu, icf, &ifp) : VK_SUCCESS;
     if (qr != VK_SUCCESS && canRT && !(d.usage & MTLTextureUsageRenderTarget)) {   // not asked to be a render target: drop the attachment usages rather than refuse
         iu &= ~(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        qr = vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, vit, VK_IMAGE_TILING_OPTIMAL, iu, icf, &ifp);
+    }
+    if (qr != VK_SUCCESS && _arrSt) {
+        _arrSt = NO; iu &= ~VK_IMAGE_USAGE_STORAGE_BIT;
         qr = vkGetPhysicalDeviceImageFormatProperties(N48R.pd, _fmt->vk, vit, VK_IMAGE_TILING_OPTIMAL, iu, icf, &ifp);
     }
     if (qr != VK_SUCCESS) { if (err) *err = n48_err(41, [NSString stringWithFormat:@"RADV refuses image type %s format %d usage 0x%x (vkGetPhysicalDeviceImageFormatProperties = %d)", is1D ? "1D" : is3D ? "3D" : "2D", _fmt->vk, iu, qr]); return nil; }
@@ -214,10 +221,12 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
             N48R.m3ReadFormatless && (ff & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT),
             N48R.m3WriteFormatless && (ff & VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT),
             [base n48Samples] == 1, ![base n48IsDS])) return VK_NULL_HANDLE;
-        VkImageViewType vt = _is1D ? (_arr1D ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D) : _is3D ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
+        const BOOL arr = _tdk == N48TD_K_2DARRAY;
+        if (n48td_is_layered2d(_tdk) && !arr) return VK_NULL_HANDLE;   // cube kinds are not written here (their 2D-array root may have storage usage)
+        VkImageViewType vt = _is1D ? (_arr1D ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D) : _is3D ? VK_IMAGE_VIEW_TYPE_3D : arr ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
         const VkImageViewUsageCreateInfo vu = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = VK_IMAGE_USAGE_STORAGE_BIT };
         VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = &vu, .image = [self vkImage], .viewType = vt, .format = _fmt->vk,
-            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, _vlevel, 1, _vslice, _arr1D ? [self n48Layers] : 1 } };
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, _vlevel, 1, _vslice, _arr1D ? [self n48Layers] : arr ? n48vt_slices(_tdk, (unsigned)_layers) : 1 } };
         if (vkCreateImageView(N48R.dev, &vc, NULL, &_m3StorageView) != VK_SUCCESS) return VK_NULL_HANDLE;
         return _m3StorageView;
     }
@@ -625,7 +634,14 @@ N48_DNR(N48Texture)
     #include "n48_gl94_buffer.inc"
     if (d.textureType != MTLTextureType2D || d.depth != 1 || d.arrayLength != 1 || d.mipmapLevelCount != 1 || d.sampleCount != 1) BFAIL(121, @"only single 2D textures (no mips/array/MSAA)");
     if ((_fmt->flags & N48F_A8) && (d.usage & MTLTextureUsageRenderTarget)) BFAIL(121, @"A8Unorm render targets are not supported");
-    if (![b isKindOfClass:[N48Buffer class]] || ![b contents]) BFAIL(122, @"the buffer has no CPU mapping (Private storage)");
+    if (![b isKindOfClass:[N48Buffer class]]) BFAIL(122, @"invalid texture buffer");
+    // Shadow uses private linear textures. Path (b) transfers both ways on the GPU.
+    BOOL gpuOnly = ![b contents];
+    if (gpuOnly && (![b vkBuffer] || [b storageMode] != MTLStorageModePrivate ||
+        d.storageMode != MTLStorageModePrivate || off > UINT32_MAX || off % 4 ||
+        (_pf != 60 && _pf != 53) ||
+        ![[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"]))
+        BFAIL(122, @"unsupported unmapped texture buffer");
     uint32_t bpp = _fmt->bpp;
     if (!n48hm_texture_range(_w, _h, bpp, off, bpr, [b length])) BFAIL(125, @"invalid or overflowing buffer texture: %lux%lu, offset %lu, row %lu, allocation %lu", (unsigned long)_w, (unsigned long)_h, (unsigned long)off, (unsigned long)bpr, (unsigned long)[b length]);
     if (!n48_radv_open(err)) return nil;
@@ -670,7 +686,7 @@ N48_DNR(N48Texture)
                     if (vkCreateImageView(N48R.dev, &lvc, NULL, &lv) == VK_SUCCESS) {
                         _img = li; _view = lv; _levels = 1; _depth = 1; _layout = VK_IMAGE_LAYOUT_PREINITIALIZED; _iosLinear = YES;
                         if (n48_m3_status() == N48M3_ENABLED) _m3ImageUsage = lu;
-                        _hostBuf = b; _hoff = off; _ibase = (uint8_t *)[b contents] + off; _ibpr = bpr;
+                        _hostBuf = b; _hoff = off; _ibase = gpuOnly ? NULL : (uint8_t *)[b contents] + off; _ibpr = bpr;
                         static _Atomic int told215; if (atomic_fetch_add(&told215, 1) < 3) N48LOG("Metal 215: texture %p %lux%lu pf %lu over buffer %p offset %lu row %lu: LINEAR image in the buffer's own memory (%s), no copies",
                             (__bridge void *)self, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf, (__bridge void *)b, (unsigned long)off, (unsigned long)bpr, [b n48Twin] ? "twin video memory" : "host-visible memory");
                         return self;
@@ -712,7 +728,7 @@ N48_DNR(N48Texture)
     VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = _img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = _fmt->vk, .components = bcm, .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
     r = vkCreateImageView(N48R.dev, &vc, NULL, &_view);
     if (r != VK_SUCCESS) BFAIL(130, @"vkCreateImageView = %d", r);
-    _hostBuf = b; _hoff = off; _ibase = (uint8_t *)[b contents] + off; _ibpr = bpr;
+    _hostBuf = b; _hoff = off; _ibase = gpuOnly ? NULL : (uint8_t *)[b contents] + off; _ibpr = bpr;
     N48LOGR("N48Texture %p: %lux%lu pf %lu over buffer %p offset %lu bytesPerRow %lu (%s memory; copy path b)", (__bridge void *)self, (unsigned long)_w, (unsigned long)_h, (unsigned long)_pf,
            (__bridge void *)b, (unsigned long)off, (unsigned long)bpr, [b n48Imported] ? "client" : "bundle");
     #undef BFAIL
@@ -747,6 +763,8 @@ N48_DNR(N48Texture)
 - (IOSurfaceRef)n48UCSurface { return _root ? [_root n48UCSurface] : _ios; }
 - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off {
     if (_root) { [_root n48AliasKey:sid off:off]; return; }
+    // Private offsets fit 32 bits. Tag the retained buffer identity outside user addresses.
+    if (_hostBuf && !_ibase) { *sid = (uint32_t)_hoff; *off = (1ULL << 63) | (uintptr_t)(__bridge void *)_hostBuf; return; }
     if (_hostBuf) { *sid = 0; *off = (uint64_t)(uintptr_t)[_hostBuf contents] + (uint64_t)_hoff; }
     else { *sid = _ios ? (uint32_t)IOSurfaceGetID(_ios) : 0; *off = (uint64_t)_ioff; }
 }
@@ -795,6 +813,7 @@ N48_DNR(N48Texture)
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:(void *)bytes row:bpr image:bpi upload:YES]; return; }
     if (!bytes) { N48LOG("replaceRegion: NULL bytes; refused"); return; }
     if (!_root && [self n48IsIOS]) {   // 11h.6: the IOSurface (or no-copy buffer) memory IS the CPU copy; the GPU copy (path b) is re-uploaded at the first use in each command buffer
+        if (!_ibase) { N48LOG("replaceRegion: private texture has no CPU mapping"); return; }
         if (!n48_region_ok(self, r, lvl, slice, "replaceRegion")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("replaceRegion: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
         for (NSUInteger y = 0; y < r.size.height; y++) memcpy(_ibase + (r.origin.y + y) * _ibpr + r.origin.x * _fmt->bpp, (const uint8_t *)bytes + y * bpr, rb);
@@ -845,6 +864,7 @@ N48_DNR(N48Texture)
     if ([self n48IsBC]) { [self n48BCCopy:r level:lvl slice:slice bytes:dst row:bpr image:bpi upload:NO]; return; }
     if (!dst) { N48LOG("getBytes: NULL destination; refused"); return; }
     if (!_root && [self n48IsIOS]) {   // 11h.6: contents are current in the IOSurface / buffer memory once the writing command buffer has completed
+        if (!_ibase) { N48LOG("getBytes: private texture has no CPU mapping"); return; }
         if (!n48_region_ok(self, r, lvl, slice, "getBytes")) return;
         NSUInteger rb = r.size.width * _fmt->bpp; if (bpr < rb) { N48LOG("getBytes: bytesPerRow %lu < row size %lu; refused", (unsigned long)bpr, (unsigned long)rb); return; }
         n48b_flush(N48B_WAIT);
@@ -939,6 +959,7 @@ N48_DNR(N48Texture)
 - (id)parentTexture { return _vparent ? _vparent : _root; }   // A view of a view answers that view
 - (NSUInteger)parentRelativeLevel { return _vlevel - (_vparent ? _vparent->_vlevel : 0); }
 - (NSUInteger)parentRelativeSlice { return _vslice - (_vparent ? _vparent->_vslice : 0); }
+- (VkBufferView)n48StorageBufferView { return _storageTexel ? _gl94BufferView : VK_NULL_HANDLE; }
 - (VkBufferView)n48GLBufferView { return _gl94BufferView; }
 - (id)buffer { return _gl94Buffer ?: _hostBuf; }
 - (NSUInteger)bufferOffset { return _hoff; }
@@ -976,7 +997,7 @@ N48_RESOURCE_SPI
     // Besides one level of a 2D texture, a 2D view may name ONE slice of a cube / 2D-array texture and a RANGE of levels.
     // The view's own type may be 2D-array (a slice range) or cube (six slices of a cube root), and the parent may itself be a view:
     // the new view is then a view of the ROOT with the offsets added and the swizzles composed (n48_viewtype.h holds the decision).
-    // Still nil: cube-array views, a cube view of a 2D-array root, views of 1D / 3D / multisample textures.
+    // A cube-array view names whole cubes of a cube-compatible root. Still nil: a cube view of a 2D-array root that is not cube-compatible, views across the other types.
     if (_gl94BufferView) {
         if (tt != MTLTextureTypeTextureBuffer || lv.location || lv.length != 1 || sl.location || sl.length != 1 || sw.red != 2 || sw.green != 3 || sw.blue != 4 || sw.alpha != 5) return nil;
         const N48Fmt *f = n48_fmt(pf);
@@ -986,8 +1007,8 @@ N48_RESOURCE_SPI
         if (v) v->_vparent=self; return v;
     }
     N48Texture *root = _root ? _root : self;
-    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS;   // 3D (Edge Maps) and 2DMultisample -> 2DMultisample (WebGPU Dawn / WebKit) views for every client
-    const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY || root->_cubeOK, (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
+    n48vt_t vt; const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS || _tdk == N48TD_K_2DMSARRAY;   // 3D (Edge Maps) and 2DMultisample -> 2DMultisample (WebGPU Dawn / WebKit) views for every client
+    const int why = (gl94 ? n48gl94_view : n48vt_map)(_tdk, gl94 ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers), _levels ? _levels : 1, n48vt_cube_root(root->_tdk, root->_cubeOK), (unsigned long)tt, lv.location, lv.length, sl.location, sl.length, &vt);
     if (why != N48VT_OK) {
         N48LOG("newTextureView: type %lu levels %lu+%lu slices %lu+%lu of a type-%lu texture with %lu level(s) and %u slice(s)%s: %s; nil", (unsigned long)tt, (unsigned long)lv.location,
                (unsigned long)lv.length, (unsigned long)sl.location, (unsigned long)sl.length, (unsigned long)[self textureType], (unsigned long)(_levels ? _levels : 1), n48vt_slices(_tdk, (unsigned)_layers), _root ? " (itself a view)" : "", n48vt_why(why)); return nil; }
@@ -1003,7 +1024,7 @@ N48_RESOURCE_SPI
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf {
     // Metal's short form keeps the texture's own type, every level and every slice (until Metal 70: a 2D view of level 0 / slice 0,
     // which is still exactly what a one-level 2D texture gets)
-    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
+    return [self n48View:pf type:(atomic_load_explicit(&n48gl_live, memory_order_relaxed) || n48td_is_layered2d(_tdk) || _tdk == N48TD_K_3D || _tdk == N48TD_K_2DMS || _tdk == N48TD_K_2DMSARRAY) ? [self textureType] : MTLTextureType2D levels:NSMakeRange(0, _levels ? _levels : 1) slices:NSMakeRange(0, atomic_load_explicit(&n48gl_live, memory_order_relaxed) ? n48gl94_slices(_tdk, (unsigned)_layers) : n48vt_slices(_tdk, (unsigned)_layers))
                  swizzle:(MTLTextureSwizzleChannels){ MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha }];
 }
 - (id)newTextureViewWithPixelFormat:(MTLPixelFormat)pf textureType:(MTLTextureType)tt levels:(NSRange)lv slices:(NSRange)sl {
@@ -1023,19 +1044,20 @@ N48_RESOURCE_SPI
     // Edge's WebGL canvas (a small surface whose rows are padded: path (b)) asks for exactly such identity views (Metal 40 log: 6980).
     n48vt_t gl94vt = {0};
     const BOOL gl94 = atomic_load_explicit(&n48gl_live, memory_order_relaxed);
-    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1) || (root->_tdk == N48TD_K_2DMS && root->_samples > 1 && kind == N48TD_K_2DMS);   // 3D->3D and 2DMS->2DMS views take the identity-type view rules
+    const BOOL glv = gl94 || (root->_is3D && root->_tdk == N48TD_K_3D && root->_samples <= 1) || (root->_tdk == N48TD_K_2DMS && root->_samples > 1 && (kind == N48TD_K_2DMS || kind == N48TD_K_2DMSARRAY));   // 3D->3D and 2DMS->2DMS / 2DMSArray views take the identity-type view rules
     if (glv) {
         int why = n48gl94_view(root->_tdk, n48gl94_slices(root->_tdk,(unsigned)root->_layers), root->_levels ?: 1,
-            root->_tdk == N48TD_K_CUBE || root->_tdk == N48TD_K_CUBEARRAY, n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);
+            n48vt_cube_root(root->_tdk, root->_cubeOK), n48td_mtl_type(kind), level,nlev,slice,nsl,&gl94vt);
         if (why) VFAIL(98,@"GL view: %s",n48vt_why(why));
     } else {
     if (root->_is1D) VFAIL(99, @"views of 1D / 1DArray textures are not implemented");
     if (slice >= (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1)) VFAIL(98, @"slice %lu of a texture with %u slice(s)", (unsigned long)slice, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // One slice of a cube / 2D array
     if (nsl < 1 || nsl > (n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1) - slice || (kind != N48TD_K_2D && kind != N48TD_K_2DARRAY && kind != N48TD_K_CUBE && kind != N48TD_K_CUBEARRAY) || (kind == N48TD_K_2D && nsl != 1) ||
         ((kind == N48TD_K_CUBE && (nsl != N48TD_CUBE_FACES || !(root->_tdk == N48TD_K_CUBE || root->_cubeOK))) && !(root->_tdk == N48TD_K_CUBEARRAY && nsl == 6))) VFAIL(98, @"%lu slice(s) from %lu as a kind-%u view of a texture with %u slice(s)", (unsigned long)nsl, (unsigned long)slice, kind, n48td_is_layered2d(root->_tdk) ? [root n48Layers] : 1);   // The view's own type
-    if (kind == N48TD_K_CUBEARRAY && (root->_tdk != N48TD_K_CUBEARRAY || nsl % 6 || slice % 6)) VFAIL(98, @"cube-array view needs whole cubes from a cube-array root");
+    if (kind == N48TD_K_CUBEARRAY && (!n48vt_cube_root(root->_tdk, root->_cubeOK) || nsl % 6 || (root->_tdk == N48TD_K_CUBEARRAY && slice % 6))) VFAIL(98, @"cube-array view needs whole cubes from a cube-compatible root");
     if (root->_samples > 1) VFAIL(100, @"views of multisample textures are not implemented");
     }
+    if (kind == N48TD_K_CUBEARRAY && !n48gl92_features.imageCubeArray) VFAIL(98, @"cube-array views require the device feature imageCubeArray (not enabled in this process)");
     const N48Fmt *f = n48_fmt(pf);
     if (root->_fmt && (root->_fmt->flags & N48F_A8K)) {   // VK_FORMAT_A8_UNORM_KHR is alone in its compatibility class
         if (pf != MTLPixelFormatA8Unorm) VFAIL(95, @"views of an A8Unorm render target keep A8Unorm (pixel format %lu asked)", (unsigned long)pf);

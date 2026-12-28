@@ -12,7 +12,8 @@ if (!n48_is_ws() && d.textureType == MTLTextureTypeTextureBuffer) {
     VkBufferViewCreateInfo ci = { .sType=VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer=[b vkBuffer], .format=_fmt->vk, .offset=off, .range=_w*_fmt->bpp };
     VkResult r = create(N48R.dev,&ci,NULL,&_gl94BufferView);
     if (r != VK_SUCCESS) BFAIL(194,@"vkCreateBufferView = %d",r);
-    _gl94Buffer=b; _hoff=off; _levels=1; _depth=1; _usage &= ~MTLTextureUsageShaderWrite;
+    _gl94Buffer=b; _hoff=off; _levels=1; _depth=1; _storageTexel = (fp.bufferFeatures & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT) != 0;
+    if (!_storageTexel) _usage &= ~MTLTextureUsageShaderWrite;
     N48LOG("GL texture-buffer: pf %lu vk %d texels %lu offset %lu bytes %llu",(unsigned long)_pf,_fmt->vk,(unsigned long)_w,(unsigned long)off,(unsigned long long)ci.range);
     return self;
 }

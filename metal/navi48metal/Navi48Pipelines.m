@@ -1110,7 +1110,10 @@ static uint32_t *n48_spv_invariant(const uint32_t *w, size_t nw, size_t *outw) {
 }
 VkShaderModule n48_spv_module(const void *code, size_t bytes, const char *role, NSError **err) {
     uint32_t *inv = NULL;
-    if (role && !strcmp(role, "vertex") && !n48_is_ws() && !(bytes & 3u)) {
+    // For patches the evaluation shader writes the final position.
+    BOOL shadowTES = role && !strcmp(role, "tessellation-evaluation") &&
+        [[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"];
+    if (role && (!strcmp(role, "vertex") || shadowTES) && !n48_is_ws() && !(bytes & 3u)) {
         static _Atomic int off = -1; int o = atomic_load(&off);
         if (o < 0) { o = access("/private/tmp/n48m-noinvariant", F_OK) == 0; atomic_store(&off, o); N48LOG("Metal 172: vertex positions are %s", o ? "NOT marked invariant (/private/tmp/n48m-noinvariant)" : "invariant (/private/tmp/n48m-noinvariant turns it off)"); }
         // The canonicaliser also turns fused multiply-adds into products and sums (a pre-pass written with fma against a colour pass
@@ -1122,7 +1125,9 @@ VkShaderModule n48_spv_module(const void *code, size_t bytes, const char *role, 
         if (co < 0) { co = access("/private/tmp/n48m-noposorder", F_OK) == 0; atomic_store(&coff, co); N48LOG("Metal 175: vertex position arithmetic is %s", co ? "left as written (/private/tmp/n48m-noposorder)" : "put into one canonical order (/private/tmp/n48m-noposorder turns it off)"); }
         if (!o && !co) {
             unsigned cnt[2] = { 0, 0 }; static _Atomic uint64_t nmod, nch;
-            can = n48_spv_canon_position((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL);
+            BOOL strictPosition = [[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"];
+            can = n48_spv_canon_position_mode((const uint32_t *)code, bytes / 4u, &nwc, cnt, NULL, strictPosition ? 2 : 0);   // 2: its functions number the same buffer differently, one order would pull them apart (n48_spvcanon.h)
+            if (strictPosition && can) N48_ONCE("Shadow: position arithmetic stays in the order the game wrote, fused multiply-adds taken apart, without contraction");
             const uint64_t k = atomic_fetch_add(&nmod, 1) + 1; if (can) atomic_fetch_add(&nch, 1);
             if (k <= 3 || (k & (k - 1)) == 0) N48LOG("Metal 175: vertex module #%llu: %s (%u sums, %u dot products); %llu rewritten so far", (unsigned long long)k, can ? "position arithmetic reordered" : "left as it is", cnt[0], cnt[1], (unsigned long long)atomic_load(&nch));
             if (can) { code = can; bytes = nwc * 4u; }

@@ -1023,10 +1023,11 @@ void n48_tq_drain(void) {
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (!_pool) {
-            VkDescriptorPoolSize sz[9] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
+            VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
                                            { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
             VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
             if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Texture buffers for every application
+            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,256};
             // Pools can be recycled across command buffers, including ones created before GL initialises.
             if (N48DO.glDynamic) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,256};
             VkDescriptorPool reuse_ = n48_dp_take();   // P1: a fence-cleared, reset pool of an earlier command buffer (VK_NULL_HANDLE when OFF)
@@ -1194,6 +1195,18 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 ii[nii++] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, [t vkView], n48_m3_sample_layout(t) };
             }
             break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {
+            if (n48_is_ws() || p->binding < 480 || p->binding >= 608 || p->count > 608-p->binding) {
+                [self n48Fail:@"invalid storage texel-buffer binding"]; return NO;
+            }
+            w[i].pTexelBufferView = &bv[nbi];
+            for (uint32_t k=0; k<p->count; k++) {
+                N48Texture *t = p->embedded.kind ? n48eb_object(st,p,k) : st->tex[p->binding-480+k];
+                bv[nbi] = [t n48StorageBufferView];
+                if (!bv[nbi++]) { [self n48Fail:@"missing or unsupported storage texel view"]; return NO; }
+                [self n48Retain:t];
+            }
+            break; }
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: {
             if (n48_is_ws() || p->binding < 32 || p->binding >= 160 || p->count > 160-p->binding) { [self n48Fail:@"invalid texel-buffer binding"]; return NO; }   // Not only OpenGL
             w[i].pTexelBufferView=&bv[nbi];

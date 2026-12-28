@@ -48,7 +48,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     VkBufferCreateInfo bc = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = len,
         .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                  VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT };
-    if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;   // Any buffer may back a texture buffer (was: OpenGL processes only)
+    if (!n48_is_ws()) bc.usage |= (VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT);   // Any buffer may back a texture buffer (was: OpenGL processes only)
     if (!n48_is_ws()) bc.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT; // M59
     if (n48rt_enabled) bc.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR; // M72
     // Metal 52 BEGIN buffer_usage: step B. The usage a buffer needs before vkGetBufferDeviceAddress may be asked.
@@ -159,7 +159,7 @@ uint64_t n48_m3_buffer_address(id resource) {
     if (!n48hm_import_range((uintptr_t)p, len, N48R.hostAlign, 0, NULL)) NCFAIL(113, @"pointer %p / length %lu invalid or not aligned to %llu (page-aligned page-multiple memory only)", p, (unsigned long)len, (unsigned long long)N48R.hostAlign);
     if (len > N48_IMPORT_MAX_BO) NCFAIL(114, @"length %lu > %llu MiB (the N48N per-BO import limit)", (unsigned long)len, (unsigned long long)(N48_IMPORT_MAX_BO >> 20));
     VkResult r = n48_create_host_buffer(len, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (!n48_is_ws() ? VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT : 0), &_vkbuf);
+                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | (n48_is_ws() ? 0 : VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) | (!n48_is_ws() ? (VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT) : 0), &_vkbuf);
     if (r != VK_SUCCESS) { _vkbuf = VK_NULL_HANDLE; NCFAIL(115, @"vkCreateBuffer = %d", r); }
     VkMemoryHostPointerPropertiesEXT hp = { .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT };
     uint64_t timp_ = n48_now();
@@ -560,5 +560,5 @@ _Static_assert((int)MTLTextureType1D == N48TD_MTL_1D && (int)MTLTextureType1DArr
 _Static_assert((int)MTLTextureUsageShaderWrite == N48TD_USE_SHADERWRITE && (int)MTLTextureUsageRenderTarget == N48TD_USE_RENDERTARGET, "MTLTextureUsage values");
 _Static_assert((int)VK_IMAGE_TYPE_1D == N48TD_VK_IMAGE_1D && (int)VK_IMAGE_TYPE_2D == N48TD_VK_IMAGE_2D && (int)VK_IMAGE_TYPE_3D == N48TD_VK_IMAGE_3D, "VkImageType values");
 _Static_assert((int)VK_IMAGE_VIEW_TYPE_1D == N48TD_VK_VIEW_1D && (int)VK_IMAGE_VIEW_TYPE_2D == N48TD_VK_VIEW_2D && (int)VK_IMAGE_VIEW_TYPE_3D == N48TD_VK_VIEW_3D && (int)VK_IMAGE_VIEW_TYPE_CUBE == N48TD_VK_VIEW_CUBE &&
-               (int)VK_IMAGE_VIEW_TYPE_1D_ARRAY == N48TD_VK_VIEW_1D_ARRAY && (int)VK_IMAGE_VIEW_TYPE_2D_ARRAY == N48TD_VK_VIEW_2D_ARRAY, "VkImageViewType values");
+               (int)VK_IMAGE_VIEW_TYPE_1D_ARRAY == N48TD_VK_VIEW_1D_ARRAY && (int)VK_IMAGE_VIEW_TYPE_2D_ARRAY == N48TD_VK_VIEW_2D_ARRAY && (int)VK_IMAGE_VIEW_TYPE_CUBE_ARRAY == N48TD_VK_VIEW_CUBE_ARRAY, "VkImageViewType values");
 _Static_assert((unsigned)VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT == N48TD_VK_CREATE_CUBE_COMPATIBLE, "VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT");

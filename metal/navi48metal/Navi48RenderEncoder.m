@@ -687,6 +687,13 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding + k; N48BufSlot sl = ix < 31 ? st->buf[ix] : (N48BufSlot){ nil, 0 };
                 n48dc_psig_push(&sig, sl.b ? (uint64_t)(uintptr_t)[sl.b vkBuffer] : 0); n48dc_psig_push(&sig, sl.b ? (uint64_t)sl.off : 0); }
             break;
+        case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            for (uint32_t k=0;k<p->count;k++) {
+                uint32_t ix=p->binding-480+k;
+                N48Texture *t=p->embedded.kind ? n48eb_object(st,p,k) : (ix<128 ? st->tex[ix] : nil);
+                n48dc_psig_push(&sig,(uint64_t)(uintptr_t)[t n48StorageBufferView]);
+            }
+            break;
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
             for (uint32_t k=0;k<p->count;k++) { uint32_t ix=p->binding-32+k; N48Texture *t=ix<128 ? st->tex[ix] : nil;
                 n48dc_psig_push(&sig,(uint64_t)(uintptr_t)[t n48GLBufferView]); }

@@ -151,9 +151,10 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
     IOSurfaceRef _ios; NSUInteger _iosPlane; BOOL _iosLinear; VkDeviceMemory _imem; VkBuffer _ibuf; uint8_t *_ibase; size_t _ialloc, _ibpr; NSUInteger _ioff;   // P2: _ioff = the plane's byte offset inside the imported allocation (0 for plane 0 / single-plane)
     // gap census: texture views (newTextureViewWithPixelFormat:...) share the ROOT texture's VkImage; _root is the image owner (nil for a root texture).
     N48Texture *_root; MTLTextureSwizzleChannels _swz;
-    N48Buffer *_gl94Buffer; VkBufferView _gl94BufferView; PFN_vkDestroyBufferView _gl94DestroyView;
+    BOOL _storageTexel; N48Buffer *_gl94Buffer; VkBufferView _gl94BufferView; PFN_vkDestroyBufferView _gl94DestroyView;
     unsigned _aspects, _samples;   // bundle 10: _aspects = every VkImageAspect of a depth/stencil format (0 = colour: colour, view, IOSurface- and buffer-backed textures); _samples = the sample count (0 = 1)
     BOOL _cubeOK;   // The image was created CUBE_COMPATIBLE (a cube, or a square 2D array of 6n slices)
+    BOOL _arrSt;    // A 2D array whose image has storage usage: -n48StorageView names all its slices
     unsigned _tdk;   // bundle 9: N48TD_K_* (0 = 2D, so IOSurface-, buffer-backed and view textures stay 2D); _layers is also set for cube (6) and 2DArray (arrayLength)
     BOOL _is1D, _arr1D; NSUInteger _layers;   // m11h3: MTLTextureType1D / 1DArray (VkImageType 1D, arrayLayers = _layers); 2D textures keep _is1D NO, _layers 0
     // m11h9: mip levels (2D and 3D), 3D textures (VkImageType 3D, _depth slices) and A8 (the view carries a swizzle, so an identity view per level is made on demand for attachments / storage)
@@ -176,6 +177,8 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)s plane:(NSUInteger)plane error:(NSError **)err;
 - (instancetype)initViewOf:(N48Texture *)root pixelFormat:(MTLPixelFormat)pf swizzle:(MTLTextureSwizzleChannels)swz level:(NSUInteger)level levels:(NSUInteger)nlev slice:(NSUInteger)slice slices:(NSUInteger)nsl kind:(unsigned)kind error:(NSError **)err;
+- (VkBufferView)n48StorageBufferView;
+- (VkImageView)n48StorageView;   // what a shader writes through (a 2D array: all its slices)
 - (VkBufferView)n48GLBufferView;
 - (uint32_t)n48ViewSlice;   // The root's layer this object names as its slice 0
 - (uint32_t)n48SliceCount;

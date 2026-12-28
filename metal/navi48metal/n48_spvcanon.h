@@ -82,6 +82,8 @@ static inline int n48cn_flat(const n48cn_t *c, uint32_t id, n48cn_leaf *out, siz
     }
     return 1;
 }
+// The word of an image read (OpImageSampleExplicitLod, OpImageFetch) that is a mask of image operands (a literal, not an id); 0 = none.
+static inline uint32_t n48cn_imgmask(uint32_t op) { return op == 88u || op == 95u ? 5u : 0u; }
 static uint64_t n48cn_hs(n48cn_t *c, uint32_t id) {
     if (id >= c->bound || !c->def[id]) return n48cn_tag("?");
     if (c->hsst[id] == 2) return c->hs[id];
@@ -163,7 +165,13 @@ static inline void n48cn_ins5(n48cn_buf *b, uint32_t op, uint32_t a, uint32_t r,
 
 // Returns a malloc'd rewritten copy of the module (*outw = its length in words), or NULL when there is nothing to do or the module is not
 // understood. counts[0] / counts[1] (optional): sums / dot products rewritten; hash[4] (optional): the position's per-component hash.
-static uint32_t *n48_spv_canon_position(const uint32_t *w, size_t nw, size_t *outw, unsigned counts[2], uint64_t hash[4]) {
+// strict: 0 = one order; 1 = one order, and the arithmetic of the position gets NoContraction; 2 = the order the application wrote, with every
+// fused multiply-add and dot product taken apart into products and a left-to-right sum, and NoContraction. The one order comes from a hash that names buffers by their binding number, so it needs a mesh's functions to bind the same
+// buffer at the same number. Shadow of the Tomb Raider does not: of its 94 sets of vertex functions with the very same position arithmetic, 43 (242
+// functions, all kinds of skinned meshes among them) came out in DIFFERENT orders, and the colour pass (depth test: equal) left black pixels.
+// Taking the fused multiply-adds apart is needed there too: the pre-pass of its skinned meshes adds the bone weights 5 to 8 with fma, the colour
+// pass with separate products (Lara's clothes and the soldiers: small black patches with jagged edges).
+static uint32_t *n48_spv_canon_position_mode(const uint32_t *w, size_t nw, size_t *outw, unsigned counts[2], uint64_t hash[4], int strict) {
     if (nw < 6 || w[0] != 0x07230203u) return NULL;
     const uint32_t bound = w[3];
     if (bound < 2u || bound > (1u << 22)) return NULL;
@@ -206,14 +214,17 @@ static uint32_t *n48_spv_canon_position(const uint32_t *w, size_t nw, size_t *ou
             if (op == 61u || op == 59u || op == 1u || (op >= 41u && op <= 46u) || (op >= 19u && op <= 33u)) continue;
             uint32_t a = 3, b = n, step = 1;
             if (op == 79u || op == 82u) b = 5; else if (op == 81u) b = 4; else if (op == 12u) a = 5; else if (op == 245u) step = 2;
-            for (uint32_t j = a; j < b && j < n; j += step) { if (sp >= (size_t)bound) break; stack[sp++] = c.w[c.def[x] + j]; }
+            for (uint32_t j = a; j < b && j < n; j += step) { if (j == n48cn_imgmask(op)) continue; if (sp >= (size_t)bound) break; stack[sp++] = c.w[c.def[x] + j]; }
         }
     }
+    const int keep = strict == 2;   // the order stays as written, so nothing has to be known about where a term comes from
     const uint32_t nroot = n48cn_tw(&c, root);
-    for (uint32_t k = 0; k < nroot; k++) { const uint64_t h = n48cn_hc(&c, root, k); if (hash) hash[k] = h; }   // the location-independent hash
-    if (c.fail) goto done;
-    n48cn_mode(&c, 0); for (uint32_t k = 0; k < nroot; k++) (void)n48cn_hc(&c, root, k);
-    if (c.fail) goto done;
+    if (!keep) {
+        for (uint32_t k = 0; k < nroot; k++) { const uint64_t h = n48cn_hc(&c, root, k); if (hash) hash[k] = h; }   // the location-independent hash
+        if (c.fail) goto done;
+        n48cn_mode(&c, 0); for (uint32_t k = 0; k < nroot; k++) (void)n48cn_hc(&c, root, k);
+        if (c.fail) goto done;
+    }
     uint32_t nb = bound; unsigned nsum = 0, ndot = 0;
     for (uint32_t x = 1; x < bound; x++) {   // the ids of the products that Fma and dot products get (vid[x]: the product, or 3 ids per component)
         if (!reach[x]) continue;
@@ -222,7 +233,19 @@ static uint32_t *n48_spv_canon_position(const uint32_t *w, size_t nw, size_t *ou
     n48cn_put(&ob, w, 5);
     for (size_t i = 5; i < nw; ) {
         const uint32_t op = w[i] & 0xffffu, n = w[i] >> 16;
-        if ((op == 129u || op == 12u || op == 148u) && n >= 5 && w[i + 2] < bound && reach[w[i + 2]] && n48cn_issum(&c, w[i + 2])) {
+        if (keep && (op == 12u || op == 148u) && n >= 5 && w[i + 2] < bound && vid[w[i + 2]]) {
+            const uint32_t id = w[i + 2], ty = w[i + 1], v = vid[id];
+            if (op == 12u) { n48cn_ins5(&ob, 133u, ty, v, w[i + 5], w[i + 6]); n48cn_ins5(&ob, 129u, ty, id, v, w[i + 7]); nsum++; }
+            else {
+                const uint32_t dw = n48cn_tw(&c, w[i + 3]); uint32_t acc = 0;
+                for (uint32_t j = 0; j < dw; j++) { const uint32_t ea = v + 3u * j, eb = ea + 1u, mm = ea + 2u;
+                    n48cn_ins5(&ob, 81u, f32, ea, w[i + 3], j); n48cn_ins5(&ob, 81u, f32, eb, w[i + 4], j); n48cn_ins5(&ob, 133u, f32, mm, ea, eb);
+                    if (!j) acc = mm; else { const uint32_t rid = j == dw - 1u ? id : nb++; n48cn_ins5(&ob, 129u, f32, rid, acc, mm); acc = rid; } }
+                ndot++;
+            }
+            i += n; continue;
+        }
+        if (!keep && (op == 129u || op == 12u || op == 148u) && n >= 5 && w[i + 2] < bound && reach[w[i + 2]] && n48cn_issum(&c, w[i + 2])) {
             const uint32_t id = w[i + 2], ty = w[i + 1], wd = n48cn_tw(&c, id); n48cn_leaf lv[N48CN_MAXLEAVES]; uint64_t key[N48CN_MAXLEAVES], key2[N48CN_MAXLEAVES]; size_t m = 0;
             if (op == 12u) n48cn_ins5(&ob, 133u, ty, vid[id], w[i + 5], w[i + 6]);   // the product of an Fma, on its own
             else if (op == 148u) { const uint32_t dw = n48cn_tw(&c, w[i + 3]);
@@ -243,11 +266,45 @@ static uint32_t *n48_spv_canon_position(const uint32_t *w, size_t nw, size_t *ou
         }
         n48cn_put(&ob, w + i, n); i += n;
     }
-    if (c.fail || ob.oom || (!nsum && !ndot)) goto done;
+    if (c.fail || ob.oom || (!keep && !nsum && !ndot)) goto done;
+    unsigned ntag = 0;
+    // Keep the split products and ordered sums separate in depth and colour passes.
+    // Only touch position dependencies and arithmetic emitted by this pass.
+    if (strict) {
+        uint8_t *skip = calloc(nb, 1);
+        if (!skip) goto done;
+        size_t at = 0;
+        n48cn_buf tags = {0};
+        for (size_t i = 5; i < ob.n; i += ob.w[i] >> 16) {
+            uint32_t op = ob.w[i] & 65535u, len = ob.w[i] >> 16;
+            if (!at && op >= 19 && op <= 39) at = i;
+            if (op == 71 && len >= 3 && ob.w[i+1] < nb &&
+                (ob.w[i+2] == 42 || ob.w[i+2] == 40)) skip[ob.w[i+1]] = 1;
+            if (len != 5 || (op != 129 && op != 131 && op != 133 && op != 142 && !(keep && (op == 136 || op == 148)))) continue;
+            uint32_t id = ob.w[i+2];
+            if (id >= nb || skip[id] || (id < bound && !reach[id])) continue;
+            const uint32_t tag[] = { (3u << 16) | 71u, id, 42u }; // NoContraction
+            n48cn_put(&tags, tag, 3); ntag++;
+        }
+        free(skip);
+        if (!at || tags.oom) { free(tags.w); goto done; }
+        if (tags.n) {
+            n48cn_buf decorated = {0};
+            n48cn_put(&decorated, ob.w, at);
+            n48cn_put(&decorated, tags.w, tags.n);
+            n48cn_put(&decorated, ob.w + at, ob.n - at);
+            free(ob.w); ob = decorated;
+        }
+        free(tags.w);
+        if (ob.oom || (keep && !ntag)) goto done;   // nothing to decorate: the module as it is
+    }
     ob.w[3] = nb; res = ob.w; ob.w = NULL; *outw = ob.n;
     if (counts) { counts[0] = nsum; counts[1] = ndot; }
 done:
     free(c.def); free(c.dh); free(c.dhn); for (int m = 0; m < 2; m++) { free(c.memo[m].hc); free(c.memo[m].st); free(c.memo[m].hs); free(c.memo[m].hsst); } free(reach); free(stack); free(vid); free(ob.w);
     return res;
+}
+static inline uint32_t *n48_spv_canon_position(const uint32_t *w, size_t nw, size_t *outw, unsigned counts[2], uint64_t hash[4]) {
+    return n48_spv_canon_position_mode(w,nw,outw,counts,hash,0);
 }
 #endif

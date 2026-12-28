@@ -29,9 +29,9 @@ TESTS=(
   test-argenc.c test-cblog.c test-cienv.c test-computehazard.c test-crc.c test-dispflip.c test-dplate.c test-down247.c test-drawcache.c
   test-dumpacl.c test-fbcache.c test-fresh250.c test-geom248.c test-geom249.c test-heapalloc.c
   test-hotswap.c test-impcache.c test-mac1.c test-mode-busy.c test-plane.c test-pool.c
-  test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-storageview.c test-rootflag.c test-gate.c test-hdr302.c test-tonereuse.c test-shadow305.c test-shadow306.c test-lazy307.c
+  test-t1.c test-psodiag.m test-depth.c test-texdesc.c test-storageview.c test-viewtype.c test-rootflag.c test-gate.c test-hdr302.c test-tonereuse.c test-shadow305.c test-shadow306.c test-lazy307.c
   test-census.m test-intfmt.c test-ioalias.c test-ledger.c
-  test-argenc-desc.c test-m6route.c test-m6x.c test-scaled298.c test-metacheck.m test-newsurf.c test-occ.c test-shadowtoken.c test-spvrefl.c test-switchfile.c test-texmemo.c test-xlate.c test-xlate-linked.c
+  test-argenc-desc.c test-m6route.c test-m6x.c test-scaled298.c test-metacheck.m test-newsurf.c test-occ.c test-shadowtoken.c test-spvrefl.c test-spvcanon.c test-switchfile.c test-texmemo.c test-xlate.c test-xlate-linked.c
 )
 
 # Tests whose expectations predate later bundle builds go here until they are updated

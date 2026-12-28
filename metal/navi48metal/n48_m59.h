@@ -81,6 +81,14 @@ static inline int n48i_render_contract(unsigned push_size, int placeholder) {
 static inline int n48i_draw(unsigned primitive, int first_instance, int entry, int buffer_usage) {
     return primitive<=4 && first_instance && entry && buffer_usage ? N48I_GPU : N48I_REFUSE;
 }
+// Full threadgroups, zero base. The shader derives the grid from NumWorkgroups.
+static inline void n48i_grid_words(uint32_t words[12], const uint32_t local[3]) {
+    for (unsigned i=0;i<3;i++) {
+        words[i]=0x80000000u | local[i];
+        words[i+3]=words[i+6]=0;
+        words[i+9]=0x80000000u;
+    }
+}
 static inline int n48i_dispatch(int mode, unsigned push_size, int placeholder, int entry, int buffer_usage) {
     return mode==0 && !push_size && !placeholder && entry && buffer_usage ? N48I_GPU : N48I_REFUSE;
 }

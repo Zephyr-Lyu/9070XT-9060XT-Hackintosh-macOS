@@ -135,6 +135,14 @@ static uint32_t xs32(uint32_t *state) {
 }
 
 int main(int argc, char **argv) {
+    {
+        const uint32_t local[3]={8,4,2};
+        uint32_t pc[12];
+        n48i_grid_words(pc,local);
+        for(unsigned axis=0;axis<3;axis++)
+            if(pc[axis]!=(0x80000000u|local[axis]) || pc[axis+3] || pc[axis+6] || pc[axis+9]!=0x80000000u) return 1;
+    }
+
     N48ComputeHazardTracker t;
     n48ch_access a;
 

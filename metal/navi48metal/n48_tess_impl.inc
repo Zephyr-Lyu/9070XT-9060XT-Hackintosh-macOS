@@ -66,7 +66,17 @@ BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *desc
     if(!n48_tess_enabled)N48T_REFUSE(@"Metal 67: tessellationShader / shaderInt64 device feature unavailable");
     if(!n48x_active())N48T_REFUSE(@"Metal 67: in-process translation unavailable");
     if(!n48t_descriptor([fn patchControlPointCount],d.maxTessellationFactor,d.tessellationFactorFormat,d.tessellationControlPointIndexType,d.tessellationFactorStepFunction,d.tessellationPartitionMode,d.tessellationOutputWindingOrder,N48R.lim.maxTessellationGenerationLevel,N48R.lim.maxTessellationPatchSize))N48T_REFUSE(@"Metal 67: invalid tessellation descriptor or device limit");
-    if([fn device]!=dev || !d.fragmentFunction || [d.fragmentFunction device]!=dev || !d.rasterizationEnabled || d.maxVertexAmplificationCount>1 || d.supportIndirectCommandBuffers)N48T_REFUSE(@"Metal 67: requires local functions, rasterization, one view, no ICB");
+    // Depth-only patch passes use n48_fs_lookup's empty fragment stage.
+    BOOL shadowDepth = !d.fragmentFunction && (d.depthAttachmentPixelFormat != MTLPixelFormatInvalid ||
+        d.stencilAttachmentPixelFormat != MTLPixelFormatInvalid) &&
+        [[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.feralinteractive.shadowofthetombraider"];
+    if([fn device]!=dev || (d.fragmentFunction ? [d.fragmentFunction device]!=dev : !shadowDepth) ||
+       !d.rasterizationEnabled || d.maxVertexAmplificationCount>1 || d.supportIndirectCommandBuffers) {
+        N48LOG("Metal 67 refused: vertexLocal=%d fragment=%d raster=%d views=%lu ICB=%d depth=%lu",
+          [fn device]==dev, d.fragmentFunction!=nil, d.rasterizationEnabled, (unsigned long)d.maxVertexAmplificationCount,
+          d.supportIndirectCommandBuffers, (unsigned long)d.depthAttachmentPixelFormat);
+        N48T_REFUSE(@"Metal 67: requires local functions, rasterization, one view, no ICB");
+    }
     if(d.vertexLinkedFunctions.functions.count || d.vertexLinkedFunctions.privateFunctions.count || d.vertexLinkedFunctions.groups.count)N48T_REFUSE(@"Metal 67: tessellation linked functions unsupported");
     NSString *ll=n48_mesh_air(fn,error);if(!ll)return NO;
     NSMutableArray *attrs=[NSMutableArray array];
@@ -88,8 +98,9 @@ BOOL n48_tess_configure(id p,id dev,MTLRenderPipelineDescriptor * __strong *desc
     t->te=n48_spv_module(t->evaluation.bytes,t->evaluation.length,"tessellation-evaluation",error);if(!t->te)return NO;
     NSMutableDictionary *vstage=[st[@"vertex"] mutableCopy];vstage[@"meta"]=pack[@"meta"];
     id vf=n48_mesh_function(dev,@"main",blob,vstage,MTLFunctionTypeVertex);if(!vf)N48T_REFUSE(@"Metal 67: generated vertex stage invalid");
-    if(!n48x_translate_fn(d.fragmentFunction,"fragment",n48_now()+(uint64_t)N48G_SYNC_WAIT_MS*1000000ull))N48T_REFUSE(@"Metal 67: fragment translation refused");
+    if(d.fragmentFunction && !n48x_translate_fn(d.fragmentFunction,"fragment",n48_now()+(uint64_t)N48G_SYNC_WAIT_MS*1000000ull))N48T_REFUSE(@"Metal 67: fragment translation refused");
     MTLRenderPipelineDescriptor *copy=[d copy];copy.vertexFunction=vf;copy.vertexDescriptor=nil;*desc=copy;
+    if(shadowDepth) N48LOG("Shadow: depth-only patch stages translated");
     objc_setAssociatedObject(p,&n48t_pipeline_key,t,OBJC_ASSOCIATION_RETAIN_NONATOMIC);return YES;
 #undef N48T_REFUSE
 }

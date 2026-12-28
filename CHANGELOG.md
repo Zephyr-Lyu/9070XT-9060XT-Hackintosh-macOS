@@ -3,6 +3,11 @@
 What changed for users in each release. Downloads and the full notes of every release (also the ones not listed
 here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases) page.
 
+## Next version (on `main`, not released yet)
+
+- **Shadow of the Tomb Raider** — No more black patches on Lara and the soldiers, and the light from the game's light probes is there. Checked in the game on one RX 9070 XT at 2560×1440; not run on an RX 9060 XT.
+- **X-Plane 12 (by poorlymac, #39–#41)** — Found in its own folder, lit correctly and drawn with less work per frame.
+
 ## 1.0
 
 
