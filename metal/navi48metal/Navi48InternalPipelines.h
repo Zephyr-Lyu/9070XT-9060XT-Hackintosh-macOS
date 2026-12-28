@@ -134,10 +134,12 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 // ---------------------------------------------------------------------------------------------------------------
 // N48RenderPipelineState (10d/11e): SPIR-V from Resources/spvcache/<sha256(bitcodeData)>.spv -> VkPipeline variants.
 // ---------------------------------------------------------------------------------------------------------------
-// Read once per pipeline. `plain`: an ordinary vertex + fragment pipeline (no mesh, tessellation, ray tracing, argument buffers, resource heap,
-// framebuffer fetch or borrowed layout, and not a stand-in that a hot swap replaces).
+// What a draw asks a pipeline, read once per pipeline. `plain`: an ordinary vertex + fragment pipeline, for which the mesh, tessellation, ray
+// tracing, argument-buffer, resource-heap, framebuffer-fetch, borrowed-layout and hot-swap steps of n48PrepareDraw do nothing.
 typedef struct {
-    _Atomic int ready; BOOL plain; const N48PB *pb[2];
+    _Atomic int ready; BOOL plain, hasDS, hasDepth;
+    const N48PB *pb[2]; uint32_t n[2]; const uint32_t *need; uint32_t nneed;
+    VkFormat dsVk; unsigned samples; VkPipelineLayout layout; VkDescriptorSetLayout dsl[2];
     uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
 } N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {

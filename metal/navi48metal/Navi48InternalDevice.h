@@ -258,6 +258,7 @@ struct N48DO_s {
     BOOL glIndexBatch, glRefs, glRecord;
     BOOL glStage, glPacked, glBorrow, glPreprocess;
     BOOL texMemo; _Atomic uint64_t texSkipped, texVisited;   // n48_texmemo.h
+    BOOL plainDraw;   // A draw skips the steps that do nothing for a plain pipeline (N48PsoInfo). X-Plane only; /private/tmp/n48m-noplaindraw at device creation disables
     PFN_vkCmdUpdateBuffer glUpload;
     PFN_vkCmdPushDescriptorSetKHR glPush;
     pthread_mutex_t mu; n48dc_rpcache *rp;

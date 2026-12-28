@@ -21,6 +21,10 @@ N48_SHARED extern __thread N48HeapContext *n48_heap_context;
 N48_SHARED int n48_heap_memory_type(unsigned storage);
 N48_SHARED BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r, void **map);
 N48_SHARED BOOL n48_heap_touch(N48Heap *heap, uint64_t bid);
+// Counts every change of which placed objects are active, in any heap. An object that was active when the counter had the value in `seen` is
+// still active while the counter has not moved, and activating it again would change nothing: the walk over the heap's blocks is skipped.
+N48_SHARED extern _Atomic uint64_t n48_heap_epoch;
+N48_SHARED BOOL n48_heap_touch_seen(N48Heap *heap, uint64_t bid, uint64_t *seen);
 N48_SHARED void n48_heap_alias(id resource, N48Heap *heap);
 #else
 __thread N48HeapContext *n48_heap_context;
@@ -133,7 +137,7 @@ MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger option
 - (void)n48Free:(uint64_t)bid { @synchronized (self) { n48hm_release(&_placements, bid); } }
 - (VkDeviceMemory)n48PSMemory { return _memory; }
 - (BOOL)n48PSPlacement { return _heapType == MTLHeapTypePlacement; }
-- (BOOL)n48Activate:(uint64_t)bid { @synchronized (self) { return n48hm_activate(&_placements, bid); } }
+- (BOOL)n48Activate:(uint64_t)bid { @synchronized (self) { int any = 0; const int r = n48hm_activate_any(&_placements, bid, &any); if (any) atomic_fetch_add(&n48_heap_epoch, 1); return r; } }
 - (BOOL)n48MemoryOptions:(NSUInteger)o {
     return n48hm_options(_storage, _cache, _hazard, o);
 }
@@ -182,8 +186,8 @@ MTLSizeAndAlign n48_heap_size_align(id dev, NSUInteger length, NSUInteger option
 // completion path stops waiting after 60s; releasing their images/memory then is
 // unsafe. Exceptional retention is process-lifetime (no polling or GPU work).
 static char n48_heap_cb_key;
-void n48_heap_note_reference(id cb, id resource) {
-    if (N48DO.glBindings && !atomic_load_explicit(&n48_heap_seen, memory_order_acquire)) return;
+BOOL n48_heap_note_reference(id cb, id resource) {
+    if (N48DO.glBindings && !atomic_load_explicit(&n48_heap_seen, memory_order_acquire)) return NO;
     id heap = nil;
     if ([resource isKindOfClass:[N48MemoryHeap class]]) heap = resource;
     else if ([resource isKindOfClass:[N48Buffer class]]) heap = [resource heap];
@@ -191,7 +195,8 @@ void n48_heap_note_reference(id cb, id resource) {
         id base = [(N48Texture *)resource n48Base]; heap = [base heap];
         if (!heap) heap = [[base buffer] heap];
     }
-    if ([heap isKindOfClass:[N48MemoryHeap class]]) objc_setAssociatedObject(cb, &n48_heap_cb_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (![heap isKindOfClass:[N48MemoryHeap class]]) return NO;
+    objc_setAssociatedObject(cb, &n48_heap_cb_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return YES;
 }
 __attribute__((unused)) /* reviewer: its only caller, the per-draw pass split, was removed */ static BOOL n48_heap_commands(id cb) { return objc_getAssociatedObject(cb, &n48_heap_cb_key) != nil; }
 void n48_heap_keep_uncertain(id cb, VkResult result) {
@@ -218,6 +223,15 @@ BOOL n48_heap_capture(id resource, VkBuffer b, VkImage i, VkMemoryRequirements r
 }
 BOOL n48_heap_touch(N48Heap *heap, uint64_t bid) {
     return [heap isKindOfClass:[N48MemoryHeap class]] && [(N48MemoryHeap *)heap n48Activate:bid];
+}
+_Atomic uint64_t n48_heap_epoch = 1;
+BOOL n48_heap_touch_seen(N48Heap *heap, uint64_t bid, uint64_t *seen) {
+    if (!N48DO.plainDraw) return n48_heap_touch(heap, bid);
+    const uint64_t e = atomic_load(&n48_heap_epoch);
+    if (__atomic_load_n(seen, __ATOMIC_RELAXED) == e) return NO;
+    const BOOL r = n48_heap_touch(heap, bid);
+    __atomic_store_n(seen, e, __ATOMIC_RELAXED);   // `e` is from before the call: a change made by it, or by another thread meanwhile, has moved the counter on
+    return r;
 }
 @implementation N48Texture (HeapMemory)
 - (void)n48HeapDiscardLayout { _layout = VK_IMAGE_LAYOUT_UNDEFINED; }

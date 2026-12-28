@@ -90,13 +90,15 @@ static inline void n48hm_release(n48hm_heap *h, uint64_t id) {
 }
 // Encode-time activation: switching between overlapping placed objects discards
 // the old image contents/layout. Repeated use of the same object preserves them.
-static inline int n48hm_activate(n48hm_heap *h, uint64_t id) {
+static inline int n48hm_activate_any(n48hm_heap *h, uint64_t id, int *any) {   // *any = the state of some block changed
     for (size_t i = 0; i < h->count; ++i) if (h->blocks[i].id == id) {
         int changed = !h->blocks[i].active;
         for (size_t j = 0; j < h->count; ++j)
-            if (i != j && n48hm_overlap(h->blocks[i], h->blocks[j])) h->blocks[j].active = 0;
-        h->blocks[i].active = 1; return changed;
+            if (i != j && n48hm_overlap(h->blocks[i], h->blocks[j]) && h->blocks[j].active) { h->blocks[j].active = 0; *any = 1; }
+        h->blocks[i].active = 1; if (changed) *any = 1;
+        return changed;
     }
     return 0; // released/aliasable objects are no longer valid for new GPU work
 }
+static inline int n48hm_activate(n48hm_heap *h, uint64_t id) { int any = 0; return n48hm_activate_any(h, id, &any); }
 #endif

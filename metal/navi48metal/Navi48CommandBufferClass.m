@@ -589,7 +589,7 @@ static BOOL n48_rdedupe_on(void) { static _Atomic int st; int v = atomic_load(&s
     if (!_pser) [self n48Ser243];
     if (n48_rdedupe_on() && ![self n48RSetAdd:(uintptr_t)(__bridge void *)o]) return;
     [_refs addObject:o];
-    n48_heap_note_reference(self, o);
+    if (!_heapNoted && n48_heap_note_reference(self, o) && N48DO.plainDraw) _heapNoted = YES;   // The mark is set once and stays
 }
 - (void)n48Fail:(NSString *)why {
     N48LOG("ENCODE ERROR (command buffer will complete with an error): %s", why.UTF8String);

@@ -1026,7 +1026,8 @@ void n48ks_latch(void) {   // Once per process, after the memory pool and the dr
     static int done; if (done) return; done = 1;
     if (n48_is_ws() || !n48sc_app(getprogname()) || !N48DO.on) return;
     N48KS.on = access("/private/tmp/n48m-nosetcache", F_OK) != 0 && N48P.on && N48P.rdp && N48R.lim.maxDescriptorSetStorageBuffersDynamic && n48sc_init(&N48KS.c);
-    N48LOG("T1 setcache: %s (latched at device creation); /private/tmp/n48m-nosetcache disables", N48KS.on ? "ON" : "OFF");
+    N48DO.plainDraw = access("/private/tmp/n48m-noplaindraw", F_OK) != 0;
+    N48LOG("T1 setcache: %s, plain draws %s (latched at device creation); /private/tmp/n48m-nosetcache and /private/tmp/n48m-noplaindraw disable", N48KS.on ? "ON" : "OFF", N48DO.plainDraw ? "ON" : "OFF");
 }
 struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)

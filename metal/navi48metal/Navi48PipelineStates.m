@@ -434,7 +434,9 @@
     if (atomic_load_explicit(&_info.ready, memory_order_acquire)) return &_info;
     @synchronized (self) {
         if (!atomic_load_explicit(&_info.ready, memory_order_relaxed)) {
-            _info.pb[0] = _pbV; _info.pb[1] = _pbF;
+            _info.pb[0] = _pbV; _info.pb[1] = _pbF; _info.n[0] = _npbV; _info.n[1] = _npbF; _info.need = _need; _info.nneed = _nneed;
+            _info.hasDS = _dsVk != VK_FORMAT_UNDEFINED; _info.hasDepth = _dpf != MTLPixelFormatInvalid; _info.dsVk = _dsVk; _info.samples = _pc.samples;
+            _info.layout = _pl; _info.dsl[0] = _dsl[0]; _info.dsl[1] = _dsl[1];
             for (int i = 0; i < 2; i++) _info.stage[i] = atomic_fetch_add(&n48_uid_ctr, 1) + 1;
             _info.plain = !_gl92 && !_fallback && !_fetch && !_m3Heap && !_b284 && !(_npbV && _pbV[0].embedded_head) && !(_npbF && _pbF[0].embedded_head) &&
                 n48_mesh_draw_allowed(nil, self) && n48_tess_flags(self) == VK_SHADER_STAGE_VERTEX_BIT && !n48_rt_has_pipeline(self);
