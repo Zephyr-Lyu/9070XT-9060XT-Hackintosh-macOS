@@ -290,11 +290,15 @@ Projenin kendi kodu MIT lisansını kullanır. Diğer projelerden gelen bileşen
 
 ## ❤️ Projeyi destekleyin
 
-Bu proje işinize yarıyorsa küçük bir bağış benim için çok anlamlı olur. Yeni yılı ailemle geçirmek için uçak bileti almak istiyorum. Teşekkür ederim! 🙂
+Projelerimi boş zamanımda geliştiriyorum. Devam edebilmeleri için yardımınıza ihtiyacım var. Bu proje işinize yarıyorsa küçük bir bağış bile gerçekten fark yaratır. Desteğiniz için teşekkür ederim! 🙏
 
 - **PayPal:** [$5](https://paypal.me/EdenEko/5USD) · [$10](https://paypal.me/EdenEko/10USD) · [$15](https://paypal.me/EdenEko/15USD) · [$20](https://paypal.me/EdenEko/20USD) · [istediğiniz tutar](https://paypal.me/EdenEko)
-- **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM` (yalnızca TRC20 ağı)
+- **Bitcoin (BTC, SegWit):** `bc1q0kawe2uadjrdy5rskaytcqqj88zxksqj98rn4q`
+- **Ethereum (ETH, ERC20):** `0xe0705bcb96bfa2e753a107723e35c068b439812f`
+- **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`
 - **YouTube:** [LinuxLifeX](https://www.youtube.com/@LinuxLifeX)
+
+Lütfen her adres için yalnızca yanında yazan ağı kullanın. Başka bir ağdan gönderilen para kaybolabilir.
 
 <details>
 <summary>⭐ Star History</summary>

@@ -286,11 +286,15 @@ AV1/VP9 解析器、插件结构和 YouTube 用户脚本使用了 DrogaBox 与 I
 
 ## ❤️ 支持项目
 
-如果本项目对你有帮助，小额捐赠将对我意义重大。我想买一张机票，与家人共度新年。谢谢！🙂
+我利用业余时间开发和维护这些项目。要让它们继续下去，我需要大家的帮助。如果本项目对你有用，哪怕是一笔小额捐赠也会带来很大的帮助。感谢你的支持！🙏
 
 - **PayPal:** [$5](https://paypal.me/EdenEko/5USD) · [$10](https://paypal.me/EdenEko/10USD) · [$15](https://paypal.me/EdenEko/15USD) · [$20](https://paypal.me/EdenEko/20USD) · [自定义金额](https://paypal.me/EdenEko)
-- **USDT（TRC20 / Tron）:** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`（仅限 TRC20 网络）
+- **Bitcoin (BTC, SegWit):** `bc1q0kawe2uadjrdy5rskaytcqqj88zxksqj98rn4q`
+- **Ethereum (ETH, ERC20):** `0xe0705bcb96bfa2e753a107723e35c068b439812f`
+- **USDT (TRC20 / Tron):** `TNgv4mS487ehi96rg5TF5Lgij9fbtASXMM`
 - **YouTube:** [LinuxLifeX](https://www.youtube.com/@LinuxLifeX)
+
+请仅使用各地址标明的网络。通过其他网络转账可能导致资金丢失。
 
 <details>
 <summary>⭐ Star History</summary>
