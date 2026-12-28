@@ -50,6 +50,7 @@ test-services:
 	bash services/tests/vulkan_game_test.sh
 	python3 -B tools/adobe-amd/test_mklpatch.py
 	python3 -B services/navi48/desktop/test_native_state.py services/navi48/desktop
+	python3 -B services/navi48/desktop/test_slow_start.py services/navi48/desktop
 
 test-translator:
 	cd translator/metal2vulkan && cargo test --release --workspace
