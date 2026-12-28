@@ -93,7 +93,9 @@ DEFAULT_ROOTS = ('/Applications', '/Applications/*', '/Users/*/Applications', '/
                  # apps6: the top of every mounted volume / disk image (an application opened straight from its .dmg)
                  '/Volumes/*',
                  # apps8: App Store applications installed on another disk live in its Applications folder
-                 '/Volumes/*/Applications', '/Volumes/*/Applications/*')
+                 '/Volumes/*/Applications', '/Volumes/*/Applications/*',
+                 # X-Plane keeps its application inside its own folder ("X-Plane 12/X-Plane.app"), wherever the user put that folder
+                 '/Users/*/X-Plane*', '/Users/*/Desktop/X-Plane*', '/Users/*/Downloads/X-Plane*', '/Volumes/*/X-Plane*')
 # apps11 (23 Dec 2026): Minecraft runs in a Java that its launcher downloads into the home folder, a bare program in no application: it was
 # never found, the kernel refused it, and the game was drawn by macOS's software OpenGL (26.4.1 froze on an RX 9070 XT; fluid once its Java
 # was on the list). Only the launchers' own Java folders are looked at, and each Java found is pinned by its exact place, never by its
