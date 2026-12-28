@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host tests (apps7, kernel 0.1.92) of the allow-list service's order and of the early NVRAM list built from it.
 Run: python3 -I -B services/tests/apps2_test.py   (no root, no driver, touches nothing outside a temporary folder)"""
-import importlib.util, json, os, tempfile, unittest
+import importlib.util, json, os, plistlib, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICES = os.path.normpath(os.path.join(HERE, '..', 'navi48'))   # kept outside services/navi48 (that tree is what gets installed)
@@ -193,6 +193,23 @@ class Run(unittest.TestCase):
         self.assertIn('/Volumes/*/Applications', apps2.DEFAULT_ROOTS)
         with open(os.path.join(SERVICES, 'apps', 'roots.txt')) as f:
             self.assertIn('/Volumes/*/Applications', f.read().split('\n'))
+
+    def test_roots_find_x_plane_in_its_own_folder(self):
+        with open(os.path.join(SERVICES, 'apps', 'roots.txt')) as f:
+            shipped = [l.strip() for l in f if l.startswith('/')]
+        java, apps2.GAME_JAVA = apps2.GAME_JAVA, ()                        # a Minecraft launcher on the Mac that runs this test
+        self.addCleanup(setattr, apps2, 'GAME_JAVA', java)
+        for place in ('Users/me/X-Plane 12', 'Users/me/Desktop/X-Plane 12', 'Users/me/Downloads/X-Plane 12 Demo', 'Volumes/Games/X-Plane 12'):
+            with tempfile.TemporaryDirectory() as d:
+                top = os.path.realpath(d)
+                for app in (place + '/X-Plane.app', place + '/X-Plane 12 Installer.app', 'Users/me/Desktop/Other/Other.app'):
+                    os.makedirs(os.path.join(top, app, 'Contents'))
+                    with open(os.path.join(top, app, 'Contents', 'Info.plist'), 'wb') as f:
+                        plistlib.dump({'CFBundleExecutable': os.path.basename(app)[:-4]}, f)
+                for roots in (shipped, apps2.DEFAULT_ROOTS):
+                    h = apps2.Host()
+                    h.roots = lambda: [top + r for r in roots]
+                    self.assertEqual(sorted(h.discover()), ['X-Plane', 'X-Plane 12 Installer'], place)
 
 
 class Cached(unittest.TestCase):

@@ -86,6 +86,15 @@ monitor the driver cannot light the display again after a sleep, so from rc6z on
 Sleep turns the displays off, the Mac stays awake, a key or the mouse brings the picture back (before rc6z: black screen after the
 wake). From 0.1.0 `sudo nvram navi48-s3foreign=1` allows real sleep there too (DisplayPort main monitor, HBR2 x 4).
 
+**4. An app closes at once, or says that the Mac has no Metal / OpenGL: its folder was not searched.** The driver gives the GPU only to
+applications it finds: in Applications, Desktop, Downloads, Steam's games, X-Plane's own folder and the top of other disks. An application inside
+another folder is refused, and one that needs OpenGL or Metal can crash the moment it starts (X-Plane 12 did, before its folder was searched).
+**Fix: add it by its process name (as in Activity Monitor), wait about 30 seconds and open it again.** No restart; the entry survives updates.
+
+```bash
+sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "X-Plane"
+```
+
 ### Türkçe: Başlamadan önce bilinmesi gerekenler
 
 **1. Kurulumdan sonraki ilk açılışta uygulamaları açmadan önce yaklaşık 3 dakika bekleyin.** Sürücü GPU'yu yalnızca izin listesindeki
