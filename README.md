@@ -271,7 +271,7 @@ The Overclocking page and the settings profiles follow [LACT](https://github.com
 
 AV1/VP9 parser and plug-in structure, and the YouTube userscript, use work from DrogaBox and Izzy's project. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT notice](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-Thank you **Zephyr-Lyu** for #17–#23 and recovery dependencies, **moka12579** for #16, #36 (OpenGL) and the ETS2 and sensor work, and **poorlymac** for #39–#41 (X-Plane 12: found, lit and faster). Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
+Thank you **Zephyr-Lyu** for #17–#23, #37 (the card rests at the desktop) and recovery dependencies, **moka12579** for #16, #36 (OpenGL) and the ETS2 and sensor work, and **poorlymac** for #38–#42 (X-Plane 12: found, lit and faster; Apple Photos; the start on a busy Mac). Special thanks to **Roigo** and **moka6483** for testing and help, and to everyone sending hardware reports.
 
 <p align="right"><a href="#top">↑ Back to top</a></p>
 

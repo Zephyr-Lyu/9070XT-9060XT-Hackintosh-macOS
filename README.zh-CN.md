@@ -259,7 +259,7 @@ flowchart TD
 
 ## 🤝 致谢
 
-<a href="https://github.com/ekremx25"><img src="https://github.com/ekremx25.png?size=96" width="44" alt="ekremx25"></a> <a href="https://github.com/Zephyr-Lyu"><img src="https://github.com/Zephyr-Lyu.png?size=96" width="44" alt="Zephyr-Lyu"></a> <a href="https://github.com/moka12579"><img src="https://github.com/moka12579.png?size=96" width="44" alt="moka12579"></a>
+<a href="https://github.com/ekremx25"><img src="https://github.com/ekremx25.png?size=96" width="44" alt="ekremx25"></a> <a href="https://github.com/Zephyr-Lyu"><img src="https://github.com/Zephyr-Lyu.png?size=96" width="44" alt="Zephyr-Lyu"></a> <a href="https://github.com/moka12579"><img src="https://github.com/moka12579.png?size=96" width="44" alt="moka12579"></a> <a href="https://github.com/poorlymac"><img src="https://github.com/poorlymac.png?size=96" width="44" alt="poorlymac"></a>
 
 [全部贡献者](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/graphs/contributors)
 
@@ -269,7 +269,7 @@ Overclocking 页面和配置文件的思路与布局参照 [LACT](https://github
 
 AV1/VP9 解析器、插件结构和 YouTube 用户脚本使用了 DrogaBox 与 Izzy 的工作。[vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT 声明](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-感谢 **Zephyr-Lyu** 的 #17–#23 与恢复依赖，以及 **moka12579** 的 #16、#36（OpenGL）以及 ETS2 和传感器方面的工作。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
+感谢 **Zephyr-Lyu** 的 #17–#23、#37（桌面空闲时显卡能够休息）与恢复依赖，**moka12579** 的 #16、#36（OpenGL）以及 ETS2 和传感器方面的工作，以及 **poorlymac** 的 #38–#42（X-Plane 12、Apple 照片以及繁忙时的启动检查）。特别感谢 **Roigo** 和 **moka6483** 的测试与帮助，以及所有提交硬件报告的用户。
 
 <p align="right"><a href="#top">↑ 返回顶部</a></p>
 

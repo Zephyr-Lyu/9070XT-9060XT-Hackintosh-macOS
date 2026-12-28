@@ -5,6 +5,10 @@ here) are on the [Releases](https://github.com/ekremx25/9070XT-9060XT-Hackintosh
 
 ## Next version (on `main`, not released yet)
 
+- **Cooler and quieter at the desktop (#37, found and measured by Zephyr-Lyu)** — On some systems the graphics core never went idle and stayed near 3350 MHz. It rests now. On the reporter's RX 9070 XT the desktop went from 108–122 W to 47–50 W. It ran on two RX 9070 XT cards (one Intel board, one AMD board), not yet on an RX 9060 XT. If something goes wrong after the update, `sudo nvram navi48-dbalign=2` and a restart bring the old behaviour back.
+- **Wake from sleep** — The 4K main display could blink and then stay black after a wake. We saw it once, on one RX 9070 XT. The display clocks are now set before the display is lit. Three wakes in a row were fine since; please report it if you still see it.
+- **Start on a busy Mac (by poorlymac, #38)** — When login items kept the Mac busy, the start-up check could refuse a healthy start, and the next start came up without acceleration. A slow answer is now asked again, inside the same two minutes.
+- **Photos (by poorlymac, #42)** — Apple Photos draws on the card.
 - **Shadow of the Tomb Raider** — No more black patches on Lara and the soldiers, and the light from the game's light probes is there. Checked in the game on one RX 9070 XT at 2560×1440; not run on an RX 9060 XT.
 - **X-Plane 12 (by poorlymac, #39–#41)** — Found in its own folder, lit correctly and drawn with less work per frame.
 

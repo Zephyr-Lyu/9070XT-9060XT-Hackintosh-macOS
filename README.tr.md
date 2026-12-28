@@ -263,7 +263,7 @@ Sürümü, kart modelini, macOS sürümünü, monitörleri ve bağlantıları ya
 
 ## 🤝 Emeği geçenler
 
-<a href="https://github.com/ekremx25"><img src="https://github.com/ekremx25.png?size=96" width="44" alt="ekremx25"></a> <a href="https://github.com/Zephyr-Lyu"><img src="https://github.com/Zephyr-Lyu.png?size=96" width="44" alt="Zephyr-Lyu"></a> <a href="https://github.com/moka12579"><img src="https://github.com/moka12579.png?size=96" width="44" alt="moka12579"></a>
+<a href="https://github.com/ekremx25"><img src="https://github.com/ekremx25.png?size=96" width="44" alt="ekremx25"></a> <a href="https://github.com/Zephyr-Lyu"><img src="https://github.com/Zephyr-Lyu.png?size=96" width="44" alt="Zephyr-Lyu"></a> <a href="https://github.com/moka12579"><img src="https://github.com/moka12579.png?size=96" width="44" alt="moka12579"></a> <a href="https://github.com/poorlymac"><img src="https://github.com/poorlymac.png?size=96" width="44" alt="poorlymac"></a>
 
 [Tüm katkıda bulunanlar](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/graphs/contributors)
 
@@ -273,7 +273,7 @@ Overclocking sayfası ve ayar profilleri fikir ve yerleşim olarak [LACT](https:
 
 AV1/VP9 ayrıştırıcısı, eklenti yapısı ve YouTube betiği DrogaBox ile Izzy'nin çalışmasından yararlanır. [vcn-video-decoders](https://github.com/wh0ami7/vcn-video-decoders) · [MIT bildirimi](LICENSES/vcn-video-decoders-MIT-LICENSE.txt)
 
-#17–#23 ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16, #36 (OpenGL) ile ETS2 ve sensör katkıları için **moka12579**'a teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
+#17–#23, #37 (kart masaüstünde dinleniyor) ve kurtarma bağımlılıkları için **Zephyr-Lyu**'ya, #16, #36 (OpenGL) ile ETS2 ve sensör katkıları için **moka12579**'a, #38–#42 (X-Plane 12, Apple Fotoğraflar ve yoğun Mac'te açılış) için **poorlymac**'e teşekkürler. Test ve yardımları için **Roigo** ve **moka6483**'e, donanım raporu gönderen herkese ayrıca teşekkür ederiz.
 
 <p align="right"><a href="#top">↑ Başa dön</a></p>
 
