@@ -375,7 +375,7 @@ SEED_NAMES = frozenset(('Chess', 'Maps', 'Photo Booth', 'Preview', 'QuickTime Pl
                         'heaven_x64.macos', 'browser_x64.macos', 'PhoneCam', 'com.apple.WebKit.GPU', 'WallpaperAerialsExtension',
                         'WallpaperMacintoshExtension', 'Simulator', 'com.apple.CoreSimulator.CoreSimulatorService',
                         'SimMetalHost', 'SimRenderServer', 'SimStreamProcessorService',
-                        'Weather', 'WeatherWidget'))
+                        'Weather', 'WeatherWidget', 'Photos'))
 SYSTEM_SPOTS = ('/System/Applications/%s.app', '/System/Applications/Utilities/%s.app', '/System/Library/CoreServices/%s.app',
                 '/System/Library/CoreServices/Applications/%s.app', '/usr/bin/%s', '/usr/sbin/%s', '/usr/libexec/%s', '/bin/%s', '/sbin/%s')
 
