@@ -73,6 +73,7 @@ N48_SHARED void n48_full_barrier(VkCommandBuffer cb);
 - (void)n48TwinToHost:(VkCommandBuffer)cmd;   // Video memory -> the CPU copy, recorded in cmd
 - (void)n48AdoptHeap:(N48Heap *)h offset:(NSUInteger)o size:(NSUInteger)sz bid:(uint64_t)bid;
 - (VkBuffer)vkBuffer;
+- (uint64_t)n48KeyId;
 - (VkBuffer)n48GLStableBuffer;
 - (VkBuffer)n48GLStableLength:(NSUInteger *)length;
 @end
@@ -329,9 +330,10 @@ typedef struct { int minF, magF, mipF, as, at, ar, border, cmp; BOOL unnorm; flo
 // ---- defined in Navi48HeapSampler.m
 N48_SHARED VkSampler n48_make_sampler(const N48SampCfg *c, NSError **err);
 
-@interface N48SamplerState : NSObject { id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
+@interface N48SamplerState : NSObject { uint64_t _uid; id _dev; NSString *_lbl; VkSampler _s; MTLSamplerDescriptor *_gl92Desc; NSMutableDictionary *_gl92Lods; }
 - (instancetype)initWithDevice:(id)dev descriptor:(MTLSamplerDescriptor *)d error:(NSError **)err;
 - (VkSampler)vkSampler;
+- (uint64_t)n48KeyId;   // n48_setcache.h
 - (id)n48GLMin:(float)lo max:(float)hi;
 @end
 

@@ -107,7 +107,19 @@ static void check_index_guard(void) {
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return (uint32_t)(rng >> 16); }
 
+// 4. the slots that become moving ones (n48_setcache.h): only single storage buffers, in the fixed order, never more than the device allows
+static void slots(void) {
+   static N48sRefl v, f; memset(&v, 0, sizeof v); memset(&f, 0, sizeof f);
+   for (uint32_t b = 0; b < 8; b++) { v.bind[0][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; f.bind[1][b] = (N48sBind){ .used = 1, .type = 7, .count = 1 }; }
+   v.bind[0][2].type = 6; f.bind[1][4].count = 2; f.bind[1][3].used = 0;
+   CHECK(n48s_moving_slots(&v, &f, 0) == 0 && !v.glRange[4], "no room, but a slot was taken");
+   CHECK(n48s_moving_slots(&v, &f, 1) == 1 && v.glRange[4] == N48S_WHOLE && !v.glRange[3], "room for one");
+   memset(v.glRange, 0, sizeof v.glRange);
+   CHECK(n48s_moving_slots(&v, &f, 8) == 3, "three slots qualify");
+   for (uint32_t b = 0; b < 8; b++) CHECK(!v.glRange[b] == !(b == 3 || b == 4) && !f.glRange[b] == (b != 2), "slot %u", b);
+}
 int main(void) {
+   slots();
    check_index_guard();
    char why[256]; R = calloc(1, sizeof *R); if (!R) return 2;
    // 1. valid modules: the answers

@@ -84,6 +84,7 @@ N48_SHARED MTLComputePipelineReflection *n48refl_compute(id dev, id fn);
 typedef struct {
     uint32_t binding; VkDescriptorType type; uint32_t count;
     uint32_t dynamicRange;  // GL storage buffer, byte range at descriptor base zero
+    BOOL moving;   // n48_setcache.h: a dynamic descriptor that may hold the whole buffer, its offset given at the bind
     VkSampler stat; int ms; int wr;   // wr: Metal 280 (the shader may write this binding)
     n48eb_source embedded; uint32_t embedded_head, embedded_next;
 } N48PB;   // ms: the shader declares texture2d_ms here
@@ -133,7 +134,14 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 // ---------------------------------------------------------------------------------------------------------------
 // N48RenderPipelineState (10d/11e): SPIR-V from Resources/spvcache/<sha256(bitcodeData)>.spv -> VkPipeline variants.
 // ---------------------------------------------------------------------------------------------------------------
+// Read once per pipeline. `plain`: an ordinary vertex + fragment pipeline (no mesh, tessellation, ray tracing, argument buffers, resource heap,
+// framebuffer fetch or borrowed layout, and not a stand-in that a hot swap replaces).
+typedef struct {
+    _Atomic int ready; BOOL plain; const N48PB *pb[2];
+    uint64_t stage[2];   // n48_setcache.h: a number for each stage's set layout, never given out twice
+} N48PsoInfo;
 @interface N48RenderPipelineState : _MTLRenderPipelineState {
+    N48PsoInfo _info;
     N48GLDrawInfo _glDrawInfo;
     N48GLPacked _glPacked;
     BOOL _gl92, _gl92LogicOn, _gl92WriteOff, _gl92AlphaOne; NSUInteger _gl92Logic; VkSampleMask _gl92Mask;
@@ -163,6 +171,7 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 - (uint32_t)n48DSKey:(const void *)dsinfo;   // N48DSInfo *, NULL = the default state (Always, no write, no stencil)
 - (BOOL)n48GL92;
 - (const N48GLDrawInfo *)n48GLDrawInfo;
+- (const N48PsoInfo *)n48Info;
 - (void)n48Pack:(const uint32_t *)delta original:(VkPipeline)pipe topo:(VkPrimitiveTopology)topo cull:(VkCullModeFlags)cull front:(VkFrontFace)front ds:(uint32_t)dk;
 - (BOOL)n48HasDS; - (BOOL)n48HasDepth; - (BOOL)n48HasStencil; - (VkFormat)n48DSVk; - (unsigned)n48SampleCount;
 - (BOOL)n48NoRaster;

@@ -137,6 +137,7 @@
 - (BOOL)n48RingBytes:(const void *)p length:(NSUInteger)n slot:(N48BufSlot *)slot;
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l;
 - (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm;
+- (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm moving:(BOOL)mv;   // mv: a moving slot is written from the start of its buffer when n48sc_moves says so
 - (void)n48WB210Flush;
 - (NSUInteger)n48WB210Count;   // misaligned compute bindings waiting for their write-back (0 in the usual case)
 @end
@@ -278,6 +279,8 @@ typedef struct {
     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
     BOOL _tmOn; uint64_t _tmSkipped, _tmVisited; __unsafe_unretained N48Texture *_tmDummy;   // n48_texmemo.h: 0 = vertex, 1 = fragment stage
     n48tm_ent _tm[2][N48TM_SLOTS];
+    BOOL _ksOn; uint64_t _ksFound, _ksBuilt, _ksOther;   // n48_setcache.h
+    const N48PsoInfo *_pi; __unsafe_unretained N48RenderPipelineState *_piFor;
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder

@@ -227,6 +227,19 @@ N48_SHARED void n48_fb_evict_tex(uint64_t uid);
 N48_SHARED void n48_fb_drain(void);
 N48_SHARED void n48_fence_timeout(uint64_t s);
 N48_SHARED BOOL n48_dp_give(VkDescriptorPool dp);
+// n48_setcache.h: descriptor sets kept across command buffers. X-Plane only (n48sc_app); /private/tmp/n48m-nosetcache at device creation switches it off.
+struct N48KS_s {
+    BOOL on;             // Fixed at device creation: the pipelines are made with moving buffer slots
+    _Atomic int dead;    // A command buffer timed out, so no pool of the cache may be handed out again: the cache stays off
+    pthread_mutex_t mu; n48sc c;
+    _Atomic uint64_t found, built, other, turns, poolsMade, poolsHeld;
+};
+N48_SHARED extern struct N48KS_s N48KS;
+N48_SHARED void n48ks_latch(void);
+N48_SHARED VkDescriptorPool n48_set_pool(VkResult *r);   // A pool of the one shape every command buffer and the cache use (they share the free list)
+N48_SHARED VkDescriptorSet n48ks_find(const n48sc_key *k);
+N48_SHARED VkDescriptorSet n48ks_new(VkDescriptorSetLayout l, uint64_t *gen);
+N48_SHARED void n48ks_keep(const n48sc_key *k, uint64_t gen, VkDescriptorSet s);
 N48_SHARED void n48_dp_created(void);
 N48_SHARED VkDescriptorPool n48_dp_take(void);
 

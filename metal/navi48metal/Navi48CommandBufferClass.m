@@ -1023,17 +1023,10 @@ void n48_tq_drain(void) {
 - (VkDescriptorSet)n48AllocSet:(VkDescriptorSetLayout)l {
     for (int attempt = 0; attempt < 2; attempt++) {
         if (!_pool) {
-            VkDescriptorPoolSize sz[10] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024 }, { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 256 }, { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024 },
-                                           { VK_DESCRIPTOR_TYPE_SAMPLER, 512 }, { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256 }, { VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 256 }, { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 } };
-            VkDescriptorPoolCreateInfo pc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 256, .poolSizeCount = n48rt_enabled ? 7 : 6, .pPoolSizes = sz };
-            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,256};   // Texture buffers for every application
-            if (!n48_is_ws()) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,256};
-            // Pools can be recycled across command buffers, including ones created before GL initialises.
-            if (N48DO.glDynamic) sz[pc.poolSizeCount++] = (VkDescriptorPoolSize){VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,256};
             VkDescriptorPool reuse_ = n48_dp_take();   // P1: a fence-cleared, reset pool of an earlier command buffer (VK_NULL_HANDLE when OFF)
             if (reuse_) _pool = reuse_;
             else {
-            VkResult r = vkCreateDescriptorPool(N48R.dev, &pc, NULL, &_pool);
+            VkResult r = VK_SUCCESS; _pool = n48_set_pool(&r);
             if (r != VK_SUCCESS) { _pool = VK_NULL_HANDLE; [self n48Fail:[NSString stringWithFormat:@"vkCreateDescriptorPool = %d", r]]; return VK_NULL_HANDLE; }
             n48_dp_created();
             }
@@ -1100,7 +1093,8 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
     static _Atomic int told; if (atomic_fetch_add(&told, 1) < 6) N48LOG("Metal 210: %lu misaligned compute buffer binding(s) written back after the dispatch", (unsigned long)_wb210.count);
     [_wb210 removeAllObjects];
 }
-- (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm {
+- (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm { return [self n48FillSet:set bindings:pb count:n state:st stage:nm moving:NO]; }
+- (BOOL)n48FillSet:(VkDescriptorSet)set bindings:(const N48PB *)pb count:(uint32_t)n state:(const N48StageState *)st stage:(const char *)nm moving:(BOOL)mv {
     if (!strcmp(nm, "compute")) [_wb210 removeAllObjects];   // Only this dispatch's copies are written back
     if (!n48_rt_fill(self,set,pb,n,st)) return NO; // M72
     enum { MAXW = 96, MAXI = 640 };
@@ -1169,6 +1163,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 }
                 [self n48Retain:b];
                 VkDeviceSize range = VK_WHOLE_SIZE;
+                if (mv && p->moving && n48sc_moves(off, [b length], align, N48R.lim.maxStorageBufferRange)) off = 0;   // n48_setcache.h: the bind gives the offset
                 if (p->dynamicRange) {
                     // A nonzero dynamic offset requires an explicit range entirely inside the buffer.
                     NSUInteger len = [b length];
