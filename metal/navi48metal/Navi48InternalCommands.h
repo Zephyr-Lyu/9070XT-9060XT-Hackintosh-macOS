@@ -268,6 +268,8 @@ typedef struct {
     N48RenderPipelineState *_pso; N48StageState _sv, _sf; MTLViewport _vp; MTLScissorRect _sr; float _blend[4]; MTLCullMode _cull; MTLWinding _wind;
     __unsafe_unretained id _devU;   // The device, kept without a reference: -[N48CommandQueue device] + the release at the end of n48PrepareDraw went through the
     // runtime's side table (the device has far more than 255 references: x86_64 keeps only 8 bits inline), ~7 % of Euro Truck Simulator 2's render thread. The device outlives every encoder.
+    BOOL _tmOn; uint64_t _tmSkipped, _tmVisited; __unsafe_unretained N48Texture *_tmDummy;   // n48_texmemo.h: 0 = vertex, 1 = fragment stage
+    n48tm_ent _tm[2][N48TM_SLOTS];
     n48dc_enc _dc; BOOL _dcOn;   // P5b: per-draw redundancy state (_dcOn = the n48m-drawopt switch as latched at device creation)
     n48occ *_occ; VkQueryPool _qp; uint32_t _qbase;   // build 18 (P2): this pass's occlusion bookkeeping (owned by the command buffer), its query pool and the first of its N48OCC_MAXQ reserved query indices
     BOOL _fbNoCache;   // The attachment views are not the textures' own (a Metal 4 layered pass made them and frees them with the command buffer): no framebuffer cache for this encoder

@@ -30,6 +30,7 @@ static BOOL n48_zero284_on(void) {
         // GL PointCoord is lowered per pipeline from isPointCoordLowerLeft (M94).
     }
     _dcOn = N48DO.on; if (_dcOn) n48dc_enc_init(&_dc);
+    _tmOn = _dcOn && N48DO.texMemo;
     VkImageView views[9]; uint32_t na = 0; _dsi = n48_dsinfo_default();
     VkImageLayout prevLay[9]; uint32_t nSaved = 0;
     // Layered rendering. A pass with renderTargetArrayLength > 1 attaches every attachment as a 2D-array view of that many layers (depth planes of a
@@ -560,6 +561,8 @@ N48_ENCODER_NOOPS
     if (([[t n48Base] n48IsIOS] || [t n48DispImgOnly]) && l == VK_IMAGE_LAYOUT_GENERAL) { [_cb n48IOWritten:t]; [_cb n48DispNote:t bits:N48DF_W_COMPUTE pso:nil]; }
     [self n48Need:t layout:l];
 }
+_Static_assert(__builtin_types_compatible_p(VkImageLayout, unsigned) && sizeof(VkImageLayout) == 4, "n48_texmemo.h reads a VkImageLayout through an unsigned pointer");
+_Static_assert(sizeof(((N48StageState *)0)->tex) / sizeof(void *) == N48TM_SLOTS, "one entry per texture slot");
 - (void)n48EachTex:(const N48PB *)pb n:(uint32_t)n state:(const N48StageState *)st dev:(id)dev {   // n48_each_tex, with the callback inlined
     for (uint32_t i = 0; i < n; i++) {
         if (pb[i].type == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE && pb[i].binding >= 32 && pb[i].binding < 160) {
@@ -577,6 +580,21 @@ N48_ENCODER_NOOPS
                         _glSample[stage] = t;
                         _glSampleLayout[stage] = layout;
                     }
+                    continue;
+                }
+                // n48_texmemo.h: the same visits in the same order, less those that would find the image in its layout and return.
+                if (_tmOn && !_gl92Draw && !pb[i].embedded.kind && ix < N48TM_SLOTS) {
+                    __unsafe_unretained N48Texture *u = st->tex[ix];
+                    if (!u) { if (!_tmDummy) _tmDummy = n48_dummy_texture(dev); u = _tmDummy; if (!u) continue; }   // the dummy is never freed
+                    n48tm_ent *e = &_tm[st == &_sf][ix];
+                    const void *key = (__bridge const void *)u;
+                    if (n48tm_current(e, key)) { _tmSkipped++; continue; }
+                    if (!n48tm_known(e, key)) {
+                        VkImageLayout want = VK_IMAGE_LAYOUT_UNDEFINED; const VkImageLayout *live = [u n48PlainSampleLayout:&want];
+                        n48tm_note(e, key, live, want, (uint64_t)(uintptr_t)[u vkView]);
+                    }
+                    _tmVisited++;
+                    [self n48NeedTex:u layout:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL];
                     continue;
                 }
                 N48Texture *t = pb[i].embedded.kind ? n48eb_object(st, &pb[i], k) : (ix < 128 ? st->tex[ix] : nil);
@@ -674,11 +692,22 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
                 n48dc_psig_push(&sig,(uint64_t)(uintptr_t)[t n48GLBufferView]); }
             break;
         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            if (_tmOn && !_gl92Draw && !p->embedded.kind) {   // The same words, without a reference and a message per texture (n48_texmemo.h: the view is fixed at creation)
+                for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 32 + k; __unsafe_unretained N48Texture *u = (p->binding >= 32 && ix < N48TM_SLOTS) ? st->tex[ix] : nil;
+                    const void *key = (__bridge const void *)u; const n48tm_ent *e = u ? &_tm[idx][ix] : NULL;
+                    n48dc_psig_push(&sig, (uint64_t)(uintptr_t)key); n48dc_psig_push(&sig, !u ? 0 : n48tm_known(e, key) ? e->view : (uint64_t)(uintptr_t)[u vkView]); }
+                break;
+            }
             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 32 + k; N48Texture *t = p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= 32 && ix < 128) ? st->tex[ix] : nil);
                 n48dc_psig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_psig_push(&sig, t ? (uint64_t)(uintptr_t)[t vkView] : 0); }
             break;
         case VK_DESCRIPTOR_TYPE_SAMPLER:
             n48dc_psig_push(&sig, (uint64_t)(uintptr_t)p->stat);
+            if (_tmOn && !_gl92Draw && !p->embedded.kind) {
+                for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 160 + k; __unsafe_unretained N48SamplerState *u = (p->binding >= 160 && ix < 16) ? st->smp[ix] : nil;
+                    n48dc_psig_push(&sig, u ? (uint64_t)(uintptr_t)[u vkSampler] : 0); }
+                break;
+            }
             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - 160 + k; N48SamplerState *sm = p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= 160 && ix < 16) ? st->smp[ix] : nil);
                 n48dc_psig_push(&sig, sm ? (uint64_t)(uintptr_t)[sm vkSampler] : 0); }
             break;
@@ -1059,6 +1088,7 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
     if (!_begun && ![_cb n48Error]) [self n48BeginPass];   // a clear-only encoder still has to run its load action
     _ended = YES;
     if (_dcOn) {   // P5b: fold this encoder's counters into the device totals
+        if (_tmOn) { atomic_fetch_add_explicit(&N48DO.texSkipped, _tmSkipped, memory_order_relaxed); atomic_fetch_add_explicit(&N48DO.texVisited, _tmVisited, memory_order_relaxed); }
         atomic_fetch_add(&N48DO.draws, _dc.draws); atomic_fetch_add(&N48DO.setsReused, _dc.setsReused); atomic_fetch_add(&N48DO.setsAlloc, _dc.setsAllocated);
         uint64_t rebinds = _dc.st[0].offsetRebinds + _dc.st[1].offsetRebinds;
         if (rebinds) atomic_fetch_add(&N48DO.offsetRebinds, rebinds);

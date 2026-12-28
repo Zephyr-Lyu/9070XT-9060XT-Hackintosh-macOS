@@ -718,6 +718,13 @@ N48_DNR(N48Texture)
     if (!_img || _ios || _hostBuf || _disp || _hpHeap) return VK_IMAGE_LAYOUT_UNDEFINED;
     return n48_m3_sample_layout(self);
 }
+- (const VkImageLayout *)n48PlainSampleLayout:(VkImageLayout *)want {   // n48_texmemo.h. Every field read here is set at creation
+    if (_ios || _hostBuf || _disp || _hpHeap) return NULL;
+    if (_root) return [_root n48PlainSampleLayout:want];
+    const VkImageLayout l = [self n48GLCacheableLayout];
+    if (l == VK_IMAGE_LAYOUT_UNDEFINED) return NULL;
+    *want = l; return &_layout;
+}
 - (N48Buffer *)n48HostBuf { return _root ? [_root n48HostBuf] : _hostBuf; }   // host-backed: IOSurface memory or a buffer's memory
 - (NSUInteger)n48IOSOffset { return _root ? [_root n48IOSOffset] : (_hostBuf ? _hoff : _ioff); }
 - (IOSurfaceRef)n48UCSurface { return _root ? [_root n48UCSurface] : _ios; }
