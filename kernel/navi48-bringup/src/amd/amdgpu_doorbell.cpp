@@ -59,6 +59,9 @@ kern_return_t doorbell_init(DeviceContext &dev, DoorbellState &db) {
              db.index.mes_aggregated[0], db.index.mes_aggregated[1],
              db.index.mes_aggregated[2], db.index.mes_aggregated[3],
              db.index.mes_aggregated[4]);
+    INIT_LOG("doorbell_init: our rings ring at dword gfx %#x, compute %#x, mes %#x (%s)", db.index.cp_dw(db.index.gfx_ring0),
+             db.index.cp_dw(db.index.mec_ring[0]), db.index.cp_dw(db.index.mes_ring0),
+             db.index.aligned && !db.index.legacy_map ? "8-byte aligned, as in Linux" : "the layout before 0.1.217");
     return kIOReturnSuccess;
 }
 

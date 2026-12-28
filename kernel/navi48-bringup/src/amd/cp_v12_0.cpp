@@ -2223,7 +2223,7 @@ cp_set_doorbell_range(const DeviceContext &dev, const CPContext &cp,
     // multiplier: × 8 (byte offset). Same formula for the MEC.
     cp_wreg_logged(dev, "CP_RB_DOORBELL_RANGE_LOWER",
                    CP_REG(dev, CP_RB_DOORBELL_RANGE_LOWER),
-                   (cp.doorbell_index * 2u) << 2);
+                   (dev.doorbell.index.gfx_ring0 * 2u) << 2);
     cp_wreg_logged(dev, "CP_RB_DOORBELL_RANGE_UPPER",
                    CP_REG(dev, CP_RB_DOORBELL_RANGE_UPPER),
                    (dev.doorbell.index.gfx_userqueue_end * 2u) << 2);
@@ -2238,7 +2238,7 @@ cp_set_doorbell_range(const DeviceContext &dev, const CPContext &cp,
                    (mec_last_doorbell  * 2u) << 2);
 
     CP_LOG("doorbell ranges: GFX=[%#x..%#x] MEC=[%#x..%#x]",
-           cp.doorbell_index, dev.doorbell.index.gfx_userqueue_end,
+           dev.doorbell.index.gfx_ring0, dev.doorbell.index.gfx_userqueue_end,
            mec_first_doorbell, mec_last_doorbell);
     return kIOReturnSuccess;
 }
@@ -2599,9 +2599,7 @@ cp_init_full(DeviceContext &dev, GMCContext &gmc, CPContext &cp,
     if (r != kIOReturnSuccess) return r;
 
     // Pin doorbell index for the GFX ring from the doorbell_index map.
-    // gfx_ring0 = 0 for RDNA4 (gfx1201). Real driver would allocate
-    // from a doorbell ID pool.
-    cp.doorbell_index = dev.doorbell.index.gfx_ring0;
+    cp.doorbell_index = dev.doorbell.index.cp_dw(dev.doorbell.index.gfx_ring0);
     CP_LOG("cp_init_full: doorbell_index=%u (bar2=%p size=%llu)",
            cp.doorbell_index, dev.bar2,
            (unsigned long long)dev.bar2Size);
@@ -2788,7 +2786,7 @@ cp_compute_queue_alloc(DeviceContext &dev, GMCContext &gmc, ComputeQueue &cq,
 
     // One of the compute doorbells. These sit inside CP_MEC_DOORBELL_RANGE,
     // which cp_set_doorbell_range programmed as [kiq .. userqueue_end].
-    cq.doorbell_index = dev.doorbell.index.mec_ring[queue & 7];
+    cq.doorbell_index = dev.doorbell.index.cp_dw(dev.doorbell.index.mec_ring[queue & 7]);
     cq.wptr = 0;
     cq.fence_counter = 0;
     cq.inited = true;

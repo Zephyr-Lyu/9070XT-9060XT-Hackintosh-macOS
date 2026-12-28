@@ -112,6 +112,7 @@
 #include "n48_boost_pure.h"   // 0.0.988
 #include "card_profile.h"     // Amdgpu::tester_desktop()
 
+
 namespace amdgpu {
 
 //------------------------------------------------------------------
@@ -216,9 +217,8 @@ mes_alloc_storage(DeviceContext &dev, GMCContext &gmc, MESInstance &inst)
     inst.ring_wptr_gpu_addr = inst.wb_bus + 0x40;
     inst.ring_size_dwords   = kMES_RING_SIZE / 4;
     // Doorbell index: Sched pipe gets slot from doorbell_index map.
-    // MES ring0 doorbell offset (BAR2 DWORD offset) — matches
-    // doorbell.index.mes_ring0 = 0x20 in the ASIC-specific map.
-    inst.doorbell_index = dev.doorbell.index.mes_ring0;
+    // MES ring0 doorbell offset (BAR2 DWORD offset).
+    inst.doorbell_index = dev.doorbell.index.cp_dw(dev.doorbell.index.mes_ring0);
 
     inst.inited = true;
     MES_LOG("storage: EOP %#llx, MQD %#llx, ring %#llx, cmd %#llx",
@@ -1896,6 +1896,8 @@ static const DeviceContext *gPokeDev = nullptr;
 static MESContext *gPokeMes = nullptr;
 static volatile uint32_t gPokeOn = 0;
 static uint32_t gPokeFailRow = 0;
+static bool gDbNoteSaid = false;      // the tick's thread only
+static uint32_t gDbNote = 0;
 static uint64_t gPokeTicks = 0, gPokeSent = 0, gPokeFailed = 0;
 
 // 901: what the tick has seen (plain counters: one thread writes them).
@@ -2102,6 +2104,13 @@ static void idle_poke_tick(thread_call_param_t, thread_call_param_t)
             n48idledet::print(gIdleDetail, snprintf, [&](const char *t) { MES_LOG("idle-detail [cpf80, %u samples, all/any]:%s", gIdleDetail.n, t); });
         }
         n48idledet::clear(gIdleDetail);
+        {   // issue #37, reads only: a doorbell nobody owns was rung (n48_dbalign_pure.h). Said once per boot when there is none, and whenever the note changes
+            const uint32_t bank = RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 1, n48dbal::kRegUnmappedBank0)), note = RREG32(dev, SOC15_REG_OFFSET_BIDX(dev, IPBlock::GC, 1, n48dbal::kRegUnmappedQueue0));
+            if (!gDbNoteSaid || note != gDbNote) {
+                gDbNoteSaid = true; gDbNote = note;
+                MES_LOG("doorbell layout: %s; notes for doorbells nobody owns: BANK0 %#x QUEUE0 %#x%s", dev.doorbell.index.aligned ? "aligned" : "as before 0.1.217 (NVRAM navi48-dbalign=2)", bank, note, note == 0u ? " (none)" : "");
+            }
+        }
         if (__atomic_load_n(&gKickOn, __ATOMIC_ACQUIRE))      // 902: totals since the boot (subtract the line before for an interval)
             MES_LOG("idle poke kicks: %llu interrupts, %llu looks: idle %llu, poked %llu, still working %llu",
                     (unsigned long long)gKickAsked, (unsigned long long)gKickRuns, (unsigned long long)gKickIdle, (unsigned long long)gKickPoked, (unsigned long long)gKickGaveUp);

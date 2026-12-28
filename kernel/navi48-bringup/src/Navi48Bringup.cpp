@@ -1482,6 +1482,7 @@ static uint32_t gGfxCgSwitch = 0;
 uint32_t gNavi48SurfAlignSwitch = 0;
 // 891: NVRAM navi48-gfxmax as latched at the start of start() (0 = not read, 1 = off, 2 = on): the boot's GFX 200 MHz maximum is waived.
 static uint32_t gGfxMaxSwitch = 0;
+static uint32_t gDbAlign = 0;      // 0.1.217 (issue #37), n48_dbalign_pure.h: 0 = not read yet, 1 = the layout before 0.1.217 (NVRAM navi48-dbalign=2), 2 = aligned doorbells
 namespace { size_t nb_nvram_text(const char *name, char *out, size_t cap); }   // 895: defined with nb_nvram_read in the unnamed namespace below. (895 first shipped with a file-scope "static" declaration here: a DIFFERENT function that was never defined -> an undefined symbol, and OpenCore refused to inject the kext.)
 
 void n48_bootcap_normal_boot(Navi48Bringup *drv);      // Below, beside the other boot-capture code
@@ -1520,6 +1521,7 @@ void Navi48Bringup::runStages(uint32_t target) {
 	uint32_t legacyDb = 0;
 	ctx.doorbellLegacy = PE_parse_boot_argn("navi48-doorbell-legacy", &legacyDb, sizeof(legacyDb)) && legacyDb != 0;
 	dev.doorbell.index.legacy_map = ctx.doorbellLegacy;
+	dev.doorbell.index.aligned = gDbAlign != 1u;   // 0.1.217 (issue #37); latched once, so a wake keeps the layout of the boot
 	//: move our GART bump region to the top of the aperture so it stops
 	// contending with Apple's page 0 (its completion frame). MUST be set before
 	// the ladder reaches GMCInit, which is where gmc_mc_init reads it. Off by
@@ -2358,6 +2360,7 @@ bool Navi48Bringup::start(IOService *provider) {
 			gNavi48SurfAlignSwitch = ::navi48_nvram_u32("navi48-surfalign") == 1u ? 2u : 1u;
 			// 891: ... and the GFX clock switch (one boot per arming): told to the SMU setup before the ladder runs
 			gGfxMaxSwitch = ::navi48_nvram_u32("navi48-gfxmax") == 1u ? 2u : 1u;
+			if (gDbAlign == 0u) gDbAlign = n48dbal::aligned_by_nvram(::navi48_nvram_u32("navi48-dbalign")) ? 2u : 1u;      // 0.1.217 (issue #37): chosen once per boot, before the first doorbell is placed
 			amdgpu::smu_boot_clamp_waive(gGfxMaxSwitch == 2u);
 			// 906: ... and the GFX soft minimum (one boot per arming; only together with the waived maximum)
 			amdgpu::smu_boot_gfx_min(gGfxMaxSwitch == 2u ? n48idlex::gfx_min_mhz(::navi48_nvram_u32("navi48-gfxmin")) : 0u);

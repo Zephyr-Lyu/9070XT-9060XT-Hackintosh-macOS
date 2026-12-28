@@ -13,7 +13,7 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-238 names: 21 settings, 26 named in the notes, 191 for development.
+239 names: 21 settings, 26 named in the notes, 192 for development.
 
 ## Settings (21): explained in [SETTINGS.md](SETTINGS.md)
 
@@ -72,7 +72,7 @@ for development: those names are not settings, and a name can go when the experi
 | `rdna4-hwcur2` | NVRAM |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 | `rdna4-vrr` | NVRAM + boot-arg |  | `framebuffer/rdna4fb/src/framebuffer.cpp` |  |
 
-## Development (191): no user document
+## Development (192): no user document
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
@@ -96,6 +96,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-dal-uclkpstate` | boot-arg |  | `kernel/navi48-bringup/src/amd/smu_early_dal.inc` |  |
 | `navi48-dal-wmtable` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/smu_early_dal.inc` | installer/defaults |
 | `navi48-dalsmc` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/amd/smu_dal.cpp` | installer/defaults, mesa/new-files |
+| `navi48-dbalign` | NVRAM |  | `kernel/navi48-bringup/src/Navi48Bringup.cpp` |  |
 | `navi48-disp2` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` | installer/defaults, services/navi48 |
 | `navi48-display-pairing` | boot-arg |  | `kernel/navi48-bringup/src/apple/Navi48AccelPeer.cpp` |  |
 | `navi48-dmubcmd` | boot-arg | 1 | `kernel/navi48-bringup/src/amd/n48_bootarg_defaults.h`, `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` | installer/defaults, services/navi48 |

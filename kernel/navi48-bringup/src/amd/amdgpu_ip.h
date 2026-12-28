@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "n48_dbalign_pure.h"
 #include <stdint.h>
 
 namespace amdgpu {
@@ -739,9 +740,12 @@ constexpr uint32_t kPSPKMRingBufSize = 16384;
 // Doorbell index map. Values are the units each consumer expects, which is
 // NOT uniform in upstream amdgpu and must not be "tidied":
 //
-//   * CP (KIQ / MEC / MES / GFX) and the CP_*_DOORBELL_RANGE registers use
-//     these numbers as DWORD indices directly (gfx_v12_0.c:2957-2966,
-//     ring->doorbell_index = adev->doorbell_index.gfx_ring0).
+//   * CP (KIQ / MEC / MES / GFX): QWORD numbers. Linux: ring->doorbell_index =
+//     adev->doorbell_index.gfx_ring0 << 1 (gfx_v12_0.c, mes_v12_0.c), and the
+//     CP_*_DOORBELL_RANGE registers get (number * 2) << 2, a byte offset. Up to
+//     0.1.216 this driver took the number for the DWORD index of its own rings,
+//     4 bytes off an 8-byte boundary (n48_dbalign_pure.h, issue #37); cp_dw()
+//     gives either, `aligned` chooses.
 //   * SDMA shifts left by one first: sdma_v7_0.c:1325 assigns
 //     ring->doorbell_index = adev->doorbell_index.sdma_engine[i] << 1,
 //     so sdma_engine[0] = 0x100 means DWORD 0x200 in the BAR2 aperture.
@@ -781,6 +785,8 @@ struct DoorbellIndex {
     // The pre-0.0.18 ad-hoc map, kept so navi48-doorbell-legacy=1 can A/B a
     // regression against the build that first passed stages 16 and 17.
     bool     legacy_map          = false;
+    bool     aligned             = false;   // 0.1.217: the kernel's CP rings at number * 2, as Linux has them (Navi48Bringup.cpp sets it)
+    uint32_t cp_dw(uint32_t number) const { return n48dbal::cp_dw(aligned && !legacy_map, number); }
 };
 
 // Doorbell state — mirrors upstream amdgpu_doorbell.

@@ -1018,6 +1018,7 @@ bool navi48_doorbell_dword_ptr(uint32_t index, void **ptrOut, uint64_t *byteOffO
 		index == ix.mes_ring0 || index == ix.mes_ring1 || index == ix.ih ||
 		index == ix.kiq || index == ix.hiq || index == ix.diq ||
 		(index >= ix.mec_ring[0] && index <= ix.mec_ring[7]) ||
+		(ix.aligned && !ix.legacy_map && n48dbal::owns(index, ix.kiq, ix.mes_ring1)) ||   // not the graphics ring's: gfxmap hands that one out on purpose
 		(index >= ix.mes_aggregated[0] && index <= ix.mes_aggregated[4] + 1) ||
 		(index >= (ix.sdma_engine[0] << 1));
 	if (reserved) {

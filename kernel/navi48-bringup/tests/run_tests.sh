@@ -57,6 +57,7 @@ TESTS=(
   "tests/dp2_i2c_test.cpp|src/dcn/navi48_aux_owner_policy.cpp"
   "tests/idlex_test.cpp|"
   "tests/idle_detail_test.cpp|"
+  "tests/dbalign_test.cpp|"
   "tests/kcprofile_test.cpp|"
   "tests/n44_sensors_test.cpp|"
   "tests/park_test.cpp|"
