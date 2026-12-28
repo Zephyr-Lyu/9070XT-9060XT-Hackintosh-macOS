@@ -125,3 +125,12 @@ açmak: `sudo nvram navi48-s3=2`. RX 9060 XT: uyku 0.1.0'dan beri çalışıyor 
 **Gerçek uyku, yazıldığı monitörü ister** (ana ekran olarak 3840 x 2160 başvuru monitörü). Başka bir ana monitörde sürücü uykudan
 sonra ekranı yeniden yakamıyor; bu yüzden rc6z'den itibaren orada Mac'i uyutmuyor: Elma menüsü > Uyku ekranları kapatır, Mac uyanık
 kalır, bir tuş ya da fare görüntüyü geri getirir (rc6z'den önce: uyanınca kara ekran). 0.1.0'dan beri `sudo nvram navi48-s3foreign=1` orada da gerçek uykuya izin verir (DisplayPort ana monitör, HBR2 x 4).
+
+**4. Bir uygulama açılır açılmaz kapanıyor ya da Mac'te Metal / OpenGL olmadığını söylüyorsa klasörü aranmamıştır.** Sürücü GPU'yu yalnızca
+bulduğu uygulamalara verir: Uygulamalar, Masaüstü, İndirilenler, Steam oyunları, X-Plane'in kendi klasörü ve diğer disklerin en üst klasörü.
+Başka bir klasörün içindeki uygulama reddedilir; OpenGL ya da Metal isteyen bir uygulama daha açılırken çökebilir (klasörü aranmadan önce X-Plane 12 böyleydi).
+**Çözüm: uygulamayı süreç adıyla (Etkinlik Monitörü'nde göründüğü gibi) ekleyin, yaklaşık 30 saniye bekleyip yeniden açın.** Yeniden başlatma gerekmez, kayıt güncellemelerden sonra da kalır.
+
+```bash
+sudo /usr/local/navi48/python/bin/python3 -I -B /usr/local/navi48/apps/apps2.py --allow "X-Plane"
+```
