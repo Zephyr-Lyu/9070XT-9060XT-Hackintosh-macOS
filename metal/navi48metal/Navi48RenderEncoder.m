@@ -685,7 +685,7 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
             BOOL inp = p->type == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
             for (uint32_t k = 0; k < p->count; k++) { uint32_t ix = p->binding - (inp ? 192 : 480) + k; N48Texture *t = !inp && p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= (inp ? 192u : 480u) && ix < (inp ? 8u : 128u)) ? (inp ? st->att[ix] : st->tex[ix]) : nil);
-                n48dc_psig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_psig_push(&sig, t ? (uint64_t)(uintptr_t)[t n48AttViewLevel:0] : 0); }
+                n48dc_psig_push(&sig, (uint64_t)(uintptr_t)(__bridge void *)t); n48dc_psig_push(&sig, t ? (uint64_t)(uintptr_t)(inp ? [t n48AttViewLevel:0] : [t n48StorageView]) : 0); }
             break; }
         default: sig.over = 1; break;   // unsupported type: let n48FillSet refuse it as before
         }

@@ -985,6 +985,8 @@ struct N48DO_s N48DO = { .mu = PTHREAD_MUTEX_INITIALIZER };
 _Atomic int n48_dw_logged;   // P5b: how many "scanout: display write" lines n48s_disp_account has printed (it prints the pipeline-name list of the first 20 only)
 static void n48_drawopt_latch(void) {
     static int done; if (done) return; done = 1;
+    N48DO.layerWrite = !n48_is_ws() && access("/private/tmp/n48m-nolayerwrite", F_OK) != 0;
+    if (!N48DO.layerWrite && !n48_is_ws()) N48LOG("T1 layerwrite: OFF (/private/tmp/n48m-nolayerwrite): a shader writes only the first layer of a cube / array texture");
     N48DO.on = access(N48_DRAWOPT_FILE, F_OK) == 0 || access(N48_DRAWOPT_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-drawopt-off disables
     if (N48DO.on) { N48DO.rp = (n48dc_rpcache *)calloc(1, sizeof *N48DO.rp); if (!N48DO.rp) N48DO.on = NO; }
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
@@ -1036,6 +1038,8 @@ static void n48_drawopt_report(unsigned tick) {
             N48LOG("T1 GL batch: fixups %llu, avoided dispatches %llu, combined binds %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.indexBatched), (unsigned long long)atomic_load(&N48DO.indexSaved),
                    (unsigned long long)atomic_load(&N48DO.combinedBinds), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.layerViews))
+            N48LOG("T1 layerwrite: views of every layer of a cube / array texture %llu [%s pid %d, cumulative]", (unsigned long long)atomic_load(&N48DO.layerViews), getprogname(), (int)getpid());
         if (atomic_load(&N48DO.glBlitMisses))
             N48LOG("T1 GL blit: hits %llu / misses %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.glBlitHits), (unsigned long long)atomic_load(&N48DO.glBlitMisses), getprogname(), (int)getpid());

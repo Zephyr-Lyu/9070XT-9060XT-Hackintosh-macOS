@@ -240,6 +240,7 @@ N48_SHARED VkDescriptorPool n48_dp_take(void);
 #define N48_DRAWOPT_FILE "/private/tmp/n48m-drawopt"
 // ---- defined in Navi48CoreDevice.m
 struct N48DO_s {
+    BOOL layerWrite; _Atomic uint64_t layerViews;   // -[N48Texture n48StorageView]
     BOOL on, glDynamic, glBlit, glCompute, glBindings, glIndexGuard, glIndexFast, glDrawFast;
     BOOL glIndexBatch, glRefs, glRecord;
     BOOL glStage, glPacked, glBorrow, glPreprocess;

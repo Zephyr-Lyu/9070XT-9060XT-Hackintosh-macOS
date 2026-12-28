@@ -145,7 +145,7 @@ static void n48ch_scan_dispatch(N48ComputePipelineState *pso, const N48StageStat
                 N48Texture *t = p->embedded.kind ? n48eb_object(st, p, k) : ((p->binding >= 480 && ix < 128) ? st->tex[ix] : nil);
                 if (!t) sc->sigOver = YES;   // Metal 232 stand-in picks another bound storage texture dynamically
                 n48ch_sig(sc, (uint64_t)(uintptr_t)(__bridge void *)t);
-                n48ch_sig(sc, t ? (uint64_t)(uintptr_t)[t n48AttViewLevel:0] : 0); n48ch_sig(sc, (uint64_t)VK_IMAGE_LAYOUT_GENERAL);
+                n48ch_sig(sc, t ? (uint64_t)(uintptr_t)[t n48StorageView] : 0); n48ch_sig(sc, (uint64_t)VK_IMAGE_LAYOUT_GENERAL);
                 if (t) n48ch_acc_add(&sc->acc, n48ch_tex_key(t), true);   // n48_each_tex: GENERAL = the shader may write it
             }
             break;

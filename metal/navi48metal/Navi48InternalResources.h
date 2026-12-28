@@ -217,6 +217,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (NSUInteger)n48Samples;
 - (unsigned)n48CopyAspect;   // the aspect of a buffer<->image copy (0 = refuse: a combined depth/stencil format)
 - (VkImageView)n48AttViewLevel:(uint32_t)lv;
+- (VkImageView)n48StorageView;   // What a shader writes through: level 0 of this texture (or view), every layer of a cube / cube array / 2D array
 - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly count:(uint32_t)n;   // N layers (or depth planes of a 3D render target) as one attachment view; NULL = not possible
 - (BOOL)n48Rt3D;
 - (VkImageView)n48AttViewLevel:(uint32_t)lv layer:(uint32_t)ly;   // bundle 9: cube / 2D array render targets and attachments are per-layer 2D views
