@@ -161,6 +161,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-nosubmitwait` | **metal/navi48metal**: `metal/navi48metal/Navi48CommandBufferClass.m` |
 | `/private/tmp/n48m-nosysprofquirk` | **metal/navi48metal**: `metal/navi48metal/Navi48Core.m` |
 | `/private/tmp/n48m-notensor266` | **metal/navi48metal** **translator/metal2vulkan**: `metal/navi48metal/n48_m4tensor104.inc`, `translator/metal2vulkan/src/tensor266.rs` |
+| `/private/tmp/n48m-notexmemo` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/test-texmemo.c` |
 | `/private/tmp/n48m-notg195` | **metal/navi48metal**: `metal/navi48metal/Navi48ComputeBlit.m` |
 | `/private/tmp/n48m-notg209` | **metal/navi48metal**: `metal/navi48metal/Navi48RenderEncoder.m` |
 | `/private/tmp/n48m-notgcache215` | **metal/navi48metal**: `metal/navi48metal/n48_m4tg104.inc` |

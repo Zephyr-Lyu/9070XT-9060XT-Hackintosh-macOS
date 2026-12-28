@@ -990,6 +990,8 @@ static void n48_drawopt_latch(void) {
     N48DO.on = access(N48_DRAWOPT_FILE, F_OK) == 0 || access(N48_DRAWOPT_FILE "-off", F_OK) != 0;   //: DEFAULT ON; /private/tmp/n48m-drawopt-off disables
     if (N48DO.on) { N48DO.rp = (n48dc_rpcache *)calloc(1, sizeof *N48DO.rp); if (!N48DO.rp) N48DO.on = NO; }
     if (!N48DO.on) { N48LOG("T1 drawopt: OFF (no %s at device creation; latched for the life of this process)", N48_DRAWOPT_FILE); return; }
+    N48DO.texMemo = !n48_is_ws() && access("/private/tmp/n48m-notexmemo", F_OK) != 0;
+    if (N48DO.texMemo) N48LOG("T1 texmemo: ON (latched at device creation): a draw skips the visit of a plain texture that is already in its layout; /private/tmp/n48m-notexmemo disables");
     N48DO.glDynamic = !n48_is_ws() && N48R.lim.maxDescriptorSetStorageBuffersDynamic && access("/private/tmp/n48m-nogldynamic", F_OK) != 0;
     N48DO.glBlit = !n48_is_ws() && access("/private/tmp/n48m-noglblit", F_OK) != 0;
     N48DO.glCompute = !n48_is_ws() && access("/private/tmp/n48m-noglcompute", F_OK) != 0;
@@ -1043,6 +1045,9 @@ static void n48_drawopt_report(unsigned tick) {
         if (atomic_load(&N48DO.glBlitMisses))
             N48LOG("T1 GL blit: hits %llu / misses %llu [%s pid %d, cumulative]",
                    (unsigned long long)atomic_load(&N48DO.glBlitHits), (unsigned long long)atomic_load(&N48DO.glBlitMisses), getprogname(), (int)getpid());
+        if (atomic_load(&N48DO.texVisited))
+            N48LOG("T1 texmemo: texture visits skipped %llu / done %llu [%s pid %d, cumulative]",
+                   (unsigned long long)atomic_load(&N48DO.texSkipped), (unsigned long long)atomic_load(&N48DO.texVisited), getprogname(), (int)getpid());
         N48LOG("T1 drawopt: draws %llu, descriptor sets reused %llu / allocated %llu, pipeline binds skipped %llu / done %llu, pipelineForTopology cache hits %llu, render passes cached(hit) %llu / created %llu / uncached(cap) %llu, GL offset-only rebinds %llu [%s pid %d, cumulative]",
                (unsigned long long)d, (unsigned long long)sr, (unsigned long long)sa, (unsigned long long)ps, (unsigned long long)pb, (unsigned long long)pc, (unsigned long long)rh, (unsigned long long)rc, (unsigned long long)ru,
                (unsigned long long)atomic_load(&N48DO.offsetRebinds), getprogname(), (int)getpid());

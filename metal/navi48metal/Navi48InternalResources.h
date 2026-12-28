@@ -186,6 +186,7 @@ N48_SHARED void n48_add_protocols(Class c, const char **names, unsigned n, const
 - (void)n48AliasKey:(uint32_t *)sid off:(uint64_t *)off;   // build 16 (P1): the range this texture covers: (IOSurface id, plane offset), or (0, host address) for a buffer-backed texture
 - (BOOL)n48IsIOS;
 - (VkImageLayout)n48GLCacheableLayout;
+- (const VkImageLayout *)n48PlainSampleLayout:(VkImageLayout *)want;   // Where a plain texture's (or its root's) layout is kept, and the layout a sampled use needs; NULL = not plain
 - (N48Buffer *)n48HostBuf;   // The buffer a linear texture lies over (nil = none); a view answers for its root
 - (BOOL)n48IsDisp;
 - (VkBuffer)n48DispBuf;

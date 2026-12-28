@@ -244,6 +244,7 @@ struct N48DO_s {
     BOOL on, glDynamic, glBlit, glCompute, glBindings, glIndexGuard, glIndexFast, glDrawFast;
     BOOL glIndexBatch, glRefs, glRecord;
     BOOL glStage, glPacked, glBorrow, glPreprocess;
+    BOOL texMemo; _Atomic uint64_t texSkipped, texVisited;   // n48_texmemo.h
     PFN_vkCmdUpdateBuffer glUpload;
     PFN_vkCmdPushDescriptorSetKHR glPush;
     pthread_mutex_t mu; n48dc_rpcache *rp;
