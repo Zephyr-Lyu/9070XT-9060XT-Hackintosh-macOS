@@ -24,20 +24,21 @@ An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT
 
 ## 📦 Downloads
 
-**v1.0** · Multi-display fixes, DisplayPort wake and experimental HDMI updates.
+**v1.0.1** · The card rests at the desktop, a safer wake, Shadow of the Tomb Raider, X-Plane 12 and Apple Photos.
 
 | File | Purpose |
 |---|---|
-| 📥 [RDNA4-macOS-1.0.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-macOS-1.0.dmg) | **Driver installer** for a first install or update |
-| 🔐 [SHA256SUMS-1.0.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/SHA256SUMS-1.0.txt) | Verify the driver DMG before opening it |
-| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
+| 📥 [RDNA4-macOS-1.0.1.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-macOS-1.0.1.dmg) | **Driver installer** for a first install or update |
+| 🔐 [SHA256SUMS-1.0.1.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/SHA256SUMS-1.0.1.txt) | Verify the driver DMG before opening it |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-Control-1.18.5.dmg) | Optional · GPU monitoring and tuning |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/Adobe-AMD-Fix-1.2.dmg) | Optional · Adobe apps on Ryzen systems |
 
-[Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0)
+[Release notes](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0.1)
 
 <details>
 <summary>Release highlights and changes by GPU</summary>
 
+- **New in 1.0.1** — The graphics core rests at the desktop: on one RX 9070 XT the draw went from 108–122 W to 47–50 W (#37). The display clocks are set before the displays are lit after a wake, because the 4K main display had stayed black once. Shadow of the Tomb Raider has no black patches, X-Plane 12 is found and lit, Apple Photos draws on the card, and a busy Mac fails the start-up check less easily. The first two were run on RX 9070 XT cards only so far. [Full list](CHANGELOG.md#101)
 - **Overclocking page in RDNA4 Control** — Set the card's power limit (in percent or watts), highest GPU clock, highest VRAM clock (RX 9070 family) and a lower voltage, and see clocks, voltage, watts and temperatures on the same page. The driver takes nothing outside the card's own limits. The power limit applies at once; voltage, clocks and VRAM after a restart. If the Mac freezes or is forced off, the card starts at its stock values next time.
 - **Profiles that switch with the app** — Up to eight profiles, each with its own power limit, highest and lowest GPU clock and busy boost. A profile takes over when its app starts and ends with it. With a DisplayPort main monitor above 60 Hz this also works while a video plays, and the video goes on; at 60 Hz the change can wait for the video. RDNA4 Control must be running. The idea and the layout come from [LACT](https://github.com/ilya-zlobintsev/LACT) for Linux; the code is our own.
 - **Smart busy boost** — A third setting beside Off and Always: games and heavy programs keep the card at full clock, browsers and video do not. An update keeps your setting; choose Smart on the Overclocking page. It no longer needs a restart.
@@ -45,7 +46,7 @@ An open-source graphics driver for AMD Radeon RX 9070, RX 9070 XT and RX 9060 XT
 - **3D pages in the browser (fix of 26 December, Metal 312)** — WebGL games with a lit scene and one shadow map stayed black and slowed the whole desktop down. Fixed under the same version number: RDNA4 Install shows Metal 312 when your download has it.
 - **RDNA4 Control 1.18.5** — New window, a panel in the menu bar with the readings you choose, a Zero RPM switch, and Turkish, Japanese and Chinese texts beside English. Fan changes apply after a restart.
 - **Known issues** — Tested on one RX 9070 XT only, among others with Rise of the Tomb Raider and Euro Truck Simulator 2; not on an RX 9060 XT. If the driver cannot find a card's limits, the overclocking settings stay off there. Too low a voltage or too high a clock can freeze the Mac; it froze once in our tests, with -60 mV and a raised VRAM clock. Go in small steps. The screen can go black for a moment when HDR is turned on.
-- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-1.0.txt`, open `RDNA4-macOS-1.0.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
+- **Installation** — Keep a bootable EFI backup. Verify the downloads with `SHA256SUMS-1.0.1.txt`, open `RDNA4-macOS-1.0.1.dmg`, run RDNA4 Install and restart. If macOS asks, allow the system extensions in System Settings > Privacy & Security before you restart. The new pages need `RDNA4-Control-1.18.5.dmg`: drag the app into Applications and replace the old one. Adobe AMD Fix 1.2 is optional and unchanged.
 
 **The full list of what is new in 0.10.10 is in the [changelog](CHANGELOG.md#01010).** What came with 0.10.9 (OpenGL with far less work per draw, HDMI on XFX cards) and 0.10.8 (smooth windows, hardware video with one monitor, faster Vulkan games) is in the [changelog](CHANGELOG.md).
 

@@ -24,20 +24,21 @@ OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, R
 
 ## 📦 Sürüm dosyaları
 
-**v1.0** · Çoklu ekran düzeltmeleri, DisplayPort uyanışı ve deneysel HDMI desteği.
+**v1.0.1** · Kart masaüstünde dinleniyor, daha güvenli uyanma, Shadow of the Tomb Raider, X-Plane 12 ve Apple Fotoğraflar.
 
 | Dosya | Kullanım amacı |
 |---|---|
-| 📥 [RDNA4-macOS-1.0.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-macOS-1.0.dmg) | **Sürücü** kurulumu veya güncellemesi |
-| 🔐 [SHA256SUMS-1.0.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/SHA256SUMS-1.0.txt) | Açmadan önce sürücü DMG’sini doğrulama |
-| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-Control-1.18.5.dmg) | İsteğe bağlı · GPU izleme ve ayarlama |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/Adobe-AMD-Fix-1.2.dmg) | İsteğe bağlı · Ryzen sistemlerde Adobe uygulamaları |
+| 📥 [RDNA4-macOS-1.0.1.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-macOS-1.0.1.dmg) | **Sürücü** kurulumu veya güncellemesi |
+| 🔐 [SHA256SUMS-1.0.1.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/SHA256SUMS-1.0.1.txt) | Açmadan önce sürücü DMG’sini doğrulama |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-Control-1.18.5.dmg) | İsteğe bağlı · GPU izleme ve ayarlama |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/Adobe-AMD-Fix-1.2.dmg) | İsteğe bağlı · Ryzen sistemlerde Adobe uygulamaları |
 
-[Sürüm notları](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0)
+[Sürüm notları](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0.1)
 
 <details>
 <summary>Sürüm yenilikleri ve kartlara göre değişiklikler</summary>
 
+- **1.0.1 ile gelenler** — Grafik çekirdeği masaüstünde dinleniyor: bir RX 9070 XT'de tüketim 108–122 W'tan 47–50 W'a indi (#37). Uykudan uyanırken ekran saatleri artık ekranlar yanmadan ayarlanıyor; ana 4K ekran bir kez siyah kalmıştı. Shadow of the Tomb Raider'daki siyah lekeler gitti, X-Plane 12 bulunuyor ve doğru aydınlanıyor, Apple Fotoğraflar kartla çiziyor, yoğun Mac'te açılış denetimi daha zor başarısız oluyor. İlk ikisi şimdiye kadar yalnızca RX 9070 XT kartlarda çalıştırıldı. [Tam liste](CHANGELOG.md#101)
 - **RDNA4 Control'da Overclocking sayfası** — Kartın güç sınırını (yüzde ya da watt), en yüksek GPU hızını, en yüksek VRAM hızını (RX 9070 ailesi) ve daha düşük bir voltajı ayarlayın; hız, voltaj, watt ve sıcaklık aynı sayfada görünür. Sürücü kartın kendi sınırlarının dışında bir değer kabul etmez. Güç sınırı hemen, voltaj, hızlar ve VRAM yeniden başlatınca geçerli olur. Mac donarsa ya da zorla kapatılırsa kart bir sonraki açılışta fabrika değerleriyle başlar.
 - **Uygulamayla değişen profiller** — En çok sekiz profil; her birinin kendi güç sınırı, en yüksek ve en düşük GPU hızı ve busy boost ayarı var. Profil, uygulaması açılınca devreye girer, kapanınca biter. Ana monitör DisplayPort'ta ve 60 Hz'in üzerindeyse bu, video oynarken de olur ve video durmaz; 60 Hz'de değişiklik videoyu bekleyebilir. RDNA4 Control açık olmalıdır. Fikir ve yerleşim Linux'taki [LACT](https://github.com/ilya-zlobintsev/LACT)'tan geliyor; kod bize ait.
 - **Akıllı busy boost** — Off ve Always'in yanında üçüncü seçenek: oyunlar ve ağır programlar kartı en yüksek hızda tutar, tarayıcı ve video tutmaz. Güncelleme sizin ayarınızı değiştirmez; Overclocking sayfasında Smart'ı seçin. Artık yeniden başlatma gerekmiyor.
@@ -45,7 +46,7 @@ OpenCore ile macOS Tahoe 26 çalıştıran bilgisayarlarda AMD Radeon RX 9070, R
 - **Tarayıcıda 3B sayfalar (26 Aralık düzeltmesi, Metal 312)** — Işıklı sahnesi ve tek gölge haritası olan WebGL oyunları siyah kalıyor ve bütün masaüstünü yavaşlatıyordu. Aynı sürüm numarasıyla düzeltildi: indirdiğiniz dosyada düzeltme varsa RDNA4 Install, Metal 312 gösterir.
 - **RDNA4 Control 1.18.5** — Yeni pencere, seçtiğiniz değerleri gösteren menü çubuğu paneli, Zero RPM düğmesi ve İngilizcenin yanında Türkçe, Japonca ve Çince. Fan değişiklikleri yeniden başlatınca geçerli olur.
 - **Bilinen sorunlar** — Yalnızca bir RX 9070 XT'de denendi (Rise of the Tomb Raider ve Euro Truck Simulator 2 ile de), RX 9060 XT'de denenmedi. Sürücü kartın sınırlarını bulamazsa hız aşırtma ayarları o kartta kapalı kalır. Fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir; testlerimizde -60 mV ve yükseltilmiş VRAM hızıyla bir kez dondu. Küçük adımlarla gidin. HDR açılırken ekran kısa süre kararabilir.
-- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-1.0.txt` ile doğrulayın, `RDNA4-macOS-1.0.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
+- **Kurulum** — Önyüklenebilir bir EFI yedeği bulundurun. Dosyaları `SHA256SUMS-1.0.1.txt` ile doğrulayın, `RDNA4-macOS-1.0.1.dmg` dosyasını açın, RDNA4 Install'ı çalıştırıp yeniden başlatın. macOS sorarsa yeniden başlatmadan önce Sistem Ayarları > Gizlilik ve Güvenlik bölümünden sistem uzantılarına izin verin. Yeni sayfalar için `RDNA4-Control-1.18.5.dmg` gerekir: uygulamayı Uygulamalar klasörüne sürükleyip eskisinin yerine koyun. İsteğe bağlı Adobe AMD Fix 1.2 değişmedi.
 
 **0.10.10 ile gelen yeniliklerin tam listesi [değişiklik günlüğünde](CHANGELOG.md#01010).** 0.10.9 (çizim başına çok daha az iş yapan OpenGL, XFX kartlarda HDMI) ve 0.10.8 (akıcı pencereler, tek monitörde donanımla video, daha hızlı Vulkan oyunları) ile gelenler [değişiklik günlüğünde](CHANGELOG.md).
 

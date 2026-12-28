@@ -24,20 +24,21 @@
 
 ## 📦 下载
 
-**v1.0** · 多显示器修复、DisplayPort 唤醒与实验性 HDMI 更新。
+**v1.0.1** · 桌面空闲时显卡能够休息、更可靠的唤醒、《古墓丽影：暗影》、X-Plane 12 与 Apple 照片。
 
 | 文件 | 用途 |
 |---|---|
-| 📥 [RDNA4-macOS-1.0.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-macOS-1.0.dmg) | **驱动程序**首次安装或更新 |
-| 🔐 [SHA256SUMS-1.0.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/SHA256SUMS-1.0.txt) | 打开前校验驱动 DMG |
-| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/RDNA4-Control-1.18.5.dmg) | 可选 · GPU 监控与调节 |
-| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0/Adobe-AMD-Fix-1.2.dmg) | 可选 · Ryzen 系统上的 Adobe 应用 |
+| 📥 [RDNA4-macOS-1.0.1.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-macOS-1.0.1.dmg) | **驱动程序**首次安装或更新 |
+| 🔐 [SHA256SUMS-1.0.1.txt](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/SHA256SUMS-1.0.1.txt) | 打开前校验驱动 DMG |
+| 🎛️ [RDNA4-Control-1.18.5.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/RDNA4-Control-1.18.5.dmg) | 可选 · GPU 监控与调节 |
+| 🧩 [Adobe-AMD-Fix-1.2.dmg](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/download/v1.0.1/Adobe-AMD-Fix-1.2.dmg) | 可选 · Ryzen 系统上的 Adobe 应用 |
 
-[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0)
+[版本说明与下载](https://github.com/ekremx25/9070XT-9060XT-Hackintosh-macOS/releases/tag/v1.0.1)
 
 <details>
 <summary>版本亮点与各型号显卡的更新</summary>
 
+- **1.0.1 新增内容** — 桌面空闲时图形核心能够休息：一张 RX 9070 XT 的功耗从 108–122 W 降至 47–50 W（#37）。唤醒时先设置显示时钟，再点亮显示器；此前主 4K 显示器曾有一次保持黑屏。《古墓丽影：暗影》不再出现黑色斑块，X-Plane 12 可被识别且光照正确，Apple 照片使用显卡绘制，Mac 繁忙时启动检查更不容易失败。前两项目前仅在 RX 9070 XT 上运行过。[完整列表](CHANGELOG.md#101)
 - **RDNA4 Control 的 Overclocking 页面** — 可设置显卡的功耗上限（百分比或瓦特）、最高 GPU 频率、最高显存频率（RX 9070 系列）以及更低的电压，并在同一页面查看频率、电压、功耗和温度。驱动不接受超出显卡自身限制的数值。功耗上限立即生效；电压、频率和显存在重启后生效。如果 Mac 死机或被强制关机，显卡下次启动时会使用出厂值。
 - **随应用切换的配置文件** — 最多八个配置文件，各有自己的功耗上限、最高和最低 GPU 频率以及 busy boost。应用启动时配置文件生效，应用结束时恢复。主显示器使用 DisplayPort 且高于 60 Hz 时，播放视频期间也能切换，视频不会中断；在 60 Hz 下，切换可能要等视频结束。RDNA4 Control 必须保持运行。思路和布局来自 Linux 上的 [LACT](https://github.com/ilya-zlobintsev/LACT)，代码由本项目自行编写。
 - **智能 busy boost** — 在 Off 和 Always 之外新增第三个选项：游戏和高负载程序让显卡保持最高频率，浏览器和视频则不会。更新会保留您的设置；请在 Overclocking 页面选择 Smart。现在无需重启。
@@ -45,7 +46,7 @@
 - **浏览器中的 3D 页面（12 月 26 日修复，Metal 312）** — 带光照场景并使用一张阴影贴图的 WebGL 游戏此前显示为黑色，并拖慢整个桌面。已在同一版本号下修复：如果下载文件包含此修复，RDNA4 Install 会显示 Metal 312。
 - **RDNA4 Control 1.18.5** — 全新窗口、可自选读数的菜单栏面板、Zero RPM 开关，除英语外还有土耳其语、日语和中文。风扇设置在重启后生效。
 - **已知问题** — 只在一台 RX 9070 XT 上测试过（包括《古墓丽影：崛起》和 Euro Truck Simulator 2），没有在 RX 9060 XT 上测试。如果驱动找不到显卡的限制值，超频设置在该显卡上保持关闭。电压过低或频率过高会使 Mac 死机；我们的测试中，在 -60 mV 和提高显存频率时死机过一次。请小步调整。开启 HDR 时屏幕可能短暂变黑。
-- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-1.0.txt` 校验下载文件，打开 `RDNA4-macOS-1.0.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
+- **安装** — 请保留可启动的 EFI 备份。使用 `SHA256SUMS-1.0.1.txt` 校验下载文件，打开 `RDNA4-macOS-1.0.1.dmg`，运行 RDNA4 Install 后重启。如果 macOS 询问，请在重启前到“系统设置 > 隐私与安全性”中允许系统扩展。新页面需要 `RDNA4-Control-1.18.5.dmg`：把应用拖入“应用程序”文件夹并替换旧版本。可选工具 Adobe AMD Fix 1.2 保持不变。
 
 **0.10.10 全部新内容见[更新日志](CHANGELOG.md#01010)。** 0.10.9（每次绘制工作量大幅减少的 OpenGL、XFX 显卡的 HDMI）和 0.10.8（流畅的窗口、单显示器硬件视频、更快的 Vulkan 游戏）带来的改进见[更新日志](CHANGELOG.md)。
 

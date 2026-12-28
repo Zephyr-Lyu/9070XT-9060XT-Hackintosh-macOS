@@ -2,6 +2,15 @@
 
 [← Back to the README](../README.md)
 
+## 1.0.1
+
+- **Not run on an RX 9060 XT yet:** the new doorbell layout (#37). If the desktop hangs or the driver does not start after the update,
+  `sudo nvram navi48-dbalign=2` and a restart bring the old layout back.
+- **Black 4K after a wake:** seen once, on one RX 9070 XT with a test build between 1.0 and 1.0.1. Wakes were fine since, but a fault seen
+  once is not proven fixed by a few good wakes. If it comes back: shut the Mac down, wait ten seconds, start it, and send an RDNA4 Report.
+- **Apple Photos** draws on the card only when RDNA4 Install installed the driver. A Metal bundle copied by hand is not signed for macOS's own
+  applications.
+
 ## 0.10.10
 
 - **Overclocking and undervolting can freeze the Mac.** One freeze was seen while this was tested on an RX 9070 XT: after about 18 minutes in
