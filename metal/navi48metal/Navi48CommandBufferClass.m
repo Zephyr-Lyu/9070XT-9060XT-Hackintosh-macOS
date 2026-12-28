@@ -1234,7 +1234,7 @@ static BOOL n48wb210_off(void) { static int v = -1; if (v < 0) v = access("/priv
                 if ([t n48IsBC]) { [self n48Fail:@"BC textures cannot be storage images"]; return NO; }
                 if ([t n48Samples] > 1) { [self n48Fail:[NSString stringWithFormat:@"%s: writable texture(%u) is a %lu-sample texture: a multisample texture cannot be written by a shader here (it has no storage usage)", nm, ix, (unsigned long)[t n48Samples]]]; return NO; }
                 [self n48Retain:t];
-                ii[nii++] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, [t n48AttViewLevel:0], VK_IMAGE_LAYOUT_GENERAL };   // storage images: single-level, identity-swizzle view
+                ii[nii++] = (VkDescriptorImageInfo){ VK_NULL_HANDLE, [t n48StorageView], VK_IMAGE_LAYOUT_GENERAL };   // storage images: single-level, identity-swizzle view of every layer
             }
             break;
         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:   // 11e-2: [[color(n)]] = binding 192+n = the encoder's colour attachment n, read in place (GENERAL)

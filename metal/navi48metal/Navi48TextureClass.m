@@ -223,6 +223,23 @@ static MTLTextureDescriptor *n48_usage_fit(MTLTextureDescriptor *d, const N48Fmt
     }
 }
 - (VkImageView)n48AttViewLevel:(uint32_t)lv { return [self n48AttViewLevel:lv layer:0]; }
+// A storage image names every layer (n48vt_storage). Through the one-layer attachment view the card dropped each write outside layer 0:
+// a shader that filters the six faces of a light probe in one dispatch left five of them black.
+- (VkImageView)n48StorageView {
+    unsigned vt; const uint32_t n = n48vt_storage(_tdk, (unsigned)_layers, (unsigned)_samples, &vt);
+    if (n < 2 || !N48DO.layerWrite) return [self n48AttViewLevel:0];
+    @synchronized (self) {
+        if (!_lvViews) _lvViews = [NSMutableDictionary dictionary];
+        NSNumber *key = @(1ull << 61);   // never equal to a key of the attachment views (bits 62 / 63, or layer << 32 | level)
+        NSNumber *have = _lvViews[key]; if (have) return (VkImageView)(uintptr_t)have.unsignedLongLongValue;
+        const VkImageViewCreateInfo vc = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = _root ? [_root vkImage] : _img, .format = _fmt->vk, .viewType = (VkImageViewType)vt,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, _root ? _vlevel : 0, 1, _root ? _vslice : 0, n } };
+        VkImageView v = VK_NULL_HANDLE; const VkResult r = vkCreateImageView(N48R.dev, &vc, NULL, &v);
+        if (r != VK_SUCCESS) { N48LOG("n48StorageView: %u layers: vkCreateImageView = %d; only layer 0 can be written", n, r); return [self n48AttViewLevel:0]; }
+        atomic_fetch_add(&N48DO.layerViews, 1);
+        _lvViews[key] = @((unsigned long long)(uintptr_t)v); return v;
+    }
+}
 - (BOOL)n48Rt3D { return _root ? NO : _rt3d; }
 // An attachment view of n consecutive layers (2D array / cube / cube array root) or depth planes (3D render target) of level lv, from layer / plane ly.
 // n == 1 is a plain 2D view (only asked for a 3D render target's plane). VK_NULL_HANDLE when the texture cannot be attached that way (the caller keeps the old view).

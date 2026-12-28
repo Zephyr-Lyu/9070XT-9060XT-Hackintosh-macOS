@@ -50,6 +50,15 @@ static inline const char *n48vt_why(int r) {
 }
 // The slices addressable through a texture object: a view's own count, a root's layers when it is a cube / 2D array, else 1.
 static inline unsigned n48vt_slices(unsigned kind, unsigned layersIvar) { return n48td_is_layered2d(kind) ? n48td_nlayers(layersIvar) : 1; }
+// What a shader writes a cube, cube array or 2D array through: it picks the face / layer itself (texturecube.write(texel, xy, face)), and the
+// card drops a write to a layer the view does not name. Returns the number of layers the view must name and its Vulkan type; 1 = the
+// one-layer attachment view does (every other texture, and a layered one with a single layer).
+static inline unsigned n48vt_storage(unsigned kind, unsigned layersIvar, unsigned samples, unsigned *vkViewType) {
+    const unsigned n = samples > 1 ? 1 : n48vt_slices(kind, layersIvar);
+    *vkViewType = n < 2 ? N48TD_VK_VIEW_2D : kind == N48TD_K_CUBE && n == N48TD_CUBE_FACES ? N48TD_VK_VIEW_CUBE
+                : kind == N48TD_K_CUBEARRAY && n % N48TD_CUBE_FACES == 0 ? 6 /* CUBE_ARRAY */ : N48TD_VK_VIEW_2D_ARRAY;
+    return n;
+}
 // A view of a view samples through both swizzles: channel c of the child reads the parent's channel p[c] (MTLTextureSwizzle: 0 Zero, 1 One, 2 R, 3 G, 4 B, 5 A).
 static inline unsigned n48vt_swz1(unsigned pr, unsigned pg, unsigned pb, unsigned pa, unsigned c) { return c == 2 ? pr : c == 3 ? pg : c == 4 ? pb : c == 5 ? pa : c; }
 #endif
