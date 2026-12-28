@@ -167,6 +167,46 @@ BOOL n48fd_on(void) {
     }
     return atomic_load(&n48fd_left) > 0;
 }
+// ---- the draw list (N48_DL_FLAG) ----
+_Atomic int n48dl_live;
+static pthread_mutex_t n48dl_mu = PTHREAD_MUTEX_INITIALIZER;
+static FILE *n48dl_f; static uint64_t n48dl_end, n48dl_stamp, n48dl_bytes; static _Atomic uint64_t n48dl_next;
+void n48dl_poll(void) {   // called when an encoder ends
+    if (n48_is_ws()) return;
+    const uint64_t now = n48_now();
+    if (atomic_load(&n48dl_live)) {
+        pthread_mutex_lock(&n48dl_mu);
+        if (n48dl_f && (now > n48dl_end || n48dl_bytes > 48000000ull)) { atomic_store(&n48dl_live, 0); fprintf(n48dl_f, "== end\n"); fclose(n48dl_f); n48dl_f = NULL; N48LOG("draw list: written (%llu bytes)", (unsigned long long)n48dl_bytes); }
+        pthread_mutex_unlock(&n48dl_mu);
+        return;
+    }
+    uint64_t nx = atomic_load(&n48dl_next);
+    if (now < nx || !atomic_compare_exchange_strong(&n48dl_next, &nx, now + 500000000ull)) return;
+    struct stat st; if (n48rf_stat(N48_DL_FLAG, &st) != 0) return;
+    const uint64_t stamp = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec + 1ull;
+    pthread_mutex_lock(&n48dl_mu);
+    if (n48dl_stamp != stamp && !n48dl_f) {
+        n48dl_stamp = stamp; char dir[96], path[128];
+        if (n48_frames_dir("/private/var/tmp/n48m-frames", dir, sizeof dir)) {
+            snprintf(path, sizeof path, "%s/drawlog.txt", dir);
+            const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+            n48dl_f = fd >= 0 ? fdopen(fd, "a") : NULL;
+            if (n48dl_f) { setvbuf(n48dl_f, NULL, _IOFBF, 4u << 20); n48dl_bytes = 0; n48dl_end = n48_now() + 60000000ull; fprintf(n48dl_f, "== begin %llu\n", (unsigned long long)now); atomic_store(&n48dl_live, 1); N48LOG("draw list: 60 ms -> %s", path); }
+            else if (fd >= 0) close(fd);
+        }
+    }
+    pthread_mutex_unlock(&n48dl_mu);
+}
+void n48dl_put(const char *fmt, ...) {
+    pthread_mutex_lock(&n48dl_mu);
+    if (n48dl_f) { va_list a; va_start(a, fmt); const int k = vfprintf(n48dl_f, fmt, a); va_end(a); if (k > 0) n48dl_bytes += (uint64_t)k; }
+    pthread_mutex_unlock(&n48dl_mu);
+}
+void n48dl_tex(char *o, size_t n, char k, int i, N48Texture *t) {   // appended to o: kind+slot = image (view level, slice) : format : size
+    const size_t u = strlen(o); if (!t || u + 1 >= n) return;
+    snprintf(o + u, n - u, " %c%d=%05lx(%u,%u):%lu:%lux%lu%s", k, i, (unsigned long)(((uintptr_t)[t n48Base] >> 4) & 0xfffff), [t n48ViewLevel], [t n48ViewSlice], (unsigned long)[t pixelFormat], (unsigned long)t.width, (unsigned long)t.height,
+        [t textureType] == MTLTextureType2D ? "" : [t textureType] == MTLTextureType3D ? "/3D" : [t textureType] == MTLTextureTypeTextureBuffer ? "/B" : [t textureType] == MTLTextureType2DMultisample ? "/MS" : "/A");
+}
 float n48fd_half(uint16_t h) {   // IEEE half -> float
     const uint32_t s = (uint32_t)(h >> 15) << 31, e = (h >> 10) & 31u, m = h & 1023u; uint32_t u;
     if (e == 0) { if (!m) u = s; else { int k = 0; uint32_t mm = m; while (!(mm & 1024u)) { mm <<= 1; k++; } u = s | ((uint32_t)(113 - k) << 23) | ((mm & 1023u) << 13); } }

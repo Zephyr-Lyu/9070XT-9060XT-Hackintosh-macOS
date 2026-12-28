@@ -583,6 +583,12 @@
     free(_pbV); free(_pbF);
     uintptr_t rp = n48hs_load(&_realp); if (rp) CFRelease((CFTypeRef)rp);   // the published real object
 }
+- (NSString *)n48DlBlend {
+    NSMutableString *s = [NSMutableString string];
+    for (uint32_t i = 0; i < _na && i < 8; i++) if (_cba[i].blendEnable) [s appendFormat:@"B%u:%u,%u,%u/%u,%u,%u:%x ", i, _cba[i].srcColorBlendFactor, _cba[i].dstColorBlendFactor, _cba[i].colorBlendOp, _cba[i].srcAlphaBlendFactor, _cba[i].dstAlphaBlendFactor, _cba[i].alphaBlendOp, _cba[i].colorWriteMask];
+        else [s appendFormat:@"B%u:-:%x ", i, _cba[i].colorWriteMask];
+    return s;
+}
 - (const char *)n48fdFrag { return _fnm; }   // Metal 148 (frame dump); Metal 149: the Metal function's name (the SPIR-V entry point is always "main")
 N48_DNR(N48RenderPipelineState)
 - (VkPipeline)vkPipeline { return [self pipelineForTopology:VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST cull:VK_CULL_MODE_NONE front:VK_FRONT_FACE_CLOCKWISE]; }

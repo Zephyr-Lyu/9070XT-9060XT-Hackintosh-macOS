@@ -828,6 +828,7 @@ static void n48r303_log_locked(uint64_t now) {
 }
 // (frame dump) after every dispatch, three depth slices (1/8, 1/2, 7/8) of every 3D texture bound to the encoder, labelled with the kernel that just ran
 - (void)n48Fd3D {
+    if (n48dl_on()) { char t[5000] = ""; for (int i = 0; i < 128; i++) n48dl_tex(t, sizeof t, 't', i, _st.tex[i]); n48dl_put("C %05lx %s%s\n", (unsigned long)(((uintptr_t)self >> 4) & 0xfffff), _pso ? [_pso n48fdKernel] : "-", t); }
     if (!n48fd_on() || [_cb n48Error] || _ended) return;
     NSString *lb = [NSString stringWithFormat:@"C:%s", _pso ? [_pso n48fdKernel] : "-"];
     n48_full_barrier([_cb vk]);
@@ -969,6 +970,7 @@ N48_DNR(N48BlitEncoder)
             return;
         }
     }
+    if (n48dl_on()) { char t[400] = ""; n48dl_tex(t, sizeof t, 's', (int)sl, a); n48dl_tex(t, sizeof t, 'd', (int)dl, b); n48dl_put("B%s\n", t); }
     if ([a n48Aspects] != [b n48Aspects] || [a n48Samples] != [b n48Samples]) { [_cb n48Fail:@"blit copyFromTexture:toTexture: the textures differ in aspects (colour / depth / stencil) or sample count"]; return; }   // bundle 10
     // (tests/card/suite bc_copy_rounded_small_levels) a Direct3D-style engine copies the small levels of a BC texture with
     // a BLOCK-ROUNDED size (4x4 from a 2x2 or 1x1 level; Rise of the Tomb Raider: 84 such copies per start). The size is clamped to the

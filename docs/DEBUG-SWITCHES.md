@@ -9,7 +9,7 @@ Some names below are not switches but state, logs or caches the code writes ther
 before creating one: the meaning is in the code next to the name. Names the code builds at run time
 (a prefix plus a suffix) show here only as the prefix, for example `/private/tmp/n48m`.
 
-228 names.
+229 names.
 
 | Name | Read by |
 |---|---|
@@ -23,6 +23,7 @@ before creating one: the meaning is in the code next to the name. Names the code
 | `/private/tmp/n48m-cblog` | **metal/navi48metal**: `metal/navi48metal/Navi48CorePresent.m`, `metal/navi48metal/Navi48InternalDisplay.h` |
 | `/private/tmp/n48m-crc` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h` |
 | `/private/tmp/n48m-damage` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalDisplay.h`, `metal/navi48metal/n48_dispflip.h` |
+| `/private/tmp/n48m-drawlog` | **metal/navi48metal**: `metal/navi48metal/Navi48InternalCommands.h` |
 | `/private/tmp/n48m-drawopt` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m`, `metal/navi48metal/Navi48InternalDevice.h` |
 | `/private/tmp/n48m-drawopt-off` | **metal/navi48metal**: `metal/navi48metal/Navi48CoreDevice.m` |
 | `/private/tmp/n48m-early` | **metal/navi48metal**: `metal/navi48metal/n48_early.h` |

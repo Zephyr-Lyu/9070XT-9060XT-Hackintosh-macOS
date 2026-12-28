@@ -177,6 +177,7 @@ N48_SHARED BOOL n48_sync_wait(const char *what, NSArray<NSString *> *shas, BOOL 
 - (const uint32_t *)needBindings; - (uint32_t)nNeed; - (BOOL)n48Borrowed284;
 - (BOOL)fetch; - (uint32_t)fetchMax;
 - (const char *)n48VName; - (const char *)n48FName;
+- (NSString *)n48DlBlend;   // the draw list: blend state and write mask per colour attachment
 @end
 // ---- defined in Navi48EncoderShared.m
 N48_SHARED VkRenderPass n48_mk_rp(const VkAttachmentDescription *ads, uint32_t na, uint32_t nd, BOOL fetch);

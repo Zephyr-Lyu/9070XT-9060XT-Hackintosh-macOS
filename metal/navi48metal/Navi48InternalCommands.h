@@ -202,6 +202,14 @@ N48_SHARED BOOL n48_indirect_buffer(N48CommandBuffer *cb, id buffer, NSUInteger 
 N48_SHARED VkPrimitiveTopology n48_topo(MTLPrimitiveType t);
 N48_SHARED VkRenderPass n48_mk_rp_c(const VkAttachmentDescription *ads, uint32_t na, uint32_t nd, BOOL fetch, BOOL *cached);
 #define N48_FD_FLAG "/private/tmp/n48m-framedump"
+// Draw list: while /private/tmp/n48m-drawlog exists (made by root; applications only), each new time stamp of the file writes every draw, dispatch
+// and texture copy of the next 60 ms as one line of text to /private/var/tmp/n48m-frames/<pid>/drawlog.txt. Nothing is sent to the card.
+#define N48_DL_FLAG "/private/tmp/n48m-drawlog"
+N48_SHARED extern _Atomic int n48dl_live;
+N48_SHARED void n48dl_poll(void);
+N48_SHARED void n48dl_put(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+N48_SHARED void n48dl_tex(char *o, size_t n, char k, int i, N48Texture *t);
+static inline BOOL n48dl_on(void) { return __builtin_expect(atomic_load_explicit(&n48dl_live, memory_order_relaxed) != 0, 0); }
 // ---- defined in Navi48EncoderShared.m
 N48_SHARED BOOL n48fd_on(void);
 N48_SHARED float n48fd_half(uint16_t h);

@@ -748,6 +748,21 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
 }
 // ---- draws ----
 - (BOOL)n48PrepareDraw:(VkPrimitiveTopology)topo {
+    const BOOL ok = [self n48PrepareDraw1:topo];
+    if (n48dl_on()) [self n48DlDraw:ok];
+    return ok;
+}
+- (void)n48DlDraw:(BOOL)ok {   // one line of the draw list
+    char a[600] = "", t[5000] = "";
+    for (uint32_t k = 0; k < _na + _nd && k < 9; k++) n48dl_tex(a, sizeof a, k < _na ? 'A' : 'D', (int)k, _tex[k]);
+    for (int i = 0; i < 128; i++) n48dl_tex(t, sizeof t, 'f', i, _sf.tex[i]);
+    for (int i = 0; i < 128; i++) n48dl_tex(t, sizeof t, 'v', i, _sv.tex[i]);
+    const char *fn = _pso ? [_pso n48fdFrag] : "-", *vn = _pso ? [_pso n48VName] : "-";
+    n48dl_put("D %05lx %d %s|%s n%lu%s ds%lu/%d st%lu/%lu%lu%lu m%x/%x r%u b%g/%g c%lu w%lu vp%g,%g,%gx%g,%g..%g %s%s\n", (unsigned long)(((uintptr_t)self >> 4) & 0xfffff), ok, fn, vn, (unsigned long)_dvc, a,
+        _dsi.cmp, _dsi.write, _dsi.f.cmp, _dsi.f.fail, _dsi.f.dfail, _dsi.f.pass, _dsi.fRead, _dsi.fWrite, _sref[0], (double)_bias[0], (double)_bias[2], (unsigned long)_cull, (unsigned long)_wind,
+        _vp.originX, _vp.originY, _vp.width, _vp.height, _vp.znear, _vp.zfar, _pso ? [_pso n48DlBlend].UTF8String : "", t);
+}
+- (BOOL)n48PrepareDraw1:(VkPrimitiveTopology)topo {
     // M65 (reviewer): NO pass split / barrier per draw for command buffers that use heap resources. Ordering accesses to aliased ranges of an
     // untracked heap is the application's job in Metal too, and every encoder here ends with a full memory barrier.
     if (n48_m3_status() == N48M3_ENABLED && !n48_mesh_draw_allowed(self, _pso)) { [_cb n48Fail:@"Metal 60: mesh pipeline requires a mesh draw"]; return NO; }
@@ -1111,6 +1126,9 @@ static void n48gl_note_stage(const N48GLDrawInfo *gl, unsigned s, const N48Stage
         atomic_fetch_add(&N48DO.pipesSkipped, _dc.pipesSkipped); atomic_fetch_add(&N48DO.pipesBound, _dc.pipesBound); atomic_fetch_add(&N48DO.pcHits, _dc.pcHits);
     }
     if (_inPass) { [self n48EndPass]; }
+    if (n48dl_on()) { char a[600] = "", l[64] = ""; for (uint32_t k = 0; k < _na + _nd && k < 9; k++) { n48dl_tex(a, sizeof a, k < _na ? 'A' : 'D', (int)k, _tex[k]); snprintf(l + strlen(l), sizeof l - strlen(l), " %u/%u", (unsigned)_ads[k].loadOp, (unsigned)_ads[k].storeOp); }
+        n48dl_put("E %05lx %ux%u%s load/store%s\n", (unsigned long)(((uintptr_t)self >> 4) & 0xfffff), _w, _h, a, l); }
+    n48dl_poll();
     [self n48ResolveAll];   // bundle 10: multisample resolve, outside the pass
     n48_full_barrier([_cb vk]);
     [_cb n48MarkHeadBarrier];
