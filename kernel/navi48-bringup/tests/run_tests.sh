@@ -58,6 +58,7 @@ TESTS=(
   "tests/idlex_test.cpp|"
   "tests/idle_detail_test.cpp|"
   "tests/dbalign_test.cpp|"
+  "tests/s3_floors_test.cpp|"
   "tests/kcprofile_test.cpp|"
   "tests/n44_sensors_test.cpp|"
   "tests/park_test.cpp|"

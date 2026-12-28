@@ -404,6 +404,7 @@ uint32_t coldLinkKhz();   // The link (x 4 lanes) the last cold light trained; 0
 bool mainS3Ready();   // A foreign DisplayPort main display the cold light can light in its own boot mode (navi48_main_rate.inc)
 void mainS3Hold(bool on, bool lit, uint32_t linkKhz, uint32_t lanes);   // The foreign rate engine around a system sleep
 void dpWantS3Hold(bool on);              // (S3 resume) the rate reconciler and the HDR tick stand still
+void dpWantS3Policy(bool held);         // 0.1.218: false = this wake did not get the DP policy back, so no high-rate round can be ready: none is started
 uint32_t dpS3Return60(char *note, size_t cap);   // A live high-rate pair back to 60 Hz before the sleep (op 7)
 uint32_t s3ScanReplay(char *note, size_t cap, bool flipLast = true);
 void s3ScanTrace(const char *when);
@@ -414,6 +415,7 @@ uint32_t s3DcnRestorePipe0();
 uint32_t s3DcnRestoreCursor0(char *note, size_t cap);
 void s3RoundCapture();                      // Before the sleep (working 60 Hz): power-domain configs + boot-proof registers
 uint32_t s3RoundPrep(char *note, size_t cap);
+uint32_t s3RestFloorsFirst(char *note, size_t cap);   // 0.1.218: the display clocks' rest floors before any display is lit (0 held, 1 not done here, 2 failed)
 uint32_t s3PolicyReacquire(char *note, size_t cap, bool restFloorsDone = false);   // Memory hold + DCF policy again on the new SMU epoch
 uint32_t s3SecondRelight(amdgpu::BringupContext *ctx, char *note, size_t cap);   // The second DisplayPort display lit again after the wake             // 0.1.47: pipe 0 DPP + FMT back to the working state before the sleep          // 0.1.44: the scan owner's counters, logged   // 0.1.31: the scan owner's frame counter re-anchored after the cold light; reports what pipe 0 shows
 uint32_t thermalMonitorRead(struct ::Navi48ThermalReading *out);   // roadmap-4k160 885 (selector 35): one temperature / fan reading, read-only

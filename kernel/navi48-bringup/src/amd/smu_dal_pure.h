@@ -41,6 +41,9 @@ constexpr uint32_t kCapLevel23Mhz = 320u;     // E2 / E3
 constexpr uint32_t kCapLevel4Mhz = 600u;      // E4
 constexpr uint32_t kRestoreMhz = 272u;        // the restore request: (6 << 16) | 272. 0.0.606 (S2-120HZ F1): 272, NOT 273 - Linux asks khz_to_mhz_floor first, and a 273 floor is ABOVE the 272.73 MHz boot clock (DID 0x40 = 281.25 MHz), so a 273 restore could never read AT_START
 constexpr uint32_t kRespWaitUs = 2000u * 1000u;        // RESP <= 2 s (Linux's bound: 10 us x 200000)
+// 0.1.218: the three requests of the rest floors (dal_dp_s3_rest_floors: a wake, a role swap) wait longer: DPPCLK sits at PMFW's cold
+// 125 MHz until the second one is answered, and an answer after a wake has been 1.6 s late before. Reads only: each is sent once.
+constexpr uint32_t kS3RestRespWaitUs = 10u * 1000u * 1000u;
 constexpr uint32_t kHardMinPollUs = 1000u * 1000u;     // ReturnHardMinStatus polled <= 1 s, every 1 ms
 constexpr uint32_t kDpmMaxLevels = 16u;
 constexpr uint32_t kIndexAll = 0xFFu;         // GetDpmFreqByIndex(0xFF) = the number of levels

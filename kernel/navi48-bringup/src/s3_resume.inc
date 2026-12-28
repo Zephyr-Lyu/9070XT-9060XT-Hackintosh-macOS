@@ -691,6 +691,11 @@ void Navi48Bringup::s3Resume() {
 		if (epnote[0]) setProperty("Navi48,S3ResumePolicy", epnote);
 		if (prc != 0u) { stopAt("dp4k pre-light clock policy"); return; }
 	}
+	// 0.1.218: a DP main display without a 4K on the second port: the display clocks' rest floors NOW, while nothing scans and every
+	// application still waits (s3RestFloorsFirstImpl)
+	static char pnote[256];
+	const bool floorsFirst = !gS3Second4K && !n48dcn::dp4kActive();
+	const uint32_t floorsRc = floorsFirst ? n48dcn::s3RestFloorsFirst(pnote, sizeof pnote) : 1u;
 	{
 		static char note[420];
 		const uint32_t crc = n48dcn::dp4kActive()
@@ -760,11 +765,14 @@ void Navi48Bringup::s3Resume() {
 			if (gS3Second4K && prep) secondOK = false;
 		} else snprintf(rnote, sizeof rnote, "skipped: second display unavailable");
 		setProperty("Navi48,S3ResumeRound", rnote);
+		bool held = true;
 		if (!dp4kPrePolicyDone && !gS3Second4K) {
-			static char pnote[256];      // 0.1.55
-			(void)n48dcn::s3PolicyReacquire(pnote, sizeof pnote, dp4kPreRestDone);
+			// 0.1.55. 1 = no DP owner: nothing to hold. 2 = not held: the rounds of this wake could only blink (dpWantTick)
+			const uint32_t prc = floorsRc == 2u ? 2u : n48dcn::s3PolicyReacquire(pnote, sizeof pnote, dp4kPreRestDone || floorsRc == 0u);
 			setProperty("Navi48,S3ResumePolicy", pnote);
+			held = !floorsFirst || prc != 2u;
 		}
+		n48dcn::dpWantS3Policy(held);
 	}
 	// BEFORE the VRR / rate ticks run again: the foreign rate engine learns that the boot mode scans (the tick then brings macOS's rate back)
 	if (n48dcn::dpMainForeign() && !n48dcn::dp4kActive()) n48dcn::mainS3Hold(false, true, n48dcn::coldLinkKhz(), 4u);

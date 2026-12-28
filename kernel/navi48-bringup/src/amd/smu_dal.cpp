@@ -60,7 +60,7 @@ static bool gDpMemorySending;
 static uint32_t gDpMemoryOwner;
 static uint32_t gPpsmcProbeSending;
 bool smu_dp_policy_owned(){return !__atomic_load_n(&gSmuResumeLadder,__ATOMIC_ACQUIRE)&&__atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE)!=0;}
-uint32_t dal_dp_memory_owner_raw(){return __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);}   // For the resume log only
+uint32_t dal_dp_memory_owner_raw(){return __atomic_load_n(&gDpMemoryOwner,__ATOMIC_ACQUIRE);}   // For the resume (its log, s3RestFloorsFirstImpl)
 bool dal_ppsmc_probe_sending(){
  return __atomic_load_n(&gPpsmcProbeSending,__ATOMIC_ACQUIRE)==1u&&
         __atomic_load_n(&gDalOwner,__ATOMIC_SEQ_CST)==kOwnerDal;
@@ -381,7 +381,8 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
         DAL_LOG("send REFUSED msg=0x%02x param=0x%08x: RESP=0x%x before the send (nothing sent)", msg, param, pre);
         return (kern_return_t)o->rc;
     }
-    // 5. The Linux sequence: RESP = 0, ARG = param, MSG = id, then poll RESP != 0. Bounded by kRespWaitUs, IOSleep between reads.
+    // 5. The Linux sequence: RESP = 0, ARG = param, MSG = id, then poll RESP != 0. Bounded by kRespWaitUs (the wake's
+    // rest floors: kS3RestRespWaitUs), IOSleep between reads.
     // The lock serializes this driver's callers, not another kext or firmware
     // client. Record the other mailbox to distinguish observed interference
     // from a silent DAL timeout. These reads never acknowledge/reset it.
@@ -436,7 +437,7 @@ static kern_return_t dal_send_checked(const DeviceContext &dev, uint32_t msg, ui
     for (;;) {
         resp = RREG32(dev, kRegResp);
         if (resp != 0u) break;
-        if (now_us() - t0 >= kRespWaitUs || ((diagnostic||dpToken) && now_us() >= deadline)) break;
+        if (now_us() - t0 >= (s3Rest ? kS3RestRespWaitUs : kRespWaitUs) || ((diagnostic||dpToken) && now_us() >= deadline)) break;
         IOSleep(1);
     }
     o->us = us32(now_us() - t0);

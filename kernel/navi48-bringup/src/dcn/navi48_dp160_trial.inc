@@ -315,6 +315,27 @@ uint32_t gS3PgCfg[10],gS3PgSt[10],gS3Proof[8];bool gS3RoundHave=false;
 // qualify the memory hold, acquire it, two thermal samples MinSeparationUs apart, pin the DCF policy. The lease of round 1 stays the
 // owner token. Every step goes through the existing owned senders; a refusal leaves the round refused as before (60 Hz).
 static uint32_t gS3DmFlagWas;   // The flag the return transport kept before the sleep (given back at the end of the resume)
+// 0.1.218: the rest floors of a DP main display as a step of their own, BEFORE any display is lit (and long before the applications run).
+// Between the two messages DPPCLK sits at PMFW's cold 125 MHz (0.1.63), too slow for a lit 4K. Until 0.1.217 both displays were lit by
+// then and the applications had just been let in: on 28 Dec 2026 PMFW did not answer the DPPCLK floor (2 s), the policy was not held and
+// the 4K stayed black. The wake before, same driver, 21 minutes earlier, was fine. WHY PMFW stops is not known; before the light it has
+// neither a scanning pipe nor work of the applications beside the request. Linux has this order too (dc_commit_state: prepare_bandwidth
+// raises the clocks before a stream is enabled), and the other two layouts (dp4kS3PreLightClocks, the second-port 4K)
+// had their floors before their 4K was lit already. 0 = both held, 1 = nothing was sent (no DP owner, the mailbox was busy: the policy
+// step decides, as before), 2 = failed: the caller sends nothing more (the policy step would send the floors again).
+uint32_t s3RestFloorsFirstImpl(char*note,size_t cap){
+ if(note&&cap)note[0]=0;
+ uint32_t foreignToken=0u;(void)dpForeignHold(&foreignToken,nullptr,nullptr);
+ const uint32_t token=gDp160Trial.lease?gDp160Trial.lease:foreignToken;
+ if(!gDcn.dev||!gDcn.armed||!token||amdgpu::smu_early_dal_blocked()){if(note)snprintf(note,cap,"rest floors not before the light: no lease (%u), no device or no DAL mailbox",token);return 1u;}
+ // An owner from before the sleep keeps the deferred display notice from being sent (as it did when this came after the light).
+ if(amdgpu::dal_dp_memory_owner_raw())(void)amdgpu::smu_s3_finish_display_notice(*gDcn.dev);
+ amdgpu::smu_s3_dp_policy_reset();amdgpu::smu_s3_dp_thermal_reset();
+ char fn[420];const uint32_t frc=amdgpu::dal_dp_s3_rest_floors(*gDcn.dev,fn,sizeof(fn));
+ N48LOG("s3resume: rest floors before the light: %s",fn);
+ if(note)snprintf(note,cap,"rest floors before the light: rc %u",frc);
+ return frc==0u?0u:frc<=2u?1u:2u;   // 1, 2: refused before the first message
+}
 uint32_t s3PolicyReacquireImpl(char*note,size_t cap,bool restFloorsDone=false){
  __atomic_store_n(&gWakeSampleUs,0ull,__ATOMIC_RELEASE);
  if(note&&cap)note[0]=0;

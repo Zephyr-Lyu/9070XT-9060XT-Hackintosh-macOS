@@ -181,6 +181,7 @@ static bool dpWantQuery(n48dpwant::Want*out){
  if(fb)fb->release();return ok;
 }
 static volatile uint32_t gDpWantRetrain=0;   // set by the hot-plug watcher (another thread), taken by the want tick
+static volatile uint32_t gDpWantNoPolicy=0;           // 0.1.218: the last wake did not hold the DP policy again (1 not said yet, 2 said): no round to a high rate
 static volatile uint32_t gDpWantNoSink=0;             // the want tick's own: "not started, no monitor" was logged for this episode
 bool dpEngineSinkAbsent();                   // defined after the second link's watcher (navi48_dcn.cpp): a VALID read says "no sink"
 bool dpWantNoSinkWaiting(){return __atomic_load_n(&gDpWantNoSink,__ATOMIC_ACQUIRE)!=0u;}
@@ -534,6 +535,11 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
     if(!__atomic_exchange_n(&gDpWantNoSink,1u,__ATOMIC_ACQ_REL))N48LOG("DP want: macOS selected %u mHz, link %s: NOT started, the engine's connector has no monitor (asked again when it has one)",w.milliHz,dpWantLinkName(link));
     act=n48dpwant::Act::None;
    }else if(act!=n48dpwant::Act::None)__atomic_store_n(&gDpWantNoSink,0u,__ATOMIC_RELEASE);
+   // Every try changes the plane's format and the cursor before it finds "not ready": 30 of them were 30 blinks on 28 Dec 2026.
+   if(act!=n48dpwant::Act::None&&act!=n48dpwant::Act::Return60&&__atomic_load_n(&gDpWantNoPolicy,__ATOMIC_ACQUIRE)){
+    if(__atomic_exchange_n(&gDpWantNoPolicy,2u,__ATOMIC_ACQ_REL)==1u)N48LOG("DP want: macOS selected %u mHz, link %s: NOT started, this wake did not get the display clock policy back (60 Hz until the next wake or restart)",w.milliHz,dpWantLinkName(link));
+    act=n48dpwant::Act::None;
+   }
    if(!__atomic_exchange_n(&gDpWantLogged,1u,__ATOMIC_ACQ_REL))
     N48LOG("DP want: active (macOS selects the rate): wanted %u mHz, link %s",w.milliHz,dpWantLinkName(link));
    if(act!=n48dpwant::Act::None){
@@ -576,7 +582,7 @@ static void dpWantTick(thread_call_param_t,thread_call_param_t){
      gDpWant.ended()?"; ended":gDpWant.dropped()?"; dropped":"");
     if(gDcn.owner)gDcn.owner->setProperty("Navi48,DpWant",text);
    }
-   ratePending=gDpWant.pending(w,dpWantLink())||__atomic_load_n(&gDpWantRetrain,__ATOMIC_ACQUIRE)!=0u;
+   ratePending=(gDpWant.pending(w,dpWantLink())&&!__atomic_load_n(&gDpWantNoPolicy,__ATOMIC_ACQUIRE))||__atomic_load_n(&gDpWantRetrain,__ATOMIC_ACQUIRE)!=0u;
   }
  }
  const bool earlyQueryRetry=!haveQuery&&__atomic_load_n(&gDpBootArmed,__ATOMIC_ACQUIRE)&&!gDpBootDone&&(++gDpWantQueryMisses<=20u);
@@ -672,6 +678,7 @@ void dpWantS3Hold(bool on){
  __atomic_store_n(&gDpWantS3Hold,on?1u:0u,__ATOMIC_RELEASE);N48LOG("DP want: %s for the system sleep",on?"HELD":"released");
  if(!on)dpWantKick();
 }
+void dpWantS3Policy(bool held){__atomic_store_n(&gDpWantNoPolicy,held?0u:1u,__ATOMIC_RELEASE);}
 uint32_t dpS3Return60(char*note,size_t cap){
  const uint64_t t0=::now_ns();
  const bool dp4k=dp4kActive();

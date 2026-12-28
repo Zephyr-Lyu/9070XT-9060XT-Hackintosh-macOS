@@ -65,6 +65,7 @@ bool dal_hdmi_release(uint32_t token);
 // alone never earn that receipt. No historical files or queries after stopping
 // presentation; no automatic restoration.
 bool smu_s3_finish_display_notice(const DeviceContext &);
+uint32_t dal_dp_memory_owner_raw();   // the token that holds the DP memory policy, 0 = nobody
 void smu_s3_dp_policy_reset();      // (S3 resume) memory hold / owner / fixed policy back to a fresh boot
 void smu_s3_dp_thermal_reset();     // 0.1.55
 bool dal_dp_memory_qualify(DeviceContext &,uint32_t token,n48dpmem::State *report,uint64_t deadlineUs);

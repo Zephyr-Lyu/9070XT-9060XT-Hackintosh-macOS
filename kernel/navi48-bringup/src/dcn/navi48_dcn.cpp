@@ -2847,6 +2847,7 @@ bool mainS3BootTiming(Edid::DetailedTiming &t, uint32_t &linkKhz, uint32_t &lane
 // Runs inside the resume, while the scan watchdogs are held and before the session door opens.
 void s3RoundCapture() { s3RoundCaptureImpl(); }      // Public names of the trial file's (anonymous namespace) helpers
 uint32_t s3RoundPrep(char *note, size_t cap) { return s3RoundPrepImpl(note, cap); }
+uint32_t s3RestFloorsFirst(char *note, size_t cap) { return s3RestFloorsFirstImpl(note, cap); }
 uint32_t s3PolicyReacquire(char *note, size_t cap, bool restFloorsDone) { return s3PolicyReacquireImpl(note, cap, restFloorsDone); }
 #include "navi48_s3_hdmi.inc"
 bool s3SecondReady() {

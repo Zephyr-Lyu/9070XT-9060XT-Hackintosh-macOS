@@ -85,6 +85,10 @@ What made the 160 Hz round work after S3:
 - PMFW starts cold with no DPPCLK request; the first DISP floor dropped DPPCLK to 125 MHz (blue screen). The resume now sends rest
   floors DISP 600 / DPP 600 first (`dal_dp_s3_rest_floors`, 0.1.64); DENTIST keeps its reset dividers, PMFW writes only the changed
   domain.
+- 0.1.218: these floors are sent before the cold light (`s3RestFloorsFirst`), as Linux raises the clocks before it enables a stream.
+  Until 0.1.217 they came after both displays were lit and the applications were let in. On 28 Dec 2026 PMFW did not answer the DPP
+  floor (2 s): DPPCLK stayed at 125 MHz, the policy was not held, the 4K blinked 30 times and stayed black. Seen once; why PMFW
+  stopped is not known. The floors now wait 10 s for an answer (never sent again), and a wake without the policy starts no round.
 - The shared clock controller is rebased on the measured rest clocks after the floors and again after the DCF policy (0.1.67);
   the VCN DCF record follows the pinned DCF.
 - A clock pre-check runs before the round's mark (0.1.61): a failure after the mark froze the desktop, a refusal before it changes
