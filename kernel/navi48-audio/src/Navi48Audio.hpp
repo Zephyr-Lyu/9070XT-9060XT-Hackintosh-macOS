@@ -50,6 +50,9 @@ private:
 	void quiet(const char *why);          // the reverse, from any state
 	uint32_t display(uint32_t op, uint32_t dig, n48audabi::Message &m, uint32_t ask = 0);
 	static IOReturn chooseGated(OSObject *me, void *to, void *, void *, void *);
+	void publishActive(int32_t enc);
+	void publishSaved();
+	void refreshTargets();
 	void say(const char *fmt, ...) __printflike(2, 3);
 	static IOReturn quietGated(OSObject *me, void *why, void *, void *, void *);
 

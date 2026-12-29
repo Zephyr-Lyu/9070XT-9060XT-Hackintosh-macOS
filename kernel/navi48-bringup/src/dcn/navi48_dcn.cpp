@@ -332,6 +332,12 @@ uint64_t gScanFmtSwitches = 0;
 // plane restore), drops the scan lock, and then only stores atomic words (modeHoldSessionClosed): no DAL call, no sleep and no gMtLock anywhere under the client lock. No DAL / PMFW call is made under any of the locks.
 n48mt::State gMt;
 IOLock *gMtLock = nullptr;
+IOLock *gAudioLock = nullptr;        // the sound path of a DisplayPort/HDMI stream (navi48_audio_path.inc); lock order: gDpLtBusy -> gAudioLock
+struct AudioSecGuard {
+	IOLock *lock;
+	AudioSecGuard() : lock(__atomic_load_n(&gAudioLock, __ATOMIC_ACQUIRE)) { if (lock) IOLockLock(lock); }
+	~AudioSecGuard() { if (lock) IOLockUnlock(lock); }
+};
 volatile uint32_t gMtHoldAlive = 0;   // Hold runner threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 volatile uint32_t gMtWdAlive = 0;   // watchdog threads not yet finished (scanShutdown waits for 0 before the registers are unmapped)
 

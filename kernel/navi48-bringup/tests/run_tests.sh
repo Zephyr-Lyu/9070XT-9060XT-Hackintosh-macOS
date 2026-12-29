@@ -40,6 +40,7 @@ TESTS=(
   "tests/appvis_test.cpp|"
   "tests/audio_path_test.cpp|"
   "tests/hdmi3_mode_test.cpp|"
+  "tests/dp2_hdmi_audio_test.cpp|"
   "tests/auto_depth_test.cpp|"
   "tests/boost_test.cpp|"
   "tests/bootarg_cache_test.cpp|"

@@ -91,6 +91,7 @@ public:
 		wr(kDto1Module, o.module); wr(kDto1Phase, o.phase); wr(kDtoSource, o.source);
 	}
 	bool active() const { return saved; }
+	uint32_t encoder() const { return dig; }
 };
 
 // ---- HDMI (TMDS) ---------------------------------------------------------------------------------------------------------------------------------
@@ -181,7 +182,43 @@ public:
 		ep(HotPlug, plug | 1u); ep(Speaker, speaker); ep(Desc0, desc); ep(HotPlug, plug);
 		while (n) { --n; raw(kept[n].a, kept[n].v); }
 	}
+	bool active() const { return open; }
+	uint32_t encoder() const { return dig; }
 };
+
+enum class Role : uint32_t { None = 0, Main = 1, Second = 2, Third = 3 };
+struct Candidate {
+	bool litDp { false }, litHdmi { false }, litDvi { false }, edidAudio { false }, canAttach { false };
+	Role role { Role::None };
+};
+struct PickResult {
+	uint32_t dig { 0xffu };
+	bool isDp { false };
+};
+// Unified target selector shared by OpList and host tests.
+// forced: 0 = auto, 1..4 = encoder 0..3. allowAll = false preserves 0.2.0 behavior.
+constexpr PickResult pick_target(const Candidate c[kDigs], uint32_t forced, bool allowAll) {
+	if (forced >= 1u && forced <= kDigs) {
+		const uint32_t d = forced - 1u;
+		if (!c[d].canAttach) return {};
+		if (c[d].litDp) return { d, true };
+		if (allowAll && c[d].litHdmi) return { d, false };
+		return {};
+	}
+	if (forced != 0u) return {};
+	for (uint32_t d = 0; d < kDigs; ++d)
+		if (c[d].role == Role::Third && c[d].litHdmi && c[d].canAttach && c[d].edidAudio) return { d, false };
+	if (allowAll)
+		for (uint32_t d = 0; d < kDigs; ++d)
+			if (c[d].role == Role::Second && c[d].litHdmi && c[d].canAttach && c[d].edidAudio) return { d, false };
+	for (uint32_t d = 0; d < kDigs; ++d)
+		if (c[d].role == Role::Second && c[d].litDp && c[d].canAttach && c[d].edidAudio) return { d, true };
+	if (allowAll)
+		for (uint32_t d = 0; d < kDigs; ++d)
+			if (c[d].role == Role::Main && (c[d].litDp || c[d].litHdmi) && c[d].canAttach && c[d].edidAudio)
+				return { d, c[d].litDp };
+	return {};
+}
 // The sink is HDMI (not DVI) and takes basic audio: CTA-861 extension with the audio bit and HDMI's own vendor block (OUI 00-0C-03).
 constexpr bool edid_hdmi_audio(const uint8_t *e, uint32_t len) {
 	if (!e || len < 256u || e[126] == 0u) return false;
@@ -199,15 +236,18 @@ constexpr bool edid_audio(const uint8_t *e, uint32_t len) {
 	for (uint32_t i = 0; i < 128u; ++i) sum += x[i];
 	return x[0] == 2u && !(sum & 255u) && x[1] >= 2u && (x[3] & 0x40u);
 }
-// The monitor's name (display descriptor 0xFC), printable ASCII only; "HDMI" when it has none.
-inline void edid_name(const uint8_t *e, char out[16]) {
+// The monitor's name (display descriptor 0xFC), printable ASCII only; fallback ("HDMI") when it has none.
+inline void edid_name(const uint8_t *e, char out[16], const char *fallback = "HDMI") {
 	for (uint32_t i = 0; i < 16u; ++i) out[i] = 0;
-	for (uint32_t o = 54; o <= 108u; o += 18u) if (!e[o] && !e[o + 1u] && e[o + 3u] == 0xfcu) {
-		uint32_t n = 0;
-		for (; n < 13u && e[o + 5u + n] != 0x0au; ++n) out[n] = e[o + 5u + n] >= 32u && e[o + 5u + n] < 127u ? char(e[o + 5u + n]) : ' ';
-		while (n && out[n - 1u] == ' ') out[--n] = 0;
-		if (n) return;
+	if (e) {
+		for (uint32_t o = 54; o <= 108u; o += 18u) if (!e[o] && !e[o + 1u] && e[o + 3u] == 0xfcu) {
+			uint32_t n = 0;
+			for (; n < 13u && e[o + 5u + n] != 0x0au; ++n) out[n] = e[o + 5u + n] >= 32u && e[o + 5u + n] < 127u ? char(e[o + 5u + n]) : ' ';
+			while (n && out[n - 1u] == ' ') out[--n] = 0;
+			if (n) return;
+		}
 	}
-	out[0] = 'H'; out[1] = 'D'; out[2] = 'M'; out[3] = 'I';
+	if (!fallback) return;
+	for (uint32_t i = 0; i < 15u && fallback[i]; ++i) out[i] = fallback[i];
 }
 }  // namespace n48audpath

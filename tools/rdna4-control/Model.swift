@@ -21,6 +21,8 @@ final class Model: ObservableObject {
     @Published var kernelVersion = "?"
     @Published var metalVersion = "?"
     @Published var video = VideoStatus()     // read when the Video tab opens and on its Refresh button
+    @Published var audio = AudioStatus()
+    @Published var editAudioTarget = "auto"
 
     // saved for the next boot (NVRAM / guard file)
     @Published var curveSaved: FanCurve? = nil
@@ -80,7 +82,42 @@ final class Model: ObservableObject {
         if on, activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "readings in the menu bar") }
         else if !on, let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
     }
-    func refreshVideo() { video = Driver.videoStatus() }
+    func refreshVideo() { video = Driver.videoStatus(); refreshAudio() }
+    func refreshAudio() {
+        let next = Driver.audioStatus()
+        audio = next
+        editAudioTarget = next.savedTarget
+    }
+
+    func saveAudioTarget(_ target: String) {
+        guard target == "auto" || ["0", "1", "2", "3"].contains(target) else {
+            message = T("Invalid monitor sound output target.")
+            return
+        }
+        let cmds = target == "auto"
+            ? ["( /usr/sbin/nvram -d navi48-audio-target 2>/dev/null || /usr/bin/true )"]
+            : ["/usr/sbin/nvram navi48-audio-target=\(target)"]
+        let label = target == "auto" ? T("Auto") : T("Encoder {0}", target)
+        busy = true; message = nil
+        let err = Driver.runAsAdmin(cmds, prompt: T("RDNA4 Control will save the monitor sound output target ({0}).", label))
+        busy = false
+        if let err {
+            message = err.contains("-128") || err.lowercased().contains("cancel") ? T("Cancelled, nothing changed.") : T("Could not save: {0}", err)
+            refreshAudio()
+            return
+        }
+        let applied = Driver.applyAudioTarget()
+        message = applied
+            ? T("Monitor sound output saved. Switching now…")
+            : T("Monitor sound output saved. It takes effect after a restart.")
+        refreshAudio()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            self?.refreshAudio()
+            try? await Task.sleep(nanoseconds: 1_900_000_000)
+            self?.refreshAudio()
+        }
+    }
 
     func openYouTubeAV1Helper() { NSWorkspace.shared.open(Driver.youtubeAV1ScriptURL) }
 

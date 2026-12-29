@@ -159,6 +159,58 @@ enum Driver {
         return p["CFBundleVersion"] as? String
     }
 
+    static func applyAudioTarget() -> Bool {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Audio"))
+        guard svc != 0 else { return false }
+        defer { IOObjectRelease(svc) }
+        return IORegistryEntrySetCFProperty(svc, "Navi48AudioApply" as CFString, "target" as CFString) == KERN_SUCCESS
+    }
+
+    static func normalizeAudioTarget(_ raw: String?) -> String {
+        guard let t = raw?.trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)).lowercased(),
+              !t.isEmpty else { return "auto" }
+        if t == "auto" || t == "-1" { return "auto" }
+        if ["0", "1", "2", "3"].contains(t) { return t }
+        return "auto"
+    }
+
+    static func audioStatus() -> AudioStatus {
+        let svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Navi48Audio"))
+        guard svc != 0 else { return AudioStatus() }
+        defer { IOObjectRelease(svc) }
+        var s = AudioStatus()
+        s.installed = true
+        if let v = IORegistryEntryCreateCFProperty(svc, "Navi48AudioState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String {
+            s.state = v
+        }
+        if let v = IORegistryEntryCreateCFProperty(svc, "Navi48AudioActive" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() {
+            s.activeEncoder = (v as? Int) ?? (v as? NSNumber)?.intValue ?? -1
+        }
+        let savedProp = IORegistryEntryCreateCFProperty(svc, "Navi48AudioSaved" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+        if let nv = nvram("navi48-audio-target") {
+            s.savedTarget = normalizeAudioTarget(nv)
+        } else if let savedProp {
+            s.savedTarget = normalizeAudioTarget(savedProp)
+        } else {
+            s.savedTarget = "auto"
+        }
+        if let arr = IORegistryEntryCreateCFProperty(svc, "Navi48AudioTargets" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [[String: Any]] {
+            var list: [AudioTarget] = []
+            for d in arr {
+                guard let enc = (d["encoder"] as? Int) ?? (d["encoder"] as? NSNumber)?.intValue, (0...3).contains(enc) else { continue }
+                let kind = (d["kind"] as? String ?? "").lowercased()
+                let role = (d["role"] as? String ?? "").lowercased()
+                let name = (d["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let active = (d["active"] as? Bool) ?? ((d["active"] as? NSNumber)?.boolValue ?? false)
+                let dviOnly = (d["dviOnly"] as? Bool) ?? ((d["dviOnly"] as? NSNumber)?.boolValue ?? false)
+                let edidAudio = (d["edidAudio"] as? Bool) ?? ((d["edidAudio"] as? NSNumber)?.boolValue ?? false)
+                list.append(AudioTarget(encoder: enc, kind: kind, role: role, name: name, active: active, dviOnly: dviOnly, edidAudio: edidAudio))
+            }
+            s.targets = list.sorted { $0.encoder < $1.encoder }
+        }
+        return s
+    }
+
     static func videoStatus() -> VideoStatus {
         var s = VideoStatus()
         s.hardwareAV1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
@@ -361,6 +413,25 @@ struct PowerPoint: Identifiable {
         }
         return out
     }
+}
+
+struct AudioTarget: Identifiable, Equatable {
+    var id: Int { encoder }
+    let encoder: Int
+    let kind: String          // "dp" or "hdmi"
+    let role: String          // "main", "second", "third"
+    let name: String
+    let active: Bool
+    let dviOnly: Bool
+    let edidAudio: Bool
+}
+
+struct AudioStatus: Equatable {
+    var installed = false
+    var state = ""
+    var activeEncoder = -1
+    var savedTarget = "auto"
+    var targets: [AudioTarget] = []
 }
 
 struct VideoStatus: Equatable {

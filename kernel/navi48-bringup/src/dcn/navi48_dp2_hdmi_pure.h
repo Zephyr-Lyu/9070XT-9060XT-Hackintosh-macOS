@@ -15,7 +15,8 @@
 namespace n48dp2h {
 constexpr uint32_t kSwitchOn = 1u;                  // NVRAM navi48-dp2hdmi
 constexpr uint32_t kHpdByte = 3u;                   // DC_GPIO_HPD_Y byte of the HDMI connector
-constexpr uint8_t kPhy = 3u, kHpdSel = 4u, kConnObj = 0x0Cu, kDig = 3u, kPll = 0x17u, kEncObj = 0x20u, kCrtc = 1u, kDviMode = 2u, kLanes = 4u;
+constexpr uint8_t kPhy = 3u, kHpdSel = 4u, kConnObj = 0x0Cu, kDig = 3u, kPll = 0x17u, kEncObj = 0x20u, kCrtc = 1u, kDviMode = 2u, kHdmiMode = 3u, kLanes = 4u;
+constexpr uint8_t init_dig_mode(bool audioWanted, bool edidHdmiAudio) { return (audioWanted && edidHdmiAudio) ? kHdmiMode : kDviMode; }
 constexpr uint8_t kActDisable = 0u, kActEnable = 1u, kActStreamSetup = 0x0Fu;
 constexpr uint32_t kMaxDviKhz = 165000u;            // single-link TMDS without HDMI 2.0 scrambling, DVI signalling (stage H1)
 // 966: the adoption's timing rules (n48dp2r::base_ok / build_modes_base) take a DisplayPort link rate; the HDMI row has none (965's card trial: "lists no timing
@@ -96,7 +97,8 @@ constexpr bool raster_ok(uint32_t rateMode, uint32_t pixKhz) { return rateMode =
 struct Step { uint32_t abs, mask, val; const char *what; };
 // `disp2 connect` of instance 2 (n48d2_build_connect2, Linux's TMDS-DVI order) with OTG1 as DIG3's source. The two FIFO reset waits are done by the engine (kWait*).
 constexpr uint32_t kConnectSteps = 20u;
-inline void connect_steps(Step s[kConnectSteps], const Route &r = kRouteD) {
+inline void connect_steps(Step s[kConnectSteps], const Route &r = kRouteD, uint8_t digMode = kDviMode) {
+    const uint32_t feMode = (digMode == kHdmiMode) ? (uint32_t)kHdmiMode : (uint32_t)N48D2_DVI_MODE;
     const Step t[kConnectSteps] = {
         { r.symclkEnable, N48D2_SYMCLK_FE_MASK, r.symclkFeValue, "dccg401_enable_symclk_se" },
         { r.feCntl, N48D2_DIG_SOURCE_SELECT_MASK, N48D2_OTG1_INST, "enc1_dig_connect_to_otg (OTG1)" },
@@ -107,7 +109,7 @@ inline void connect_steps(Step s[kConnectSteps], const Route &r = kRouteD) {
         { r.hdmiControl, N48D2_TMDS_PIXEL_ENCODING_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
         { r.hdmiControl, N48D2_TMDS_COLOR_FORMAT_MASK, 0u, "enc401_stream_encoder_set_stream_attribute_helper" },
         { r.beCntl, r.beFeBit, r.beFeBit, "dcn10_link_encoder_connect_dig_be_to_fe" },
-        { r.feClkCntl, N48D2_DIG_FE_MODE_MASK, N48D2_DVI_MODE, "enc401_stream_encoder_enable" },
+        { r.feClkCntl, N48D2_DIG_FE_MODE_MASK, feMode, "enc401_stream_encoder_enable" },
         { r.feClkCntl, N48D2_DIG_FE_CLK_EN_MASK, N48D2_DIG_FE_CLK_EN_MASK, "enc401_stream_encoder_enable" },
         { r.feEnCntl, N48D2_DIG_FE_ENABLE_MASK, 1u, "enc401_stream_encoder_enable" },
         { r.streamMapper, N48D2_MAPPER_LINK_MASK, r.linkValue, "enc401_stream_encoder_map_to_link" },

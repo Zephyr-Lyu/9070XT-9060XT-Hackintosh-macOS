@@ -55,23 +55,52 @@ bool hdmic_raster(uint32_t pipe, uint32_t frameReg, n48dp2r::Image &v, uint32_t 
     v = a;
     return true;
 }
+// Determine the live TMDS character clock for the single HDMI encoder driving OTG0 (0 if ambiguous, non-RGB, or unreadable).
+uint32_t mainHdmiTmdsKhz(uint32_t pixKhz) {
+    if (!pixKhz || !gDcn.dev) return 0u;
+    uint32_t matchDig = n48audpath::kDigs, matchCount = 0u;
+    for (uint32_t d = 0u; d < n48audpath::kDigs; ++d) {
+        const uint32_t en = amdgpu::RREG32_raw(*gDcn.dev, n48audpath::at(d, n48audpath::FeEnable));
+        const uint32_t fe = amdgpu::RREG32_raw(*gDcn.dev, n48audpath::at(d, n48audpath::FeClock));
+        const uint32_t be = amdgpu::RREG32_raw(*gDcn.dev, n48audpath::at(d, n48audpath::BeClock));
+        const uint32_t src = amdgpu::RREG32_raw(*gDcn.dev, n48audpath::at(d, n48audpath::FeSource));
+        if (en == 0xffffffffu || fe == 0xffffffffu || be == 0xffffffffu || src == 0xffffffffu) continue;
+        if ((en & 1u) && (fe & 7u) == 3u && (be & 7u) == 3u && (src & 7u) == 0u) {
+            matchDig = d;
+            ++matchCount;
+        }
+    }
+    if (matchCount != 1u) return 0u;
+    const uint32_t hc = amdgpu::RREG32_raw(*gDcn.dev, n48audpath::at(matchDig, n48audpath::Control));
+    if (hc == 0xffffffffu) return 0u;
+    // TMDS_PIXEL_ENCODING (bit 12) or TMDS_COLOR_FORMAT (bits 14:13) non-zero: do not guess TMDS scaling for non-RGB/non-4:4:4.
+    if (hc & 0x00007000u) return 0u;
+    if (!(hc & 0x01000000u)) return pixKhz;      // HDMI_DEEP_COLOR_ENABLE == 0 -> 8 bpc
+    const uint32_t depth = (hc >> 28) & 3u;      // HDMI_DEEP_COLOR_DEPTH: 0=8, 1=10, 2=12, 3=16 bpc
+    if (depth == 0u) return pixKhz;
+    if (depth == 1u) return n48depth::tmds(pixKhz);
+    if (depth == 2u) return (uint32_t)(((uint64_t)pixKhz * 3u + 1u) / 2u);
+    if (depth == 3u) return pixKhz * 2u;
+    return 0u;
+}
 }   // namespace dp2e
 
 // #30. Do not infer an HDMI scan rate from DP M/N or from EDID preference.
 bool hdmiMainMeasured(const uint8_t *ed, uint32_t len) {
     using namespace dp2e;
-    if (!amdgpu::main_hdmi() || !gDcn.dev || !gDcn.armed || !ed || len<128) return false;
+    if (!amdgpu::main_hdmi() || !gDcn.dev || !gDcn.armed || !ed || len<128) { audioSetMainHdmiTmds(0u); return false; }
     n48dp2r::Image img{};
     uint32_t hz=0;
     Edid::DetailedTiming live{}, chosen{};
-    if (!hdmic_raster(0,abs2(kOtg0Frame),img,hz) || !n48hdmic::timing_from_image(img,hz,live)) return false;
+    if (!hdmic_raster(0,abs2(kOtg0Frame),img,hz) || !n48hdmic::timing_from_image(img,hz,live)) { audioSetMainHdmiTmds(0u); return false; }
     bool ambiguous=false;
     n48mainwhy::for_each_size_timing(ed,len,live.hActive,live.vActive,true,[&](const Edid::DetailedTiming &t){
         if (t.interlaced || !n48hdlim::matches(hz,t.refreshMilliHz(),live.hTotal(),live.vTotal(),t.hTotal(),t.vTotal())) return;
         if(chosen.pixelClockKHz && chosen.pixelClockKHz!=t.pixelClockKHz) ambiguous=true;
         chosen=t;
     });
-    if(ambiguous || !chosen.pixelClockKHz) return false;
+    if(ambiguous || !chosen.pixelClockKHz) { audioSetMainHdmiTmds(0u); return false; }
+    audioSetMainHdmiTmds(mainHdmiTmdsKhz(chosen.pixelClockKHz));
     n48mainrates::Msg q{},r{};
     q.op=n48mainrates::OpTable; q.count=1;
     q.rows[0]={1u,chosen.refreshMilliHz(),chosen.pixelClockKHz,chosen.hTotal(),chosen.vTotal(),chosen.hActive,chosen.vActive};

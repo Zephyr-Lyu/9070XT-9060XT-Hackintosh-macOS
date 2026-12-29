@@ -366,7 +366,9 @@ static uint32_t dpHdrTick(bool transition){
    if(sdrSend){
     uint8_t sdr[n48dphdr::SdpBytes];n48dphdr::build_sdr(sdr);
     vividBypass("macOS turned HDR off");
-    if(dcn41_dp_hdr_on(&kHdrIo,sdr,nullptr)==0){   // slot 3 = the SDR notice, the VSC SDP off, the colorimetry back in MISC0
+    int sdrRc=0;
+    {AudioSecGuard ag;sdrRc=dcn41_dp_hdr_on(&kHdrIo,sdr,nullptr);}
+    if(sdrRc==0){   // slot 3 = the SDR notice, the VSC SDP off, the colorimetry back in MISC0
      memcpy(gHdrSdp,sdr,sizeof(gHdrSdp));gHdrVsc=0u;gHdrSeenChanges=s.changes;gHdrSdrUntil=::now_ns()+n48dphdr::kSdrNoticeNs;++gHdrSdrNotices;
      char t[160];snprintf(t,sizeof(t),"leaving HDR: SDR notice (EOTF 0) for 2 s, then the packet stops; notice %u, on %u / off %u times",gHdrSdrNotices,gHdrOns,gHdrOffs);
      dpHdrPublish(t);nextHdrMs=1000u;return;}
@@ -375,8 +377,9 @@ static uint32_t dpHdrTick(bool transition){
    nextHdrMs=wanted?500u:0u;return;}
   gHdrSdrUntil=0;   // on / reload: HDR again
   uint8_t vsc[n48dphdr::SdpBytes];n48dphdr::build_vsc(vsc,vscBpc);   // the qualified monitor: 10 bpc RGB at every rate (MISC0 0x40, DP_PIXEL_FORMAT depth 2); 0.1.154: a foreign one: its stream's depth
-  const int rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp,vscWanted?vsc:nullptr);
-  if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);(void)dcn41_dp_hdr_off(&kHdrIo);return;}
+  int rc=0;
+  {AudioSecGuard ag;rc=dcn41_dp_hdr_on(&kHdrIo,s.sdp,vscWanted?vsc:nullptr);if(rc)(void)dcn41_dp_hdr_off(&kHdrIo);}
+  if(rc){dpHdrFail(act==n48dphdr::Act::Reload?"reloading the packet":"sending the packet",rc);return;}
   memcpy(gHdrSdp,s.sdp,sizeof(gHdrSdp));gHdrVsc=vscWanted;gHdrVscBpc=vscBpc;gHdrSeenChanges=s.changes;++gHdrOns;
   if(!gVividDead&&vividLevel()!=kVividIdentity)nextHdrMs=100u;
   char text[280],lbuf[24];

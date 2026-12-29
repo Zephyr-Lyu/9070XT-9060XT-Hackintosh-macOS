@@ -32,7 +32,7 @@ KMOD_EXPLICIT_DECL(com.navi48.bringup, "0.0.922", _start, _stop)
 // VCN56-BEGIN
 // VCN57-BEGIN
 // VCN60-BEGIN
-KMOD_EXPLICIT_DECL(com.navi48.bringup, "0.1.218", _start, _stop)
+KMOD_EXPLICIT_DECL(com.navi48.bringup, "0.1.219", _start, _stop)
 #if 0
 // VCN60-END
 KMOD_EXPLICIT_DECL(com.navi48.bringup, "0.0.932", _start, _stop)

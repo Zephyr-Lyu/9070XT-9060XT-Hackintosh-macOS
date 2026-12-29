@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")"; mkdir -p build
 if [ "${1:-}" = test ]; then
-  for t in hda_test pcm_test; do
+  for t in hda_test pcm_test target_test; do
     c++ -std=c++17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/$t.cpp -o build/$t; build/$t
   done
   exit 0

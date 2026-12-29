@@ -308,6 +308,7 @@ void Navi48Bringup::nativeBoot() {
 	// not "EDID,AUX<n>". From the card's own route table and the boot state, ONCE, before the EDID is looked for; reads only. The display is
 	// then a FOREIGN one (its firmware mode stays; no rate engine, no rate list). NVRAM navi48-nohdmimain=1 = as before 0.1.115.
 	bool hdmiMainResolved = false;
+	uint32_t mainHdmiPhy = n48mainhdmi::kNone;
 	auto resolveMainHdmi = [&]() {
 		if (hdmiMainResolved || amdgpu::main_hdmi() || !pci) return;
 		char routes[256];
@@ -330,6 +331,7 @@ void Navi48Bringup::nativeBoot() {
 			return;
 		}
 		amdgpu::gMainHdmiDdc = line;
+		mainHdmiPhy = phy;
 		char mh[96];
 		snprintf(mh, sizeof(mh), "HDMI on PHY %c, EDID over DDC line %u (%s); firmware mode, no rate list", n48ports::link_letter((int)phy), line, amdgpu::dp_edid_key());
 		setProperty("Navi48,MainHdmi", mh);
@@ -435,6 +437,38 @@ void Navi48Bringup::nativeBoot() {
 	//   * otherwise the second-display stage is skipped entirely and ONE pipe is adopted. The display machine's own rule already allows
 	//     that (n48m6::expect_mask: "exactly the instances that have a published framebuffer, the DP always").
 	if (!fb) { fail("framebuffer", 0, 0, 0); return; }      // 878: the wait (and the hot-plug word) moved up to the role check
+	// Read the full main-display EDID once unconditionally for Navi48Audio across all main-display boot paths.
+	auto cacheMainAudioEdid = [&](const n48ports::Table &tbl) {
+		uint8_t *ed = (uint8_t *)IOMalloc(1024);
+		if (!ed) return;
+		const char *baseKey = amdgpu::dp_edid_key();
+		uint32_t n = nb_framebuffer_edid(pci, baseKey, ed, 1024u);
+		if (n >= 128u && ed[126] != 0u) {
+			char fk[48]; snprintf(fk, sizeof(fk), "%s-Full", baseKey);
+			uint8_t *full = (uint8_t *)IOMalloc(1024);
+			if (full) {
+				uint32_t fn = nb_framebuffer_edid(pci, fk, full, 1024u);
+				for (unsigned i = 0; i < 10 && fn < 256u; ++i) { IOSleep(100); fn = nb_framebuffer_edid(pci, fk, full, 1024u); }
+				if (fn >= 256u && (fn % 128u) == 0u && memcmp(full, ed, 128) == 0) { memcpy(ed, full, fn); n = fn; }
+				IOFree(full, 1024);
+			}
+		}
+		uint32_t mainDig = amdgpu::gPortSwap.on ? amdgpu::gPortSwap.port : 1u;
+		if (mainHdmi) {
+			if (mainHdmiPhy != n48mainhdmi::kNone) {
+				mainDig = mainHdmiPhy;
+			} else if (tbl.ok) {
+				for (unsigned i = 0; i < tbl.count; ++i) {
+					if (tbl.port[i].kind == n48ports::Kind::HDMI && tbl.port[i].ddc == amdgpu::gMainHdmiDdc && tbl.port[i].link >= 0) {
+						mainDig = static_cast<uint32_t>(tbl.port[i].link);
+						break;
+					}
+				}
+			}
+		}
+		n48dcn::audioSetMainEdid(ed, n, mainHdmi, mainDig);
+		IOFree(ed, 1024);
+	};
 	// (ports step 1, navi44/ports/PLAN.md) the card's route table from its VBIOS (RDNA4FB "AtomBIOS,ConnectorRoutes"), READ ONLY: per
 	// connector its kind, transmitter (PHY A..F), DDC / AUX line, hot-plug pin, whether a monitor is plugged (DC_GPIO_HPD_Y) and whether the
 	// framebuffer driver read its EDID. Nothing below decides with it yet: the paths are still the reference card's.
@@ -461,6 +495,8 @@ void Navi48Bringup::nativeBoot() {
 		} else N48LOG("ports: the framebuffer driver publishes no route table (RDNA4FB older than 0.0.41)");
 		setProperty("Navi48,Ports", ports[0] ? ports : "unknown (no route table)");
 	}
+	cacheMainAudioEdid(portTable);
+	n48dcn::dp2SetHdmiAudioWanted(nb_nvram_u32("navi48-hdmi3audio") == 1u);
 	bool hdmi = false;
 	// (issue #27) beside a FOREIGN main display the boot HDMI stage (pipe 2 / OTG2 / PHY D at the typed 1920x1080@60) was never run (879). The RX 9060 XT's PHY C stage
 	// runs beside a foreign display (tester reports, 28 Nov), and the RX 9070 XT's second DisplayPort display does with navi48-foreign2: the reference card's HDMI

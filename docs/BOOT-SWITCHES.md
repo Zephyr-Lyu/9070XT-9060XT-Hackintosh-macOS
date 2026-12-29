@@ -13,13 +13,14 @@ for development: those names are not settings, and a name can go when the experi
 (see [CONTRIBUTING.md](../CONTRIBUTING.md), "Switches"). The file switches under `/private/tmp` are in
 [DEBUG-SWITCHES.md](DEBUG-SWITCHES.md).
 
-239 names: 21 settings, 27 named in the notes, 191 for development.
+240 names: 22 settings, 27 named in the notes, 191 for development.
 
-## Settings (21): explained in [SETTINGS.md](SETTINGS.md)
+## Settings (22): explained in [SETTINGS.md](SETTINGS.md)
 
 | Name | Read as | Built-in default | Read by | Also named in |
 |---|---|---|---|---|
 | `navi48-4k2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
+| `navi48-audio-target` | NVRAM |  | `kernel/navi48-audio/src/Navi48Audio.cpp` | installer/optional, tools/rdna4-control |
 | `navi48-curgrace` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_cursor_runtime.inc` |  |
 | `navi48-d2bars` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn.cpp` |  |
 | `navi48-d2freeze` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dcn_scanx.inc` |  |
@@ -28,7 +29,7 @@ for development: those names are not settings, and a name can go when the experi
 | `navi48-foreign-clk` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign-pref` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
 | `navi48-foreign2` | NVRAM | on unless 0 | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` |  |
-| `navi48-hdmi3audio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | installer/optional |
+| `navi48-hdmi3audio` | NVRAM |  | `kernel/navi48-bringup/src/Navi48BringupNativeBoot.inc` | installer/optional, tools/rdna4-control |
 | `navi48-hdr2` | boot-arg |  | `kernel/navi48-bringup/src/Navi48DisplayNub.cpp` |  |
 | `navi48-hdrpkt` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |
 | `navi48-hdryield` | boot-arg |  | `kernel/navi48-bringup/src/dcn/navi48_dp_want_runtime.inc` |  |

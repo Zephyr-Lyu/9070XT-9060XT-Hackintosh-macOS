@@ -1,16 +1,25 @@
 // Navi48Audio.cpp: see Navi48Audio.hpp. What it does and when:
-//  - every 2 s (until found) it asks Navi48Bringup for a monitor that takes audio: the HDMI monitor of three displays (NVRAM navi48-hdmi3audio=1), else the
-//    second display on DisplayPort when its EDID says so. Root may name one DisplayPort encoder (registry property Navi48AudioEncoder, -1 = automatic). Without one it never touches the audio function: no MMIO, no DMA, no sound device.
+//  - every 2 s (until found) it asks Navi48Bringup for a monitor that takes audio (main/single DP, or single/dual/triple HDMI in HDMI mode when its EDID says so;
+//    automatic priority: 3rd HDMI -> 2nd HDMI -> 2nd DP -> Main DP / Main HDMI). NVRAM `navi48-audio-target` ("auto" / "-1" / "0".."3") or root-only registry
+//    property `Navi48AudioEncoder` (-1..3) may pin one DP or HDMI encoder. Writing `Navi48AudioApply` (local user) re-reads trusted NVRAM and re-selects live.
+//    Without a monitor that takes audio it never touches the audio function: no MMIO, no DMA, no sound device.
 //  - with one: controller reset, codec read, the display side opened (Attach), the codec routed into it, then ONE output appears in macOS under the
 //    monitor's name: 48 kHz, stereo, 16 bit; volume and mute are applied to the samples (HDMI has none of its own).
 //  - sleep, shutdown: the stream stops first, then the display side is closed, then the controller goes back into reset. After a wake it looks again.
 #include <IOKit/IOCommandGate.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <kern/clock.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
 #include "Navi48Audio.hpp"
+#include "n48_audio_target.h"
 
 #define LOG(fmt, ...) IOLog("Navi48Audio: " fmt "\n", ##__VA_ARGS__)
 OSDefineMetaClassAndStructors(Navi48Audio, IOAudioDevice)
@@ -52,10 +61,77 @@ IOService *Navi48Audio::probe(IOService *provider, SInt32 *score) {
 	gpu->release();
 	return super::probe(provider, score);
 }
+static uint32_t readNvramTarget() {
+	uint32_t forced = 0;
+	if (IORegistryEntry *opts = IORegistryEntry::fromPath("/options", gIODTPlane)) {
+		if (OSObject *v = opts->copyProperty("navi48-audio-target")) {
+			const char *text = nullptr; size_t len = 0;
+			if (OSData *d = OSDynamicCast(OSData, v)) {
+				text = static_cast<const char *>(d->getBytesNoCopy());
+				len = d->getLength();
+			} else if (OSString *s = OSDynamicCast(OSString, v)) {
+				text = s->getCStringNoCopy();
+				len = s->getLength();
+			}
+			forced = n48audtarget::parse_target(text, len);
+			v->release();
+		}
+		opts->release();
+	}
+	return forced;
+}
+static const char *roleName(uint32_t role) {
+	switch (role) {
+	case n48audabi::kRoleMain: return "main";
+	case n48audabi::kRoleSecond: return "second";
+	case n48audabi::kRoleThird: return "third";
+	default: return "none";
+	}
+}
 void Navi48Audio::say(const char *fmt, ...) {
 	char s[sizeof(text)]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof(s), fmt, a); va_end(a);
 	if (!strncmp(s, text, sizeof(text))) return;
 	strlcpy(text, s, sizeof(text)); setProperty("Navi48AudioState", s); LOG("%s", s);
+}
+void Navi48Audio::publishActive(int32_t enc) {
+	if (OSNumber *n = OSNumber::withNumber(static_cast<uint32_t>(enc), 32)) {
+		setProperty("Navi48AudioActive", n);
+		n->release();
+	}
+}
+void Navi48Audio::publishSaved() {
+	setProperty("Navi48AudioSaved", n48audtarget::format_target(forced));
+}
+void Navi48Audio::refreshTargets() {
+	OSArray *arr = OSArray::withCapacity(4);
+	if (!arr) return;
+	for (uint32_t enc = 0; enc < 4; ++enc) {
+		n48audabi::Message ti;
+		if (display(n48audabi::OpTargetInfo, enc, ti) != n48audabi::kOk) continue;
+		const uint32_t flags = ti.before[0];
+		const uint32_t role = flags & n48audabi::kRoleMask;
+		const bool dviOnly = (flags & n48audabi::kFlagDviOnly) != 0;
+		const bool edidAudio = (flags & n48audabi::kFlagEdidAudio) != 0;
+		if (!ti.hdmi && !dviOnly && role == n48audabi::kRoleNone) continue;
+		const bool isDp = ti.hdmi ? ((ti.hdmi & n48audabi::kIsDp) != 0)
+		                          : (!dviOnly && ((ti.lit & (1u << enc)) != 0));
+		const bool active = ((flags & n48audabi::kFlagActive) != 0) || (attached && dig == enc);
+		ti.name[15] = 0;
+		if (!ti.name[0]) strlcpy(ti.name, isDp ? "DisplayPort" : "HDMI", sizeof(ti.name));
+		OSDictionary *item = OSDictionary::withCapacity(7);
+		if (!item) continue;
+		if (OSNumber *en = OSNumber::withNumber(enc, 32)) { item->setObject("encoder", en); en->release(); }
+		if (OSString *k = OSString::withCString(isDp ? "dp" : "hdmi")) { item->setObject("kind", k); k->release(); }
+		if (OSString *r = OSString::withCString(roleName(role))) { item->setObject("role", r); r->release(); }
+		if (OSString *nm = OSString::withCString(ti.name)) { item->setObject("name", nm); nm->release(); }
+		item->setObject("active", active ? kOSBooleanTrue : kOSBooleanFalse);
+		item->setObject("dviOnly", dviOnly ? kOSBooleanTrue : kOSBooleanFalse);
+		item->setObject("edidAudio", edidAudio ? kOSBooleanTrue : kOSBooleanFalse);
+		arr->setObject(item);
+		item->release();
+	}
+	setProperty("Navi48AudioTargets", arr);
+	arr->release();
 }
 bool Navi48Audio::initHardware(IOService *provider) {
 	IOPCIDevice *d = OSDynamicCast(IOPCIDevice, provider);
@@ -64,6 +140,9 @@ bool Navi48Audio::initHardware(IOService *provider) {
 	setDeviceName("Monitor"); setDeviceShortName("Monitor"); setManufacturerName("AMD"); setDeviceTransportType('hdmi');
 	timer = IOTimerEventSource::timerEventSource(this, [](OSObject *o, IOTimerEventSource *) { static_cast<Navi48Audio *>(o)->look(); });
 	if (!timer || getWorkLoop()->addEventSource(timer) != kIOReturnSuccess) { OSSafeReleaseNULL(timer); OSSafeReleaseNULL(pci); return false; }
+	forced = readNvramTarget();
+	publishActive(-1);
+	publishSaved();
 	say("waiting for a monitor that takes audio");
 	timer->setTimeoutMS(2000);
 	return true;
@@ -71,26 +150,38 @@ bool Navi48Audio::initHardware(IOService *provider) {
 void Navi48Audio::look() {
 	if (closing || asleep || stuck || !timer) return;
 	n48audabi::Message m;
-	if (display(n48audabi::OpList, 3, m, n48audabi::kAskDp | forced << 8) == n48audabi::kOk && m.hdmi) {
+	const uint32_t ask = n48audabi::kAskDp | n48audabi::kAskAll | (forced << 8);
+	if (display(n48audabi::OpList, 3, m, ask) == n48audabi::kOk && m.hdmi) {
 		dig = (m.hdmi & 0xff) - 1;
-		m.name[15] = 0; if (!m.name[0]) strlcpy(m.name, "Monitor", sizeof(m.name));
+		m.name[15] = 0; if (!m.name[0]) strlcpy(m.name, (m.hdmi & n48audabi::kIsDp) ? "DisplayPort" : "HDMI", sizeof(m.name));
 		if (strncmp(name, m.name, sizeof(name))) {
 			strlcpy(name, m.name, sizeof(name)); setDeviceName(name); setDeviceShortName(name); setDeviceTransportType(m.hdmi & n48audabi::kIsDp ? 'dprt' : 'hdmi');
 			if (engine) engine->setDescription(name);
 		}
 		if (!ready && !controller()) quiet(nullptr);
-		if (stuck || link.failed) return;      // the codec did not answer once: it is not asked again before a sleep or a restart
+		if (stuck || link.failed) { publishSaved(); refreshTargets(); return; }      // the codec did not answer once: it is not asked again before a sleep or a restart
 		if (ready && !attached && path()) {
 			if (!engine) {
 				Navi48AudioEngine *e = OSTypeAlloc(Navi48AudioEngine);
 				if (e && e->init(this) && activateAudioEngine(e) == kIOReturnSuccess) engine = e;      // our reference stays with `engine`
-				else { OSSafeReleaseNULL(e); quiet(nullptr); say("the sound device could not be made"); return; }
+				else { OSSafeReleaseNULL(e); quiet(nullptr); publishSaved(); refreshTargets(); say("the sound device could not be made"); return; }
 			} else if (paused) { paused = false; engine->resumeAudioEngine(); }
+			publishActive(static_cast<int32_t>(dig));
+			publishSaved();
+			refreshTargets();
 			say("ready: %s on encoder %u, pin %u, converter %u", name, dig, pin, converter);
 			return;
 		}
-		if (attached || stuck || link.failed) return;
+		if (attached || stuck || link.failed) {
+			publishActive(attached ? static_cast<int32_t>(dig) : -1);
+			publishSaved();
+			refreshTargets();
+			return;
+		}
 	}
+	publishActive(attached ? static_cast<int32_t>(dig) : -1);
+	publishSaved();
+	refreshTargets();
 	if (++looks < kLooks) timer->setTimeoutMS(2000);
 	else say("no monitor that takes audio was found; looking again after a sleep or a restart");
 }
@@ -160,6 +251,7 @@ void Navi48Audio::quiet(const char *why) {
 		}
 	}
 	ready = false;
+	publishActive(-1);
 	if (stuck) say("the audio controller did not stop: off until the next restart"); else if (why) say("%s", why);
 }
 IOReturn Navi48Audio::quietGated(OSObject *me, void *why, void *, void *, void *) {
@@ -174,14 +266,27 @@ IOReturn Navi48Audio::performPowerStateChange(IOAudioDevicePowerState from, IOAu
 		quiet("asleep");
 	} else if (from == kIOAudioDeviceSleep && asleep) {
 		asleep = false; looks = 0; link.failed = nullptr;
+		publishActive(-1);
+		publishSaved();
 		if (timer && !closing) timer->setTimeoutMS(3000);      // the display side comes back first; look() resumes the engine
 	}
 	return kIOReturnSuccess;
 }
-// Navi48AudioEncoder = 0..3: serve the DisplayPort monitor on this encoder, whatever its EDID says; -1 = automatic. Root only.
+// Navi48AudioApply (OSString, e.g. "target"): local user or root; ignores value, re-reads trusted NVRAM `navi48-audio-target` and re-selects live.
+// Navi48AudioEncoder = 0..3: serve the DP or HDMI monitor on this encoder; -1 = automatic. Root only.
 IOReturn Navi48Audio::setProperties(OSObject *properties) {
 	OSDictionary *d = OSDynamicCast(OSDictionary, properties);
-	OSNumber *n = d ? OSDynamicCast(OSNumber, d->getObject("Navi48AudioEncoder")) : nullptr;
+	if (!d) return super::setProperties(properties);
+	if (OSString *apply = OSDynamicCast(OSString, d->getObject("Navi48AudioApply"))) {
+		(void)apply;
+		if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess &&
+		    IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeLocalUser) != kIOReturnSuccess)
+			return kIOReturnNotPrivileged;
+		const uint32_t next = readNvramTarget();
+		IOCommandGate *g = getCommandGate();
+		return g ? g->runAction(&Navi48Audio::chooseGated, reinterpret_cast<void *>(static_cast<uintptr_t>(next))) : kIOReturnNotReady;
+	}
+	OSNumber *n = OSDynamicCast(OSNumber, d->getObject("Navi48AudioEncoder"));
 	if (!n) return super::setProperties(properties);
 	if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) return kIOReturnNotPrivileged;
 	const int32_t to = static_cast<int32_t>(n->unsigned32BitValue());
@@ -192,10 +297,12 @@ IOReturn Navi48Audio::setProperties(OSObject *properties) {
 IOReturn Navi48Audio::chooseGated(OSObject *me, void *to, void *, void *, void *) {
 	Navi48Audio *a = static_cast<Navi48Audio *>(me);
 	if (a->closing || a->asleep || a->stuck) return kIOReturnNotReady;
-	a->timer->cancelTimeout(); a->forced = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(to));
+	if (a->timer) a->timer->cancelTimeout();
+	a->forced = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(to));
+	a->publishSaved();
 	if (a->engine && !a->paused) { a->paused = true; a->engine->pauseAudioEngine(); }      // as before a sleep; look() resumes it
 	a->quiet("another monitor was chosen"); a->looks = 0; a->link.failed = nullptr;
-	a->timer->setTimeoutMS(200);
+	if (a->timer) a->timer->setTimeoutMS(200);
 	return kIOReturnSuccess;
 }
 void Navi48Audio::systemWillShutdown(IOOptionBits specifier) {

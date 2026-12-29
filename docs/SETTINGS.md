@@ -96,12 +96,19 @@ on `SMCNavi48GPU.kext` in OpenCore's `Kernel → Add` and restart. Set it back t
 
 ### Sound through a monitor (optional, HDMI since 0.10.6, DisplayPort since 0.10.7)
 
-Off by default, RX 9070 / 9070 XT. A monitor becomes a sound output in macOS (48 kHz, stereo): the second DisplayPort monitor when its EDID says that it takes
-sound, or the HDMI monitor of three displays (two on DisplayPort, one on HDMI). One at a time; a lit HDMI monitor comes first. The main monitor, a single
-monitor and HDMI with two displays have no sound yet. The sound pauses for a few seconds when that display changes its refresh rate.
+Off by default, RX 9070 / 9070 XT. With `Navi48Bringup` 0.1.219 and `Navi48Audio` 0.3.0, a monitor becomes a sound output in macOS (48 kHz, stereo)
+across **main / single DisplayPort**, **second DisplayPort**, and **single, dual, or triple HDMI**. Only one monitor carries sound at a time.
+Automatic priority order is: **third HDMI → second HDMI → second DisplayPort → main display** (DisplayPort or HDMI).
+The sound pauses for a few seconds when that display changes its refresh rate.
+
+To choose the output display:
+- In **RDNA4 Control → Video → Monitor Sound**, pick **Auto** or any detected DisplayPort/HDMI display and click **Apply** (switches immediately without restarting).
+- Or from Terminal: `sudo nvram navi48-audio-target=<0..3>` to force an encoder, or `sudo nvram -d navi48-audio-target` (or `auto` / `-1`) for automatic priority.
+
 The folder `Monitor Sound (optional)` on the release DMG has the kext, a script and a README. Copy it to the Desktop, run `zsh monitor-sound.sh on` in it, allow
-the kext in Privacy & Security if macOS asks, and restart. Off: `zsh monitor-sound.sh off`. The script also sets NVRAM `navi48-hdmi3audio=1`, which lights a third
-display on HDMI in HDMI mode instead of DVI mode. Tested with one monitor of each kind. On an RX 9060 XT it is experimental and has not been tried.
+the kext in Privacy & Security if macOS asks, and restart. Check status with `zsh monitor-sound.sh status`. Off: `zsh monitor-sound.sh off` (also clears
+`navi48-audio-target`). The script also sets NVRAM `navi48-hdmi3audio=1`, which brings up a second or third display on HDMI in HDMI mode instead of DVI mode.
+Tested with one monitor of each kind. On an RX 9060 XT it is experimental and has not been tried.
 
 ### If something goes wrong: switches back to the older behaviour
 
@@ -155,6 +162,12 @@ for the same app / view. It is not a fault and needs no action.
 >   hızlar, VRAM ve voltaj yeniden başlatınca geçerli olur. Küçük adımlarla gidin: fazla düşük voltaj ya da fazla yüksek hız Mac'i dondurabilir.
 >   Donmadan sonra kart kendiliğinden fabrika değerleriyle açılır. Elle geri almak: `sudo nvram navi48-tune=0:0`, yeniden başlatın.
 >   Profiller sol üstteki Profile düğmesinde: uygulama açılınca güç sınırı, GPU hızı ve busy boost kendiliğinden değişir. RDNA4 Control açık kalmalıdır.
+> - **Monitörden ses (isteğe bağlı):** varsayılan kapalı (RX 9070 / 9070 XT). `Navi48Bringup` 0.1.219 ve `Navi48Audio` 0.3.0 ile
+>   **ana / tek DisplayPort**, **ikinci DisplayPort** ve **tek, çift ya da üçlü HDMI** monitörler macOS'ta ses çıkışı olur (48 kHz, stereo).
+>   Aynı anda tek monitör ses taşır; otomatik öncelik sırası: **üçüncü HDMI → ikinci HDMI → ikinci DisplayPort → ana ekran** (DP ya da HDMI).
+>   **RDNA4 Control → Video → Monitör Sesi** bölümünden Otomatik ya da algılanan bir ekran seçip yeniden başlatmadan anında geçiş yapabilirsiniz
+>   (Terminal: `sudo nvram navi48-audio-target=<0..3>` ya da `sudo nvram -d navi48-audio-target`). DMG'deki `Monitor Sound (optional)` klasöründe
+>   `zsh monitor-sound.sh on` / `status` / `off` (`on`, ikinci/üçüncü HDMI ekran için `navi48-hdmi3audio=1` ayarını da yapar; `off`, `navi48-audio-target` kaydını da siler).
 > - **Sorun olursa** yeni düzeltmeleri kapatan anahtarlar (yukarıdaki tablo): boot-arg olanlar `EFI/OC/config.plist` -> NVRAM -> Add ->
 >   `7C436110-AB2A-4BBB-A880-FE41995C9F82` -> `boot-args` satırının sonuna boşlukla eklenir, kaydedilip yeniden başlatılır; dosya
 >   olanlar `touch /private/tmp/<ad>` ile açılır, uygulama yeniden açılınca etkili olur, yeniden başlatınca kendiliğinden gider.

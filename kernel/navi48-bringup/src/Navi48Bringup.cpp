@@ -2854,7 +2854,7 @@ IOReturn Navi48Bringup::callPlatformFunction(const OSSymbol*fn,bool wait,void*p1
   auto*gpu=OSDynamicCast(IOPCIDevice,getProvider());
   if(wait||p3||p4||!p2||!hda||!gpu||hda->getBusNumber()!=gpu->getBusNumber()||hda->getDeviceNumber()!=gpu->getDeviceNumber())return kIOReturnNotPermitted;
   auto&m=*static_cast<n48audabi::Message*>(p2);
-  if(isInactive()&&m.op!=n48audabi::OpEnd)return kIOReturnNotReady;
+  if(isInactive()&&m.op!=n48audabi::OpEnd&&m.op!=n48audabi::OpDetach)return kIOReturnNotReady;
   return n48dcn::audioPathCall(m);
  }
  if(!aux&&!coord)return super::callPlatformFunction(fn,wait,p1,p2,p3,p4);

@@ -133,7 +133,8 @@ static void dpHdrOffLocked(const char *why) {
  dcn41_dp_hdr_state st {};
  if (dcn41_dp_hdr_read(&kHdrIo, &st) != 0) return;
  if (!st.gsp3_on) return;
- const int rc = dcn41_dp_hdr_off(&kHdrIo);
+ int rc = 0;
+ { AudioSecGuard ag; rc = dcn41_dp_hdr_off(&kHdrIo); }
  if (rc) { dpHdrFail("turning the packet off", rc); return; }
  ++gHdrOffs;
  char text[160]; snprintf(text, sizeof(text), "off (%s); on %u / off %u times this boot", why, gHdrOns, gHdrOffs);

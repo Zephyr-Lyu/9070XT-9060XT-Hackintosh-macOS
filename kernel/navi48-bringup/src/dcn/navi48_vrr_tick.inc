@@ -11,7 +11,6 @@ namespace {
 thread_call_t gVrrCall = nullptr;
 IOLock *gVrrLookLock = nullptr;      // one user of the gVrrProg bracket at a time: the tick, or a DDC phase of the second display (navi48_dp2_i2c.inc)
 volatile uint32_t gVrrClosing = 0, gVrrArmed = 0;
-IOLock *gAudioLock = nullptr;        // the sound path of a DisplayPort stream (navi48_audio_path.inc)
 volatile uint32_t gVrr2Want = 0, gVrr2MinHz = 0, gVrr2Rate = 0, gVrr2Changes = 0;   // set by the nub (dp2VrrWant)
 uint64_t gVrrLooks = 0, gVrrBusyLooks = 0;
 // No display operation holds the display or one of the engines (read after gVrrProg is raised: the Dekker pair of vrrOpBegin)

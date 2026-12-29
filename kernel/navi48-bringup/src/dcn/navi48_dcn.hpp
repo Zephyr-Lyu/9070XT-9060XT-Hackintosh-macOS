@@ -353,6 +353,7 @@ bool dp2IdleSlot(); uint32_t dp2IdleConnector();
 // An HDMI display at boot is lit on the idle slot by the watcher instead of the boot HDMI stage (n48dp2i::hdmi_on_slot, and a connector to park on)
 bool dp2HdmiOnSlot(bool hdmiEdid, bool searched, bool dp2Sink, uint32_t idleNvram, bool dp2Allowed, bool foreign, bool hdmiRow, bool routeD, bool oldStage);
 void dp2SetHdmiAllowed(bool on); bool dp2HdmiLive();
+void dp2SetHdmiAudioWanted(bool on);
 bool auxTenRow(uint32_t mode, uint64_t pixHz);
 void dp2SetHdmiBootRelease(bool on);   // The boot gave the HDMI display to the slot (no boot HDMI stage): a lit HDMI encoder is the firmware's leftover
 void scanXSetRevokeLate(bool late);   // NVRAM navi48-norevokemark=1 = a size change marks the instance as taken back only after its restore (as before 0.1.124)
@@ -504,7 +505,12 @@ int dpCoordPhase(IOService *, void *, void *);
 void dpWantKick();
 }
 namespace n48audabi { struct Message; }
-namespace n48dcn { int audioPathCall(n48audabi::Message &); bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status); }
+namespace n48dcn {
+int audioPathCall(n48audabi::Message &);
+bool audioEdidHdmi(uint32_t ddcLine, uint32_t *status);
+void audioSetMainEdid(const uint8_t *ed, uint32_t len, bool isHdmi, uint32_t dig);
+void audioSetMainHdmiTmds(uint32_t tmdsKhz);
+}
 
 #endif /* Navi48Dcn_hpp */
 

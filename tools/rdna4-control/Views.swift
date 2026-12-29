@@ -460,6 +460,81 @@ struct VideoView: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(6)
             }
+            GroupBox(T("Monitor Sound")) {
+                let a = m.audio
+                let selectedDviOnly = a.targets.first(where: { String($0.encoder) == m.editAudioTarget })?.dviOnly == true
+                VStack(alignment: .leading, spacing: 10) {
+                    if !a.installed {
+                        StatusText(ok: false, text: T("Optional Navi48Audio.kext is not installed."))
+                        Text(T("To add monitor sound output, open Monitor Sound (optional) on the release DMG and run monitor-sound.sh on, then restart."))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                            GridRow {
+                                Text(T("Status")).foregroundStyle(.secondary)
+                                StatusText(ok: a.activeEncoder >= 0, text: a.state.isEmpty ? T("Unknown") : a.state)
+                            }
+                            GridRow {
+                                Text(T("Output display")).foregroundStyle(.secondary)
+                                Picker("", selection: $m.editAudioTarget) {
+                                    Text(T("Auto (recommended)")).tag("auto")
+                                    ForEach(a.targets) { t in
+                                        Text(audioTargetPickerLabel(t))
+                                            .tag(String(t.encoder))
+                                            .disabled(t.dviOnly)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(maxWidth: 440, alignment: .leading)
+                                .disabled(m.busy)
+                            }
+                        }
+                        if !a.targets.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(a.targets) { t in
+                                    HStack(spacing: 8) {
+                                        Text(audioTargetTitle(t))
+                                            .font(.caption)
+                                            .foregroundStyle(t.dviOnly ? .secondary : .primary)
+                                        if t.active {
+                                            Text(T("Active"))
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(Capsule().fill(Color.green.opacity(0.22)))
+                                                .foregroundStyle(.green)
+                                        }
+                                        if t.dviOnly {
+                                            Text(T("DVI mode — enable navi48-hdmi3audio=1 via monitor-sound.sh on"))
+                                                .font(.caption2)
+                                                .foregroundStyle(.orange)
+                                        } else if !t.edidAudio {
+                                            Text(T("EDID does not report audio"))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(T("No audio-capable displays reported yet."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Button(T("Apply")) { m.saveAudioTarget(m.editAudioTarget) }
+                                .buttonStyle(SoftButton(kind: .main))
+                                .disabled(m.busy || m.editAudioTarget == a.savedTarget || selectedDviOnly)
+                            Button(T("Refresh")) { m.refreshAudio() }
+                                .disabled(m.busy)
+                            Spacer()
+                            Text(T("Saved: {0}", a.savedTarget == "auto" ? T("Auto") : T("Encoder {0}", a.savedTarget)))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(T("Changes switch live without restarting. Auto priority: third HDMI, second HDMI, second DisplayPort, main display."))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }.padding(4)
+            }
             HStack {
                 Text(L("Sınırlar: en fazla 4096x2304; AV1'de 12-bit, 4:4:4 ve superres, VP9'da profil 1 / 3 ve 12-bit işlemcide çözülür.", "Limits: at most 4096x2304; AV1 12-bit, 4:4:4 and superres, VP9 profile 1 / 3 and 12-bit are decoded on the CPU.")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -467,6 +542,29 @@ struct VideoView: View {
             }
         }
         .onAppear { m.refreshVideo() }
+    }
+
+    private func audioTargetTitle(_ t: AudioTarget) -> String {
+        let kindText = t.kind == "hdmi" ? "HDMI" : "DisplayPort"
+        let roleText: String
+        switch t.role {
+        case "main": roleText = T("Main")
+        case "second": roleText = T("Second")
+        case "third": roleText = T("Third")
+        default: roleText = ""
+        }
+        let displayName = t.name.isEmpty ? kindText : t.name
+        var details = [kindText]
+        if !roleText.isEmpty { details.append(roleText) }
+        details.append(T("enc {0}", t.encoder))
+        return "\(displayName) (\(details.joined(separator: ", ")))"
+    }
+
+    private func audioTargetPickerLabel(_ t: AudioTarget) -> String {
+        var label = audioTargetTitle(t)
+        if t.active { label += " • " + T("Active") }
+        if t.dviOnly { label += " — " + T("DVI mode") }
+        return label
     }
 }
 
