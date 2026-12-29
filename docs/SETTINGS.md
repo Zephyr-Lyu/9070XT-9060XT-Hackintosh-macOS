@@ -96,13 +96,16 @@ on `SMCNavi48GPU.kext` in OpenCore's `Kernel → Add` and restart. Set it back t
 
 ### Sound through a monitor (optional, HDMI since 0.10.6, DisplayPort since 0.10.7)
 
-Off by default, RX 9070 / 9070 XT. With `Navi48Bringup` 0.1.219 and `Navi48Audio` 0.3.0, a monitor becomes a sound output in macOS (48 kHz, stereo)
-across **main / single DisplayPort**, **second DisplayPort**, and **single, dual, or triple HDMI**. Only one monitor carries sound at a time.
-Automatic priority order is: **third HDMI → second HDMI → second DisplayPort → main display** (DisplayPort or HDMI).
+Off by default, RX 9070 / 9070 XT. With `Navi48Bringup` 0.1.219 and `Navi48Audio` 0.3.0, each audio-capable monitor appears directly as its own sound output
+in macOS System Settings → Sound and Control Center (48 kHz, stereo) across **main / single DisplayPort**, **second DisplayPort**, and **single, dual, or triple HDMI**.
+If two monitors share the same EDID name, they are disambiguated with their port and encoder number (for example `(DP 1)` / `(DP 3)` or `(HDMI 4)`).
+Only one monitor carries an active audio stream at a time; switching outputs in macOS re-routes audio lazily on demand (simultaneous playback to two monitors returns busy).
+Automatic initial priority order is: **third HDMI → second HDMI → second DisplayPort → main display** (DisplayPort or HDMI).
 The sound pauses for a few seconds when that display changes its refresh rate.
 
 To choose the output display:
-- In **RDNA4 Control → Video → Monitor Sound**, pick **Auto** or any detected DisplayPort/HDMI display and click **Apply** (switches immediately without restarting).
+- Pick any audio-capable monitor directly in **macOS Control Center → Sound** or **System Settings → Sound**.
+- Or in **RDNA4 Control → Video → Monitor Sound**, pick **Auto** or any detected DisplayPort/HDMI display and click **Apply** to switch the default route immediately without restarting.
 - Or from Terminal: `sudo nvram navi48-audio-target=<0..3>` to force an encoder, or `sudo nvram -d navi48-audio-target` (or `auto` / `-1`) for automatic priority.
 
 The folder `Monitor Sound (optional)` on the release DMG has the kext, a script and a README. Copy it to the Desktop, run `zsh monitor-sound.sh on` in it, allow
@@ -163,9 +166,10 @@ for the same app / view. It is not a fault and needs no action.
 >   Donmadan sonra kart kendiliğinden fabrika değerleriyle açılır. Elle geri almak: `sudo nvram navi48-tune=0:0`, yeniden başlatın.
 >   Profiller sol üstteki Profile düğmesinde: uygulama açılınca güç sınırı, GPU hızı ve busy boost kendiliğinden değişir. RDNA4 Control açık kalmalıdır.
 > - **Monitörden ses (isteğe bağlı):** varsayılan kapalı (RX 9070 / 9070 XT). `Navi48Bringup` 0.1.219 ve `Navi48Audio` 0.3.0 ile
->   **ana / tek DisplayPort**, **ikinci DisplayPort** ve **tek, çift ya da üçlü HDMI** monitörler macOS'ta ses çıkışı olur (48 kHz, stereo).
->   Aynı anda tek monitör ses taşır; otomatik öncelik sırası: **üçüncü HDMI → ikinci HDMI → ikinci DisplayPort → ana ekran** (DP ya da HDMI).
->   **RDNA4 Control → Video → Monitör Sesi** bölümünden Otomatik ya da algılanan bir ekran seçip yeniden başlatmadan anında geçiş yapabilirsiniz
+>   **ana / tek DisplayPort**, **ikinci DisplayPort** ve **tek, çift ya da üçlü HDMI** üzerindeki ses destekli her monitör doğrudan macOS Ses ayarlarında ve Denetim Merkezi'nde
+>   kendi ses çıkışı olarak görünür (48 kHz, stereo; aynı ada sahip ekranlar port/kodlayıcı numarasıyla ayrılır). Aynı anda tek etkin ses akışı taşınır; macOS'ta çıkış değiştirince
+>   yönlendirme anında taşınır (iki ekrana eşzamanlı oynatma meşgul döner). Otomatik başlangıç öncelik sırası: **üçüncü HDMI → ikinci HDMI → ikinci DisplayPort → ana ekran** (DP ya da HDMI).
+>   Çıkışı doğrudan **Denetim Merkezi → Ses** bölümünden seçebilir ya da **RDNA4 Control → Video → Monitör Sesi** bölümünden varsayılan çıkışı yeniden başlatmadan değiştirebilirsiniz
 >   (Terminal: `sudo nvram navi48-audio-target=<0..3>` ya da `sudo nvram -d navi48-audio-target`). DMG'deki `Monitor Sound (optional)` klasöründe
 >   `zsh monitor-sound.sh on` / `status` / `off` (`on`, ikinci/üçüncü HDMI ekran için `navi48-hdmi3audio=1` ayarını da yapar; `off`, `navi48-audio-target` kaydını da siler).
 > - **Sorun olursa** yeni düzeltmeleri kapatan anahtarlar (yukarıdaki tablo): boot-arg olanlar `EFI/OC/config.plist` -> NVRAM -> Add ->

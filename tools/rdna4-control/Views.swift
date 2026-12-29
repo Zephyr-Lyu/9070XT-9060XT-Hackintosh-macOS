@@ -530,7 +530,7 @@ struct VideoView: View {
                             Text(T("Saved: {0}", a.savedTarget == "auto" ? T("Auto") : T("Encoder {0}", a.savedTarget)))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        Text(T("Changes switch live without restarting. Auto priority: third HDMI, second HDMI, second DisplayPort, main display."))
+                        Text(T("Each audio-capable monitor also appears directly in macOS Sound settings and Control Center. Changes here switch the default route live without restarting (auto priority: third HDMI, second HDMI, second DisplayPort, main display)."))
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }.padding(4)

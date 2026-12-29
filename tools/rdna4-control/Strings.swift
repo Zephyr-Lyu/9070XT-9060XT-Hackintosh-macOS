@@ -373,7 +373,7 @@ EDID does not report audio|EDID ses desteği bildirmiyor|EDID が音声に対応
 No audio-capable displays reported yet.|Henüz ses destekli ekran bildirilmedi.|音声対応ディスプレイはまだ報告されていません。|尚未检测到支持音频的显示器。
 Saved: {0}|Kayıtlı: {0}|保存済み: {0}|已保存：{0}
 Encoder {0}|Kodlayıcı {0}|エンコーダー {0}|编码器 {0}
-Changes switch live without restarting. Auto priority: third HDMI, second HDMI, second DisplayPort, main display.|Değişiklikler yeniden başlatmadan anında geçerli olur. Otomatik öncelik: üçüncü HDMI, ikinci HDMI, ikinci DisplayPort, ana ekran.|変更は再起動なしで即座に切り替わります。自動の優先順位: 3 番目の HDMI、2 番目の HDMI、2 番目の DisplayPort、メインディスプレイ。|更改无需重启即可立即切换。自动优先级：第三台 HDMI、第二台 HDMI、第二台 DisplayPort、主显示器。
+Each audio-capable monitor also appears directly in macOS Sound settings and Control Center. Changes here switch the default route live without restarting (auto priority: third HDMI, second HDMI, second DisplayPort, main display).|Ses destekli her monitör doğrudan macOS Ses ayarlarında ve Denetim Merkezi'nde de görünür. Buradaki değişiklikler varsayılan çıkışı yeniden başlatmadan anında değiştirir (otomatik öncelik: üçüncü HDMI, ikinci HDMI, ikinci DisplayPort, ana ekran).|音声対応の各モニターは macOS のサウンド設定およびコントロールセンターにも直接表示されます。ここでの変更は既定のルートを再起動なしで即座に切り替えます（自動の優先順位: 3 番目の HDMI、2 番目の HDMI、2 番目の DisplayPort、メインディスプレイ）。|每台支持音频的显示器也会直接出现在 macOS 声音设置和控制中心中。此处的更改无需重启即可立即切换默认路由（自动优先级：第三台 HDMI、第二台 HDMI、第二台 DisplayPort、主显示器）。
 Main|Ana|メイン|主屏
 Second|İkinci|2 番目|副屏
 Third|Üçüncü|3 番目|第三屏

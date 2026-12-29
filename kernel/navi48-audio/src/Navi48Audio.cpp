@@ -3,8 +3,9 @@
 //    automatic priority: 3rd HDMI -> 2nd HDMI -> 2nd DP -> Main DP / Main HDMI). NVRAM `navi48-audio-target` ("auto" / "-1" / "0".."3") or root-only registry
 //    property `Navi48AudioEncoder` (-1..3) may pin one DP or HDMI encoder. Writing `Navi48AudioApply` (local user) re-reads trusted NVRAM and re-selects live.
 //    Without a monitor that takes audio it never touches the audio function: no MMIO, no DMA, no sound device.
-//  - with one: controller reset, codec read, the display side opened (Attach), the codec routed into it, then ONE output appears in macOS under the
-//    monitor's name: 48 kHz, stereo, 16 bit; volume and mute are applied to the samples (HDMI has none of its own).
+//  - with them: controller reset, codec read, one IOAudioEngine per audio-capable monitor appears directly in macOS Sound / Control Center
+//    (48 kHz, stereo, 16 bit; volume and mute are applied to the samples). The single DMA stream switches lazily on demand when playback moves to
+//    another monitor (simultaneous playback on two monitors returns kIOReturnBusy).
 //  - sleep, shutdown: the stream stops first, then the display side is closed, then the controller goes back into reset. After a wake it looks again.
 #include <IOKit/IOCommandGate.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -151,32 +152,113 @@ void Navi48Audio::look() {
 	if (closing || asleep || stuck || !timer) return;
 	n48audabi::Message m;
 	const uint32_t ask = n48audabi::kAskDp | n48audabi::kAskAll | (forced << 8);
-	if (display(n48audabi::OpList, 3, m, ask) == n48audabi::kOk && m.hdmi) {
-		dig = (m.hdmi & 0xff) - 1;
-		m.name[15] = 0; if (!m.name[0]) strlcpy(m.name, (m.hdmi & n48audabi::kIsDp) ? "DisplayPort" : "HDMI", sizeof(m.name));
-		if (strncmp(name, m.name, sizeof(name))) {
-			strlcpy(name, m.name, sizeof(name)); setDeviceName(name); setDeviceShortName(name); setDeviceTransportType(m.hdmi & n48audabi::kIsDp ? 'dprt' : 'hdmi');
-			if (engine) engine->setDescription(name);
-		}
+	const bool listOk = display(n48audabi::OpList, 3, m, ask) == n48audabi::kOk && m.hdmi != 0;
+	const uint32_t listPref = listOk ? ((m.hdmi & 0xffu) - 1u) : n48audmulti::kNoEncoder;
+
+	n48audmulti::TargetSlot slots[n48audmulti::kEncoders] {};
+	bool preEligible = listOk;
+	for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) {
+		n48audabi::Message ti;
+		if (display(n48audabi::OpTargetInfo, enc, ti) != n48audabi::kOk) continue;
+		const uint32_t flags = ti.before[0];
+		const bool dviOnly = (flags & n48audabi::kFlagDviOnly) != 0;
+		if (!ti.hdmi || dviOnly) continue;
+		slots[enc].present = true;
+		slots[enc].isDp = (ti.hdmi & n48audabi::kIsDp) != 0;
+		slots[enc].edidAudio = (flags & n48audabi::kFlagEdidAudio) != 0;
+		ti.name[15] = 0;
+		strlcpy(slots[enc].baseName, ti.name[0] ? ti.name : (slots[enc].isDp ? "DisplayPort" : "HDMI"), sizeof(slots[enc].baseName));
+		if (slots[enc].edidAudio || forced == enc + 1u) preEligible = true;
+	}
+	if (listOk && listPref < n48audmulti::kEncoders && !slots[listPref].present) {
+		slots[listPref].present = true;
+		slots[listPref].isDp = (m.hdmi & n48audabi::kIsDp) != 0;
+		slots[listPref].edidAudio = true;
+		m.name[15] = 0;
+		strlcpy(slots[listPref].baseName, m.name[0] ? m.name : (slots[listPref].isDp ? "DisplayPort" : "HDMI"), sizeof(slots[listPref].baseName));
+	}
+
+	if (preEligible) {
 		if (!ready && !controller()) quiet(nullptr);
 		if (stuck || link.failed) { publishSaved(); refreshTargets(); return; }      // the codec did not answer once: it is not asked again before a sleep or a restart
-		if (ready && !attached && path()) {
-			if (!engine) {
-				Navi48AudioEngine *e = OSTypeAlloc(Navi48AudioEngine);
-				if (e && e->init(this) && activateAudioEngine(e) == kIOReturnSuccess) engine = e;      // our reference stays with `engine`
-				else { OSSafeReleaseNULL(e); quiet(nullptr); publishSaved(); refreshTargets(); say("the sound device could not be made"); return; }
-			} else if (paused) { paused = false; engine->resumeAudioEngine(); }
-			publishActive(static_cast<int32_t>(dig));
-			publishSaved();
-			refreshTargets();
-			say("ready: %s on encoder %u, pin %u, converter %u", name, dig, pin, converter);
-			return;
-		}
-		if (attached || stuck || link.failed) {
-			publishActive(attached ? static_cast<int32_t>(dig) : -1);
-			publishSaved();
-			refreshTargets();
-			return;
+		if (ready) {
+			for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) {
+				uint8_t p = 0, c = 0;
+				slots[enc].hasPin = pinConverter(enc, p, c);
+			}
+			bool exposed[n48audmulti::kEncoders] {};
+			char names[n48audmulti::kEncoders][32] {};
+			uint32_t exposedCount = 0, onlyEnc = n48audmulti::kNoEncoder;
+			bool anyDp = false;
+			for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) {
+				exposed[enc] = n48audmulti::should_expose(slots[enc], enc, forced);
+				if (exposed[enc]) {
+					++exposedCount;
+					onlyEnc = enc;
+					if (slots[enc].isDp) anyDp = true;
+				}
+			}
+			n48audmulti::format_engine_names(slots, exposed, names);
+
+			if (exposedCount > 0) {
+				const char *devLabel = (exposedCount == 1u) ? names[onlyEnc] : "Monitor";
+				const uint32_t devTransport = anyDp ? 'dprt' : 'hdmi';
+				if (strncmp(deviceLabel, devLabel, sizeof(deviceLabel)) != 0 || deviceTransport != devTransport) {
+					strlcpy(deviceLabel, devLabel, sizeof(deviceLabel));
+					deviceTransport = devTransport;
+					setDeviceName(deviceLabel);
+					setDeviceShortName(deviceLabel);
+					setDeviceTransportType(deviceTransport);
+				}
+				for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) {
+					if (exposed[enc]) {
+						strlcpy(engineNames[enc], names[enc], sizeof(engineNames[enc]));
+						engineDp[enc] = slots[enc].isDp;
+						if (!engines[enc]) {
+							Navi48AudioEngine *e = OSTypeAlloc(Navi48AudioEngine);
+							if (e && e->init(this, enc, slots[enc].isDp, names[enc]) && activateAudioEngine(e) == kIOReturnSuccess) {
+								engines[enc] = e;      // our reference stays with `engines[enc]`
+								enginePaused[enc] = false;
+							} else {
+								OSSafeReleaseNULL(e);
+								LOG("could not create sound output for encoder %u (%s)", enc, names[enc]);
+							}
+						} else {
+							engines[enc]->updateDescription(names[enc]);
+							if (enginePaused[enc]) { enginePaused[enc] = false; engines[enc]->resumeAudioEngine(); }
+						}
+					} else if (engines[enc] && !enginePaused[enc]) {
+						enginePaused[enc] = true;
+						engines[enc]->pauseAudioEngine();
+					}
+				}
+				bool anyEngine = false;
+				for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) if (engines[enc] && !enginePaused[enc]) anyEngine = true;
+				if (!anyEngine) {
+					quiet(nullptr); publishSaved(); refreshTargets();
+					say("the sound device could not be made");
+					return;
+				}
+				uint32_t prefDig = (listPref < n48audmulti::kEncoders && exposed[listPref]) ? listPref : n48audmulti::kNoEncoder;
+				if (prefDig == n48audmulti::kNoEncoder && forced >= 1u && forced <= n48audmulti::kEncoders && exposed[forced - 1u])
+					prefDig = forced - 1u;
+				if (prefDig == n48audmulti::kNoEncoder) {
+					for (uint32_t enc = 0; enc < n48audmulti::kEncoders; ++enc) if (exposed[enc]) { prefDig = enc; break; }
+				}
+				if (!attached && prefDig < n48audmulti::kEncoders) {
+					if (attachEncoder(prefDig)) {
+						say("ready: %s on encoder %u, pin %u, converter %u", engineNames[dig], dig, pin, converter);
+					}
+				}
+				publishActive(attached ? static_cast<int32_t>(dig) : -1);
+				publishSaved();
+				refreshTargets();
+				if (stuck || link.failed) return;
+				if (attached) {
+					if (++rescanTicks < n48audmulti::kRescanTicks) timer->setTimeoutMS(2000);
+					return;
+				}
+			}
 		}
 	}
 	publishActive(attached ? static_cast<int32_t>(dig) : -1);
@@ -216,33 +298,71 @@ bool Navi48Audio::controller() {
 	if (!ready) say("audio codec: %s", link.failed ? link.failed : "?");
 	return ready;
 }
-bool Navi48Audio::path() {
-	pin = static_cast<uint8_t>(3 + 2 * dig); converter = 0;      // AMD display codecs: pin 3, 5, 7, 9 = endpoint 0-3
-	for (unsigned i = 0; i < codec.pins; i++) if (codec.pin[i].node == pin) converter = codec.pin[i].firstInput;
-	if (!converter) { say("encoder %u has no audio pin", dig); return false; }
-	n48audabi::Message m; const uint32_t rc = display(n48audabi::OpAttach, dig, m);
-	if (rc != n48audabi::kOk) { say("the display side answered %u (lit %#x)", rc, m.lit); return false; }      // busy: the next look asks again
-	attached = true;
+bool Navi48Audio::pinConverter(uint32_t enc, uint8_t &outPin, uint8_t &outConv) const {
+	outPin = static_cast<uint8_t>(3 + 2 * enc);      // AMD display codecs: pin 3, 5, 7, 9 = endpoint 0-3
+	outConv = 0;
+	for (unsigned i = 0; i < codec.pins; i++) if (codec.pin[i].node == outPin) outConv = codec.pin[i].firstInput;
+	return outConv != 0;
+}
+bool Navi48Audio::attachEncoder(uint32_t enc) {
+	uint8_t p = 0, c = 0;
+	if (!pinConverter(enc, p, c)) { say("encoder %u has no audio pin", enc); return false; }
+	n48audabi::Message m; const uint32_t rc = display(n48audabi::OpAttach, enc, m);
+	if (rc != n48audabi::kOk) { say("the display side answered %u (lit %#x)", rc, m.lit); return false; }      // transient busy: leave controller up
+	attached = true; dig = enc; pin = p; converter = c;
+	route.on_attached(enc);
 	if (link.route(codec.address, converter, pin, static_cast<uint8_t>(stream + 1))) return true;
+	n48audabi::Message dm; attached = false; route.on_detached(); display(n48audabi::OpDetach, enc, dm);
 	quiet(nullptr); say("audio route: %s", link.failed ? link.failed : "?");
 	return false;
 }
-bool Navi48Audio::play() {
-	if (!attached || !ready || closing || asleep) return false;
-	memset(pcm(), 0, n48pcm::kBytes);
-	playing = link.play(stream, static_cast<uint8_t>(stream + 1), bus + 4096, cpu + 1024, bus + 8192, n48pcm::kPartBytes, n48pcm::kParts);
-	if (!playing) say("stream: %s", link.failed ? link.failed : "?");
-	return playing;
+void Navi48Audio::detachActive() {
+	if (!attached) return;
+	if (ready && !stuck && !link.failed) link.unroute(codec.address, converter, pin);
+	n48audabi::Message m;
+	const uint32_t oldDig = dig;
+	attached = false;
+	route.on_detached();
+	display(n48audabi::OpDetach, oldDig, m);
+	publishActive(-1);
 }
-void Navi48Audio::silence() {
-	if (!playing) return;
-	playing = false;
+IOReturn Navi48Audio::play(uint32_t enc) {
+	if (!ready || closing || asleep || stuck || enc >= n48audmulti::kEncoders) return kIOReturnNotReady;
+	const auto act = route.decide_start(enc);
+	if (act == n48audmulti::StartAction::RefuseBusy) return kIOReturnBusy;
+	if (act == n48audmulti::StartAction::SwitchAndStart) {
+		detachActive();
+		if (!attachEncoder(enc)) {
+			publishActive(-1);
+			refreshTargets();
+			if (!closing && !asleep && !stuck && !link.failed && timer) timer->setTimeoutMS(2000);
+			return kIOReturnNotReady;
+		}
+	}
+	memset(pcm(), 0, n48pcm::kBytes);
+	if (!link.play(stream, static_cast<uint8_t>(stream + 1), bus + 4096, cpu + 1024, bus + 8192, n48pcm::kPartBytes, n48pcm::kParts)) {
+		say("stream: %s", link.failed ? link.failed : "?");
+		return kIOReturnNotReady;
+	}
+	route.on_started(enc);
+	publishActive(static_cast<int32_t>(enc));
+	refreshTargets();
+	say("ready: %s on encoder %u, pin %u, converter %u", engineNames[enc][0] ? engineNames[enc] : "Monitor", enc, pin, converter);
+	return kIOReturnSuccess;
+}
+void Navi48Audio::silence(uint32_t enc) {
+	if (!route.owns_buffer(enc)) return;
+	route.on_stopped(enc);
 	if (!link.silence()) say("the stream did not stop");
 }
-uint32_t Navi48Audio::frame() { const uint32_t f = playing ? link.position() / n48pcm::kFrameBytes : 0; return f < n48pcm::kFrames ? f : 0; }
+uint32_t Navi48Audio::frame(uint32_t enc) {
+	if (!route.owns_buffer(enc)) return 0;
+	const uint32_t f = link.position() / n48pcm::kFrameBytes;
+	return f < n48pcm::kFrames ? f : 0;
+}
 void Navi48Audio::quiet(const char *why) {
-	silence();
-	if (attached) { n48audabi::Message m; attached = false; display(n48audabi::OpDetach, dig, m); }
+	if (route.playing != n48audmulti::kNoEncoder) silence(route.playing);
+	detachActive();
 	if (io.m && opened) {
 		const UInt16 cmd = pci->configRead16(kIOPCIConfigCommand);
 		if (cmd != 0xFFFF && (cmd & kIOPCICommandMemorySpace)) {
@@ -251,6 +371,7 @@ void Navi48Audio::quiet(const char *why) {
 		}
 	}
 	ready = false;
+	route.on_quiet();
 	publishActive(-1);
 	if (stuck) say("the audio controller did not stop: off until the next restart"); else if (why) say("%s", why);
 }
@@ -262,13 +383,15 @@ IOReturn Navi48Audio::quietGated(OSObject *me, void *why, void *, void *, void *
 IOReturn Navi48Audio::performPowerStateChange(IOAudioDevicePowerState from, IOAudioDevicePowerState to, UInt32 *) {
 	if (to == kIOAudioDeviceSleep && !asleep) {
 		asleep = true; if (timer) timer->cancelTimeout();
-		if (engine && !paused) { paused = true; engine->pauseAudioEngine(); }
+		for (uint32_t i = 0; i < n48audmulti::kEncoders; ++i) {
+			if (engines[i] && !enginePaused[i]) { enginePaused[i] = true; engines[i]->pauseAudioEngine(); }
+		}
 		quiet("asleep");
 	} else if (from == kIOAudioDeviceSleep && asleep) {
-		asleep = false; looks = 0; link.failed = nullptr;
+		asleep = false; looks = 0; rescanTicks = 0; link.failed = nullptr;
 		publishActive(-1);
 		publishSaved();
-		if (timer && !closing) timer->setTimeoutMS(3000);      // the display side comes back first; look() resumes the engine
+		if (timer && !closing) timer->setTimeoutMS(3000);      // the display side comes back first; look() resumes the engines
 	}
 	return kIOReturnSuccess;
 }
@@ -300,8 +423,10 @@ IOReturn Navi48Audio::chooseGated(OSObject *me, void *to, void *, void *, void *
 	if (a->timer) a->timer->cancelTimeout();
 	a->forced = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(to));
 	a->publishSaved();
-	if (a->engine && !a->paused) { a->paused = true; a->engine->pauseAudioEngine(); }      // as before a sleep; look() resumes it
-	a->quiet("another monitor was chosen"); a->looks = 0; a->link.failed = nullptr;
+	for (uint32_t i = 0; i < n48audmulti::kEncoders; ++i) {
+		if (a->engines[i] && !a->enginePaused[i]) { a->enginePaused[i] = true; a->engines[i]->pauseAudioEngine(); }      // as before a sleep; look() resumes them
+	}
+	a->quiet("another monitor was chosen"); a->looks = 0; a->rescanTicks = 0; a->link.failed = nullptr;
 	if (a->timer) a->timer->setTimeoutMS(200);
 	return kIOReturnSuccess;
 }
@@ -316,7 +441,7 @@ void Navi48Audio::stop(IOService *provider) {
 	if (opened) { pci->close(this); opened = false; }
 }
 void Navi48Audio::free() {
-	OSSafeReleaseNULL(engine);
+	for (uint32_t i = 0; i < n48audmulti::kEncoders; ++i) OSSafeReleaseNULL(engines[i]);
 	if (!stuck) {      // otherwise the buffer stays mapped for the rest of the boot
 		if (dma) { if (cpu) dma->complete(); dma->clearMemoryDescriptor(false); }
 		OSSafeReleaseNULL(dma); OSSafeReleaseNULL(buf); OSSafeReleaseNULL(mapper);
@@ -342,11 +467,28 @@ uint32_t Navi48Audio::display(uint32_t op, uint32_t encoder, n48audabi::Message 
 }
 
 // ---- the engine ----------------------------------------------------------------------------------------------------------------------------------
-bool Navi48AudioEngine::init(Navi48Audio *d) { if (!d || !super::init(nullptr)) return false; device = d; return true; }
+bool Navi48AudioEngine::init(Navi48Audio *d, uint32_t encoder, bool dp, const char *description) {
+	if (!d || encoder >= n48audmulti::kEncoders || !super::init(nullptr)) return false;
+	device = d; enc = encoder; isDp = dp;
+	strlcpy(desc, (description && description[0]) ? description : (dp ? "DisplayPort" : "HDMI"), sizeof(desc));
+	return true;
+}
+OSString *Navi48AudioEngine::getGlobalUniqueID() {
+	char uid[32];
+	snprintf(uid, sizeof(uid), "Navi48AudioEngine:%u", enc);
+	return OSString::withCString(uid);
+}
+void Navi48AudioEngine::updateDescription(const char *description) {
+	if (!description || !description[0] || strncmp(desc, description, sizeof(desc)) == 0) return;
+	strlcpy(desc, description, sizeof(desc));
+	setDescription(desc);
+}
 bool Navi48AudioEngine::initHardware(IOService *provider) {
 	if (!super::initHardware(provider)) return false;
 	const IOAudioSampleRate rate = { n48pcm::kRate, 0 };
-	setDescription(device->monitor()); setSampleRate(&rate); setNumSampleFramesPerBuffer(n48pcm::kFrames);
+	setDescription(desc); setSampleRate(&rate); setNumSampleFramesPerBuffer(n48pcm::kFrames);
+	setProperty("Navi48AudioEncoder", static_cast<uint64_t>(enc), 32);
+	setProperty("Navi48AudioKind", isDp ? "dp" : "hdmi");
 	setSampleOffset(256);      // the controller fetches ahead of what it plays
 	timer = IOTimerEventSource::timerEventSource(this, [](OSObject *o, IOTimerEventSource *) { static_cast<Navi48AudioEngine *>(o)->tick(); });
 	if (!timer || getWorkLoop()->addEventSource(timer) != kIOReturnSuccess) { OSSafeReleaseNULL(timer); return false; }
@@ -371,15 +513,16 @@ IOReturn Navi48AudioEngine::volumeChanged(OSObject *me, IOAudioControl *, SInt32
 }
 IOReturn Navi48AudioEngine::muteChanged(OSObject *me, IOAudioControl *, SInt32, SInt32 to) { static_cast<Navi48AudioEngine *>(me)->muted = to != 0; return kIOReturnSuccess; }
 IOReturn Navi48AudioEngine::performAudioEngineStart() {
-	if (!device->play()) return kIOReturnNotReady;
+	const IOReturn rc = device->play(enc);
+	if (rc != kIOReturnSuccess) return rc;
 	loop.start(nowNs()); takeTimeStamp(false); running = true; timer->setTimeoutMS(10);
 	return kIOReturnSuccess;
 }
-IOReturn Navi48AudioEngine::performAudioEngineStop() { running = false; if (timer) timer->cancelTimeout(); device->silence(); return kIOReturnSuccess; }
-UInt32 Navi48AudioEngine::getCurrentSampleFrame() { return device->frame(); }
+IOReturn Navi48AudioEngine::performAudioEngineStop() { running = false; if (timer) timer->cancelTimeout(); device->silence(enc); return kIOReturnSuccess; }
+UInt32 Navi48AudioEngine::getCurrentSampleFrame() { return device->frame(enc); }
 void Navi48AudioEngine::tick() {
 	if (!running) return;
-	const uint64_t a = nowNs(); const uint32_t f = device->frame(); const uint64_t b = nowNs(); uint64_t at[4];
+	const uint64_t a = nowNs(); const uint32_t f = device->frame(enc); const uint64_t b = nowNs(); uint64_t at[4];
 	const unsigned n = loop.poll(a + (b - a) / 2, f, at);
 	for (unsigned i = 0; i < n; i++) { AbsoluteTime t; nanoseconds_to_absolutetime(at[i], &t); takeTimeStamp(true, &t); }
 	timer->setTimeoutMS(10);
@@ -388,11 +531,16 @@ IOReturn Navi48AudioEngine::performFormatChange(IOAudioStream *, const IOAudioSt
 	return !rate || (rate->whole == n48pcm::kRate && !rate->fraction) ? kIOReturnSuccess : kIOReturnUnsupported;
 }
 IOReturn Navi48AudioEngine::clipOutputSamples(const void *mix, void *out, UInt32 first, UInt32 frames, const IOAudioStreamFormat *, IOAudioStream *) {
+	if (!running || !device->ownsBuffer(enc)) return kIOReturnSuccess;
 	if (first >= n48pcm::kFrames || frames > n48pcm::kFrames - first) return kIOReturnBadArgument;
 	const uint32_t *in = static_cast<const uint32_t *>(mix) + first * 2, g = muted ? 0u : n48pcm::kGain[volume];
 	int16_t *to = static_cast<int16_t *>(out) + first * 2;
 	for (UInt32 i = 0; i < frames * 2; i++) to[i] = n48pcm::sample(in[i], g);
 	return kIOReturnSuccess;
+}
+IOReturn Navi48AudioEngine::eraseOutputSamples(const void *mix, void *out, UInt32 first, UInt32 frames, const IOAudioStreamFormat *format, IOAudioStream *stream) {
+	if (!running || !device->ownsBuffer(enc)) return kIOReturnSuccess;
+	return super::eraseOutputSamples(mix, out, first, frames, format, stream);
 }
 void Navi48AudioEngine::stop(IOService *provider) {
 	running = false;
